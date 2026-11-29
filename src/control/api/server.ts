@@ -301,7 +301,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     if (policy.role === "owner") actsOn(m[1]!, { identity, roles }, policy);
     if (policy.role === "admin") administers({ roles }, policy);
     const url = new URL(req.url ?? "/", "http://nexus");
-    const run = () => route(m, { query: url.searchParams, caller, identity, roles, host, body: (empty) => readJson(req, empty) });
+    const run = () => route(m, { query: url.searchParams, caller, identity, roles, host, body: (empty, limit) => readJson(req, empty, limit) });
     const reply = policy.startsTurn ? await gate.run(async () => run()) : await run();
     if (reply.stream !== undefined) {
       if (foreign !== null) throw new Refusal("forbidden", `${path} streams to no page from ${foreign}`);
@@ -586,8 +586,8 @@ function requireJson(req: IncomingMessage) {
   if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") throw new Refusal("unsupported", "requests that change state must have content-type application/json");
 }
 
-async function readJson(req: IncomingMessage, empty?: unknown): Promise<unknown> {
-  const body = await readBody(req);
+async function readJson(req: IncomingMessage, empty?: unknown, limit?: number): Promise<unknown> {
+  const body = await readBody(req, limit);
   if (body === "" && empty !== undefined) return empty;
   try {
     return JSON.parse(body);

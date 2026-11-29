@@ -11,6 +11,8 @@ import { chatgptTokenGrant, ownerOnlyNames, secretNamePattern } from "./protocol
 
 /** Prefixes of tokens that are a credential wherever they appear: Anthropic, OpenAI, GitHub, Slack, GitLab, AWS, Google, npm and a JWT. */
 const tokenShape = /(?:eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|[Bb]earer [A-Za-z0-9._~+/=-]{16,})/;
+/** Whether `line` holds a token's shape, which no uploaded file may hold anywhere. */
+export const holdsToken = (line: string) => tokenShape.test(line);
 const secretWords = new Set(["token", "secret", "password", "passwd", "pwd", "credential", "credentials", "apikey", "bearer", "authorization", "cookie"]);
 const secretPairs = new Set(["api key", "access key", "private key", "secret key", "auth key", "client secret", "auth token"]);
 /** A value that only names one, such as `${MCP_TOKEN}`, `$MCP_TOKEN` or an empty string, holds no secret. */
@@ -109,28 +111,60 @@ function unmapped(path: string, at: string, key: string): string {
 }
 
 /**
+ * Every string and number under `value`, handed to `visit` with where it is and its own key, and the value with each
+ * replaced by what `visit` returns. A number may be a password or a PIN, and its replacement is a string.
+ */
+function walkJson(value: unknown, visit: (at: string, key: string, value: string) => string, at = "", key = ""): unknown {
+  if (typeof value === "string") return visit(at, key, value);
+  if (typeof value === "number") {
+    const kept = visit(at, key, String(value));
+    return kept === String(value) ? value : kept;
+  }
+  if (Array.isArray(value)) return value.map((item, i) => walkJson(item, visit, `${at}[${i}]`, key));
+  if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walkJson(v, visit, at === "" ? k : `${at}.${k}`, k)]));
+  return value;
+}
+
+/**
  * Pure. Leaves the keys setupLeftOut names out of ~/.claude/settings.json, and replaces or refuses every secret in every
  * file. `secrets` is the names of the person's own secrets. Lists every problem rather than the first.
  */
 export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<string>): Scrubbed {
+  return scrub(files, secrets, "replace");
+}
+
+/**
+ * Pure. What refuses a bundle's files, each named by its path under the home: the test scrubSetup runs, with the JSON
+ * walk on every `.json` file. A bundle carries no `${NAME}`, so a secret under the name of one of the person's own
+ * secrets is refused too. No file is changed. Lists every problem rather than the first.
+ */
+export function bundleSecrets(files: readonly SetupUpload[], secrets: ReadonlySet<string>): readonly string[] {
+  const result = scrub(files, secrets, "refuse");
+  return result.kind === "refused" ? result.problems : [];
+}
+
+/** `replace` puts `${NAME}` for a secret under the name of one of `secrets`, and `refuse` refuses it as any other. */
+function scrub(files: readonly SetupUpload[], secrets: ReadonlySet<string>, own: "replace" | "refuse"): Scrubbed {
   const problems: string[] = [];
   const leftOut: SetupKeyLeftOut[] = [];
   const replaced: SetupReplaced[] = [];
   /** Each file's values already refused by their key, held in memory only, so the token-shape pass does not refuse them a second time. */
   const refused = new Map<string, Set<string>>();
+  /** The `.json` files JSON.parse does not read, such as one with comments, whose lines the prose pass reads instead. */
+  const unread = new Set<string>();
   const replace = (path: string, at: string, key: string, value: string): string => {
     if (!isSecret(key, value, secrets)) return value;
-    if (secrets.has(key)) {
+    if (own === "replace" && secrets.has(key)) {
       replaced.push({ path, key: at, secret: key });
       return `\${${key}}`;
     }
-    problems.push(unmapped(path, at, key));
+    problems.push(own === "replace" ? unmapped(path, at, key) : `~/${path}: ${at} holds what looks like a secret, and a plugin's or a skill's files carry none, not even one of yours. Remove it from the file`);
     refused.set(path, (refused.get(path) ?? new Set()).add(value));
     return value;
   };
 
   const scrubbed = files.map(({ path, content }): SetupUpload => {
-    if (path === ".claude/settings.json") {
+    if (own === "replace" && path === ".claude/settings.json") {
       let settings: unknown;
       try {
         settings = JSON.parse(content);
@@ -147,14 +181,16 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
         if (why !== undefined) leftOut.push({ path, key, why });
         return why === undefined;
       }));
-      const walk = (value: unknown, at: string, key: string): unknown =>
-        typeof value === "string" ? replace(path, at, key, value)
-        // A number may be a password or a PIN, and its replacement is the string `${NAME}`.
-        : typeof value === "number" ? (replace(path, at, key, String(value)) === String(value) ? value : `\${${key}}`)
-        : Array.isArray(value) ? value.map((item, i) => walk(item, `${at}[${i}]`, key))
-        : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, at === "" ? k : `${at}.${k}`, k)]))
-        : value;
-      return { path, content: `${JSON.stringify(walk(kept, "", ""), null, 2)}\n` };
+      return { path, content: `${JSON.stringify(walkJson(kept, (at, key, value) => replace(path, at, key, value)), null, 2)}\n` };
+    }
+    // Only a bundle has a `.json` file but settings.json, and refuses rather than replaces, so the file stays as it is.
+    if (path.endsWith(".json")) {
+      try {
+        walkJson(JSON.parse(content), (at, key, value) => replace(path, at, key, value));
+      } catch {
+        unread.add(path);
+      }
+      return { path, content };
     }
     if (path.endsWith(".toml")) {
       return { path, content: content.replace(tomlPair, (whole, before: string, keys: string, eq: string, literal: string, at: number) => {
@@ -172,7 +208,7 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
 
   // A token's shape the passes above did not reach is refused here, and in prose a secret-sounding key's value.
   for (const { path, content } of scrubbed) {
-    const prose = path.endsWith(".md");
+    const prose = path.endsWith(".md") || unread.has(path);
     content.split("\n").forEach((line, i) => {
       for (const [, , key, value] of prose ? line.matchAll(prosePair) : []) {
         if (isSecret(key!, value!, secrets, line)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);

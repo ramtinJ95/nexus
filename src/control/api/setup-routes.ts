@@ -1,9 +1,14 @@
+import { isDeepStrictEqual } from "node:util";
 import { HttpError } from "../http-error.ts";
 import type { People } from "../people.ts";
 import { Refusal } from "../refusal.ts";
 import type { SetupStore } from "../setups.ts";
-import type { Person } from "../../ids.ts";
-import { maxSetupBytes, maxSetupFiles, setupRoutes as routes, type SetupKeyLeftOut, type SetupStored, type SetupSync, type SetupUpload } from "../../contract/setup.ts";
+import { isBundleId, type Person } from "../../ids.ts";
+import {
+  maxBundleBodyChars, maxBundleFiles, maxBundleBytes, maxSetupBytes, maxSetupFiles, setupRoutes as routes,
+  type BundleFile, type BundleLeftOut, type BundleRef, type SetupBundle, type SetupKeyLeftOut, type SetupStored, type SetupSync, type SetupUpload,
+} from "../../contract/setup.ts";
+import { bundleFaults, bundleIdOf, bundleSummary } from "../../setup-bundle.ts";
 import { uploadFaults } from "../../setup-scrub.ts";
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import type { Caller, Policy } from "./access.ts";
@@ -20,15 +25,41 @@ const soloInstall = () => new Refusal("conflict", "a solo install keeps no setup
 
 const isText = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
 
-/** A body that is `{"files": [{path, content}], "leftOut": [{path, key, why}]}` and nothing else. A schema's refusal would quote a value, which may be a file's content. */
+const keyed = (value: unknown, keys: string): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).sort().join() === keys;
+
+/** `{"id", "plugins", "skills", "leftOut"}`, or null. Its plugins and skills are checked against the bundle it names. */
+function bundleRefOf(value: unknown): BundleRef | null | undefined {
+  if (value === null) return null;
+  if (!keyed(value, "id,leftOut,plugins,skills") || !isBundleId(value.id) || !Array.isArray(value.plugins) || !Array.isArray(value.skills)) return undefined;
+  const leftOk = (l: unknown): l is BundleLeftOut => (keyed(l, "what,why") || keyed(l, "path,what,why")) && isText(l.what, 512) && isText(l.why, 512) && (l.path === undefined || isText(l.path, 1024));
+  if (!Array.isArray(value.leftOut) || value.leftOut.length > maxBundleFiles || !value.leftOut.every(leftOk)) return undefined;
+  return value as unknown as BundleRef;
+}
+
+/**
+ * A body that is `{"files": [{path, content}], "leftOut": [{path, key, why}], "bundle": {...} | null}` and nothing else.
+ * A schema's refusal would quote a value, which may be a file's content.
+ */
 function syncOf(body: unknown): SetupSync {
-  const { files, leftOut } = typeof body === "object" && body !== null && !Array.isArray(body) && Object.keys(body).sort().join() === "files,leftOut" ? body as { files?: unknown; leftOut?: unknown } : {};
-  const fileOk = (f: unknown): f is SetupUpload => typeof f === "object" && f !== null && Object.keys(f).sort().join() === "content,path" && isText((f as SetupUpload).path, 256) && isText((f as SetupUpload).content, maxSetupBytes);
-  const leftOk = (l: unknown): l is SetupKeyLeftOut => typeof l === "object" && l !== null && Object.keys(l).sort().join() === "key,path,why" && isText((l as SetupKeyLeftOut).path, 256) && isText((l as SetupKeyLeftOut).key, 256) && isText((l as SetupKeyLeftOut).why, 512);
-  if (!Array.isArray(files) || !files.every(fileOk) || !Array.isArray(leftOut) || leftOut.length > 64 || !leftOut.every(leftOk)) {
-    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...]} and nothing else');
+  const { files, leftOut, bundle } = keyed(body, "bundle,files,leftOut") ? body : {};
+  const fileOk = (f: unknown): f is SetupUpload => keyed(f, "content,path") && isText(f.path, 256) && isText(f.content, maxSetupBytes);
+  const leftOk = (l: unknown): l is SetupKeyLeftOut => keyed(l, "key,path,why") && isText(l.path, 256) && isText(l.key, 256) && isText(l.why, 512);
+  const ref = bundleRefOf(bundle);
+  if (!Array.isArray(files) || !files.every(fileOk) || !Array.isArray(leftOut) || leftOut.length > 64 || !leftOut.every(leftOk) || ref === undefined) {
+    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null} and nothing else');
   }
-  return { files, leftOut };
+  return { files, leftOut, bundle: ref };
+}
+
+/** A body that is a SetupBundle and nothing else, each file with an `executable` that is only ever true. */
+function bundleOf(body: unknown): SetupBundle {
+  const pluginOk = (p: unknown) => keyed(p, "id,version") && isText(p.id, 256) && isText(p.version, 256);
+  const fileOk = (f: unknown): f is BundleFile => (keyed(f, "content,path") || (keyed(f, "content,executable,path") && f.executable === true)) && isText(f.path, 1024) && isText(f.content, maxBundleBytes);
+  if (!keyed(body, "files,plugins,skills") || !Array.isArray(body.plugins) || !body.plugins.every(pluginOk) || !Array.isArray(body.skills) || !body.skills.every((skill) => isText(skill, 256))
+    || !Array.isArray(body.files) || !body.files.every(fileOk)) {
+    throw new HttpError(400, 'the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else');
+  }
+  return body as unknown as SetupBundle;
 }
 
 function checked(sync: SetupSync): SetupSync {
@@ -53,8 +84,23 @@ export function setupRoutes(kit: Pick<ApiKit, "personAs">, people: People, store
     on(routes.show, own("read their own setup"), async (_, r) => ok(await view(personFor(r, "read their own setup")))),
     on(routes.sync, own("sync their own setup"), async (_, r) => {
       const person = personFor(r, "sync their own setup");
-      await store.sync(person, checked(syncOf(await r.body())), now());
+      const sync = checked(syncOf(await r.body()));
+      const ref = sync.bundle;
+      const held = ref === null ? null : await store.bundle(person, ref.id);
+      if (ref !== null && held === null) throw new Refusal("conflict", `${person} holds no bundle ${ref.id}, so the setup was not stored. Run nexus setup sync again`);
+      if (ref !== null && !isDeepStrictEqual({ plugins: ref.plugins, skills: ref.skills }, bundleSummary(held!.bundle, ref.leftOut))) {
+        throw new HttpError(400, `the setup was not stored: its plugins and skills are not those of bundle ${ref.id}`);
+      }
+      await store.sync(person, { ...sync, bundle: ref === null ? null : { ...ref, bytes: held!.bytes, sha256: held!.sha256 } }, now());
       return ok(await view(person));
+    }),
+    on(routes.bundle, own("upload their own bundle of plugins and skills"), async (_, r) => {
+      const person = personFor(r, "upload their own bundle of plugins and skills");
+      const bundle = bundleOf(await r.body(undefined, maxBundleBodyChars));
+      const faults = bundleFaults(bundle);
+      if (faults.length > 0) throw new HttpError(400, `the bundle was not stored: ${faults.join("; ")}`);
+      const id = bundleIdOf(bundle);
+      return ok({ id, ...await store.putBundle(person, bundle, id) });
     }),
     on(routes.person, { role: "admin", action: readPerson, solo: { role: "person", action: readPerson } }, async ({ person }) => {
       if (!people.shared) throw soloInstall();

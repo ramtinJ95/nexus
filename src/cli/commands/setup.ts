@@ -1,17 +1,35 @@
 import { ownRoutes } from "../../contract/own.ts";
-import { maxSetupBytes, setupFiles, setupRoutes, type SetupStored } from "../../contract/setup.ts";
+import { maxBundleBodyChars, maxSetupBytes, setupFiles, setupRoutes, type BundleLeftOut, type SetupStored } from "../../contract/setup.ts";
+import { bundleSummary } from "../../setup-bundle.ts";
 import { scrubSetup } from "../../setup-scrub.ts";
-import { readSetup } from "../setup-capture.ts";
+import { readBundle, readSetup } from "../setup-capture.ts";
 import { UsageError } from "../transport.ts";
 import { request, table, type Command } from "../kit.ts";
 
 const listHelp = setupFiles.map((file) => `      ~/${file.path}${"folder" in file ? "/**/*.md" : ""}: ${file.what}`);
 
+const leftOutLine = (l: BundleLeftOut) => `  ${l.path === undefined ? l.what : `${l.path} of ${l.what}`}: ${l.why}`;
+
+/** The bundle's plugins, each saying whether it brings hooks and which left-out files its manifests name, its skills, and what was left out of it. */
+function bundleText(bundle: NonNullable<SetupStored["bundle"]>): string[] {
+  const plugin = (p: NonNullable<SetupStored["bundle"]>["plugins"][number]) => [
+    `  claude plugin ${p.id} ${p.version}`,
+    ...p.hooks === true ? [", brings hooks, which run beside Nexus's own"] : [],
+    ...p.needs === undefined ? [] : [`; its manifest names ${p.needs.join(", ")}, which ${p.needs.length === 1 ? "was" : "were"} left out, so it may not work in a pylon`],
+  ].join("");
+  return [
+    `Plugins and skills, in bundle ${bundle.id} of ${bundle.bytes} bytes gzipped:`,
+    ...bundle.plugins.map(plugin),
+    ...bundle.skills.map((skill) => `  skill ${skill}`),
+    ...bundle.leftOut.length === 0 ? [] : ["Left out of the bundle:", ...bundle.leftOut.map(leftOutLine)],
+  ];
+}
+
 function storedText(stored: SetupStored): string {
-  if (stored.files.length === 0) return `${stored.person} has no setup stored. Run nexus setup sync on their own machine`;
-  const files = table(["Path", "Bytes", "Changed"], stored.files.map((f) => [`~/${f.path}`, String(f.bytes), new Date(f.changedAt).toISOString()]));
+  if (stored.files.length === 0 && stored.bundle === null) return `${stored.person} has no setup stored. Run nexus setup sync on their own machine`;
+  const files = stored.files.length === 0 ? [] : [table(["Path", "Bytes", "Changed"], stored.files.map((f) => [`~/${f.path}`, String(f.bytes), new Date(f.changedAt).toISOString()])).trimEnd()];
   const leftOut = stored.leftOut.length === 0 ? [] : ["Left out:", ...stored.leftOut.map((l) => `  ~/${l.path} ${l.key}: ${l.why}`)];
-  return [`The setup of ${stored.person}, which each of their pylons gets from its start:`, files.trimEnd(), ...leftOut].join("\n");
+  return [`The setup of ${stored.person}, which each of their pylons gets from its start:`, ...files, ...leftOut, ...stored.bundle === null ? [] : bundleText(stored.bundle)].join("\n");
 }
 
 export const setupCommands: Readonly<Record<string, Command>> = {
@@ -21,7 +39,10 @@ export const setupCommands: Readonly<Record<string, Command>> = {
       "    upload your own config files, which each pylon of yours gets from its start, in place of what you stored before.",
       "    It reads these files of your home and nothing else, so it never reads a credentials file:",
       ...listHelp,
-      "    A secret value in them is replaced by ${NAME}, NAME being one of your own secrets (nexus secret set); any other refuses the upload",
+      "    A secret value in them is replaced by ${NAME}, NAME being one of your own secrets (nexus secret set); any other refuses the upload.",
+      "    It also packs the Claude Code plugins you enabled and the skills in ~/.claude/skills into one bundle, which your pylons enable",
+      "    beside the image's own. It reads ~/.claude/plugins/installed_plugins.json, ~/.claude/settings.json and those plugins' and skills'",
+      "    folders. A file that is not text is left out, and any secret in their files refuses the upload, one of your own secrets too",
     ],
     args: [0, 0],
     async run(api, _, __, ___, { io }) {
@@ -30,20 +51,32 @@ export const setupCommands: Readonly<Record<string, Command>> = {
       // Asked first, so a solo install refuses before any file is read.
       await request(api, setupRoutes.show, {});
       const own = await request(api, ownRoutes.list, {});
+      const secrets = new Set(own.secrets.map((s) => s.name));
       const read = await readSetup(home);
-      const scrubbed = read.kind === "read" ? scrubSetup(read.files, new Set(own.secrets.map((s) => s.name))) : read;
-      if (scrubbed.kind === "refused") {
-        return { json: { problems: scrubbed.problems }, text: `Nothing was uploaded:\n${scrubbed.problems.map((p) => `  ${p}\n`).join("")}`.trimEnd(), exit: "invalid" };
+      const scrubbed = read.kind === "read" ? scrubSetup(read.files, secrets) : read;
+      const packed = await readBundle(home, secrets);
+      const problems = [...scrubbed.kind === "refused" ? scrubbed.problems : [], ...packed.kind === "refused" ? packed.problems : []];
+      if (scrubbed.kind === "refused" || packed.kind === "refused") {
+        return { json: { problems }, text: `Nothing was uploaded:\n${problems.map((p) => `  ${p}\n`).join("")}`.trimEnd(), exit: "invalid" };
       }
-      const body = { files: scrubbed.files, leftOut: scrubbed.leftOut };
-      const size = Buffer.byteLength(JSON.stringify(body), "utf8");
+      const files = { files: scrubbed.files, leftOut: scrubbed.leftOut };
+      const size = Buffer.byteLength(JSON.stringify(files), "utf8");
       if (size > maxSetupBytes) {
         const largest = [...scrubbed.files].sort((a, b) => b.content.length - a.content.length).slice(0, 3).map((f) => `~/${f.path}`);
         return { json: { problems: [`the sync is ${size} bytes`] }, text: `Nothing was uploaded: the sync is ${size} bytes, over the ${maxSetupBytes} one sync carries. The largest files are ${largest.join(", ")}`, exit: "invalid" };
       }
-      const stored = await request(api, setupRoutes.sync, { body });
+      const empty = packed.bundle.plugins.length === 0 && packed.bundle.skills.length === 0;
+      const chars = JSON.stringify(packed.bundle).length;
+      if (!empty && chars > maxBundleBodyChars) {
+        return { json: { problems: [`the bundle is ${chars} characters of JSON`] }, text: `Nothing was uploaded: the bundle is ${chars} characters of JSON, over the ${maxBundleBodyChars} one upload carries`, exit: "invalid" };
+      }
+      // The bundle first, so the files' sync names one the control plane already holds.
+      const put = empty ? null : await request(api, setupRoutes.bundle, { body: packed.bundle });
+      const bundle = put === null ? null : { id: put.id, ...bundleSummary(packed.bundle, packed.leftOut), leftOut: packed.leftOut };
+      const stored = await request(api, setupRoutes.sync, { body: { ...files, bundle } });
       const replaced = scrubbed.replaced.length === 0 ? [] : ["Replaced by the name of your secret:", ...scrubbed.replaced.map((r) => `  ~/${r.path} ${r.key}: \${${r.secret}}`)];
-      return { json: { ...stored, replaced: scrubbed.replaced }, text: ["Synced. A running pylon keeps the setup it started with.", storedText(stored), ...replaced].join("\n") };
+      const unbundled = bundle === null && packed.leftOut.length > 0 ? ["No plugin or skill was bundled. Left out:", ...packed.leftOut.map(leftOutLine)] : [];
+      return { json: { ...stored, replaced: scrubbed.replaced }, text: ["Synced. A running pylon keeps the setup it started with.", storedText(stored), ...replaced, ...unbundled].join("\n") };
     },
   },
   "setup show": {

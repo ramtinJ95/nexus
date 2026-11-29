@@ -17,8 +17,7 @@ import type { LoginKind } from "../contract/logins.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import type { Log } from "./log-once.ts";
 import type { LoginStore, Owned } from "./logins.ts";
-import type { SetupStore } from "./setups.ts";
-import type { SetupUpload } from "../contract/setup.ts";
+import type { FrozenSetup, SetupStore } from "./setups.ts";
 import type { OwnerReach } from "./project.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
@@ -43,7 +42,7 @@ const labelOf = (name: string) => {
  * What a start boots with: the owner's store as read once, what it adds to the pylon, the git identity of their GitHub
  * login, and the config files they synced, which the pylon keeps for life.
  */
-export interface StartLogins { owned: Owned; identity: GitIdentity; reach: OwnerReach; setup: readonly SetupUpload[] }
+export interface StartLogins { owned: Owned; identity: GitIdentity; reach: OwnerReach; setup: FrozenSetup }
 
 export interface OwnerLogins {
   /** Refused, naming each login, when the owner lacks one. */
@@ -54,7 +53,7 @@ export interface OwnerLogins {
   close(): Promise<void>;
 }
 
-export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned">; setups: Pick<SetupStore, "files">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret">>; log: Log }): OwnerLogins {
+export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret">>; log: Log }): OwnerLogins {
   const { registry, logins, setups, probes, log } = options;
   /** Each node's latest snapshot, numbered in the order they arrive, so a handoff is judged only by one that came after it. */
   const latest = new Map<NodeName, { seq: number; observation: Pick<NodeObservation, "probeBootId" | "pylons"> }>();
@@ -133,7 +132,7 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         throw new Refusal("conflict", `${owner} has no ${missing.map((kind) => loginNames[kind]).join(" or ")} login, and on a shared install a pylon boots with its owner's own logins and never a shared one. Run ${missing.map((kind) => `nexus login ${kind}`).join(" and ")} first`, "no-login");
       }
       const reach = { hosts: owned.hosts, secrets: owned.secrets.map(({ name, hosts }) => ({ name, hosts, owner: true as const })) };
-      return { owned, identity: owned.github!.identity, reach, setup: await setups.files(owner) };
+      return { owned, identity: owned.github!.identity, reach, setup: await setups.frozen(owner) };
     },
     async hand(node, pylonId, owner, owned) {
       await hand(node, pylonId, owner, owned, [...kinds.map((kind) => ownerGrants[kind].name), ...owned.secrets.map((secret) => secret.name)]);

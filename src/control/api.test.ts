@@ -725,6 +725,7 @@ test("the route table holds the routes it always has, and each path matches one 
     "PUT ^\\/v1\\/own\\/hosts\\/([^/]+)$ person: add a host for their own pylons",
     "PUT ^\\/v1\\/own\\/secrets\\/([^/]+)$ person: set a secret for their own pylons",
     "PUT ^\\/v1\\/own\\/setup$ person: sync their own setup",
+    "PUT ^\\/v1\\/own\\/setup\\/bundle$ person: upload their own bundle of plugins and skills",
     "PUT ^\\/v1\\/release$ deployer: deploy",
   ]);
   const routes = [["GET", /^\/v1\/health$/] as const, ...table];

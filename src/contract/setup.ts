@@ -1,5 +1,6 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import { route } from "./route.ts";
+import type { BundleId } from "../ids.ts";
 
 /**
  * The only list of what `nexus setup sync` reads, as paths under the engineer's home. A file is read only when it is on
@@ -32,8 +33,8 @@ export const setupLeftOut: Readonly<Record<string, string>> = {
   awsAuthRefresh: "it runs a program for a credential, and a pylon signs in with its owner's own nexus login",
   awsCredentialExport: "it runs a program for a credential, and a pylon signs in with its owner's own nexus login",
   otelHeadersHelper: "it runs a program for a credential, and a pylon signs in with its owner's own nexus login",
-  enabledPlugins: "plugins are not synced yet, and the image's own stay enabled",
-  extraKnownMarketplaces: "plugins are not synced yet, and the image's own stay enabled",
+  enabledPlugins: "the plugins come in the bundle nexus setup sync packs, which a pylon enables beside the image's own",
+  extraKnownMarketplaces: "the plugins come in the bundle nexus setup sync packs, which a pylon enables beside the image's own",
 };
 
 /** Whether `path` is one `nexus setup sync` may upload: a listed file, or a .md file under a listed folder, with no `.` or `..` part. */
@@ -47,16 +48,58 @@ export function isSetupPath(path: string): boolean {
 export interface SetupUpload { path: string; content: string }
 /** A key the capture left out of a file, and why. Never its value. */
 export interface SetupKeyLeftOut { path: string; key: string; why: string }
-export interface SetupSync { files: readonly SetupUpload[]; leftOut: readonly SetupKeyLeftOut[] }
-/** What is stored for a person, as every route answers it: no file's content. `changedAt` is when a sync last changed that file, in ms since the epoch. */
+/** `bundle` names one the person put before the sync, or is null when they have no plugins or skills. */
+export interface SetupSync { files: readonly SetupUpload[]; leftOut: readonly SetupKeyLeftOut[]; bundle: BundleRef | null }
+/**
+ * What is stored for a person, as every route answers it: no file's content. `changedAt` is when a sync last changed
+ * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's.
+ */
 export interface SetupStored {
   person: string;
   files: readonly { path: string; bytes: number; changedAt: number }[];
   leftOut: readonly SetupKeyLeftOut[];
+  bundle: (BundleRef & { bytes: number }) | null;
 }
+
+/**
+ * What a bundle carries at most: its files' text summed as UTF-8 bytes, and its files. One engineer's measured setup is
+ * 6.3 MB in 640 files. A pylon's boot is handed the gzipped bundle in base64 parts beside its other boot files, and the
+ * control plane reads the upload whole, so the limit keeps both a few tens of MiB at most.
+ */
+export const maxBundleBytes = 16 << 20;
+export const maxBundleFiles = 4096;
+/** The characters of a bundle's upload, its files' text in JSON, which escapes some characters. */
+export const maxBundleBodyChars = 2 * maxBundleBytes;
+
+/** One file of a bundle: its path inside the bundle, its UTF-8 text, and whether it is executable. */
+export interface BundleFile { path: string; content: string; executable?: true }
+/**
+ * The Claude Code plugins and skills of an engineer's own machine, which `nexus setup sync` packs. Canonical: plugins
+ * sorted by ID, skills sorted, files sorted by path, each at `plugins/<marketplace>/<name>/<path>` or
+ * `skills/<name>/<path>`. A plugin's ID is `<name>@<marketplace>`.
+ */
+export interface SetupBundle {
+  plugins: readonly { id: string; version: string }[];
+  skills: readonly string[];
+  files: readonly BundleFile[];
+}
+/**
+ * What the capture left out, and why: a plugin or skill a leave-out rule names, a skill turned off, or one file of a
+ * plugin or skill (`what`) by its path inside it, such as one that is not text.
+ */
+export interface BundleLeftOut { what: string; why: string; path?: string }
+/**
+ * A bundled plugin as the person is shown it: `hooks` when it brings hooks of its own, which run in the pylon beside
+ * Nexus's, and `needs` for the files left out of it that its own manifests name, so it may not work in a pylon.
+ */
+export interface BundlePlugin { id: string; version: string; hooks?: true; needs?: readonly string[] }
+/** What a sync says of the bundle it uploaded, and what is stored of it: never a file's content. */
+export interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: readonly string[]; leftOut: readonly BundleLeftOut[] }
 
 export const setupRoutes = {
   show: route<SetupStored>()("GET", "/v1/own/setup"),
   sync: route<SetupStored, SetupSync>()("PUT", "/v1/own/setup"),
+  /** Its body is larger than any other route's, up to maxBundleBytes of text in JSON. */
+  bundle: route<{ id: BundleId; bytes: number }, SetupBundle>()("PUT", "/v1/own/setup/bundle"),
   person: route<SetupStored>()("GET", "/v1/people/{person}/setup"),
 } as const;

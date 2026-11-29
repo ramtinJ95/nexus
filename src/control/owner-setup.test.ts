@@ -16,7 +16,7 @@ const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const bob = tailnet.bob.UserProfile!.LoginName as Person;
 const people = peopleOf({ [alice]: "admin", [bob]: "engineer" });
 const line = "alice-wrote-this-0001";
-const sync = { files: [{ path: ".claude/CLAUDE.md", content: `${line}\n` }, { path: ".claude/rules/style.md", content: "short sentences\n" }], leftOut: [] };
+const sync = { files: [{ path: ".claude/CLAUDE.md", content: `${line}\n` }, { path: ".claude/rules/style.md", content: "short sentences\n" }], leftOut: [], bundle: null };
 
 async function shared(t: Parameters<typeof testApi>[0]) {
   let caller: WhoisAnswer = tailnet.alice;
@@ -59,7 +59,7 @@ test("a pylon keeps the files of its start for life, as the loop renders its ove
   const s = await shared(t);
   await s.call("PUT", "/v1/own/setup", sync);
   const { pylonId } = await s.start(tailnet.alice);
-  await s.call("PUT", "/v1/own/setup", { files: [{ path: ".claude/CLAUDE.md", content: "a later sync\n" }], leftOut: [] });
+  await s.call("PUT", "/v1/own/setup", { files: [{ path: ".claude/CLAUDE.md", content: "a later sync\n" }], leftOut: [], bundle: null });
   const pylon = s.registry.threads.pylon(pylonId)!;
   const again = pylonLive(pylon, s.registry.projects.project("acme" as ProjectId)!, []);
   assert.deepEqual(again.overlay, pylon.live.overlay, "the loop's render matches the start's, so it sends the pylon nothing new");

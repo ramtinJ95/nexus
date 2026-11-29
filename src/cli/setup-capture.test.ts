@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tempDir } from "../test-support/kit.ts";
-import { readSetup, type SetupIo } from "./setup-capture.ts";
+import { readBundle, readSetup, type SetupIo } from "./setup-capture.ts";
+import { bundleIdOf } from "../setup-bundle.ts";
 
 /** Every token file of Claude Code and Codex, mode 000, so a read of one fails, besides the call it records. */
 const credentials = [".claude/.credentials.json", ".codex/auth.json", ".codex/.credentials.json", ".claude.json"];
@@ -109,4 +110,118 @@ test("a file over the overlay's 1 MiB limit is refused by name, and nothing is r
 
 test("a home with none of the listed files has nothing to sync", async (t) => {
   assert.deepEqual(await readSetup(await tempDir("nexus-setup-empty-", t)), { kind: "read", files: [] });
+});
+
+const pluginDir = ".claude/plugins/cache/alice-tools/hello/1.0.0";
+const github = `ghp_${"a".repeat(36)}`;
+
+/** A home with Claude Code's own record of two enabled plugins, one of them nexus's, one plugin turned off, and four skills. */
+async function pluginHome(t: import("node:test").TestContext) {
+  const engineer = await engineerHome(t);
+  const { put } = engineer;
+  const install = (id: string, path: string) => [{ scope: "user", installPath: join(engineer.home, path), version: "1.0.0", installedAt: "2026-11-01T00:00:00.000Z" }].map((i) => [id, [i]]);
+  await put(".claude/plugins/installed_plugins.json", JSON.stringify({ version: 2, plugins: Object.fromEntries([
+    ...install("hello@alice-tools", pluginDir), ...install("nexus@claude-mods", ".claude/plugins/cache/claude-mods/nexus/1.0.0"), ...install("off@alice-tools", ".claude/plugins/cache/alice-tools/off/1.0.0"),
+  ]) }));
+  await put(".claude/settings.json", JSON.stringify({ model: "sonnet", enabledPlugins: { "hello@alice-tools": true, "nexus@claude-mods": true, "off@alice-tools": false }, skillOverrides: { quiet: "off" } }));
+  await put(`${pluginDir}/.claude-plugin/plugin.json`, '{"name": "hello"}\n');
+  await put(`${pluginDir}/.mcp.json`, '{"mcpServers": {"hello": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/server"}}}\n');
+  await put(`${pluginDir}/hooks/hooks.json`, '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/hello"}]}]}}\n');
+  await put(`${pluginDir}/bin/hello`, "#!/bin/sh\necho hello\n");
+  await chmod(join(engineer.home, pluginDir, "bin/hello"), 0o755);
+  await writeFile(join(engineer.home, pluginDir, "bin/server"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 1]));
+  await writeFile(join(engineer.home, pluginDir, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff]));
+  await put(`${pluginDir}/.in_use`, "");
+  await put(".claude/plugins/cache/claude-mods/nexus/1.0.0/README.md", "nexus\n");
+  await put(".claude/plugins/cache/alice-tools/off/1.0.0/README.md", "off\n");
+  for (const skill of ["teach", "anki-cards", "quiet"]) await put(`.claude/skills/${skill}/SKILL.md`, `${skill}\n`);
+  await put(".claude/skills/teach/notes/one.md", "one\n");
+  await put(".claude/skills/scratch/notes.md", "no SKILL.md, so no skill\n");
+  return engineer;
+}
+
+test("the bundle holds the enabled plugins and the skills, and leaves out what the image's rules name, a skill turned off and each file that is not text, by path", async (t) => {
+  const { home, io, calls } = await pluginHome(t);
+  const packed = await readBundle(home, new Set(), io);
+  assert.equal(packed.kind, "packed", JSON.stringify(packed));
+  if (packed.kind !== "packed") return;
+  assert.deepEqual(packed.bundle.plugins, [{ id: "hello@alice-tools", version: "1.0.0" }]);
+  assert.deepEqual(packed.bundle.skills, ["teach"]);
+  assert.deepEqual(packed.bundle.files.map((f) => [f.path, f.executable === true]), [
+    ["plugins/alice-tools/hello/.claude-plugin/plugin.json", false],
+    ["plugins/alice-tools/hello/.mcp.json", false],
+    ["plugins/alice-tools/hello/bin/hello", true],
+    ["plugins/alice-tools/hello/hooks/hooks.json", false],
+    ["skills/teach/SKILL.md", false],
+    ["skills/teach/notes/one.md", false],
+  ]);
+  assert.deepEqual(packed.leftOut, [
+    { what: "claude plugin hello@alice-tools", path: "bin/server", why: "it is not UTF-8 text, and a bundle carries text only" },
+    { what: "claude plugin hello@alice-tools", path: "logo.png", why: "it is not UTF-8 text, and a bundle carries text only" },
+    { what: "claude plugin nexus@claude-mods", why: "recursive inside a pylon" },
+    { what: "skill anki-cards", why: "Mac-only" },
+    { what: "skill quiet", why: "skillOverrides turns it off" },
+  ]);
+  assert.equal(packed.id, bundleIdOf(packed.bundle));
+  const opened = calls.filter((c) => c.startsWith("read ") || c.startsWith("list "));
+  assert.ok(opened.every((c) => /^(read|list) \.claude\/(plugins\/installed_plugins\.json|settings\.json|skills|plugins\/cache\/alice-tools\/hello\/|skills\/teach)/.test(c)), opened.join("\n"));
+});
+
+test("the same setup gives the same bundle ID however its folders list their files", async (t) => {
+  const { home, io } = await pluginHome(t);
+  const first = await readBundle(home, new Set(), io);
+  const again = await readBundle(home, new Set(), io);
+  const reversed = await readBundle(home, new Set(), { ...io, readdir: (async (path: string) => (await readdir(path)).reverse()) as SetupIo["readdir"] });
+  assert.ok(first.kind === "packed" && again.kind === "packed" && reversed.kind === "packed");
+  assert.equal(again.id, first.id);
+  assert.equal(reversed.id, first.id);
+  assert.deepEqual(reversed.bundle, first.bundle, "the bundle is canonical");
+});
+
+test("a secret in a plugin's or skill's file refuses the bundle, naming the file and the key, even one under the name of the person's own secret", async (t) => {
+  const { home, io, put } = await pluginHome(t);
+  await put(`${pluginDir}/.mcp.json`, JSON.stringify({ mcpServers: { hello: { env: { MCP_TOKEN: "alice-mcp-made-up-0000", DOCS_API_KEY: "docs-made-up-0000" } } } }));
+  await put(".claude/skills/teach/notes/one.md", `export GH=${github}\n`);
+  const refused = await readBundle(home, new Set(["MCP_TOKEN"]), io);
+  assert.deepEqual(refused, { kind: "refused", problems: [
+    `~/${pluginDir}/.mcp.json: mcpServers.hello.env.MCP_TOKEN holds what looks like a secret, and a plugin's or a skill's files carry none, not even one of yours. Remove it from the file`,
+    `~/${pluginDir}/.mcp.json: mcpServers.hello.env.DOCS_API_KEY holds what looks like a secret, and a plugin's or a skill's files carry none, not even one of yours. Remove it from the file`,
+    "~/.claude/skills/teach/notes/one.md: line 1 holds what looks like a secret under GH. Remove it from the file",
+    "~/.claude/skills/teach/notes/one.md: line 1 holds what looks like a token. Remove it from the file",
+  ] });
+});
+
+test("a link to a file inside its folder is followed, one to a folder or outside is left out, and one through a credentials file refuses the bundle", async (t) => {
+  const { home, io, put } = await pluginHome(t);
+  await symlink("hello", join(home, pluginDir, "bin/hi"));
+  await symlink(join(home, ".claude/skills/teach/notes"), join(home, pluginDir, "notes"));
+  await symlink(join(home, ".claude/CLAUDE.md"), join(home, pluginDir, "memory.md"));
+  const packed = await readBundle(home, new Set(), io);
+  assert.equal(packed.kind, "packed", JSON.stringify(packed));
+  if (packed.kind !== "packed") return;
+  assert.deepEqual(packed.bundle.files.find((f) => f.path.endsWith("bin/hi")), { path: "plugins/alice-tools/hello/bin/hi", content: "#!/bin/sh\necho hello\n", executable: true });
+  assert.deepEqual(packed.leftOut.filter((l) => l.path === "notes" || l.path === "memory.md").map((l) => l.why), [
+    `it is a link to ${join(await realpath(home), ".claude/CLAUDE.md")}, outside the folder`,
+    "it is a link to a folder, which a bundle does not follow",
+  ]);
+  await symlink(join(home, ".claude/.credentials.json"), join(home, pluginDir, "token.json"));
+  await put(".claude/skills/linked/SKILL.md", "linked\n");
+  const refused = await readBundle(home, new Set(), io);
+  assert.equal(refused.kind, "refused");
+  assert.match(refused.kind === "refused" ? refused.problems.join("\n") : "", /token\.json is a link through .*\.credentials\.json, a credentials file/);
+});
+
+test("a plugin installed outside ~/.claude/plugins and a bundle over its limit are refused by name", async (t) => {
+  const { home, io, put } = await pluginHome(t);
+  const installed = JSON.parse(await readFile(join(home, ".claude/plugins/installed_plugins.json"), "utf8"));
+  installed.plugins["hello@alice-tools"][0].installPath = join(home, "elsewhere/hello");
+  await put("elsewhere/hello/README.md", "hello\n");
+  await put(".claude/plugins/installed_plugins.json", JSON.stringify(installed));
+  assert.deepEqual(await readBundle(home, new Set(), io), { kind: "refused", problems: [`claude plugin hello@alice-tools: its installPath ${join(home, "elsewhere/hello")} is not a folder under ~/.claude/plugins, which is all nexus setup sync reads of a plugin`] });
+
+  const big = await pluginHome(t);
+  for (let i = 0; i < 5; i++) await big.put(`.claude/skills/teach/big-${i}.md`, "x".repeat(3_400_000));
+  const over = await readBundle(big.home, new Set(), big.io);
+  assert.equal(over.kind, "refused");
+  assert.match(over.kind === "refused" ? over.problems[0]! : "", /^the bundle is 170\d{5} bytes of files, over the 16777216 a bundle carries\. The largest files are ~\/\.claude\/skills\/teach\/big-/);
 });
