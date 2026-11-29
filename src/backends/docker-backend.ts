@@ -37,7 +37,7 @@ import { serialQueue } from "../single-flight.ts";
 import { processStream } from "../process-stream.ts";
 import { installFileCommand, shellQuote as q } from "../shell.ts";
 import type { BootInputs, LiveSpec } from "../protocol/spawn.ts";
-import { type CheckpointId, type ImageId, isImageId, isTemplateId, type PortableArtifactId, type PylonId, type TemplateId } from "../ids.ts";
+import { type BundleId, type CheckpointId, type ImageId, isImageId, isTemplateId, type PortableArtifactId, type PylonId, type TemplateId } from "../ids.ts";
 import { pausedSessionsSchema, type PausedSession } from "../protocol/observations.ts";
 import { publicUrls } from "../public-urls.ts";
 import { diskBytes } from "../node-base/disk-bytes.ts";
@@ -97,7 +97,7 @@ export interface DockerBackendOptions {
   labels?: Readonly<Record<string, string>>;
   /** The host previews are published on, which each previewed service's PUBLIC_URL names. */
   previewHost?: string;
-  /** The artifact store for templates. Omitted: the backend builds, boots and holds no templates. */
+  /** The artifact store for templates and bundles. Omitted: the backend builds, boots and holds no templates, and boots no pylon whose owner has a bundle. */
   artifacts?: string;
   /** Gives each new container a NEXUS_API that dockerHostBridge(port) answers. Omitted: containers have no NEXUS_API. */
   hostBridgePort?: number;
@@ -341,9 +341,13 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     if (store === null) throw new JobFailure("invalid", "this Docker backend has no artifact store, so it has no templates");
     return store;
   }
-  /** Docker images stand in for Nexus images and are configured per node, so only templates move or go. */
+  /** Docker images stand in for Nexus images and are configured per node, so only templates and bundles move, and only templates go. */
+  function stored(id: PortableArtifactId): TemplateId | BundleId {
+    if (isImageId(id)) throw new JobFailure("invalid", `the Docker backend's images are configured Docker images, so ${id} is neither copied nor dropped`);
+    return id;
+  }
   function templateId(id: PortableArtifactId): TemplateId {
-    if (!isTemplateId(id)) throw new JobFailure("invalid", `the Docker backend's images are configured Docker images, so ${id} is neither copied nor dropped`);
+    if (!isTemplateId(id)) throw new JobFailure("invalid", `the Docker backend drops only templates, and ${id} is none`);
     return id;
   }
 
@@ -378,13 +382,13 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       if (isImageId(id)) return options.images[id] !== undefined && await imagePresent(options.images[id]);
       return store !== null && await store.manifest(id) !== null;
     },
-    manifest: (id) => templates().manifest(templateId(id)),
-    export: (id) => templates().export(templateId(id)),
+    manifest: (id) => templates().manifest(stored(id)),
+    export: (id) => templates().export(stored(id)),
     import(manifest, stream, signal) {
-      templateId(manifest.id);
+      stored(manifest.id);
       return templates().import(manifest, stream, signal);
     },
-    bytes: async (id) => store !== null && isTemplateId(id) && existsSync(store.path(id)) ? diskBytes(store.path(id)) : null,
+    bytes: async (id) => store !== null && !isImageId(id) && existsSync(store.path(id)) ? diskBytes(store.path(id)) : null,
     // Pylons booted from the template keep its layers, so nothing on the node depends on its tag.
     async drop(id) {
       const template = templateId(id);

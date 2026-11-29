@@ -121,12 +121,12 @@ test("garbage drops aged templates that are not their project's newest ready one
   const checkpoint: CheckpointId = "ckpt-t1-1";
   const templates = [young, aged, agedOnOldImage, onlyOfItsProject, building, failed];
   const held: ArtifactId[] = [
-    image, oldImage, agedImage, unknownImage, checkpoint,
+    image, oldImage, agedImage, unknownImage, checkpoint, "bnd-0123456789ab",
     young.id, aged.id, agedOnOldImage.id, onlyOfItsProject.id, building.id, failed.id, unknownTemplate,
   ];
   assert.deepEqual(garbage(held, templates, { imageBuildNode: node, current: image }, now), [
     unknownImage, aged.id, agedOnOldImage.id, failed.id, unknownTemplate,
-  ]);
+  ], "a bundle is never garbage, so no cleanup offers it");
 });
 
 test("garbage leaves a directory name that is no image or template ID, which no drop job may name", () => {

@@ -370,7 +370,7 @@ test("build and drop jobs reach the backend, and one that names a checkpoint or 
   }
   assert.deepEqual(fake.calls, [`drop ${image}`, `build-template ${template}`, `build-image ${image} on ${node}`]);
   const checkpoint = envelope({ kind: "drop-artifact", artifact: "ckpt-unit-1" } as unknown as Job, node, Date.now());
-  assert.deepEqual(await client.submit(checkpoint), { rejected: "invalid", message: "envelope.job.artifact: expected an image or template ID, and no job drops a checkpoint" });
+  assert.deepEqual(await client.submit(checkpoint), { rejected: "invalid", message: "envelope.job.artifact: expected an image, template or bundle ID, and no job drops a checkpoint" });
   const outside = [
     { kind: "drop-artifact", artifact: "tpl-x/../../pylons" },
     { kind: "fetch-artifact", artifact: "img-x/..", from: node, sha256: "0".repeat(64) },
@@ -380,7 +380,7 @@ test("build and drop jobs reach the backend, and one that names a checkpoint or 
   ];
   for (const job of outside) {
     const reply = await client.submit(envelope(job as unknown as Job, node, Date.now()));
-    assert.ok("rejected" in reply && reply.rejected === "invalid" && /^envelope\.job\.[a-z.]+: expected an? (image or template|template|image|artifact) ID/.test(reply.message ?? ""), JSON.stringify(reply));
+    assert.ok("rejected" in reply && reply.rejected === "invalid" && /^envelope\.job\.[a-z.]+: expected an? (image, template or bundle|template|image|artifact) ID/.test(reply.message ?? ""), JSON.stringify(reply));
   }
   assert.equal(fake.calls.length, 3, "nothing outside the store reached the backend");
 });
@@ -401,7 +401,7 @@ test("a peer probe fetches an artifact as its manifest in a header and its archi
   assert.deepEqual(await fetchAs(probeNodeId, template, "f".repeat(64)), { refused: refusal });
   assert.deepEqual(logged.filter((line) => line.startsWith("artifact ")), [`artifact ${template}: refused a copy: ${refusal}`], "a refusal is logged with its reason, and no copy broke off");
   await assert.rejects(fetchAs("nOTHER" as TailnetNodeId), { code: "forbidden" }, "the fetching probe checks who answered");
-  await assert.rejects(fetchAs(probeNodeId, "tpl-ffffffffffff"), /HTTP 404: this node holds no image or template tpl-ffffffffffff/);
+  await assert.rejects(fetchAs(probeNodeId, "tpl-ffffffffffff"), /HTTP 404: this node holds no image, template or bundle tpl-ffffffffffff/);
   callAs(controlPlane);
   await assert.rejects(fetchAs(probeNodeId), /HTTP 403/, "only a peer probe may copy artifacts");
 });

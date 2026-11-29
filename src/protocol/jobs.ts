@@ -175,7 +175,7 @@ const jobSchema = z.discriminatedUnion("kind", [
     artifact: z.string().pipe(z.custom<ArtifactId>(isArtifactId, "expected an artifact ID")),
     from: nodeNameSchema, sha256,
   }),
-  z.looseObject({ kind: z.literal("drop-artifact"), artifact: z.string().pipe(z.custom<PortableArtifactId>(isPortableArtifactId, "expected an image or template ID, and no job drops a checkpoint")) }),
+  z.looseObject({ kind: z.literal("drop-artifact"), artifact: z.string().pipe(z.custom<PortableArtifactId>(isPortableArtifactId, "expected an image, template or bundle ID, and no job drops a checkpoint")) }),
 ]) satisfies z.ZodType<Job>;
 
 const timestamp = z.string().min(1).refine((t) => !Number.isNaN(Date.parse(t)), "expected a timestamp");

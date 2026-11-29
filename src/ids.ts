@@ -38,13 +38,18 @@ export type ImageId = `img-${string}`;
  * not one key: the same key built twice, or on two nodes at once, gives two IDs, so a node's bytes under one ID never change.
  */
 export type TemplateId = `tpl-${string}`;
+/**
+ * bnd-<sha256 of the canonical SetupBundle>[:12], a person's Claude Code plugins and skills. The same setup gives the
+ * same ID on any machine, so two people with one setup share its bytes on a node.
+ */
+export type BundleId = `bnd-${string}`;
 /** ckpt-<thread id>-<n>, minted by the control plane for each pause, or ckpt-<thread id>-shutdown-<epoch ms> by a probe draining for its node's shutdown. */
 export type CheckpointId = `ckpt-${string}`;
-export type ArtifactId = ImageId | TemplateId | CheckpointId;
+export type ArtifactId = ImageId | TemplateId | BundleId | CheckpointId;
 /** What drop-artifact may name. A checkpoint leaves a node only through delete of its pylon. */
 export type PortableArtifactId = Exclude<ArtifactId, CheckpointId>;
 /**
- * Image and template IDs as the control plane mints them, a kind and a few lowercase letters or digits. They
+ * Image, template and bundle IDs as the control plane mints them, a kind and a few lowercase letters or digits. They
  * name directories in a node's artifact store, so an ID with a separator or a dot is refused before it is used.
  */
 /** The ID for a sha256 hex digest of what the image or template is built from. */
@@ -52,7 +57,9 @@ export const imageIdFrom = (sha256: string): ImageId => `img-${sha256.slice(0, 1
 export const templateIdFrom = (sha256: string): TemplateId => `tpl-${sha256.slice(0, 12)}`;
 export const isImageId = (id: unknown): id is ImageId => typeof id === "string" && /^img-[a-z0-9]{1,40}$/.test(id);
 export const isTemplateId = (id: unknown): id is TemplateId => typeof id === "string" && /^tpl-[a-z0-9]{1,40}$/.test(id);
-export const isPortableArtifactId = (id: unknown): id is PortableArtifactId => isImageId(id) || isTemplateId(id);
+export const bundleIdFrom = (sha256: string): BundleId => `bnd-${sha256.slice(0, 12)}`;
+export const isBundleId = (id: unknown): id is BundleId => typeof id === "string" && /^bnd-[0-9a-f]{12}$/.test(id);
+export const isPortableArtifactId = (id: unknown): id is PortableArtifactId => isImageId(id) || isTemplateId(id) || isBundleId(id);
 
 /** A tailnet machine name, which is one DNS label. `auto` is what `start --node auto` asks for, so no node may be named it. */
 export const isNodeName = (name: unknown): name is NodeName => typeof name === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(name) && name !== "auto";

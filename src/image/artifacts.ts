@@ -13,16 +13,18 @@ import { PassThrough, Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { JobFailure } from "../protocol/jobs.ts";
-import type { ArtifactManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
+import type { ArtifactManifest, BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { readJson } from "../node-base/json-file.ts";
-import { type ImageId, isImageId, isPortableArtifactId, type PortableArtifactId } from "../ids.ts";
+import { type BundleId, type ImageId, isBundleId, isImageId, isPortableArtifactId, type PortableArtifactId } from "../ids.ts";
 import { parseArtifactManifest } from "../protocol/artifacts.ts";
 
 const execFileAsync = promisify(execFile);
 
 /** Each kind's manifest file. It stays out of the archive, because it holds the archive's sha256. */
-export const manifestFiles = { image: "image.json", template: "template.json" } as const;
-const manifestFileOf = (id: PortableArtifactId) => isImageId(id) ? manifestFiles.image : manifestFiles.template;
+export const manifestFiles = { image: "image.json", template: "template.json", bundle: "bundle.json" } as const;
+export const manifestFileOf = (id: PortableArtifactId) => isImageId(id) ? manifestFiles.image : isBundleId(id) ? manifestFiles.bundle : manifestFiles.template;
+/** A bundle's archive, the gzipped SetupBundle, which every backend keeps as it came. */
+export const bundleArchive = "bundle.json.gz";
 
 /**
  * The sparse archive peers fetch: every file of an artifact directory except its manifest, as a byte-stable
@@ -73,7 +75,7 @@ export function fileCodec(name: string): ArtifactCodec {
   };
 }
 
-type ManifestOf<I extends PortableArtifactId> = I extends ImageId ? ImageManifest : TemplateManifest;
+type ManifestOf<I extends PortableArtifactId> = I extends ImageId ? ImageManifest : I extends BundleId ? BundleManifest : TemplateManifest;
 
 export interface ArtifactDirectory {
   readonly root: string;
@@ -93,11 +95,14 @@ export interface ArtifactDirectory {
   drop(id: PortableArtifactId, dependents: readonly string[]): Promise<void>;
 }
 
+/** `codec` packs the images and templates. A bundle is its archive file alone, whatever the backend. */
 export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactDirectory {
   const checked = (id: PortableArtifactId) => {
-    if (!isPortableArtifactId(id)) throw new JobFailure("invalid", `${JSON.stringify(id)} is not an image or template ID`);
+    if (!isPortableArtifactId(id)) throw new JobFailure("invalid", `${JSON.stringify(id)} is not an image, template or bundle ID`);
     return id;
   };
+  const bundles = fileCodec(bundleArchive);
+  const codecOf = (id: PortableArtifactId) => isBundleId(id) ? bundles : codec;
   const path = (id: PortableArtifactId) => join(root, checked(id));
   const partialOf = (id: PortableArtifactId) => `${path(id)}.partial`;
   const archiveOf = (id: PortableArtifactId) => `${partialOf(id)}.archive`;
@@ -141,7 +146,7 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
       await mkdir(partial, { recursive: true, mode: 0o700 });
       try {
         const unhashed = await fill(partial);
-        const published = { ...unhashed, id, sha256: await sha256Of(codec.pack(partial, manifestFileOf(id), signal)) } as ManifestOf<typeof id>;
+        const published = { ...unhashed, id, sha256: await sha256Of(codecOf(id).pack(partial, manifestFileOf(id), signal)) } as ManifestOf<typeof id>;
         await writeManifest(partial, published);
         await rename(partial, path(id));
         return published;
@@ -153,7 +158,7 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
     async export(id) {
       const held = await manifest(id);
       if (held === null) throw new JobFailure("artifact-missing", `this node holds no ${id}`);
-      return { manifest: held, stream: codec.pack(path(id), manifestFileOf(id)) };
+      return { manifest: held, stream: codecOf(id).pack(path(id), manifestFileOf(id)) };
     },
 
     async import(incoming, stream, signal) {
@@ -177,7 +182,7 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
         const sha256 = hash.digest("hex");
         if (sha256 !== incoming.sha256) throw new JobFailure("backend", `the copy of ${id} hashes to ${sha256}, not ${incoming.sha256}, so it was thrown away`);
         await mkdir(partial, { mode: 0o700 });
-        await codec.unpack(archive, partial);
+        await codecOf(id).unpack(archive, partial);
         // Gone before the rename, so a crash never strands an archive beside a held artifact, whose retried fetch never imports.
         await rm(archive, { force: true });
         await writeManifest(partial, incoming);

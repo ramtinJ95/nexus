@@ -359,7 +359,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       return send(res, 200, JSON.stringify({ observedAt: publishedAt! } satisfies GitReadReply), "application/json");
     },
     async manifest(_req, res, { artifact }) {
-      if (!isPortableArtifactId(artifact)) return send(res, 400, `${JSON.stringify(artifact)} is not an image or template ID`);
+      if (!isPortableArtifactId(artifact)) return send(res, 400, `${JSON.stringify(artifact)} is not an image, template or bundle ID`);
       const manifest = await backend.artifacts.manifest(artifact);
       return manifest === null ? send(res, 404, `this node holds no ${artifact}`) : send(res, 200, JSON.stringify(manifest), "application/json");
     },
@@ -408,7 +408,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     async fetchArtifact(req, res, { artifact: id }) {
       const wanted = new URL(req.url ?? "/", "http://probe").searchParams.get("sha256");
       if (wanted === null) return send(res, 400, "name the sha256 the copy must have, as ?sha256=");
-      if (!isPortableArtifactId(id) || !await backend.artifacts.has(id)) return send(res, 404, `this node holds no image or template ${id}. A checkpoint never leaves its node`);
+      if (!isPortableArtifactId(id) || !await backend.artifacts.has(id)) return send(res, 404, `this node holds no image, template or bundle ${id}. A checkpoint never leaves its node`);
       const held = await backend.artifacts.manifest(id);
       if (held !== null && held.sha256 !== wanted) {
         const reason = `this node holds ${id} with sha256 ${held.sha256}, and the fetch asks for ${wanted}`;

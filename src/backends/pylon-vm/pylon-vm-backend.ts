@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { chmod, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { artifactDirectory, manifestFiles, tarCodec } from "../../image/artifacts.ts";
+import { artifactDirectory, manifestFileOf, manifestFiles, tarCodec } from "../../image/artifacts.ts";
 import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type SecretSource, type VmBackend } from "../backend.ts";
 import { JobFailure } from "../../protocol/jobs.ts";
 import { buildImage as buildPylonImage } from "../../image/build.ts";
@@ -412,7 +412,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
 
   const artifacts: ArtifactStore = {
     list: () => store.list(),
-    has: async (id) => existsSync(join(store.path(id), manifestFiles[isImageId(id) ? "image" : "template"])),
+    has: async (id) => existsSync(join(store.path(id), manifestFileOf(id))),
     manifest: (id) => store.manifest(id),
     export: (id) => store.export(id),
     // A template is a disk over its image, so its image is held until the template is published, where drop sees it.
