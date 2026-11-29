@@ -118,6 +118,7 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 | `mp-23` | A start that does not fit waits in line | `mp-22` | `src/control/placement.ts`, `src/control/threads.ts`, `src/control/loop.ts` |
 | `mp-24` | The installer makes a shared install | `mp-02`, `mp-21` | `deploy/install.sh`, `src/deploy/setup.ts`, `deploy/README.md` |
 | `mp-25` | The guard lets downloads from `github.com` through | `mp-15` | `src/pylon-vm/github-guard.ts` and its test |
+| `mp-26` | A review's pylons wait in the same line | `mp-23` | `src/control/threads.ts`, `src/control/placement.ts`, `src/control/gate.ts`, `src/control/review.ts` |
 | `ops-1` | The office machine can run pylons | nothing | none |
 | `ops-2` | The company tailnet tags the node and admits the engineers | nothing | the company infrastructure repository |
 | `ops-3` | The shared install runs from `multiplayer` | `mp-21`, `mp-24`, `ops-1`, `ops-2` | none |
@@ -131,11 +132,12 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 - After `mp-09`: `mp-10`, `mp-11`, `mp-12`, `mp-13`, and `mp-16` are independent. `mp-10` and `mp-15` both edit `src/pylon-vm/network.ts`, so `mp-15` follows `mp-10`.
 - `mp-23` and `mp-24` came from [what the office checks found](multiplayer-office-machine.md). `mp-23` follows `mp-22` and edits the same admission code, so it does not run beside `mp-20`, which also names `src/control/placement.ts`. `mp-24` is independent of every slice still open.
 - `mp-25` came from the operator's review of `mp-15`. It edits the guard module and its test, which no slice still open names.
+- `mp-26` came from the build of `mp-23`, which left a review's pylons outside the line. It edits `src/control/threads.ts` and `src/control/placement.ts`, so it does not run beside `mp-20`.
 - Two slices that name the same file never run at the same time.
 
 ### What waits for the operator
 
-- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, and `mp-25`.
+- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, and `mp-26`.
 - Every slice that touches a path [the merge policy](merge-policy.md) reserves is held for the operator as that policy says. That covers auth, login, whois, `src/control/review.ts`, `src/control/main.ts`, and `deploy/`, so it covers most of this plan.
 - `mp-12` waits for an owner of the company's GitHub organisation to approve the App.
 
@@ -434,6 +436,18 @@ It matters for daily work. Install scripts and image builds fetch tools from `gi
 - [x] **Unit.** The recorded table gains the four reads above with the decision for each, and a write to each of the new paths, which is refused. Every earlier row of the table keeps its decision.
 - [ ] **Live.** From a VM pylon on a shared install, `curl -L` of a public release asset succeeds and the probe list of `mp-15` gives the results it gave before. This box is part of [the guard check after the install](multiplayer-office-acceptance.md#6-the-guard).
 - [x] **Perf.** None. The change adds rows to a table that every request already walks.
+
+### mp-26: a review's pylons wait in the same line
+
+The line of `mp-23` orders an engineer's starts and wakes. A review's reviewer, check, and live-check pylons start beside their builder and stay outside it. Each of their starts is refused for room and tried again on the next pass. The held starts count as room already promised, so on a full machine every one of those tries loses, and a review can wait without end. Its reviewer goes to the person after 30 minutes, and its checks wait with no deadline. The pull request of `mp-23` reported this and built nothing for it. The operator decided that a review's pylons join the line.
+
+- [ ] **Depends on.** `mp-23`.
+- [ ] **Files.** `src/control/threads.ts`, `src/control/placement.ts`, `src/control/gate.ts`, `src/control/review.ts`, and their tests. `src/control/review.ts` is a file [the landing model](../.claude/skills/verify-landing-model/SKILL.md) covers, so the model is confirmed after the merge.
+- [ ] **Change.** On a shared install a review's start that no node has memory for now is made and held on its builder's node, the way `mp-23` holds an engineer's start. It takes freed room in the same order. Its owner is the builder's owner, so it ranks by how many pylons that person runs, like any other start, and gets no rank of its own. The reviewer's 30 minutes count only the time its start is not in the line. A start refused for another reason goes to the person as today. No running pylon is paused to make room. An install without `people` is the same as today. A review that started on its own waits today while another review's check waits for room. The pull request says whether a shared install still needs that second order, and drops it there if the line already gives it.
+- [ ] **Result.** On a full machine a review waits its turn and then runs, and its thread says what it waits for.
+- [ ] **Unit.** On a shared install a reviewer start with no room is made and held, and its review is not handed to the person while the start has waited in line for more than 30 minutes. With an engineer's held start and a review's held check on one node, freed room goes in the order of `mp-23`. A reviewer start refused for a reason other than room still goes to the person. On an install without `people` a review's start with no room is tried again each pass, as today.
+- [ ] **Live.** On the two-person stack with room for two pylons, `alice` runs a builder with an open pull request and `bob` runs one thread. `alice` asks for a review. Pass when `nexus show` says the review's pylon is held for memory, and the review starts once `bob` archives his thread, with no step by hand.
+- [ ] **Perf.** `boot`. Fail above 10% over base.
 
 ### ops-1: the office machine can run pylons
 
