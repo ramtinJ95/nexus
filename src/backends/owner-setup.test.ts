@@ -239,6 +239,15 @@ test("a boot that finds neither the bundle's parts nor a copy unpacked before fa
   await assert.rejects(readFile(join(pylon.unpacked, "bundle.json")), /ENOENT/, "nothing counts as unpacked");
 });
 
+test("any other error applying the bundle fails the boot by name rather than exiting 1, which a backend ignores", async (t) => {
+  const pylon = await bundleHome(t);
+  assert.equal(pylon.boot().code, 0);
+  await rm(join(pylon.unpacked, "skills"), { recursive: true });
+  const broken = pylon.boot();
+  assert.equal(broken.code, hookFailsBoot);
+  assert.match(broken.out.split("\n").at(-1)!, new RegExp(`^own setup: bundle ${ref.id} of alice@example\\.com could not be applied: ENOENT`));
+});
+
 test("a boot whose owner synced only a bundle keeps the image's records and applies it after the dotfiles pull, and parts of a large bundle are each at most 1 MiB", () => {
   const network = { allowedHosts: [], secrets: [ownerGrants.claude, ownerGrants.github] };
   const hooks = bootHooks({ network, ownerSetup: { person: setup.person, files: [], bundle: ref } });

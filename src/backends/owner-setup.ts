@@ -74,66 +74,70 @@ const canonical = (v) => typeof v !== "object" || v === null ? v : Array.isArray
 /** settings.json as the image has it, with the bundle's plugins in place of the image's of their marketplaces. */
 let settings = null;
 if (bundle !== null) {
-  const what = "bundle " + bundle.id;
-  const parts = join(own, "bundle");
-  const dir = join(parts, bundle.id);
-  const partsOf = () => (existsSync(parts) ? readdirSync(parts) : [])
-    .filter((name) => name.startsWith(bundle.id + ".") && /^[0-9]+$/.test(name.slice(bundle.id.length + 1)))
-    .sort((a, b) => Number(a.slice(bundle.id.length + 1)) - Number(b.slice(bundle.id.length + 1)));
-  let unpacked = null;
-  if (!existsSync(join(dir, "bundle.json"))) {
-    const names = partsOf();
-    if (names.length === 0) fail(what, "this boot was handed none of its parts, and this disk holds no copy unpacked before");
-    const archive = Buffer.from(names.map((name) => readFileSync(join(parts, name), "utf8")).join(""), "base64");
-    const sha256 = createHash("sha256").update(archive).digest("hex");
-    if (sha256 !== bundle.sha256) fail(what, "its parts hash to " + sha256 + ", not " + bundle.sha256);
-    let value;
-    try { value = JSON.parse(gunzipSync(archive).toString("utf8")); } catch (err) { fail(what, "its archive is not gzipped JSON: " + err.message); }
-    const id = "bnd-" + createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex").slice(0, 12);
-    if (id !== bundle.id) fail(what, "its parts hold bundle " + id);
-    rmSync(dir, { recursive: true, force: true });
-    for (const file of value.files) {
-      if (file.path.split("/").some((part) => part === "" || part === "." || part === "..")) fail(what, file.path + " is no path inside it");
-      write(join(dir, file.path), file.content, file.executable === true ? 0o755 : 0o644);
+  try {
+    const what = "bundle " + bundle.id;
+    const parts = join(own, "bundle");
+    const dir = join(parts, bundle.id);
+    const partsOf = () => (existsSync(parts) ? readdirSync(parts) : [])
+      .filter((name) => name.startsWith(bundle.id + ".") && /^[0-9]+$/.test(name.slice(bundle.id.length + 1)))
+      .sort((a, b) => Number(a.slice(bundle.id.length + 1)) - Number(b.slice(bundle.id.length + 1)));
+    let unpacked = null;
+    if (!existsSync(join(dir, "bundle.json"))) {
+      const names = partsOf();
+      if (names.length === 0) fail(what, "this boot was handed none of its parts, and this disk holds no copy unpacked before");
+      const archive = Buffer.from(names.map((name) => readFileSync(join(parts, name), "utf8")).join(""), "base64");
+      const sha256 = createHash("sha256").update(archive).digest("hex");
+      if (sha256 !== bundle.sha256) fail(what, "its parts hash to " + sha256 + ", not " + bundle.sha256);
+      let value;
+      try { value = JSON.parse(gunzipSync(archive).toString("utf8")); } catch (err) { fail(what, "its archive is not gzipped JSON: " + err.message); }
+      const id = "bnd-" + createHash("sha256").update(JSON.stringify(canonical(value))).digest("hex").slice(0, 12);
+      if (id !== bundle.id) fail(what, "its parts hold bundle " + id);
+      rmSync(dir, { recursive: true, force: true });
+      for (const file of value.files) {
+        if (file.path.split("/").some((part) => part === "" || part === "." || part === "..")) fail(what, file.path + " is no path inside it");
+        write(join(dir, file.path), file.content, file.executable === true ? 0o755 : 0o644);
+      }
+      const markets = [...new Set(value.plugins.map((p) => p.id.slice(p.id.lastIndexOf("@") + 1)))];
+      for (const market of markets) {
+        const plugins = value.plugins.filter((p) => p.id.endsWith("@" + market)).map((p) => p.id.slice(0, p.id.lastIndexOf("@")));
+        write(join(dir, "plugins", market, ".claude-plugin", "marketplace.json"), json({ name: market, owner: { name: person }, plugins: plugins.map((name) => ({ name, source: "./" + name })) }));
+      }
+      write(join(dir, "bundle.json"), json({ id, plugins: value.plugins, skills: value.skills, files: value.files.length, unpackedAt: new Date().toISOString() }));
+      unpacked = value.files.length;
     }
-    const markets = [...new Set(value.plugins.map((p) => p.id.slice(p.id.lastIndexOf("@") + 1)))];
-    for (const market of markets) {
-      const plugins = value.plugins.filter((p) => p.id.endsWith("@" + market)).map((p) => p.id.slice(0, p.id.lastIndexOf("@")));
-      write(join(dir, "plugins", market, ".claude-plugin", "marketplace.json"), json({ name: market, owner: { name: person }, plugins: plugins.map((name) => ({ name, source: "./" + name })) }));
+    for (const name of partsOf()) rmSync(join(parts, name), { force: true });
+    const unpack = object(what, readFileSync(join(dir, "bundle.json"), "utf8"), "its bundle.json");
+    const markets = [...new Set(unpack.plugins.map((p) => p.id.slice(p.id.lastIndexOf("@") + 1)))];
+    const bundled = (id) => markets.includes(id.slice(id.lastIndexOf("@") + 1));
+    const at = (market) => join(dir, "plugins", market);
+    if (unpack.plugins.length > 0) {
+      const installed = kept(".claude/plugins/installed_plugins.json");
+      const plugins = Object.fromEntries(unpack.plugins.map((p) => [p.id, [{ scope: "user", installPath: join(at(p.id.slice(p.id.lastIndexOf("@") + 1)), p.id.slice(0, p.id.lastIndexOf("@"))), version: p.version, installedAt: unpack.unpackedAt, lastUpdated: unpack.unpackedAt }]]));
+      write(join(home, ".claude/plugins/installed_plugins.json"), json({ ...installed, version: 2, plugins: { ...without(installed.plugins, bundled), ...plugins } }));
+      const known = kept(".claude/plugins/known_marketplaces.json");
+      const ours = Object.fromEntries(markets.map((market) => [market, { source: { source: "directory", path: at(market) }, installLocation: at(market), lastUpdated: unpack.unpackedAt }]));
+      write(join(home, ".claude/plugins/known_marketplaces.json"), json({ ...without(known, (name) => markets.includes(name)), ...ours }));
+      const image = kept(".claude/settings.json");
+      settings = {
+        ...image,
+        enabledPlugins: { ...without(image.enabledPlugins, bundled), ...Object.fromEntries(unpack.plugins.map((p) => [p.id, true])) },
+        extraKnownMarketplaces: { ...without(image.extraKnownMarketplaces, (name) => markets.includes(name)), ...Object.fromEntries(markets.map((market) => [market, { source: { source: "directory", path: at(market) } }])) },
+      };
+      if (!paths.includes(".claude/settings.json")) write(join(home, ".claude/settings.json"), json(settings));
     }
-    write(join(dir, "bundle.json"), json({ id, plugins: value.plugins, skills: value.skills, files: value.files.length, unpackedAt: new Date().toISOString() }));
-    unpacked = value.files.length;
+    for (const skill of unpack.skills) {
+      const to = join(home, ".claude/skills", skill);
+      rmSync(to, { recursive: true, force: true });
+      mkdirSync(dirname(to), { recursive: true });
+      cpSync(join(dir, "skills", skill), to, { recursive: true });
+    }
+    console.log(unpacked === null
+      ? "own setup: applied bundle " + bundle.id + " of " + person + " in " + (Date.now() - started) + " ms"
+      : "own setup: unpacked bundle " + bundle.id + " of " + person + " (" + unpacked + " files) in " + (Date.now() - started) + " ms");
+    started = Date.now();
+  } catch (err) {
+    fail("bundle " + bundle.id, err.message);
   }
-  for (const name of partsOf()) rmSync(join(parts, name), { force: true });
-  const unpack = object(what, readFileSync(join(dir, "bundle.json"), "utf8"), "its bundle.json");
-  const markets = [...new Set(unpack.plugins.map((p) => p.id.slice(p.id.lastIndexOf("@") + 1)))];
-  const bundled = (id) => markets.includes(id.slice(id.lastIndexOf("@") + 1));
-  const at = (market) => join(dir, "plugins", market);
-  if (unpack.plugins.length > 0) {
-    const installed = kept(".claude/plugins/installed_plugins.json");
-    const plugins = Object.fromEntries(unpack.plugins.map((p) => [p.id, [{ scope: "user", installPath: join(at(p.id.slice(p.id.lastIndexOf("@") + 1)), p.id.slice(0, p.id.lastIndexOf("@"))), version: p.version, installedAt: unpack.unpackedAt, lastUpdated: unpack.unpackedAt }]]));
-    write(join(home, ".claude/plugins/installed_plugins.json"), json({ ...installed, version: 2, plugins: { ...without(installed.plugins, bundled), ...plugins } }));
-    const known = kept(".claude/plugins/known_marketplaces.json");
-    const ours = Object.fromEntries(markets.map((market) => [market, { source: { source: "directory", path: at(market) }, installLocation: at(market), lastUpdated: unpack.unpackedAt }]));
-    write(join(home, ".claude/plugins/known_marketplaces.json"), json({ ...without(known, (name) => markets.includes(name)), ...ours }));
-    const image = kept(".claude/settings.json");
-    settings = {
-      ...image,
-      enabledPlugins: { ...without(image.enabledPlugins, bundled), ...Object.fromEntries(unpack.plugins.map((p) => [p.id, true])) },
-      extraKnownMarketplaces: { ...without(image.extraKnownMarketplaces, (name) => markets.includes(name)), ...Object.fromEntries(markets.map((market) => [market, { source: { source: "directory", path: at(market) } }])) },
-    };
-    if (!paths.includes(".claude/settings.json")) write(join(home, ".claude/settings.json"), json(settings));
-  }
-  for (const skill of unpack.skills) {
-    const to = join(home, ".claude/skills", skill);
-    rmSync(to, { recursive: true, force: true });
-    mkdirSync(dirname(to), { recursive: true });
-    cpSync(join(dir, "skills", skill), to, { recursive: true });
-  }
-  console.log(unpacked === null
-    ? "own setup: applied bundle " + bundle.id + " of " + person + " in " + (Date.now() - started) + " ms"
-    : "own setup: unpacked bundle " + bundle.id + " of " + person + " (" + unpacked + " files) in " + (Date.now() - started) + " ms");
-  started = Date.now();
 }
 for (const path of paths) {
   let text;
