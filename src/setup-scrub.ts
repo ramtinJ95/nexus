@@ -33,11 +33,6 @@ function keySaysSecret(key: string): boolean {
  */
 export function isSecret(key: string, value: string, secrets: ReadonlySet<string> = new Set()): boolean {
   if (reference.test(value)) return false;
-  // The name of an environment variable, under a key that says so, as Codex's bearer_token_env_var and env_key are, or one of the person's own secrets.
-  if (/^[A-Z_][A-Z0-9_]*$/.test(value) && (/env/i.test(key) || secrets.has(value))) return false;
-  // A header such as `Bearer ${MCP_TOKEN}`, which holds a scheme's word and references alone.
-  const unreferenced = value.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, "");
-  if (unreferenced !== value && /^\s*(?:[A-Za-z]+\s*)?$/.test(unreferenced)) return false;
   if (tokenShape.test(value) || secrets.has(key)) return true;
   return keySaysSecret(key) && !/^(?:~\/|\.\.?\/|https?:\/\/)/.test(value);
 }
@@ -57,6 +52,23 @@ function tomlText(written: string): string {
 
 /** A `key: value` or `key = value` in prose, whose value is one run of at least 8 characters, so `{ token: string }` is not one. */
 const prosePair = /(["'`]?)([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;}]{8,})/g;
+
+/**
+ * Codex's fields whose value names an environment variable rather than holding a credential: bearer_token_env_var and
+ * env_key themselves, and each header of an env_http_headers table. Only there is such a name not a secret.
+ */
+const codexEnvFields = new Set(["bearer_token_env_var", "env_key"]);
+/** A header of an http_headers table that holds only a scheme and one reference, such as `Bearer ${MCP_TOKEN}`. */
+const headerReference = /^(?:Bearer|Basic|Token) \$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
+
+/** The table a TOML pair at `at` is in: the inline table it opens on its line, or else the last `[table]` above it, by its last key. */
+function tomlParent(content: string, at: number): string | undefined {
+  const line = content.slice(content.lastIndexOf("\n", at - 1) + 1, at);
+  const inline = /([A-Za-z0-9_-]+)[ \t]*=[ \t]*\{[^}]*$/.exec(line);
+  if (inline !== null) return inline[1];
+  const headers = [...content.slice(0, at).matchAll(/^[ \t]*\[+([^\]\n]+)\]+[ \t]*$/gm)];
+  return headers.at(-1)?.[1]!.split(".").at(-1)!.trim().replace(/^(["'])(.*)\1$/, "$2");
+}
 
 /** One secret the capture replaced, by the file, the key and the person's secret it now names. */
 export interface SetupReplaced { path: string; key: string; secret: string }
@@ -124,6 +136,9 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
       return { path, content: content.replace(tomlPair, (whole, before: string, keys: string, eq: string, literal: string, at: number) => {
         const key = tomlText(keys.split(".").at(-1)!.trim());
         const value = tomlText(literal);
+        const parent = tomlParent(content, at + before.length);
+        const envName = /^[A-Z_][A-Z0-9_]*$/.test(value) && (codexEnvFields.has(key) || parent === "env_http_headers");
+        if (envName || (parent === "http_headers" && headerReference.test(value))) return whole;
         const kept = replace(path, `line ${content.slice(0, at).split("\n").length}, ${key}`, key, value);
         return kept === value ? whole : `${before}${keys}${eq}"${kept}"`;
       }) };

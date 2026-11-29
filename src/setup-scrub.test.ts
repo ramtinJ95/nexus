@@ -79,6 +79,13 @@ test("a number under a secret's name is replaced or refused, and a name of an en
   const mapped = scrubSetup([{ path: ".claude/settings.json", content: JSON.stringify({ env: { PASSWORD: 123456789, MAX_TURNS: 5 } }) }], new Set(["PASSWORD"]));
   assert.deepEqual(mapped.kind === "scrubbed" ? JSON.parse(mapped.files[0]!.content) : null, { env: { PASSWORD: "${PASSWORD}", MAX_TURNS: 5 } });
   assert.equal(scrubSetup([{ path: ".codex/config.toml", content: 'http_headers = { Authorization = "Bearer abc-literal-0001" }\n' }], new Set(["MCP_TOKEN"])).kind, "refused", "a literal bearer is still refused");
+  const literals = scrubSetup([
+    { path: ".claude/settings.json", content: JSON.stringify({ env: { ENV_API_KEY: "PRIVATEVALUE", PASSWORD: "secret${HOME}" } }) },
+    { path: ".codex/config.toml", content: 'ENV_TOKEN = "PRIVATEVALUE"\n[mcp_servers.docs.http_headers]\nAuthorization = "Bearer${MCP_TOKEN}"\nX-Key = "secret ${MCP_TOKEN}"\n' },
+  ], new Set(["ENV_API_KEY", "PASSWORD", "ENV_TOKEN", "Authorization", "X-Key"]));
+  assert.deepEqual(literals.kind === "scrubbed" ? literals.replaced.map((r) => r.key) : literals, ["env.ENV_API_KEY", "env.PASSWORD", "line 1, ENV_TOKEN", "line 3, Authorization", "line 4, X-Key"], "an upper-case literal or a reference beside a word is a value, outside Codex's reference fields");
+  const tabled = scrubSetup([{ path: ".codex/config.toml", content: '[mcp_servers.docs.env_http_headers]\n"X-Key" = "MCP_TOKEN"\n[mcp_servers.docs.http_headers]\nAuthorization = "Bearer ${MCP_TOKEN}"\n' }], new Set(["MCP_TOKEN"]));
+  assert.deepEqual(tabled.kind === "scrubbed" ? tabled.replaced : tabled, [], "Codex's reference fields as tables keep their names and references");
 });
 
 test("a reference, a path, a URL or a setting that only mentions tokens is not a secret", () => {
