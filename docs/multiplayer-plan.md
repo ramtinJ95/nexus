@@ -143,13 +143,13 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 
 ### main-1: a landing deploys only when its base is the release branch
 
-- [ ] **Base.** `main`, not `multiplayer`.
+- [x] **Base.** `main`, not `multiplayer`.
 - [ ] **Files.** `src/control/landing.ts`, its test.
-- [ ] **Change.** A landing sets the desired release only when the pull request's base is the branch the deployer releases from.
-- [ ] **Result.** A pull request merged into another branch of the Nexus repository lands and starts no deploy.
-- [ ] **Unit.** A landing whose base is `multiplayer` leaves the desired release unchanged. A landing whose base is `main` sets it as before.
-- [ ] **Live.** On the operator's install, land a no-op pull request into a scratch branch. Pass when `nexus deploy --wait` reports the release unchanged and a landing into `main` queued behind it is not held.
-- [ ] **Perf.** `check`. Fail above 10% over base.
+- [x] **Change.** A landing sets the desired release only when the pull request's base is the branch the deployer releases from.
+- [x] **Result.** A pull request merged into another branch of the Nexus repository lands and starts no deploy.
+- [x] **Unit.** A landing whose base is `multiplayer` leaves the desired release unchanged. A landing whose base is `main` sets it as before.
+- [ ] **Live.** On the operator's install, land a no-op pull request into a scratch branch. Pass when `nexus deploy --wait` reports the release unchanged and a landing into `main` queued behind it is not held. The first half passed on 2026-11-26: Nexus landed #703 into a scratch branch and the desired release stayed as it was. The second half has not run.
+- [x] **Perf.** `check`. Fail above 10% over base.
 
 ### mp-00: the two-person stack, the probe, and the arc's own migration list
 
@@ -381,9 +381,9 @@ Three limits of this guard, each handled elsewhere:
 
 ### mp-21: the deployer follows a configured release branch
 
-- [ ] **Depends on.** Nothing.
+- [x] **Depends on.** Nothing.
 - [ ] **Files.** `src/deploy/install.ts`, `src/control/api/release-routes.ts`, `deploy/install.sh`, `deploy/README.md`.
-- [ ] **Change.** The deployer installs only a commit that is an ancestor of `origin/main`. A setting names the release branch, with `main` as the default. Writing `people` moved to `mp-24`, because `people` did not exist when this slice was built.
+- [x] **Change.** The deployer installs only a commit that is an ancestor of `origin/main`. A setting names the release branch, with `main` as the default. Writing `people` moved to `mp-24`, because `people` did not exist when this slice was built.
 - [ ] **Result.** A shared install releases from `multiplayer`. Every other install is unchanged.
 - [x] **Unit.** With the setting at `multiplayer`, a commit on `multiplayer` installs and a commit only on `main` is refused. With no setting, today's tests pass.
 - [ ] **Live.** On a fresh machine, install with the release branch set to `multiplayer` and run `nexus deploy`. Pass when the running release is the head of `multiplayer` and every service reports healthy.
