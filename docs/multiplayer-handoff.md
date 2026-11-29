@@ -8,14 +8,14 @@ This repository is public. Keep every output from the office in a private note, 
 
 | What | State |
 | --- | --- |
-| `multiplayer` | ada90730, which contains `main` |
-| Slices merged | 24 of 28: `mp-00` to `mp-11`, `mp-14` to `mp-19`, `mp-21` to `mp-26` |
+| `multiplayer` | 5c403b4d, which contains `main` |
+| Slices merged | 25 of 28: `mp-00` to `mp-11`, `mp-14` to `mp-19`, `mp-21` to `mp-27` |
 | The pilot set | Every slice of it is merged |
-| Building now | `mp-20`, plugins and skills, and `mp-27`, a reviewer that never boots still goes to the person |
+| Building now | `mp-20`, plugins and skills |
 | Not started | `mp-13`, and `mp-12`, which waits for the organisation owner |
-| The plan's boxes | 138 of 231 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
+| The plan's boxes | 145 of 231 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
 
-The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 24 merged slices, 15 have an open Live box, and most of those can only be met there.
+The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 25 merged slices, 15 have an open Live box, and most of those can only be met there.
 
 Three slices merged after the steps below were written, and each changes what the office machine does:
 
@@ -152,7 +152,6 @@ Decisions to take there, because only the office shows the facts:
 
 | Slice | State | Note |
 | --- | --- | --- |
-| `mp-27`, a reviewer that never boots still goes to the person | Building | Until it merges, a review whose reviewer is held for a missing login or an offline node stays in review with no deadline. The reviewer's thread shows that its boot is held |
 | `mp-20`, plugins and skills | Building | |
 | `mp-13`, Codex inside a pylon | Not started | Prototype first, as the plan says |
 | `mp-12`, GitHub App tokens | Waits for the organisation owner | A rotated token reaches a running pylon only after its probe restarts. An App token lasts 8 hours, so this slice adds the push on change |
@@ -166,6 +165,8 @@ Found on the way, with no slice in the plan yet:
 - A project edit may still name a grant that only an owner gives. It is ignored at boot, and the edit does not refuse it.
 - A removed person's running pylons keep their tokens until an admin archives the threads.
 - The second half of `main-1`'s live box has not run.
+- A review's check that is held for its owner's cap, not for memory, counts that wait toward its 60 minutes. The builder of `mp-27` read this in `src/control/gate.ts`. No run has shown it.
+- A restart of the control plane gives every waiting reviewer its three hours again, because the moment a reviewer left the line is kept in memory.
 
 ## How a slice goes from a brief to a merge
 
