@@ -61,8 +61,11 @@ function tomlText(written: string): string {
   }
 }
 
-/** A `key: value` or `key = value` in prose, whose value is one run of at least 8 characters, so `{ token: string }` is not one. */
-const prosePair = /(["'`]?)([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;}]{8,})/g;
+/**
+ * A `key: value` or `key = value` in prose, whose value is one run of at least 8 characters, so `{ token: string }` is
+ * not one. A key starts where a run of key characters does, so a long run is read once rather than from each of its characters.
+ */
+const prosePair = /(["'`]?)(?<![A-Za-z0-9_.-])([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;}]{8,})/g;
 
 /**
  * Codex's fields whose value names an environment variable rather than holding a credential: bearer_token_env_var and

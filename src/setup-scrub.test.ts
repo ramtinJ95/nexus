@@ -113,6 +113,13 @@ test("a run of words in angle brackets is a placeholder a document writes, and a
   assert.equal(isSecret("apiKey", `<${github}>`), true);
 });
 
+test("a long line of prose is read in time proportional to its length", () => {
+  const started = Date.now();
+  const result = scrubSetup([{ path: ".claude/rules/long.md", content: `${"x".repeat(1 << 20)}\npassword: hunter2hunter2\n` }], new Set());
+  assert.ok(Date.now() - started < 2_000, `a 1 MiB line took ${Date.now() - started} ms`);
+  assert.deepEqual(result, { kind: "refused", problems: ["~/.claude/rules/long.md: line 2 holds what looks like a secret under password. Remove it from the file"] });
+});
+
 test("a settings.json that is not a JSON object is refused before upload, and the control plane refuses what the capture would not send", () => {
   assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: "[1]" }], new Set()), { kind: "refused", problems: ["~/.claude/settings.json is not a JSON object"] });
   assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: "{" }], new Set()), { kind: "refused", problems: ["~/.claude/settings.json is not JSON"] });
