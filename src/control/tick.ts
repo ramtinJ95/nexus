@@ -35,6 +35,8 @@ export interface PylonRecord {
    * settles a broken instance at most once, and a later breakage still waits for a human.
    */
   retrying: PlanInput["retrying"];
+  /** When its first spawn succeeded. Absent until then, which keeps its thread wanting it (ActivityFacts.awaitingFirstBoot). */
+  bootedAt?: number;
 }
 
 export function newPylonRecord(fields: Omit<PylonRecord, "pauses" | "submitted" | "attempts" | "failed" | "retrying">): PylonRecord {
@@ -201,6 +203,7 @@ async function settle(pylon: PylonRecord, ctx: TickContext, observation: NodeObs
   pylon.attempts = noAttempts;
   pylon.retrying = false;
   if (status.kind === "pause") pylon.pauses += 1;
+  if (status.kind === "spawn") pylon.bootedAt ??= Date.now();
   return null;
 }
 

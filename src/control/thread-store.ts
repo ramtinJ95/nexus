@@ -143,6 +143,7 @@ function pylonRow(r: Row): StoredPylon {
     attempts: json(r.attempts),
     failed: r.failed as string | null,
     retrying: r.retrying === 1,
+    ...r.booted_at == null ? {} : { bootedAt: r.booted_at as number },
   };
 }
 
@@ -333,6 +334,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       WHERE a.thread IN (SELECT value FROM json_each(?)) AND a.state = 'session.waiting' AND a.started_at IS NOT NULL AND a.updated_at > ? GROUP BY a.thread`)
       .all(ids, clock() - sessionActivityTtlMs).flatMap((r) => ((r.heard as number | null) ?? -Infinity) < (cuts.get(r.thread as ThreadId) ?? -Infinity) ? [] : [[r.thread as ThreadId, r.at as number] as const]));
     const archived = new Map(sql("SELECT * FROM thread_archives WHERE thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => [r.thread as ThreadId, r]));
+    const unbooted = new Set(sql("SELECT thread FROM pylons WHERE booted_at IS NULL AND thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => r.thread as ThreadId));
     const backedUp = backedUpAt();
     const stops = claudeStops(rows.map((r) => r.id as ThreadId).filter((id) => !live.has(id)), cuts);
     const held = rows.map((r) => r.id as ThreadId);
@@ -352,6 +354,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         ...(typeof wait?.message === "string" ? { sessionWaitingMessage: wait.message } : {}),
         ...(starts.length === 0 ? {} : { workingSince: Math.min(...starts) }), ...stops.get(thread.id),
         ...(archive === undefined ? {} : archiveFacts(archive, backedUp)),
+        ...(unbooted.has(thread.id) ? { awaitingFirstBoot: true } : {}),
       };
     });
     const facts = participants.flatMap((p) => p.facts === undefined ? [] : [p.facts(threads)]);
@@ -795,6 +798,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
           thread.setup === undefined ? null : JSON.stringify(thread.setup), thread.standingRules === undefined ? null : JSON.stringify(thread.standingRules));
         sql(`INSERT INTO pylons (id, thread, node, boot, first_boot, live, live_hash, pauses, submitted, attempts, failed, retrying)
           VALUES ($id, $thread, $node, $boot, $firstBoot, $live, $liveHash, $pauses, $submitted, $attempts, $failed, $retrying)`).run(pylonParams(pylon));
+        if (pylon.bootedAt !== undefined) sql("UPDATE pylons SET booted_at = ? WHERE id = ?").run(pylon.bootedAt, pylon.pylonId);
         if (claude !== undefined) addWorker(thread.id, claude.prompt, claude.model ?? defaultClaudeModel);
         if (key !== undefined) saveStartKey(key, thread.id);
       });
@@ -974,6 +978,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         if (previous === undefined) throw new Error(`no pylon ${saved.pylonId} to save`);
         sql(`UPDATE pylons SET thread = $thread, node = $node, boot = $boot, first_boot = $firstBoot, live = $live,
           live_hash = $liveHash, pauses = $pauses, submitted = $submitted, attempts = $attempts, failed = $failed, retrying = $retrying WHERE id = $id`).run(pylonParams(saved));
+        // Set once, by the save of the first spawn that succeeded, and never undone by a later save of an older copy.
+        if (saved.bootedAt !== undefined) sql("UPDATE pylons SET booted_at = ? WHERE id = ? AND booted_at IS NULL").run(saved.bootedAt, saved.pylonId);
         if (saved.failed !== null && previous.failed !== saved.failed) appendEvent("thread.failed", previous.thread, { message: saved.failed, cause: "pylon" });
         updateAttention(previous.thread);
       });

@@ -252,7 +252,8 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       if (ownerLogins !== null) await owners!.hand(node, pylonId, owner, ownerLogins.owned);
       registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model } }, queued: queued !== undefined, key });
       wake(node);
-      return t;
+      // As the registry reads it back: its pylon has not booted yet.
+      return { ...t, awaitingFirstBoot: true };
     } finally {
       // Once the pylon's row exists, placement counts it from there.
       release();

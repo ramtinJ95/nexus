@@ -19,6 +19,7 @@ import { parseWhois, type TailnetCaller } from "../node-base/tailscaled.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { addThread, seedRegistry, testPr } from "../test-support/registry-kit.ts";
 import { openRegistry } from "./registry.ts";
+import { arcMigrations } from "./schema.ts";
 import { DatabaseSync } from "node:sqlite";
 import { chatgptTokenGrant, ownerGrants } from "../protocol/secret-grants.ts";
 import { heldSecrets } from "../protocol/observations.ts";
@@ -185,9 +186,9 @@ test("a shared pylon booted before mp-16 with the harness's ChatGPT grant loses 
   const shared = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets } }, claudePrompt: "fix it" });
   const solo = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets: [chatgptTokenGrant] } } });
   before.close();
-  // The registry as a control plane before this slice left it: the arc's last migration not yet applied.
+  // The registry as a control plane before this slice left it: its migration and those after it not yet applied.
   const db = new DatabaseSync(path);
-  db.prepare("UPDATE arc_schema SET version = version - 1").run();
+  db.exec(`ALTER TABLE pylons DROP COLUMN booted_at; UPDATE arc_schema SET version = ${arcMigrations.findIndex((sql) => sql.includes("NEXUS_CHATGPT_TOKEN"))}`);
   db.close();
   const after = openRegistry(path);
   t.after(() => after.close());

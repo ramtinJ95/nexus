@@ -70,6 +70,7 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     `status: ${t.status}${t.working ? ", agent working" : ""}`,
     `pylon: ${p.id} on ${p.node}, ${p.actualState}${observed}`,
     ...p.held === undefined || !said.held ? [] : [`held: since ${when(p.held.since)}. ${said.held}`],
+    ...t.awaitingFirstBoot !== true || t.status === "archived" || t.status === "deleted" ? [] : [`waiting: started ${when(t.createdAt)} and not booted yet. It boots once it has room, however long that takes, until it is archived or deleted`],
     ...p.notAnswering === undefined || !said.guest ? [] : [`guest: not answering since ${when(Date.parse(p.notAnswering.since))}, ${said.guest}`],
     ...!said.disk ? [] : [`disk: ${said.disk}`],
     ...!said.usage ? [] : [`usage: ${said.usage}`],

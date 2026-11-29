@@ -521,6 +521,13 @@ test("a node's spawning pylons are those whose submitted job is a spawn, on that
   assert.equal(registry.threads.jobSubmittedOn(peer), false, "a node with nothing submitted");
 });
 
+const withoutBoot = <P extends { bootedAt?: number }>({ bootedAt: _, ...p }: P) => p;
+/** A pylon read back from a registry the arc's boot migration upgraded, which counts every pylon it had as booted. */
+function upgraded<P extends { bootedAt?: number }>(p: P) {
+  assert.equal(typeof p.bootedAt, "number", "the upgrade counts the pylon as booted");
+  return withoutBoot(p);
+}
+
 test("a registry from before repository kinds reads every stored repo, booted or submitted, as a clone", (t) => {
   const path = tempDb();
   const first = seed(openRegistry(path));
@@ -539,8 +546,8 @@ test("a registry from before repository kinds reads every stored repo, booted or
   db.close();
 
   const registry = testRegistry(t, path);
-  assert.deepEqual(registry.threads.pylon(pylonId), spawning);
-  assert.deepEqual(registry.threads.pylon(deleting), deletion);
+  assert.deepEqual(upgraded(registry.threads.pylon(pylonId)!), withoutBoot(spawning));
+  assert.deepEqual(upgraded(registry.threads.pylon(deleting)!), withoutBoot(deletion));
 });
 
 test("a registry from before session states keeps its sessions as running in their panes, and holds each state to its fields", (t) => {
@@ -585,7 +592,7 @@ test("seen and reply timestamps migrate from null and persist without activity",
   registry.close();
   const reopened = testRegistry(t, path);
   assert.deepEqual(reopened.threads.thread(threadId), { ...thread, lastReplyAt: 2000, seenAt: 3000 });
-  assert.deepEqual(reopened.threads.pylon(pylonId), pylon);
+  assert.deepEqual(upgraded(reopened.threads.pylon(pylonId)!), withoutBoot(pylon));
 });
 
 test("a reply recorded after seen in the same millisecond is unread and has a new identity", (t) => {

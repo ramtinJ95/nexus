@@ -55,10 +55,12 @@ export interface PylonOptions {
   boot?: Partial<StoredPylon["boot"]>;
   liveHash?: string;
   firstBoot?: PylonRecord["firstBoot"];
+  /** Whether its pylon has booted before, as every pylon an install had when it upgraded. False for a start not yet booted. */
+  booted?: boolean;
 }
 
 /** The thread's new pylon on `node`, booting fresh from a clone of acme's main. */
-export function testPylon(thread: Pick<Thread, "id" | "pylonId">, { node = testNode, boot = {}, liveHash = "hash-1", firstBoot = { kind: "fresh", preSetup: null } }: PylonOptions = {}): StoredPylon {
+export function testPylon(thread: Pick<Thread, "id" | "pylonId">, { node = testNode, boot = {}, liveHash = "hash-1", firstBoot = { kind: "fresh", preSetup: null }, booted = true }: PylonOptions = {}): StoredPylon {
   const { desired: _, ...pylon } = newPylonRecord({
     thread: thread.id, pylonId: thread.pylonId, node, desired: "running",
     boot: {
@@ -70,7 +72,7 @@ export function testPylon(thread: Pick<Thread, "id" | "pylonId">, { node = testN
     live: { previews: [], overlay: [] },
     liveHash: liveHash as LiveHash,
   });
-  return { ...pylon, thread: thread.id };
+  return { ...pylon, thread: thread.id, ...booted && { bootedAt: 0 } };
 }
 
 /** Creates a thread and its pylon. `claudePrompt` makes it a Claude thread whose worker gets that prompt. */

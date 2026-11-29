@@ -1056,6 +1056,74 @@ for (const startFirst of [false, true]) test(`on a shared install a waiting wake
     "alice runs one, so her oldest start goes last, and between bob's wake and carol's start the longer wait goes first");
 });
 
+for (const why of ["memory", "cap"] as const) test(`on a shared install a start held for ${why} still boots when room frees after 20 minutes with no person, and the idle rules apply once it has`, async (t) => {
+  const { registry, shift } = shiftedRegistry();
+  seedRegistry(registry, { nodes: [node] });
+  const alice = "alice@example.com" as Person;
+  const fake = fakeNode({ autoFinish: true });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const a1 = addThread(registry, { node, boot: { image }, thread: { owner: alice, title: "a1" } });
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: { role: "admin", pylonCap: why === "cap" ? 1 : 3 } }) });
+  await until("alice runs one", () => phase(a1) === "running");
+  if (why === "memory") { fake.memory.committedGiB = 64; fake.announce(); await fake.delivered(); }
+  const a2 = addThread(registry, { node, boot: { image }, booted: false, thread: { owner: alice, title: "a2", lastAgentActivityAt: 0 } });
+  await until(`her start is held for ${why}`, () => (why === "cap" ? /already runs 1 pylons/ : /waits for memory/).test(registry.threads.bootHold(a2.pylonId)?.why ?? ""));
+  shift.ms = 25 * 60_000;
+  registry.threads.recordActivity(a1.id, { agent: Date.now() + shift.ms });
+  await loop.wake(node);
+  await loop.wake(node);
+  assert.equal(phase(a2), undefined, "25 minutes with no person, and it still waits");
+  assert.equal(desiredPhase(registry.threads.thread(a2.id)!, registry.now()), "running", "a start that never booted still wants its pylon");
+  if (why === "memory") { fake.memory.committedGiB = 60; fake.announce(); } else registry.threads.setThreadStatus(a1.id, "archived");
+  await until("it boots once room frees", () => phase(a2) === "running");
+  await until("its first spawn that succeeded marks it booted", () => registry.threads.pylon(a2.pylonId)!.bootedAt !== undefined);
+  shift.ms += 25 * 60_000;
+  await until("with no person and an agent that never acted, the idle rules pause it", () => phase(a2) === "stopped");
+});
+
+for (const end of ["archived", "deleted"] as const) test(`on a shared install a held start whose thread is ${end} gives its place in line up`, async (t) => {
+  const { registry, shift } = shiftedRegistry();
+  seedRegistry(registry, { nodes: [node] });
+  const [alice, bob] = ["alice@example.com", "bob@example.com"] as [Person, Person];
+  const fake = fakeNode({ autoFinish: true });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const a1 = addThread(registry, { node, boot: { image }, thread: { owner: alice, title: "a1" } });
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: "admin", [bob]: "engineer" }) });
+  await until("alice runs one", () => phase(a1) === "running");
+  fake.memory.committedGiB = 64;
+  fake.announce();
+  await fake.delivered();
+  const b1 = addThread(registry, { node, boot: { image }, booted: false, thread: { owner: bob, title: "b1", createdAt: Date.now() - 60_000 } });
+  const a2 = addThread(registry, { node, boot: { image }, booted: false, thread: { owner: alice, title: "a2" } });
+  await until("both wait for memory", () => [b1, a2].every((th) => /waits for memory/.test(registry.threads.bootHold(th.pylonId)?.why ?? "")));
+  registry.threads.setThreadStatus(b1.id, end);
+  shift.ms = 25 * 60_000;
+  registry.threads.recordActivity(a1.id, { agent: Date.now() + shift.ms });
+  assert.notEqual(desiredPhase(registry.threads.thread(b1.id)!, registry.now()), "running", `a ${end} start no longer wants its pylon`);
+  fake.memory.committedGiB = 60;
+  fake.announce();
+  await until("alice's start takes the room bob's gave up", () => phase(a2) === "running");
+  await loop.wake(node);
+  assert.equal(phase(b1), undefined);
+});
+
+test("a spawn that fails does not mark its pylon booted, and one that succeeds does", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const thread = addThread(registry, { node, boot: { image }, booted: false });
+  const fake = fakeNode({ autoFinish: false });
+  run(t, registry, fake.probe);
+  await until("the spawn runs", () => fake.running().length === 1);
+  fake.finish(fake.running()[0]!, { code: "backend", message: "the boot failed", logTail: "" });
+  await until("the failure is folded in", () => registry.threads.pylon(thread.pylonId)!.attempts.count === 1);
+  assert.equal(registry.threads.pylon(thread.pylonId)!.bootedAt, undefined);
+  assert.equal(registry.threads.thread(thread.id)!.awaitingFirstBoot, true);
+  await until("the spawn is retried", () => fake.running().length === 1, 30_000);
+  fake.finish(fake.running()[0]!);
+  await until("the boot is folded in", () => registry.threads.pylon(thread.pylonId)!.bootedAt !== undefined);
+  assert.equal(registry.threads.thread(thread.id)!.awaitingFirstBoot, undefined);
+});
+
 test("a pylon whose boot outlasts the idle time is not paused as it comes up, so its worker gets its first prompt", async (t) => {
   const { registry, shift } = shiftedRegistry();
   const thread = seed(registry);
