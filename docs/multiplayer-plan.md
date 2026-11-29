@@ -119,6 +119,7 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 | `mp-24` | The installer makes a shared install | `mp-02`, `mp-21` | `deploy/install.sh`, `src/deploy/setup.ts`, `deploy/README.md` |
 | `mp-25` | The guard lets downloads from `github.com` through | `mp-15` | `src/pylon-vm/github-guard.ts` and its test |
 | `mp-26` | A review's pylons wait in the same line | `mp-23` | `src/control/threads.ts`, `src/control/placement.ts`, `src/control/gate.ts`, `src/control/review.ts` |
+| `mp-27` | A reviewer that never boots still goes to the person | `mp-26` | `src/control/review.ts` |
 | `ops-1` | The office machine can run pylons | nothing | none |
 | `ops-2` | The company tailnet tags the node and admits the engineers | nothing | the company infrastructure repository |
 | `ops-3` | The shared install runs from `multiplayer` | `mp-21`, `mp-24`, `ops-1`, `ops-2` | none |
@@ -133,11 +134,12 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 - `mp-23` and `mp-24` came from [what the office checks found](multiplayer-office-machine.md). `mp-23` follows `mp-22` and edits the same admission code, so it does not run beside `mp-20`, which also names `src/control/placement.ts`. `mp-24` is independent of every slice still open.
 - `mp-25` came from the operator's review of `mp-15`. It edits the guard module and its test, which no slice still open names.
 - `mp-26` came from the build of `mp-23`, which left a review's pylons outside the line. It edits `src/control/threads.ts` and `src/control/placement.ts`, so it does not run beside `mp-20`.
+- `mp-27` came from the operator's review of `mp-26`. It edits `src/control/review.ts` and its test, which `mp-20` does not name, so the two run at the same time.
 - Two slices that name the same file never run at the same time.
 
 ### What waits for the operator
 
-- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, and `mp-26`.
+- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, `mp-26`, and `mp-27`.
 - Every slice that touches a path [the merge policy](merge-policy.md) reserves is held for the operator as that policy says. That covers auth, login, whois, `src/control/review.ts`, `src/control/main.ts`, and `deploy/`, so it covers most of this plan.
 - `mp-12` waits for an owner of the company's GitHub organisation to approve the App.
 
@@ -448,6 +450,18 @@ The line of `mp-23` orders an engineer's starts and wakes. A review's reviewer, 
 - [x] **Unit.** On a shared install a reviewer start with no room is made and held, and its review is not handed to the person while the start has waited in line for more than 30 minutes. With an engineer's held start and a review's held check on one node, freed room goes in the order of `mp-23`. A reviewer start refused for a reason other than room still goes to the person. On an install without `people` a review's start with no room is tried again each pass, as today.
 - [x] **Live.** On the two-person stack with room for two pylons, `alice` runs a builder with an open pull request and `bob` runs one thread. `alice` asks for a review. Pass when `nexus show` says the review's pylon is held for memory, and the review starts once `bob` archives his thread, with no step by hand.
 - [x] **Perf.** `boot`. Fail above 10% over base.
+
+### mp-27: a reviewer that never boots still goes to the person
+
+A review goes to the person when its reviewer gives no answer in three hours. Since `mp-26` those three hours do not count on a shared install before the reviewer's pylon first boots. A pylon held for a reason other than room, such as a missing login or a node that is offline, may never boot and never fail. Its review then stays in review with no deadline, where the three hours used to catch it. The reviewer's thread shows that its boot is held, and the review says nothing. The operator's review of `mp-26` found this by reading the code. No run has shown it.
+
+- [ ] **Depends on.** `mp-26`.
+- [ ] **Files.** `src/control/review.ts` and its test. The landing model covers that file, so the model is confirmed after the merge.
+- [ ] **Change.** On a shared install the reviewer's three hours stop only while its pylon waits in its node's line, for memory or for its owner's cap. Outside the line they run whether or not the pylon has booted, and they count from the later of the review's request and the moment the pylon left the line. Time spent in line never sends a review to the person, after a restart of the control plane either. An install without `people` counts as today.
+- [ ] **Result.** A review whose reviewer cannot boot reaches the person within three hours, and one that only waited for room does not.
+- [ ] **Unit.** A reviewer whose boot is held for a missing login and never joins the line sends its review to the person after three hours. A reviewer that waits four hours in line and boots a minute after it leaves is not handed over. A reviewer that leaves the line after four hours and is then held for another reason sends its review to the person three hours after it left. On an install without `people` the three hours count from the request.
+- [ ] **Live.** None. The limit is three hours and no script waits that long, so the unit tests drive the clock.
+- [ ] **Perf.** None. The change is one comparison on a step every review already takes.
 
 ### ops-1: the office machine can run pylons
 
