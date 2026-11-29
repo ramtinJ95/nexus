@@ -192,11 +192,11 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const { repo: freshRepo, network, resources } = need;
     const id = queued ?? start.id ?? newThreadId();
     const pylonId = pylonIdOf(id);
-    // A review's starts, which come `near` its builder, wait for room in the review's own line instead.
-    const waits = people.shared && request.near === undefined;
+    // On a shared install a start no node has room for now waits in its node's line, a review's beside its builder too.
+    const waits = people.shared;
     const placement: Placement = named ? { how: "named", node: request.node as NodeName }
       : request.node === "auto" || (request.near === undefined && project.defaultNode === "auto") ? placeAuto(registry, need, waits)
-      : request.near !== undefined ? placeNear(registry, need, request.near, request.ifRoom === true)
+      : request.near !== undefined ? placeNear(registry, need, request.near, request.ifRoom === true, waits)
       : { how: "default", node: project.defaultNode as NodeName };
     const { node } = placement;
     // An older probe refuses a first prompt past the command line's room, and its worker would stay failed, so the start

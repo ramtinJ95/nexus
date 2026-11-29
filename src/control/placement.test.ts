@@ -6,10 +6,11 @@ import type { HealthSample } from "./node-metrics.ts";
 import type { NodeRecord } from "./node-store.ts";
 import type { StoredPylon, Thread } from "./thread-store.ts";
 import type { Room } from "./placement-model.ts";
-import { testCapacity, testObservation } from "../test-support/kit.ts";
+import { runningPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import { freeHeldRoom, placeAuto, placeNear, placementReport, wakeShort, weighNodes } from "./placement.ts";
-import { alice, image as testImage, observeNode, sharedProject, testApi, withImage } from "../test-support/api-kit.ts";
+import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
+import { alice, bob, image as testImage, observeNode, sharedProject, testApi, withImage } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";
 import { peopleOf, pylonCapOf } from "./people.ts";
 import type { ImageId, Person } from "../ids.ts";
@@ -248,6 +249,57 @@ test("on a shared install a start no node has room for now is made and held, nam
   const huge = await s.call("POST", "/v1/threads", { project: "acme", claude: "Too big", node: "auto", resources: { memoryGiB: 32 } });
   assert.deepEqual([huge.status, huge.body.error], [409, "no node can run this pylon: rj-firebat has 16 GiB of memory, and the pylon needs 32 GiB with 1 GiB to spare"], "a pylon no node could ever hold is refused, not left to wait");
   assert.equal(s.registry.threads.threads().length, 2, "the refused start made no thread");
+});
+
+/** A shared install whose alice runs a builder on rj-firebat, which has no memory left, and the review starts her builder's review makes. */
+async function fullReviewNode(t: import("node:test").TestContext) {
+  const login = tailnet.alice.UserProfile!.LoginName as Person;
+  const people = peopleOf({ [login]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
+  const s = await testApi(t, { people });
+  s.callAs(alice);
+  assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
+  assert.equal((await s.call("POST", "/v1/images", testImage)).status, 201);
+  s.registry.images.setCurrentImage(testImage.id as ImageId);
+  observeNode(s, "rj-firebat", { total: 16, committed: 4 });
+  const builder = (await s.call("POST", "/v1/threads", { project: "acme", claude: "Alice's work" })).body as Thread;
+  const full = (committed: number, ...up: Thread[]) => observeNode(s, "rj-firebat", { total: 16, committed }, { nestedVirtualization: true, pylons: [builder, ...up].map((th) => runningPylon(th.pylonId)) });
+  full(16);
+  const near = "rj-firebat" as NodeName;
+  const review = {
+    reviewer: () => s.startThread({ request: { project: "acme", title: "Review of #7", near, claude: "Review #7." }, caller: reviewerCaller, owner: login, role: "reviewer" }),
+    check: (resources = {}) => s.startThread({ request: { project: "acme", title: "Check of feature", near, ifRoom: true, resources: { cpus: 4, ...resources } }, caller: checkCaller, owner: login, role: "check" }),
+    live: () => s.startThread({ request: { project: "acme", title: "Live check of feature", near, node: "auto", resources: { cpus: 4, memoryGiB: 8, nestedVirtualization: true } }, caller: verifyCaller, owner: login, role: "verify" }),
+  };
+  const why = (th: Thread, owner = login) => wakeShort(s.registry, s.registry.threads.pylon(th.pylonId)!, s.registry.nodes.node(near)!.observation!, { cap: pylonCapOf(people, owner) });
+  return { s, login, builder, full, review, why };
+}
+
+test("on a shared install a review's reviewer, check and live check that no node has room for are made beside the builder and held in its node's line, and one no node could ever take is refused", async (t) => {
+  const { s, review, why } = await fullReviewNode(t);
+  const holder = `The room is held by ${tailnet.alice.UserProfile!.LoginName}'s `;
+  for (const [what, start, need] of [["reviewer", review.reviewer, 4], ["check", () => review.check(), 4], ["live check", review.live, 8]] as const) {
+    const th = await start();
+    assert.equal(s.registry.threads.pylon(th.pylonId)!.node, "rj-firebat", `the ${what} is made on the builder's node`);
+    assert.match(why(th) ?? "", new RegExp(`^rj-firebat has 16 of 16 GiB of memory committed, and the pylon needs ${need} GiB, so it waits for memory, [\\d.]+ GiB short\\. ${holder}`), `the ${what} waits in line for memory`);
+  }
+  await assert.rejects(review.check({ memoryGiB: 32 }), (err: unknown) => err instanceof Refusal && !(err instanceof NoRoom) && /rj-firebat has 16 GiB of memory, and the pylon needs 32 GiB/.test((err as Error).message),
+    "a check no node could ever hold is refused, not held");
+});
+
+test("on a shared install room that frees goes to an engineer's held start before a review's held check whose owner runs more pylons, though the check waited longer", async (t) => {
+  const { s, full, review, why } = await fullReviewNode(t);
+  const check = await review.check();
+  s.callAs(bob);
+  const started = await s.call("POST", "/v1/threads", { project: "acme", claude: "Bob's work" });
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  const bobs = started.body as Thread;
+  const bobLogin = tailnet.bob.UserProfile!.LoginName as Person;
+  assert.match(why(bobs, bobLogin) ?? "", /so it waits for memory/);
+  assert.match(why(check) ?? "", new RegExp(`Ahead of it in line: ${bobLogin}'s ${bobs.id} \\(Bob's work\\)$`), "bob runs no pylon and alice runs her builder, so bob goes first");
+  full(12);
+  assert.equal(why(bobs, bobLogin), null, "the room for one pylon goes to bob");
+  full(16, bobs);
+  assert.match(why(check) ?? "", new RegExp(`so it waits for memory, 4 GiB short\\. The room is held by .*${bobLogin}'s ${bobs.id}`), "once bob's boots, the check waits on, and no running pylon paused for it");
 });
 
 test("on a shared install a start the host has too little memory free for is held until it has, as admission weighs it", async (t) => {

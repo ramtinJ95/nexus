@@ -277,3 +277,20 @@ test("a check that exits 75 is void, so it runs again in a fresh check thread, a
   failing.running(failing.registry.threads.thread(id)!);
   assert.deepEqual(await settle(() => failingRuns.step(id, failing.head)), { kind: "done", passed: false, output: "1 test failed" }, "any other failure is still a verdict");
 });
+
+test("a check whose pylon waits in its node's line says why in the line's words, and one its owner's cap holds is in no line", async (t) => {
+  const f = await fixture(t, "true");
+  const runs = f.runs();
+  const id = await started(runs.start(f.builder, "feature", f.head));
+  const { pylonId } = f.registry.threads.thread(id)!;
+  const why = "node has 64 of 64 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 4 GiB short";
+  f.registry.placement.holdFor(pylonId, node, "memory");
+  f.registry.threads.holdBoot(pylonId, id, why);
+  assert.deepEqual(runs.step(id, f.head), { kind: "waiting", inLine: why });
+  f.registry.placement.holdFor(pylonId, node, "cap");
+  assert.deepEqual(runs.step(id, f.head), { kind: "waiting" }, "a pylon its owner's cap holds is in no line for memory");
+  f.registry.placement.holdFor(pylonId, node, null);
+  f.registry.threads.holdBoot(pylonId, id, null);
+  f.running(f.registry.threads.thread(id)!);
+  assert.deepEqual(await settle(() => runs.step(id, f.head)), { kind: "done", passed: true, output: "" }, "once it leaves the line, the check runs in it");
+});
