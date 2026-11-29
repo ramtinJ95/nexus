@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { arcMigrations, migrations, type Migrations } from "./schema.ts";
 import { migrate } from "./db.ts";
 import { headHolds } from "./policy.ts";
-import { addThread, seedRegistry, testReview } from "../test-support/registry-kit.ts";
+import { addThread, seedRegistry, testNode, testReview } from "../test-support/registry-kit.ts";
 import { openRegistry } from "./registry.ts";
 import { operator } from "./people.ts";
 import type { Person, ThreadId } from "../ids.ts";
@@ -157,7 +157,7 @@ test("the arc's owner migration sums each day's usage by the owner of each call'
       input INTEGER NOT NULL, output INTEGER NOT NULL, cache_write INTEGER NOT NULL, cache_read INTEGER NOT NULL, calls INTEGER NOT NULL,
       PRIMARY KEY (day, project, role, agent, model)) STRICT;
     INSERT INTO usage_days_was SELECT day, project, role, agent, model, sum(input), sum(output), sum(cache_write), sum(cache_read), sum(calls) FROM usage_days GROUP BY 1, 2, 3, 4, 5;
-    DROP TABLE usage_days; ALTER TABLE usage_days_was RENAME TO usage_days; UPDATE arc_schema SET version = ${owned}; COMMIT`);
+    DROP TABLE usage_days; ALTER TABLE usage_days_was RENAME TO usage_days; ALTER TABLE pylons DROP COLUMN booted_at; UPDATE arc_schema SET version = ${owned}; COMMIT`);
   db.close();
   const after = openRegistry(path);
   t.after(() => after.close());
@@ -195,4 +195,21 @@ test("the merge policy holds a change inside the arc list as irreversible, even 
     const codes = headHolds({ review, deploys: true, files: [{ path: "src/control/schema.ts", previous: null, patch: diff }] }).map((h) => h.code);
     assert.ok(codes.includes("reserved-path:irreversible"), `${what} is held: ${diff.split("\n")[0]}`);
   }
+});
+
+test("the arc's boot migration counts every pylon an install had as booted, so its thread keeps the idle rules", async (t) => {
+  const path = join(await tempDir("nexus-schema-boot-", t), "registry.db");
+  const before = openRegistry(path);
+  seedRegistry(before, { nodes: [testNode] });
+  const thread = addThread(before, { booted: false });
+  before.close();
+  const db = new DatabaseSync(path);
+  const boot = arcMigrations.findIndex((sql) => sql.includes("booted_at"));
+  db.exec(`BEGIN; ALTER TABLE pylons DROP COLUMN booted_at; UPDATE arc_schema SET version = ${boot}; COMMIT`);
+  db.close();
+  const after = openRegistry(path);
+  t.after(() => after.close());
+  assert.notEqual(after.threads.pylon(thread.pylonId)!.bootedAt, undefined);
+  assert.equal(after.threads.thread(thread.id)!.awaitingFirstBoot, undefined);
+  assert.equal(boot, arcMigrations.length - 1, "it is the arc's last migration");
 });

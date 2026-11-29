@@ -19,6 +19,9 @@
  * With NEXUS_VERIFY_PEOPLE=1, control.json names `people` in place of `callers`: alice is an admin and bob an engineer, each
  * admitted by their tailnet login, and each owns the threads they start. Without it the install is solo, as before.
  *
+ * With NEXUS_VERIFY_HOLDS=1, each pylon that is not stopped holds the memory its boot asked for, as a VM pylon does, so the
+ * node runs short once its pylons fill its memory. Docker's own backend reserves nothing, so without it no node is ever full.
+ *
  * Everything Docker holds for the run carries the label nexus.verify=<run>. The process writes <runDir>/state.json
  * once a thread can be started, and closes the probe and the control plane on SIGTERM or SIGINT. Containers
  * outlive it, as pylons outlive a probe. `verify-nexus down` removes them.
@@ -32,6 +35,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { packagedDaemon } from "@earendil-works/pi-env";
 import { createDockerBackend } from "../../../../src/backends/docker-backend.ts";
+import type { VmBackend } from "../../../../src/backends/backend.ts";
 import { scriptedModel, scriptedModels } from "../../../../src/control/harness/test-fixture.ts";
 import { startControlPlane } from "../../../../src/control/main.ts";
 import { openRegistry } from "../../../../src/control/registry.ts";
@@ -40,7 +44,7 @@ import { NoGithubIdentity } from "../../../../src/control/logins.ts";
 import type { GitIdentity } from "../../../../src/protocol/spawn.ts";
 import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/probe/fake-tailscale.ts";
 import { startProbe } from "../../../../src/probe/server.ts";
-import type { ImageId, NodeName, Person, ProjectId, TailnetNodeId } from "../../../../src/ids.ts";
+import type { ImageId, NodeName, Person, ProjectId, PylonId, TailnetNodeId } from "../../../../src/ids.ts";
 import { operator } from "../../../../src/control/people.ts";
 import { defaultReleaseBranch } from "../../../../src/protocol/deploy.ts";
 import { probePort } from "../../../../src/protocol/routes.ts";
@@ -87,6 +91,22 @@ const shared = (() => {
   if (v !== "1") throw new Error(`NEXUS_VERIFY_PEOPLE must be 1 or unset, not ${JSON.stringify(v)}`);
   return true;
 })();
+const holds = (() => {
+  const v = process.env.NEXUS_VERIFY_HOLDS;
+  if (v === undefined || v === "") return false;
+  if (v !== "1") throw new Error(`NEXUS_VERIFY_HOLDS must be 1 or unset, not ${JSON.stringify(v)}`);
+  return true;
+})();
+function holdingSizes(backend: VmBackend): VmBackend {
+  const sizes = new Map<PylonId, number>();
+  return Object.assign(Object.create(backend) as VmBackend, {
+    ensureRunning: (...args: Parameters<VmBackend["ensureRunning"]>) => {
+      sizes.set(args[0].pylonId, args[0].resources.memoryGiB);
+      return backend.ensureRunning(...args);
+    },
+    list: async () => (await backend.list()).map((p) => p.vm === "stopped" ? p : { ...p, holds: { cpus: 0, memoryGiB: sizes.get(p.pylonId) ?? 0, diskGiB: 0 } }),
+  });
+}
 const seededThreads = (() => {
   const n = process.env.NEXUS_VERIFY_THREADS;
   if (n === undefined || n === "") return 0;
@@ -278,7 +298,7 @@ const probe = await startProbe({
   node, host: "127.0.0.1", port: ports.probe,
   auth: { controlPlane: controlPlaneId, peers: [] },
   whois: async () => controlPlaneId,
-  backend: createDockerBackend({ images: { [imageId]: tag }, labels, hostBridgePort: ports.bridge, previewHost: nodeHost, artifacts: join(runDir, "artifacts") }),
+  backend: (holds ? holdingSizes : (b: VmBackend) => b)(createDockerBackend({ images: { [imageId]: tag }, labels, hostBridgePort: ports.bridge, previewHost: nodeHost, artifacts: join(runDir, "artifacts") })),
   secrets: pylonValuesLogged(nodeSecrets({ value: () => undefined, names: () => [] })),
   log: (message) => log(`probe: ${message}`),
   previews: { gatewayPort: ports.gateway, routesFile: join(runDir, "preview-routes.json"), tailscale: serve.cli, get: viaGateway(() => `http://127.0.0.1:${ports.gateway}`).get },

@@ -227,6 +227,7 @@ export function startLoop(options: LoopOptions): Loop {
         }
       }
       const pylon = { ...stored, desired: desiredPhase(thread, registry.now()) };
+      let askedRoom = false;
       const ctx: TickContext = {
         probe: link.probe,
         observation: nodeObservation,
@@ -244,7 +245,7 @@ export function startLoop(options: LoopOptions): Loop {
         desired: () => { const now = registry.threads.thread(found.thread); return now === undefined ? pylon.desired : desiredPhase(now, registry.now()); },
         sealedBoot: () => registry.threads.sealedBoot(pylonId),
         // A wake for reading is Nexus's own short boot to read usage, which the usage backfill weighs for room itself.
-        noRoom: (observation) => wakeShort(registry, stored, observation, pylon.desired === "reading" ? null : pylonCapOf(people, thread.owner)),
+        noRoom: (observation) => { askedRoom = true; return wakeShort(registry, stored, observation, pylon.desired === "reading" || !people.shared ? null : { cap: pylonCapOf(people, thread.owner) }); },
         uncountedFailed: (failure) => {
           registry.usage.failUsageRead(thread.id, failure);
           void wake(node);
@@ -253,6 +254,8 @@ export function startLoop(options: LoopOptions): Loop {
       try {
         if (launches.step(thread, pylonId, nodeObservation, { probe: link.probe, snapshot: (waitMs) => snapshot(link, () => true, waitMs), wake: () => void wake(node) }) === "skip") continue;
         const step = await tick(pylon, ctx);
+        // A tick that never weighed room, as one held for a secret, leaves the pylon in no line for it.
+        if (!askedRoom) registry.placement.holdFor(pylonId, node, null);
         registry.threads.holdBoot(pylonId, thread.id, step.kind === "wait" && "why" in step ? step.why : null);
         if (step.kind === "fail" && stored.failed !== step.reason) log(`${pylon.pylonId}: the planner gave up: ${step.reason}`);
         // Done for a deleted thread means its node neither has the pylon nor routes a port to it, so nothing serves the ports.

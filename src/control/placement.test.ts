@@ -9,7 +9,10 @@ import type { Room } from "./placement-model.ts";
 import { testCapacity, testObservation } from "../test-support/kit.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import { freeHeldRoom, placeAuto, placeNear, placementReport, wakeShort, weighNodes } from "./placement.ts";
-import { observeNode, withImage } from "../test-support/api-kit.ts";
+import { alice, image as testImage, observeNode, sharedProject, testApi, withImage } from "../test-support/api-kit.ts";
+import { tailnet } from "../test-support/people.ts";
+import { peopleOf, pylonCapOf } from "./people.ts";
+import type { ImageId, Person } from "../ids.ts";
 
 const image = "img-0123456789ab";
 const need = (memoryGiB = 4) => ({
@@ -186,7 +189,7 @@ test("a wake counts a held builder's memory until its node reports it freed, so 
     thread: { status: "active", agentTurnRunning: false, lastAgentActivityAt: 0, lastHumanActivityAt: 0, awaitedUntil: now + 60_000 } });
   const registry = {
     now: () => now,
-    placement: { reserved: () => [] },
+    placement: { reserved: () => [], holdFor: () => {} },
     threads: { pylonsSpawningOn: () => [], pylonsWithHeldThreadsOn: () => [builder("pylon-held-1"), builder("pylon-held-2")] },
   } as unknown as Parameters<typeof wakeShort>[0];
   const waking = { pylonId: "pylon-wake", node: "small", submitted: null, retrying: false, boot: { resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } } } as unknown as Parameters<typeof wakeShort>[1];
@@ -216,6 +219,54 @@ test("a start with --node auto, one that names the node and one on its project's
   const huge = await s.call("POST", "/v1/threads", { project: "acme", title: "Huge", node: "infra-testbench", resources: { memoryGiB: 32 } });
   assert.deepEqual([huge.status, huge.body.error], [409, "infra-testbench has 31.2 GiB of memory, and the pylon needs 32 GiB with 1 GiB to spare"], "a pylon the node could never hold is refused, not left to wait");
   assert.equal(s.registry.threads.threads().length, 0, "no refused start made a thread");
+});
+
+test("on a shared install a start no node has room for now is made and held, naming the memory it is short, and one no node could ever take is still refused", async (t) => {
+  const login = tailnet.alice.UserProfile!.LoginName as Person;
+  const people = peopleOf({ [login]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
+  const s = await testApi(t, { people });
+  s.callAs(alice);
+  assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
+  assert.equal((await s.call("POST", "/v1/images", testImage)).status, 201);
+  s.registry.images.setCurrentImage(testImage.id as ImageId);
+  observeNode(s, "rj-firebat", { total: 16, committed: 14 });
+  const held = async (body: object) => {
+    const started = await s.call("POST", "/v1/threads", { project: "acme", claude: "Alice's work", ...body });
+    assert.equal(started.status, 201, JSON.stringify(started.body));
+    const pylon = s.registry.threads.pylon((started.body as Thread).pylonId)!;
+    assert.equal(pylon.node, "rj-firebat");
+    const why = () => wakeShort(s.registry, pylon, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+    const release = s.registry.placement.reserve(pylon.pylonId, pylon.node, pylon.boot.resources);
+    const reserving = why();
+    release();
+    assert.equal(reserving, why(), "a start's first pass, which runs before its reservation goes, counts its memory once");
+    return reserving;
+  };
+  assert.equal(await held({ node: "auto" }), "rj-firebat has 14 of 16 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 2 GiB short", "an auto start waits on the node nearest to having room");
+  assert.equal(await held({}), "rj-firebat has 14 of 16 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 6 GiB short. Ahead of it in line: "
+    + `${login}'s ${s.registry.threads.threads()[0]!.id} (${s.registry.threads.threads()[0]!.title})`, "a start on the project's default node waits behind the one before it");
+  const huge = await s.call("POST", "/v1/threads", { project: "acme", claude: "Too big", node: "auto", resources: { memoryGiB: 32 } });
+  assert.deepEqual([huge.status, huge.body.error], [409, "no node can run this pylon: rj-firebat has 16 GiB of memory, and the pylon needs 32 GiB with 1 GiB to spare"], "a pylon no node could ever hold is refused, not left to wait");
+  assert.equal(s.registry.threads.threads().length, 2, "the refused start made no thread");
+});
+
+test("on a shared install a start the host has too little memory free for is held until it has, as admission weighs it", async (t) => {
+  const login = tailnet.alice.UserProfile!.LoginName as Person;
+  const people = peopleOf({ [login]: "admin" });
+  const s = await testApi(t, { people });
+  s.callAs(alice);
+  assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
+  assert.equal((await s.call("POST", "/v1/images", testImage)).status, 201);
+  s.registry.images.setCurrentImage(testImage.id as ImageId);
+  observeNode(s, "rj-firebat", { total: 16, committed: 4 });
+  s.registry.nodeMetrics.recordHealthSample("rj-firebat", { at: Date.now(), values: { memAvailable: 2 } });
+  const started = await s.call("POST", "/v1/threads", { project: "acme", claude: "Alice's work", node: "auto" });
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  const pylon = s.registry.threads.pylon((started.body as Thread).pylonId)!;
+  const why = () => wakeShort(s.registry, pylon, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+  assert.equal(why(), "rj-firebat has 2 GiB of memory free, and the pylon needs 4 GiB with 1 GiB to spare, so it waits for memory, 3 GiB short", "its commitments leave room, and its host's free memory does not");
+  s.registry.nodeMetrics.recordHealthSample("rj-firebat", { at: Date.now() + 5_000, values: { memAvailable: 6 } });
+  assert.equal(why(), null, "it boots once the host has the memory free");
 });
 
 test("a pylon that boots after the node's health read holds all its memory until a read names it", async (t) => {

@@ -89,6 +89,15 @@ test("show says the planner holds a pylon's boot, since when and why, and nothin
   assert.equal((await s.json(["show", id]) as ThreadDetail).pylon.held, undefined);
 });
 
+test("show says how long a start has waited for its first boot, and nothing once it has booted", async (t) => {
+  const s = await setup(t);
+  const { id, pylonId, createdAt }: Thread = await s.json(["start", "--project", "acme", "--title", "Not booted"]);
+  const waiting = async () => timeless((await s.nexus(["show", id])).stdout).split("\n").filter((line) => line.startsWith("waiting:"));
+  assert.deepEqual(await waiting(), [`waiting: started ${localTime(createdAt)} and not booted yet. It boots once it has room, however long that takes, until it is archived or deleted`]);
+  s.registry.threads.savePylon({ ...s.registry.threads.pylon(pylonId)!, bootedAt: Date.now() });
+  assert.deepEqual(await waiting(), []);
+});
+
 test("show prints a review's lines as the API words them, then what it needs from the person and its waiver", async (t) => {
   const s = await setup(t);
   const { id } = await s.json(["start", "--project", "acme", "--title", "Held review"]);

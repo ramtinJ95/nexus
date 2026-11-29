@@ -283,7 +283,7 @@ async function settled(fake: ReturnType<typeof fakeNode>, loop: Loop) {
 const dir = await tempDir("nexus-loop-");
 const tempDb = () => join(dir, `${randomUUID()}.db`);
 
-function seed(registry: Registry, activity: Partial<Pick<Thread, "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt">> = {}, claudePrompt?: string): Thread {
+function seed(registry: Registry, activity: Partial<Pick<Thread, "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt" | "owner">> = {}, claudePrompt?: string): Thread {
   seedRegistry(registry, { nodes: [node] });
   return addThread(registry, { node, boot: { image }, thread: activity, claudePrompt });
 }
@@ -922,6 +922,208 @@ test("a person's pylon past their cap waits, naming the cap and their running th
   await until("a wake to read her archive's usage is no start of hers, so her cap never holds it", () => phase(a2) === "running");
 });
 
+test("on a shared install the pylons that wait for memory boot in line, the owner who runs the fewest first and among equals the longest wait, and the wait names the memory short and who holds it", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const [alice, bob, carol] = ["alice@example.com", "bob@example.com", "carol@example.com"] as [Person, Person, Person];
+  const now = Date.now();
+  const own = (owner: Person, title: string, createdAt: number) => addThread(registry, { node, boot: { image }, thread: { owner, title, createdAt } });
+  const fake = fakeNode({ autoFinish: false });
+  // Alice's first two spawn in whichever order the pass ticks them.
+  const spawns = () => { const ids = fake.submitted.flatMap((job) => job.kind === "spawn" ? [job.pylonId] : []); return [...ids.slice(0, 2).sort(), ...ids.slice(2)]; };
+  const spawnOf = (th: Thread) => fake.running().find((id) => registry.threads.pylon(th.pylonId)?.submitted?.jobId === id)!;
+  const [a1, a2] = [own(alice, "one", now - 60_000), own(alice, "two", now - 60_000)];
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: { role: "admin", pylonCap: 3 }, [bob]: "engineer", [carol]: "engineer" }) });
+  await until("alice's two spawns go out", () => fake.running().length === 2);
+  for (const id of fake.running()) fake.finish(id);
+  await until("alice's two pylons run", () => [a1, a2].every((th) => fake.pylons.get(th.pylonId)?.phase === "running"));
+
+  // The node has no memory left, and alice's third start is the oldest to wait for it.
+  fake.memory.committedGiB = 64;
+  fake.announce();
+  await fake.delivered();
+  const a3 = own(alice, "three", now - 30_000);
+  const b1 = own(bob, "first of bob", now - 20_000);
+  const c1 = own(carol, "first of carol", now - 10_000);
+  await loop.wake(node);
+  await loop.wake(node);
+  const first = [a1.pylonId, a2.pylonId].sort();
+  assert.deepEqual(spawns(), first, "no start boots on a full node");
+  const holders = `The room is held by ${[a1, a2].sort((x, y) => x.pylonId < y.pylonId ? -1 : 1).map((th) => `${alice}'s ${th.id} (${th.title})`).join(", ")}`;
+  assert.equal(registry.threads.bootHold(b1.pylonId)?.why, `rj-firebat has 64 of 64 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 4 GiB short. ${holders}`);
+  assert.equal(registry.threads.bootHold(c1.pylonId)?.why, `rj-firebat has 64 of 64 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 8 GiB short. ${holders}. Ahead of it in line: ${bob}'s ${b1.id} (first of bob)`);
+  assert.equal(registry.threads.bootHold(a3.pylonId)?.why, `rj-firebat has 64 of 64 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 12 GiB short. ${holders}. Ahead of it in line: ${bob}'s ${b1.id} (first of bob), ${carol}'s ${c1.id} (first of carol)`);
+
+  fake.memory.committedGiB = 60;
+  fake.announce();
+  await until("room for one pylon goes to bob, who runs none and waited longer than carol", () => spawns().length === 3);
+  await loop.wake(node);
+  await loop.wake(node);
+  assert.deepEqual(spawns(), [...first, b1.pylonId], "carol and alice wait while bob's spawn holds the room");
+
+  fake.memory.committedGiB = 64;
+  fake.finish(spawnOf(b1));
+  await until("bob's pylon runs", () => fake.pylons.get(b1.pylonId)?.phase === "running");
+  fake.memory.committedGiB = 60;
+  fake.announce();
+  await until("the next room goes to carol, who runs none, before alice, who runs two", () => spawns().length === 4);
+  await loop.wake(node);
+  await loop.wake(node);
+  assert.deepEqual(spawns(), [...first, b1.pylonId, c1.pylonId]);
+  assert.equal(registry.threads.bootHold(c1.pylonId), undefined, "the start that booted is held no longer");
+  assert.match(registry.threads.bootHold(a3.pylonId)?.why ?? "", /so it waits for memory, 4 GiB short\. The room is held by /, "alice's third still waits, and no running pylon paused for it");
+  assert.ok([a1, a2, b1].every((th) => fake.pylons.get(th.pylonId)?.phase === "running"));
+});
+
+test("on a shared install a start its owner's cap holds is in no line for memory, so it never holds back another person's start", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const [alice, bob] = ["alice@example.com", "bob@example.com"] as [Person, Person];
+  const now = Date.now();
+  const own = (owner: Person, title: string, createdAt: number) => addThread(registry, { node, boot: { image }, thread: { owner, title, createdAt } });
+  const fake = fakeNode({ autoFinish: true });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const [a1, b1] = [own(alice, "a1", now - 60_000), own(bob, "b1", now - 60_000)];
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: { role: "admin", pylonCap: 1 }, [bob]: "engineer" }) });
+  await until("alice and bob each run one", () => phase(a1) === "running" && phase(b1) === "running");
+  fake.memory.committedGiB = 60;
+  fake.announce();
+  await fake.delivered();
+  const a2 = own(alice, "a2", now - 30_000);
+  await loop.wake(node);
+  assert.match(registry.threads.bootHold(a2.pylonId)?.why ?? "", /^alice@example\.com already runs 1 pylons, and may run 1 at once/);
+  const b2 = own(bob, "b2", now - 10_000);
+  await until("bob's start takes the room alice's older start, held by her cap, cannot", () => phase(b2) === "running");
+  assert.equal(phase(a2), undefined);
+});
+
+test("on a shared install a pylon that stops waiting for memory, as one its boot's secret holds, leaves the line and holds back no one", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const [alice, bob] = ["alice@example.com", "bob@example.com"] as [Person, Person];
+  const now = Date.now();
+  const own = (owner: Person, title: string, createdAt: number) => addThread(registry, { node, boot: { image }, thread: { owner, title, createdAt } });
+  const fake = fakeNode({ autoFinish: true, heldSecrets: [chatgptTokenGrant.name] });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const [a1, b1] = [own(alice, "a1", now - 60_000), own(bob, "b1", now - 60_000)];
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: "admin", [bob]: "engineer" }) });
+  await until("alice and bob each run one", () => phase(a1) === "running" && phase(b1) === "running");
+  fake.memory.committedGiB = 64;
+  fake.announce();
+  await fake.delivered();
+  const a2 = own(alice, "a2", now - 30_000);
+  await loop.wake(node);
+  assert.match(registry.threads.bootHold(a2.pylonId)?.why ?? "", /so it waits for memory/);
+  const stored = registry.threads.pylon(a2.pylonId)!;
+  registry.threads.savePylon({ ...stored, boot: { ...stored.boot, network: { allowedHosts: [], secrets: [chatgptTokenGrant] } } });
+  await until("alice's start waits for its secret now", () => /secret|token/i.test(registry.threads.bootHold(a2.pylonId)?.why ?? ""));
+  const b2 = own(bob, "b2", now - 10_000);
+  fake.memory.committedGiB = 60;
+  fake.announce();
+  await until("bob's start takes the room alice's, which waits for its secret, does not", () => phase(b2) === "running");
+  assert.equal(phase(a2), undefined);
+});
+
+for (const startFirst of [false, true]) test(`on a shared install a waiting wake and a held start share one line: the owner who runs fewer first, and among equals ${startFirst ? "a start made before the wake was held" : "a wake held before the start was made"}`, async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const [alice, bob, carol] = ["alice@example.com", "bob@example.com", "carol@example.com"] as [Person, Person, Person];
+  const own = (owner: Person, title: string, createdAt: number) => addThread(registry, { node, boot: { image }, thread: { owner, title, createdAt } });
+  const fake = fakeNode({ autoFinish: true });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const [a1, b1] = [own(alice, "a1", Date.now() - 3_600_000), own(bob, "b1", Date.now() - 3_600_000)];
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: { role: "admin", pylonCap: 3 }, [bob]: "engineer", [carol]: "engineer" }) });
+  await until("alice and bob each run one", () => phase(a1) === "running" && phase(b1) === "running");
+  registry.threads.setThreadStatus(b1.id, "archived");
+  await until("bob's pylon pauses", () => phase(b1) === "stopped");
+  fake.memory.committedGiB = 64;
+  fake.announce();
+  await fake.delivered();
+  const a2 = own(alice, "a2", Date.now() - 3_000_000);
+  const c1 = startFirst ? own(carol, "c1", Date.now() - 1_800_000) : undefined;
+  registry.threads.setThreadStatus(b1.id, "active");
+  registry.threads.recordActivity(b1.id, { human: Date.now() });
+  await until("bob's wake waits for memory", () => /waits for memory/.test(registry.threads.bootHold(b1.pylonId)?.why ?? ""));
+  const carols = c1 ?? own(carol, "c1", Date.now() + 1_000);
+  await loop.wake(node);
+  await loop.wake(node);
+  const before = fake.submitted.length;
+  fake.memory.committedGiB = 60;
+  fake.announce();
+  await until("every waiter boots in turn", () => [a2, b1, carols].every((th) => phase(th) === "running"));
+  const order = fake.submitted.slice(before).flatMap((job) => job.kind === "spawn" ? [job.pylonId] : []);
+  assert.deepEqual(order, startFirst ? [carols.pylonId, b1.pylonId, a2.pylonId] : [b1.pylonId, carols.pylonId, a2.pylonId],
+    "alice runs one, so her oldest start goes last, and between bob's wake and carol's start the longer wait goes first");
+});
+
+for (const why of ["memory", "cap"] as const) test(`on a shared install a start held for ${why} still boots when room frees after 20 minutes with no person, and the idle rules apply once it has`, async (t) => {
+  const { registry, shift } = shiftedRegistry();
+  seedRegistry(registry, { nodes: [node] });
+  const alice = "alice@example.com" as Person;
+  const fake = fakeNode({ autoFinish: true });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const a1 = addThread(registry, { node, boot: { image }, thread: { owner: alice, title: "a1" } });
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: { role: "admin", pylonCap: why === "cap" ? 1 : 3 } }) });
+  await until("alice runs one", () => phase(a1) === "running");
+  if (why === "memory") { fake.memory.committedGiB = 64; fake.announce(); await fake.delivered(); }
+  const a2 = addThread(registry, { node, boot: { image }, booted: false, thread: { owner: alice, title: "a2", lastAgentActivityAt: 0 } });
+  await until(`her start is held for ${why}`, () => (why === "cap" ? /already runs 1 pylons/ : /waits for memory/).test(registry.threads.bootHold(a2.pylonId)?.why ?? ""));
+  shift.ms = 25 * 60_000;
+  registry.threads.recordActivity(a1.id, { agent: Date.now() + shift.ms });
+  await loop.wake(node);
+  await loop.wake(node);
+  assert.equal(phase(a2), undefined, "25 minutes with no person, and it still waits");
+  assert.equal(desiredPhase(registry.threads.thread(a2.id)!, registry.now()), "running", "a start that never booted still wants its pylon");
+  if (why === "memory") { fake.memory.committedGiB = 60; fake.announce(); } else registry.threads.setThreadStatus(a1.id, "archived");
+  await until("it boots once room frees", () => phase(a2) === "running");
+  await until("its first spawn that succeeded marks it booted", () => registry.threads.pylon(a2.pylonId)!.bootedAt !== undefined);
+  shift.ms += 25 * 60_000;
+  await until("with no person and an agent that never acted, the idle rules pause it", () => phase(a2) === "stopped");
+});
+
+for (const end of ["archived", "deleted"] as const) test(`on a shared install a held start whose thread is ${end} gives its place in line up`, async (t) => {
+  const { registry, shift } = shiftedRegistry();
+  seedRegistry(registry, { nodes: [node] });
+  const [alice, bob] = ["alice@example.com", "bob@example.com"] as [Person, Person];
+  const fake = fakeNode({ autoFinish: true });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const a1 = addThread(registry, { node, boot: { image }, thread: { owner: alice, title: "a1" } });
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: "admin", [bob]: "engineer" }) });
+  await until("alice runs one", () => phase(a1) === "running");
+  fake.memory.committedGiB = 64;
+  fake.announce();
+  await fake.delivered();
+  const b1 = addThread(registry, { node, boot: { image }, booted: false, thread: { owner: bob, title: "b1", createdAt: Date.now() - 60_000 } });
+  const a2 = addThread(registry, { node, boot: { image }, booted: false, thread: { owner: alice, title: "a2" } });
+  await until("both wait for memory", () => [b1, a2].every((th) => /waits for memory/.test(registry.threads.bootHold(th.pylonId)?.why ?? "")));
+  registry.threads.setThreadStatus(b1.id, end);
+  shift.ms = 25 * 60_000;
+  registry.threads.recordActivity(a1.id, { agent: Date.now() + shift.ms });
+  assert.notEqual(desiredPhase(registry.threads.thread(b1.id)!, registry.now()), "running", `a ${end} start no longer wants its pylon`);
+  fake.memory.committedGiB = 60;
+  fake.announce();
+  await until("alice's start takes the room bob's gave up", () => phase(a2) === "running");
+  await loop.wake(node);
+  assert.equal(phase(b1), undefined);
+});
+
+test("a spawn that fails does not mark its pylon booted, and one that succeeds does", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const thread = addThread(registry, { node, boot: { image }, booted: false });
+  const fake = fakeNode({ autoFinish: false });
+  run(t, registry, fake.probe);
+  await until("the spawn runs", () => fake.running().length === 1);
+  fake.finish(fake.running()[0]!, { code: "backend", message: "the boot failed", logTail: "" });
+  await until("the failure is folded in", () => registry.threads.pylon(thread.pylonId)!.attempts.count === 1);
+  assert.equal(registry.threads.pylon(thread.pylonId)!.bootedAt, undefined);
+  assert.equal(registry.threads.thread(thread.id)!.awaitingFirstBoot, true);
+  await until("the spawn is retried", () => fake.running().length === 1, 30_000);
+  fake.finish(fake.running()[0]!);
+  await until("the boot is folded in", () => registry.threads.pylon(thread.pylonId)!.bootedAt !== undefined);
+  assert.equal(registry.threads.thread(thread.id)!.awaitingFirstBoot, undefined);
+});
+
 test("a pylon whose boot outlasts the idle time is not paused as it comes up, so its worker gets its first prompt", async (t) => {
   const { registry, shift } = shiftedRegistry();
   const thread = seed(registry);
@@ -1348,15 +1550,19 @@ test("a pass over paused pylons that stay paused never weighs its node's room, w
   assert.equal(weighed, 0, `the pass weighed ${node}'s room ${weighed} times`);
 });
 
-test("a pass over a pylon that waits for room reads its node's spawns alone, and not every pylon on it", async (t) => {
+for (const shared of [false, true]) test(`a pass over a pylon that waits for room reads its node's spawns alone, and not every pylon on it${shared ? ", on a shared install too" : ""}`, async (t) => {
   // rj-firebat on 2026-11-15: one answer to whether a node had room read every pylon the node ever had, with its thread,
   // and took 100 ms. A pylon that waits for room asks on every pass, so the wait must not grow with the node's history.
   const registry = openRegistry(tempDb());
-  const thread = seed(registry);
+  const thread = seed(registry, shared ? { owner: "alice@example.com" as Person } : {});
   let weighed = 0;
-  const counted: Registry = { ...registry, threads: { ...registry.threads, pylonsWithThreadsOn: (name) => { weighed++; return registry.threads.pylonsWithThreadsOn(name); } } };
+  const counted: Registry = { ...registry, threads: { ...registry.threads,
+    pylonsWithThreadsOn: (name) => { weighed++; return registry.threads.pylonsWithThreadsOn(name); },
+    pylonsWithStatusOn: (name) => { weighed++; return registry.threads.pylonsWithStatusOn(name); },
+    pylonsWithThreadsAmong: (name, ids) => { asked.push(...ids); return registry.threads.pylonsWithThreadsAmong(name, ids); } } };
+  const asked: PylonId[] = [];
   const fake = fakeNode({ autoFinish: true });
-  const loop = run(t, counted, fake.probe, { intervalMs: 60_000 });
+  const loop = run(t, counted, fake.probe, { intervalMs: 60_000, ...shared && { people: peopleOf({ "alice@example.com": "admin" }) } });
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   registry.threads.setThreadStatus(thread.id, "archived");
   await until("the pause is folded in", () => registry.threads.pylon(thread.pylonId)?.pauses === 1);
@@ -1367,10 +1573,15 @@ test("a pass over a pylon that waits for room reads its node's spawns alone, and
   registry.threads.recordActivity(thread.id, { human: Date.now() });
   await loop.wake(node);
 
+  // A fresh health read, so the shared wait weighs the host's free memory too.
+  if (shared) registry.nodeMetrics.recordHealthSample(node, { at: Date.now(), values: { memAvailable: 60 } });
   weighed = 0;
+  asked.length = 0;
   await loop.wake(node);
   assert.deepEqual(fake.submitted.map((job) => job.kind), ["spawn", "pause"], "the wake waits for room");
   assert.equal(weighed, 0, `the pass read every pylon on ${node} ${weighed} times`);
+  const stopped = new Set([...fake.pylons.values()].filter((p) => p.phase === "stopped").map((p) => p.pylonId));
+  assert.deepEqual(asked.filter((id) => stopped.has(id)), [], "the wait reads no stopped pylon, of which a node may hold its whole history");
 });
 
 test("a pass gives the event loop a turn between its pylons, so a request is served between ticks", async (t) => {

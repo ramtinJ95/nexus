@@ -24,6 +24,8 @@ async function idleThreadOfAlice(t: Parameters<typeof testApi>[0]) {
   await s.call("POST", "/v1/images", image);
   s.registry.images.setCurrentImage(image.id as ImageId);
   const thread = (await s.call("POST", "/v1/threads", { project: "acme", claude: "alice's" })).body as Thread;
+  // Its pylon booted an hour ago, so the idle rules decide whether it runs.
+  s.registry.threads.savePylon({ ...s.registry.threads.pylon(thread.pylonId)!, bootedAt: hourAgo });
   const facts = () => s.registry.threads.thread(thread.id as ThreadId)!;
   assert.equal(desiredPhase(facts(), Date.now()), "paused", "the pylon of an idle thread is to be paused");
   s.woken.length = 0;

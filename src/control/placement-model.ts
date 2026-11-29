@@ -4,6 +4,9 @@
  */
 import type { NodeName, PylonId, ThreadId } from "../ids.ts";
 
+/** Why the planner holds a pylon's boot on a shared install: its owner's cap, or its place in its node's line for memory. */
+export type HeldFor = "cap" | "memory";
+
 /**
  * The node a thread's pylon boots on, and why. An `auto` placement keeps every node it weighed: the room a node that
  * could run the pylon has left once it boots there, or why the node could not.
@@ -20,30 +23,37 @@ export interface Room { cpus: number; memoryGiB: number; diskGiB: number }
  * exists, so an overlapping start sees it taken; a start that a crash ended took no room. A released hold is kept by the
  * `until` it had, so a later hold of the thread counts again; a restart that loses them only holds the pylons until
  * placement releases them again. A restart that loses the pylons held for their owner's cap counts their room until the
- * planner's first pass marks them again.
+ * planner's first pass marks them again. One that loses the line for memory forms it again on that pass, as it ticks
+ * each waiter, and a waiting wake's wait then counts from the restart. A held start that never booted keeps its place.
  */
 export function placementMemory(clock: () => number) {
   const reservations = new Map<PylonId, { node: NodeName; resources: Room }>();
   const releasedHolds = new Map<ThreadId, number>();
-  const capHeld = new Set<PylonId>();
+  const held = new Map<PylonId, { node: NodeName; for: HeldFor }>();
   return {
     /** Returns what releases it, once the pylon's row counts it or the start failed. */
     reserve(pylonId: PylonId, node: NodeName, resources: Room): () => void {
       reservations.set(pylonId, { node, resources });
       return () => { reservations.delete(pylonId); };
     },
-    reserved: (node: NodeName) => [...reservations.values()].filter((r) => r.node === node).map((r) => r.resources),
+    /** The room the starts placed on `node` reserve, but `except`'s, whose start may wake the planner before its row counts it. */
+    reserved: (node: NodeName, except?: PylonId) => [...reservations].filter(([id, r]) => r.node === node && id !== except).map(([, r]) => r.resources),
     /** Ends the thread's hold that lasts until `until`, so its pylon pauses for room other work needs. */
     releaseHold(thread: ThreadId, until: number) {
       for (const [id, at] of releasedHolds) if (at <= clock()) releasedHolds.delete(id);
       releasedHolds.set(thread, until);
     },
     holdReleased: (thread: ThreadId, until: number) => releasedHolds.get(thread) === until,
-    /** Marks a pylon whose boot waits for its owner's cap, or clears the mark. It holds no room while it waits, so it takes none from a start. */
-    holdForCap(pylonId: PylonId, held: boolean) {
-      if (held) capHeld.add(pylonId);
-      else capHeld.delete(pylonId);
+    /**
+     * Marks a pylon on `node` whose boot waits, or clears the mark. One held for its owner's cap holds no room while it
+     * waits, so it takes none from a start. One held for memory is in its node's line.
+     */
+    holdFor(pylonId: PylonId, node: NodeName, why: HeldFor | null) {
+      if (why === null) held.delete(pylonId);
+      else held.set(pylonId, { node, for: why });
     },
-    heldForCap: (pylonId: PylonId) => capHeld.has(pylonId),
+    heldForCap: (pylonId: PylonId) => held.get(pylonId)?.for === "cap",
+    /** The pylons the planner last held in `node`'s line for memory. Some may have booted or stopped wanting to since. */
+    inLine: (node: NodeName) => [...held].flatMap(([id, h]) => h.node === node && h.for === "memory" ? [id] : []),
   };
 }

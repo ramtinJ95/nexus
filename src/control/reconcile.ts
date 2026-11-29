@@ -39,6 +39,11 @@ export interface ActivityFacts {
   agentTurnRunning: boolean; // the pi-durable turn for this thread, known locally
   lastAgentActivityAt: number; // pi-durable turns, Claude hooks and other observed sessions in `working`
   lastHumanActivityAt: number; // messages, attached terminals, preview hits, dashboard opens
+  /**
+   * Its pylon was made and has never booted, as a start that waits for room or for its owner's cap. Its thread wants it
+   * until it boots, however long that takes with no one active, and the idle rules apply once it has.
+   */
+  awaitingFirstBoot?: boolean;
 }
 
 /**
@@ -104,6 +109,7 @@ export function desiredPhase(a: ActivityFacts & ArchiveFacts, now: number): Desi
     return a.archivedAt !== undefined && now - a.archivedAt >= archivedDiskMs && diskKept(a) === null ? "deleted"
       : a.readingUsage === true ? "reading" : "paused";
   }
+  if (a.awaitingFirstBoot === true) return "running";
   // A preview hit on a paused pylon updates lastHumanActivityAt, which is what wakes it.
   const busy = a.agentTurnRunning || (a.sessionActiveUntil ?? 0) > now || (a.awaitedUntil ?? 0) > now
     || now - a.lastAgentActivityAt < idlePolicy.agentIdleMs

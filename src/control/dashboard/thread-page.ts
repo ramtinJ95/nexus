@@ -9,7 +9,7 @@ import type { ServerDetail, ThreadDetail } from "../wire.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { Preview, Thread } from "../thread-store.ts";
 import type { ThreadId } from "../../ids.ts";
-import { freshVm, liveNote, plannerGaveUp, prWatchText, reviewersNote, reviewLine, roundNote, sessionPaused } from "../wording.ts";
+import { bootHeldText, freshVm, liveNote, plannerGaveUp, prWatchText, reviewersNote, reviewLine, roundNote, sessionPaused } from "../wording.ts";
 import type { QueuedThread, Wait } from "../../contract/threads.ts";
 import { tokenCount, type UsageTotals } from "../../contract/usage.ts";
 import { factsData } from "./contract.ts";
@@ -271,6 +271,7 @@ ${unpublished === null ? html`<p class="empty">The pylon's ports could not be re
   : html`<span title="${exact(usage.total)}">${tokenCount(usage.total)}</span> <span class="dim">(${usageColumns.filter((col) => col.field !== "total").map((col, i) => html`${i > 0 && " · "}<span title="${exact(usage[col.field])}">${col.short} ${tokenCount(usage[col.field])}</span>`)})</span>`}</dd>
 </dl>
 <code class="id">${pylon.id}</code>
+${pylon.held !== undefined && html`<p class="held">${bootHeldText(pylon.held)}. Held since ${ago(pylon.held.since, now)}.</p>`}
 ${pylon.failed !== null && html`<p class="error">${plannerGaveUp(pylon.failed)}</p>`}
 ${pylon.notAnswering !== undefined && html`<p class="error">The guest has not answered its last ${pylon.notAnswering.timeouts} commands, since ${ago(Date.parse(pylon.notAnswering.since), now)}. ${freshVm()}</p>`}
 </section>

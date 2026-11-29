@@ -377,4 +377,9 @@ export const arcMigrations: Migrations = [
      WHERE submitted IS NOT NULL AND json_extract(submitted, '$.job.kind') = 'spawn'
        AND EXISTS (SELECT 1 FROM json_each(submitted, '$.job.boot.network.secrets') WHERE json_extract(value, '$.owner') = 1)
        AND EXISTS (SELECT 1 FROM json_each(submitted, '$.job.boot.network.secrets') WHERE json_extract(value, '$.name') = 'NEXUS_CHATGPT_TOKEN');`,
+  // mp-23: when each pylon's first spawn succeeded. A thread wants a pylon that has never booted until it does, so a start
+  // that waits for room or for its owner's cap is not dropped by the idle rules. Every pylon from before counts as booted,
+  // as of this migration, so its thread keeps today's idle rules.
+  `ALTER TABLE pylons ADD COLUMN booted_at INTEGER;
+   UPDATE pylons SET booted_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000;`,
 ];
