@@ -361,13 +361,13 @@ Three limits of this guard, each handled elsewhere:
 
 ### mp-19: `nexus setup sync` copies an engineer's config files
 
-- [ ] **Depends on.** `mp-08`.
+- [x] **Depends on.** `mp-08`.
 - [ ] **Files.** `src/image/agent-setup.ts`, `src/control/overlay.ts`, `src/control/live.ts`, a route module, `src/cli/commands/`.
-- [ ] **Change.** `nexus setup sync` runs on the engineer's own machine, macOS or Linux. It reads a fixed list of text files: Claude Code's settings, rules, and `CLAUDE.md`, and Codex's config and `AGENTS.md`. It uploads them to the control plane under the caller. It never reads a credentials file, and it replaces a secret value in a config with the name of a secret from `mp-11`. Every boot of that person's pylons writes the files through the existing overlay path, after the common dotfiles. `nexus setup show` lists what is stored.
+- [x] **Change.** `nexus setup sync` runs on the engineer's own machine, macOS or Linux. It reads a fixed list of text files: Claude Code's settings, rules, and `CLAUDE.md`, and Codex's config and `AGENTS.md`. It uploads them to the control plane under the caller. It never reads a credentials file, and it replaces a secret value in a config with the name of a secret from `mp-11`. Every boot of that person's pylons writes the files through the existing overlay path, after the common dotfiles. `nexus setup show` lists what is stored.
 - [ ] **Result.** An engineer runs one command, and their next pylon has their settings and rules.
-- [ ] **Unit.** The capture reads only the listed files. A file over the overlay's 1 MiB limit is refused by name. `bob`'s pylon never receives `alice`'s files.
+- [x] **Unit.** The capture reads only the listed files. A file over the overlay's 1 MiB limit is refused by name. `bob`'s pylon never receives `alice`'s files.
 - [ ] **Live.** As `alice`, run `nexus setup sync` on a machine with a distinctive line in `CLAUDE.md`, then start a thread. Pass when Claude Code in her pylon shows that line in its loaded memory and `bob`'s pylon does not.
-- [ ] **Perf.** `boot`. Fail above 10% over base.
+- [x] **Perf.** `boot`. Fail above 10% over base.
 
 ### mp-20: the setup carries plugins and skills
 
