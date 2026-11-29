@@ -186,8 +186,8 @@ export function wakeShort(registry: WakeRegistry, p: StoredPylon, o: NodeObserva
   const held = (as: HeldFor | null, text: string | null) => { registry.placement.holdFor(p.pylonId, p.node, as); return text; };
   const read = registry.nodeMetrics.latestHealthSample(p.node);
   const up = new Set([...o.pylons.filter(isUp).map((s) => s.pylonId), ...spawning.map((s) => s.pylonId)]);
-  // The node's open pylons and those its observation or health read names, which the line, the cap and free memory read.
-  const here = registry.threads.pylonsWithThreadsAmong(p.node, [...new Set([...seen.keys(), ...residentIn(read?.values ?? {}).keys(), ...up])]);
+  // The node's open pylons, and those up or named by its health read, which the line, the cap and free memory read.
+  const here = registry.threads.pylonsWithThreadsAmong(p.node, [...new Set([...up, ...residentIn(read?.values ?? {}).keys()])]);
   const running = [...here.filter(({ pylon }) => up.has(pylon.pylonId)).map(({ thread }) => ({ node: p.node, thread })), ...runningElsewhere(registry, p.node)];
   const capped = queue.cap === null ? null : capShort(queue.cap, running);
   if (capped !== null) return held("cap", capped);
