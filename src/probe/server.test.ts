@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -27,7 +28,7 @@ import { type BackendPylon, type Guest, type VmBackend } from "../backends/backe
 import { fakeTailscale, nodeHost, viaGateway } from "./fake-tailscale.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { ProjectId } from "../ids.ts";
-import type { ArtifactManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
+import type { ArtifactManifest, BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, type FakeTerminal } from "../backends/fake-guest.ts";
 import { ensureCore } from "../guest-contract.ts";
 import { checkoutReader } from "../checkout-files.ts";
@@ -191,7 +192,7 @@ test("each route of the table answers only its caller role, and refuses every ot
   };
   const answered: Record<keyof typeof probeRoutes, number> = {
     submit: 400, job: 404, observe: 200, command: 409, readGit: 409, stream: 409, manifest: 404, putSecret: 404, putPylonSecret: 400, putPeers: 400,
-    health: process.platform === "linux" ? 200 : 500, artifactUsage: 200, dropArtifacts: 400, wakeDeployer: 404, fetchArtifact: 400,
+    health: process.platform === "linux" ? 200 : 500, artifactUsage: 200, dropArtifacts: 400, wakeDeployer: 404, fetchArtifact: 400, putBundle: 400,
   };
   const callers: [CallerRole | null, TailnetNodeId | null][] = [["control-plane", controlPlane], ["peer-probe", peer], [null, "nSTRANGER" as TailnetNodeId], [null, null]];
   for (const [name, route] of Object.entries(probeRoutes) as [keyof typeof probeRoutes, ProbeRoute][]) {
@@ -420,6 +421,21 @@ test("the control plane reads the manifest of an artifact the node holds, and a 
   assert.equal((await fetch(`${base}/v1/manifests/ckpt-unit-1`)).status, 400, "a checkpoint has no manifest to read");
   callAs(peer);
   assert.equal((await fetch(`${base}/v1/manifests/${built.id}`)).status, 403);
+});
+
+test("the control plane puts a bundle with its manifest, which the node keeps once, and a bundle of other bytes under that ID is refused", async (t) => {
+  const { client, fake, base, callAs } = await setup(t);
+  const archive = Buffer.from("gzipped bundle bytes");
+  const manifest: BundleManifest = { id: "bnd-0123456789ab", sha256: createHash("sha256").update(archive).digest("hex"), bytes: archive.length, builtAt: "2027-01-01T00:00:00.000Z" };
+  await client.putBundle(manifest, archive);
+  assert.deepEqual(fake.imported.get(manifest.id), { manifest, body: archive.toString() });
+  await client.putBundle({ ...manifest, builtAt: "2027-01-02T00:00:00.000Z" }, archive);
+  assert.deepEqual(fake.imported.get(manifest.id)?.manifest, manifest, "a bundle held already stays as it was");
+  await assert.rejects(client.putBundle({ ...manifest, sha256: "f".repeat(64) }, archive), /HTTP 409: this node holds bnd-0123456789ab with sha256/);
+  const unnamed = await fetch(`${base}/v1/bundles/bnd-ffffffffffff`, { method: "PUT", body: archive });
+  assert.equal(unnamed.status, 400, "a put carries its manifest");
+  callAs(peer);
+  await assert.rejects(client.putBundle(manifest, archive), /refused this caller/, "only the control plane puts a bundle");
 });
 
 test("fetch-artifact imports from the peer probe, and refuses a copy whose sha256 differs from the job's", async (t) => {

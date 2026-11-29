@@ -182,7 +182,7 @@ function onePylon() {
     probes: new Map([[node, { async putPylonSecret(pylon: PylonId, name: string) {
       if (refusing) throw new Error(`PUT /v1/secrets/${name}/pylons/${pylon}: HTTP 503: its running instance was not updated`);
       puts.push(`${pylon} ${name}`);
-    } }]]),
+    }, async putBundle() {} }]]),
     log: (message) => { logged.push(message); },
   });
   const observe = (phase: "booting" | "stopped" | "running", bootedAt = "2027-01-01T00:00:00Z") =>

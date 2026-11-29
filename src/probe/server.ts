@@ -15,13 +15,14 @@ import { pipeline } from "node:stream/promises";
 import { type BackendPylon, type VmBackend } from "../backends/backend.ts";
 import type { ProbeDeps } from "./run.ts";
 import { createJobTable } from "./jobs.ts";
-import { isPortableArtifactId, isPylonId, type JobId, type NodeName, type PylonId, type TailnetNodeId } from "../ids.ts";
+import { isBundleId, isPortableArtifactId, isPylonId, type JobId, type NodeName, type PylonId, type TailnetNodeId } from "../ids.ts";
 import { maxSecretBytes, secretNamePattern, tokenAlphabet } from "../protocol/secret-grants.ts";
 import { jobDeadlineMs, JobFailure, type Job } from "../protocol/jobs.ts";
 import { encodeProbeEvent, heldSecrets, type NodeObservation, type ProbeEvent } from "../protocol/observations.ts";
 import { parsePylonCommand, type PylonCommand } from "../protocol/commands.ts";
 import { notAnswering, parseStreamRequest, serveByteStream, streamAnswerMs, streamUpgradeResponse, type ByteStream } from "../protocol/streams.ts";
-import { artifactHeaders, fetchArtifact } from "../protocol/artifacts.ts";
+import { artifactHeaders, fetchArtifact, sentManifest } from "../protocol/artifacts.ts";
+import type { ArtifactManifest } from "../protocol/images.ts";
 import { dropRequestSchema, type DropRequest } from "../protocol/cleanup.ts";
 import { peersSchema, probePort, probeRoutes, routeRole, type CallerRole, type GitReadReply, type ProbeAuthConfig, type ProbeRoute } from "../protocol/routes.ts";
 import type { ParamsOf } from "../util/route-path.ts";
@@ -419,6 +420,36 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       res.writeHead(200, artifactHeaders(manifest));
       // A failed archive destroys the response, so the peer's copy breaks off instead of ending as if complete.
       return pipeline(stream, res).catch((err: Error) => log(`artifact ${id}: ${err.message}`));
+    },
+    /**
+     * A start's put of its owner's bundle, before the pylon exists. Held already with the same sha256, it is a no-op; with
+     * another, a conflict. The copy is checked against its manifest's sha256 before it is kept.
+     */
+    async putBundle(req, res, { bundle }) {
+      let manifest: ArtifactManifest;
+      try {
+        manifest = sentManifest(req.headers);
+      } catch (err) {
+        req.resume();
+        return send(res, 400, `a bundle's put carries its manifest: ${(err as Error).message}`);
+      }
+      if (!isBundleId(bundle) || manifest.id !== bundle) {
+        req.resume();
+        return send(res, 400, `the put of ${JSON.stringify(bundle)} carries the manifest of ${manifest.id}, and only a bundle is put`);
+      }
+      const held = await backend.artifacts.manifest(bundle);
+      if (held !== null) {
+        req.resume();
+        return held.sha256 === manifest.sha256 ? void res.writeHead(204).end() : send(res, 409, `this node holds ${bundle} with sha256 ${held.sha256}, not ${manifest.sha256}`);
+      }
+      try {
+        await backend.artifacts.import(manifest, req, shutdown.signal);
+      } catch (err) {
+        return send(res, 503, `${bundle} was not kept: ${(err as Error).message}`);
+      }
+      log(`artifact ${bundle}: put by the control plane`);
+      void publishSnapshot();
+      return void res.writeHead(204).end();
     },
     async artifactUsage(_req, res) {
       return send(res, 200, JSON.stringify(await cleanup.usage()), "application/json");

@@ -6,7 +6,7 @@ import { chooseTemplate, setupHashOf, type ProjectMirror, type SetupInputs, type
 import { bootSecrets, effectiveAllowedHosts, gitIdentityOf, hasRemote, withHttpsHosts, type OwnerReach, type Project, type RemoteProject } from "./project.ts";
 import type { PylonOverlay } from "./overlay.ts";
 import { liveHashOf, minPylonMemoryGiB, minPylonMemoryReason, type BootInputs, type Checkout, type RepoInit } from "../protocol/spawn.ts";
-import { newThreadId, pylonIdOf, type ImageId, type NodeName, type ProjectId, type TemplateId } from "../ids.ts";
+import { newThreadId, pylonIdOf, type ImageId, type NodeName, type Person, type ProjectId, type TemplateId } from "../ids.ts";
 import { newPylonRecord, type PylonRecord } from "./tick.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import { memoryShort, namedDiskShort, placeAuto, placeNear } from "./placement.ts";
@@ -18,6 +18,7 @@ import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
 import { pylonAgentsOnly, solo, type People } from "./people.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
+import type { FrozenSetup } from "./setups.ts";
 
 type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement">;
 
@@ -32,6 +33,12 @@ const claudePromptOf = ({ request, role }: Pick<Start, "request" | "role">) =>
 
 /** A check or verify thread runs commands in its pylon and has no agent, so only another role's start talks to one. */
 const hasConversation = (role: Start["role"]): role is Exclude<Start["role"], "check" | "verify"> => role !== "check" && role !== "verify";
+
+/** What a pylon keeps for life of its owner's setup as their start read it: the files and the bundle's ID and sha256, or nothing when they synced neither. */
+function ownerSetupOf(owner: Person, setup: FrozenSetup | null): Pick<BootInputs, "ownerSetup"> {
+  if (setup === null || (setup.files.length === 0 && setup.bundle === null)) return {};
+  return { ownerSetup: { person: owner, files: setup.files, ...setup.bundle === null ? {} : { bundle: { id: setup.bundle.id, sha256: setup.bundle.sha256 } } } };
+}
 
 /** What a shared install's refusal of a start on the Nexus agent names, by the thread's role. */
 const harnessStarts = {
@@ -221,6 +228,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const release = registry.placement.reserve(pylonId, node, resources);
     const releaseProject = registry.projects.reserveStart(project.id);
     try {
+      // First, so a node that cannot take the owner's bundle refuses the start before its conversation exists. A put of a
+      // start refused later leaves the bundle on the node, where it is only content another start may use.
+      if (ownerLogins?.setup.bundle != null) await owners!.putBundle(node, owner, ownerLogins.setup.bundle);
       // A template's disk is its project's size, and a pylon's disk size is fixed once it exists.
       const disk: SetupRead | null = resources.diskGiB === project.resources.diskGiB ? null
         : { fresh: `the start asked for a ${resources.diskGiB} GiB disk, and this project's templates have ${project.resources.diskGiB} GiB` };
@@ -232,7 +242,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       const conversationId = request.claude === undefined && hasConversation(role) ? await harness.startThread({ threadId: id, pylonId }) : null;
       const now = registry.now();
       const { setup, firstBoot, repo } = setUp(project, read, freshRepo, image, branch, node, now);
-      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: ownerLogins?.identity ?? gitIdentityOf(project, gitIdentity), network, ...ownerLogins === null ? {} : { ownerHosts: ownerLogins.reach.hosts }, ...ownerLogins === null || ownerLogins.setup.files.length === 0 ? {} : { ownerSetup: { person: owner, files: ownerLogins.setup.files } }, repo, dotfiles };
+      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: ownerLogins?.identity ?? gitIdentityOf(project, gitIdentity), network, ...ownerLogins === null ? {} : { ownerHosts: ownerLogins.reach.hosts }, ...ownerSetupOf(owner, ownerLogins?.setup ?? null), repo, dotfiles };
       const t: Thread = {
         id, title: request.title, project: project.id, pylonId, status: "active", conversationId: conversationId === null ? null : String(conversationId), startedBy: caller, owner, createdAt: now,
         // Starting a thread is human activity, so its pylon is wanted at once.

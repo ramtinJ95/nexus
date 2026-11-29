@@ -46,6 +46,8 @@ export const probeRoutes = {
   dropArtifacts: { method: "POST", path: "/v1/cleanup", role: "control-plane" },
   wakeDeployer: { method: "POST", path: "/v1/deployer/wake", role: "control-plane" },
   fetchArtifact: { method: "GET", path: "/v1/artifacts/{artifact}", role: "peer-probe" },
+  /** Not under /v1/artifacts, whose callers are peers: a start puts its owner's bundle here before its pylon exists. */
+  putBundle: { method: "PUT", path: "/v1/bundles/{bundle}", role: "control-plane" },
 } as const satisfies Record<string, ProbeRoute>;
 
 /**

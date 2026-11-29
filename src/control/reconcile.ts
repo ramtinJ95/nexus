@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { retryable } from "../protocol/jobs.ts";
 import { heldSecrets, logTailBounds } from "../protocol/observations.ts";
-import type { ArtifactId, CheckpointId, JobId, LiveHash, NodeName, Person, PylonId } from "../ids.ts";
+import { isBundleId, type ArtifactId, type CheckpointId, type JobId, type LiveHash, type NodeName, type Person, type PylonId } from "../ids.ts";
 import type { People } from "./people.ts";
 import type { Job, JobEnvelope, JobErrorCode, JobStatus } from "../protocol/jobs.ts";
 import type {
@@ -260,7 +260,8 @@ const planRules: readonly Rule[] = [
   // A running VM ignores its boot inputs, so it needs no artifacts, even after its template is collected.
   (i) => {
     if (i.observed !== "absent" && i.observed.phase === "running") return null;
-    const missing = requiredArtifacts({ ...i.boot, source: bootSource(i) }).find((id) => !i.nodeArtifacts.has(id));
+    // The start put the bundle on the node, which the backend checks, and a node's observation may list it only later.
+    const missing = requiredArtifacts({ ...i.boot, source: bootSource(i) }).find((id) => !isBundleId(id) && !i.nodeArtifacts.has(id));
     if (missing === undefined) return null;
     const from = i.holders(missing)[0];
     if (from === undefined) return fail("artifact-missing", `no online node holds ${missing}`);

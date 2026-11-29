@@ -4,6 +4,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { image, sharedProject, testApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
@@ -11,6 +13,7 @@ import { bootHooks } from "../backends/pylon-boot.ts";
 import type { ImageId, Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
 import { peopleOf } from "./people.ts";
 import { pylonLive } from "./live.ts";
+import { ProbeHttpError } from "../protocol/http.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const bob = tailnet.bob.UserProfile!.LoginName as Person;
@@ -84,4 +87,52 @@ test("a check the control plane starts for alice boots with her files", async (t
   await s.call("PUT", "/v1/own/setup", sync);
   const check = await s.startThread({ request: { project: "acme", title: "Check" }, caller: "control-plane", owner: alice, role: "check" });
   assert.deepEqual(s.sent(check.pylonId).boot.ownerSetup?.files, sync.files);
+});
+
+const bundle = {
+  plugins: [{ id: "hello@alice-tools", version: "1.0.0" }],
+  skills: [],
+  files: [{ path: "plugins/alice-tools/hello/.claude-plugin/plugin.json", content: `{"name": "hello", "description": "${line}"}\n` }],
+};
+
+/** Alice's bundle, put and then named by a sync of no files. */
+async function syncBundle(s: Awaited<ReturnType<typeof shared>>) {
+  s.as(tailnet.alice);
+  const put = await s.call("PUT", "/v1/own/setup/bundle", bundle);
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  const ref = { id: put.body.id, plugins: [{ id: "hello@alice-tools", version: "1.0.0" }], skills: [], leftOut: [] };
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: ref })).status, 200);
+  return put.body.id as string;
+}
+
+test("alice's start puts her bundle on the pylon's node before the pylon exists, and bob's pylon never names it", async (t) => {
+  const s = await shared(t);
+  const id = await syncBundle(s);
+  const hers = s.sent((await s.start(tailnet.alice)).pylonId);
+  assert.equal(s.bundles.length, 1);
+  const [put] = s.bundles;
+  assert.equal(put!.manifest.id, id);
+  assert.equal(put!.manifest.sha256, createHash("sha256").update(put!.archive).digest("hex"), "the manifest names the archive it travels with");
+  assert.deepEqual(JSON.parse(gunzipSync(put!.archive).toString("utf8")), bundle);
+  assert.deepEqual(hers.boot.ownerSetup, { person: alice, files: [], bundle: { id, sha256: put!.manifest.sha256 } }, "a bundle and no files is a setup");
+
+  const his = s.sent((await s.start(tailnet.bob)).pylonId);
+  assert.equal(his.boot.ownerSetup, undefined);
+  assert.equal(s.bundles.length, 1, "bob's start put nothing");
+  assert.ok(!his.text.includes(id) && !his.text.includes(".nexus/own"), "nothing bob's pylon is sent names alice's bundle or the hook");
+});
+
+test("a start whose bundle the node does not take is refused, naming the bundle and the node, and a probe too old to take one says so", async (t) => {
+  const s = await shared(t);
+  const id = await syncBundle(s);
+  s.putBundle(async () => { throw new ProbeHttpError("node-1: PUT /v1/bundles/x: HTTP 503: the disk is full", 503); });
+  const full = await s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "work on it" });
+  assert.equal(full.status, 409);
+  assert.match(full.body.error, new RegExp(`^bundle ${id} of ${alice}, the plugins and skills their pylon boots with, could not be put on rj-firebat: .*the disk is full$`));
+  s.putBundle(async () => { throw new ProbeHttpError("node-1: PUT /v1/bundles/x: HTTP 404: no route", 404); });
+  const old = await s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "work on it" });
+  assert.equal(old.status, 409);
+  assert.equal(old.body.code, "probe-too-old");
+  assert.match(old.body.error, new RegExp(`rj-firebat.s probe cannot take bundle ${id} of ${alice}`));
+  assert.equal(s.registry.threads.threads().length, 0, "no thread was started");
 });

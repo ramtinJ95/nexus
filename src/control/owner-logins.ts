@@ -10,6 +10,7 @@
  */
 import type { NodeName, Person, PylonId } from "../ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
+import { isProbeError, ProbeHttpError } from "../protocol/http.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { ownerGrants } from "../protocol/secret-grants.ts";
 import { ownerBoot, type GitIdentity } from "../protocol/spawn.ts";
@@ -47,13 +48,18 @@ export interface StartLogins { owned: Owned; identity: GitIdentity; reach: Owner
 export interface OwnerLogins {
   /** Refused, naming each login, when the owner lacks one. */
   forStart(owner: Person): Promise<StartLogins>;
+  /**
+   * Puts the owner's bundle on `node`'s probe, which keeps it in the node's artifact store, before the pylon that boots
+   * with it exists. Refused, naming the bundle and the node, when the put fails.
+   */
+  putBundle(node: NodeName, owner: Person, bundle: NonNullable<FrozenSetup["bundle"]>): Promise<void>;
   /** Hands `owned`'s logins and own secrets to `pylonId` on `node`'s probe. A failure is logged, and a snapshot hands them again. */
   hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned): Promise<void>;
   observed(node: NodeName, observation: Pick<NodeObservation, "probeBootId" | "pylons">): void;
   close(): Promise<void>;
 }
 
-export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret">>; log: Log }): OwnerLogins {
+export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "putBundle">>; log: Log }): OwnerLogins {
   const { registry, logins, setups, probes, log } = options;
   /** Each node's latest snapshot, numbered in the order they arrive, so a handoff is judged only by one that came after it. */
   const latest = new Map<NodeName, { seq: number; observation: Pick<NodeObservation, "probeBootId" | "pylons"> }>();
@@ -133,6 +139,18 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
       }
       const reach = { hosts: owned.hosts, secrets: owned.secrets.map(({ name, hosts }) => ({ name, hosts, owner: true as const })) };
       return { owned, identity: owned.github!.identity, reach, setup: await setups.frozen(owner) };
+    },
+    async putBundle(node, owner, { id, sha256, archive }) {
+      const probe = probes.get(node);
+      const what = `bundle ${id} of ${owner}, the plugins and skills their pylon boots with,`;
+      if (probe === undefined) throw new Refusal("conflict", `${what} cannot be put on ${node}, which has no probe this control plane follows`);
+      try {
+        await probe.putBundle({ id, sha256, bytes: archive.length, builtAt: new Date().toISOString() }, archive);
+      } catch (err) {
+        if (err instanceof ProbeHttpError && err.status === 404) throw new Refusal("conflict", `${node}'s probe cannot take ${what} so it needs this release of Nexus on its probe`, "probe-too-old");
+        if (isProbeError(err) && err.code === "unreachable") throw new Refusal("unavailable", `${what} could not be put on ${node}, whose probe did not answer: ${err.message}`, "probe-unreachable");
+        throw new Refusal("conflict", `${what} could not be put on ${node}: ${(err as Error).message}`);
+      }
     },
     async hand(node, pylonId, owner, owned) {
       await hand(node, pylonId, owner, owned, [...kinds.map((kind) => ownerGrants[kind].name), ...owned.secrets.map((secret) => secret.name)]);

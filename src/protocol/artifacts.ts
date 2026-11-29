@@ -3,9 +3,9 @@
  * archive as the body.
  *
  * The wire encoding is private to this module. The probe answers through `artifactHeaders`, and reads through
- * `fetchArtifact` and `parseArtifactManifest`.
+ * `fetchArtifact`, `sentManifest` and `parseArtifactManifest`. The control plane puts a bundle with `artifactHeaders`.
  */
-import { request } from "node:http";
+import { request, type IncomingHttpHeaders } from "node:http";
 import type { Readable } from "node:stream";
 import { z } from "zod";
 import { pinsSchema, type ArtifactManifest, type BundleManifest, type ImageManifest, type TemplateManifest } from "./images.ts";
@@ -20,9 +20,16 @@ const manifestHeader = "x-nexus-manifest";
 /** A copy that sends nothing for this long has broken off. tar can be slow to start on a large sparse file. */
 const artifactIdleMs = 60_000;
 
-/** The probe's side of GET /v1/artifacts/{id}: the headers ahead of the archive. */
+/** The headers ahead of an archive: the probe's answer to GET /v1/artifacts/{id}, and the control plane's PUT /v1/bundles/{bundle}. */
 export function artifactHeaders(manifest: ArtifactManifest): Record<string, string> {
   return { "content-type": "application/octet-stream", [manifestHeader]: Buffer.from(JSON.stringify(manifest)).toString("base64url") };
+}
+
+/** The probe's side of PUT /v1/bundles/{bundle}: the manifest its header carries. Throws when it carries none it reads. */
+export function sentManifest(headers: IncomingHttpHeaders): ArtifactManifest {
+  const header = headers[manifestHeader];
+  if (typeof header !== "string") throw new Error(`the request has no ${manifestHeader} header`);
+  return parseArtifactManifest(JSON.parse(Buffer.from(header, "base64url").toString("utf8")));
 }
 
 /** A peer's copy of an artifact, or why the peer refused it: it holds another sha256 under that ID. */
