@@ -5,28 +5,60 @@
  * ~/.codex/.credentials.json, where Codex keeps MCP servers' OAuth tokens when it has no keyring. A listed path that is a
  * link to one of those is refused by its real path, which is resolved without opening the file.
  */
-import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { maxSetupFileBytes, maxSetupFiles, setupFiles, type SetupUpload } from "../contract/setup.ts";
+import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { isSetupPath, maxSetupFileBytes, maxSetupFiles, setupFiles, type SetupUpload } from "../contract/setup.ts";
 
 /** The names of the files that hold a token: those in ~/.claude and ~/.codex, and ~/.claude.json, which Claude Code keeps beside ~/.claude. */
 export const credentialFiles: readonly string[] = [".credentials.json", "auth.json", ".claude.json"];
 
 /** The calls the reader makes, which a test records. */
-export interface SetupIo { readFile(path: string): Promise<Buffer>; readdir: typeof readdir; lstat: typeof lstat; stat: typeof stat; realpath: typeof realpath }
-const fsIo: SetupIo = { readFile: (path) => readFile(path), readdir, lstat, stat, realpath };
+export interface SetupIo { readFile(path: string): Promise<Buffer>; readdir: typeof readdir; lstat: typeof lstat; stat: typeof stat; realpath: typeof realpath; readlink: typeof readlink }
+const fsIo: SetupIo = { readFile: (path) => readFile(path), readdir, lstat, stat, realpath, readlink };
 
 export type SetupRead = { kind: "read"; files: readonly SetupUpload[] } | { kind: "refused"; problems: readonly string[] };
 
 const missing = (err: unknown) => ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
 
-/** Reads every listed file that exists. Refuses, listing every problem, a file over the overlay's limit, one that is not text, and a link to a credentials file. */
+/**
+ * Reads every listed file that exists. Refuses, listing every problem, a file over the overlay's limit, one that is not
+ * text, a link that passes through a credentials file, and a link to a file of ~/.claude or ~/.codex the list does not name.
+ */
 export async function readSetup(home: string, io: SetupIo = fsIo): Promise<SetupRead> {
   const problems: string[] = [];
   const files: SetupUpload[] = [];
+  /** ~/.claude and ~/.codex with their links resolved, and the name each has under the home. */
+  const agentDirs: { real: string; name: string }[] = [];
+  for (const name of [".claude", ".codex"]) {
+    try {
+      agentDirs.push({ real: await io.realpath(join(home, name)), name });
+    } catch (err) {
+      if (!missing(err)) throw err;
+    }
+  }
+
+  /** The path at `full` and each target its links name in turn, none of them opened, or null when the chain ends at nothing. */
+  async function chain(full: string): Promise<string[] | null> {
+    const hops = [full];
+    while (hops.length < 40) {
+      const at = hops.at(-1)!;
+      try {
+        if (!(await io.lstat(at)).isSymbolicLink()) return hops;
+        hops.push(resolve(dirname(at), await io.readlink(at)));
+      } catch (err) {
+        if (missing(err)) return null;
+        throw err;
+      }
+    }
+    return hops;
+  }
 
   async function readOne(path: string): Promise<void> {
     const full = join(home, path);
+    const hops = await chain(full);
+    if (hops === null) return;
+    const through = hops.find((hop) => credentialFiles.includes(basename(hop)));
+    if (through !== undefined) return void problems.push(`~/${path} is a link through ${through}, a credentials file, which nexus setup sync never reads`);
     let real: string;
     try {
       real = await io.realpath(full);
@@ -35,6 +67,8 @@ export async function readSetup(home: string, io: SetupIo = fsIo): Promise<Setup
       throw err;
     }
     if (credentialFiles.includes(basename(real))) return void problems.push(`~/${path} is a link to ${real}, a credentials file, which nexus setup sync never reads`);
+    const inside = agentDirs.find((dir) => real.startsWith(`${dir.real}${sep}`));
+    if (inside !== undefined && !isSetupPath(`${inside.name}/${relative(inside.real, real).split(sep).join("/")}`)) return void problems.push(`~/${path} is a link to ${real}, which is not on the list nexus setup sync reads`);
     const facts = await io.stat(real);
     if (!facts.isFile()) return void problems.push(`~/${path} is not a file`);
     if (facts.size > maxSetupFileBytes) return void problems.push(`~/${path} is ${facts.size} bytes, over the ${maxSetupFileBytes}-byte limit of a file a pylon is given`);

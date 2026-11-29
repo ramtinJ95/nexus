@@ -26,6 +26,7 @@ export const maxSetupFiles = 32;
  */
 export const setupLeftOut: Readonly<Record<string, string>> = {
   hooks: "the scripts its hooks run are not synced, and a hook that fails can stop every tool call",
+  disableAllHooks: "it would turn off Nexus's own hooks, which tell Nexus when a turn starts and ends",
   statusLine: "the script it runs is not synced",
   apiKeyHelper: "it runs a program for a credential, and a pylon signs in with its owner's own nexus login",
   awsAuthRefresh: "it runs a program for a credential, and a pylon signs in with its owner's own nexus login",

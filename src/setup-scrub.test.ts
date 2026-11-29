@@ -7,7 +7,7 @@ const github = `ghp_${"a".repeat(36)}`;
 
 test("a secret under a key that names one of the person's own secrets is replaced by that name, in JSON and in TOML", () => {
   const settings = { model: "sonnet", env: { MCP_TOKEN: mcp, EDITOR: "vim" }, hooks: { Stop: [] }, apiKeyHelper: "~/bin/key", enabledPlugins: { "x@y": true } };
-  const toml = `model = "gpt-6"\n[mcp_servers.docs]\nenv = { MCP_TOKEN = "${mcp}", LOG = "debug" }\n# MCP_TOKEN = "${mcp}" in a comment is left as it is\n`;
+  const toml = `model = "gpt-6"\n[mcp_servers.docs]\nenv = { MCP_TOKEN = "${mcp}", LOG = "debug" }\n# MCP_TOKEN = "${mcp}" in a comment is replaced too\n`;
   const result = scrubSetup([
     { path: ".claude/settings.json", content: JSON.stringify(settings) },
     { path: ".codex/config.toml", content: toml },
@@ -19,6 +19,7 @@ test("a secret under a key that names one of the person's own secrets is replace
   assert.deepEqual(result.replaced, [
     { path: ".claude/settings.json", key: "env.MCP_TOKEN", secret: "MCP_TOKEN" },
     { path: ".codex/config.toml", key: "line 3, MCP_TOKEN", secret: "MCP_TOKEN" },
+    { path: ".codex/config.toml", key: "line 4, MCP_TOKEN", secret: "MCP_TOKEN" },
   ]);
   assert.deepEqual(result.leftOut.map((l) => l.key), ["hooks", "apiKeyHelper", "enabledPlugins"], "each left-out key is named, with why");
   assert.ok(result.leftOut.every((l) => l.why.length > 0 && l.path === ".claude/settings.json"));
@@ -40,6 +41,17 @@ test("a secret the person has no secret for refuses the upload, naming the file 
     "~/.claude/CLAUDE.md: line 1 holds what looks like a token. Remove it from the file",
   ]);
   for (const problem of result.problems) assert.ok(!problem.includes(mcp) && !problem.includes(github) && !problem.includes("bbbb"), "no problem repeats a value");
+});
+
+test("every value under a key that names a secret, or under one of the person's own secret names, is a secret, in any TOML string", () => {
+  assert.equal(isSecret("DB_PASSWORD", "correct-horse!battery staple"), true);
+  assert.equal(isSecret("MCP_AUTH", "opaque-value-0001", new Set(["MCP_AUTH"])), true);
+  const toml = [`MCP_TOKEN = """${mcp}"""`, `'MCP_TOKEN' = '${mcp}'`, `# MCP_TOKEN = "${mcp}"`, `x = "a" # DOCS_TOKEN = '${mcp}'`].join("\n");
+  const scrubbed = scrubSetup([{ path: ".codex/config.toml", content: toml }], new Set(["MCP_TOKEN"]));
+  assert.deepEqual(scrubbed, { kind: "refused", problems: ["~/.codex/config.toml: line 4, DOCS_TOKEN holds what looks like a secret, and you have no secret DOCS_TOKEN. Add it with nexus secret set DOCS_TOKEN <host>... and sync again, or remove it from the file"] });
+  const mapped = scrubSetup([{ path: ".codex/config.toml", content: toml.split("\n").slice(0, 3).join("\n") }], new Set(["MCP_TOKEN"]));
+  assert.ok(mapped.kind === "scrubbed" && !mapped.files[0]!.content.includes(mcp), "a multi-line, a literal and a commented value are each replaced");
+  assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: JSON.stringify({ disableAllHooks: true }) }], new Set()).kind === "scrubbed" ? "left out" : "kept", "left out");
 });
 
 test("a reference, a path, a URL or a setting that only mentions tokens is not a secret", () => {

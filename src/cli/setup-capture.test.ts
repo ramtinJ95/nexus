@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, lstat, mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tempDir } from "../test-support/kit.ts";
 import { readSetup, type SetupIo } from "./setup-capture.ts";
@@ -35,6 +35,7 @@ async function engineerHome(t: import("node:test").TestContext) {
     lstat: ((path: string) => { calls.push(`lstat ${at(path)}`); return lstat(path); }) as SetupIo["lstat"],
     stat: ((path: string) => { calls.push(`stat ${at(path)}`); return stat(path); }) as SetupIo["stat"],
     realpath: ((path: string) => { calls.push(`realpath ${at(path)}`); return realpath(path); }) as SetupIo["realpath"],
+    readlink: ((path: string) => { calls.push(`readlink ${at(path)}`); return readlink(path); }) as SetupIo["readlink"],
   };
   return { home, put, calls, io };
 }
@@ -55,12 +56,29 @@ test("the capture reads only the listed files, and never touches a credentials f
   for (const path of credentials) assert.ok(!h.calls.some((call) => call.endsWith(` ${path}`)), `nothing asked about ${path}`);
 });
 
-test("a listed file that is a link to a credentials file is refused by its real path, without opening it", async (t) => {
+test("a listed file that is a link to a credentials file is refused by the link, without opening it", async (t) => {
   const h = await engineerHome(t);
   await symlink(join(h.home, ".claude/.credentials.json"), join(h.home, ".claude/rules/leak.md"));
   const read = await readSetup(h.home, h.io);
-  assert.deepEqual(read, { kind: "refused", problems: [`~/.claude/rules/leak.md is a link to ${join(await realpath(h.home), ".claude/.credentials.json")}, a credentials file, which nexus setup sync never reads`] });
+  assert.deepEqual(read, { kind: "refused", problems: [`~/.claude/rules/leak.md is a link through ${join(h.home, ".claude/.credentials.json")}, a credentials file, which nexus setup sync never reads`] });
   assert.ok(!h.calls.includes("read .claude/.credentials.json"));
+});
+
+test("a link through a credentials file, or to a file of ~/.codex the list does not name, is refused whatever its last target is called", async (t) => {
+  const h = await engineerHome(t);
+  const elsewhere = join(h.home, ".local/share/codex/login.json");
+  await h.put(".local/share/codex/login.json", '{"tokens": "made-up"}\n');
+  await chmod(elsewhere, 0o000);
+  await rm(join(h.home, ".codex/auth.json"));
+  await symlink(elsewhere, join(h.home, ".codex/auth.json"));
+  await symlink(join(h.home, ".codex/auth.json"), join(h.home, ".claude/rules/leak.md"));
+  await symlink(join(h.home, ".codex/history.jsonl"), join(h.home, ".claude/rules/history.md"));
+  const read = await readSetup(h.home, h.io);
+  assert.deepEqual(read, { kind: "refused", problems: [
+    `~/.claude/rules/history.md is a link to ${join(await realpath(h.home), ".codex/history.jsonl")}, which is not on the list nexus setup sync reads`,
+    `~/.claude/rules/leak.md is a link through ${join(h.home, ".codex/auth.json")}, a credentials file, which nexus setup sync never reads`,
+  ] });
+  assert.ok(!h.calls.some((call) => call.startsWith("read ") && /login\.json|auth\.json|history/.test(call)), "neither target was opened");
 });
 
 test("a file over the overlay's 1 MiB limit is refused by name, and nothing is read from it", async (t) => {

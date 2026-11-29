@@ -9,24 +9,32 @@
 import { isSetupPath, maxSetupFileBytes, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
 import { chatgptTokenGrant, ownerOnlyNames, secretNamePattern } from "./protocol/secret-grants.ts";
 
-/** Prefixes of tokens that are a credential wherever they appear: Anthropic, OpenAI, GitHub, Slack, GitLab, AWS, Google and npm. */
-const tokenShape = /(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|[Bb]earer [A-Za-z0-9._~+/=-]{16,})/;
+/** Prefixes of tokens that are a credential wherever they appear: Anthropic, OpenAI, GitHub, Slack, GitLab, AWS, Google, npm and a JWT. */
+const tokenShape = /(?:eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|[Bb]earer [A-Za-z0-9._~+/=-]{16,})/;
 const secretWords = new Set(["token", "secret", "password", "passwd", "pwd", "credential", "credentials", "apikey", "bearer", "authorization", "cookie"]);
 const secretPairs = new Set(["api key", "access key", "private key", "secret key", "auth key", "client secret", "auth token"]);
 /** A value that only names one, such as `${MCP_TOKEN}`, `$MCP_TOKEN` or an empty string, holds no secret. */
 const reference = /^(?:\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*|)$/;
-const tokenRun = /^[A-Za-z0-9._~+/=:-]{8,}$/;
+/**
+ * A TOML `key = string`, the key bare, quoted or dotted, at a line's start or in an inline table, the string basic,
+ * literal or multi-line. One in a comment is matched too, so a value commented out is not uploaded as it is.
+ */
+const tomlKey = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[A-Za-z0-9_-]+)`;
+const tomlPair = new RegExp(String.raw`(^[ \t]*|[{,#][ \t]*)(${tomlKey}(?:[ \t]*\.[ \t]*${tomlKey})*)([ \t]*=[ \t]*)("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'[^'\n]*')`, "gm");
 
 function keySaysSecret(key: string): boolean {
   const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== "");
   return words.some((w, i) => secretWords.has(w) || secretPairs.has(`${w} ${words[i + 1]}`));
 }
 
-/** Whether `value`, found under `key`, is a secret. A path or a URL under a secret-sounding key is not, unless it has a token's shape. */
-export function isSecret(key: string, value: string): boolean {
+/**
+ * Whether `value`, found under `key`, is a secret: one with a token's shape, any value under the name of one of the
+ * person's own secrets `secrets`, and any value under a key that names a secret but a path or a URL.
+ */
+export function isSecret(key: string, value: string, secrets: ReadonlySet<string> = new Set()): boolean {
   if (reference.test(value)) return false;
-  if (tokenShape.test(value)) return true;
-  return keySaysSecret(key) && tokenRun.test(value) && !/^(?:[~./]|https?:)/.test(value);
+  if (tokenShape.test(value) || secrets.has(key)) return true;
+  return keySaysSecret(key) && !/^(?:[~./]|https?:)/.test(value);
 }
 
 /** One secret the capture replaced, by the file, the key and the person's secret it now names. */
@@ -54,7 +62,7 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
   /** Each file's values already refused by their key, held in memory only, so the token-shape pass does not refuse them a second time. */
   const refused = new Map<string, Set<string>>();
   const replace = (path: string, at: string, key: string, value: string): string => {
-    if (!isSecret(key, value)) return value;
+    if (!isSecret(key, value, secrets)) return value;
     if (secrets.has(key)) {
       replaced.push({ path, key: at, secret: key });
       return `\${${key}}`;
@@ -90,15 +98,13 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
       return { path, content: `${JSON.stringify(walk(kept, "", ""), null, 2)}\n` };
     }
     if (path.endsWith(".toml")) {
-      // Each `key = "value"` or `key = 'value'`, inline tables included. A multi-line string is checked only for a token's shape.
-      const lines = content.split("\n").map((line, i) => line.trimStart().startsWith("#") ? line
-        : line.replace(/((?:"[^"]*"|[A-Za-z0-9_-]+)(?:\s*\.\s*(?:"[^"]*"|[A-Za-z0-9_-]+))*)(\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*')/g, (whole, keys: string, eq: string, literal: string) => {
-          const key = keys.split(".").at(-1)!.trim().replace(/^"|"$/g, "");
-          const value = literal.slice(1, -1);
-          const kept = replace(path, `line ${i + 1}, ${key}`, key, value);
-          return kept === value ? whole : `${keys}${eq}"${kept}"`;
-        }));
-      return { path, content: lines.join("\n") };
+      return { path, content: content.replace(tomlPair, (whole, before: string, keys: string, eq: string, literal: string, at: number) => {
+        const key = keys.split(".").at(-1)!.trim().replace(/^(["'])(.*)\1$/, "$2");
+        const quote = literal.startsWith('"""') || literal.startsWith("'''") ? 3 : 1;
+        const value = literal.slice(quote, -quote);
+        const kept = replace(path, `line ${content.slice(0, at).split("\n").length}, ${key}`, key, value);
+        return kept === value ? whole : `${before}${keys}${eq}"${kept}"`;
+      }) };
     }
     return { path, content };
   });
