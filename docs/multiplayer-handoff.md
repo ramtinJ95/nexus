@@ -8,18 +8,19 @@ This repository is public. Keep every output from the office in a private note, 
 
 | What | State |
 | --- | --- |
-| `multiplayer` | 67bb182f, which contains `main` |
-| Slices merged | 23 of 27: `mp-00` to `mp-11`, `mp-14` to `mp-19`, `mp-21` to `mp-25` |
+| `multiplayer` | ada90730, which contains `main` |
+| Slices merged | 24 of 28: `mp-00` to `mp-11`, `mp-14` to `mp-19`, `mp-21` to `mp-26` |
 | The pilot set | Every slice of it is merged |
-| Building now | `mp-26`, a review's pylons wait in the same line |
-| Not started | `mp-20`, `mp-13`, and `mp-12`, which waits for the organisation owner |
-| The plan's boxes | 130 of 224 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
+| Building now | `mp-20`, plugins and skills, and `mp-27`, a reviewer that never boots still goes to the person |
+| Not started | `mp-13`, and `mp-12`, which waits for the organisation owner |
+| The plan's boxes | 138 of 231 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
 
-The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 23 merged slices, 15 have an open Live box, and most of those can only be met there.
+The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 24 merged slices, 15 have an open Live box, and most of those can only be met there.
 
-Two slices merged after the steps below were written, and both change what the office machine does:
+Three slices merged after the steps below were written, and each changes what the office machine does:
 
 - `mp-19` gives each engineer `nexus setup sync`. It copies their Claude Code and Codex config files, without credentials, into every pylon they start afterwards. A pylon keeps the files of its start for life. The engineer's own hooks, plugins and skills are left out. The sync prints which keys it left out.
+- `mp-26` holds a review's reviewer and check pylons in the same line as every other start. A review on a full machine waits its turn, ranked by its builder's owner.
 - `mp-23` holds a start that does not fit and boots it when room frees, which may be hours later. It adds a registry migration. A control plane from before it refuses the migrated registry, so going back past it means restoring the registry from before.
 
 ## What to do from the machine that reaches the office machine
@@ -151,8 +152,8 @@ Decisions to take there, because only the office shows the facts:
 
 | Slice | State | Note |
 | --- | --- | --- |
-| `mp-26`, a review's pylons wait in the same line | Building | Until it merges, a review on a full machine can wait without end, because its pylons stay outside the line of `mp-23` |
-| `mp-20`, plugins and skills | Not started | It names files `mp-26` edits, so it starts after `mp-26` |
+| `mp-27`, a reviewer that never boots still goes to the person | Building | Until it merges, a review whose reviewer is held for a missing login or an offline node stays in review with no deadline. The reviewer's thread shows that its boot is held |
+| `mp-20`, plugins and skills | Building | |
 | `mp-13`, Codex inside a pylon | Not started | Prototype first, as the plan says |
 | `mp-12`, GitHub App tokens | Waits for the organisation owner | A rotated token reaches a running pylon only after its probe restarts. An App token lasts 8 hours, so this slice adds the push on change |
 
