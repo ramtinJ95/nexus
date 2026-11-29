@@ -51,6 +51,7 @@ import { probePort } from "../../../../src/protocol/routes.ts";
 import { testPylon, testThread } from "../../../../src/test-support/registry-kit.ts";
 import { tailnet, type WhoisAnswer } from "../../../../src/test-support/people.ts";
 import type { ImageManifest } from "../../../../src/protocol/images.ts";
+import { githubStandIn } from "./github-stand-in.ts";
 import type { Project } from "../../../../src/control/project.ts";
 
 const exec = promisify(execFile);
@@ -85,6 +86,20 @@ const verifyRepo = "/srv/verify.git";
  */
 const templateRoot = `/var/tmp/nexus-verify-${run}`;
 const templateRepo = join(templateRoot, "template.git");
+/**
+ * With `NEXUS_VERIFY_REVIEWS=1`, spoon names this GitHub URL, which the control plane and each pylon read from
+ * `reviewRepo`, at the same path on this machine and in the image, and the GitHub stand-in serves one open pull
+ * request of it, from `reviewBranch`.
+ */
+const reviews = (() => {
+  const v = process.env.NEXUS_VERIFY_REVIEWS;
+  if (v === undefined || v === "") return false;
+  if (v !== "1") throw new Error(`NEXUS_VERIFY_REVIEWS must be 1 or unset, not ${JSON.stringify(v)}`);
+  return true;
+})();
+const reviewUrl = "https://github.com/verify/spoon.git";
+const reviewRepo = join(templateRoot, "review.git");
+const reviewBranch = "review-me";
 const shared = (() => {
   const v = process.env.NEXUS_VERIFY_PEOPLE;
   if (v === undefined || v === "") return false;
@@ -124,6 +139,7 @@ async function buildImage() {
   await copyFile(packagedDaemon({ platform: "linux", arch: daemonArch }), join(dir, "pi-env"));
   await copyFile(join(repoRoot, "images/pylon/nexus"), join(dir, "nexus"));
   await cp(templateRepo, join(dir, "template.git"), { recursive: true });
+  if (reviews) await cp(reviewRepo, join(dir, "review.git"), { recursive: true });
   // The slice test's image, plus the harness's daemon, the in-pylon CLI and git, so `git status` outputs read a checkout,
   // and procps, whose pgrep counts the terminals attached to Herdr Core.
   await writeFile(join(dir, "Dockerfile"), [
@@ -146,6 +162,7 @@ async function buildImage() {
     "COPY pi-env /usr/local/libexec/nexus/pi-env",
     "COPY nexus /usr/local/bin/nexus",
     `COPY --chown=user:user template.git ${templateRepo}`,
+    ...reviews ? [`COPY --chown=user:user review.git ${reviewRepo}`, `RUN git config --system url.${reviewRepo}.insteadOf ${reviewUrl}`] : [],
     "RUN chmod 0755 /usr/local/libexec/nexus/pi-env /usr/local/bin/nexus",
   ].join("\n") + "\n");
   log(`building ${tag}`);
@@ -254,6 +271,24 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
  * main's .nexus/setup runs scripts/install.sh. alice/wip changes only that script, which then leaves alice-wrote-this
  * in the checkout. setup-change changes .nexus/setup itself.
  */
+/** The repository spoon's GitHub URL reads as, with `reviewBranch` one commit past `main`, which the review reads. */
+async function makeReviewRepo() {
+  const work = join(runDir, "review-work");
+  const git = (...args: string[]) => exec("git", ["-C", work, "-c", "user.name=verify", "-c", "user.email=verify@invalid", ...args]);
+  await mkdir(work, { recursive: true });
+  await git("init", "--quiet", "--initial-branch=main");
+  await writeFile(join(work, "README.md"), "# verify-nexus\n");
+  await git("add", "-A");
+  await git("commit", "--quiet", "-m", "init");
+  await git("checkout", "--quiet", "-b", reviewBranch);
+  await writeFile(join(work, "README.md"), "# verify-nexus\nA change to review.\n");
+  await git("commit", "--quiet", "-am", "a change to review");
+  await exec("git", ["clone", "--quiet", "--bare", work, reviewRepo]);
+  await rm(work, { recursive: true, force: true });
+  // The control plane reads the project's setup through its mirror, which runs git in this process's environment.
+  Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${reviewRepo}.insteadOf`, GIT_CONFIG_VALUE_0: reviewUrl });
+}
+
 async function makeTemplateRepo() {
   const work = join(runDir, "template-work");
   const git = (...args: string[]) => exec("git", ["-C", work, "-c", "user.name=verify", "-c", "user.email=verify@invalid", ...args]);
@@ -280,6 +315,7 @@ async function makeTemplateRepo() {
 await mkdir(runDir, { recursive: true });
 closers.push(() => rm(templateRoot, { recursive: true, force: true }));
 await makeTemplateRepo();
+if (reviews) await makeReviewRepo();
 await buildImage();
 // Not in the run directory: a socket path must fit macOS's 104-byte sun_path, and a worktree's path can be too long.
 // verify-nexus down removes the directory.
@@ -317,7 +353,7 @@ const manifest: ImageManifest = {
 };
 // One project on the node. The API adds it, unless threads are seeded, which need it in the registry first.
 const project: Project = {
-  id: "spoon" as ProjectId, repoUrl: verifyRepo, defaultBranch: "main", defaultNode: node,
+  id: "spoon" as ProjectId, repoUrl: reviews ? reviewUrl : verifyRepo, defaultBranch: "main", defaultNode: node,
   resources: { cpus: 1, memoryGiB: 3, diskGiB: 1 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
 };
 const seed = openRegistry(join(runDir, "registry.db"));
@@ -351,12 +387,16 @@ const controlPlane = await startControlPlane({
   releaseBranch: defaultReleaseBranch,
   ...shared ? { people: { [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" } }
     : { callers: [tailnet.alice.Node.StableID, tailnet.bob.Node.StableID] },
-  dotfiles: { repo: verifyRepo, ref: "main" },
+  // Over HTTPS with the stand-in, so a review's check, which goes only to a node that can boot it, needs no git SSH key.
+  dotfiles: { repo: reviews ? reviewUrl : verifyRepo, ref: "main" },
   harness: { storage: join(runDir, "harness.sqlite"), credentials: join(runDir, "unused-credentials.json"), model: scriptedModel },
   tailscaledSocket: socket,
   previewPorts: { first: 10200, last: 10299 },
   resumeAfterUsageLimit: false,
-}, scriptedModels(), { githubIdentity: verifyGithubIdentity });
+}, scriptedModels(), {
+  githubIdentity: verifyGithubIdentity,
+  ...reviews && { github: githubStandIn({ repo: "verify/spoon", branch: reviewBranch, base: "main", head: (await exec("git", ["-C", reviewRepo, "rev-parse", reviewBranch])).stdout.trim() }) },
+});
 closers.push(() => controlPlane.close());
 
 if (seededThreads === 0) await call("POST", "/v1/projects", project);
@@ -374,6 +414,6 @@ const head = (await exec("git", ["-C", repoRoot, "rev-parse", "--short", "HEAD"]
 const dirty = (await exec("git", ["-C", repoRoot, "status", "--porcelain", "--untracked-files=no"])).stdout.trim() !== "";
 await writeFile(join(runDir, "state.json"), JSON.stringify({
   run, pid: process.pid, api, bobApi: `http://127.0.0.1:${ports.bob}`, nodeApi: `http://127.0.0.1:${ports.node}`, ports, node, project: project.id, image: imageId, dockerTag: tag, label: `nexus.verify=${run}`,
-  revision: `${head}${dirty ? "-dirty" : ""}`, seededThreads, templateRepo: `file://${templateRepo}`, startedAt: new Date().toISOString(),
+  revision: `${head}${dirty ? "-dirty" : ""}`, seededThreads, ...reviews && { reviews: { repo: "verify/spoon", pr: 1, branch: reviewBranch } }, templateRepo: `file://${templateRepo}`, startedAt: new Date().toISOString(),
 }, null, 2) + "\n");
 log(`nexus-verify: ready ${api} run ${run}`);

@@ -32,7 +32,7 @@ import { startLoop } from "./loop.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import type { NodeRecord } from "./node-store.ts";
 import { peerHandoff } from "./peers.ts";
-import { controlGitHub, githubRepo } from "./github.ts";
+import { controlGitHub, githubRepo, type GitHub, type TokenAnswer } from "./github.ts";
 import { reviewLoop } from "./review.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { claudeConversations } from "./claude-conversation.ts";
@@ -165,10 +165,12 @@ export interface ControlPlaneOptions {
   probe?: (node: NodeAddress) => ProbeClient;
   /** Stands in for GitHub's GET /user, which a GitHub login reads its git identity from, in tests and the verify stack. */
   githubIdentity?: (token: string) => Promise<GitIdentity>;
+  /** Stands in for GitHub's API in the verify stack, so its review loop runs. It lands nothing. */
+  github?: GitHub & { token(): Promise<TokenAnswer> };
 }
 
 /** Everything but the model login, so src/checks/control/thread-on-node.ts runs this same wiring with a scripted model. */
-export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, probe, githubIdentity }: ControlPlaneOptions = {}): Promise<ControlPlane> {
+export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, probe, githubIdentity, github: standIn }: ControlPlaneOptions = {}): Promise<ControlPlane> {
   const token = config.github ? (await readFile(config.github.tokenFile, "utf8")).trim() : null;
   if (token !== null && !/^[A-Za-z0-9_]+$/.test(token)) throw new Error("github.tokenFile must contain only a GitHub token");
   const tailscaled = config.tailscaledSocket ?? linuxTailscaledSocket;
@@ -239,7 +241,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const claude = services.start(claudeConversations({ registry, probes: probeMap, log }));
   const agents = agentReader(registry, harness, claude);
   const usage = services.start(usageCounter({ registry, probes: probeMap, harness }));
-  const { github, landing } = token === null ? { github: null, landing: null } : controlGitHub(token, people);
+  const { github, landing } = standIn !== undefined ? { github: standIn, landing: null } : token === null ? { github: null, landing: null } : controlGitHub(token, people);
   services.start(config.resumeAfterUsageLimit ? { everyMs: 30_000, ...usageLimitResumer({ registry, inbox, log }) } : null);
   const mirror = projectMirror({ githubToken: token });
   const backfill = services.start(usageBackfill({ registry, counter: usage, wake }));
