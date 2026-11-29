@@ -927,6 +927,13 @@ test("a template boot of a scratch pylon is invalid and creates nothing", async 
   assert.equal(existsSync(join(instances, "pylon-scratch-tpl")), false);
 });
 
+test("a first boot whose owner's bundle is not in this node's artifact store is artifact-missing, naming the bundle and the owner, and creates nothing", async () => {
+  const { backend, instances } = await backendWith();
+  const owned = bootOf("pylon-bundle", { ownerSetup: { person: "alice@example.com", files: [], bundle: { id: "bnd-00000000abce", sha256: "0".repeat(64) } } });
+  await assert.rejects(backend.ensureRunning(owned, live, signal()), { code: "artifact-missing", message: `bundle bnd-00000000abce of alice@example.com is not in this node's artifact store ${artifacts}` });
+  assert.equal(existsSync(join(instances, "pylon-bundle")), false);
+});
+
 test("a template build on an image this node lacks is artifact-missing, and one under 3 GiB is invalid", async () => {
   const { backend, stateRoot } = await backendWith();
   await assert.rejects(backend.buildTemplate("tpl-noimage00000", { ...buildInputs, key: { ...key, image: "img-absent000000" } }, signal()), { code: "artifact-missing", message: /img-absent000000 is not in this node's artifact store/ });

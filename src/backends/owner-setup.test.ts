@@ -1,12 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { tempDir } from "../test-support/kit.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
 import type { OwnerSetup } from "../protocol/spawn.ts";
-import { guideImport, ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
+import { bundleParts, guideImport, ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
+import { bundleIdOf, canonicalBundle } from "../setup-bundle.ts";
+import type { SetupBundle } from "../contract/setup.ts";
 import { bootHooks } from "./pylon-boot.ts";
 import { ownerGrants } from "../protocol/secret-grants.ts";
 
@@ -45,7 +49,7 @@ test("every boot builds the owner's files from what was staged and the image's o
   const pylon = await pylonHome(t);
   const first = pylon.boot();
   assert.equal(first.code, 0, first.out);
-  assert.match(first.out, /^own setup: kept the image's settings\.json\nown setup: applied 4 files of alice@example\.com in \d+ ms$/);
+  assert.match(first.out, /^own setup: kept the image's Claude Code settings and plugin records\nown setup: applied 4 files of alice@example\.com in \d+ ms$/);
   const after = await Promise.all(setup.files.map((f) => pylon.read(f.path)));
   // A dotfiles layer's install between boots rewrites settings.json, and the next boot still merges from the image's copy.
   await writeFile(join(pylon.home, ".claude/settings.json"), `${JSON.stringify({ hooks: {}, model: "haiku" })}\n`);
@@ -103,4 +107,145 @@ test("a boot applies the owner's files right after the dotfiles pull and before 
   assert.ok(hooks.slice(3).every((hook) => !hook.includes("own setup")));
   assert.ok(!bootHooks({ network, ownerSetup: { ...setup, files: setup.files.filter((f) => f.path !== ".claude/settings.json") } })[0]!.includes("own setup"), "no copy is kept for a setup without settings");
   assert.ok(bootHooks({ network }).every((hook) => !hook.includes("own setup")));
+});
+
+const pluginHooks = { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "${CLAUDE_PLUGIN_ROOT}/bin/hello" }] }] } };
+const bundle: SetupBundle = canonicalBundle({
+  plugins: [{ id: "hello@alice-tools", version: "1.0.0" }, { id: "mine@claude-mods", version: "2.0.0" }],
+  skills: ["quiz", "teach"],
+  files: [
+    { path: "plugins/alice-tools/hello/.claude-plugin/plugin.json", content: '{"name": "hello"}\n' },
+    { path: "plugins/alice-tools/hello/hooks/hooks.json", content: `${JSON.stringify(pluginHooks)}\n` },
+    { path: "plugins/alice-tools/hello/bin/hello", content: "#!/bin/sh\necho hello\n", executable: true },
+    { path: "plugins/claude-mods/mine/.claude-plugin/plugin.json", content: '{"name": "mine"}\n' },
+    { path: "skills/teach/SKILL.md", content: "alice's teach\n" },
+    { path: "skills/quiz/SKILL.md", content: "alice's quiz\n" },
+  ],
+});
+const archive = gzipSync(JSON.stringify(bundle));
+const ref = { id: bundleIdOf(bundle), sha256: createHash("sha256").update(archive).digest("hex") };
+const imageWithPlugins = {
+  ...imageSettings,
+  enabledPlugins: { "pstack@cursor-plugins": true, "shepherdr@claude-mods": true },
+  extraKnownMarketplaces: { "cursor-plugins": { source: { source: "directory", path: "/opt/nexus/agent-setup/marketplaces/cursor-plugins" } }, "claude-mods": { source: { source: "directory", path: "/opt/nexus/agent-setup/marketplaces/claude-mods" } } },
+};
+const imageInstalled = { version: 2, plugins: {
+  "pstack@cursor-plugins": [{ scope: "user", installPath: "/home/user/.claude/plugins/cache/cursor-plugins/pstack/0.15.36", version: "0.15.36" }],
+  "shepherdr@claude-mods": [{ scope: "user", installPath: "/home/user/.claude/plugins/cache/claude-mods/shepherdr/0.3.0", version: "0.3.0" }],
+} };
+const imageKnown = {
+  "cursor-plugins": { source: { source: "directory", path: "/opt/nexus/agent-setup/marketplaces/cursor-plugins" }, installLocation: "/opt/nexus/agent-setup/marketplaces/cursor-plugins" },
+  "claude-mods": { source: { source: "directory", path: "/opt/nexus/agent-setup/marketplaces/claude-mods" }, installLocation: "/opt/nexus/agent-setup/marketplaces/claude-mods" },
+};
+
+/** A pylon home with the image's plugins and a skill, handed alice's bundle in parts as a backend writes them, and maybe her files. */
+async function bundleHome(t: import("node:test").TestContext, files: OwnerSetup["files"] = []) {
+  const pylon = await pylonHome(t, files);
+  const put = async (path: string, value: unknown) => {
+    await mkdir(dirname(join(pylon.home, path)), { recursive: true });
+    await writeFile(join(pylon.home, path), typeof value === "string" ? value : `${JSON.stringify(value, null, 2)}\n`);
+  };
+  await put(".claude/settings.json", imageWithPlugins);
+  await put(".claude/plugins/installed_plugins.json", imageInstalled);
+  await put(".claude/plugins/known_marketplaces.json", imageKnown);
+  await put(".claude/skills/teach/SKILL.md", "the image's teach\n");
+  await put(".claude/skills/teach/extra.md", "only the image's teach has this\n");
+  const handParts = async (parts = bundleParts(ref.id, archive, pylon.own)) => {
+    for (const part of parts) {
+      await mkdir(dirname(part.path), { recursive: true });
+      await writeFile(part.path, part.content, { mode: part.mode });
+    }
+  };
+  await handParts();
+  const owner: OwnerSetup = { person: setup.person, files, bundle: ref };
+  const boot = (env: Record<string, string> = { MCP_TOKEN: "placeholder-0001" }, dotfiles = "true") => pylon.boot(env, owner, dotfiles);
+  const records = async () => ({
+    installed: JSON.parse(await pylon.read(".claude/plugins/installed_plugins.json")),
+    known: JSON.parse(await pylon.read(".claude/plugins/known_marketplaces.json")),
+    settings: JSON.parse(await pylon.read(".claude/settings.json")),
+  });
+  return { ...pylon, handParts, boot, records, unpacked: join(pylon.own, "bundle", ref.id) };
+}
+
+test("the first boot unpacks the bundle, and every boot's plugin records, settings and marketplaces name the same plugins, a same-named image marketplace replaced whole", async (t) => {
+  const pylon = await bundleHome(t);
+  const first = pylon.boot();
+  assert.equal(first.code, 0, first.out);
+  assert.match(first.out, new RegExp(`^own setup: kept the image's Claude Code settings and plugin records\nown setup: unpacked bundle ${ref.id} of alice@example\\.com \\(6 files\\) in \\d+ ms$`));
+  assert.deepEqual(await readdir(join(pylon.own, "bundle")), [ref.id], "the parts are gone once unpacked");
+
+  const { installed, known, settings } = await pylon.records();
+  const ours = ["hello@alice-tools", "mine@claude-mods", "pstack@cursor-plugins"];
+  assert.deepEqual(Object.keys(installed.plugins).sort(), ours, "the image's shepherdr@claude-mods goes with its marketplace");
+  assert.deepEqual(Object.keys(settings.enabledPlugins).sort(), ours);
+  assert.ok(Object.values(settings.enabledPlugins).every((on) => on === true));
+  assert.deepEqual(Object.keys(known).sort(), ["alice-tools", "claude-mods", "cursor-plugins"]);
+  assert.deepEqual(Object.keys(settings.extraKnownMarketplaces).sort(), ["alice-tools", "claude-mods", "cursor-plugins"]);
+  assert.deepEqual(installed.plugins["pstack@cursor-plugins"], imageInstalled.plugins["pstack@cursor-plugins"], "the image's other marketplaces stay as they were");
+  assert.deepEqual(known["cursor-plugins"], imageKnown["cursor-plugins"]);
+  for (const id of ["hello@alice-tools", "mine@claude-mods"]) {
+    const [name, market] = id.split("@") as [string, string];
+    const [install] = installed.plugins[id];
+    assert.equal(install.installPath, join(pylon.unpacked, "plugins", market, name));
+    assert.equal(install.scope, "user");
+    assert.equal(known[market].installLocation, join(pylon.unpacked, "plugins", market));
+    assert.deepEqual(known[market].source, { source: "directory", path: known[market].installLocation });
+    assert.deepEqual(settings.extraKnownMarketplaces[market], { source: known[market].source });
+    const listed = JSON.parse(await readFile(join(known[market].installLocation, ".claude-plugin/marketplace.json"), "utf8"));
+    assert.equal(listed.name, market);
+    assert.deepEqual(listed.plugins.find((p: { name: string }) => p.name === name), { name, source: `./${name}` });
+    assert.equal(JSON.parse(await readFile(join(install.installPath, ".claude-plugin/plugin.json"), "utf8")).name, name);
+  }
+  assert.deepEqual(settings.hooks, imageSettings.hooks, "Nexus's own hooks stay while a bundled plugin's hooks/hooks.json is in place");
+  assert.deepEqual(JSON.parse(await readFile(join(pylon.unpacked, "plugins/alice-tools/hello/hooks/hooks.json"), "utf8")), pluginHooks);
+  assert.equal((await stat(join(pylon.unpacked, "plugins/alice-tools/hello/bin/hello"))).mode & 0o777, 0o755, "an executable stays executable");
+  assert.equal(await pylon.read(".claude/skills/teach/SKILL.md"), "alice's teach\n", "a bundled skill replaces the image's of its name");
+  await assert.rejects(pylon.read(".claude/skills/teach/extra.md"), /ENOENT/);
+  assert.equal(await pylon.read(".claude/skills/quiz/SKILL.md"), "alice's quiz\n");
+
+  const before = await pylon.records();
+  const again = pylon.boot();
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, new RegExp(`^own setup: applied bundle ${ref.id} of alice@example\\.com in \\d+ ms$`), "a later boot needs no parts and unpacks nothing");
+  assert.deepEqual(await pylon.records(), before, "a second boot gives the same records");
+  await pylon.handParts();
+  assert.equal(pylon.boot().code, 0, "a wake on a node that holds the bundle is handed its parts again");
+  assert.deepEqual(await readdir(join(pylon.own, "bundle")), [ref.id], "and removes them");
+  assert.deepEqual(await pylon.records(), before);
+});
+
+test("a synced settings.json goes over the image's with the bundle's plugins enabled, whatever the dotfiles' install wrote", async (t) => {
+  const pylon = await bundleHome(t, [{ path: ".claude/settings.json", content: JSON.stringify({ model: "sonnet" }) }]);
+  const booted = pylon.boot(undefined, `printf '{"enabledPlugins": {"x@y": true}}\\n' > ${pylon.home}/.claude/settings.json`);
+  assert.equal(booted.code, 0, booted.out);
+  assert.match(booted.out, /unpacked bundle .*\nown setup: applied 1 files of alice@example\.com in \d+ ms$/);
+  const { settings } = await pylon.records();
+  assert.equal(settings.model, "sonnet");
+  assert.equal(settings.theme, "dark");
+  assert.deepEqual(settings.hooks, imageSettings.hooks);
+  assert.deepEqual(Object.keys(settings.enabledPlugins).sort(), ["hello@alice-tools", "mine@claude-mods", "pstack@cursor-plugins"], "the install's plugin is not the image's");
+});
+
+test("a boot that finds neither the bundle's parts nor a copy unpacked before fails, naming the bundle and the owner, and so do parts of other bytes", async (t) => {
+  const pylon = await bundleHome(t);
+  await rm(join(pylon.own, "bundle"), { recursive: true });
+  const missing = pylon.boot();
+  assert.equal(missing.code, hookFailsBoot);
+  assert.equal(missing.out.split("\n").at(-1), `own setup: bundle ${ref.id} of alice@example.com could not be applied: this boot was handed none of its parts, and this disk holds no copy unpacked before`);
+  await pylon.handParts(bundleParts(ref.id, gzipSync(JSON.stringify({ ...bundle, skills: ["quiz"] })), pylon.own));
+  const other = pylon.boot();
+  assert.equal(other.code, hookFailsBoot);
+  assert.match(other.out.split("\n").at(-1)!, new RegExp(`^own setup: bundle ${ref.id} of alice@example\\.com could not be applied: its parts hash to [0-9a-f]{64}, not ${ref.sha256}$`));
+  await assert.rejects(readFile(join(pylon.unpacked, "bundle.json")), /ENOENT/, "nothing counts as unpacked");
+});
+
+test("a boot whose owner synced only a bundle keeps the image's records and applies it after the dotfiles pull, and parts of a large bundle are each at most 1 MiB", () => {
+  const network = { allowedHosts: [], secrets: [ownerGrants.claude, ownerGrants.github] };
+  const hooks = bootHooks({ network, ownerSetup: { person: setup.person, files: [], bundle: ref } });
+  assert.match(hooks[0]!, /own setup: kept the image/, "the image's settings and plugin records are kept before the dotfiles' install");
+  assert.match(hooks[1]!, /dotfiles:/);
+  assert.ok(hooks[2]!.includes(`"bundle":{"id":"${ref.id}","sha256":"${ref.sha256}"}`));
+  const parts = bundleParts(ref.id, Buffer.alloc(3 << 20, 1));
+  assert.deepEqual(parts.map((p) => [p.path, p.mode, p.owner, p.content.length]), ["00", "01", "02", "03"].map((n) => [`/home/user/.nexus/own/bundle/${ref.id}.${n}`, 0o600, "user", 1 << 20]), "3 MiB is 4 MiB of base64");
+  assert.equal(Buffer.from(parts.map((p) => p.content).join(""), "base64").length, 3 << 20);
 });

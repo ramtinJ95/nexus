@@ -3,16 +3,19 @@
  * once, and the resume each boot from a disk runs. The pylon VM backend hands these commands to its instance's
  * controller (src/pylon-vm/runtime.ts), which runs each as root, and the Docker double runs them in its container.
  */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { shellQuote as q } from "../shell.ts";
 import { asUser, coreStartMs, ensureCore } from "../guest-contract.ts";
 import { JobFailure } from "../protocol/jobs.ts";
 import type { PylonId } from "../ids.ts";
-import type { BootInputs, CloneRepo, RepoInit } from "../protocol/spawn.ts";
+import type { BootInputs, CloneRepo, OverlayFile, RepoInit } from "../protocol/spawn.ts";
 import type { TemplateBuildInputs } from "../protocol/images.ts";
 import { agentKinds, sessionHarnessSchema, type SessionHarness } from "../protocol/agent-kinds.ts";
 import { launchers } from "../probe/guest/launchers.ts";
 import { ownerOnlyNames } from "../protocol/secret-grants.ts";
-import { ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
+import { bundleParts, ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
+import { bundleArchive, type ArtifactDirectory } from "../image/artifacts.ts";
 import { bakedDotfilesDir, checkoutDir, dotfilesDir, home, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 
 /** A login shell as `user`, in `cwd`, as one command string. Both backends run boot commands, and the fork its guest commands, as root. */
@@ -45,8 +48,9 @@ function dotfilesPull(dotfiles: BootInputs["dotfiles"]): string {
 const coreStart = asUserIn(`if ${ensureCore}; then echo 'herdr-core: running'; else echo 'herdr-core: did not start within ${coreStartMs / 1000} s'; fi`, home);
 
 /**
- * Every boot's hooks, in order. A copy of the image's own settings is kept before the dotfiles pull, and the owner's
- * synced files follow it, so theirs win over the layer's. The
+ * Every boot's hooks, in order. A copy of the image's own settings and plugin records is kept before the dotfiles pull,
+ * when the owner synced a settings.json or a bundle, and the owner's setup follows the pull, so theirs wins over the
+ * layer's. The
  * agents' logins follow both, whose files may replace theirs, and the core starts last, so its terminals get what they set.
  */
 export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network" | "ownerSetup">): string[] {
@@ -54,7 +58,7 @@ export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "n
   const ownSecrets = boot.network.secrets.flatMap((grant) => grant.owner === true && !ownerOnlyNames.includes(grant.name) ? [grant.name] : []);
   const owner = boot.ownerSetup;
   return [
-    ...owner?.files.some((f) => f.path === ".claude/settings.json") === true ? [asUserIn(ownerSetupKeep(), home)] : [],
+    ...owner !== undefined && (owner.bundle !== undefined || owner.files.some((f) => f.path === ".claude/settings.json")) ? [asUserIn(ownerSetupKeep(), home)] : [],
     dotfilesPull(boot.dotfiles),
     ...owner === undefined ? [] : [asUserIn(ownerSetupHook(owner, ownSecrets), home)],
     ...sessionHarnessSchema.options.flatMap((harness) => {
@@ -64,6 +68,20 @@ export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "n
     ...boot.gitIdentity === undefined ? [] : [asUserIn(`git config --global user.name ${q(boot.gitIdentity.name)} && git config --global user.email ${q(boot.gitIdentity.email)}`, home)],
     coreStart,
   ];
+}
+
+/**
+ * The parts of the owner's bundle that a boot writes before its hooks, from the node's artifact store `store`, which
+ * `where` names. A first boot (`first`) on a node that lacks the bundle fails, naming it. Any other boot on such a node
+ * is handed none, and its hook applies the copy the pylon's disk unpacked.
+ */
+export async function ownerBundleParts(boot: Pick<BootInputs, "ownerSetup">, store: ArtifactDirectory | null, first: boolean, where: string): Promise<OverlayFile[]> {
+  const bundle = boot.ownerSetup?.bundle;
+  if (bundle === undefined) return [];
+  const archive = store === null ? null : await readFile(join(store.path(bundle.id), bundleArchive)).catch((err: NodeJS.ErrnoException) => err.code === "ENOENT" ? null : Promise.reject(err));
+  if (archive !== null) return bundleParts(bundle.id, archive);
+  if (first) throw new JobFailure("artifact-missing", `bundle ${bundle.id} of ${boot.ownerSetup!.person} is not in ${where}`);
+  return [];
 }
 
 /**

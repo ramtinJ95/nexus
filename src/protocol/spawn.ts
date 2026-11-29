@@ -105,4 +105,5 @@ export function liveHashOf(live: LiveSpec): LiveHash {
 
 /** The control plane allocates https ports from a per-node range. The probe publishes them with `tailscale serve`. */
 export interface PreviewAssignment { service: string; httpsPort: number }
-export interface OverlayFile { path: `/${string}`; mode: 0o644 | 0o755; owner: "user" | "root"; content: string }
+/** `0o600` is for a file only its owner reads, such as a part of an owner's bundle. */
+export interface OverlayFile { path: `/${string}`; mode: 0o600 | 0o644 | 0o755; owner: "user" | "root"; content: string }

@@ -1,11 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { coreHome, tempDir, unixSockets } from "../test-support/kit.ts";
-import { bootHooks, commitMissing, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
+import { bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
+import { bundleParts } from "./owner-setup.ts";
+import { artifactDirectory, tarCodec } from "../image/artifacts.ts";
 import { bakedDotfilesDir, home } from "../../images/pylon/nexus-contract.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { PylonId } from "../ids.ts";
@@ -155,4 +160,16 @@ test("every boot starts Herdr Core last, as user and detached, unless one runs",
   await user.listen("core");
   assert.equal(await boot(), "herdr-core: running");
   assert.equal(await sh(`test -e ${dir}/setsid`), 1, "a core that runs is not started again");
+});
+
+test("a boot is handed its owner's bundle in parts from the node's store, a first boot on a node without it fails, and a boot with no bundle is handed nothing", async (t) => {
+  const store = artifactDirectory(join(await tempDir("nexus-boot-bundle-", t), "artifacts"), tarCodec);
+  const archive = gzipSync("{}");
+  const bundle = { id: "bnd-0123456789ab" as const, sha256: createHash("sha256").update(archive).digest("hex") };
+  const owned = { ownerSetup: { person: "alice@example.com", files: [], bundle } };
+  await assert.rejects(ownerBundleParts(owned, store, true, "this node's store"), { code: "artifact-missing", message: "bundle bnd-0123456789ab of alice@example.com is not in this node's store" });
+  assert.deepEqual(await ownerBundleParts(owned, store, false, "this node's store"), [], "a wake boots the copy its disk unpacked");
+  await store.import({ ...bundle, bytes: archive.length, builtAt: "2027-01-01T00:00:00.000Z" }, Readable.from([archive]), AbortSignal.timeout(60_000));
+  assert.deepEqual(await ownerBundleParts(owned, store, true, "this node's store"), bundleParts(bundle.id, archive));
+  assert.deepEqual(await ownerBundleParts({}, null, true, "no store"), [], "a solo install's boot has no owner setup and is handed no part");
 });

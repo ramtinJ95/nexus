@@ -36,7 +36,7 @@ import { parse, parseJson } from "../parse.ts";
 import { serialQueue } from "../single-flight.ts";
 import { processStream } from "../process-stream.ts";
 import { installFileCommand, shellQuote as q } from "../shell.ts";
-import type { BootInputs, LiveSpec } from "../protocol/spawn.ts";
+import type { BootInputs, LiveSpec, OverlayFile } from "../protocol/spawn.ts";
 import { type BundleId, type CheckpointId, type ImageId, isImageId, isTemplateId, type PortableArtifactId, type PylonId, type TemplateId } from "../ids.ts";
 import { pausedSessionsSchema, type PausedSession } from "../protocol/observations.ts";
 import { publicUrls } from "../public-urls.ts";
@@ -44,7 +44,7 @@ import { diskBytes } from "../node-base/disk-bytes.ts";
 import { finishRelaunch, pauseSessions, type PylonLog, type RelaunchMark } from "../probe/guest/session-wake.ts";
 import { pausedSessionsIn } from "../probe/guest/sessions.ts";
 import { checkoutDir, servicesFile, sessionsFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
-import { bootHooks, diskSetup, resumeCommands, setupRemoved, templateSetup } from "./pylon-boot.ts";
+import { bootHooks, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "./pylon-boot.ts";
 
 const encoded = (sessions: readonly PausedSession[] | null) => sessions === null ? "" : Buffer.from(JSON.stringify(sessions)).toString("base64url");
 const decoded = (labels: Record<string, string>): readonly PausedSession[] | null => {
@@ -250,8 +250,11 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
   /** A container made now from its image or its template, one booted from a disk it had, or one already running. */
   type Booted = "created" | "disk" | "running";
 
-  /** With `relaunch` false, a boot from a disk leaves its relaunch mark for a later spawn instead of relaunching its sessions. */
-  async function afterBoot(boot: BootInputs, live: LiveSpec, booted: Booted, relaunch: boolean): Promise<void> {
+  /**
+   * With `relaunch` false, a boot from a disk leaves its relaunch mark for a later spawn instead of relaunching its
+   * sessions. `parts` are the owner's bundle's, which a boot writes before its hooks.
+   */
+  async function afterBoot(boot: BootInputs, live: LiveSpec, booted: Booted, relaunch: boolean, parts: readonly OverlayFile[] = []): Promise<void> {
     const { pylonId, source } = boot;
     const log = containerLog(pylonId);
     // A checkpoint carries the mark from its pause. A container stopped some other way gets it here.
@@ -262,6 +265,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     if (booted !== "running") {
       // Login shells, which the boot policy and the services run in, start from a clean env, without the container's.
       if (options.hostBridgePort !== undefined) await dockerExec(pylonId, ["sh", "-c", `printf 'export NEXUS_API=%s\\n' "$NEXUS_API" > ${nexusApiProfile}`]);
+      await guest(pylonId).writeFiles(parts);
       for (const hook of bootHooks(boot)) {
         const { exitCode, output } = await dockerExec(pylonId, asRoot(hook, hookLimitMs), { cwd: "/", timeoutMs: hookLimitMs + execGraceMs });
         if (output !== "") await log(output.trimEnd());
@@ -411,11 +415,14 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     async ensureRunning(boot, live, signal, relaunch = true) {
       const existing = await container(boot.pylonId, signal);
       if (existing?.State.Status === "running") return afterBoot(boot, live, "running", relaunch);
+      const where = store === null ? "this Docker backend, which has no artifact store" : `this node's artifact store ${options.artifacts}`;
       // A container that exists holds the newest disk, newer than any checkpoint, so it is started as it is.
       if (existing !== null) {
         await docker(["start", existing.Id], { signal });
-        return afterBoot(boot, live, "disk", relaunch);
+        return afterBoot(boot, live, "disk", relaunch, await ownerBundleParts(boot, store, false, where));
       }
+      // Before the container exists, so a first boot on a node without the owner's bundle leaves nothing.
+      const parts = await ownerBundleParts(boot, store, boot.source.kind !== "resume", where);
       let from: string;
       let bootedFrom: CheckpointId | null = null;
       switch (boot.source.kind) {
@@ -441,7 +448,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
         ...(options.hostBridgePort === undefined ? [] : dockerBridgeRunArgs(options.hostBridgePort)),
         from, "sleep", "infinity",
       ], { signal });
-      await afterBoot(boot, live, bootedFrom === null ? "created" : "disk", relaunch);
+      await afterBoot(boot, live, bootedFrom === null ? "created" : "disk", relaunch, parts);
     },
 
     async ensurePaused(pylonId, checkpoint, signal) {

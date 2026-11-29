@@ -38,7 +38,7 @@ import { diskBytes } from "../../node-base/disk-bytes.ts";
 import { alive, readIdentity } from "../../pylon-vm/identity.ts";
 import { existsError, privateDirectory, readRecord } from "../../pylon-vm/storage.ts";
 import { bridgeRequestPath, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
-import { bootHooks, diskSetup, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
+import { bootHooks, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
 
 export interface PylonVmBackendOptions {
   /**
@@ -282,8 +282,8 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     return assets;
   }
 
-  /** Everything a boot applies. Built only when a VM is about to boot, because a running VM ignores boot inputs. */
-  async function bootSpec(boot: BootInputs, live: LiveSpec): Promise<BootSpec> {
+  /** Everything a boot applies. Built only when a VM is about to boot, because a running VM ignores boot inputs. `first` is a boot of a new disk. */
+  async function bootSpec(boot: BootInputs, live: LiveSpec, first: boolean): Promise<BootSpec> {
     if (boot.resources.memoryGiB < minPylonMemoryGiB) {
       throw new JobFailure("invalid", `${boot.pylonId} asks for ${boot.resources.memoryGiB} GiB, but ${minPylonMemoryReason}`);
     }
@@ -299,7 +299,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       allowedHosts: [...boot.network.allowedHosts],
       secrets,
       ssh,
-      files: [...live.overlay],
+      files: [...live.overlay, ...await ownerBundleParts(boot, store, first, `this node's artifact store ${options.artifacts}`)],
       hooks: bootHooks(boot),
       publicUrls: publicUrls(boot.pylonId, live.previews, options.previewHost),
       hostBridge: stateFiles(options.stateRoot).hostBridge,
@@ -323,7 +323,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         resume: [...resumeCommands],
         services: {},
       };
-      const spec = await bootSpec(boot, live);
+      const spec = await bootSpec(boot, live, true);
       await sandbox({ action: "create", name: instanceName(boot.pylonId), config, ...(disk === undefined ? {} : { disk }), boot: spec, labels: { [imageLabel]: boot.image } }, signal);
     });
   }
@@ -499,7 +499,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
           // if this probe dies first.
           case "stopped": case "interrupted": case "failed": {
             await refuseFixedChanges(bootInputs, instance);
-            const spec = await bootSpec(bootInputs, live);
+            const spec = await bootSpec(bootInputs, live, false);
             await settleSidecar(pylonId, instance.status.state === "stopped");
             const sidecar = await readSidecar(pylonId);
             await writeSidecar(pylonId, { checkpoint: sidecar.checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
