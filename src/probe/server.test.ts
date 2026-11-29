@@ -438,6 +438,22 @@ test("the control plane puts a bundle with its manifest, which the node keeps on
   await assert.rejects(client.putBundle(manifest, archive), /refused this caller/, "only the control plane puts a bundle");
 });
 
+test("two starts that put the same bundle at once import it once, so neither publishes the other's half-written copy", async (t) => {
+  const { client, fake } = await setup(t);
+  let imports = 0;
+  const real = fake.backend.artifacts.import;
+  fake.backend.artifacts.import = async (...args) => {
+    imports += 1;
+    await new Promise((done) => setTimeout(done, 20));
+    return real(...args);
+  };
+  const archive = Buffer.from("gzipped bundle bytes");
+  const manifest: BundleManifest = { id: "bnd-0123456789ab", sha256: createHash("sha256").update(archive).digest("hex"), bytes: archive.length, builtAt: "2027-01-01T00:00:00.000Z" };
+  await Promise.all([client.putBundle(manifest, archive), client.putBundle({ ...manifest, builtAt: "2027-01-02T00:00:00.000Z" }, archive)]);
+  assert.equal(imports, 1);
+  assert.deepEqual(fake.imported.get(manifest.id)?.manifest, manifest);
+});
+
 test("fetch-artifact imports from the peer probe, and refuses a copy whose sha256 differs from the job's", async (t) => {
   const source = fakeBackend();
   const peerNode = "peer-node" as NodeName;
