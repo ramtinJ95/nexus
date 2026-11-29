@@ -27,13 +27,24 @@ function keySaysSecret(key: string): boolean {
   return words.some((w, i) => secretWords.has(w) || secretPairs.has(`${w} ${words[i + 1]}`));
 }
 
+/** A run of words in angle brackets on one line, such as `<routine folder slug>`, which a document writes in place of a value. */
+const bracketed = /<[^<>\n]*\s[^<>\n]*>/g;
 /**
- * Whether `value`, found under `key`, is a secret: one with a token's shape, any value under the name of one of the
- * person's own secrets `secrets`, and any value under a key that names a secret but a path or a URL.
+ * Whether `value`, which `line` holds, starts one of the line's bracketed runs of words. The prose pattern stops at a
+ * space, so it reads `<routine folder slug>` as `<routine`, and only the line shows the run is closed.
  */
-export function isSecret(key: string, value: string, secrets: ReadonlySet<string> = new Set()): boolean {
+const placeholder = (value: string, line: string) => value.startsWith("<") && [...line.matchAll(bracketed)].some(([run]) => run.startsWith(value));
+
+/**
+ * Whether `value`, found under `key` on `line`, is a secret: one with a token's shape, any value under the name of one
+ * of the person's own secrets `secrets`, and any value under a key that names a secret but a path, a URL or a
+ * placeholder. A JSON or TOML value is its own line.
+ */
+export function isSecret(key: string, value: string, secrets: ReadonlySet<string> = new Set(), line = value): boolean {
   if (reference.test(value)) return false;
-  if (tokenShape.test(value) || secrets.has(key)) return true;
+  if (tokenShape.test(value)) return true;
+  if (placeholder(value, line)) return false;
+  if (secrets.has(key)) return true;
   return keySaysSecret(key) && !/^(?:~\/|\.\.?\/|https?:\/\/)/.test(value);
 }
 
@@ -161,7 +172,7 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
     const prose = path.endsWith(".md");
     content.split("\n").forEach((line, i) => {
       for (const [, , key, value] of prose ? line.matchAll(prosePair) : []) {
-        if (isSecret(key!, value!, secrets)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);
+        if (isSecret(key!, value!, secrets, line)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);
       }
       if (tokenShape.test(line) && ![...refused.get(path) ?? []].some((value) => line.includes(value))) problems.push(`~/${path}: line ${i + 1} holds what looks like a token. Remove it from the file`);
     });

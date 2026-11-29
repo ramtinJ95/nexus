@@ -103,6 +103,16 @@ test("a reference, a path, a URL or a setting that only mentions tokens is not a
   }
 });
 
+test("a run of words in angle brackets is a placeholder a document writes, and a token in brackets or an unclosed bracket is still a secret", () => {
+  const prose = (line: string) => scrubSetup([{ path: ".claude/rules/bots.md", content: `type: secret-request\n${line}\nsecret.field: key\n` }], new Set());
+  assert.equal(prose("secret.connector: <routine folder slug>").kind, "scrubbed", "pstack 0.15.36's make-bot-ui/SKILL.md line 49 passes");
+  assert.deepEqual(prose(`secret.connector: <${github} slug>`), { kind: "refused", problems: ["~/.claude/rules/bots.md: line 2 holds what looks like a secret under secret.connector. Remove it from the file", "~/.claude/rules/bots.md: line 2 holds what looks like a token. Remove it from the file"] });
+  assert.equal(prose("secret.connector: <routineFolderSlug").kind, "refused", "an unclosed bracket of 8 or more characters keeps today's answer");
+  assert.equal(prose("secret.connector: <routineFolderSlug>").kind, "refused", "a bracketed run with no space is one value");
+  assert.equal(isSecret("apiKey", "<your api key>"), false, "a JSON value is its own line");
+  assert.equal(isSecret("apiKey", `<${github}>`), true);
+});
+
 test("a settings.json that is not a JSON object is refused before upload, and the control plane refuses what the capture would not send", () => {
   assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: "[1]" }], new Set()), { kind: "refused", problems: ["~/.claude/settings.json is not a JSON object"] });
   assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: "{" }], new Set()), { kind: "refused", problems: ["~/.claude/settings.json is not JSON"] });
