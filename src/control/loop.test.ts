@@ -922,6 +922,59 @@ test("a person's pylon past their cap waits, naming the cap and their running th
   await until("a wake to read her archive's usage is no start of hers, so her cap never holds it", () => phase(a2) === "running");
 });
 
+test("on a shared install the pylons that wait for memory boot in line, the owner who runs the fewest first and among equals the longest wait, and the wait names the memory short and who holds it", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const [alice, bob, carol] = ["alice@example.com", "bob@example.com", "carol@example.com"] as [Person, Person, Person];
+  const now = Date.now();
+  const own = (owner: Person, title: string, createdAt: number) => addThread(registry, { node, boot: { image }, thread: { owner, title, createdAt } });
+  const fake = fakeNode({ autoFinish: false });
+  // Alice's first two spawn in whichever order the pass ticks them.
+  const spawns = () => { const ids = fake.submitted.flatMap((job) => job.kind === "spawn" ? [job.pylonId] : []); return [...ids.slice(0, 2).sort(), ...ids.slice(2)]; };
+  const spawnOf = (th: Thread) => fake.running().find((id) => registry.threads.pylon(th.pylonId)?.submitted?.jobId === id)!;
+  const [a1, a2] = [own(alice, "one", now - 60_000), own(alice, "two", now - 60_000)];
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: { role: "admin", pylonCap: 3 }, [bob]: "engineer", [carol]: "engineer" }) });
+  await until("alice's two spawns go out", () => fake.running().length === 2);
+  for (const id of fake.running()) fake.finish(id);
+  await until("alice's two pylons run", () => [a1, a2].every((th) => fake.pylons.get(th.pylonId)?.phase === "running"));
+
+  // The node has no memory left, and alice's third start is the oldest to wait for it.
+  fake.memory.committedGiB = 64;
+  fake.announce();
+  await fake.delivered();
+  const a3 = own(alice, "three", now - 30_000);
+  const b1 = own(bob, "first of bob", now - 20_000);
+  const c1 = own(carol, "first of carol", now - 10_000);
+  await loop.wake(node);
+  await loop.wake(node);
+  const first = [a1.pylonId, a2.pylonId].sort();
+  assert.deepEqual(spawns(), first, "no start boots on a full node");
+  const holders = `The room is held by ${[a1, a2].sort((x, y) => x.pylonId < y.pylonId ? -1 : 1).map((th) => `${alice}'s ${th.id} (${th.title})`).join(", ")}`;
+  assert.equal(registry.threads.bootHold(b1.pylonId)?.why, `rj-firebat has 64 of 64 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 4 GiB short. ${holders}`);
+  assert.equal(registry.threads.bootHold(c1.pylonId)?.why, `rj-firebat has 64 of 64 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 8 GiB short. ${holders}. Ahead of it in line: ${bob}'s ${b1.id} (first of bob)`);
+  assert.equal(registry.threads.bootHold(a3.pylonId)?.why, `rj-firebat has 64 of 64 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 12 GiB short. ${holders}. Ahead of it in line: ${bob}'s ${b1.id} (first of bob), ${carol}'s ${c1.id} (first of carol)`);
+
+  fake.memory.committedGiB = 60;
+  fake.announce();
+  await until("room for one pylon goes to bob, who runs none and waited longer than carol", () => spawns().length === 3);
+  await loop.wake(node);
+  await loop.wake(node);
+  assert.deepEqual(spawns(), [...first, b1.pylonId], "carol and alice wait while bob's spawn holds the room");
+
+  fake.memory.committedGiB = 64;
+  fake.finish(spawnOf(b1));
+  await until("bob's pylon runs", () => fake.pylons.get(b1.pylonId)?.phase === "running");
+  fake.memory.committedGiB = 60;
+  fake.announce();
+  await until("the next room goes to carol, who runs none, before alice, who runs two", () => spawns().length === 4);
+  await loop.wake(node);
+  await loop.wake(node);
+  assert.deepEqual(spawns(), [...first, b1.pylonId, c1.pylonId]);
+  assert.equal(registry.threads.bootHold(c1.pylonId), undefined, "the start that booted is held no longer");
+  assert.match(registry.threads.bootHold(a3.pylonId)?.why ?? "", /so it waits for memory, 4 GiB short\. The room is held by /, "alice's third still waits, and no running pylon paused for it");
+  assert.ok([a1, a2, b1].every((th) => fake.pylons.get(th.pylonId)?.phase === "running"));
+});
+
 test("a pylon whose boot outlasts the idle time is not paused as it comes up, so its worker gets its first prompt", async (t) => {
   const { registry, shift } = shiftedRegistry();
   const thread = seed(registry);

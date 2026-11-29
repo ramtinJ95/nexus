@@ -192,8 +192,10 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const { repo: freshRepo, network, resources } = need;
     const id = queued ?? start.id ?? newThreadId();
     const pylonId = pylonIdOf(id);
+    // A review's starts, which come `near` its builder, wait for room in the review's own line instead.
+    const waits = people.shared && request.near === undefined;
     const placement: Placement = named ? { how: "named", node: request.node as NodeName }
-      : request.node === "auto" || (request.near === undefined && project.defaultNode === "auto") ? placeAuto(registry, need)
+      : request.node === "auto" || (request.near === undefined && project.defaultNode === "auto") ? placeAuto(registry, need, waits)
       : request.near !== undefined ? placeNear(registry, need, request.near, request.ifRoom === true)
       : { how: "default", node: project.defaultNode as NodeName };
     const { node } = placement;
@@ -215,7 +217,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     if (short !== null) throw new Refusal("conflict", `${node} ${short}`);
     // A start beside a node that no node had room for is placed there only when no node could ever take it.
     const tight = placement.how !== "auto" ? memoryShort(registry, node, need) : null;
-    if (tight !== null) throw tight.frees ? new NoRoom("conflict", `${node} ${tight.why}`) : new Refusal("conflict", `${node} ${tight.why}`);
+    if (tight !== null && !(tight.frees && waits)) throw tight.frees ? new NoRoom("conflict", `${node} ${tight.why}`) : new Refusal("conflict", `${node} ${tight.why}`);
     const release = registry.placement.reserve(pylonId, node, resources);
     const releaseProject = registry.projects.reserveStart(project.id);
     try {
