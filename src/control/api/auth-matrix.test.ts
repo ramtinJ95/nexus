@@ -68,6 +68,7 @@ const requests: readonly (readonly [string, string, unknown?])[] = [
   ["GET", "/v1/logins"], ["PUT", "/v1/logins/claude", { bogus: 1 }], ["DELETE", "/v1/logins/claude", {}], ["POST", "/v1/logins/claude", {}],
   ["GET", "/v1/own"], ["PUT", "/v1/own/hosts/mcp.example.com", {}], ["DELETE", "/v1/own/hosts/mcp.example.com", {}],
   ["PUT", "/v1/own/secrets/MCP_TOKEN", { bogus: 1 }], ["DELETE", "/v1/own/secrets/MCP_TOKEN", {}], ["POST", "/v1/own", {}], ["GET", "/v1/people"],
+  ["GET", "/v1/own/setup"], ["PUT", "/v1/own/setup", { bogus: 1 }], ["GET", "/v1/people/alice%40example.com/setup"],
   ["GET", "/"], ["GET", "/threads/new"], ["GET", "/projects/new"], ["GET", "/usage"], ["GET", "/pipeline"], ["GET", "/cluster"], ["GET", "/health"], ["GET", "/threads/closed"], ["GET", "/threads/quiet"],
   ["GET", `/threads/${t0}`], ["GET", `/threads/${t0}/stream`], ["GET", `/v1/threads/${t0}/attach?cols=100&rows=30`], ["GET", "/nodes/nosuch"], ["GET", "/assets/nosuch.js"],
 ];
@@ -137,7 +138,7 @@ async function sharedLines(t: Parameters<typeof testApi>[0]): Promise<string[]> 
   const owned = { alice: (await s.call("POST", "/v1/threads", { project: "acme", claude: "alice's" })).body.id as string, bob: "" };
   caller = as(tailnet.bob);
   owned.bob = (await s.call("POST", "/v1/threads", { project: "acme", claude: "bob's" })).body.id as string;
-  const acting = requests.filter(([method, path]) => (method !== "GET" && (path.startsWith(`/v1/threads/${t0}`) || path.startsWith("/v1/projects"))) || path.startsWith("/v1/own") || path === "/v1/people");
+  const acting = requests.filter(([method, path]) => (method !== "GET" && (path.startsWith(`/v1/threads/${t0}`) || path.startsWith("/v1/projects"))) || path.startsWith("/v1/own") || path.startsWith("/v1/people"));
   const ordered = [...acting.filter(([method, path]) => !(method === "DELETE" && path === `/v1/threads/${t0}`)), ...acting.filter(([method, path]) => method === "DELETE" && path === `/v1/threads/${t0}`)];
   const lines: string[] = [];
   for (const [who, other] of [["engineer", "alice"], ["admin", "bob"]] as const) {

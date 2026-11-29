@@ -1,0 +1,143 @@
+/**
+ * What `nexus setup sync` does to a person's config files before any byte leaves their machine, and what the control
+ * plane checks again at upload. A value is a secret when it has the shape of a known token, or when its key names a
+ * secret (a word such as token, secret or password, or a pair such as API key) and the value is one unbroken run of
+ * token characters. A secret under a key that is the name of one of the person's own secrets becomes `${NAME}`, which
+ * each boot of their pylons fills with that boot's placeholder. Any other secret refuses the whole upload, naming the
+ * file and the key, never the value.
+ */
+import { isSetupPath, maxSetupFileBytes, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
+import { chatgptTokenGrant, ownerOnlyNames, secretNamePattern } from "./protocol/secret-grants.ts";
+
+/** Prefixes of tokens that are a credential wherever they appear: Anthropic, OpenAI, GitHub, Slack, GitLab, AWS, Google and npm. */
+const tokenShape = /(?:sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|[Bb]earer [A-Za-z0-9._~+/=-]{16,})/;
+const secretWords = new Set(["token", "secret", "password", "passwd", "pwd", "credential", "credentials", "apikey", "bearer", "authorization", "cookie"]);
+const secretPairs = new Set(["api key", "access key", "private key", "secret key", "auth key", "client secret", "auth token"]);
+/** A value that only names one, such as `${MCP_TOKEN}`, `$MCP_TOKEN` or an empty string, holds no secret. */
+const reference = /^(?:\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*|)$/;
+const tokenRun = /^[A-Za-z0-9._~+/=:-]{8,}$/;
+
+function keySaysSecret(key: string): boolean {
+  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== "");
+  return words.some((w, i) => secretWords.has(w) || secretPairs.has(`${w} ${words[i + 1]}`));
+}
+
+/** Whether `value`, found under `key`, is a secret. A path or a URL under a secret-sounding key is not, unless it has a token's shape. */
+export function isSecret(key: string, value: string): boolean {
+  if (reference.test(value)) return false;
+  if (tokenShape.test(value)) return true;
+  return keySaysSecret(key) && tokenRun.test(value) && !/^(?:[~./]|https?:)/.test(value);
+}
+
+/** One secret the capture replaced, by the file, the key and the person's secret it now names. */
+export interface SetupReplaced { path: string; key: string; secret: string }
+export type Scrubbed =
+  | { kind: "scrubbed"; files: readonly SetupUpload[]; leftOut: readonly SetupKeyLeftOut[]; replaced: readonly SetupReplaced[] }
+  | { kind: "refused"; problems: readonly string[] };
+
+/** What to tell a person about a secret under `key` that names none of theirs. */
+function unmapped(path: string, at: string, key: string): string {
+  const where = `~/${path}: ${at} holds what looks like a secret`;
+  if (ownerOnlyNames.includes(key) || key === chatgptTokenGrant.name) return `${where}, and your pylons get ${key} from your own nexus login. Remove it from the file`;
+  if (!secretNamePattern.test(key)) return `${where}, and a pylon gets a secret only as an environment variable. Put it in one, add it with nexus secret set NAME <host>..., and use \${NAME} in the file`;
+  return `${where}, and you have no secret ${key}. Add it with nexus secret set ${key} <host>... and sync again, or remove it from the file`;
+}
+
+/**
+ * Pure. Leaves the keys setupLeftOut names out of ~/.claude/settings.json, and replaces or refuses every secret in every
+ * file. `secrets` is the names of the person's own secrets. Lists every problem rather than the first.
+ */
+export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<string>): Scrubbed {
+  const problems: string[] = [];
+  const leftOut: SetupKeyLeftOut[] = [];
+  const replaced: SetupReplaced[] = [];
+  /** Each file's values already refused by their key, held in memory only, so the token-shape pass does not refuse them a second time. */
+  const refused = new Map<string, Set<string>>();
+  const replace = (path: string, at: string, key: string, value: string): string => {
+    if (!isSecret(key, value)) return value;
+    if (secrets.has(key)) {
+      replaced.push({ path, key: at, secret: key });
+      return `\${${key}}`;
+    }
+    problems.push(unmapped(path, at, key));
+    refused.set(path, (refused.get(path) ?? new Set()).add(value));
+    return value;
+  };
+
+  const scrubbed = files.map(({ path, content }): SetupUpload => {
+    if (path === ".claude/settings.json") {
+      let settings: unknown;
+      try {
+        settings = JSON.parse(content);
+      } catch {
+        problems.push(`~/${path} is not JSON`);
+        return { path, content };
+      }
+      if (typeof settings !== "object" || settings === null || Array.isArray(settings)) {
+        problems.push(`~/${path} is not a JSON object`);
+        return { path, content };
+      }
+      const kept = Object.fromEntries(Object.entries(settings).filter(([key]) => {
+        const why = setupLeftOut[key];
+        if (why !== undefined) leftOut.push({ path, key, why });
+        return why === undefined;
+      }));
+      const walk = (value: unknown, at: string, key: string): unknown =>
+        typeof value === "string" ? replace(path, at, key, value)
+        : Array.isArray(value) ? value.map((item, i) => walk(item, `${at}[${i}]`, key))
+        : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, at === "" ? k : `${at}.${k}`, k)]))
+        : value;
+      return { path, content: `${JSON.stringify(walk(kept, "", ""), null, 2)}\n` };
+    }
+    if (path.endsWith(".toml")) {
+      // Each `key = "value"` or `key = 'value'`, inline tables included. A multi-line string is checked only for a token's shape.
+      const lines = content.split("\n").map((line, i) => line.trimStart().startsWith("#") ? line
+        : line.replace(/((?:"[^"]*"|[A-Za-z0-9_-]+)(?:\s*\.\s*(?:"[^"]*"|[A-Za-z0-9_-]+))*)(\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*')/g, (whole, keys: string, eq: string, literal: string) => {
+          const key = keys.split(".").at(-1)!.trim().replace(/^"|"$/g, "");
+          const value = literal.slice(1, -1);
+          const kept = replace(path, `line ${i + 1}, ${key}`, key, value);
+          return kept === value ? whole : `${keys}${eq}"${kept}"`;
+        }));
+      return { path, content: lines.join("\n") };
+    }
+    return { path, content };
+  });
+
+  // Prose has no key to name a secret by, and a token's shape under a key the passes above did not reach is refused here.
+  for (const { path, content } of scrubbed) {
+    content.split("\n").forEach((line, i) => {
+      if (tokenShape.test(line) && ![...refused.get(path) ?? []].some((value) => line.includes(value))) problems.push(`~/${path}: line ${i + 1} holds what looks like a token. Remove it from the file`);
+    });
+  }
+  return problems.length > 0 ? { kind: "refused", problems: [...new Set(problems)] } : { kind: "scrubbed", files: scrubbed, leftOut, replaced };
+}
+
+/**
+ * What the control plane refuses of an upload, which `nexus setup sync` would not have sent, naming each file: a path
+ * off the list, a file over the overlay's limit, a settings.json that is not a JSON object or holds a key setupLeftOut
+ * names, and a token's shape anywhere.
+ */
+export function uploadFaults(files: readonly SetupUpload[]): string[] {
+  const faults: string[] = [];
+  for (const { path, content } of files) {
+    if (!isSetupPath(path)) {
+      faults.push(`${path} is not on the list nexus setup sync reads`);
+      continue;
+    }
+    const size = Buffer.byteLength(content, "utf8");
+    if (size > maxSetupFileBytes) faults.push(`~/${path} is ${size} bytes, over the ${maxSetupFileBytes}-byte limit of a file a pylon is given`);
+    if (content.includes("\0")) faults.push(`~/${path} is not text`);
+    if (path === ".claude/settings.json") {
+      let settings: unknown;
+      try {
+        settings = JSON.parse(content);
+      } catch {
+        settings = null;
+      }
+      if (typeof settings !== "object" || settings === null || Array.isArray(settings)) faults.push(`~/${path} is not a JSON object`);
+      else for (const key of Object.keys(settings)) if (Object.hasOwn(setupLeftOut, key)) faults.push(`~/${path} holds ${key}, which a pylon never takes: ${setupLeftOut[key]}`);
+    }
+    if (content.split("\n").some((line) => tokenShape.test(line))) faults.push(`~/${path} holds what looks like a token`);
+  }
+  return faults;
+}

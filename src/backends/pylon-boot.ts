@@ -11,6 +11,8 @@ import type { BootInputs, CloneRepo, RepoInit } from "../protocol/spawn.ts";
 import type { TemplateBuildInputs } from "../protocol/images.ts";
 import { agentKinds, sessionHarnessSchema, type SessionHarness } from "../protocol/agent-kinds.ts";
 import { launchers } from "../probe/guest/launchers.ts";
+import { ownerOnlyNames } from "../protocol/secret-grants.ts";
+import { ownerSetupHook } from "./owner-setup.ts";
 import { bakedDotfilesDir, checkoutDir, dotfilesDir, home, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 
 /** A login shell as `user`, in `cwd`, as one command string. Both backends run boot commands, and the fork its guest commands, as root. */
@@ -43,13 +45,15 @@ function dotfilesPull(dotfiles: BootInputs["dotfiles"]): string {
 const coreStart = asUserIn(`if ${ensureCore}; then echo 'herdr-core: running'; else echo 'herdr-core: did not start within ${coreStartMs / 1000} s'; fi`, home);
 
 /**
- * Every boot's hooks, in order. The agents' logins follow the dotfiles pull, whose install may replace their files, and
- * the core starts last, so its terminals get what they set.
+ * Every boot's hooks, in order. The owner's synced files follow the dotfiles pull, so theirs win over the layer's. The
+ * agents' logins follow both, whose files may replace theirs, and the core starts last, so its terminals get what they set.
  */
-export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network">): string[] {
+export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network" | "ownerSetup">): string[] {
   const granted = (harness: SessionHarness) => agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name)) ?? false;
+  const ownSecrets = boot.network.secrets.flatMap((grant) => grant.owner === true && !ownerOnlyNames.includes(grant.name) ? [grant.name] : []);
   return [
     dotfilesPull(boot.dotfiles),
+    ...boot.ownerSetup === undefined ? [] : [asUserIn(ownerSetupHook(boot.ownerSetup, ownSecrets), home)],
     ...sessionHarnessSchema.options.flatMap((harness) => {
       const login = launchers[harness]?.login;
       return login !== undefined && granted(harness) ? [asUserIn(login, home)] : [];

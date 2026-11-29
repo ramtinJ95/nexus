@@ -24,6 +24,7 @@ import { basename, join } from "node:path";
 import { artifactDirectory, fileCodec, type ArtifactDirectory } from "../image/artifacts.ts";
 import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type PreviewOrigin, type VmBackend } from "./backend.ts";
 import { JobFailure } from "../protocol/jobs.ts";
+import { hookFailsBoot } from "../guest-contract.ts";
 import { dockerBridgeRunArgs, dockerHostBridge } from "./docker-host-bridge.ts";
 import { docker, dockerExec, label, labelFilters } from "./docker-cli.ts";
 import { dockerServiceGuest } from "./docker-service-guest.ts";
@@ -264,6 +265,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       for (const hook of bootHooks(boot)) {
         const { exitCode, output } = await dockerExec(pylonId, asRoot(hook, hookLimitMs), { cwd: "/", timeoutMs: hookLimitMs + execGraceMs });
         if (output !== "") await log(output.trimEnd());
+        if (exitCode === hookFailsBoot) throw new JobFailure("backend", output.trimEnd().split("\n").at(-1) || "a boot hook failed the boot");
         if (exitCode !== 0) await log(`Boot hook exited ${exitCode}`);
       }
     }

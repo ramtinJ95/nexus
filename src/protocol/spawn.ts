@@ -49,10 +49,18 @@ export interface BootInputs {
    * plane can tell them from its project's. The probe does not read it.
    */
   ownerHosts?: readonly string[] | undefined;
+  /**
+   * On a shared install, the config files the pylon's owner synced, as their start read them, which every boot applies
+   * after the dotfiles. The overlay stages their content, and a boot hook puts each in place.
+   */
+  ownerSetup?: OwnerSetup | undefined;
   repo: RepoInit; // set up on template and fresh boots only
   /** Pulled on every boot. Absent, a boot keeps the image's baked layer. */
   dotfiles?: { repo: string; ref: string } | undefined;
 }
+
+/** An owner's synced files, each by its path under the home. */
+export interface OwnerSetup { person: string; files: readonly { path: string; content: string }[] }
 
 /** The image first, because a template or checkpoint is an overlay on it. */
 /** Whether a pylon booted with its owner's logins, which only a start on a shared install gives it. */

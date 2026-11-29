@@ -1,0 +1,70 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { isSecret, scrubSetup, uploadFaults } from "./setup-scrub.ts";
+
+const mcp = "mcp-made-up-value-0001";
+const github = `ghp_${"a".repeat(36)}`;
+
+test("a secret under a key that names one of the person's own secrets is replaced by that name, in JSON and in TOML", () => {
+  const settings = { model: "sonnet", env: { MCP_TOKEN: mcp, EDITOR: "vim" }, hooks: { Stop: [] }, apiKeyHelper: "~/bin/key", enabledPlugins: { "x@y": true } };
+  const toml = `model = "gpt-6"\n[mcp_servers.docs]\nenv = { MCP_TOKEN = "${mcp}", LOG = "debug" }\n# MCP_TOKEN = "${mcp}" in a comment is left as it is\n`;
+  const result = scrubSetup([
+    { path: ".claude/settings.json", content: JSON.stringify(settings) },
+    { path: ".codex/config.toml", content: toml },
+  ], new Set(["MCP_TOKEN"]));
+  assert.equal(result.kind, "scrubbed", JSON.stringify(result));
+  if (result.kind !== "scrubbed") return;
+  assert.deepEqual(JSON.parse(result.files[0]!.content), { model: "sonnet", env: { MCP_TOKEN: "${MCP_TOKEN}", EDITOR: "vim" } });
+  assert.equal(result.files[1]!.content.split("\n")[2], 'env = { MCP_TOKEN = "${MCP_TOKEN}", LOG = "debug" }');
+  assert.deepEqual(result.replaced, [
+    { path: ".claude/settings.json", key: "env.MCP_TOKEN", secret: "MCP_TOKEN" },
+    { path: ".codex/config.toml", key: "line 3, MCP_TOKEN", secret: "MCP_TOKEN" },
+  ]);
+  assert.deepEqual(result.leftOut.map((l) => l.key), ["hooks", "apiKeyHelper", "enabledPlugins"], "each left-out key is named, with why");
+  assert.ok(result.leftOut.every((l) => l.why.length > 0 && l.path === ".claude/settings.json"));
+});
+
+test("a secret the person has no secret for refuses the upload, naming the file and the key and never the value", () => {
+  const result = scrubSetup([
+    { path: ".claude/settings.json", content: JSON.stringify({ env: { DOCS_API_KEY: mcp, GH_TOKEN: github }, mcp: { headers: { Authorization: `Bearer ${"b".repeat(24)}` } } }) },
+    { path: ".codex/config.toml", content: `experimental_bearer_token = "${mcp}"\n` },
+    { path: ".claude/CLAUDE.md", content: `Use ${github} to push.\n` },
+  ], new Set(["MCP_TOKEN"]));
+  assert.equal(result.kind, "refused");
+  if (result.kind !== "refused") return;
+  assert.deepEqual(result.problems, [
+    "~/.claude/settings.json: env.DOCS_API_KEY holds what looks like a secret, and you have no secret DOCS_API_KEY. Add it with nexus secret set DOCS_API_KEY <host>... and sync again, or remove it from the file",
+    "~/.claude/settings.json: env.GH_TOKEN holds what looks like a secret, and your pylons get GH_TOKEN from your own nexus login. Remove it from the file",
+    "~/.claude/settings.json: mcp.headers.Authorization holds what looks like a secret, and a pylon gets a secret only as an environment variable. Put it in one, add it with nexus secret set NAME <host>..., and use ${NAME} in the file",
+    "~/.codex/config.toml: line 1, experimental_bearer_token holds what looks like a secret, and a pylon gets a secret only as an environment variable. Put it in one, add it with nexus secret set NAME <host>..., and use ${NAME} in the file",
+    "~/.claude/CLAUDE.md: line 1 holds what looks like a token. Remove it from the file",
+  ]);
+  for (const problem of result.problems) assert.ok(!problem.includes(mcp) && !problem.includes(github) && !problem.includes("bbbb"), "no problem repeats a value");
+});
+
+test("a reference, a path, a URL or a setting that only mentions tokens is not a secret", () => {
+  for (const [key, value] of [["MCP_TOKEN", "${MCP_TOKEN}"], ["MCP_TOKEN", "$MCP_TOKEN"], ["tokenFile", "~/.config/token"], ["authTokenUrl", "https://auth.example.com/token"], ["maxTokens", "4096"], ["author", "alice-and-bob-2026"], ["model", "claude-sonnet-5-5"]] as const) {
+    assert.equal(isSecret(key, value), false, `${key}=${value}`);
+  }
+  for (const [key, value] of [["anything", github], ["ANTHROPIC_API_KEY", "sk-ant-api03-made-up-0000"], ["password", "hunter2hunter2"], ["clientSecret", "abcdef0123456789"]] as const) {
+    assert.equal(isSecret(key, value), true, `${key}`);
+  }
+});
+
+test("a settings.json that is not a JSON object is refused before upload, and the control plane refuses what the capture would not send", () => {
+  assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: "[1]" }], new Set()), { kind: "refused", problems: ["~/.claude/settings.json is not a JSON object"] });
+  assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: "{" }], new Set()), { kind: "refused", problems: ["~/.claude/settings.json is not JSON"] });
+  assert.deepEqual(uploadFaults([
+    { path: ".claude/settings.json", content: '{"hooks": {}}' },
+    { path: ".claude/.credentials.json", content: "{}" },
+    { path: ".claude/rules/../../.ssh/id_ed25519", content: "x" },
+    { path: ".codex/AGENTS.md", content: "x".repeat((1 << 20) + 1) },
+    { path: ".claude/CLAUDE.md", content: github },
+  ]), [
+    "~/.claude/settings.json holds hooks, which a pylon never takes: the scripts its hooks run are not synced, and a hook that fails can stop every tool call",
+    ".claude/.credentials.json is not on the list nexus setup sync reads",
+    ".claude/rules/../../.ssh/id_ed25519 is not on the list nexus setup sync reads",
+    "~/.codex/AGENTS.md is 1048577 bytes, over the 1048576-byte limit of a file a pylon is given",
+    "~/.claude/CLAUDE.md holds what looks like a token",
+  ]);
+});

@@ -19,6 +19,7 @@ test("each guest path, name and limit equals the literal it replaced", () => {
     claudeLaunchesDir: "/home/user/.nexus/claude-launches",
     outputsDir: "/home/user/.nexus/outputs",
     dotfilesDir: "/home/user/.nexus/dotfiles",
+    ownSetupDir: "/home/user/.nexus/own",
     claudeProjects: "/home/user/.claude/projects",
     piSessions: "/home/user/.pi/agent/sessions",
     bakedDotfilesDir: "/opt/nexus/dotfiles",
