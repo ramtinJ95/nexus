@@ -34,8 +34,24 @@ function keySaysSecret(key: string): boolean {
 export function isSecret(key: string, value: string, secrets: ReadonlySet<string> = new Set()): boolean {
   if (reference.test(value)) return false;
   if (tokenShape.test(value) || secrets.has(key)) return true;
-  return keySaysSecret(key) && !/^(?:[~./]|https?:)/.test(value);
+  return keySaysSecret(key) && !/^(?:~\/|\.\.?\/|https?:\/\/)/.test(value);
 }
+
+/** The text of a TOML key or string as written, with a basic string's escapes undone, so `"MCP_TOKEN"` reads as MCP_TOKEN. */
+function tomlText(written: string): string {
+  const quote = written.startsWith('"""') || written.startsWith("'''") ? 3 : written.startsWith('"') || written.startsWith("'") ? 1 : 0;
+  const inner = quote === 0 ? written : written.slice(quote, -quote);
+  if (!written.startsWith('"')) return inner;
+  const json = inner.replace(/\\U([0-9a-fA-F]{8})/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16))).replace(/\\\r?\n\s*/g, "").replace(/\n/g, "\\n").replace(/\t/g, "\\t");
+  try {
+    return JSON.parse(`"${json}"`) as string;
+  } catch {
+    return inner;
+  }
+}
+
+/** A `key: value` or `key = value` in prose, whose value is one run of at least 12 characters, as a secret is. */
+const prosePair = /(["'`]?)([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;}]{12,})/g;
 
 /** One secret the capture replaced, by the file, the key and the person's secret it now names. */
 export interface SetupReplaced { path: string; key: string; secret: string }
@@ -99,9 +115,8 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
     }
     if (path.endsWith(".toml")) {
       return { path, content: content.replace(tomlPair, (whole, before: string, keys: string, eq: string, literal: string, at: number) => {
-        const key = keys.split(".").at(-1)!.trim().replace(/^(["'])(.*)\1$/, "$2");
-        const quote = literal.startsWith('"""') || literal.startsWith("'''") ? 3 : 1;
-        const value = literal.slice(quote, -quote);
+        const key = tomlText(keys.split(".").at(-1)!.trim());
+        const value = tomlText(literal);
         const kept = replace(path, `line ${content.slice(0, at).split("\n").length}, ${key}`, key, value);
         return kept === value ? whole : `${before}${keys}${eq}"${kept}"`;
       }) };
@@ -109,9 +124,13 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
     return { path, content };
   });
 
-  // Prose has no key to name a secret by, and a token's shape under a key the passes above did not reach is refused here.
+  // A token's shape the passes above did not reach is refused here, and in prose a secret-sounding key's value with a digit.
   for (const { path, content } of scrubbed) {
+    const prose = path.endsWith(".md");
     content.split("\n").forEach((line, i) => {
+      for (const [, , key, value] of prose ? line.matchAll(prosePair) : []) {
+        if (/\d/.test(value!) && isSecret(key!, value!, secrets)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);
+      }
       if (tokenShape.test(line) && ![...refused.get(path) ?? []].some((value) => line.includes(value))) problems.push(`~/${path}: line ${i + 1} holds what looks like a token. Remove it from the file`);
     });
   }

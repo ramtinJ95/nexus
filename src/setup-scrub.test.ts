@@ -54,6 +54,18 @@ test("every value under a key that names a secret, or under one of the person's 
   assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: JSON.stringify({ disableAllHooks: true }) }], new Set()).kind === "scrubbed" ? "left out" : "kept", "left out");
 });
 
+test("a secret that starts like a path, hides its key behind TOML escapes, or sits in prose is still found", () => {
+  assert.equal(isSecret("AWS_SECRET_ACCESS_KEY", "/abcdEFGH1234ijklMNOP5678qrstUVWX9012yzAB"), true);
+  assert.equal(isSecret("tokenFile", "~/.config/token"), false);
+  const escaped = scrubSetup([{ path: ".codex/config.toml", content: `[mcp_servers.docs.env]\n"DOCS\\u005fTOKEN" = "opaque-value-0001"\n` }], new Set());
+  assert.deepEqual(escaped.kind === "refused" ? escaped.problems : [], ["~/.codex/config.toml: line 2, DOCS_TOKEN holds what looks like a secret, and you have no secret DOCS_TOKEN. Add it with nexus secret set DOCS_TOKEN <host>... and sync again, or remove it from the file"]);
+  const prose = scrubSetup([
+    { path: ".claude/rules/leak.md", content: '{"tokens": {"refresh_token": "opaque-refresh-token-0001"}}\n' },
+    { path: ".claude/rules/types.md", content: "A login body is { token: string } and a secret is { name, hosts }.\nmaxTokens: 4096\n" },
+  ], new Set());
+  assert.deepEqual(prose.kind === "refused" ? prose.problems : [], ["~/.claude/rules/leak.md: line 1 holds what looks like a secret under refresh_token. Remove it from the file"], "prose that only describes a token is kept");
+});
+
 test("a reference, a path, a URL or a setting that only mentions tokens is not a secret", () => {
   for (const [key, value] of [["MCP_TOKEN", "${MCP_TOKEN}"], ["MCP_TOKEN", "$MCP_TOKEN"], ["tokenFile", "~/.config/token"], ["authTokenUrl", "https://auth.example.com/token"], ["maxTokens", "4096"], ["author", "alice-and-bob-2026"], ["model", "claude-sonnet-5-5"]] as const) {
     assert.equal(isSecret(key, value), false, `${key}=${value}`);

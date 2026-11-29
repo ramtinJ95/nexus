@@ -44,7 +44,8 @@ export async function readSetup(home: string, io: SetupIo = fsIo): Promise<Setup
       const at = hops.at(-1)!;
       try {
         if (!(await io.lstat(at)).isSymbolicLink()) return hops;
-        hops.push(resolve(dirname(at), await io.readlink(at)));
+        // A relative target is relative to the folder the link is really in, which may itself be reached through a link.
+        hops.push(resolve(await io.realpath(dirname(at)), await io.readlink(at)));
       } catch (err) {
         if (missing(err)) return null;
         throw err;

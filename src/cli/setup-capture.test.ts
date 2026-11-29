@@ -81,6 +81,21 @@ test("a link through a credentials file, or to a file of ~/.codex the list does 
   assert.ok(!h.calls.some((call) => call.startsWith("read ") && /login\.json|auth\.json|history/.test(call)), "neither target was opened");
 });
 
+test("a relative link under a folder that is itself a link is read from where it really points", async (t) => {
+  const h = await engineerHome(t);
+  await h.put("dotfiles/claude/rules/shared.md", "from the dotfiles\n");
+  await h.put("dotfiles/agents/review.md", "review from the dotfiles\n");
+  await symlink("../../agents/review.md", join(h.home, "dotfiles/claude/rules/review.md"));
+  await rm(join(h.home, ".claude/rules"), { recursive: true });
+  await symlink(join(h.home, "dotfiles/claude/rules"), join(h.home, ".claude/rules"));
+  const read = await readSetup(h.home, h.io);
+  assert.equal(read.kind, "read", JSON.stringify(read));
+  assert.deepEqual(read.kind === "read" ? read.files.filter((f) => f.path.startsWith(".claude/rules/")) : [], [
+    { path: ".claude/rules/review.md", content: "review from the dotfiles\n" },
+    { path: ".claude/rules/shared.md", content: "from the dotfiles\n" },
+  ]);
+});
+
 test("a file over the overlay's 1 MiB limit is refused by name, and nothing is read from it", async (t) => {
   const h = await engineerHome(t);
   await h.put(".codex/AGENTS.md", "x".repeat((1 << 20) + 1));
