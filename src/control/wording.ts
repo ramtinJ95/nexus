@@ -113,7 +113,7 @@ export function checkBeside(r: Review): string {
   if (check !== null) return `, .nexus/check ${check.passed ? "passed" : "failed"} at ${head.slice(0, 12)}`;
   if (r.phase.check === undefined) return "";
   if (r.phase.check.unrunnable !== undefined) return `, .nexus/check could not run at ${head.slice(0, 12)}`;
-  if (r.phase.check.room !== undefined) return `, .nexus/check waits for a node to have room for it: ${r.phase.check.refused}`;
+  if (r.phase.check.room !== undefined) return `, .nexus/check waits to start: ${r.phase.check.refused}`;
   if (r.phase.check.refused !== undefined) return `, .nexus/check runs once the reviewer approves, since no node could take it: ${r.phase.check.refused}`;
   return r.phase.check.thread === null ? `, .nexus/check starting at ${head.slice(0, 12)}` : `, .nexus/check running at ${head.slice(0, 12)} in check thread ${r.phase.check.thread}`;
 }
@@ -123,7 +123,7 @@ export function liveNote(r: Review): string | null {
   const head = round.head.slice(0, 12);
   if (r.phase.kind === "verifying") {
     if (r.phase.thread !== null && r.phase.room === undefined) return `live check running .nexus/verify at ${head} in verify pylon ${r.phase.thread}`;
-    return r.phase.refused === undefined ? `live check starting at ${head}` : `live check waiting for a node to take its verify pylon: ${r.phase.refused}`;
+    return r.phase.refused === undefined ? `live check starting at ${head}` : `live check waiting to start its verify pylon: ${r.phase.refused}`;
   }
   if (round.live?.kind === "absent") return `no live check: ${head} has no .nexus/verify, so the landing reads the pull request's statement of what could not be checked live`;
   if (round.live?.kind === "ran") return `live check ${round.live.passed ? "passed" : "failed"} at ${head}`;

@@ -61,13 +61,13 @@ memory_line() {
   grep -q "^held: .*waits for memory" <<<"$held" || fail "alice's show of the reviewer $R does not say it waits for memory"
   grep -q "^held: .*alice@example.com's $A (review line: alice's builder)" <<<"$held" || fail "alice's show of $R does not name her builder $A as holding the room"
   grep -q "^held: .*bob@example.com's $B (review line: bob's)" <<<"$held" || fail "alice's show of $R does not name bob's $B as holding the room"
-  until_json alice review-line-check-held 120 '.said.review | any(test("\\.nexus/check waits for a node to have room for it: .*so it waits for memory"))' show "$A"
+  until_json alice review-line-check-held 120 '.said.review | any(test("\\.nexus/check waits to start: .*so it waits for memory"))' show "$A"
   builder=$("$V" cli review-line-show-builder --as alice -- show "$A")
   echo "$builder"
-  grep -q "^review .*: reviewing, .*\.nexus/check waits for a node to have room for it: .*so it waits for memory" <<<"$builder" || fail "alice's show of $A does not say the review's check waits for memory"
+  grep -q "^review .*: reviewing, .*\.nexus/check waits to start: .*so it waits for memory" <<<"$builder" || fail "alice's show of $A does not say the review's check waits for memory"
   page=$(curl -fsS "http://127.0.0.1:7470/threads/$A")
   grep -q "so it waits for memory" <<<"$page" || fail "the dashboard's page of $A does not say the review's check waits for memory"
-  echo "review line check: the dashboard's page of $A says: $(grep -o '\.nexus/check waits for a node[^<]*' <<<"$page" | head -1)"
+  echo "review line check: the dashboard's page of $A says: $(grep -o '\.nexus/check waits to start[^<]*' <<<"$page" | head -1)"
   [ "$(show alice review-line-state-r "$R" | jq -r .pylon.actualState)" != running ] || fail "the reviewer $R runs on a node whose room alice's builder and bob's thread hold"
 
   "$V" cli review-line-archive-b --as bob -- archive "$B" --json >/dev/null
@@ -93,11 +93,11 @@ cap_line() {
   "$V" cli review-cap-review --as alice -- review "$A" --json >/dev/null
   until_json alice review-cap-reviewer 60 '.reviewView.reviewer.thread != null' show "$A"
   R=$(show alice review-cap-reviewer-id "$A" | jq -r .reviewView.reviewer.thread)
-  until_json alice review-cap-check-held 120 '.said.review | any(test("\\.nexus/check waits for a node to have room for it: alice@example\\.com already runs 2 pylons, and may run 2 at once: "))' show "$A"
+  until_json alice review-cap-check-held 120 '.said.review | any(test("\\.nexus/check waits to start: alice@example\\.com already runs 2 pylons, and may run 2 at once: "))' show "$A"
   builder=$("$V" cli review-cap-show-builder --as alice -- show "$A")
   echo "$builder"
   for p in "$A" "$C"; do
-    grep -q "^review .*: reviewing, .*\.nexus/check waits for a node to have room for it: alice@example.com already runs 2 pylons, and may run 2 at once: .*$p .*Archiving one of them frees its place" <<<"$builder" || fail "alice's show of $A does not say the review's check waits for the cap her $p holds"
+    grep -q "^review .*: reviewing, .*\.nexus/check waits to start: alice@example.com already runs 2 pylons, and may run 2 at once: .*$p .*Archiving one of them frees its place" <<<"$builder" || fail "alice's show of $A does not say the review's check waits for the cap her $p holds"
   done
   K=$("$V" cli review-cap-threads --as alice -- threads --json | jq -r '[.[] | select(.title | startswith("Check of "))][0].id')
   [ -n "$K" ] && [ "$K" != null ] || fail "alice's threads list no check thread"
@@ -122,7 +122,7 @@ cap_line() {
       grep -q "^held: .*alice@example.com already runs 2 pylons, and may run 2 at once: .*$p " <<<"$held" || fail "the check $K does not say alice's $p holds her cap"
     done
     builder=$("$V" cli review-cap-show-builder-again --as alice -- show "$A")
-    grep -q "^review .*\.nexus/check waits for a node to have room for it: alice@example.com already runs 2 pylons" <<<"$builder" || fail "alice's show of $A no longer says the check waits for her cap"
+    grep -q "^review .*\.nexus/check waits to start: alice@example.com already runs 2 pylons" <<<"$builder" || fail "alice's show of $A no longer says the check waits for her cap"
     echo "review line check: the reviewer $R took the place, and the check $K waits for the cap her builder and reviewer hold, the ordinary case"
   fi
   state=$(show alice review-cap-phase "$A" | jq -r .reviewView.phase.kind)

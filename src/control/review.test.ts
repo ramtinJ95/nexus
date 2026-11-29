@@ -2356,7 +2356,7 @@ test("a gate's wait holds neither its own review's steps, nor the person's revie
   const loop = f.loop();
   await loop.start(f.builder, { land: null });
   await loop.poll();
-  assert.equal(checkBeside(f.review()), ", .nexus/check waits for a node to have room for it: no node has room for this pylon: node is overcommitted");
+  assert.equal(checkBeside(f.review()), ", .nexus/check waits to start: no node has room for this pylon: node is overcommitted");
   assert.equal(f.review().second?.kind, "starting");
   f.failStart = () => null;
   f.tick(61_000);
@@ -2749,7 +2749,7 @@ test("a check beside the reviewer starts only where a node has room, and otherwi
   await loop.start(f.builder, { land: null });
   await loop.poll();
   assert.deepEqual(f.checkThreads, [], "no check pylon the node cannot hold");
-  assert.equal(checkBeside(f.review()), ", .nexus/check waits for a node to have room for it: no node has room for this pylon: node is overcommitted");
+  assert.equal(checkBeside(f.review()), ", .nexus/check waits to start: no node has room for this pylon: node is overcommitted");
   f.checkRoom = true;
   await loop.poll();
   assert.deepEqual(f.checkIfRoom, [true], "room that frees while the reviewer reads starts the check beside it");
@@ -6787,7 +6787,7 @@ test("on a shared install a review's check whose pylon waits in its node's line 
   const loop = f.loop();
   await loop.start(f.builder, { land: null });
   await loop.poll();
-  assert.equal(checkBeside(f.review()), `, .nexus/check waits for a node to have room for it: ${inLine}`);
+  assert.equal(checkBeside(f.review()), `, .nexus/check waits to start: ${inLine}`);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.equal(f.review().phase.kind, "checking");
@@ -6832,7 +6832,7 @@ test("on a shared install a review's check held for its owner's cap shows the ca
   const { f, loop, hold, approve } = await sharedCheck(t);
   hold("cap", capped);
   await loop.poll();
-  assert.equal(checkBeside(f.review()), `, .nexus/check waits for a node to have room for it: ${capped}`);
+  assert.equal(checkBeside(f.review()), `, .nexus/check waits to start: ${capped}`);
   await approve();
   f.tick(90 * 60_000);
   await loop.poll();
@@ -6869,7 +6869,7 @@ test("on a shared install a live check whose verify pylon waits in its node's li
   await loop.poll();
   await loop.poll();
   assert.equal(f.review().phase.kind, "verifying");
-  assert.equal(liveNote(f.review()), `live check waiting for a node to take its verify pylon: ${inLine}`);
+  assert.equal(liveNote(f.review()), `live check waiting to start its verify pylon: ${inLine}`);
   f.tick(90 * 60_000);
   await loop.poll();
   assert.equal(f.review().phase.kind, "verifying", "time in line counts toward no deadline");
@@ -6891,7 +6891,7 @@ test("on a shared install no review's start waits behind another review's gate p
   const loop = f.loop();
   await loop.start(f.builder, { land: null });
   await loop.poll();
-  assert.match(checkBeside(f.review()), /waits for a node to have room for it/, "a check that waited for room before the line took review starts");
+  assert.match(checkBeside(f.review()), /\.nexus\/check waits to start: /, "a check that waited for room before the line took review starts");
   const other = f.add("th-builder-2", true);
   const pr = { ...f.pr, number: 8, url: "https://github.com/ramtinJ95/nexus/pull/8" };
   f.registry.prWatches.savePrWatch(other, { links: [{ pr, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
@@ -6899,7 +6899,7 @@ test("on a shared install no review's start waits behind another review's gate p
   await loop.start(other, { land: null });
   await loop.poll();
   assert.doesNotMatch(reviewSaidText(reviewOf(f, other)), /waits for th-builder:/);
-  assert.match(checkBeside(reviewOf(f, other)), /waits for a node to have room for it/, "the later review's check tried its own start");
+  assert.match(checkBeside(reviewOf(f, other)), /\.nexus\/check waits to start: /, "the later review's check tried its own start");
 });
 
 test("on a shared install a reviewer start refused for a reason other than room goes to the person at once", async (t) => {
