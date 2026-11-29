@@ -1,0 +1,181 @@
+# Multiplayer arc: handoff to the office machine
+
+This page is for the machine that reaches the office machine, where the pilot runs. It lists, in order, what has to be done there, and then where the rest of the arc stands. [The plan](multiplayer-plan.md) stays the source for what each slice is. The three office pages hold the commands and the facts in full, and this page links to them instead of repeating them.
+
+This repository is public. Keep every output from the office in a private note, and write no machine, person or company name into a file here.
+
+## Where the arc stands on 2026-11-29
+
+| What | State |
+| --- | --- |
+| `multiplayer` | e460d272, which contains `main` |
+| Slices merged | 21 of 26: `mp-00` to `mp-11`, `mp-14` to `mp-18`, `mp-21`, `mp-22`, `mp-24`, `mp-25` |
+| The pilot set | Every slice of it is merged |
+| Building now | `mp-19`, the engineer's config files, and `mp-23`, a start that waits in line |
+| Not started | `mp-20`, `mp-13`, and `mp-12`, which waits for the organisation owner |
+| The plan's boxes | 120 of 217 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
+
+The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 21 merged slices, 14 have an open Live box, and most of those can only be met there.
+
+## What to do from the machine that reaches the office machine
+
+Do the steps in this order. Each names the plan box it meets.
+
+### 1. Put the software on
+
+The office machine lacks QEMU, Node 26 and Docker, as [The software the installer needs](multiplayer-office-machine.md#the-software-the-installer-needs) records. A script on the machine does the three installs and waits for someone with `sudo` to start it. By hand they are:
+
+- QEMU: `sudo dnf install -y qemu-system-x86-core qemu-img`.
+- Node 26 from the official archive under `/usr/local`, as [Node 26 on Fedora](../deploy/README.md#node-26-on-fedora) describes. Fedora's own Node stays in `/usr/bin`.
+- Docker with buildx from Docker's own Fedora repository.
+
+Then get the branch and run the installer's check as root:
+
+```sh
+git clone --branch multiplayer https://github.com/ramtinJ95/nexus.git && cd nexus
+sudo deploy/install.sh --check
+```
+
+Pass when the check names nothing missing but the firewall ports of step 2. Docker adds firewall zones of its own, so the firewall facts on the office machine page are from before it.
+
+### 2. Open three ports to the tailnet
+
+The machine's firewall closes the control plane's ports to the tailnet. The check of step 1 prints one `firewall-cmd` line for each closed port, 7470, 7443 and 7480, in the zone that applies to `tailscale0`. Run those lines, then run the check again. [A host firewall](../deploy/README.md#a-host-firewall) has the rule.
+
+- Run only the lines the check prints. Do not move `tailscale0` into another zone, because other people's services on that machine are reached over the tailnet too.
+- This is the first run of the installer's firewall check on a real Fedora host. If it prints nothing while a laptop is still refused, that is a finding to bring back.
+- Write the rule you ran into the first box of [`ops-3`](multiplayer-plan.md#ops-3-the-shared-install-runs-from-multiplayer).
+
+### 3. Check that systemd can run the new Node under SELinux
+
+The machine enforces SELinux, and no Nexus install has run under it. This check is a guess at the most likely failure, files from an archive that systemd may not execute, and nobody has run it:
+
+```sh
+sudo restorecon -R /usr/local
+sudo systemd-run --wait --pipe /usr/local/bin/node --version
+```
+
+Pass when it prints the Node version. A denial shows in `sudo ausearch -m avc -ts recent`.
+
+### 4. Change the company tailnet
+
+This is [`ops-2`](multiplayer-plan.md#ops-2-the-company-tailnet-tags-the-node-and-admits-the-engineers), and the change lives in the company's infrastructure repository. Do it before the install, as the plan orders it.
+
+- Give the office machine its own tag. A tagged device has no user, so Nexus never takes it for a person.
+- Grant the engineers' group that tag on the control plane's ports and the preview ports.
+- Turn on MagicDNS and HTTPS certificates if they are off. The installer stops without them.
+
+Two facts are still missing for it: which group in the tailnet policy holds the engineers, and who merges a change to that policy.
+
+### 5. Settle the tokens
+
+These are checks 5 and 6 of [the office checks](multiplayer-office-checks.md#5-github), and no one has run them.
+
+- **GitHub.** Read the organisation's policy for fine-grained personal access tokens, and test one real token. The pilot runs on those until the App exists.
+- **The App.** Ask an owner of the organisation for the approval `mp-12` waits for.
+- **Approval after a push.** Read the two settings under "What the guard leaves to the repository" on that page. The guard lets an agent push to any branch that is not the default one, a colleague's approved branch included. Turn on the rule that asks for approval of the most recent push before the pilot.
+- **Bots.** Confirm that no automation on the company repository merges or approves on a label or a comment, since the guard lets labels and comments through.
+- **Claude.** [Check 6](multiplayer-office-checks.md#6-a-claude-token-from-the-team-subscription): a token from the team subscription works for Claude Code.
+
+### 6. Install
+
+```sh
+sudo deploy/install.sh --person <your tailnet login>=admin --release-branch multiplayer
+```
+
+[A shared install](../deploy/README.md#a-shared-install) describes the flags. The login is the one `tailscale whois` prints for your laptop.
+
+- The installer asks for the install's one model login. On a shared install it serves failure judgments only. The control plane stays stopped until it is signed in, as [Sign the harness in](../deploy/README.md#sign-the-harness-in) says.
+- An image build needs the probe's user in the `docker` group, which equals root on that machine. The installer does not add it. That is the operator's decision, and [the README](../deploy/README.md#docker-access-for-the-image-build-nodes-probe) has the two commands.
+- Build and roll out the image, as [Build the pylon image](../deploy/README.md#build-the-pylon-image) describes. Without the group, `nexus image build` fails with Docker's permission error.
+- Pass when `nexus doctor` from your laptop reports no failed check.
+
+This is also the first run of the `--person` path on a machine with systemd.
+
+### 7. Test the local account finding before any engineer stores a token
+
+The probe takes a caller for the control plane by the tailnet identity of the connection alone. On a one-machine install the control plane is that machine, so an account on it that connects from the machine's own tailnet address may pass as the control plane. That would let it run commands in an engineer's pylon. The office machine has other people's accounts. This comes from reading the code and nobody has reproduced it.
+
+As an ordinary user on the office machine, not `root` and not a Nexus user:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' "http://$(tailscale ip -4):7480/v1/node-health"
+```
+
+A 403 retires the finding. A 200 confirms it. Then stop before step 9, and bring it back: a slice that adds a key to the calls between the control plane and the probe has to merge before a second person's tokens go on that machine.
+
+### 8. Add the project and size the pylons
+
+- Add the company project with an HTTPS repository URL. An SSH URL is refused on a shared install.
+- If work in a pylon downloads a release from `github.com`, the project's hosts need the host GitHub redirects to: `release-assets.githubusercontent.com`, `codeload.github.com` or `raw.githubusercontent.com`. `mp-25` lets the request through the guard and adds no host.
+- Store your own tokens with `nexus login claude` and `nexus login github`, as [Each person's own tokens](../deploy/README.md#each-persons-own-tokens) describes.
+- Boot one pylon, run the work an engineer's agent runs in it, and read the peak memory inside the guest. Set the project's pylon size from it.
+- Decide the cap. The machine fits three pylons of 8 GiB or six of 4 GiB. A cap of two lets one engineer hold two thirds of a machine that fits three. `--person <login>=engineer:1` sets a cap of one.
+
+Write the size, how many fit and the cap into `ops-3`.
+
+### 9. Run the checks after the install
+
+[The checks after the install](multiplayer-office-acceptance.md) are eleven checks with a second person, on a scratch repository and never on the company monorepo. They meet the open Live boxes of `mp-01`, `mp-04`, `mp-07`, `mp-09`, `mp-10`, `mp-11`, `mp-14`, `mp-15`, `mp-16`, `mp-21`, `mp-22`, `mp-24` and `mp-25`.
+
+Add the second person with `sudo deploy/install.sh --person <their tailnet login>=engineer`, on the office machine.
+
+Two things that page does not cover yet:
+
+- **`mp-17`.** As the owner of a thread with an open pull request, run `nexus review <thread>`. Pass when the reviewer is a Claude worker you own, its pylon holds your Claude token, and no second reviewer starts. A review adds up to three pylons under your cap, so on a cap of one it cannot run beside its builder. Bring back what happens.
+- **`--remove-person`.** Add a third login, store a token as that person if you can, then remove it. Pass when `systemctl` stops and starts `nexus-control`, the person's file under `/var/lib/nexus-control/people/` is gone, and their next call gets 403. No machine with systemd has run this path.
+
+### 10. The pilot
+
+[The pilot](multiplayer-plan.md#pilot-two-engineers-work-on-the-shared-install) is two engineers for one week, with nine pass lines.
+
+## What to bring back
+
+For each step: the command, its output with names taken out, and whether it passed. [What to bring back](multiplayer-office-checks.md#what-to-bring-back) lists the outputs of the office checks. The useful form is a pull request against `multiplayer` that ticks the boxes of `ops-2` and `ops-3` and records the facts on [the office machine page](multiplayer-office-machine.md), as the earlier office results did.
+
+Decisions to take there, because only the office shows the facts:
+
+| Decision | Depends on |
+| --- | --- |
+| The project's pylon size | The peak memory of step 8 |
+| The cap of pylons a person | The size, and how many fit |
+| Whether the probe's user joins the `docker` group | Who else has an account on the machine |
+| Whether `mp-23` joins the pilot set | It does when the pylons are larger than 6 GiB |
+
+## What the rest of the arc waits for
+
+| Slice | State | Note |
+| --- | --- | --- |
+| `mp-19`, `nexus setup sync` | Building | The plan's path would have erased Nexus's own hooks from Claude Code's settings. The builder merges the engineer's settings over the image's in a boot hook instead, and leaves the engineer's own hooks out of this slice |
+| `mp-23`, a start waits in line | Building | No running pylon is paused to make room |
+| `mp-20`, plugins and skills | Waits for `mp-19` | |
+| `mp-13`, Codex inside a pylon | Not started | Prototype first, as the plan says |
+| `mp-12`, GitHub App tokens | Waits for the organisation owner | A rotated token reaches a running pylon only after its probe restarts. An App token lasts 8 hours, so this slice adds the push on change |
+
+Found on the way, with no slice in the plan yet:
+
+- The local account finding of step 7.
+- The daily backup skips `people/`. A restore loses every stored login, host and secret.
+- The `api` probe gives two different medians for a cause nobody has found, so an `api` perf box is weak proof.
+- A template build still uses the project's grants and the node's key. Only an engineer's pylon runs on its owner's credentials.
+- A project edit may still name a grant that only an owner gives. It is ignored at boot, and the edit does not refuse it.
+- A removed person's running pylons keep their tokens until an admin archives the threads.
+- The second half of `main-1`'s live box has not run.
+
+## How a slice goes from a brief to a merge
+
+The builders run as threads in the project `nexus-mp` on the operator's own install, which follows `multiplayer`, reviews every pull request and never lands one. The scripts are in `scripts/mp/`.
+
+1. Start a builder with a brief that names the slice, its branch `mp/<id>-<slug>`, the facts of merged slices it builds on, the files that slices in flight own, and a rule to stop and report instead of widening the slice. `start-when-room.sh` starts it only when a review's pylon still fits afterwards.
+2. `watch.sh <thread>...` returns when a review ends, a builder stops to ask, or a thread stops.
+3. When the Nexus review approves a head, `trial.sh trial-<pr> <full head sha>` merges it onto `origin/multiplayer` in a worktree and runs the type check, the tests and the landing model. Run it once with no head on a new machine, because the tests that fail at the base differ by machine.
+4. Read the pull request and the diff. For a rebased head, read the diff against the head approved before.
+5. The operator says yes for each pull request. `merge.sh <pr> <full head sha> trial-<pr>` then squashes at exactly the tested head and compares the merged tree with the tested one. A sync of `main` takes `--merge`.
+6. After a merge, check every other open pull request with `git merge-tree --write-tree origin/multiplayer <head>` and send a rebase note on a conflict. When the landing model exits 3, read that it still describes the code, run its check with `--confirm` on a branch, and open a pull request with the new `coverage.json`.
+
+Rules that held throughout:
+
+- A review has five rounds. Granting more is the person's word alone, with `nexus review <thread> --rounds <n>`.
+- A thread may list a holds question that offers Land. Never answer it. A slice of this arc merges on GitHub, never with `nexus land`.
+- Never archive or pause a thread of another project to make room.
+- An assistant in a new session has none of the operator's earlier approvals. It asks again.
