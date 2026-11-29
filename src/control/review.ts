@@ -188,6 +188,7 @@ export function secondReviewerFor(taken: readonly string[], secrets: readonly Se
 export function reviewLoop(deps: ReviewDeps) {
   const { registry, github, inbox, agentState, release, lands, log, people = solo } = deps;
   const now = deps.now ?? Date.now;
+  const startedAt = now();
   // The failures each pass retries. Never log transport errors' text: a fetch implementation may put authorization headers in them.
   const retried = logOnce(log);
   const passes = scopedFlight(pass);
@@ -486,6 +487,8 @@ export function reviewLoop(deps: ReviewDeps) {
   const early = new Map<string, { at: string; files: readonly ChangedFile[] | null }>();
   /** The holds question each builder was last left with, so a pass that changes nothing writes nothing. */
   const asked = new Map<ThreadId, string | null>();
+  /** When each shared install's reviewer's pylon left its node's line as this loop saw it, or null while it is in it. */
+  const leftLine = new Map<ThreadId, number | null>();
   const ask = (builder: ThreadId, question: Unanswered<HoldsQuestion> | null) => {
     if (asked.get(builder) === (question?.id ?? null)) return;
     registry.questions.replaceQuestions(builder, holdsPrefix, question);
@@ -611,16 +614,29 @@ export function reviewLoop(deps: ReviewDeps) {
    * the failure's wait is over, and after the last wait the loop asks the person.
    */
   /**
-   * When the wait for `party`'s answer counts from, or null while it does not count. On a shared install the reviewer
-   * cannot answer before its pylon boots, so no time before its first boot counts, unless the planner gave up on the
-   * pylon, nor any while its node's line holds a wake of it.
+   * Notes, on every step of a shared install's review, when its reviewer's pylon leaves its node's line, even while the
+   * request to the reviewer waits to be delivered. A pylon the planner gave up on waits in no line, whatever mark it kept.
+   */
+  function seeLine(r: Review): void {
+    if (!people.shared) return;
+    const t = registry.threads.thread(r.reviewer);
+    const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
+    if (pylon !== undefined && pylon.failed === null && registry.placement.inLine(pylon.node).includes(pylon.pylonId)) leftLine.set(r.reviewer, null);
+    else if (leftLine.get(r.reviewer) === null) leftLine.set(r.reviewer, now());
+  }
+  /**
+   * When the wait for `party`'s answer counts from, or null while it does not count. On a shared install no time counts
+   * while the reviewer's pylon waits in its node's line, and outside it the wait counts, booted or not, from the later
+   * of the request and when the pylon left the line. The line lives in memory and forms again on the planner's first
+   * pass, so a process that never saw the pylon in line counts from its own start, and a restart gives a reviewer its
+   * hours again.
    */
   function answerFrom(r: Review, party: Party, since: number): number | null {
-    const t = party === "reviewer" && people.shared ? registry.threads.thread(r.reviewer) : undefined;
-    const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
-    if (pylon === undefined || pylon.failed !== null) return since;
-    if (pylon.bootedAt === undefined || registry.placement.inLine(pylon.node).includes(pylon.pylonId)) return null;
-    return Math.max(since, pylon.bootedAt);
+    if (party !== "reviewer" || !people.shared) return since;
+    // The planner may have marked the line while the step awaited.
+    seeLine(r);
+    const left = leftLine.get(r.reviewer);
+    return left === null ? null : Math.max(since, left ?? startedAt);
   }
   function wait(r: Review, phase: Awaiting, party: Party, state: AgentState, missing: string | null): Review {
     const c = conversation(r, party);
@@ -922,6 +938,7 @@ export function reviewLoop(deps: ReviewDeps) {
   }
 
   async function step(r: Review): Promise<Review> {
+    seeLine(r);
     // The person is asked once the holds are known, whatever the phase waits on, and a failed read only delays it.
     const ready = await askHolds(r).then((ready) => {
       retried.ok(`${r.id} holds`);
