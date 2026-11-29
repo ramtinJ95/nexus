@@ -96,7 +96,9 @@ cap_line() {
   until_json alice review-cap-check-held 120 '.said.review | any(test("\\.nexus/check waits for a node to have room for it: alice@example\\.com already runs 2 pylons, and may run 2 at once: "))' show "$A"
   builder=$("$V" cli review-cap-show-builder --as alice -- show "$A")
   echo "$builder"
-  grep -q "^review .*: reviewing, .*\.nexus/check waits for a node to have room for it: alice@example.com already runs 2 pylons, and may run 2 at once: .*$A.*$C.*Archiving one of them frees its place" <<<"$builder" || fail "alice's show of $A does not say the review's check waits for her cap"
+  for p in "$A" "$C"; do
+    grep -q "^review .*: reviewing, .*\.nexus/check waits for a node to have room for it: alice@example.com already runs 2 pylons, and may run 2 at once: .*$p .*Archiving one of them frees its place" <<<"$builder" || fail "alice's show of $A does not say the review's check waits for the cap her $p holds"
+  done
   K=$("$V" cli review-cap-threads --as alice -- threads --json | jq -r '[.[] | select(.title | startswith("Check of "))][0].id')
   [ -n "$K" ] && [ "$K" != null ] || fail "alice's threads list no check thread"
   held=$("$V" cli review-cap-show-check --as alice -- show "$K")
@@ -116,7 +118,9 @@ cap_line() {
   if [ "$booted" = "$R" ]; then
     # The planner ticks a node's pylons in the order of their IDs, so the reviewer may take the place first.
     held=$("$V" cli review-cap-show-check-again --as alice -- show "$K")
-    grep -q "^held: .*alice@example.com already runs 2 pylons, and may run 2 at once: .*$R.*$A\|^held: .*alice@example.com already runs 2 pylons, and may run 2 at once: .*$A.*$R" <<<"$held" || fail "the check $K does not say alice's builder and reviewer hold her cap"
+    for p in "$A" "$R"; do
+      grep -q "^held: .*alice@example.com already runs 2 pylons, and may run 2 at once: .*$p " <<<"$held" || fail "the check $K does not say alice's $p holds her cap"
+    done
     builder=$("$V" cli review-cap-show-builder-again --as alice -- show "$A")
     grep -q "^review .*\.nexus/check waits for a node to have room for it: alice@example.com already runs 2 pylons" <<<"$builder" || fail "alice's show of $A no longer says the check waits for her cap"
     echo "review line check: the reviewer $R took the place, and the check $K waits for the cap her builder and reviewer hold, the ordinary case"
