@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fakeVm, type WritePhase } from "./fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
+import { hookFailsBoot } from "../guest-contract.ts";
 import { loadKvm, readIntent, reportResume, runHooks, SandboxRuntime, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
 import { GuestProcesses } from "./processes.ts";
 
@@ -124,6 +125,17 @@ test("a boot hook whose launch the guest never answers fails the boot at the sam
 	const fake = fakeVm((path) => (path.endsWith("/worker.py") ? "answering" : undefined));
 	const processes = new GuestProcesses(fake.vm, stopping.signal);
 	await assert.rejects(runHooks(processes, ["true"], 200), /^Error: Boot hook 1 of 1 did not finish within 0\.2 s, so the boot failed/);
+});
+
+test("a boot hook that exits hookFailsBoot fails the boot with its last line, and any other exit does not", async () => {
+	const exits = new Map([["1", 1], ["2", hookFailsBoot], ["3", 0]]);
+	const launched: string[] = [];
+	const processes = {
+		launch: async (hook: string) => { launched.push(hook); return String(launched.length); },
+		status: async (pid: string) => ({ pid, running: false, output: `hook ${pid} ran\nhook ${pid} says why\n`, exitCode: exits.get(pid) }),
+	} as unknown as GuestProcesses;
+	await assert.rejects(runHooks(processes, ["a", "b", "c"]), (error: Error) => error.message === "hook 2 says why");
+	assert.deepEqual(launched, ["a", "b"], "the hooks after it do not run");
 });
 
 test("the serial console keeps the guest's console and QEMU's own lines, and drops every other debug line", () => {

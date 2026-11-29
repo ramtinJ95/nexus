@@ -13,7 +13,8 @@ import { wakesDeployers } from "./releases.ts";
 import { isDeployer, threadWaker } from "./api/access.ts";
 import { peopleOf, peopleSchema } from "./people.ts";
 import { loginStore } from "./logins.ts";
-import { personStore } from "../deploy/credentials.ts";
+import { setupStore } from "./setups.ts";
+import { personSetups, personStore } from "../deploy/credentials.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
 import { gitUrl } from "./project.ts";
 import { ingest } from "./reconcile.ts";
@@ -192,7 +193,8 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   // The harness's ChatGPT login is the install's one, so a shared install hands it to no probe.
   const handoff = services.start(chatgptToken === undefined || people.shared ? null : { everyMs: 60_000, ...chatgptTokenHandoff({ probes: () => [...probeMap.values()], token: chatgptToken }) });
   const logins = loginStore(personStore(config.harness.credentials));
-  const owners = services.start(people.shared ? ownerLogins({ registry, logins, probes: probeMap, log }) : null);
+  const setups = setupStore(personSetups(config.harness.credentials));
+  const owners = services.start(people.shared ? ownerLogins({ registry, logins, setups, probes: probeMap, log }) : null);
   const peers = services.start(peerHandoff({ registry, probes: probeMap, log }));
   const loop = services.start(startLoop({
     registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people,
@@ -308,6 +310,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     allowed: new Set([config.self.tailnetNodeId, ...config.callers ?? []]),
     people,
     logins,
+    setups,
     ...githubIdentity === undefined ? {} : { githubIdentity },
     joins: {
       whois: localApiWhoisNode(tailscaled),

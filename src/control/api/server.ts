@@ -52,9 +52,11 @@ import { ok, parse, type ApiKit, type RouteEntry } from "./kit.ts";
 import { admit, anyAllowed, apiAccess, demand, type Policy, type Role } from "./access.ts";
 import { solo, type People } from "../people.ts";
 import { githubIdentity, type LoginStore } from "../logins.ts";
+import type { SetupStore } from "../setups.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import { loginRoutes } from "./login-routes.ts";
 import { ownRoutes } from "./own-routes.ts";
+import { setupRoutes } from "./setup-routes.ts";
 import { pylonAccess } from "./pylon-access.ts";
 import { eventStreams, maxStreams } from "./sse.ts";
 import { threadViews } from "./thread-view.ts";
@@ -100,6 +102,8 @@ export interface ApiOptions {
   people?: People;
   /** Each person's own credentials, which only their own person routes set. */
   logins: LoginStore;
+  /** Each person's own config files, which only their own person routes sync. */
+  setups: SetupStore;
   /** The git identity GitHub gives for a token, read when a person sets their GitHub login. Tests stand in for GitHub. */
   githubIdentity?: (token: string) => Promise<GitIdentity>;
   /** `POST /v1/join`, the one route a machine that is no node or caller yet may call. Omitted: no machine can join. */
@@ -155,6 +159,7 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
     ...doctorRoutes(kit, options),
     ...loginRoutes(kit, options.logins, options.githubIdentity ?? ((token) => githubIdentity(token))),
     ...ownRoutes(kit, options.people ?? solo, options.logins),
+    ...setupRoutes(kit, options.people ?? solo, options.setups, () => options.registry.now()),
   ];
 }
 

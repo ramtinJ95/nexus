@@ -21,6 +21,8 @@ export const claudeLaunchesDir = `${home}/.nexus/claude-launches`;
 export const outputsDir = `${home}/.nexus/outputs`;
 /** The dotfiles layer every boot pulls into, cloned first from bakedDotfilesDir. */
 export const dotfilesDir = `${home}/.nexus/dotfiles`;
+/** An owner's synced config files as the overlay stages them, under files/, and the copy of the image's own that each boot merges from, under image/. */
+export const ownSetupDir = `${home}/.nexus/own`;
 export const claudeProjects = `${home}/.claude/projects`;
 export const piSessions = `${home}/.pi/agent/sessions`;
 

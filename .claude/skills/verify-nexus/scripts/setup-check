@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# What the stack's Docker backend shows of docs/multiplayer-plan.md's mp-19, and not the box itself, which needs Claude
+# Code on a real login to show the line in its loaded memory. On the stack started with people, alice and bob sign in to
+# Claude and GitHub with made-up tokens, and alice syncs a home of her own whose CLAUDE.md holds a distinctive line,
+# whose settings.json holds hooks, and whose ~/.claude/.credentials.json is unreadable. Each starts a thread on spoon.
+# alice's pylon has the line in ~/.claude/CLAUDE.md, after the line that imports the pylon guide, and bob's has neither
+# her line nor her staged files. Her container's log shows the hook that applied her files and how long it took. bob
+# reads none of her setup as his and may not read hers, and no output or log of the run holds her line.
+# Exits 0 only if every step did what it should.
+set -euo pipefail
+V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
+base="$(cd "$(dirname "$0")/../../../.." && pwd)/.verify/nexus"
+fail() { echo "setup check: $*" >&2; exit 1; }
+
+home=$(mktemp -d)
+trap '"$V" down >&2 || true; chmod -R u+rw "$home"; rm -rf "$home"' EXIT
+line="alice-wrote-this-$(date +%s)"
+mkdir -p "$home/.claude/rules"
+printf '# Alice\n\n%s\n' "$line" > "$home/.claude/CLAUDE.md"
+printf '{"model": "sonnet", "hooks": {"Stop": []}}\n' > "$home/.claude/settings.json"
+printf 'Prefer short sentences.\n' > "$home/.claude/rules/style.md"
+printf '{"claudeAiOauth": {"accessToken": "sk-ant-oat01-made-up"}}\n' > "$home/.claude/.credentials.json"
+chmod 000 "$home/.claude/.credentials.json"
+
+NEXUS_VERIFY_PEOPLE=1 "$V" up
+run=$(cat "$base/current")
+evidence=$("$V" evidence)
+as() { [ "$1" = bob ] && echo "--as bob" || true; }
+
+for who in alice bob; do
+  # shellcheck disable=SC2046
+  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "setup-login-claude-$who" $(as "$who") -- login claude >/dev/null
+  # shellcheck disable=SC2046
+  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "setup-login-github-$who" $(as "$who") -- login github >/dev/null
+done
+
+synced=$(HOME="$home" "$V" cli setup-sync-alice -- setup sync --json)
+echo "alice's sync: $(jq -c '{files: [.files[] | {path, bytes}], leftOut: [.leftOut[] | .key]}' <<< "$synced")"
+jq -e '[.files[].path] == [".claude/CLAUDE.md", ".claude/rules/style.md", ".claude/settings.json"] and [.leftOut[].key] == ["hooks"]' <<< "$synced" >/dev/null || fail "alice's sync did not store her three files with hooks left out"
+file="$base/runs/$run/setups/alice%40example.com.json"
+[ "$(stat -c %a "$file")" = 600 ] || fail "alice's setup file $file is mode $(stat -c %a "$file"), not 600"
+
+declare -A thread
+for who in alice bob; do
+  # shellcheck disable=SC2046
+  thread[$who]=$("$V" cli "setup-start-$who" $(as "$who") -- start --project spoon --claude "setup sync: $who's" --json | jq -r .id)
+  echo "$who started ${thread[$who]}"
+done
+
+running() {
+  local s=""
+  for _ in $(seq 300); do
+    s=$("$V" cli "setup-show-$1" -- show "${thread[$1]}" --json | jq -r .pylon.actualState)
+    [ "$s" = running ] && return 0
+    sleep 2
+  done
+  fail "$1's pylon is $s, not running"
+}
+running alice
+running bob
+
+declare -A memory
+for who in alice bob; do
+  # shellcheck disable=SC2046
+  memory[$who]=$("$V" cli "setup-memory-$who" $(as "$who") -- exec "${thread[$who]}" "cat /home/user/.claude/CLAUDE.md 2>/dev/null; ls -R /home/user/.nexus/own 2>/dev/null || true")
+done
+echo "alice's ~/.claude/CLAUDE.md: $(head -3 <<< "${memory[alice]}" | tr '\n' '|')"
+[ "$(head -1 <<< "${memory[alice]}")" = "@~/.nexus/PYLON.md" ] || fail "alice's CLAUDE.md does not keep the pylon guide's import first"
+grep -qxF -- "$line" <<< "${memory[alice]}" || fail "alice's pylon booted without her CLAUDE.md line"
+if grep -qF -e "$line" -e "files" <<< "${memory[bob]}"; then fail "bob's pylon holds alice's line or staged files"; fi
+echo "alice's pylon has her line in ~/.claude/CLAUDE.md, and bob's has neither her line nor staged files"
+
+rules=$("$V" cli setup-rules-alice -- exec "${thread[alice]}" "cat /home/user/.claude/rules/style.md; node -e 'const s = require(\"/home/user/.claude/settings.json\"); console.log(s.model, JSON.stringify(s.hooks ?? null))'")
+echo "alice's rules and settings: $(tr '\n' '|' <<< "$rules")"
+grep -qxF "Prefer short sentences." <<< "$rules" || fail "alice's pylon has no rules/style.md"
+grep -q "^sonnet " <<< "$rules" || fail "alice's settings.json does not have her model"
+if grep -q '"Stop":\[\]' <<< "$rules"; then fail "alice's settings.json took her own hooks"; fi
+
+# A Docker pylon's boot hooks print to the container's own log.
+declare -A applied
+for who in alice bob; do
+  applied[$who]=$(docker logs "pylon-${thread[$who]}" 2>&1 | grep -o "own setup: .*" || true)
+  echo "$who's boot log: ${applied[$who]:-no own setup line}"
+done
+grep -qx "own setup: applied 3 files of alice@example.com in [0-9]* ms" <<< "${applied[alice]}" || fail "no boot of alice's pylon applied her three files"
+[ -z "${applied[bob]}" ] || fail "a boot of bob's pylon ran the own setup hook"
+
+bobs=$("$V" cli setup-show-bob --as bob -- setup show --json)
+jq -e '.person == "bob@example.com" and .files == []' <<< "$bobs" >/dev/null || fail "bob's setup show lists something"
+code=0
+"$V" cli setup-show-alice-as-bob --as bob -- setup show alice@example.com >/dev/null 2>&1 || code=$?
+[ "$code" = 3 ] || fail "bob's setup show of alice exited $code, not 3"
+listed=$("$V" cli setup-show-alice -- setup show alice@example.com --json)
+jq -e '[.files[].path] | length == 3' <<< "$listed" >/dev/null || fail "alice, an admin, does not see her three files"
+
+# Her store and the registry, where her pylon's boot keeps the files it started with, hold the line by design.
+leaks=$(grep -rlF --exclude-dir=setups --exclude='registry.db*' -e "$line" "$base/runs/$run" "$evidence" | grep -v -- '-setup-memory-alice\.stdout$' || true)
+[ -z "$leaks" ] || fail "her line is in $leaks"
+echo "setup check (Docker, not Claude Code's loaded memory): alice's pylon alone booted with her synced files, the pylon guide's import kept and her hooks left out, bob saw none of hers, and no output or log of run $run but her store, the registry and her own pylon's read holds her line"

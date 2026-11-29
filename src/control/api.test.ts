@@ -669,7 +669,9 @@ test("the route table holds the routes it always has, and each path matches one 
     "GET ^\\/v1\\/nodes\\/([^/]+)\\/health$ deployer: read a node's health",
     "GET ^\\/v1\\/nodes\\/([^/]+)\\/metrics$ deployer: read a node's metrics",
     "GET ^\\/v1\\/own$ person: read their own hosts and secrets",
+    "GET ^\\/v1\\/own\\/setup$ person: read their own setup",
     "GET ^\\/v1\\/people$ admin: list each person's hosts and secrets, solo person",
+    "GET ^\\/v1\\/people\\/([^/]+)\\/setup$ admin: read a person's setup, solo person",
     "GET ^\\/v1\\/placement\\/([^/]+)$ deployer: read a node's health",
     "GET ^\\/v1\\/projects$ allowed",
     "GET ^\\/v1\\/questions\\/([^/]+)$ allowed",
@@ -722,6 +724,7 @@ test("the route table holds the routes it always has, and each path matches one 
     "PUT ^\\/v1\\/logins\\/([^/]+)$ person: set a login",
     "PUT ^\\/v1\\/own\\/hosts\\/([^/]+)$ person: add a host for their own pylons",
     "PUT ^\\/v1\\/own\\/secrets\\/([^/]+)$ person: set a secret for their own pylons",
+    "PUT ^\\/v1\\/own\\/setup$ person: sync their own setup",
     "PUT ^\\/v1\\/release$ deployer: deploy",
   ]);
   const routes = [["GET", /^\/v1\/health$/] as const, ...table];

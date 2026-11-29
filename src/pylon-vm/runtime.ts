@@ -26,6 +26,7 @@ import { serialQueue } from "../single-flight.ts";
 import { existsError } from "./storage.ts";
 import { instanceFiles } from "./instance-layout.ts";
 import { nexusKvm } from "../../images/pylon/nexus-contract.ts";
+import { hookFailsBoot } from "../guest-contract.ts";
 
 /**
  * Logs a resume's output and then one `resume:` line with its outcome, however long it runs. A failed resume
@@ -68,19 +69,25 @@ const hookSeconds = 120;
 const setupSeconds = 1200;
 
 /**
- * Launches the command, logs its output to its end and returns its exit code. `what` fails after `limitMs` from before its
- * launch whether or not the guest answers, which fails the boot, so its controller closes the VM and frees its room.
+ * Launches the command, logs its output to its end and returns its exit code and the last line it printed. `what` fails
+ * after `limitMs` from before its launch whether or not the guest answers, which fails the boot, so its controller closes
+ * the VM and frees its room.
  */
-async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () => Promise<string>, limitMs: number, what: string): Promise<number | undefined> {
+async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () => Promise<string>, limitMs: number, what: string): Promise<{ exitCode: number | undefined; lastLine: string }> {
 	const follow = (async () => {
 		const pid = await launch();
+		let lastLine = "";
+		const shown = (output: string) => {
+			console.log(output);
+			lastLine = output.trimEnd().split("\n").at(-1) || lastLine;
+		};
 		let result = await processes.status(pid, 60000);
 		while (result.running) {
-			console.log(result.output);
+			shown(result.output);
 			result = await processes.status(pid, 60000);
 		}
-		console.log(result.output);
-		return result.exitCode;
+		shown(result.output);
+		return { exitCode: result.exitCode, lastLine };
 	})();
 	// The boot's failure aborts the guest actions, which ends the follow once the race is lost.
 	follow.catch(() => {});
@@ -95,10 +102,11 @@ async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () =>
 	}
 }
 
-/** Each boot hook in order, as root from /. One that exits non-zero is logged and does not fail the boot. */
+/** Each boot hook in order, as root from /. One that exits hookFailsBoot fails the boot with its last line. Any other non-zero exit is logged and does not. */
 export async function runHooks(processes: GuestProcesses, hooks: readonly string[], limitMs = hookSeconds * 1000 + commandEndGraceMs): Promise<void> {
 	for (const [i, hook] of hooks.entries()) {
-		const exitCode = await runToEnd(processes, () => processes.launch(hook, "/", true, hookSeconds), limitMs, `Boot hook ${i + 1} of ${hooks.length}`);
+		const { exitCode, lastLine } = await runToEnd(processes, () => processes.launch(hook, "/", true, hookSeconds), limitMs, `Boot hook ${i + 1} of ${hooks.length}`);
+		if (exitCode === hookFailsBoot) throw new Error(lastLine || `Boot hook ${i + 1} of ${hooks.length} failed the boot`);
 		if (exitCode !== 0) console.error(`Boot hook exited ${exitCode}`);
 	}
 }
@@ -307,7 +315,7 @@ export class SandboxRuntime {
 			const setup = config.setup;
 			if (setup.length) {
 				const processes = this.processes;
-				const exitCode = await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup");
+				const { exitCode } = await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup");
 				if (exitCode !== 0) {
 					this.failures.push({ kind: "setup", message: setupExited(exitCode) });
 					if (prepare) throw new Error(this.setupError);

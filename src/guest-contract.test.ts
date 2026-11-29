@@ -13,6 +13,7 @@ test("each name and limit equals the literal it replaced", () => {
     servicesActions: ["ensure", "list", "restart", "stop"],
     maxServiceLogLines: 500,
     execOutputMaxBytes: 65_536,
+    hookFailsBoot: 78,
     callTimeoutMs: 10_000,
     coreAttach: "hc",
     coreViewer: "([^ ]*/)?(herdr-core|hc)( attach( .*)?)?",

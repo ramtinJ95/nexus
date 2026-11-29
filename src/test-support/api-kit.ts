@@ -14,6 +14,7 @@ import { WebSocket } from "ws";
 import { startApi, type ApiOptions } from "../control/api/server.ts";
 import { loginStore } from "../control/logins.ts";
 import { ownerLogins } from "../control/owner-logins.ts";
+import { setupStore } from "../control/setups.ts";
 import { threadServices } from "../control/thread-services.ts";
 import { isDraining, turnGate } from "../control/drain.ts";
 import { noFeatures, type Features } from "../control/features.ts";
@@ -156,7 +157,8 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
       await logins.set(person, { kind: "github", token: `ghp_${person}MadeUp`, identity: { name: person, email: person } });
     }
   }
-  const owners = apiOptions.people?.shared === true ? ownerLogins({ registry, logins, probes, log: (message) => { logged.push(message); } }) : undefined;
+  const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
+  const owners = apiOptions.people?.shared === true ? ownerLogins({ registry, logins, setups, probes, log: (message) => { logged.push(message); } }) : undefined;
   const services = threadServices({
     registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, owners,
     queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null,
@@ -191,6 +193,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     previewPorts: { first: 10200, last: 10299 },
     log: (message) => { logged.push(message); },
     logins,
+    setups,
     // GitHub's account for a token, as GET /user names it, without asking GitHub.
     githubIdentity: async (token) => ({ name: `Owner of ${token.slice(0, 8)}`, email: `${token.length}+${token.slice(0, 8).toLowerCase()}@users.noreply.github.com` }),
     ...apiOptions,
@@ -219,7 +222,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     });
   }
   return {
-    registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, logins, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
+    registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
     get api() { return api; }, get port() { return api.port; }, get httpsPort() { return api.httpsPort; }, close: () => api.close(),
     /** How many requests the API has admitted. */
     requests: () => requests,

@@ -195,6 +195,8 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `secret set <NAME> <host>...` | `PUT /v1/own/secrets/<NAME>` with `{"value": string, "hosts": string[]}`, the value read from stdin. A terminal's stdin is refused, so the value never shows. The value takes the probe's rules, at most 16384 bytes of letters, digits and `-._~+/` with optional `=` padding, and 1 to 16 hosts, none of them `github.com` or `api.github.com`, or 400. A name `nexus login` gives a pylon, `ANTHROPIC_API_KEY` or `NEXUS_CHATGPT_TOKEN` answers 400. A person adds at most 32, and one more answers 409. No refusal repeats the value | `Own` |
 | `secret remove <NAME>` | `DELETE /v1/own/secrets/<NAME>`. One that is not there stays absent | `Own` |
 | `people` | `GET /v1/people`, which only an admin may read, so an engineer gets 403 and exit code 3 | `PeopleAdded`, each person in `people` with their role and what `Own` shows of them |
+| `setup sync` | `GET /v1/own/setup` and `GET /v1/own` first, then `PUT /v1/own/setup` with the files it read and scrubbed, in place of what was stored. A file it cannot send refuses the whole sync before the PUT, with exit code 64 | `SetupStored`, with `replaced`: each `{ path, key, secret }` whose value became `${secret}` |
+| `setup show [<person>]` | `GET /v1/own/setup`, or `GET /v1/people/<person>/setup`, which only an admin may read, so an engineer gets 403 and exit code 3 | `SetupStored` |
 
 `Own` and `PeopleAdded`, which `own`, `host`, `secret` and `people` print with `--json`:
 
@@ -208,7 +210,24 @@ interface PersonAdded extends Own { role: "admin" | "engineer" }
 interface PeopleAdded { people: readonly PersonAdded[] }
 ```
 
+`SetupStored`, which `setup sync` and `setup show` print with `--json`:
+
+<!-- types: src/contract/setup.ts SetupKeyLeftOut SetupStored -->
+```ts
+// src/contract/setup.ts
+/** A key the capture left out of a file, and why. Never its value. */
+interface SetupKeyLeftOut { path: string; key: string; why: string }
+/** What is stored for a person, as every route answers it: no file's content. `changedAt` is when a sync last changed that file, in ms since the epoch. */
+interface SetupStored {
+  person: string;
+  files: readonly { path: string; bytes: number; changedAt: number }[];
+  leftOut: readonly SetupKeyLeftOut[];
+}
+```
+
 These commands need more explanation:
+
+- `setup sync` runs on the engineer's own machine, macOS or Linux, and reads only the files `nexus setup sync --help` lists, from `setupFiles` in `src/contract/setup.ts`: `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, each `.md` file under `~/.claude/rules`, `~/.codex/config.toml` and `~/.codex/AGENTS.md`. It never opens a credentials file, and refuses a listed file that links to one. It leaves the keys `setupLeftOut` names out of `settings.json`, such as `hooks` and `apiKeyHelper`, and prints each with why. A value that looks like a secret, by a token's shape or by a key such as `MCP_TOKEN` or `apiKey` over one unbroken token, becomes `${NAME}` when `NAME` is the key and one of the caller's own secrets. Each boot of their pylons fills it with that boot's placeholder. Any other secret refuses the sync, naming the file and the key, never the value. Each file is at most 1 MiB, the overlay's limit, and one sync carries at most 1 MiB. A pylon started after the sync boots with the files, applied after the common dotfiles, so they win over the layer's. `settings.json` is merged over the image's own, and Nexus's hooks stay. `CLAUDE.md` keeps the line that imports the pylon guide. A running pylon keeps the files it started with, and a template is built without anyone's. On a solo install each route answers 409 with code `solo-install`, and exit code 5.
 
 - `own`, `host`, `secret` and `people` work on a shared install, where each person keeps a list of hosts and named secrets for their own pylons, in their own file beside their logins. A pylon's allowlist and secrets are its project's plus its owner's, fixed when its thread starts, so `bob`'s pylons never reach a host `alice` added or get her secret. A secret of the name of one of its project's grants takes that grant's place in its owner's pylons. A running pylon keeps the hosts and secrets it started with. A changed value reaches it once its node's probe restarts, and a removed one stays in the probe's memory until then. A template's build reaches its project's hosts only, so it is the same for every person. On a solo install each route answers 409 with code `solo-install`, and exit code 5, since its one person adds hosts and secrets to the project with `project edit`.
 

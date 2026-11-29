@@ -273,6 +273,7 @@ test("a boot runs the boot policy in the container: the hooks on every boot, a n
     pylonId: pylon, image: "img-test00000000", source: { kind: "fresh", preSetup: "make" }, resources: { cpus: 1, memoryGiB: 1, diskGiB: 1 },
     network: { allowedHosts: [], secrets: [] }, repo: { kind: "clone", url: "https://example.com/r.git", checkout: { branch: "main", commit: "c0ffee" } },
     dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, gitIdentity: { name: "Example Person", email: "person@example.com" },
+    ownerSetup: { person: "alice@example.com", files: [{ path: ".claude/CLAUDE.md", content: "alice-wrote-this\n" }] },
   };
   const live = { previews: [], overlay: [] };
   /** The boot policy's commands the container ran since `from` calls, with each resume as `resume` and its commands. */
@@ -287,6 +288,7 @@ test("a boot runs the boot policy in the container: the hooks on every boot, a n
   try {
     await probe().ensureRunning(boot, live, AbortSignal.timeout(60_000));
     assert.deepEqual(await policy(0), [...bootHooks(boot), ...diskSetup(boot).commands].map((command) => [command]), "a new container runs the hooks, then its setup, and no resume");
+    assert.equal(bootHooks(boot).filter((hook) => hook.includes("own setup: applied")).length, 1, "the hooks include the owner's files");
 
     let from = (await docker.calls()).length;
     const stopped = { stdout: JSON.stringify([{ Id: "c1", State: { Status: "exited", StartedAt: "2026-10-27T00:00:00Z", ExitCode: 0 }, Config: { Labels: { "nexus.pylon": pylon } } }]) };

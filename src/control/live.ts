@@ -24,6 +24,7 @@ export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node"
       secrets: pylon.boot.network.secrets,
       gitIdentity: pylon.boot.gitIdentity,
       reviewsBuilders: project.autoReview != null,
+      ownerSetup: pylon.boot.ownerSetup,
     }),
   };
 }

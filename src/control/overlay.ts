@@ -6,10 +6,10 @@ import type { NodeName, ProjectId, PylonId } from "../ids.ts";
 import type { ServiceName } from "../services-file.ts";
 import { shellQuote } from "../shell.ts";
 import { chatgptTokenGrant, githubTokenGrant, type SecretGrant } from "../protocol/secret-grants.ts";
-import type { GitIdentity, OverlayFile, RepoInit } from "../protocol/spawn.ts";
+import type { GitIdentity, OverlayFile, OwnerSetup, RepoInit } from "../protocol/spawn.ts";
 import type { LoginKind } from "./project.ts";
 import { block, noChangeAnswer } from "./prompts.ts";
-import { checkoutDir, nexusApi, pylonGuideFile, pylonInfoFile, type PylonInfo } from "../../images/pylon/nexus-contract.ts";
+import { checkoutDir, nexusApi, ownSetupDir, pylonGuideFile, pylonInfoFile, type PylonInfo } from "../../images/pylon/nexus-contract.ts";
 
 export interface PylonOverlay {
   gitIdentity?: GitIdentity | undefined;
@@ -28,10 +28,12 @@ export interface PylonOverlay {
   secrets: readonly SecretGrant[];
   /** The project reviews its builders' pull requests on its own, so a builder whose task needs no change says so in a block Nexus reads. */
   reviewsBuilders: boolean;
+  /** The owner's synced config files, which the overlay stages under ownSetupDir for the boot hook that puts them in place. */
+  ownerSetup?: OwnerSetup | undefined;
 }
 
 /**
- * Renders three files:
+ * Renders three files, and stages the owner's synced files under ownSetupDir:
  * - /etc/profile.d/nexus.sh: NEXUS_PYLON=1, NEXUS_PYLON_ID, NEXUS_THREAD_ID, NEXUS_PROJECT, NEXUS_NODE. NEXUS_API is the
  *   backend's: the in-pylon CLI defaults to the pylon VM's nexusApi, and the Docker double sets its own in the container.
  * - pylonInfoFile: the same facts for `nexus info --json`.
@@ -70,6 +72,7 @@ export function renderOverlay(overlay: PylonOverlay): readonly OverlayFile[] {
     { path: "/etc/profile.d/nexus.sh", mode: 0o644, owner: "root", content: Object.entries(env).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join("") },
     { path: pylonInfoFile, mode: 0o644, owner: "user", content: JSON.stringify(info, null, 2) + "\n" },
     { path: pylonGuideFile, mode: 0o644, owner: "user", content: pylonGuide(overlay) },
+    ...(overlay.ownerSetup?.files ?? []).map(({ path, content }) => ({ path: `${ownSetupDir}/files/${path}` as const, mode: 0o644 as const, owner: "user" as const, content })),
   ];
 }
 
