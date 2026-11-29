@@ -70,6 +70,17 @@ test("a secret that starts like a path, hides its key behind TOML escapes, or si
   ], "prose that only describes a token is kept");
 });
 
+test("a number under a secret's name is replaced or refused, and a name of an environment variable or a header of references alone is kept", () => {
+  const toml = 'PASSWORD = 123456789\nmaxTokens = 4096\n[mcp_servers.docs]\nbearer_token_env_var = "MCP_TOKEN"\nhttp_headers = { Authorization = "Bearer ${MCP_TOKEN}" }\nenv_http_headers = { "X-Key" = "MCP_TOKEN" }\n';
+  const scrubbed = scrubSetup([{ path: ".codex/config.toml", content: toml }], new Set(["PASSWORD", "MCP_TOKEN"]));
+  assert.equal(scrubbed.kind === "scrubbed" ? scrubbed.files[0]!.content : "", toml.replace("123456789", '"${PASSWORD}"'));
+  const json = scrubSetup([{ path: ".claude/settings.json", content: JSON.stringify({ env: { PASSWORD: 123456789, DB_PASSWORD: 42424242, MAX_TURNS: 5 } }) }], new Set(["PASSWORD"]));
+  assert.deepEqual(json.kind === "refused" ? json.problems : [], ["~/.claude/settings.json: env.DB_PASSWORD holds what looks like a secret, and you have no secret DB_PASSWORD. Add it with nexus secret set DB_PASSWORD <host>... and sync again, or remove it from the file"]);
+  const mapped = scrubSetup([{ path: ".claude/settings.json", content: JSON.stringify({ env: { PASSWORD: 123456789, MAX_TURNS: 5 } }) }], new Set(["PASSWORD"]));
+  assert.deepEqual(mapped.kind === "scrubbed" ? JSON.parse(mapped.files[0]!.content) : null, { env: { PASSWORD: "${PASSWORD}", MAX_TURNS: 5 } });
+  assert.equal(scrubSetup([{ path: ".codex/config.toml", content: 'http_headers = { Authorization = "Bearer abc-literal-0001" }\n' }], new Set(["MCP_TOKEN"])).kind, "refused", "a literal bearer is still refused");
+});
+
 test("a reference, a path, a URL or a setting that only mentions tokens is not a secret", () => {
   for (const [key, value] of [["MCP_TOKEN", "${MCP_TOKEN}"], ["MCP_TOKEN", "$MCP_TOKEN"], ["tokenFile", "~/.config/token"], ["authTokenUrl", "https://auth.example.com/token"], ["maxTokens", "4096"], ["author", "alice-and-bob-2026"], ["model", "claude-sonnet-5-5"]] as const) {
     assert.equal(isSecret(key, value), false, `${key}=${value}`);

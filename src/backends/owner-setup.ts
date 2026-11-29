@@ -1,8 +1,8 @@
 /**
  * The boot hook that puts an owner's synced config files in place, after the dotfiles layer, so the owner's copy wins
  * over the layer's. It runs as user with node, which the image has. Each boot builds every file again from what the
- * overlay staged and, for ~/.claude/settings.json, from a copy of the image's own that the first boot keeps under
- * ownSetupDir/image/, so it never merges from a file an earlier boot wrote.
+ * overlay staged and, for ~/.claude/settings.json, from the copy of the image's own that ownerSetupKeep kept before
+ * the first boot's dotfiles install, so it never merges from a file an earlier boot or a dotfiles layer wrote.
  * - ~/.claude/settings.json: the owner's keys over the image's, with the image's hooks kept.
  * - ~/.claude/CLAUDE.md: the owner's text, with the line that imports the pylon guide kept.
  * - any other file: the owner's text.
@@ -51,7 +51,7 @@ for (const path of paths) {
   try {
     if (path === ".claude/settings.json") {
       const base = join(own, "image", "settings.json");
-      if (!existsSync(base)) write(base, existsSync(to) ? readFileSync(to, "utf8") : "{}\\n");
+      if (!existsSync(base)) fail(path, "the image's own settings.json was not kept before the dotfiles' install");
       const image = object(path, readFileSync(base, "utf8"), "the image's copy");
       const merged = { ...image, ...object(path, fill(path, text), "the synced file") };
       if ("hooks" in image) merged.hooks = image.hooks; else delete merged.hooks;
@@ -68,6 +68,16 @@ for (const path of paths) {
 }
 console.log("own setup: applied " + paths.length + " files of " + person + " in " + (Date.now() - started) + " ms");
 `;
+
+/**
+ * The hook that keeps the image's own ~/.claude/settings.json under ownSetupDir/image/, which runs before the dotfiles
+ * pull, whose install may replace it. It keeps the copy once, on the pylon's first boot, so a later boot never keeps a
+ * file an earlier one merged.
+ */
+export function ownerSetupKeep(dirs = { home, own: ownSetupDir }): string {
+  const [from, kept] = [`${dirs.home}/.claude/settings.json`, `${dirs.own}/image/settings.json`];
+  return `test -e ${q(kept)} || { mkdir -p ${q(`${dirs.own}/image`)} && { cat ${q(from)} 2>/dev/null || echo '{}'; } > ${q(`${kept}.partial`)} && mv ${q(`${kept}.partial`)} ${q(kept)} && echo "own setup: kept the image's settings.json"; }`;
+}
 
 /** The hook's command for `setup`, whose `${NAME}` references may name the owner's own secrets `secrets`. Tests run it in folders of their own. */
 export function ownerSetupHook(setup: OwnerSetup, secrets: readonly string[], dirs = { home, own: ownSetupDir }): string {

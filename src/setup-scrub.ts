@@ -17,10 +17,10 @@ const secretPairs = new Set(["api key", "access key", "private key", "secret key
 const reference = /^(?:\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*|)$/;
 /**
  * A TOML `key = string`, the key bare, quoted or dotted, at a line's start or in an inline table, the string basic,
- * literal or multi-line. One in a comment is matched too, so a value commented out is not uploaded as it is.
+ * literal or multi-line, or a bare number, which may be a password. One in a comment is matched too, so a value commented out is not uploaded as it is.
  */
 const tomlKey = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[A-Za-z0-9_-]+)`;
-const tomlPair = new RegExp(String.raw`(^[ \t]*|[{,#][ \t]*)(${tomlKey}(?:[ \t]*\.[ \t]*${tomlKey})*)([ \t]*=[ \t]*)("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'[^'\n]*')`, "gm");
+const tomlPair = new RegExp(String.raw`(^[ \t]*|[{,#][ \t]*)(${tomlKey}(?:[ \t]*\.[ \t]*${tomlKey})*)([ \t]*=[ \t]*)("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[+-]?[0-9][0-9A-Za-z_.:+-]*)`, "gm");
 
 function keySaysSecret(key: string): boolean {
   const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== "");
@@ -33,6 +33,11 @@ function keySaysSecret(key: string): boolean {
  */
 export function isSecret(key: string, value: string, secrets: ReadonlySet<string> = new Set()): boolean {
   if (reference.test(value)) return false;
+  // The name of an environment variable, under a key that says so, as Codex's bearer_token_env_var and env_key are, or one of the person's own secrets.
+  if (/^[A-Z_][A-Z0-9_]*$/.test(value) && (/env/i.test(key) || secrets.has(value))) return false;
+  // A header such as `Bearer ${MCP_TOKEN}`, which holds a scheme's word and references alone.
+  const unreferenced = value.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g, "");
+  if (unreferenced !== value && /^\s*(?:[A-Za-z]+\s*)?$/.test(unreferenced)) return false;
   if (tokenShape.test(value) || secrets.has(key)) return true;
   return keySaysSecret(key) && !/^(?:~\/|\.\.?\/|https?:\/\/)/.test(value);
 }
@@ -108,6 +113,8 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
       }));
       const walk = (value: unknown, at: string, key: string): unknown =>
         typeof value === "string" ? replace(path, at, key, value)
+        // A number may be a password or a PIN, and its replacement is the string `${NAME}`.
+        : typeof value === "number" ? (replace(path, at, key, String(value)) === String(value) ? value : `\${${key}}`)
         : Array.isArray(value) ? value.map((item, i) => walk(item, `${at}[${i}]`, key))
         : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, at === "" ? k : `${at}.${k}`, k)]))
         : value;
