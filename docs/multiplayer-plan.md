@@ -375,13 +375,13 @@ Three limits of this guard, each handled elsewhere:
 
 ### mp-20: the setup carries plugins and skills
 
-- [ ] **Depends on.** `mp-19`.
-- [ ] **Files.** `src/image/agent-setup.ts`, `images/pylon/agent-setup/`, `src/ids.ts`, `src/protocol/artifacts.ts`, `src/backends/pylon-boot.ts`, `src/control/placement.ts`.
-- [ ] **Change.** Plugins and skills cannot be installed at boot, because a pylon reaches only allowed hosts and a boot hook has 120 seconds. So `nexus setup sync` also resolves the engineer's plugins and skills with the planner that captures the image's setup today, packs the files into one bundle named by its hash, and uploads it. Bundles become a third kind of artifact beside images and templates, so nodes copy them the same way. A boot unpacks the owner's bundle over the image's baked setup.
-- [ ] **Result.** An engineer's pylon has the plugins and skills of their own machine, without an image for each person.
-- [ ] **Unit.** The same setup yields the same bundle ID. A boot with a missing bundle fails with a reason that names it. The leave-out rules that apply to the image apply to a bundle.
-- [ ] **Live.** As `alice`, sync a setup with a plugin the base image lacks, then start a thread. Pass when Claude Code in her pylon lists the plugin as installed and Claude Code in `bob`'s pylon does not.
-- [ ] **Perf.** `boot` with a bundle made from the operator's own setup. Fail when the median boot grows by more than 20 seconds, or when the unpack step alone exceeds 60 seconds, half the hook's limit.
+- [x] **Depends on.** `mp-19`.
+- [x] **Files.** `src/ids.ts`, `src/protocol/artifacts.ts`, `src/image/artifacts.ts`, `src/backends/pylon-boot.ts`, `src/backends/owner-setup.ts`, `src/cli/setup-capture.ts`, `src/control/setups.ts`, `src/control/threads.ts`, `src/probe/server.ts` and `src/setup-scrub.ts`. `src/control/placement.ts` and `images/pylon/agent-setup/` needed no change, and `src/image/agent-setup.ts` only exports its leave-out rules.
+- [x] **Change.** Plugins and skills cannot be installed at boot, because a pylon reaches only allowed hosts and a boot hook has 120 seconds. So `nexus setup sync` also resolves the engineer's plugins and skills with the planner that captures the image's setup today, packs the files into one bundle named by its hash, and uploads it. Bundles become a third kind of artifact beside images and templates, so nodes copy them the same way. A boot unpacks the owner's bundle over the image's baked setup. As built, a start puts its owner's bundle on the pylon's node itself, before the pylon exists, so the planner fetches no bundle from a peer. The bundle carries UTF-8 text only and lists each file it leaves out, and any secret in it refuses the sync.
+- [x] **Result.** An engineer's pylon has the plugins and skills of their own machine, without an image for each person.
+- [x] **Unit.** The same setup yields the same bundle ID. A boot with a missing bundle fails with a reason that names it. The leave-out rules that apply to the image apply to a bundle.
+- [x] **Live.** As `alice`, sync a setup with a plugin the base image lacks, then start a thread. Pass when Claude Code in her pylon lists the plugin as installed and Claude Code in `bob`'s pylon does not.
+- [x] **Perf.** `boot` with a bundle made from the operator's own setup. Fail when the median boot grows by more than 20 seconds, or when the unpack step alone exceeds 60 seconds, half the hook's limit. Passed: the head median is 0.8 s over base, and the slowest unpack took 0.6 s ([docs/perf/mp-20-boot.json](perf/mp-20-boot.json)).
 
 ### mp-21: the deployer follows a configured release branch
 

@@ -1,0 +1,140 @@
+{
+  "slice": "mp-20",
+  "box": "mp-20 Perf: boot with a bundle made from the operator's own setup. Fail when the median boot grows by more than 20 seconds, or when the unpack step alone exceeds 60 seconds, half the hook's limit.",
+  "probe": "NEXUS_VERIFY_PEOPLE=1 NEXUS_PROBE_BUNDLE=<file> node scripts/mp-probe.ts boot, with NEXUS_VERIFY_BASE=nexus-verify-base:pylon. The probe from f23c07b4 runs on both sides, so base is dirty in scripts/mp-probe.ts alone. Before the timed start alice signs in, adds mp-11's host and secret, puts the bundle and syncs mp-19's four files naming it. The bundle is readBundle of this pylon's ~/.claude, the plugins and skills images/pylon/agent-setup/manifest.json pins: bnd-05ac4640aad5, 4 plugins, 11 skills, 634 files, 4,021,558 bytes of text, 661,345 bytes gzipped. Base answers 404 for the bundle and boots with the four files alone.",
+  "machine": "Nexus pylon pylon-th-2f96f5d9a640 on node infra-testbench, no /dev/kvm, Docker in the pylon started as .nexus/verify starts it. Base in a git worktree at 59a7804a, head in the main checkout at 979f0519, dirty in docs/multiplayer-plan.md alone, run one after another.",
+  "order": "alternating, base first",
+  "limit": "fail when the head median is more than 20000 ms over base, or any head unpack over 60000 ms",
+  "baseMedianMs": 6110.2,
+  "headMedianMs": 6890.1,
+  "baseRangeMs": [
+    4564,
+    7473.2
+  ],
+  "headRangeMs": [
+    5038.4,
+    8637.8
+  ],
+  "verdict": "pass: head median is 779.9 ms over base, under the 20000 ms limit, and the slowest unpack is 583 ms, under 60000 ms",
+  "unpackMs": {
+    "median": 506,
+    "range": [
+      296,
+      583
+    ],
+    "what": "the hook's own unpacked-bundle line in each head pylon's container log, from reading the base64 parts to the bundle's records and skills written. It leaves out node's start, which the hook shares with mp-19's files."
+  },
+  "explained": "Both sides spread over about 3 s from run to run. What head adds is the 661 KB archive put on the node before the start, about 0.9 MB of base64 boot parts, and the unpack of 634 files, which the log times at 0.3 to 0.6 s. The rest of the gap, about 0.3 s at the median, is inside the spread.",
+  "runs": [
+    {
+      "order": 1,
+      "side": "base",
+      "revision": "59a7804a",
+      "dirty": true,
+      "bootMs": 4564,
+      "template": "tpl-818be6e35e08",
+      "ownSetupMs": 2,
+      "unpackMs": null,
+      "failed": 0
+    },
+    {
+      "order": 2,
+      "side": "head",
+      "revision": "979f0519",
+      "dirty": true,
+      "bootMs": 6674.5,
+      "template": "tpl-e126ec6364d8",
+      "ownSetupMs": 3,
+      "unpackMs": 452,
+      "failed": 0
+    },
+    {
+      "order": 3,
+      "side": "base",
+      "revision": "59a7804a",
+      "dirty": true,
+      "bootMs": 4754.7,
+      "template": "tpl-9988efecec80",
+      "ownSetupMs": 2,
+      "unpackMs": null,
+      "failed": 0
+    },
+    {
+      "order": 4,
+      "side": "head",
+      "revision": "979f0519",
+      "dirty": true,
+      "bootMs": 5038.4,
+      "template": "tpl-e68a6ef3cfe7",
+      "ownSetupMs": 3,
+      "unpackMs": 296,
+      "failed": 0
+    },
+    {
+      "order": 5,
+      "side": "base",
+      "revision": "59a7804a",
+      "dirty": true,
+      "bootMs": 6123.1,
+      "template": "tpl-50e553825fb7",
+      "ownSetupMs": 2,
+      "unpackMs": null,
+      "failed": 0
+    },
+    {
+      "order": 6,
+      "side": "head",
+      "revision": "979f0519",
+      "dirty": true,
+      "bootMs": 6890.1,
+      "template": "tpl-2051239b0666",
+      "ownSetupMs": 4,
+      "unpackMs": 506,
+      "failed": 0
+    },
+    {
+      "order": 7,
+      "side": "base",
+      "revision": "59a7804a",
+      "dirty": true,
+      "bootMs": 7473.2,
+      "template": "tpl-cd995e690311",
+      "ownSetupMs": 6,
+      "unpackMs": null,
+      "failed": 0
+    },
+    {
+      "order": 8,
+      "side": "head",
+      "revision": "979f0519",
+      "dirty": true,
+      "bootMs": 8637.8,
+      "template": "tpl-8f88a84cb6d2",
+      "ownSetupMs": 3,
+      "unpackMs": 583,
+      "failed": 0
+    },
+    {
+      "order": 9,
+      "side": "base",
+      "revision": "59a7804a",
+      "dirty": true,
+      "bootMs": 6110.2,
+      "template": "tpl-d23243b539b4",
+      "ownSetupMs": 3,
+      "unpackMs": null,
+      "failed": 0
+    },
+    {
+      "order": 10,
+      "side": "head",
+      "revision": "979f0519",
+      "dirty": true,
+      "bootMs": 7827.9,
+      "template": "tpl-da0baa086489",
+      "ownSetupMs": 3,
+      "unpackMs": 575,
+      "failed": 0
+    }
+  ]
+}
