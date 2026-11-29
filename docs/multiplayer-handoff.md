@@ -165,7 +165,6 @@ Found on the way, with no slice in the plan yet:
 - A project edit may still name a grant that only an owner gives. It is ignored at boot, and the edit does not refuse it.
 - A removed person's running pylons keep their tokens until an admin archives the threads.
 - The second half of `main-1`'s live box has not run.
-- A review's check that is held for its owner's cap, not for memory, counts that wait toward its 60 minutes. The builder of `mp-27` read this in `src/control/gate.ts`. No run has shown it.
 - A restart of the control plane gives every waiting reviewer its three hours again, because the moment a reviewer left the line is kept in memory.
 
 ## How a slice goes from a brief to a merge

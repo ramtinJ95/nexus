@@ -57,3 +57,15 @@ export function placementMemory(clock: () => number) {
     inLine: (node: NodeName) => [...held].flatMap(([id, h]) => h.node === node && h.for === "memory" ? [id] : []),
   };
 }
+
+/**
+ * Whether `pylon`'s boot waits in its node's line, for memory or for its owner's cap, and why in the planner's words
+ * once its tick has recorded the hold. A pylon the planner gave up on waits in no line, whatever mark it kept.
+ */
+export function lineWait(
+  registry: { placement: Pick<ReturnType<typeof placementMemory>, "heldForCap" | "inLine">; threads: { bootHold(pylonId: PylonId): { why: string } | undefined } },
+  pylon: { pylonId: PylonId; node: NodeName; failed: string | null },
+): { why: string | undefined } | null {
+  const waits = pylon.failed === null && (registry.placement.heldForCap(pylon.pylonId) || registry.placement.inLine(pylon.node).includes(pylon.pylonId));
+  return waits ? { why: registry.threads.bootHold(pylon.pylonId)?.why } : null;
+}

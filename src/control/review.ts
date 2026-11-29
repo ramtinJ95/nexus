@@ -51,6 +51,7 @@ import { owedOf, servesReview, threadRole } from "./work-model.ts";
 import { builderFindings, builderNotes, fencedAnswers, nextRound, quoteRequest, reminder, reviewerRequest, type FencedAnswer } from "./prompts.ts";
 import { isOpenStatus, openStatuses } from "./reconcile.ts";
 import { landingOff, solo, type People } from "./people.ts";
+import { lineWait } from "./placement-model.ts";
 
 /**
  * A shared install's reviewer: one Claude worker, the review's only one. Only a thread's owner may start its review, so
@@ -622,7 +623,7 @@ export function reviewLoop(deps: ReviewDeps) {
     if (!people.shared) return;
     const t = registry.threads.thread(r.reviewer);
     const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
-    const inLine = pylon !== undefined && pylon.failed === null && (registry.placement.heldForCap(pylon.pylonId) || registry.placement.inLine(pylon.node).includes(pylon.pylonId));
+    const inLine = pylon !== undefined && lineWait(registry, pylon) !== null;
     if (inLine) leftLine.set(r.reviewer, null);
     else if (leftLine.get(r.reviewer) === null) leftLine.set(r.reviewer, now());
   }

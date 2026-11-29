@@ -18,13 +18,14 @@ import type { ByteStream } from "../protocol/streams.ts";
 import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { runningProbe } from "./locator.ts";
+import { lineWait } from "./placement-model.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import type { Start, StartRequest } from "./start-request.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 
-type GateRegistry = Pick<Registry, "nodes" | "projects" | "threads"> & { placement: Pick<Registry["placement"], "inLine"> };
+type GateRegistry = Pick<Registry, "nodes" | "projects" | "threads"> & { placement: Pick<Registry["placement"], "inLine" | "heldForCap"> };
 
 /** Nexus's live check runs dockerd, the verify-nexus stack and its Docker pylon in it, and has passed only at 4 CPUs and 8 GiB (nexus#388). */
 const verifySize = { cpus: 4, memoryGiB: 8 };
@@ -84,11 +85,11 @@ export const verifyGate: Gate = {
 
 /**
  * A check run's state. `waiting` while its pylon boots, with `inLine` the planner's reason while it holds the boot in
- * its node's line for memory, as a shared install does a start no node has room for yet. `void` when this run cannot give a verdict, because its pipe was
- * lost, its pylon was unfit, the script exited 75, or this process holds no run for the thread, so the thread goes and a
- * fresh one starts. `unrunnable` when the pylon cannot run the repository's check: its boot or `.nexus/setup` failed, it
- * has no `.nexus/check`, a command the check needs is missing, or the script exited 75 three runs in a row at the head.
- * A fresh pylon would fail the same way.
+ * its node's line, for memory or for its owner's cap, as a shared install does a start that cannot boot yet. `void`
+ * when this run cannot give a verdict, because its pipe was lost, its pylon was unfit, the script exited 75, or this
+ * process holds no run for the thread, so the thread goes and a fresh one starts. `unrunnable` when the pylon cannot
+ * run the repository's check: its boot or `.nexus/setup` failed, it has no `.nexus/check`, a command the check needs is
+ * missing, or the script exited 75 three runs in a row at the head. A fresh pylon would fail the same way.
  */
 export type CheckState =
   | { kind: "waiting"; inLine?: string }
@@ -211,7 +212,7 @@ export function checkRuns(options: {
       const probe = runningProbe(registry, probes, t, "work");
       if (probe !== null) open(t, head, probe);
       if (runs.get(id)!.kind === "running") return { kind: "running" };
-      const inLine = registry.placement.inLine(pylon.node).includes(pylon.pylonId) ? registry.threads.bootHold(pylon.pylonId)?.why : undefined;
+      const inLine = lineWait(registry, pylon)?.why;
       return inLine === undefined ? { kind: "waiting" } : { kind: "waiting", inLine };
     },
     result(id) {

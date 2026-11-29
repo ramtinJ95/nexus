@@ -120,6 +120,7 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 | `mp-25` | The guard lets downloads from `github.com` through | `mp-15` | `src/pylon-vm/github-guard.ts` and its test |
 | `mp-26` | A review's pylons wait in the same line | `mp-23` | `src/control/threads.ts`, `src/control/placement.ts`, `src/control/gate.ts`, `src/control/review.ts` |
 | `mp-27` | A reviewer that never boots still goes to the person | `mp-26` | `src/control/review.ts` |
+| `mp-28` | A check held for its owner's cap has no deadline while it waits | `mp-27` | `src/control/gate.ts`, `src/control/review.ts` |
 | `ops-1` | The office machine can run pylons | nothing | none |
 | `ops-2` | The company tailnet tags the node and admits the engineers | nothing | the company infrastructure repository |
 | `ops-3` | The shared install runs from `multiplayer` | `mp-21`, `mp-24`, `ops-1`, `ops-2` | none |
@@ -135,11 +136,12 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 - `mp-25` came from the operator's review of `mp-15`. It edits the guard module and its test, which no slice still open names.
 - `mp-26` came from the build of `mp-23`, which left a review's pylons outside the line. It edits `src/control/threads.ts` and `src/control/placement.ts`, so it does not run beside `mp-20`.
 - `mp-27` came from the operator's review of `mp-26`. It edits `src/control/review.ts` and its test, which `mp-20` does not name, so the two run at the same time.
+- `mp-28` came from the build of `mp-27`. It edits `src/control/gate.ts`, `src/control/review.ts`, `src/control/placement-model.ts` and their tests, which `mp-20` does not name, so the two run at the same time.
 - Two slices that name the same file never run at the same time.
 
 ### What waits for the operator
 
-- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, `mp-26`, and `mp-27`.
+- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, `mp-26`, `mp-27`, and `mp-28`.
 - Every slice that touches a path [the merge policy](merge-policy.md) reserves is held for the operator as that policy says. That covers auth, login, whois, `src/control/review.ts`, `src/control/main.ts`, and `deploy/`, so it covers most of this plan.
 - `mp-12` waits for an owner of the company's GitHub organisation to approve the App.
 
@@ -462,6 +464,18 @@ A review goes to the person when its reviewer gives no answer in three hours. Si
 - [x] **Unit.** A reviewer whose boot is held for a missing login and never joins the line sends its review to the person after three hours. A reviewer that waits four hours in line and boots a minute after it leaves is not handed over. A reviewer that leaves the line after four hours and is then held for another reason sends its review to the person three hours after it left. On an install without `people` the three hours count from the request.
 - [x] **Live.** None. The limit is three hours and no script waits that long, so the unit tests drive the clock.
 - [x] **Perf.** None. The change is one comparison on a step every review already takes.
+
+### mp-28: a check held for its owner's cap has no deadline while it waits
+
+`mp-26` gave a review's check and live-check pylons no deadline while they wait in line. Its test for that reads only the line for memory. A pylon held for its owner's cap is not in that line, so its wait counts toward the check's 60 minutes and its review shows no reason. A builder and its reviewer fill a cap of two, so the check beside the reviewer waits for the cap in the ordinary case. The builder of `mp-27` read this in `src/control/gate.ts`.
+
+- [x] **Depends on.** `mp-27`.
+- [x] **Files.** `src/control/gate.ts`, `src/control/review.ts`, their tests, the one function both ask, `lineWait` in `src/control/placement-model.ts`, and the `cap` mode of the verify skill's `scripts/review-line-check`. The landing model covers `src/control/review.ts`, so the model is confirmed after the merge.
+- [x] **Change.** One function says whether a pylon waits in its node's line, for memory or for its owner's cap. The gate and the reviewer's limit both ask it. A check or live-check pylon held for the cap shows the cap's reason and has no deadline until it leaves the line. An install without `people` is the same as today.
+- [x] **Result.** A review's check that only waited for its owner's cap is not handed to the person for the wait.
+- [x] **Unit.** A check held for its owner's cap for more than 60 minutes is not handed to the person, and its review shows the cap's reason. Once the cap frees, the 60 minutes count from then. A check held for neither memory nor the cap gets its 60 minutes. The cases of `mp-27` pass unchanged.
+- [x] **Live.** On the two-person stack, `alice` runs a builder with an open pull request and a second thread, which is her cap. She asks for a review. Pass when `nexus show` of the builder says the review's check waits for her cap, and a pylon of the review boots once she archives the second thread, with no step by hand. The planner ticks a node's pylons in the order of their IDs, so the place goes to the reviewer or the check. If the reviewer takes it, the check says it waits for the cap her builder and reviewer hold, and the review is not handed to her.
+- [x] **Perf.** None. The change is one more read of a mark the planner already keeps.
 
 ### ops-1: the office machine can run pylons
 
