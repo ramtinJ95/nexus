@@ -191,6 +191,33 @@ test("a secret in a plugin's or skill's file refuses the bundle, naming the file
   ] });
 });
 
+test("a skill whose SKILL.md is a link out of its folder is left out whole, since Claude Code loads no skill without one", async (t) => {
+  const { home, io, put } = await pluginHome(t);
+  await put(".claude/skills/outside/notes.md", "outside\n");
+  await symlink(join(home, ".claude/CLAUDE.md"), join(home, ".claude/skills/outside/SKILL.md"));
+  await put(".claude/CLAUDE.md", "mine\n");
+  const packed = await readBundle(home, new Set(), io);
+  assert.equal(packed.kind, "packed", JSON.stringify(packed));
+  if (packed.kind !== "packed") return;
+  assert.deepEqual(packed.bundle.skills, ["teach"]);
+  assert.ok(!packed.bundle.files.some((f) => f.path.startsWith("skills/outside/")));
+  assert.deepEqual(packed.leftOut.filter((l) => l.what === "skill outside").map((l) => l.why).at(-1), "its SKILL.md was left out, and Claude Code loads no skill without one");
+});
+
+test("a value under a secret's key in a plugin's .env, YAML or shell file refuses the bundle, and the same line in its code does not", async (t) => {
+  const { home, io, put } = await pluginHome(t);
+  await put(`${pluginDir}/.env`, "API_TOKEN=opaque-private-value-123456\n");
+  await put(`${pluginDir}/config.yaml`, "password: opaque-private-value-123456\n");
+  await put(`${pluginDir}/bin/run.sh`, "SECRET=opaque-private-value-123456\n");
+  await put(`${pluginDir}/lib/ask.ts`, "const token = crypto.randomUUID();\n");
+  const refused = await readBundle(home, new Set(), io);
+  assert.deepEqual(refused.kind === "refused" ? refused.problems : refused, [
+    `~/${pluginDir}/.env: line 1 holds what looks like a secret under API_TOKEN. Remove it from the file`,
+    `~/${pluginDir}/bin/run.sh: line 1 holds what looks like a secret under SECRET. Remove it from the file`,
+    `~/${pluginDir}/config.yaml: line 1 holds what looks like a secret under password. Remove it from the file`,
+  ]);
+});
+
 test("a link to a file inside its folder is followed, one to a folder or outside is left out, and one through a credentials file refuses the bundle", async (t) => {
   const { home, io, put } = await pluginHome(t);
   await symlink("hello", join(home, pluginDir, "bin/hi"));

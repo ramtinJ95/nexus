@@ -7,7 +7,7 @@ import { compare } from "./util/compare.ts";
 import { bundleIdFrom, type BundleId } from "./ids.ts";
 import { maxBundleBytes, maxBundleFiles, type BundleLeftOut, type BundlePlugin, type SetupBundle } from "./contract/setup.ts";
 import { leaveOuts } from "./image/agent-setup.ts";
-import { holdsToken } from "./setup-scrub.ts";
+import { bundleSecrets } from "./setup-scrub.ts";
 
 /** A plugin's, a marketplace's or a skill's name, which names a folder in the pylon. A leading dot would hide it, or clash with `.claude-plugin`. */
 export const bundleName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -62,6 +62,7 @@ export function bundleFaults(bundle: SetupBundle): string[] {
     if (!bundleName.test(name) || !bundleName.test(marketplace)) faults.push(`plugin ${id} is not <name>@<marketplace>, each a folder's name`);
   }
   for (const skill of bundle.skills) if (!bundleName.test(skill)) faults.push(`skill ${skill} is not a folder's name`);
+  for (const skill of bundle.skills) if (!bundle.files.some((f) => f.path === `skills/${skill}/SKILL.md`)) faults.push(`skill ${skill} has no SKILL.md`);
   for (const rule of leaveOuts) {
     if ((rule.kind === "claude-plugin" && plugins.has(rule.name)) || (rule.kind === "skill" && skills.has(rule.name))) faults.push(`${rule.kind === "skill" ? "skill" : "plugin"} ${rule.name} is left out of every pylon: ${rule.why}`);
   }
@@ -73,8 +74,9 @@ export function bundleFaults(bundle: SetupBundle): string[] {
     if (seen.has(path)) faults.push(`${path} is given twice`);
     seen.add(path);
     if (content.includes("\0") || Buffer.from(content, "utf8").toString("utf8") !== content) faults.push(`${path} is not UTF-8 text`);
-    if (content.split("\n").some(holdsToken)) faults.push(`${path} holds what looks like a token`);
   }
+  // The test the CLI runs, without the person's own secret names, whose keys name a secret already.
+  faults.push(...bundleSecrets(bundle.files, new Set()).map((problem) => problem.replace(/^~\//, "")));
   const large = bundleTooLarge(bytesOf(bundle), bundle.files.length);
   if (large !== null) faults.push(large);
   return faults;

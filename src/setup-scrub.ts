@@ -11,8 +11,6 @@ import { chatgptTokenGrant, ownerOnlyNames, secretNamePattern } from "./protocol
 
 /** Prefixes of tokens that are a credential wherever they appear: Anthropic, OpenAI, GitHub, Slack, GitLab, AWS, Google, npm and a JWT. */
 const tokenShape = /(?:eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|[Bb]earer [A-Za-z0-9._~+/=-]{16,})/;
-/** Whether `line` holds a token's shape, which no uploaded file may hold anywhere. */
-export const holdsToken = (line: string) => tokenShape.test(line);
 const secretWords = new Set(["token", "secret", "password", "passwd", "pwd", "credential", "credentials", "apikey", "bearer", "authorization", "cookie"]);
 const secretPairs = new Set(["api key", "access key", "private key", "secret key", "auth key", "client secret", "auth token"]);
 /** A value that only names one, such as `${MCP_TOKEN}`, `$MCP_TOKEN` or an empty string, holds no secret. */
@@ -126,6 +124,13 @@ function walkJson(value: unknown, visit: (at: string, key: string, value: string
 }
 
 /**
+ * The files whose lines the prose pass reads for a secret under a secret's key: Markdown, and text that sets values
+ * rather than computes them, such as `.env`, YAML, shell and `.cfg`, or has no extension. Code is left to the token
+ * test, since its `token = crypto.randomUUID()` names no secret.
+ */
+const proseRead = /(?:\.(?:md|env|ya?ml|sh|bash|zsh|cfg|ini|conf|properties|txt)|(?:^|\/)\.env(?:\.[^/]*)?|(?:^|\/)[^/.]+)$/;
+
+/**
  * Pure. Leaves the keys setupLeftOut names out of ~/.claude/settings.json, and replaces or refuses every secret in every
  * file. `secrets` is the names of the person's own secrets. Lists every problem rather than the first.
  */
@@ -208,7 +213,7 @@ function scrub(files: readonly SetupUpload[], secrets: ReadonlySet<string>, own:
 
   // A token's shape the passes above did not reach is refused here, and in prose a secret-sounding key's value.
   for (const { path, content } of scrubbed) {
-    const prose = path.endsWith(".md") || unread.has(path);
+    const prose = proseRead.test(path) || unread.has(path);
     content.split("\n").forEach((line, i) => {
       for (const [, , key, value] of prose ? line.matchAll(prosePair) : []) {
         if (isSecret(key!, value!, secrets, line)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);

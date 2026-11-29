@@ -276,8 +276,15 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, io:
       leftOut.push({ what, why: left?.why ?? (off.has(name) ? "skillOverrides turns it off" : "its name is not a folder's name a pylon can make") });
       continue;
     }
-    skills.push(name);
+    const before = files.length;
     await pack(real, real, `skills/${name}`, `.claude/skills/${name}`, what, new Set());
+    // A SKILL.md that is a link out of the folder is left out, and Claude Code loads no skill without one.
+    if (!files.slice(before).some((f) => f.path === `skills/${name}/SKILL.md`)) {
+      files.splice(before);
+      leftOut.push({ what, why: "its SKILL.md was left out, and Claude Code loads no skill without one" });
+      continue;
+    }
+    skills.push(name);
   }
 
   problems.push(...bundleSecrets(files.map((f) => ({ path: f.source, content: f.content })), secrets));
