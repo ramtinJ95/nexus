@@ -7007,6 +7007,18 @@ test("on a shared install a reviewer whose next round's request waits 4 hours wh
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: ["The reviewer gave no answer Nexus could read within 3 hours in round 2."] });
 });
 
+test("on a shared install a reviewer held 4 hours for its owner's cap is not handed to the person when it leaves", async (t) => {
+  const r = await sharedReviewer(t, 4);
+  r.s.registry.placement.holdFor(r.pylon.pylonId, r.pylon.node, "cap");
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("the spawn has yet to boot it");
+  await r.after(0);
+  await r.after(3 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "time held for the cap counts no more than time in line for memory");
+  await r.after(60_000);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer);
+});
+
 test("on a shared install a reviewer the planner puts in line while a pass reads it is not handed to the person in that pass", async (t) => {
   const r = await sharedReviewer(t, 4);
   r.holdFor("alice has no Claude login");

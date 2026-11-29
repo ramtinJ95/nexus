@@ -455,13 +455,13 @@ The line of `mp-23` orders an engineer's starts and wakes. A review's reviewer, 
 
 A review goes to the person when its reviewer gives no answer in three hours. Since `mp-26` those three hours do not count on a shared install before the reviewer's pylon first boots. A pylon held for a reason other than room, such as a missing login or a node that is offline, may never boot and never fail. Its review then stays in review with no deadline, where the three hours used to catch it. The reviewer's thread shows that its boot is held, and the review says nothing. The operator's review of `mp-26` found this by reading the code. No run has shown it.
 
-- [ ] **Depends on.** `mp-26`.
-- [ ] **Files.** `src/control/review.ts` and its test. The landing model covers that file, so the model is confirmed after the merge.
-- [ ] **Change.** On a shared install the reviewer's three hours stop only while its pylon waits in its node's line, for memory or for its owner's cap. Outside the line they run whether or not the pylon has booted, and they count from the later of the review's request and the moment the pylon left the line. Time spent in line never sends a review to the person, after a restart of the control plane either. An install without `people` counts as today.
-- [ ] **Result.** A review whose reviewer cannot boot reaches the person within three hours, and one that only waited for room does not.
-- [ ] **Unit.** A reviewer whose boot is held for a missing login and never joins the line sends its review to the person after three hours. A reviewer that waits four hours in line and boots a minute after it leaves is not handed over. A reviewer that leaves the line after four hours and is then held for another reason sends its review to the person three hours after it left. On an install without `people` the three hours count from the request.
-- [ ] **Live.** None. The limit is three hours and no script waits that long, so the unit tests drive the clock.
-- [ ] **Perf.** None. The change is one comparison on a step every review already takes.
+- [x] **Depends on.** `mp-26`.
+- [x] **Files.** `src/control/review.ts` and its test. The landing model covers that file, so the model is confirmed after the merge.
+- [x] **Change.** On a shared install the reviewer's three hours stop only while its pylon waits in its node's line, for memory or for its owner's cap. Outside the line they run whether or not the pylon has booted, and they count from the later of the review's request and the moment the pylon left the line. Time spent in line never sends a review to the person, after a restart of the control plane either. An install without `people` counts as today.
+- [x] **Result.** A review whose reviewer cannot boot reaches the person within three hours, and one that only waited for room does not.
+- [x] **Unit.** A reviewer whose boot is held for a missing login and never joins the line sends its review to the person after three hours. A reviewer that waits four hours in line and boots a minute after it leaves is not handed over. A reviewer that leaves the line after four hours and is then held for another reason sends its review to the person three hours after it left. On an install without `people` the three hours count from the request.
+- [x] **Live.** None. The limit is three hours and no script waits that long, so the unit tests drive the clock.
+- [x] **Perf.** None. The change is one comparison on a step every review already takes.
 
 ### ops-1: the office machine can run pylons
 

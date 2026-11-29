@@ -58,7 +58,7 @@ import { landingOff, solo, type People } from "./people.ts";
  */
 const ownersReviewer = { claude: true, model: defaultClaudeModel } as const;
 
-type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "inLine"> };
+type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "inLine" | "heldForCap"> };
 
 /** How long a turn's end may run ahead of its transcript before a reply without the block counts as missing it. */
 const replyGraceMs = 60_000;
@@ -614,14 +614,16 @@ export function reviewLoop(deps: ReviewDeps) {
    * the failure's wait is over, and after the last wait the loop asks the person.
    */
   /**
-   * Notes, on every step of a shared install's review, when its reviewer's pylon leaves its node's line, even while the
-   * request to the reviewer waits to be delivered. A pylon the planner gave up on waits in no line, whatever mark it kept.
+   * Notes, on every step of a shared install's review, when its reviewer's pylon leaves its node's line, for memory or
+   * for its owner's cap, even while the request to the reviewer waits to be delivered. A pylon the planner gave up on
+   * waits in no line, whatever mark it kept.
    */
   function seeLine(r: Review): void {
     if (!people.shared) return;
     const t = registry.threads.thread(r.reviewer);
     const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
-    if (pylon !== undefined && pylon.failed === null && registry.placement.inLine(pylon.node).includes(pylon.pylonId)) leftLine.set(r.reviewer, null);
+    const inLine = pylon !== undefined && pylon.failed === null && (registry.placement.heldForCap(pylon.pylonId) || registry.placement.inLine(pylon.node).includes(pylon.pylonId));
+    if (inLine) leftLine.set(r.reviewer, null);
     else if (leftLine.get(r.reviewer) === null) leftLine.set(r.reviewer, now());
   }
   /**
