@@ -24,7 +24,7 @@ import type { Thread } from "./thread-store.ts";
 import type { Start, StartRequest } from "./start-request.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 
-type GateRegistry = Pick<Registry, "nodes" | "projects" | "threads">;
+type GateRegistry = Pick<Registry, "nodes" | "projects" | "threads"> & { placement: Pick<Registry["placement"], "inLine"> };
 
 /** Nexus's live check runs dockerd, the verify-nexus stack and its Docker pylon in it, and has passed only at 4 CPUs and 8 GiB (nexus#388). */
 const verifySize = { cpus: 4, memoryGiB: 8 };
@@ -83,14 +83,16 @@ export const verifyGate: Gate = {
 };
 
 /**
- * A check run's state. `waiting` while its pylon boots. `void` when this run cannot give a verdict, because its pipe was
+ * A check run's state. `waiting` while its pylon boots, with `inLine` the planner's reason while it holds the boot in
+ * its node's line for memory, as a shared install does a start no node has room for yet. `void` when this run cannot give a verdict, because its pipe was
  * lost, its pylon was unfit, the script exited 75, or this process holds no run for the thread, so the thread goes and a
  * fresh one starts. `unrunnable` when the pylon cannot run the repository's check: its boot or `.nexus/setup` failed, it
  * has no `.nexus/check`, a command the check needs is missing, or the script exited 75 three runs in a row at the head.
  * A fresh pylon would fail the same way.
  */
 export type CheckState =
-  | { kind: "waiting" | "running" | "void" }
+  | { kind: "waiting"; inLine?: string }
+  | { kind: "running" | "void" }
   | { kind: "done"; passed: boolean; output: string }
   | { kind: "unrunnable"; output: string };
 
@@ -98,7 +100,8 @@ export interface CheckRuns {
   /**
    * Starts a fresh check thread at `head` on the PR's branch, in the builder's project and node, or a verify pylon on a
    * node that nests KVM, or says why the start was refused, and `room` when a node could take it once room frees.
-   * With `ifRoom` it is refused when no node has room for it.
+   * With `ifRoom` it is refused when no node could take it once room frees, and on an install without people when no
+   * node has room for it now. A shared install's start that waits for room is made, and its boot held in line.
    */
   start(builder: Thread, branch: string, head: string, ifRoom?: true): Promise<{ thread: ThreadId } | { refused: string; room: boolean }>;
   /** The run's state. A run whose pylon is up keeps it awake, and one whose pylon just came up opens its pipe. */
@@ -207,7 +210,9 @@ export function checkRuns(options: {
       if (run.kind === "running") return { kind: "running" };
       const probe = runningProbe(registry, probes, t, "work");
       if (probe !== null) open(t, head, probe);
-      return { kind: runs.get(id)!.kind === "running" ? "running" : "waiting" };
+      if (runs.get(id)!.kind === "running") return { kind: "running" };
+      const inLine = registry.placement.inLine(pylon.node).includes(pylon.pylonId) ? registry.threads.bootHold(pylon.pylonId)?.why : undefined;
+      return inLine === undefined ? { kind: "waiting" } : { kind: "waiting", inLine };
     },
     result(id) {
       const run = runs.get(id);

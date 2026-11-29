@@ -122,7 +122,7 @@ export function liveNote(r: Review): string | null {
   const round = r.rounds.at(-1)!;
   const head = round.head.slice(0, 12);
   if (r.phase.kind === "verifying") {
-    if (r.phase.thread !== null) return `live check running .nexus/verify at ${head} in verify pylon ${r.phase.thread}`;
+    if (r.phase.thread !== null && r.phase.room === undefined) return `live check running .nexus/verify at ${head} in verify pylon ${r.phase.thread}`;
     return r.phase.refused === undefined ? `live check starting at ${head}` : `live check waiting for a node to take its verify pylon: ${r.phase.refused}`;
   }
   if (round.live?.kind === "absent") return `no live check: ${head} has no .nexus/verify, so the landing reads the pull request's statement of what could not be checked live`;

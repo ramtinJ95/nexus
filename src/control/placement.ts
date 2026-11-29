@@ -69,10 +69,12 @@ export function placeAuto(registry: WeighingRegistry, need: Need, waits = false)
  * On `near` while it can run the pylon, as the review loop starts a builder's reviewer and checks beside it. Otherwise on
  * the node with the most room left. When no node can run it, a start is refused for room while any node is short of
  * memory only, so it waits for room, and goes to `near` all the same when every node refused it for another reason,
- * unless `ifRoom`.
+ * unless `ifRoom`. A start that `waits` for room is placed instead, on `near` when it is short of memory alone and
+ * otherwise on the node nearest to having room, where the planner holds its boot in that node's line.
  */
-export function placeNear(registry: WeighingRegistry, need: Need, near: NodeName, ifRoom = false): Placement {
-  const { best, weighed, roomFrees, nearest } = weighNodes(registry, need);
+export function placeNear(registry: WeighingRegistry, need: Need, near: NodeName, ifRoom = false, waits = false): Placement {
+  const { best, weighed, roomFrees, nearest, short } = weighNodes(registry, need);
+  if (best === null && waits && nearest !== null) return short.includes(near) ? { how: "named", node: near } : { how: "auto", node: nearest.node, weighed };
   // A node short of memory is never overcommitted for a review, which waits for room as a check does.
   if (best === null && (ifRoom || roomFrees)) throw refuse(roomFrees, `no node has room for this pylon: ${refusals(weighed)}`, nearest);
   if (best === null || weighed.some((w) => w.node === near && "left" in w)) return { how: "named", node: near };
@@ -83,16 +85,16 @@ export function placeNear(registry: WeighingRegistry, need: Need, near: NodeName
  * Every node but `except` weighed for the pylon, and the one with the most room left once it boots there, if any can run
  * it. `roomFrees` when a node refused it for its memory alone, so a node could take it once its pylons pause.
  */
-export function weighNodes(registry: WeighingRegistry, need: Need, except?: NodeName): { best: NodeName | null; weighed: Weighed[]; roomFrees: boolean; nearest: MemoryShortfall | null } {
+export function weighNodes(registry: WeighingRegistry, need: Need, except?: NodeName): { best: NodeName | null; weighed: Weighed[]; roomFrees: boolean; nearest: MemoryShortfall | null; short: NodeName[] } {
   const at = registry.now();
   registry = { ...registry, now: () => at };
   const weighings = registry.nodes.nodes().filter((n) => n.name !== except).map((n) => weigh(registry, n, need));
   const weighed = weighings.map((w): Weighed => "short" in w ? { node: w.node, refused: w.refused } : w);
   const fits = weighed.flatMap((w) => "left" in w ? [w] : [])
     .sort((a, b) => b.left.memoryGiB - a.left.memoryGiB || b.left.cpus - a.left.cpus || b.left.diskGiB - a.left.diskGiB);
-  const nearest = weighings.flatMap((w) => "short" in w ? [{ node: w.node, missingGiB: w.missingGiB }] : [])
-    .sort((a, b) => a.missingGiB - b.missingGiB)[0] ?? null;
-  return { best: fits[0]?.node ?? null, weighed, roomFrees: nearest !== null, nearest: fits.length === 0 ? nearest : null };
+  const shortOf = weighings.flatMap((w) => "short" in w ? [{ node: w.node, missingGiB: w.missingGiB }] : []).sort((a, b) => a.missingGiB - b.missingGiB);
+  const nearest = shortOf[0] ?? null;
+  return { best: fits[0]?.node ?? null, weighed, roomFrees: nearest !== null, nearest: fits.length === 0 ? nearest : null, short: shortOf.map((s) => s.node) };
 }
 
 /** An auto-placement preview, not a reservation. It uses the very same weighing as a start. */

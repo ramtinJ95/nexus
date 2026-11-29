@@ -58,7 +58,7 @@ import { landingOff, solo, type People } from "./people.ts";
  */
 const ownersReviewer = { claude: true, model: defaultClaudeModel } as const;
 
-type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects">;
+type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "inLine"> };
 
 /** How long a turn's end may run ahead of its transcript before a reply without the block counts as missing it. */
 const replyGraceMs = 60_000;
@@ -200,9 +200,11 @@ export function reviewLoop(deps: ReviewDeps) {
   /**
    * What holds a start of `r`'s new reviewer, second reviewer or gate pylon: another review's gate pylon that waits for
    * room and began before any wait of `r`'s own, so the room that frees goes to the oldest wait. Read before each start,
-   * since a step earlier in the pass may have saved a wait or ended one.
+   * since a step earlier in the pass may have saved a wait or ended one. A shared install holds no start behind another:
+   * a start there no node has room for is made, and the planner's line for memory orders it with every other.
    */
   const heldBehind = (r: Review): Behind | null => {
+    if (people.shared) return null;
     const ahead = gateAhead(registry.reviews.reviewsToStep(), r);
     return ahead === null ? null : behindOf(ahead);
   };
@@ -418,8 +420,9 @@ export function reviewLoop(deps: ReviewDeps) {
    * discard. The check beside the reviewer never overcommits a node. One no node has room for starts once room frees,
    * and one no node could take for another reason waits for the verdict. A live check refused waits for a node that
    * nests KVM with room. Only those two wait, so a refused check fails the step, which the next pass tries again. A
-   * wait for room alone has no deadline, so the gate's deadline counts from the start that ends it. Nor has a start
-   * another review's wait holds (`heldBehind`), whose deadline counts from when the hold ends.
+   * wait for room alone has no deadline, so the gate's deadline counts from the start that ends it, or on a shared
+   * install from when the pylon that start made leaves its node's line. Nor has a start another review's wait holds
+   * (`heldBehind`), whose deadline counts from when the hold ends.
    */
   const stepGate = async <Run extends GateRun & Refused>(r: Review, kind: "beside" | "check" | "live", run: Run, builder: Thread): Promise<
     { kind: "ended"; review: Review } | { kind: "run"; run: Run | GateRun } | { kind: "unrunnable"; thread: ThreadId; output: string } | { kind: "done"; thread: ThreadId; passed: boolean; output: string }
@@ -460,9 +463,15 @@ export function reviewLoop(deps: ReviewDeps) {
     const state = runs.step(run.thread, head);
     if (state.kind === "void") {
       runs.discard(run.thread);
-      return { kind: "run", run: { startedAt: run.startedAt, thread: null } };
+      return { kind: "run", run: { startedAt: run.room === true ? now() : run.startedAt, thread: null } };
     }
     if (state.kind === "unrunnable" || state.kind === "done") return { ...state, thread: run.thread };
+    // A pylon its node's line holds waits for room with no deadline, saying why in the line's words, and its deadline
+    // counts from when it leaves the line.
+    if (state.kind === "waiting" && state.inLine !== undefined) {
+      return { kind: "run", run: run.room === true && run.refused === state.inLine ? run : { ...run, refused: state.inLine, room: true as const } };
+    }
+    if (run.room === true) return { kind: "run", run: { startedAt: now(), thread: run.thread } };
     return { kind: "run", run };
   };
   /**
@@ -601,10 +610,23 @@ export function reviewLoop(deps: ReviewDeps) {
    * loop asks the person. A turn that ended because its model failed is no reminder: the same message goes again once
    * the failure's wait is over, and after the last wait the loop asks the person.
    */
+  /**
+   * When the wait for `party`'s answer counts from, or null while it does not count. On a shared install the reviewer
+   * cannot answer before its pylon boots, so no time before its first boot counts, unless the planner gave up on the
+   * pylon, nor any while its node's line holds a wake of it.
+   */
+  function answerFrom(r: Review, party: Party, since: number): number | null {
+    const t = party === "reviewer" && people.shared ? registry.threads.thread(r.reviewer) : undefined;
+    const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
+    if (pylon === undefined || pylon.failed !== null) return since;
+    if (pylon.bootedAt === undefined || registry.placement.inLine(pylon.node).includes(pylon.pylonId)) return null;
+    return Math.max(since, pylon.bootedAt);
+  }
   function wait(r: Review, phase: Awaiting, party: Party, state: AgentState, missing: string | null): Review {
     const c = conversation(r, party);
     const { since, nudges, failing } = c.talk;
-    if (now() - since > answerMs) return toPerson(r, "agent", `The ${c.who} gave no answer Nexus could read within ${answerMs / 3_600_000} hours in round ${r.rounds.length}.`);
+    const from = answerFrom(r, party, since);
+    if (from !== null && now() - from > answerMs) return toPerson(r, "agent", `The ${c.who} gave no answer Nexus could read within ${answerMs / 3_600_000} hours in round ${r.rounds.length}.`);
     // Until the request goes again, `since` is before `retryAt`, and the turn that ended is the failure already counted,
     // whose end a Claude worker's transcript and its hook may each report at another time.
     if (failing !== undefined && since < failing.retryAt) return now() < failing.retryAt ? r : resend(r, party);
@@ -1280,8 +1302,10 @@ export function reviewLoop(deps: ReviewDeps) {
    * The first reviewer's thread, under the ID its review was recorded with, unless a start that went through before a
    * crash made it. A refused start, such as of a branch the remote no longer has, holds the review for the person, and
    * one that fails otherwise, as while the harness is down, is tried each pass until `secondStartMs` after its request,
-   * `since`. A review that started on its own waits while another review's gate pylon waits for room, and its request
-   * dates from when that ends. One the person started never waits.
+   * `since`. On a shared install a start no node has room for is made, and the planner holds its boot in line, so the
+   * 30 minutes never run while it waits there. A review that started on its own waits on an install without people
+   * while another review's gate pylon waits for room, and its request dates from when that ends. One the person started
+   * never waits.
    */
   async function startFirst(r: Review, builder: Thread): Promise<Review> {
     if (registry.threads.thread(r.reviewer) === undefined) {
