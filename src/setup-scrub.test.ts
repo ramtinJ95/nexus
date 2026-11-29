@@ -86,6 +86,12 @@ test("a number under a secret's name is replaced or refused, and a name of an en
   assert.deepEqual(literals.kind === "scrubbed" ? literals.replaced.map((r) => r.key) : literals, ["env.ENV_API_KEY", "env.PASSWORD", "line 1, ENV_TOKEN", "line 3, Authorization", "line 4, X-Key"], "an upper-case literal or a reference beside a word is a value, outside Codex's reference fields");
   const tabled = scrubSetup([{ path: ".codex/config.toml", content: '[mcp_servers.docs.env_http_headers]\n"X-Key" = "MCP_TOKEN"\n[mcp_servers.docs.http_headers]\nAuthorization = "Bearer ${MCP_TOKEN}"\n' }], new Set(["MCP_TOKEN"]));
   assert.deepEqual(tabled.kind === "scrubbed" ? tabled.replaced : tabled, [], "Codex's reference fields as tables keep their names and references");
+  const stale = scrubSetup([{ path: ".codex/config.toml", content: '[mcp_servers.docs.env_http_headers]\n"X-Key" = "MCP_TOKEN"\n[mcp_servers.docs.http_headers] # Literal headers\nAuthorization = "PRIVATEVALUE"\n' }], new Set());
+  assert.equal(stale.kind, "refused", "a header with a comment after it starts a new table, so the literal under it is refused");
+  const commented = scrubSetup([{ path: ".codex/config.toml", content: '[mcp_servers.docs.http_headers]\nX = "1"\n[mcp_servers.docs.env_http_headers] # by name\n"X-Key" = "MCP_TOKEN"\n[ "mcp_servers" . "docs" . "http_headers" ] # quoted\nAuthorization = "Bearer ${MCP_TOKEN}"\n' }], new Set(["MCP_TOKEN"]));
+  assert.deepEqual(commented.kind === "scrubbed" ? commented.replaced : commented, [], "a commented or quoted header still names its table");
+  const unreadable = scrubSetup([{ path: ".codex/config.toml", content: '[mcp_servers.docs.env_http_headers]\n"X-Key" = "MCP_TOKEN"\n[mcp_servers.docs.http_headers] trailing\nAuthorization = "MCP_TOKEN"\n' }], new Set(["MCP_TOKEN"]));
+  assert.equal(unreadable.kind, "refused", "after a header it cannot read, nothing is exempt");
 });
 
 test("a reference, a path, a URL or a setting that only mentions tokens is not a secret", () => {

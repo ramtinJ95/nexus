@@ -61,13 +61,23 @@ const codexEnvFields = new Set(["bearer_token_env_var", "env_key"]);
 /** A header of an http_headers table that holds only a scheme and one reference, such as `Bearer ${MCP_TOKEN}`. */
 const headerReference = /^(?:Bearer|Basic|Token) \$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 
-/** The table a TOML pair at `at` is in: the inline table it opens on its line, or else the last `[table]` above it, by its last key. */
+/** A `[table]` or `[[array]]` header, its key bare, quoted or dotted, with an optional comment after it. */
+const tomlHeader = new RegExp(String.raw`^[ \t]*\[\[?[ \t]*(${tomlKey}(?:[ \t]*\.[ \t]*${tomlKey})*)[ \t]*\]\]?[ \t]*(?:#.*)?$`);
+
+/**
+ * The table a TOML pair at `at` is in, by its last key: the inline table it opens on its line, or else the table of the
+ * last header above it. Undefined when that is not certain, a line above that starts with `[` and is no header the
+ * pattern reads, or a `{` on its line that opens no inline table it reads, so no exemption carries over from a table before.
+ */
 function tomlParent(content: string, at: number): string | undefined {
   const line = content.slice(content.lastIndexOf("\n", at - 1) + 1, at);
   const inline = /([A-Za-z0-9_-]+)[ \t]*=[ \t]*\{[^}]*$/.exec(line);
   if (inline !== null) return inline[1];
-  const headers = [...content.slice(0, at).matchAll(/^[ \t]*\[+([^\]\n]+)\]+[ \t]*$/gm)];
-  return headers.at(-1)?.[1]!.split(".").at(-1)!.trim().replace(/^(["'])(.*)\1$/, "$2");
+  if (line.includes("{")) return undefined;
+  const above = content.slice(0, at).split("\n").slice(0, -1).reverse().find((l) => /^[ \t]*\[/.test(l));
+  if (above === undefined) return undefined;
+  const keys = tomlHeader.exec(above)?.[1];
+  return keys === undefined ? undefined : tomlText([...keys.matchAll(new RegExp(tomlKey, "g"))].at(-1)![0]);
 }
 
 /** One secret the capture replaced, by the file, the key and the person's secret it now names. */
