@@ -166,8 +166,15 @@ async function boot(branch?: string): Promise<Result> {
       if (process.env.NEXUS_VERIFY_PEOPLE === "1") {
         await call("PUT", "/v1/logins/claude", { token: "sk-ant-oat01-mp-probe-made-up" });
         await call("PUT", "/v1/logins/github", { token: "ghp_verifyalice0mpprobe" });
-        // mp-11's own host and secret, which a release before it answers 404 for and boots without.
-        for (const [path, body] of [["/v1/own/hosts/mcp.alice.example", undefined], ["/v1/own/secrets/MCP_TOKEN", { value: "mp-probe-made-up", hosts: ["mcp.alice.example"] }]] as const) {
+        // mp-11's own host and secret, and mp-19's setup, which a release before each answers 404 for and boots without.
+        // mp-19's synced setup, about the size of an engineer's: a 16 KiB CLAUDE.md, settings, a rule and Codex's config.
+        const setup = { files: [
+          { path: ".claude/CLAUDE.md", content: "Prefer short sentences and plain words.\n".repeat(400) },
+          { path: ".claude/settings.json", content: `${JSON.stringify({ model: "sonnet", permissions: { allow: ["Bash(npm test:*)"] } }, null, 2)}\n` },
+          { path: ".claude/rules/review.md", content: "Review before a pull request.\n" },
+          { path: ".codex/config.toml", content: 'model = "gpt-6"\n' },
+        ], leftOut: [] };
+        for (const [path, body] of [["/v1/own/hosts/mcp.alice.example", undefined], ["/v1/own/secrets/MCP_TOKEN", { value: "mp-probe-made-up", hosts: ["mcp.alice.example"] }], ["/v1/own/setup", setup]] as const) {
           const res = await send(`${state.api}${path}`, agent, "PUT", body);
           if (res.status !== 200 && res.status !== 404) throw new Error(`PUT ${path}: HTTP ${res.status}: ${JSON.stringify(res.body)}`);
         }
@@ -228,12 +235,14 @@ async function boot(branch?: string): Promise<Result> {
           const exit = /^resume: exited (\d+)/m.exec(`${log.stdout}${log.stderr}`)?.[1];
           if (exit === undefined) return { seen: "running, resume not exited" };
           if (exit !== "0") throw new Error(`${timedThread.id}'s resume exited ${exit}`);
-          return { done: { ns: process.hrtime.bigint() - start, setup: d.thread.setup } };
+          // mp-19's hook prints how long it took to apply the owner's files. A release before it prints nothing.
+          const own = /^own setup: applied \d+ files of \S+ in (\d+) ms$/m.exec(`${log.stdout}${log.stderr}`)?.[1];
+          return { done: { ns: process.hrtime.bigint() - start, setup: d.thread.setup, ownSetupMs: own === undefined ? null : Number(own) } };
         });
         if (booted.setup?.how !== "template") throw new Error(`${timedThread.id} reads ${JSON.stringify(booted.setup)} once running`);
         const bootMs = ms(booted.ns);
         console.error(`boot: ${timedThread.id} ran from template ${template} with its resume exited 0, ${bootMs} ms after POST /v1/threads`);
-        return { bootMs, template, failed: 0 };
+        return { bootMs, template, ownSetupMs: booted.ownSetupMs, failed: 0 };
       } finally {
         await call("DELETE", `/v1/threads/${timedThread.id}`).catch((err: unknown) => console.error(`boot: deleting ${timedThread.id} failed: ${(err as Error).message}`));
       }
