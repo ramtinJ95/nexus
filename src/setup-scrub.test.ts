@@ -62,8 +62,12 @@ test("a secret that starts like a path, hides its key behind TOML escapes, or si
   const prose = scrubSetup([
     { path: ".claude/rules/leak.md", content: '{"tokens": {"refresh_token": "opaque-refresh-token-0001"}}\n' },
     { path: ".claude/rules/types.md", content: "A login body is { token: string } and a secret is { name, hosts }.\nmaxTokens: 4096\n" },
+    { path: ".claude/CLAUDE.md", content: "password: correct-horse!battery\n" },
   ], new Set());
-  assert.deepEqual(prose.kind === "refused" ? prose.problems : [], ["~/.claude/rules/leak.md: line 1 holds what looks like a secret under refresh_token. Remove it from the file"], "prose that only describes a token is kept");
+  assert.deepEqual(prose.kind === "refused" ? prose.problems : [], [
+    "~/.claude/rules/leak.md: line 1 holds what looks like a secret under refresh_token. Remove it from the file",
+    "~/.claude/CLAUDE.md: line 1 holds what looks like a secret under password. Remove it from the file",
+  ], "prose that only describes a token is kept");
 });
 
 test("a reference, a path, a URL or a setting that only mentions tokens is not a secret", () => {

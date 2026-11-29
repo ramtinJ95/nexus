@@ -6,7 +6,7 @@
  * link to one of those is refused by its real path, which is resolved without opening the file.
  */
 import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isSetupPath, maxSetupFileBytes, maxSetupFiles, setupFiles, type SetupUpload } from "../contract/setup.ts";
 
 /** The names of the files that hold a token: those in ~/.claude and ~/.codex, and ~/.claude.json, which Claude Code keeps beside ~/.claude. */
@@ -44,8 +44,10 @@ export async function readSetup(home: string, io: SetupIo = fsIo): Promise<Setup
       const at = hops.at(-1)!;
       try {
         if (!(await io.lstat(at)).isSymbolicLink()) return hops;
-        // A relative target is relative to the folder the link is really in, which may itself be reached through a link.
-        hops.push(resolve(await io.realpath(dirname(at)), await io.readlink(at)));
+        // A relative target is relative to the folder the link is really in, and is left as written, since `a/..` is
+        // where a's own link leads and then up, which only the file system resolves.
+        const target = await io.readlink(at);
+        hops.push(isAbsolute(target) ? target : `${await io.realpath(dirname(at))}/${target}`);
       } catch (err) {
         if (missing(err)) return null;
         throw err;

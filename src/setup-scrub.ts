@@ -50,8 +50,8 @@ function tomlText(written: string): string {
   }
 }
 
-/** A `key: value` or `key = value` in prose, whose value is one run of at least 12 characters, as a secret is. */
-const prosePair = /(["'`]?)([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;}]{12,})/g;
+/** A `key: value` or `key = value` in prose, whose value is one run of at least 8 characters, so `{ token: string }` is not one. */
+const prosePair = /(["'`]?)([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;}]{8,})/g;
 
 /** One secret the capture replaced, by the file, the key and the person's secret it now names. */
 export interface SetupReplaced { path: string; key: string; secret: string }
@@ -124,12 +124,12 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
     return { path, content };
   });
 
-  // A token's shape the passes above did not reach is refused here, and in prose a secret-sounding key's value with a digit.
+  // A token's shape the passes above did not reach is refused here, and in prose a secret-sounding key's value.
   for (const { path, content } of scrubbed) {
     const prose = path.endsWith(".md");
     content.split("\n").forEach((line, i) => {
       for (const [, , key, value] of prose ? line.matchAll(prosePair) : []) {
-        if (/\d/.test(value!) && isSecret(key!, value!, secrets)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);
+        if (isSecret(key!, value!, secrets)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);
       }
       if (tokenShape.test(line) && ![...refused.get(path) ?? []].some((value) => line.includes(value))) problems.push(`~/${path}: line ${i + 1} holds what looks like a token. Remove it from the file`);
     });
