@@ -250,6 +250,25 @@ test("on a shared install a start no node has room for now is made and held, nam
   assert.equal(s.registry.threads.threads().length, 2, "the refused start made no thread");
 });
 
+test("on a shared install a start the host has too little memory free for is held until it has, as admission weighs it", async (t) => {
+  const login = tailnet.alice.UserProfile!.LoginName as Person;
+  const people = peopleOf({ [login]: "admin" });
+  const s = await testApi(t, { people });
+  s.callAs(alice);
+  assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
+  assert.equal((await s.call("POST", "/v1/images", testImage)).status, 201);
+  s.registry.images.setCurrentImage(testImage.id as ImageId);
+  observeNode(s, "rj-firebat", { total: 16, committed: 4 });
+  s.registry.nodeMetrics.recordHealthSample("rj-firebat", { at: Date.now(), values: { memAvailable: 2 } });
+  const started = await s.call("POST", "/v1/threads", { project: "acme", claude: "Alice's work", node: "auto" });
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  const pylon = s.registry.threads.pylon((started.body as Thread).pylonId)!;
+  const why = () => wakeShort(s.registry, pylon, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+  assert.equal(why(), "rj-firebat has 2 GiB of memory free, and the pylon needs 4 GiB with 1 GiB to spare, so it waits for memory, 3 GiB short", "its commitments leave room, and its host's free memory does not");
+  s.registry.nodeMetrics.recordHealthSample("rj-firebat", { at: Date.now() + 5_000, values: { memAvailable: 6 } });
+  assert.equal(why(), null, "it boots once the host has the memory free");
+});
+
 test("a pylon that boots after the node's health read holds all its memory until a read names it", async (t) => {
   const s = await withImage(t);
   const capacity = (committed: number) => testCapacity({ committedCpus: 4, memoryGiB: 32, committedMemoryGiB: committed, diskFreeGiB: 200, committedDiskGiB: 60,

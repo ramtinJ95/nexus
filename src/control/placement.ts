@@ -25,8 +25,9 @@ type PlacementRegistry = Pick<Registry, "now"> & {
 type TallyRegistry = PlacementRegistry & { nodes: Pick<Registry["nodes"], "transitions">; threads: Pick<Registry["threads"], "deletesAskedOn"> };
 type WeighingRegistry = PlacementRegistry & { nodeMetrics: Pick<Registry["nodeMetrics"], "latestHealthSample"> };
 type WakeRegistry = Pick<Registry, "now"> & {
-  nodes: Pick<Registry["nodes"], "nodes">; placement: Pick<Registry["placement"], "reserved" | "holdFor" | "inLine">;
-  threads: Pick<Registry["threads"], "pylonsSpawningOn" | "pylonsWithThreadsAmong" | "bootHold">;
+  nodes: Pick<Registry["nodes"], "nodes">; nodeMetrics: Pick<Registry["nodeMetrics"], "latestHealthSample">;
+  placement: Pick<Registry["placement"], "reserved" | "holdFor" | "inLine">;
+  threads: Pick<Registry["threads"], "pylonsSpawningOn" | "pylonsWithThreadsAmong" | "bootHold" | "pylonsWithStatusOn">;
 };
 
 type Need = Pick<BootInputs, "image" | "resources" | "network" | "repo" | "dotfiles">;
@@ -162,17 +163,16 @@ export interface Queue { cap: PylonCap | null }
  * Why the node has no memory to boot or wake `p` now, or null. It counts what the node commits, the spawns in flight there
  * and the starts placed there. Committed memory never passes the node's: its swap is zram, which keeps a swapped-out
  * guest's pages in the same memory. Without a `queue` it counts no other pylon that waits to boot, so the first to be
- * ticked takes the room. With one, `p` waits for its owner's cap if they have one, and counts the pylons ahead of it in
- * its node's line.
+ * ticked takes the room. With one, `p` waits for its owner's cap if they have one, counts the pylons ahead of it in its
+ * node's line, and is held to the host's free memory as a start is.
  */
 export function wakeShort(registry: WakeRegistry, p: StoredPylon, o: NodeObservation, queue: Queue | null = null): string | null {
   const seen = new Map(o.pylons.map((s) => [s.pylonId, s]));
   const need = uncounted(p, seen.get(p.pylonId)).memoryGiB;
-  const held = (why: HeldFor | null, text: string | null) => { registry.placement.holdFor(p.pylonId, p.node, why); return text; };
-  if (need === 0) return held(null, null);
-  const running = queue === null ? [] : runningPylons(registry, p, o);
-  const capped = queue?.cap == null ? null : capShort(queue.cap, running);
-  if (capped !== null) return held("cap", capped);
+  if (need === 0) {
+    if (queue !== null) registry.placement.holdFor(p.pylonId, p.node, null);
+    return null;
+  }
   const c = o.capacity;
   // Asked on every pass of each pylon that waits for room, so it reads the spawns alone and not every pylon the node ever had.
   const spawning = registry.threads.pylonsSpawningOn(p.node).filter((pylon) => pylon.pylonId !== p.pylonId);
@@ -180,14 +180,30 @@ export function wakeShort(registry: WakeRegistry, p: StoredPylon, o: NodeObserva
   const reserved = registry.placement.reserved(p.node, p.pylonId).reduce((gib, r) => gib + r.memoryGiB, 0);
   // A held builder's room counts until the node reports it freed: this wait is what makes freeHeldRoom release its hold.
   const committed = c.committedMemoryGiB + inFlight + reserved;
-  const ahead = queue === null ? [] : lineAhead(registry, p, seen, new Set(spawning.map((s) => s.pylonId)), running);
-  const short = committed + ahead.reduce((gib, { pylon }) => gib + uncounted(pylon, seen.get(pylon.pylonId)).memoryGiB, 0) + need - c.memoryGiB;
-  if (short <= 0) return held(null, null);
   const why = `${p.node} has ${gib(committed)} of ${gib(c.memoryGiB)} GiB of memory committed, and the pylon needs ${need} GiB`;
-  if (queue === null) return why;
+  if (queue === null) return committed + need <= c.memoryGiB ? null : why;
+
+  const held = (as: HeldFor | null, text: string | null) => { registry.placement.holdFor(p.pylonId, p.node, as); return text; };
+  const read = registry.nodeMetrics.latestHealthSample(p.node);
+  const up = new Set([...o.pylons.filter(isUp).map((s) => s.pylonId), ...spawning.map((s) => s.pylonId)]);
+  // The node's open pylons and those its observation or health read names, which the line, the cap and free memory read.
+  const here = registry.threads.pylonsWithThreadsAmong(p.node, [...new Set([...seen.keys(), ...residentIn(read?.values ?? {}).keys(), ...up])]);
+  const running = [...here.filter(({ pylon }) => up.has(pylon.pylonId)).map(({ thread }) => ({ node: p.node, thread })), ...runningElsewhere(registry, p.node)];
+  const capped = queue.cap === null ? null : capShort(queue.cap, running);
+  if (capped !== null) return held("cap", capped);
+  const ahead = lineAhead(registry, p, here, seen, new Set(spawning.map((s) => s.pylonId)), running);
+  const aheadGiB = ahead.reduce((gib, { pylon }) => gib + uncounted(pylon, seen.get(pylon.pylonId)).memoryGiB, 0);
+  const free = freeMemory(registry, p.node, o, c, registry.now(), here.map(({ pylon }) => pylon));
+  const shorts = [
+    { short: committed + aheadGiB + need - c.memoryGiB, why },
+    ...free === null ? [] : [{ short: need - (free.availableGiB - free.untouchedGiB - inFlight - reserved - aheadGiB - memoryHeadroomGiB),
+      why: `${p.node} has ${gib(free.availableGiB)} GiB of memory free${free.untouchedGiB > 0 ? `, less ${gib(free.untouchedGiB)} GiB its pylons have yet to touch` : ""}, and the pylon needs ${need} GiB with ${memoryHeadroomGiB} GiB to spare` }],
+  ].sort((a, b) => b.short - a.short);
+  const worst = shorts[0]!;
+  if (worst.short <= 0) return held(null, null);
   const holders = running.filter((r) => r.node === p.node).map((r) => r.thread);
   return held("memory", [
-    `${why}, so it waits for memory, ${Math.ceil(short * 10) / 10} GiB short`,
+    `${worst.why}, so it waits for memory, ${Math.ceil(worst.short * 10) / 10} GiB short`,
     ...holders.length === 0 ? [] : [`. The room is held by ${holders.map(named).join(", ")}`],
     ...ahead.length === 0 ? [] : [`. Ahead of it in line: ${ahead.map(({ thread }) => named(thread)).join(", ")}`],
   ].join(""));
@@ -195,12 +211,10 @@ export function wakeShort(registry: WakeRegistry, p: StoredPylon, o: NodeObserva
 
 const named = (t: Thread) => `${t.owner}'s ${t.id} (${t.title})`;
 
-/** The threads whose pylons are up on a node, or have a spawn in flight, but `p`. */
-function runningPylons(registry: WakeRegistry, p: StoredPylon, o: NodeObservation): { node: NodeName; thread: Thread }[] {
-  return registry.nodes.nodes().flatMap((n) => {
-    const observed = n.name === p.node ? o : n.observation;
-    const up = new Set([...observed?.pylons.filter(isUp).map((s) => s.pylonId) ?? [], ...registry.threads.pylonsSpawningOn(n.name).map((s) => s.pylonId)]);
-    up.delete(p.pylonId);
+/** The threads whose pylons are up, or have a spawn in flight, on every node but `node`. */
+function runningElsewhere(registry: WakeRegistry, node: NodeName): { node: NodeName; thread: Thread }[] {
+  return registry.nodes.nodes().filter((n) => n.name !== node).flatMap((n) => {
+    const up = new Set([...n.observation?.pylons.filter(isUp).map((s) => s.pylonId) ?? [], ...registry.threads.pylonsSpawningOn(n.name).map((s) => s.pylonId)]);
     return up.size === 0 ? [] : registry.threads.pylonsWithThreadsAmong(n.name, [...up])
       .filter(({ pylon }) => up.has(pylon.pylonId)).map(({ thread }) => ({ node: n.name, thread }));
   });
@@ -217,14 +231,13 @@ function capShort(cap: PylonCap, running: readonly { thread: Thread }[]): string
 }
 
 /**
- * The pylons in `p`'s node's line for memory that go before it: those whose owner runs fewer pylons, and among equals
- * those that waited longer. A start that never booted has waited since it was made, which a restart keeps, and a wake
- * since the planner first held it.
+ * The pylons the planner last held in `p`'s node's line for memory that still wait there and go before it: those whose
+ * owner runs fewer pylons, then those that waited longer. A start that never booted has waited since it was made.
  */
-function lineAhead(registry: WakeRegistry, p: StoredPylon, seen: ReadonlyMap<PylonId, PylonObservation>, spawning: ReadonlySet<PylonId>, running: readonly { thread: Thread }[]) {
+function lineAhead(registry: WakeRegistry, p: StoredPylon, here: readonly { pylon: StoredPylon; thread: Thread }[], seen: ReadonlyMap<PylonId, PylonObservation>, spawning: ReadonlySet<PylonId>, running: readonly { thread: Thread }[]) {
   const now = registry.now();
-  const line = registry.threads.pylonsWithThreadsAmong(p.node, [...new Set([p.pylonId, ...registry.placement.inLine(p.node)])]);
-  const mine = line.find(({ pylon }) => pylon.pylonId === p.pylonId);
+  const inLine = new Set(registry.placement.inLine(p.node));
+  const mine = here.find(({ pylon }) => pylon.pylonId === p.pylonId);
   if (mine === undefined) return [];
   const place = ({ pylon, thread }: { pylon: StoredPylon; thread: Thread }) => ({
     runs: running.filter((r) => r.thread.owner === thread.owner).length,
@@ -233,8 +246,8 @@ function lineAhead(registry: WakeRegistry, p: StoredPylon, seen: ReadonlyMap<Pyl
   });
   const order = (a: ReturnType<typeof place>, b: ReturnType<typeof place>) => a.runs - b.runs || a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const at = place(mine);
-  return line.filter((w) => w !== mine && w.pylon.failed === null && !spawning.has(w.pylon.pylonId) && wantsToRun(w.thread, now)
-    && uncounted(w.pylon, seen.get(w.pylon.pylonId)).memoryGiB > 0)
+  return here.filter((w) => inLine.has(w.pylon.pylonId) && w !== mine && w.pylon.failed === null && !spawning.has(w.pylon.pylonId)
+    && wantsToRun(w.thread, now) && uncounted(w.pylon, seen.get(w.pylon.pylonId)).memoryGiB > 0)
     .map((w) => ({ ...w, place: place(w) })).filter((w) => order(w.place, at) < 0).sort((a, b) => order(a.place, b.place));
 }
 
@@ -363,7 +376,7 @@ const residentIn = (values: HealthSample["values"]) => new Map(Object.entries(va
  * last `freshReadMs`, or from a host that reports no memory. `among` is the node's pylons, or at least each one
  * the observation or the health read names, and without it the node's pylons are read once the health read counts.
  */
-function freeMemory(registry: WeighingRegistry, node: NodeName, o: NodeObservation, c: NodeCapacity, now: number, among?: readonly StoredPylon[]): { availableGiB: number; untouchedGiB: number; sampledAt: number } | null {
+function freeMemory(registry: Pick<WeighingRegistry, "nodeMetrics"> & { threads: Pick<Registry["threads"], "pylonsWithStatusOn"> }, node: NodeName, o: NodeObservation, c: NodeCapacity, now: number, among?: readonly StoredPylon[]): { availableGiB: number; untouchedGiB: number; sampledAt: number } | null {
   const read = registry.nodeMetrics.latestHealthSample(node);
   const availableGiB = read?.values.memAvailable;
   if (read == null || now - read.at > freshReadMs || availableGiB === undefined) return null;
