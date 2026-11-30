@@ -1011,9 +1011,6 @@ test("on a shared install the place a person's cap frees goes to their start tha
   await until("alice runs her one pylon", () => phase(a) === "running");
   const asked = [own("th-f00000000000", "first", now - 30_000), own("th-e00000000000", "second", now - 20_000), own("th-d00000000000", "third", now - 10_000)];
   await until("her three starts wait for her cap", () => asked.every((th) => /already runs 1 pylons/.test(registry.threads.bootHold(th.pylonId)?.why ?? "")));
-  await loop.wake(node);
-  assert.equal(registry.threads.bootHold(asked[2]!.pylonId)?.why, `${alice} already runs 1 pylons, and may run 1 at once: ${a.id} (a). Archiving one of them frees its place. Ahead of it for a place: ${asked[0]!.id} (first), ${asked[1]!.id} (second)`,
-    "her last start names the two she asked for before it");
   const before = fake.submitted.length;
   const booted = () => fake.submitted.slice(before).flatMap((job) => job.kind === "spawn" ? [job.pylonId] : []);
   for (let gone = a; booted().length < 3;) {

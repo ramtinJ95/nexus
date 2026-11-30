@@ -251,6 +251,29 @@ test("on a shared install a start no node has room for now is made and held, nam
   assert.equal(s.registry.threads.threads().length, 2, "the refused start made no thread");
 });
 
+test("on a shared install a person's place goes to their start that waited longest, though no pass has held it yet, and the one behind it names it", async (t) => {
+  const login = tailnet.alice.UserProfile!.LoginName as Person;
+  const people = peopleOf({ [login]: { role: "admin", pylonCap: 1 } });
+  const s = await testApi(t, { people });
+  s.callAs(alice);
+  assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
+  assert.equal((await s.call("POST", "/v1/images", testImage)).status, 201);
+  s.registry.images.setCurrentImage(testImage.id as ImageId);
+  observeNode(s, "rj-firebat", { total: 64, committed: 0 });
+  const start = async (claude: string) => {
+    const started = await s.call("POST", "/v1/threads", { project: "acme", claude });
+    assert.equal(started.status, 201, JSON.stringify(started.body));
+    return started.body as Thread;
+  };
+  const first = await start("first");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const second = await start("second");
+  assert.ok(second.createdAt > first.createdAt);
+  const why = (th: Thread) => wakeShort(s.registry, s.registry.threads.pylon(th.pylonId)!, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+  assert.equal(why(second), `${login} already runs 0 pylons, and may run 1 at once. Its places go first to ${first.id} (${first.title}), which waited longer`);
+  assert.equal(why(first), null, "her first start takes her one place");
+});
+
 /** A shared install whose alice runs a builder on rj-firebat, which has no memory left, and the review starts her builder's review makes. */
 async function fullReviewNode(t: import("node:test").TestContext) {
   const login = tailnet.alice.UserProfile!.LoginName as Person;

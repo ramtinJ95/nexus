@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # The live box of docs/multiplayer-plan.md's mp-22: on the stack started with people, alice, whose cap is the default of
 # two, starts three threads. Her third is held with the reason her `nexus show` gives, and boots once she archives one.
+# With `order`, the live box of mp-32: her cap is one, and she runs thread A, then starts B, then C, which her cap holds.
+# Once she archives A, B boots and C still waits. Thread IDs are random, so the planner's old order, by ID, passes one
+# run in two by chance: run it three times.
 # Exits 0 only if every step did what it should.
 set -euo pipefail
+mode=${1:-}
+case $mode in "" | order) ;; *) echo "cap check: the mode is order or none, not $mode" >&2; exit 2 ;; esac
 V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
 fail() { echo "cap check: $*" >&2; exit 1; }
 # Polls a CLI step every 3 s, for up to $2 s, until jq's filter $3 on its stdout is true.
@@ -16,13 +21,42 @@ until_json() {
 }
 
 # Named, so the trap takes down this run alone, and never one another caller has up.
-export NEXUS_VERIFY_RUN="cap-check-$(date +%Y%m%d-%H%M%S)-$$"
+export NEXUS_VERIFY_RUN="cap-check${mode:+-$mode}-$(date +%Y%m%d-%H%M%S)-$$"
 trap '"$V" down >&2 || true' EXIT
-NEXUS_VERIFY_PEOPLE=1 "$V" up
+NEXUS_VERIFY_PEOPLE=1 NEXUS_VERIFY_CAP=$([ "$mode" = order ] && echo 1 || true) "$V" up
 "$V" doctor
 # A shared start boots with its owner's own logins, so alice signs in first, with made-up tokens.
 printf '%s\n' "sk-ant-oat01-alice-made-up-$(date +%s)" | "$V" cli cap-login-claude -- login claude >/dev/null
 printf '%s\n' "ghp_verifyalice0$(date +%s)" | "$V" cli cap-login-github -- login github >/dev/null
+
+state() { "$V" cli "$1" -- show "$2" --json | jq -r '.pylon.actualState'; }
+order_line() {
+  A=$("$V" cli cap-order-start-a -- start --project spoon --claude "cap order: A" --json | jq -r .id)
+  until_json cap-order-running-a 120 '.pylon.actualState == "running"' show "$A"
+  B=$("$V" cli cap-order-start-b -- start --project spoon --claude "cap order: B" --json | jq -r .id)
+  until_json cap-order-held-b 60 '.pylon.held.why | test("^alice@example.com already runs 1 pylons, and may run 1 at once: ")' show "$B"
+  C=$("$V" cli cap-order-start-c -- start --project spoon --claude "cap order: C" --json | jq -r .id)
+  until_json cap-order-held-c 60 '.pylon.held.why | test("^alice@example.com already runs 1 pylons, and may run 1 at once: ")' show "$C"
+  "$V" cli cap-order-show-c -- show "$C" | grep '^held: '
+  order=$([[ "$B" < "$C" ]] && echo "B before C" || echo "C before B")
+  echo "cap check: alice runs $A and asked for $B, then $C, which sort by ID $order"
+
+  "$V" cli cap-order-archive-a -- archive "$A" --json >/dev/null
+  booted=
+  for _ in $(seq 1 40); do
+    [ "$(state cap-order-state-b "$B")" = running ] && booted=$B && break
+    [ "$(state cap-order-state-c "$C")" = running ] && booted=$C && break
+    sleep 3
+  done
+  [ -n "$booted" ] || fail "the place $A freed went to neither $B nor $C in 120 s"
+  # A pass or two more, in which a second boot would show that the cap of one let both through.
+  sleep 6
+  [ "$(state cap-order-state-c-after "$C")" != running ] || fail "the place $A freed went to $C, asked for after $B ($order)"
+  [ "$booted" = "$B" ] || fail "the place $A freed went to $booted"
+  until_json cap-order-c-waits 30 '.pylon.held.why | test("^alice@example.com already runs 1 pylons, and may run 1 at once: .*'"$B"'")' show "$C"
+  echo "cap check: once alice archived $A, $B, asked for first, booted and $C waits for her cap, whose place $B holds ($order)"
+}
+if [ "$mode" = order ]; then order_line; exit 0; fi
 T1=$("$V" cli cap-start-1 -- start --project spoon --claude "cap: one" --json | jq -r .id)
 T2=$("$V" cli cap-start-2 -- start --project spoon --claude "cap: two" --json | jq -r .id)
 until_json cap-running-1 120 '.pylon.actualState == "running"' show "$T1"

@@ -1,5 +1,5 @@
 import { sshRefusal, type BootInputs } from "../protocol/spawn.ts";
-import type { NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, Person, PylonId, ThreadId } from "../ids.ts";
 import { diskRefusal, keptFreeGiB } from "../disk-space.ts";
 import { heldSecrets, type NodeCapacity, type NodeObservation, type PylonObservation } from "../protocol/observations.ts";
 import { desiredPhase, isOpenStatus, wantsToRun } from "./reconcile.ts";
@@ -190,9 +190,10 @@ export function wakeShort(registry: WakeRegistry, p: StoredPylon, o: NodeObserva
   const up = new Set([...o.pylons.filter(isUp).map((s) => s.pylonId), ...spawning.map((s) => s.pylonId)]);
   // The node's open pylons, and those up or named by its health read, which the line, the cap and free memory read.
   const here = registry.threads.pylonsWithThreadsAmong(p.node, [...new Set([...up, ...residentIn(read?.values ?? {}).keys()])]);
-  const open = [...here.map(({ pylon, thread }) => ({ node: p.node, pylon, thread, up: up.has(pylon.pylonId), seen: seen.get(pylon.pylonId) })), ...openElsewhere(registry, p.node)];
-  const running = open.filter((w) => w.up);
-  const capped = queue.cap === null ? null : capShort(queue.cap, running, capAhead(registry, queue.cap, p, seen.get(p.pylonId), open));
+  const local = here.map(({ pylon, thread }): OpenPylon => ({ node: p.node, pylon, thread, up: up.has(pylon.pylonId), seen: seen.get(pylon.pylonId) }));
+  const running = [...local.filter((w) => w.up), ...runningElsewhere(registry, p.node)];
+  const capped = queue.cap === null ? null : capShort(queue.cap, running,
+    (cap) => capAhead(registry, cap, p, seen.get(p.pylonId), [...local, ...waitingElsewhere(registry, p.node, cap.person)]));
   if (capped !== null) return held("cap", capped);
   const ahead = lineAhead(registry, p, here, seen, new Set(spawning.map((s) => s.pylonId)), running);
   const aheadGiB = ahead.reduce((gib, { pylon }) => gib + uncounted(pylon, seen.get(pylon.pylonId)).memoryGiB, 0);
@@ -217,13 +218,23 @@ const named = (t: Thread) => `${t.owner}'s ${t.id} (${t.title})`;
 /** A node's open pylon, and whether it is up or has a spawn in flight there. */
 interface OpenPylon { node: NodeName; pylon: StoredPylon; thread: Thread; up: boolean; seen: PylonObservation | undefined }
 
-/** The open pylons, and those up or with a spawn in flight, of every node but `node`. */
-function openElsewhere(registry: WakeRegistry, node: NodeName): OpenPylon[] {
+/** The pylons that are up, or have a spawn in flight, on every node but `node`. */
+function runningElsewhere(registry: WakeRegistry, node: NodeName): OpenPylon[] {
   return registry.nodes.nodes().filter((n) => n.name !== node).flatMap((n) => {
     const seen = new Map(n.observation?.pylons.map((s) => [s.pylonId, s]) ?? []);
     const up = new Set([...n.observation?.pylons.filter(isUp).map((s) => s.pylonId) ?? [], ...registry.threads.pylonsSpawningOn(n.name).map((s) => s.pylonId)]);
-    return registry.threads.pylonsWithThreadsAmong(n.name, [...up])
-      .map(({ pylon, thread }) => ({ node: n.name, pylon, thread, up: up.has(pylon.pylonId), seen: seen.get(pylon.pylonId) }));
+    return up.size === 0 ? [] : registry.threads.pylonsWithThreadsAmong(n.name, [...up])
+      .filter(({ pylon }) => up.has(pylon.pylonId)).map(({ pylon, thread }) => ({ node: n.name, pylon, thread, up: true, seen: seen.get(pylon.pylonId) }));
+  });
+}
+
+/** `person`'s open pylons that are not up on every online node but `node`. */
+function waitingElsewhere(registry: WakeRegistry, node: NodeName, person: Person): OpenPylon[] {
+  return registry.nodes.nodes().filter((n) => n.name !== node && n.state === "online").flatMap((n) => {
+    const seen = new Map(n.observation?.pylons.map((s) => [s.pylonId, s]) ?? []);
+    const up = new Set([...n.observation?.pylons.filter(isUp).map((s) => s.pylonId) ?? [], ...registry.threads.pylonsSpawningOn(n.name).map((s) => s.pylonId)]);
+    return registry.threads.pylonsWithThreadsAmong(n.name, []).filter(({ pylon, thread }) => thread.owner === person && !up.has(pylon.pylonId))
+      .map(({ pylon, thread }) => ({ node: n.name, pylon, thread, up: false, seen: seen.get(pylon.pylonId) }));
   });
 }
 
@@ -241,17 +252,16 @@ const waitsForPlace = (registry: WakeRegistry, id: PylonId) => {
 const byWait = (a: { since: number; id: PylonId }, b: { since: number; id: PylonId }) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /**
- * The owner's pylons on online nodes that wait for a place under their cap and waited longer than `p`, so the place is
+ * The owner's pylons among `open` that wait for a place under their cap and waited longer than `p`, so the place is
  * theirs first. Read from the registry, so the first pass after a restart counts them before it ticks them. One the
  * planner held for anything else, as for memory or a secret, could not boot in the place, so it takes none of `p`'s.
  */
 function capAhead(registry: WakeRegistry, cap: PylonCap, p: StoredPylon, seen: PylonObservation | undefined, open: readonly OpenPylon[]): Thread[] {
   const now = registry.now();
-  const online = new Set(registry.nodes.nodes().flatMap((n) => n.state === "online" ? [n.name] : []));
   const mine = open.find((w) => w.pylon.pylonId === p.pylonId);
   if (mine === undefined) return [];
   const at = { since: waitedSince(registry, p, mine.thread, seen, now), id: p.pylonId };
-  return open.filter((w) => w !== mine && !w.up && online.has(w.node) && w.thread.owner === cap.person && w.pylon.failed === null
+  return open.filter((w) => w !== mine && !w.up && w.thread.owner === cap.person && w.pylon.failed === null
     && desiredPhase(w.thread, now) === "running" && uncounted(w.pylon, w.seen).memoryGiB > 0
     && waitsForPlace(registry, w.pylon.pylonId))
     .map((w) => ({ thread: w.thread, place: { since: waitedSince(registry, w.pylon, w.thread, w.seen, now), id: w.pylon.pylonId } }))
@@ -260,17 +270,17 @@ function capAhead(registry: WakeRegistry, cap: PylonCap, p: StoredPylon, seen: P
 
 /**
  * Why the owner may not boot or wake a pylon now: they already run as many pylons as their cap, or their pylons that
- * waited longer take the places left. A pylon that waits to boot holds nothing, so only those ahead of it hold it back.
+ * waited longer take the places left. A pylon that waits to boot holds nothing, so only those ahead of it hold it back,
+ * and they are read only while the owner has a place left.
  */
-function capShort(cap: PylonCap, running: readonly { thread: Thread }[], ahead: readonly Thread[]): string | null {
+function capShort(cap: PylonCap, running: readonly { thread: Thread }[], aheadOf: (cap: PylonCap) => Thread[]): string | null {
   const owned = running.filter(({ thread }) => thread.owner === cap.person).map(({ thread }) => thread);
-  if (owned.length + ahead.length < cap.pylons) return null;
   const listed = (threads: readonly Thread[]) => threads.map((t) => `${t.id} (${t.title})`).join(", ");
-  return [
-    `${cap.person} already runs ${owned.length} pylons, and may run ${cap.pylons} at once`,
-    ...owned.length === 0 ? [] : [`: ${listed(owned)}. Archiving one of them frees its place`],
-    ...ahead.length === 0 ? [] : [`. Ahead of it for a place: ${listed(ahead)}`],
-  ].join("");
+  const runs = `${cap.person} already runs ${owned.length} pylons, and may run ${cap.pylons} at once`;
+  if (owned.length >= cap.pylons) return `${runs}: ${listed(owned)}. Archiving one of them frees its place`;
+  const ahead = aheadOf(cap);
+  if (owned.length + ahead.length < cap.pylons) return null;
+  return `${runs}${owned.length === 0 ? "" : `: ${listed(owned)}`}. Its places go first to ${listed(ahead)}, which waited longer`;
 }
 
 /**
