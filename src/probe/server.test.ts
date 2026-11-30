@@ -2228,9 +2228,15 @@ test("stalled controller RPCs cannot hold healthy pylon facts or pile up behind 
   assert.equal(late.git, null, "late replies do not overwrite the timed-out snapshot or its cache");
   recovering = true;
   fake.pylons.set(stalled, { pylonId: stalled, vm: "running", checkpoint: null, image, bootedAt: "2027-01-01T00:01:00Z" });
-  const recovered = (await snapshot()).find((p) => p.pylonId === stalled)!;
-  assert.ok(recovered.phase === "running");
-  assert.deepEqual(recovered.git, facts);
+  // No snapshot waits for a read that was late, so one may go without it, and the read's answer asks for the snapshot that carries it (pylon-facts.test.ts).
+  for await (const event of client.observe(AbortSignal.timeout(60_000))) {
+    assert.ok(event.type === "snapshot");
+    const recovered = event.observation.pylons.find((p) => p.pylonId === stalled)!;
+    assert.ok(recovered.phase === "running");
+    if (recovered.git === null) continue;
+    assert.deepEqual(recovered.git, facts);
+    break;
+  }
 });
 
 async function shutdownFile(t: import("node:test").TestContext): Promise<string> {
