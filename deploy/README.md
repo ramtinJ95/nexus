@@ -76,7 +76,7 @@ Only root can read firewalld's rules on Fedora, so `deploy/install.sh --check` w
 
 ### Node 26 on Fedora
 
-Fedora 44 ships Node 20, 22 and 24. Their packages own `/usr/bin/node` and `/usr/bin/npm`. NodeSource's package ships the same paths, and nobody has shown that it installs beside them. So on a `dnf` machine the installer names nodejs.org's archive: install Node 26 under `/usr/local`, with `node`, `npm` and `npx` in `/usr/local/bin`. That directory comes first in the units' `PATH`, Fedora's own Node stays in `/usr/bin` for whatever else uses it, and `dnf` does not update the archive. Check the archive against the `SHASUMS256.txt` published beside it before you unpack it.
+Fedora 44 ships Node 20, 22 and 24. Their packages own `/usr/bin/node` and `/usr/bin/npm`. NodeSource's package ships the same paths, and nobody has shown that it installs beside them. So on a `dnf` machine the installer names nodejs.org's archive: install Node 26 under `/usr/local`, with `node`, `npm` and `npx` in `/usr/local/bin`. That directory comes first in the units' `PATH`, Fedora's own Node stays in `/usr/bin` for whatever else uses it, and `dnf` does not update the archive. Check the archive against the `SHASUMS256.txt` published beside it before you unpack it. The archive's `node` needs `libatomic`, which Fedora Server 44 does not install, so run `sudo dnf install -y libatomic` too. Without it `node` does not start, and the installer's check prints the loader's message.
 
 Fedora's QEMU package is `qemu-system-x86-core`, which holds `qemu-system-x86_64`, and `qemu-img`.
 
@@ -619,7 +619,7 @@ sudo usermod --append --groups docker nexus
 sudo systemctl restart nexus-probe
 ```
 
-Without it, `nexus image build` fails with Docker's permission error in its reason. The build also reaches GitHub and npm, and keeps Docker and Gondolin caches under `/var/lib/nexus`, the probe user's home.
+Without it, `nexus image build` fails with Docker's permission error in its reason. The build also reaches GitHub and npm, and keeps Docker and Gondolin caches under `/var/lib/nexus`, the probe user's home. It packs the guest's initramfs with `cpio` and `lz4`. Fedora Server 44 lacks `lz4`, so run `sudo dnf install -y lz4` there, or the build fails with `lz4: command not found`.
 
 ### Build by hand
 

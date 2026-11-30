@@ -28,6 +28,8 @@ uid() { id -u; }
 kernel() { uname -s; }
 systemd_booted() { [ -d /run/systemd/system ]; }
 in_service_path() { PATH=$service_path command -v "$1" >/dev/null; }
+# What a node that does not start says, such as the library the loader misses.
+node_refusal() { PATH=$service_path node --version 2>&1 | head -n 1; }
 kvm_device() { [ -c /dev/kvm ]; }
 kvm_device_group() { stat -c %G /dev/kvm; }
 machine() { uname -m; }
@@ -195,7 +197,10 @@ check_prerequisites() {
     # Fedora's own nodejs owns /usr/bin/node, and NodeSource's package is not shown to install beside it.
     *) node_fix="Install Node 26 from https://nodejs.org/en/download into /usr/local." ;;
   esac
-  if [ "$major" = none ] || [ "$major" -lt 26 ]; then
+  if [ "$major" = none ] && in_service_path node; then
+    # nodejs.org's archive links libatomic, which Fedora Server 44 does not install.
+    miss "The node in $service_path does not start: $(node_refusal)" "If it names libatomic.so.1, install the library: sudo dnf install -y libatomic. Otherwise install Node 26 again."
+  elif [ "$major" = none ] || [ "$major" -lt 26 ]; then
     miss "Node 26 or newer must be in $service_path, found $major." "$node_fix"
   elif ! in_service_path npm; then
     # NodeSource's package and nodejs.org's archive both bring npm, so it goes missing only with a Node from elsewhere.
