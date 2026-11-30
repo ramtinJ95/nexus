@@ -52,6 +52,7 @@ export function placementMemory(clock: () => number) {
       if (why === null) held.delete(pylonId);
       else held.set(pylonId, { node, for: why });
     },
+    heldFor: (pylonId: PylonId): HeldFor | null => held.get(pylonId)?.for ?? null,
     heldForCap: (pylonId: PylonId) => held.get(pylonId)?.for === "cap",
     /** The pylons the planner last held in `node`'s line for memory. Some may have booted or stopped wanting to since. */
     inLine: (node: NodeName) => [...held].flatMap(([id, h]) => h.node === node && h.for === "memory" ? [id] : []),

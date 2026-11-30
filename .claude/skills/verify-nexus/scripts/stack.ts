@@ -19,6 +19,8 @@
  * With NEXUS_VERIFY_PEOPLE=1, control.json names `people` in place of `callers`: alice is an admin and bob an engineer, each
  * admitted by their tailnet login, and each owns the threads they start. Without it the install is solo, as before.
  *
+ * With NEXUS_VERIFY_CAP=<n> as well, alice may run n pylons at once in place of the default.
+ *
  * With NEXUS_VERIFY_HOLDS=1, each pylon that is not stopped holds the memory its boot asked for, as a VM pylon does, so the
  * node runs short once its pylons fill its memory. Docker's own backend reserves nothing, so without it no node is ever full.
  *
@@ -105,6 +107,12 @@ const shared = (() => {
   if (v === undefined || v === "") return false;
   if (v !== "1") throw new Error(`NEXUS_VERIFY_PEOPLE must be 1 or unset, not ${JSON.stringify(v)}`);
   return true;
+})();
+const aliceCap = (() => {
+  const v = process.env.NEXUS_VERIFY_CAP;
+  if (v === undefined || v === "") return undefined;
+  if (!shared || !/^[1-9][0-9]*$/.test(v)) throw new Error(`NEXUS_VERIFY_CAP must be a positive integer, with NEXUS_VERIFY_PEOPLE=1, not ${JSON.stringify(v)}`);
+  return Number(v);
 })();
 const holds = (() => {
   const v = process.env.NEXUS_VERIFY_HOLDS;
@@ -385,7 +393,7 @@ const controlPlane = await startControlPlane({
   nodes: [{ name: node, tailnetHost: "127.0.0.1", tailnetNodeId: probeId }],
   imageBuildNode: node,
   releaseBranch: defaultReleaseBranch,
-  ...shared ? { people: { [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" } }
+  ...shared ? { people: { [tailnet.alice.UserProfile!.LoginName]: aliceCap === undefined ? "admin" : { role: "admin", pylonCap: aliceCap }, [tailnet.bob.UserProfile!.LoginName]: "engineer" } }
     : { callers: [tailnet.alice.Node.StableID, tailnet.bob.Node.StableID] },
   // Over HTTPS with the stand-in, so a review's check, which goes only to a node that can boot it, needs no git SSH key.
   dotfiles: { repo: reviews ? reviewUrl : verifyRepo, ref: "main" },
