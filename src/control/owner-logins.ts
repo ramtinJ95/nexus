@@ -22,12 +22,16 @@ import type { FrozenSetup, SetupStore } from "./setups.ts";
 import type { OwnerReach } from "./project.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
+import type { StoredPylon } from "./thread-store.ts";
 
 type OwnerRegistry = Pick<Registry, "threads">;
 
 const loginNames: Record<LoginKind, string> = { claude: "Claude", github: "GitHub" };
 const kinds = Object.keys(ownerGrants) as LoginKind[];
 const loginValue = (owned: Owned, kind: LoginKind) => kind === "claude" ? owned.claude : owned.github?.token;
+/** What a removed owner's pylon holds in place of each of their values, which no service takes as a token. */
+export const ownerLeftValue = "nexus-owner-left-people";
+const ownerGrantNames = (pylon: Pick<StoredPylon, "boot">) => pylon.boot.network.secrets.flatMap((grant) => grant.owner === true ? [grant.name] : []);
 const kindOf = (name: string) => kinds.find((kind) => ownerGrants[kind].name === name);
 /** The owner's value of the owner grant `name`: a login's token, or their own secret of that name. */
 function valueOf(owned: Owned, name: string): string | undefined {
@@ -61,7 +65,7 @@ export interface OwnerLogins {
   close(): Promise<void>;
 }
 
-export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "putBundle">>; log: Log }): OwnerLogins {
+export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "dropPylonSecrets" | "putBundle">>; log: Log }): OwnerLogins {
   const { registry, logins, setups, probes, log } = options;
   /** Each node's latest snapshot, numbered in the order they arrive, so a handoff is judged only by one that came after it. */
   const latest = new Map<NodeName, { seq: number; observation: Pick<NodeObservation, "probeBootId" | "pylons"> }>();
@@ -70,13 +74,16 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
    * Per node and probe boot: the pylons whose values are known to be in use, and those handed and waiting on a later
    * snapshot, with the boot the pylon was running on when the handoff began, if it ran.
    */
-  const state = new Map<NodeName, { bootId: string; settled: Set<PylonId>; handed: Map<PylonId, { afterSeq: number; runningBoot: string | null }> }>();
+  const state = new Map<NodeName, { bootId: string; settled: Set<PylonId>; handed: Map<PylonId, { afterSeq: number; runningBoot: string | null }>; missing: Map<PylonId, string> }>();
   const flights = new Map<NodeName, SingleFlight>();
 
-  /** Whether the value of each owner grant `names` gives reached the probe. Each one the owner has since removed is left out and logged by name. */
-  async function hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned, names: readonly string[]): Promise<boolean> {
+  /**
+   * Whether the value of each owner grant `names` gives reached the probe, and none was missing. Each one the owner has
+   * since removed is left out and logged by name, unless `quiet`.
+   */
+  async function hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned, names: readonly string[], quiet = false): Promise<"complete" | "missing" | "failed"> {
     const probe = probes.get(node);
-    if (probe === undefined) return false;
+    if (probe === undefined) return "failed";
     const missing = names.filter((name) => valueOf(owned, name) === undefined);
     try {
       for (const name of names) {
@@ -85,9 +92,34 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
       }
     } catch (err) {
       log(`handing ${owner}'s logins to ${pylonId} on ${node} failed: ${(err as Error).message}`);
-      return false;
+      return "failed";
     }
-    if (missing.length > 0) log(`${pylonId} on ${node} has no ${missing.map(labelOf).join(" or ")} of ${owner}'s, which they removed`);
+    if (missing.length === 0) return "complete";
+    if (!quiet) log(`${pylonId} on ${node} has no ${missing.map(labelOf).join(" or ")} of ${owner}'s, which they removed`);
+    return "missing";
+  }
+
+  /**
+   * Whether `node`'s probe holds none of `owner`'s values for `pylonId`, once they left people. Each of the pylon's
+   * owner grants `names` is first overwritten with `ownerLeftValue`, which the probe swaps into a pylon still running,
+   * so its requests carry no token of theirs, and then the probe forgets them. A probe too old to forget holds only
+   * the overwrites.
+   */
+  async function drop(node: NodeName, pylonId: PylonId, owner: Person, names: readonly string[]): Promise<boolean> {
+    const probe = probes.get(node);
+    if (probe === undefined) return false;
+    try {
+      for (const name of names) await probe.putPylonSecret(pylonId, name, ownerLeftValue);
+      await probe.dropPylonSecrets(pylonId);
+    } catch (err) {
+      if (!(err instanceof ProbeHttpError && err.status === 404)) {
+        log(`${node}'s probe could not forget ${owner}'s values for ${pylonId}, and is asked again at its next snapshot: ${(err as Error).message}`);
+        return false;
+      }
+      log(`${node}'s probe cannot forget values, so it needs this release of Nexus on its probe. It holds no value of ${owner}'s for ${pylonId}, each overwritten with ${ownerLeftValue}`);
+      return true;
+    }
+    log(`${node}'s probe forgot ${owner}'s values for ${pylonId}, as ${owner} left people`);
     return true;
   }
 
@@ -100,11 +132,15 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
     const at = latest.get(node);
     if (at === undefined) return;
     const { seq: now, observation } = at;
-    if (state.get(node)?.bootId !== observation.probeBootId) state.set(node, { bootId: observation.probeBootId, settled: new Set(), handed: new Map() });
-    const { settled, handed } = state.get(node)!;
+    if (state.get(node)?.bootId !== observation.probeBootId) state.set(node, { bootId: observation.probeBootId, settled: new Set(), handed: new Map(), missing: new Map() });
+    const { settled, handed, missing } = state.get(node)!;
     const seen = new Map(observation.pylons.map((p) => [p.pylonId, p]));
     for (const { pylon, thread } of registry.threads.pylonsWithThreadsOn(node)) {
       const { pylonId } = pylon;
+      if (thread.ownerLeft === true) {
+        if (!settled.has(pylonId) && await drop(node, pylonId, thread.owner, ownerGrantNames(pylon))) settled.add(pylonId);
+        continue;
+      }
       if (thread.status === "deleted" || settled.has(pylonId) || !ownerBoot(pylon.boot)) continue;
       const observed = seen.get(pylonId);
       const runningBoot = observed?.phase === "running" ? observed.bootedAt : null;
@@ -121,8 +157,13 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         log(`${thread.owner}'s logins for ${pylonId} could not be read: ${(err as Error).message}`);
         continue;
       }
-      const names = pylon.boot.network.secrets.flatMap((grant) => grant.owner === true ? [grant.name] : []);
-      if (await hand(node, pylonId, thread.owner, owned, names)) handed.set(pylonId, { afterSeq: seq, runningBoot });
+      const names = ownerGrantNames(pylon);
+      // A handoff that lacked a login is handed again once the owner stores one, so it still reaches the pylon.
+      const lacking = names.filter((name) => valueOf(owned, name) === undefined).join();
+      if (missing.get(pylonId) === lacking) continue;
+      const handoff = await hand(node, pylonId, thread.owner, owned, names, missing.has(pylonId));
+      if (handoff === "missing") missing.set(pylonId, lacking);
+      if (handoff === "complete") handed.set(pylonId, { afterSeq: seq, runningBoot });
     }
   }
 

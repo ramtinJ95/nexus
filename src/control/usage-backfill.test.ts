@@ -8,7 +8,8 @@ import type { Thread } from "./thread-store.ts";
 import { addThread as addTestThread, observeNode, seedRegistry, testRegistry } from "../test-support/registry-kit.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskMs, desiredPhase, diskKept, envelope } from "./reconcile.ts";
-import type { ImageId, JobId, LiveHash, NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { ImageId, JobId, LiveHash, NodeName, Person, PylonId, ThreadId } from "../ids.ts";
+import { peopleOf } from "./people.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { defaultBootedAt, runningPylon, stoppedPylon, tempDir, testCapacity } from "../test-support/kit.ts";
 import { polled } from "../test-support/service-kit.ts";
@@ -657,4 +658,43 @@ test("an archive whose settle waits says why: its node is offline, or has no roo
   assert.equal(registry.threads.thread(offline.id)!.settleWaiting, "rj-firebat is offline");
   assert.match(registry.threads.thread(full.id)!.settleWaiting!, /^infra-testbench would have .* GiB of memory left with it up/);
   assert.equal(registry.usage.settleHold(), null);
+});
+
+test("an archive whose owner left people is never woken for reading, by a settle, a held read or a run, and its usage is recorded unread", async (t) => {
+  let now = Date.now() - archivedDiskMs;
+  const registry = seedRegistry(testRegistry(t, join(dir, `${randomUUID()}.db`), () => now), { nodes: [n1, n2] });
+  const alice = "alice@example.com" as Person;
+  const bob = "bob@example.com" as Person;
+  const owned = (node: NodeName, title: string, owner: Person) => {
+    const { id } = addTestThread(registry, { node, boot: { image }, thread: { title, owner, createdAt: 1_000 + created++, lastHumanActivityAt: 0 } });
+    registry.threads.setThreadStatus(id, "archived");
+    return registry.threads.thread(id)!;
+  };
+  const bobs = owned(n1, "bob's", bob);
+  now = Date.now();
+  observe(registry, n1, [[bobs.pylonId, "stopped"]]);
+  backfill(t, registry);
+  await settling(registry, bobs, "reading");
+  assert.equal(desired(registry, bobs), "reading", "while bob is in people, his archive is woken for reading");
+
+  registry.threads.admitOwners(peopleOf({ [alice]: "admin" }));
+  await released(registry);
+  assert.notEqual(desired(registry, bobs), "reading", "a read held for him when he left lets his pylon go");
+  await until("bob's usage is recorded unread", () => registry.threads.thread(bobs.id)!.usageUnread, (u) => u !== undefined);
+  assert.equal(registry.threads.thread(bobs.id)!.usageUnread, `its owner ${bob} left control.json's people, and no wake boots their pylon`);
+
+  const alices = owned(n2, "alice's", alice);
+  observe(registry, n2, [[alices.pylonId, "stopped"]]);
+  await settling(registry, alices, "reading");
+  assert.equal(desired(registry, bobs), "deleted", "the settles go on for alice and never wake bob's pylon, whose disk goes at its 24 hours with his usage unread");
+  observe(registry, n2, [[alices.pylonId, "running"]]);
+  await settling(registry, alices, "pausing");
+  observe(registry, n2, [[alices.pylonId, "stopped"]]);
+  await released(registry);
+
+  const run = backfill(t, registry);
+  run.job.start();
+  await until("the run skips bob's archive", () => row(registry, bobs)?.state, (s) => s === "skipped");
+  assert.equal(row(registry, bobs)!.reason, `its owner ${bob} left control.json's people, and no wake boots their pylon`, "the run says why");
+  assert.notEqual(desired(registry, bobs), "reading", "and a backfill run never wakes it");
 });

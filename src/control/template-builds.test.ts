@@ -50,6 +50,7 @@ function fakeProbe() {
     manifest: () => Promise.reject(new Error("unused")),
     putSecret: () => Promise.reject(new Error("unused")),
     putPylonSecret: () => Promise.reject(new Error("unused")),
+    dropPylonSecrets: () => Promise.reject(new Error("unused")),
     putPeers: () => Promise.reject(new Error("unused")),
     putBundle: () => Promise.reject(new Error("unused")),
     health: () => Promise.reject(new Error("unused")),

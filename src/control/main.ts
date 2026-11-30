@@ -56,6 +56,7 @@ import { loadImageRecipe } from "../image/recipe.ts";
 import { runningCommit } from "../deploy/health.ts";
 import { chatgptTokenHandoff } from "./chatgpt-token.ts";
 import { ownerLogins } from "./owner-logins.ts";
+import { archiveOwnersLeft, retryFailedOfOwnersLeft } from "./owners-left.ts";
 import { isDraining, turnGate } from "./drain.ts";
 import { checkEveryMs, healthPasses, runDoctor, servedCertificate } from "./doctor-run.ts";
 import { backedUpAt, readBackupStatus } from "./backup-status.ts";
@@ -192,6 +193,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   for (const node of [...config.nodes, ...registry.nodes.joinedNodes()]) if (!probeMap.has(node.name)) connect(node);
   const services = startServices();
   const people = peopleOf(config.people);
+  archiveOwnersLeft(registry, people, log);
   // The harness's ChatGPT login is the install's one, so a shared install hands it to no probe.
   const handoff = services.start(chatgptToken === undefined || people.shared ? null : { everyMs: 60_000, ...chatgptTokenHandoff({ probes: () => [...probeMap.values()], token: chatgptToken }) });
   const logins = loginStore(personStore(config.harness.credentials));
@@ -203,6 +205,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     onSnapshot(node, observation) {
       handoff?.observed(observation);
       owners?.observed(node, observation);
+      if (people.shared) retryFailedOfOwnersLeft(registry, node, observation, log);
       peers.observed(node, observation.probeBootId);
     },
   }));

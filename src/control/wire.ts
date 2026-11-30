@@ -84,6 +84,8 @@ export interface ThreadSaid {
   guest: string | null;
   disk: string | null;
   usage: string | null;
+  /** Why the thread stays archived while its owner is out of control.json's people. */
+  ownerLeft: string | null;
   /** A paused session's state. */
   paused: string;
   prWatch: string;
