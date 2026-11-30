@@ -16,6 +16,7 @@ This repository is public. Do not commit any output of these checks, and do not 
 | [6. A Claude token from the team subscription](#6-a-claude-token-from-the-team-subscription) | A laptop signed in to the team subscription | An item under "What stays unproven" | 5 minutes |
 | [7. The host firewall, SELinux, and swap](#7-the-host-firewall-selinux-and-swap) | The office machine, and a laptop on the tailnet | Whether laptops can reach the control plane after `ops-3`, and two items under "What stays unproven" | 10 minutes |
 | [8. A template build of a private repository](#8-a-template-build-of-a-private-repository) | The office machine after `ops-3`, and a laptop with `nexus` | The live box of `mp-35` | 20 minutes |
+| [9. Codex on an engineer's ChatGPT login](#9-codex-on-an-engineers-chatgpt-login) | The office machine after `ops-3`, and two laptops with `nexus` | The live box of `mp-13` | 20 minutes, then a wait for one refresh |
 
 Checks 1, 4, and 5 matter most. If time is short, do those.
 
@@ -297,6 +298,32 @@ sudo grep -a -c -F -- "$TOKEN" /var/tmp/tpl.raw; sudo rm /var/tmp/tpl.raw
 
 Afterwards remove the project, delete the branch `mp-35-check`, and revoke the token, or keep it as the node's read-only `GH_TOKEN` and say so.
 
+## 9. Codex on an engineer's ChatGPT login
+
+This is the live box of `mp-13`. It runs only once `ops-3` has installed Nexus on the office machine and `mp-13` has merged, because the token reaches Codex only in a VM pylon, where the edge swaps the placeholder. It needs a real ChatGPT account for the first person, whom the steps call alice, and a second person with no ChatGPT login, whom they call bob. It signs alice in, so it is the one check on this page that stores a ChatGPT login.
+
+The script `.claude/skills/verify-nexus/scripts/codex-check install` runs every step below. `NEXUS_ALICE` and `NEXUS_BOB` are each person's `nexus` command, and `NEXUS_CONTROL_LOG` reads the control plane's log, `journalctl -u nexus-control -o cat --since` by default, so run it on the office machine or point it at that log.
+
+```sh
+NEXUS_ALICE=nexus NEXUS_BOB="ssh bob-laptop nexus" .claude/skills/verify-nexus/scripts/codex-check install <project>
+```
+
+By hand, the steps are these. Alice runs `nexus login chatgpt`, opens the URL it prints, approves, and pastes the address the browser lands on, which starts with `http://127.0.0.1:1455/auth/callback` and fails to load. Then each person starts a thread on a project, and alice asks Codex in her pylon one question.
+
+```sh
+nexus login chatgpt
+nexus logins
+nexus start --project <project> --claude "codex check"
+nexus exec <alice's thread> 'cd ~/workspace/repo && codex exec --skip-git-repo-check -s read-only "Reply with the single word: pong" </dev/null'
+```
+
+- [ ] `nexus logins` shows `chatgpt` as `set`, and Codex answers `pong`.
+- [ ] The token readable inside alice's guest is the placeholder: `nexus exec <alice's thread> 'v=$NEXUS_CHATGPT_TOKEN; echo ${#v} $(printf %s "$v" | tr -cd . | wc -c)'` prints a length and a dot count that is not 2, so it is no JWT, and `~/.codex` holds no JWT.
+- [ ] Bob's pylon holds no ChatGPT token: from it, `curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $NEXUS_CHATGPT_TOKEN" https://api.openai.com/v1/models` prints `401`, and the same from alice's prints `200`.
+- [ ] Once the control plane's log says `refreshed <alice>'s ChatGPT login`, a second question to Codex in her pylon still gets `pong`. The token's lifetime is not known, so this wait can be long.
+
+Afterwards alice runs `nexus logout chatgpt`, or keeps her login and says so.
+
 ## What to bring back
 
 - [ ] `~/nexus-office-machine.txt`, `~/nexus-install-check.txt`, and `~/nexus-office-network.txt` from the office machine.
@@ -309,6 +336,7 @@ Afterwards remove the project, delete the branch `mp-35-check`, and revoke the t
 - [ ] The number of pylons that fit.
 - [ ] `~/nexus-office-host.txt`, and what the laptop printed in check 7.
 - [ ] For check 8, which boxes held, and the count the search printed.
+- [ ] For check 9, which boxes held, and how long the wait for the refresh took.
 
 ## Not for today
 
