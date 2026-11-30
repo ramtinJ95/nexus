@@ -434,3 +434,23 @@ test("a logout while a refreshed token is on its way still reaches the pylons, w
   const last = new Map(p.handed().map((put) => put.split(" ") as [string, string]));
   assert.deepEqual(Object.fromEntries(last), { [p.pylons.bobRunning]: chatgptSignedOut, [p.pylons.bobStopped]: chatgptSignedOut });
 });
+
+test("a logout while a refreshed token is on its way reaches the pylons of an owner who lacks another login too", async (t) => {
+  const p = await threePeoplesPylons(t);
+  await p.logins.remove(bob, "claude");
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-1", 60));
+  await p.snapshot();
+  await p.snapshot();
+  p.handed();
+  const release = p.hold();
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-2", 60));
+  p.owners.chatgptChanged(bob);
+  await new Promise((resolve) => setImmediate(resolve));
+  await p.logins.remove(bob, "chatgpt");
+  p.owners.chatgptChanged(bob);
+  release();
+  await p.owners.close();
+  for (let i = 0; i < 3; i++) await p.snapshot();
+  const last = new Map(p.handed().map((put) => put.split(" ") as [string, string]));
+  assert.deepEqual(Object.fromEntries(last), { [p.pylons.bobRunning]: chatgptSignedOut, [p.pylons.bobStopped]: chatgptSignedOut });
+});

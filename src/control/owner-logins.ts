@@ -188,9 +188,10 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
       const lacking = names.filter((name) => valueOf(owned, name) === undefined).join();
       if (missing.get(pylonId) === lacking) continue;
       const handoff = await hand(node, pylonId, thread.owner, owned, names, missing.has(pylonId));
+      // A change while this handoff ran asked for another run, which hands the value now stored, so neither outcome counts.
+      if ((changes.get(thread.owner) ?? 0) !== change) continue;
       if (handoff === "missing") missing.set(pylonId, lacking);
-      // A change while this handoff ran asked for another run, which hands the value now stored.
-      if (handoff === "complete" && (changes.get(thread.owner) ?? 0) === change) handed.set(pylonId, { afterSeq: seq, runningBoot });
+      if (handoff === "complete") handed.set(pylonId, { afterSeq: seq, runningBoot });
     }
   }
 
