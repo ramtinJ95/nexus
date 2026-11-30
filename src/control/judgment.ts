@@ -226,7 +226,8 @@ export function judgmentPass(options: {
     if (pylon.submitted !== null) return { refused: `a job for it is in flight on ${pylon.node}` };
     const { best, weighed } = weighNodes(registry, pylon.boot, pylon.node);
     if (best === null) return { refused: weighed.length === 0 ? "Nexus has no other node" : `no other node can run it: ${refusals(weighed)}` };
-    if (carried !== null && carried.held === null && !registry.nodes.nodes().some((n) => n.name !== best && n.state === "online" && n.observation?.artifacts.includes(carried.id) === true)) {
+    // The new node's own copy serves as well as one the planner copies from another node.
+    if (carried !== null && carried.held === null && !registry.nodes.nodes().some((n) => n.state === "online" && n.observation?.artifacts.includes(carried.id) === true)) {
       return { refused: `bundle ${carried.id} of ${carried.person}, the plugins and skills it boots with, is on no online node, and Nexus no longer holds it because ${carried.person} synced another setup since. Start a new thread, which takes the current setup` };
     }
     return { to: best, weighed };

@@ -236,6 +236,14 @@ test("a pylon whose bundle neither the control plane nor an online node holds is
   assert.deepEqual(w.registry.questions.question(`judgment:${j.failure}`)!.options, ["Retry", "Leave it failed"], "no move is offered");
   assert.deepEqual(puts, []);
 
+  // Once node-b, where it would move to, reports holding the bundle from an earlier start, a move needs no copy.
+  const there = builder(w.registry, "th-there", { firstBoot: "template", bundle: true });
+  observeNode(w.registry, { node: nodeB, artifacts: [image, bundleId] });
+  fail(w.registry, there, brokenWith("retry-elsewhere"), 0);
+  await w.until(() => phaseOf(w, there) === "done");
+  assert.equal(w.registry.threads.pylon(`pylon-${there}` as PylonId)!.node, nodeB);
+  observeNode(w.registry, { node: nodeB, artifacts: [image] });
+
   // Once node-a, where it failed, reports holding the bundle, a move can copy it from there.
   const other = builder(w.registry, "th-copy", { firstBoot: "template", bundle: true });
   observeNode(w.registry, { node: nodeA, artifacts: [image, bundleId] });

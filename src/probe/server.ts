@@ -113,8 +113,6 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   const streamTiming = options.streamTiming ?? { startMs: streamAnswerMs - 2_000, hangUpMs: 10_000 };
   const peerAddress = options.peerAddress ?? ((peer: NodeName) => ({ host: peer, port: probePort }));
   const bootId = randomUUID();
-  /** Each bundle's put in progress, so a second put of the same ID waits for it rather than importing into the same staging paths. */
-  const bundlePuts = new Map<string, Promise<unknown>>();
   const log = options.log ?? console.error;
   const nodeShutdown = await probeShutdown(options.shutdownFile, log);
   if (backend.eventJournal !== null) await mkdir(dirname(backend.eventJournal), { recursive: true, mode: 0o700 });
@@ -439,27 +437,20 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
         req.resume();
         return send(res, 400, `the put of ${JSON.stringify(bundle)} carries the manifest of ${manifest.id}, and only a bundle is put`);
       }
-      const put = (bundlePuts.get(bundle) ?? Promise.resolve()).catch(() => {}).then(async () => {
-        const held = await backend.artifacts.manifest(bundle);
-        if (held !== null) {
-          req.resume();
-          return held.sha256 === manifest.sha256 ? void res.writeHead(204).end() : send(res, 409, `this node holds ${bundle} with sha256 ${held.sha256}, not ${manifest.sha256}`);
-        }
-        try {
-          await backend.artifacts.import(manifest, req, shutdown.signal);
-        } catch (err) {
-          return send(res, 503, `${bundle} was not kept: ${(err as Error).message}`);
-        }
-        log(`artifact ${bundle}: put by the control plane`);
-        void publishSnapshot();
-        return void res.writeHead(204).end();
-      });
-      bundlePuts.set(bundle, put);
-      try {
-        return await put;
-      } finally {
-        if (bundlePuts.get(bundle) === put) bundlePuts.delete(bundle);
+      // The store imports one write of an ID at a time, so a put beside a fetch of the same bundle waits for it.
+      const held = await backend.artifacts.manifest(bundle);
+      if (held !== null) {
+        req.resume();
+        return held.sha256 === manifest.sha256 ? void res.writeHead(204).end() : send(res, 409, `this node holds ${bundle} with sha256 ${held.sha256}, not ${manifest.sha256}`);
       }
+      try {
+        await backend.artifacts.import(manifest, req, shutdown.signal);
+      } catch (err) {
+        return send(res, 503, `${bundle} was not kept: ${(err as Error).message}`);
+      }
+      log(`artifact ${bundle}: put by the control plane`);
+      void publishSnapshot();
+      return void res.writeHead(204).end();
     },
     async artifactUsage(_req, res) {
       return send(res, 200, JSON.stringify(await cleanup.usage()), "application/json");
