@@ -8,14 +8,14 @@ This repository is public. Keep every output from the office in a private note, 
 
 | What | State |
 | --- | --- |
-| `multiplayer` | 7388d629, which contains `main` |
-| Slices merged | 27 of 34: `mp-00` to `mp-11` and `mp-14` to `mp-28` |
+| `multiplayer` | 44832953, which contains `main` |
+| Slices merged | 28 of 35: `mp-00` to `mp-11`, `mp-14` to `mp-28`, and `mp-34` |
 | The pilot set | Every slice of it is merged |
-| Building now | Nothing |
-| Not started | `mp-29` to `mp-33`, which the operator chose from the findings below on 2026-11-30. `mp-13`, whose prototype is done and which follows `mp-30`. `mp-12`, which waits for the organisation owner |
-| The plan's boxes | 160 of 273 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
+| Building now | `mp-29` to `mp-33`, which the operator chose from the findings on 2026-11-30 |
+| Not started | `mp-35`, which follows `mp-31` and has no section in the plan yet. `mp-13`, whose prototype is done and which follows `mp-30`. `mp-12`, which waits for the organisation owner |
+| The plan's boxes | 167 of 280 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
 
-The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 27 merged slices, 15 have an open Live box, and most of those can only be met there.
+The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 28 merged slices, 15 have an open Live box, and most of those can only be met there.
 
 Four slices merged after the steps below were written, and each changes what the office machine does:
 
@@ -114,6 +114,8 @@ A 403 retires the finding. A 200 confirms it. Then stop before step 9, and bring
 ### 8. Add the project and size the pylons
 
 - Add the company project with an HTTPS repository URL. An SSH URL is refused on a shared install.
+- Expect every pylon of a private repository to boot fresh until `mp-35` merges. A template build gets no secret, so its clone fails with `could not read Username for 'https://github.com'`, and `nexus show` says the pylon booted fresh because the build of its template failed. Time one fresh boot and bring the number back, because it is what the missing template costs each start.
+- A project's own `GH_TOKEN` reaches no pylon. Since `mp-34` the answer to `nexus project add` and `nexus project show` say so.
 - If work in a pylon downloads a release from `github.com`, the project's hosts need the host GitHub redirects to: `release-assets.githubusercontent.com`, `codeload.github.com` or `raw.githubusercontent.com`. `mp-25` lets the request through the guard and adds no host.
 - Store your own tokens with `nexus login claude` and `nexus login github`, as [Each person's own tokens](../deploy/README.md#each-persons-own-tokens) describes.
 - Boot one pylon, run the work an engineer's agent runs in it, and read the peak memory inside the guest. Set the project's pylon size from it.
@@ -154,19 +156,23 @@ Decisions to take there, because only the office shows the facts:
 | Slice | State | Note |
 | --- | --- | --- |
 | `mp-13`, Codex inside a pylon | Prototype done, slice not started | [The prototype](multiplayer-codex-prototype.md) ran no sign-in and no refresh. The operator decided that an engineer signs in with `nexus login chatgpt`, run by the control plane, and that pi stays off for engineers. The live box needs the operator's own ChatGPT account |
-| `mp-29`, the backup holds each person's logins | Not started | A restore today loses every stored login, host and secret |
-| `mp-30`, a removed person's pylons stop | Not started | Until it merges, archive a removed person's threads by hand |
-| `mp-31`, a node drops unused setup bundles | Not started | |
-| `mp-32`, the longest wait boots first under the cap | Not started | |
-| `mp-33`, the reviewer's three hours survive a restart | Not started | |
+| `mp-29`, the backup holds each person's logins | Building | A restore today loses every stored login, host, secret and synced setup. The slice's restore runs in a pylon with the systemd check stubbed, so the restore from the command line on a machine with systemd joins step 9 when it merges |
+| `mp-30`, a removed person's pylons stop | Building | Until it merges, archive a removed person's threads by hand |
+| `mp-31`, a node drops unused setup bundles | Building | |
+| `mp-32`, the longest wait boots first under the cap | Building | |
+| `mp-33`, the reviewer's three hours survive a restart | Building | |
+| `mp-35`, a template build clones with the project's `GH_TOKEN` | Not started, follows `mp-31` | The operator chose it on 2026-11-30. The token is a read-only one an admin stores on the node, swapped in at the edge and never on the template's disk. Its live box needs a node that runs VM pylons |
 | `mp-12`, GitHub App tokens | Waits for the organisation owner | A rotated token reaches a running pylon only after its probe restarts. An App token lasts 8 hours, so this slice adds the push on change |
+
+This page said until 2026-11-30 that a template build uses the project's grants and the node's key. That was wrong. A template build gets no secret on any install. A run on the two-person stack that day, with a private repository over HTTPS, showed the build fail at its clone after 4 s and the next start boot fresh. The stack's Docker pylons get no secrets either, so the run did not show a VM pylon's fresh boot cloning on its owner's token. That is still open for the office.
 
 Found on the way, with no slice in the plan yet:
 
 - The local account finding of step 7.
 - The `api` probe gives two different medians for a cause nobody has found, so an `api` perf box is weak proof.
-- A template build still uses the project's grants and the node's key. Only an engineer's pylon runs on its owner's credentials.
-- A project may name a grant that an owner brings, such as `GH_TOKEN`. An engineer's pylon ignores it and takes its owner's. A template build still uses it, so the edit cannot simply refuse it, and nothing tells the admin which of the two happens.
+- `nexus show` of a pylon that failed before its first boot prints "started Ns ago and not booted yet. It boots once it has room" beside the failure. The run of 2026-11-30 showed it.
+- A project's Claude grant still decides whether a second reviewer may run on Claude, though no pylon gets the grant on a shared install. The builder of `mp-34` read it in `src/control/review.ts`, and no run has shown it.
+- On an install of two or more nodes, a start on a node whose snapshot lags may submit one fetch of a setup bundle the node already holds. The probe answers at once. Nobody has measured the extra planner round.
 - The second half of `main-1`'s live box has not run.
 
 ## How a slice goes from a brief to a merge
