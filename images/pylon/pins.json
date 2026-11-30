@@ -12,7 +12,7 @@
   "piEnv": "1.5.0",
   "piEnvSha256": "55419f4fa1e7059f52540a2035ca68e90cc2c3ac49b637a7134c0200c2ab3381",
   "gondolin": "0.13.0",
-  "alpineKernel": "6.18.58-0-virt",
+  "alpineKernel": "6.18.65-0-virt",
   "dotfilesCommon": "placeholder",
   "gh": "2.103.3",
   "ghSha256": "4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d",
