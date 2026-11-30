@@ -12,7 +12,7 @@ import type { PortRange, Thread } from "./thread-store.ts";
 import { addThread, seedRegistry, claudeWorkerAt } from "../test-support/registry-kit.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskMs, desiredPhase, envelope, ingest as realIngest } from "./reconcile.ts";
-import type { CheckpointId, ImageId, JobId, LiveHash, NodeName, Person, PylonId, TailnetNodeId } from "../ids.ts";
+import type { CheckpointId, ImageId, JobId, LiveHash, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import { peopleOf } from "./people.ts";
 import type { Job, JobEnvelope, JobErrorCode, JobStatus, SubmitReply } from "../protocol/jobs.ts";
 import type {
@@ -996,6 +996,119 @@ test("on a shared install a start its owner's cap holds is in no line for memory
   const b2 = own(bob, "b2", now - 10_000);
   await until("bob's start takes the room alice's older start, held by her cap, cannot", () => phase(b2) === "running");
   assert.equal(phase(a2), undefined);
+});
+
+test("on a shared install the place a person's cap frees goes to their start that waited longest, whatever its ID", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const alice = "alice@example.com" as Person;
+  const now = Date.now();
+  const own = (id: string, title: string, createdAt: number) => addThread(registry, { node, boot: { image }, thread: { id: id as ThreadId, owner: alice, title, createdAt } });
+  const fake = fakeNode({ autoFinish: true });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const a = own("th-a00000000000", "a", now - 60_000);
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: { role: "admin", pylonCap: 1 } }) });
+  await until("alice runs her one pylon", () => phase(a) === "running");
+  const asked = [own("th-f00000000000", "first", now - 30_000), own("th-e00000000000", "second", now - 20_000), own("th-d00000000000", "third", now - 10_000)];
+  await until("her three starts wait for her cap", () => asked.every((th) => /already runs 1 pylons/.test(registry.threads.bootHold(th.pylonId)?.why ?? "")));
+  const before = fake.submitted.length;
+  const booted = () => fake.submitted.slice(before).flatMap((job) => job.kind === "spawn" ? [job.pylonId] : []);
+  for (let gone = a; booted().length < 3;) {
+    const count = booted().length;
+    registry.threads.setThreadStatus(gone.id, "archived");
+    await until(`the place ${gone.title} frees goes to one start`, () => booted().length === count + 1);
+    await loop.wake(node);
+    await loop.wake(node);
+    assert.equal(booted().length, count + 1, "her cap of one boots one start at a time");
+    gone = asked.find((th) => th.pylonId === booted().at(-1))!;
+  }
+  assert.deepEqual(booted(), asked.map((th) => th.pylonId), "they boot in the order she asked for them, not in the order of their IDs");
+});
+
+for (const startFirst of [false, true]) test(`on a shared install a person's start and held wake share their cap's place by when each began to wait, the wake by when it was asked for: ${startFirst ? "a start made before the wake was asked" : "a wake asked before the start was made"} goes first`, async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const alice = "alice@example.com" as Person;
+  const own = (id: string, title: string, createdAt: number) => addThread(registry, { node, boot: { image }, thread: { id: id as ThreadId, owner: alice, title, createdAt } });
+  const fake = fakeNode({ autoFinish: true });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const capped = (th: Thread) => /already runs 1 pylons/.test(registry.threads.bootHold(th.pylonId)?.why ?? "");
+  const woken = own(startFirst ? "th-100000000000" : "th-f00000000000", "woken", Date.now() - 3_600_000);
+  const loop = run(t, registry, fake.probe, { people: peopleOf({ [alice]: { role: "admin", pylonCap: 1 } }) });
+  await until("her oldest thread runs", () => phase(woken) === "running");
+  registry.threads.setThreadStatus(woken.id, "archived");
+  await until("it pauses", () => phase(woken) === "stopped");
+  const a = own("th-500000000000", "a", Date.now() - 1_800_000);
+  await until("her next thread takes her one place", () => phase(a) === "running");
+  const wake = async () => {
+    registry.threads.setThreadStatus(woken.id, "active");
+    registry.threads.recordActivity(woken.id, { human: Date.now() });
+    await until("the wake waits for her cap", () => capped(woken));
+  };
+  const start = async () => {
+    const made = own(startFirst ? "th-f00000000000" : "th-100000000000", "start", Date.now());
+    await until("the start waits for her cap", () => capped(made));
+    return made;
+  };
+  let started: Thread;
+  if (startFirst) { started = await start(); await wake(); } else { await wake(); started = await start(); }
+  await loop.wake(node);
+  const before = fake.submitted.length;
+  registry.threads.setThreadStatus(a.id, "archived");
+  const first = startFirst ? started : woken;
+  await until("the place she frees goes to one of them", () => fake.submitted.slice(before).some((job) => job.kind === "spawn"));
+  await loop.wake(node);
+  await loop.wake(node);
+  assert.deepEqual(fake.submitted.slice(before).flatMap((job) => job.kind === "spawn" ? [job.pylonId] : []), [first.pylonId], "the one that began to wait first boots, whatever its ID or when its thread was made");
+  assert.ok(capped(first === started ? woken : started), "the other still waits for her cap");
+});
+
+test("on a shared install a person's held starts keep their order for a place across a control-plane restart, though no pass of the new process has held them yet", async (t) => {
+  const path = tempDb();
+  const before = openRegistry(path);
+  seedRegistry(before, { nodes: [node] });
+  const alice = "alice@example.com" as Person;
+  const people = peopleOf({ [alice]: { role: "admin", pylonCap: 1 } });
+  const now = Date.now();
+  const own = (registry: Registry, id: string, title: string, createdAt: number) => addThread(registry, { node, boot: { image }, thread: { id: id as ThreadId, owner: alice, title, createdAt } });
+  const fake = fakeNode({ autoFinish: true });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const a = own(before, "th-a00000000000", "a", now - 60_000);
+  const first = polled(startLoop({ registry: before, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, people, log: assert.fail }));
+  await until("alice runs her one pylon", () => phase(a) === "running");
+  const asked = [own(before, "th-f00000000000", "first", now - 30_000), own(before, "th-e00000000000", "second", now - 20_000), own(before, "th-d00000000000", "third", now - 10_000)];
+  await until("her three starts wait for her cap", () => asked.every((th) => /already runs 1 pylons/.test(before.threads.bootHold(th.pylonId)?.why ?? "")));
+  await first.close();
+  before.threads.setThreadStatus(a.id, "archived");
+  before.close();
+  fake.pylons.set(a.pylonId, stoppedPylon(a.pylonId, { checkpoint: `ckpt-${a.id}-1` as CheckpointId }));
+
+  const after = openRegistry(path);
+  const loop = run(t, after, fake.probe, { people });
+  const spawned = fake.submitted.length;
+  await until("the place her pylon freed while the control plane was down goes to one start", () => fake.submitted.slice(spawned).some((job) => job.kind === "spawn"));
+  await loop.wake(node);
+  await loop.wake(node);
+  assert.deepEqual(fake.submitted.slice(spawned).flatMap((job) => job.kind === "spawn" ? [job.pylonId] : []), [asked[0]!.pylonId], "the restarted control plane's first pass gives it to the start she asked for first");
+});
+
+test("on a shared install a person's older start held for its secret takes no place of their cap from their younger start", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const alice = "alice@example.com" as Person;
+  const now = Date.now();
+  const fake = fakeNode({ autoFinish: true, heldSecrets: [chatgptTokenGrant.name] });
+  const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
+  const a = addThread(registry, { node, boot: { image }, thread: { owner: alice, title: "a", createdAt: now - 60_000 } });
+  run(t, registry, fake.probe, { people: peopleOf({ [alice]: { role: "admin", pylonCap: 1 } }) });
+  await until("alice runs her one pylon", () => phase(a) === "running");
+  const secret = addThread(registry, { node, boot: { image, network: { allowedHosts: [], secrets: [chatgptTokenGrant] } }, thread: { owner: alice, title: "secret", createdAt: now - 30_000 } });
+  await until("her older start waits for its secret", () => /secret|token/i.test(registry.threads.bootHold(secret.pylonId)?.why ?? ""));
+  const younger = addThread(registry, { node, boot: { image }, thread: { owner: alice, title: "younger", createdAt: now - 10_000 } });
+  await until("her younger start waits for her cap", () => /already runs 1 pylons/.test(registry.threads.bootHold(younger.pylonId)?.why ?? ""));
+  registry.threads.setThreadStatus(a.id, "archived");
+  await until("the place goes to the start that can boot in it", () => phase(younger) === "running");
+  assert.equal(phase(secret), undefined);
 });
 
 test("on a shared install a pylon that stops waiting for memory, as one its boot's secret holds, leaves the line and holds back no one", async (t) => {
