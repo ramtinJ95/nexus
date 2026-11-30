@@ -131,6 +131,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   const redacted = (text: string) => redact(text, options.secrets.values());
   const pylons = createPylonStates({ backend, log, redacted });
   const serve = previews ?? noPreviews;
+  const cleanup = artifactCleanup(backend.artifacts, log);
   const deps: ProbeDeps = {
     backend,
     secrets: options.secrets,
@@ -141,6 +142,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     ports: { link: linkPort, unlink: unlinkPort },
     node,
     fetchPeer: (from, artifact, sha256, signal) => fetchArtifact(peerAddress(from), artifact, sha256, { whois, peers }, signal),
+    hold: cleanup.hold,
   };
   /** `flushed` settles once the observer's last write has left the probe, or failed to. */
   const observers = new Set<{ write(event: ProbeEvent): void; drop(err: Error): void; flushed(): Promise<void> }>();
@@ -169,7 +171,6 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   }, () => shutdown.signal.aborted);
 
   const watched = options.watched ?? [];
-  const cleanup = artifactCleanup(backend.artifacts, log);
 
   /**
    * Reads run one at a time, so snapshots resolve, and are published, in the order they were read. Otherwise a
@@ -444,6 +445,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
         return send(res, 400, `the put of ${JSON.stringify(bundle)} carries the manifest of ${manifest.id}, and only a bundle is put`);
       }
       // The store imports one write of an ID at a time, so a put beside a fetch of the same bundle waits for it.
+      await cleanup.hold(bundle);
       const held = await backend.artifacts.manifest(bundle);
       if (held !== null) {
         req.resume();

@@ -26,6 +26,8 @@ export interface ProbeDeps {
   ports: PortLinks;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
   fetchPeer(from: NodeName, artifact: PortableArtifactId, sha256: string, signal: AbortSignal): Promise<ArtifactCopy>;
+  /** Keeps a drop request in flight from deleting the artifact, and waits for a delete of it already running. */
+  hold(artifact: PortableArtifactId): Promise<void>;
 }
 
 /** Owns `tailscale serve --bg --https=<port>` entries. One gateway port on loopback routes by the Host header's port. */
@@ -69,6 +71,7 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
       case "fetch-artifact": {
         const artifact = job.artifact;
         if (!isPortableArtifactId(artifact)) throw new JobFailure("invalid", `${artifact} is a checkpoint, and a checkpoint never leaves its node`);
+        await deps.hold(artifact);
         const held = await deps.backend.artifacts.manifest(artifact);
         if (held !== null) {
           if (held.sha256 !== job.sha256) throw new JobFailure("invalid", `this node holds ${artifact} with sha256 ${held.sha256}, and the job asks for ${job.sha256}`);

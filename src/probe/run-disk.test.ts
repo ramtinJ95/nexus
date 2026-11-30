@@ -36,6 +36,7 @@ async function deps(t: import("node:test").TestContext, vm: BackendPylon["vm"] |
     serve: { converge: async () => undefined, withdraw: async () => undefined },
     ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
     fetchPeer: () => assert.fail("unused"),
+    hold: () => assert.fail("unused"),
   };
   return { d, calls, dir };
 }
