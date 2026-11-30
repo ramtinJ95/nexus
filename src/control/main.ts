@@ -280,7 +280,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   services.start({ everyMs: passMs, ...deadTurnResumer({ registry, inbox, personWroteTo: agents.personWrote }) });
   // Judgments need no GitHub, so they run without a token too.
   services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners }) });
-  const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, log }) });
+  const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, people, setups, log }) });
   const startedAt = Date.now();
   const loopDelay = services.start(loopWatch());
   const doctor = () => runDoctor({
