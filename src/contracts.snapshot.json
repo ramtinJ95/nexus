@@ -18,6 +18,7 @@
     ".claude/skills/verify-nexus/scripts/project-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/pylon-agents-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/reads-check: verify-changed",
+    ".claude/skills/verify-nexus/scripts/removed-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/review-line-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/setup-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/show-owner-check: verify-changed",
