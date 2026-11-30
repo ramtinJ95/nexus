@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { archiveOwnersLeft } from "./owners-left.ts";
+import { archiveOwnersLeft, retryFailedOfOwnersLeft } from "./owners-left.ts";
 import { observedPylon } from "./observed.ts";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { nodePylons, roomLeft } from "./placement.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { upgradeAttempts } from "./record-upgrade.ts";
 import type { PortRange, Thread } from "./thread-store.ts";
-import { addThread, seedRegistry, claudeWorkerAt } from "../test-support/registry-kit.ts";
+import { addThread, seedRegistry, claudeWorkerAt, observeNode } from "../test-support/registry-kit.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskMs, desiredPhase, envelope, ingest as realIngest } from "./reconcile.ts";
 import type { CheckpointId, ImageId, JobId, LiveHash, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
@@ -3125,7 +3125,7 @@ test("woken settles once the loop ingests the node's next event, so a wait for a
   assert.equal(registry.nodes.node(node)?.observation?.observedAt, "2026-11-04T10:00:01.000Z", "the registry holds the event by then");
 });
 
-test("a removed person's pylon that failed while it ran is paused once the control plane restarts without them", async (t) => {
+test("a removed person's pylon that failed while it ran is paused once a snapshot shows it running, though none had at the restart", async (t) => {
   const registry = openRegistry(tempDb());
   const bob = "bob@example.com" as Person;
   const thread = seed(registry, { owner: bob });
@@ -3133,13 +3133,15 @@ test("a removed person's pylon that failed while it ran is paused once the contr
   const first = polled(startLoop({ registry, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: () => {} }));
   await until("the spawn runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!);
-  await until("the pylon runs", () => observedPylon(registry, registry.threads.pylon(thread.pylonId)!) !== null && (observedPylon(registry, registry.threads.pylon(thread.pylonId)!) as { phase?: string }).phase === "running");
+  await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   first.close();
   registry.threads.savePylon({ ...registry.threads.pylon(thread.pylonId)!, failed: "relaunch failed: the guest did not answer" });
+  observeNode(registry, { node, probeBootId: "boot-before-the-restart", artifacts: [image], pylons: [] });
 
   archiveOwnersLeft(registry, peopleOf({ "alice@example.com": "admin" }), () => {});
   assert.equal(registry.threads.thread(thread.id)!.status, "archived");
-  run(t, registry, fake.probe, { log: () => {} });
+  assert.equal(observedPylon(registry, registry.threads.pylon(thread.pylonId)!), "absent", "at the restart no snapshot shows the pylon running");
+  run(t, registry, fake.probe, { log: () => {}, onSnapshot: (at, observation) => retryFailedOfOwnersLeft(registry, at, observation, () => {}) });
   await until("the pause runs", () => fake.running().length === 1);
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh", "pause"], "the planner pauses the running VM rather than leave it on bob's tokens");
 });
