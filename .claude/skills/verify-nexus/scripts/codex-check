@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# The live box of docs/multiplayer-plan.md's mp-13, Codex in a pylon, in two parts.
+#
+#   codex-check stack
+#     Needs no ChatGPT account, so a builder runs it. On the two-person stack, whose control plane stands in for
+#     OpenAI's sign-in and refresh (stack.ts), alice runs nexus login chatgpt and pastes the address the stand-in's URL
+#     leads to, after a paste of another state is refused and leaves her sign-in pending, and while bob's start of
+#     another sign-in is refused and told when hers ends. bob, who has no ChatGPT login, starts a Claude thread, and his
+#     Codex session is refused naming nexus login chatgpt, as a pi one is refused as off. alice starts a thread. The
+#     probe's log shows her pylon holding her token and bob's the placeholder, and after one refresh pass her pylon
+#     holding the refreshed token and bob's nothing new. Docker pylons get no secrets and the stack's image has no
+#     Codex, so no question reaches Codex here.
+#
+#   codex-check stack-real
+#     The operator's, with a real ChatGPT account, on the two-person stack with NEXUS_VERIFY_CHATGPT=real, so its
+#     sign-in and refresh go to OpenAI. alice runs nexus login chatgpt in this terminal, approves in a browser and pastes
+#     the address it lands on. nexus logins shows her login, and once alice and bob each start a thread, the probe's log
+#     shows the control plane handing her pylon a token of hers and bob's the placeholder. It makes no refresh happen:
+#     one comes only once her token has ten minutes left, and nothing on the stack can bring that forward.
+#
+#   codex-check install <project>
+#     The operator's, on the shared install with a VM node and a real ChatGPT account, with NEXUS_ALICE and NEXUS_BOB
+#     each the nexus command of one person, such as "nexus" and "ssh bob-mac nexus". alice signs in with nexus login
+#     chatgpt in the browser, each starts a thread on <project>, and Codex in alice's pylon answers one question. The
+#     token inside her guest is the placeholder, not a JWT. bob's pylon's ChatGPT key gets 401 from api.openai.com and
+#     alice's 200. Then it waits for the control plane's log, read with NEXUS_CONTROL_LOG, to say it refreshed her
+#     login, and asks a second question, which must be answered too.
+#
+# Each part exits 0 only if every step did what it should, and prints one pass line per step.
+set -euo pipefail
+part=${1:-}
+V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
+fail() { echo "codex check: $*" >&2; exit 1; }
+pass() { echo "PASS $*"; }
+
+stack() {
+  local base run evidence log
+  base="$(cd "$(dirname "$0")/../../../.." && pwd)/.verify/nexus"
+  sha() { printf '%s' "$1" | sha256sum | cut -c1-12; }
+  trap '"$V" down >&2 || true' EXIT
+  NEXUS_VERIFY_PEOPLE=1 "$V" up
+  run=$(cat "$base/current")
+  evidence=$("$V" evidence)
+  log="$base/runs/$run/stack.log"
+  as() { [ "$1" = bob ] && echo "--as bob" || true; }
+  declare -A thread
+  for who in alice bob; do
+    # shellcheck disable=SC2046
+    printf 'sk-ant-oat01-%s-made-up-%s\n' "$who" "$(date +%s)" | "$V" cli "cc-login-claude-$who" $(as "$who") -- login claude >/dev/null
+    # shellcheck disable=SC2046
+    printf 'ghp_verify%s0%s\n' "$who" "$(date +%s)" | "$V" cli "cc-login-github-$who" $(as "$who") -- login github >/dev/null
+  done
+
+  local fifo stderr url state code=0 said
+  fifo=$(mktemp -u); mkfifo "$fifo"
+  "$V" cli cc-login-chatgpt-alice -- login chatgpt < "$fifo" > /dev/null 2>&1 &
+  local signin=$!
+  exec 7> "$fifo"
+  for _ in $(seq 100); do
+    stderr=$(ls "$evidence"/*-cc-login-chatgpt-alice.stderr 2>/dev/null | tail -1 || true)
+    url=$([ -n "$stderr" ] && grep -o 'https://auth.openai.com/[^ ]*' "$stderr" | head -1 || true)
+    [ -n "$url" ] && break
+    sleep 0.2
+  done
+  [ -n "$url" ] || fail "nexus login chatgpt printed no URL"
+  state=$(sed -n 's/.*[?&]state=\([^&]*\).*/\1/p' <<< "$url")
+  pass "alice's nexus login chatgpt printed a URL to approve: $url"
+
+  "$V" cli cc-login-chatgpt-bob --as bob -- login chatgpt --json < /dev/null > /dev/null 2>&1 || code=$?
+  said=$(grep -o '{"error".*}' "$(ls "$evidence"/*-cc-login-chatgpt-bob.stderr | tail -1)" | tail -1)
+  [ "$code" = 5 ] || fail "bob's sign-in while alice's is pending exited $code, not 5"
+  grep -q "another person's ChatGPT sign-in is pending on this install until" <<< "$said" || fail "bob's refusal does not say when alice's ends: $said"
+  pass "bob's sign-in while alice's is pending is refused and told when it ends"
+
+  local wrong
+  wrong=$(curl -sS -X PUT -H content-type:application/json -d "{\"url\":\"http://127.0.0.1:1455/auth/callback?code=verify&state=not-$state\"}" http://127.0.0.1:7470/v1/logins/chatgpt/sign-in || true)
+  grep -q "belongs to another sign-in" <<< "$wrong" || fail "a paste of another state was not refused: $wrong"
+  pass "a paste of another state is refused, and the sign-in stays pending"
+
+  printf 'http://127.0.0.1:1455/auth/callback?code=alice&state=%s&client_id=app_verify\n' "$state" >&7
+  exec 7>&-
+  wait "$signin" || fail "alice's nexus login chatgpt exited $?"
+  rm -f "$fifo"
+  grep -q "Signed in to ChatGPT" "$(ls "$evidence"/*-cc-login-chatgpt-alice.stdout | tail -1)" || fail "alice's sign-in did not say it signed in"
+  "$V" cli cc-logins-alice -- logins --json | jq -e '.set.chatgpt == true and .broken == {}' >/dev/null || fail "alice's nexus logins does not show ChatGPT as set"
+  "$V" cli cc-logins-bob --as bob -- logins --json | jq -e '.set.chatgpt == false' >/dev/null || fail "bob's nexus logins shows a ChatGPT login"
+  pass "alice's nexus logins shows ChatGPT set, and bob's not"
+
+  for who in bob alice; do
+    # shellcheck disable=SC2046
+    thread[$who]=$("$V" cli "cc-start-$who" $(as "$who") -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
+  done
+  pass "bob, with no ChatGPT login, starts a Claude thread, ${thread[bob]}"
+  running() {
+    local s=""
+    for _ in $(seq 300); do
+      s=$("$V" cli "cc-show-$1" -- show "${thread[$1]}" --json | jq -r .pylon.actualState)
+      [ "$s" = running ] && return 0
+      sleep 2
+    done
+    fail "$1's pylon is $s, not running"
+  }
+  running alice
+  running bob
+
+  for harness in codex pi; do
+    code=0
+    "$V" cli "cc-session-$harness-bob" --as bob -- session open "${thread[bob]}" --harness "$harness" --json > /dev/null 2>&1 || code=$?
+    said=$(grep -o '{"error".*}' "$(ls "$evidence"/*-cc-session-$harness-bob.stderr | tail -1)" | tail -1)
+    echo "bob's $harness session: exit $code $said"
+    case "$harness" in
+      codex) [ "$code" = 5 ] && grep -q "Run nexus login chatgpt first" <<< "$said" || fail "bob's Codex session was not refused naming nexus login chatgpt" ;;
+      pi) [ "$code" = 3 ] && grep -q "pi is off on a shared install" <<< "$said" || fail "bob's pi session was not refused as off" ;;
+    esac
+  done
+  pass "bob's Codex session is refused naming nexus login chatgpt, and a pi session as off on a shared install"
+
+  local placeholder="nexus-chatgpt-not-signed-in" held
+  for _ in $(seq 30); do
+    held=$(grep -o "probe: holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 [0-9a-f]*" "$log" | tail -1 || true)
+    [ -n "$held" ] && break
+    sleep 2
+  done
+  local n=""
+  for i in 1 2 3 4 5; do grep -q "$(sha "verify-chatgpt-alice-$i")" <<< "$held" && n=$i; done
+  [ -n "$n" ] || fail "alice's pylon holds no ChatGPT token of hers: $held"
+  grep -q "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}, sha256 $(sha "$placeholder")" "$log" || fail "bob's pylon does not hold the placeholder"
+  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}" "$log" | grep -q -v "$(sha "$placeholder")"; then fail "bob's pylon holds a ChatGPT token"; fi
+  pass "alice's pylon holds her ChatGPT token, and bob's the placeholder"
+
+  local after=""
+  for _ in $(seq 45); do
+    after=$(grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 $(sha "verify-chatgpt-alice-$((n + 1))")" "$log" | tail -1 || true)
+    [ -n "$after" ] && break
+    sleep 2
+  done
+  [ -n "$after" ] || fail "alice's pylon, on token $n, was handed no refreshed token within 90 s"
+  grep -q "refreshed alice@example.com's ChatGPT login" "$log" || fail "the control plane did not log the refresh"
+  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}" "$log" | grep -q -v "$(sha "$placeholder")"; then fail "a refresh handed bob's pylon a token"; fi
+  pass "a refresh pass hands alice's pylon her new token ($after), and bob's pylon nothing of hers"
+
+  local leaks
+  leaks=$(grep -rl --exclude-dir=people -e "verify-chatgpt-alice" "$evidence" "$base/runs/$run" || true)
+  [ -z "$leaks" ] || fail "a ChatGPT token is in $leaks"
+  pass "no output, log or evidence of run $run holds a ChatGPT token"
+}
+
+stack_real() {
+  local base run log
+  base="$(cd "$(dirname "$0")/../../../.." && pwd)/.verify/nexus"
+  sha() { printf '%s' "$1" | sha256sum | cut -c1-12; }
+  trap '"$V" down >&2 || true' EXIT
+  NEXUS_VERIFY_PEOPLE=1 NEXUS_VERIFY_CHATGPT=real "$V" up
+  run=$(cat "$base/current")
+  log="$base/runs/$run/stack.log"
+  declare -A thread
+  for who in alice bob; do
+    local as=""; [ "$who" = bob ] && as="--as bob"
+    # shellcheck disable=SC2086
+    printf 'sk-ant-oat01-%s-made-up-%s\n' "$who" "$(date +%s)" | "$V" cli "cr-login-claude-$who" $as -- login claude >/dev/null
+    # shellcheck disable=SC2086
+    printf 'ghp_verify%s0%s\n' "$who" "$(date +%s)" | "$V" cli "cr-login-github-$who" $as -- login github >/dev/null
+  done
+  NEXUS_URL=http://127.0.0.1:7470 NEXUS_SOCKS=none node "$(cd "$(dirname "$0")/../../../.." && pwd)/src/cli/nexus.ts" login chatgpt
+  "$V" cli cr-logins-alice -- logins --json | jq -e '.set.chatgpt == true and .broken == {}' >/dev/null || fail "alice's nexus logins does not show ChatGPT as set"
+  pass "alice signed in to ChatGPT against OpenAI, and nexus logins shows it"
+  for who in alice bob; do
+    local as=""; [ "$who" = bob ] && as="--as bob"
+    # shellcheck disable=SC2086
+    thread[$who]=$("$V" cli "cr-start-$who" $as -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
+  done
+  local placeholder held
+  placeholder=$(sha nexus-chatgpt-not-signed-in)
+  for _ in $(seq 150); do
+    held=$(grep -c "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}, sha256 $placeholder" "$log" || true)
+    [ "$held" -gt 0 ] && grep -q "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 " "$log" && break
+    sleep 2
+  done
+  grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 " "$log" | grep -q -v "$placeholder" || fail "alice's pylon was handed no token of hers"
+  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 $placeholder" "$log" | grep -q .; then fail "alice's pylon was handed the placeholder"; fi
+  [ "$held" -gt 0 ] || fail "bob's pylon was not handed the placeholder"
+  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}, sha256 " "$log" | grep -q -v "$placeholder"; then fail "bob's pylon was handed a token"; fi
+  pass "the control plane hands alice's pylon a token of hers, and bob's the placeholder"
+  echo "no refresh was made to happen: one comes only once her token has ten minutes left. Run nexus logout chatgpt as alice before down, or let down delete the stack's store"
+}
+
+install() {
+  local project=${1:?usage: codex-check install <project>}
+  local alice=${NEXUS_ALICE:-nexus} bob=${NEXUS_BOB:?NEXUS_BOB is the nexus command of the second person}
+  local logcmd=${NEXUS_CONTROL_LOG:-journalctl -u nexus-control -o cat --since}
+  local started; started=$(date '+%Y-%m-%d %H:%M:%S')
+  local a b me
+  me=$($alice whoami --json | jq -r .person)
+  $alice login chatgpt
+  $alice logins --json | jq -e '.set.chatgpt == true and .broken == {}' >/dev/null || fail "$me's nexus logins does not show ChatGPT as set"
+  pass "$me signed in with nexus login chatgpt"
+  a=$($alice start --project "$project" --claude "codex check" --json | jq -r .id)
+  b=$($bob start --project "$project" --claude "codex check" --json | jq -r .id)
+  for t in "$a" "$b"; do
+    for _ in $(seq 300); do [ "$($alice show "$t" --json | jq -r .pylon.actualState)" = running ] && break; sleep 2; done
+  done
+  ask() {
+    local answer
+    answer=$($alice exec "$a" 'cd ~/workspace/repo && codex exec --skip-git-repo-check -s read-only "Reply with the single word: pong" </dev/null 2>/dev/null')
+    echo "Codex answered: $answer"
+    grep -qi pong <<< "$answer" || fail "Codex in $a did not answer pong"
+  }
+  ask
+  pass "Codex in $me's pylon answers a question"
+  local shape
+  shape=$($alice exec "$a" 'v=$NEXUS_CHATGPT_TOKEN; printf "%s %s" "${#v}" "$(printf %s "$v" | tr -cd . | wc -c)"')
+  echo "the guest's NEXUS_CHATGPT_TOKEN: length and dots: $shape"
+  [ "${shape#* }" != 2 ] && [ "${shape% *}" -gt 0 ] || fail "the token inside the guest looks like a JWT, not the placeholder"
+  $alice exec "$a" 'grep -rlE "eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\." ~/.codex 2>/dev/null' && fail "a JWT is in ~/.codex"
+  pass "the token readable inside $me's guest is the placeholder, and ~/.codex holds no JWT"
+  local status probe='curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $NEXUS_CHATGPT_TOKEN" https://api.openai.com/v1/models'
+  status=$($bob exec "$b" "$probe")
+  [ "$status" = 401 ] || fail "bob's pylon's ChatGPT key got $status, not 401"
+  status=$($alice exec "$a" "$probe")
+  [ "$status" = 200 ] || fail "$me's pylon's ChatGPT key got $status, not 200"
+  pass "bob's pylon holds no ChatGPT token: its key gets 401, and $me's 200"
+  echo "waiting for the control plane to refresh $me's ChatGPT login, which can take as long as the token lives"
+  until $logcmd "$started" | grep -q "refreshed $me's ChatGPT login"; do sleep 60; done
+  sleep 120
+  ask
+  pass "a second question after one refresh still gets an answer"
+}
+
+case "$part" in
+  stack) stack ;;
+  stack-real) stack_real ;;
+  install) shift; install "$@" ;;
+  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64 ;;
+esac

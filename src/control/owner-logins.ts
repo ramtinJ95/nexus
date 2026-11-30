@@ -7,7 +7,14 @@
  * Values are read from the store at each handoff and never kept here. A handoff after the start hands the owner grants
  * the pylon booted with and no other, so a pylon keeps its start's names and hosts for life, while a value its owner
  * changed reaches it at the next handoff.
+ *
+ * A ChatGPT login is optional, and its access token rotates. Every pylon carries its owner's chatgpt grant, and holds
+ * their access token, or `chatgptSignedOut` while they have none or it is broken. The control plane refreshes each
+ * person's token with ten minutes left, and a token that changed, or a login that ended, is handed again to every pylon
+ * of that owner, running or stopped, until a snapshot shows it in use.
  */
+import type { CredentialStore } from "@earendil-works/pi-ai";
+import { ModelsError } from "@earendil-works/pi-ai/models";
 import type { BundleId, NodeName, Person, PylonId } from "../ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { isProbeError, ProbeHttpError } from "../protocol/http.ts";
@@ -17,7 +24,8 @@ import { ownerBoot, type GitIdentity } from "../protocol/spawn.ts";
 import type { LoginKind } from "../contract/logins.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import type { Log } from "./log-once.ts";
-import type { LoginStore, Owned } from "./logins.ts";
+import { refusedForGood, type LoginStore, type Owned } from "./logins.ts";
+import { chatgptToken, harnessModels } from "./harness/credentials.ts";
 import type { FrozenSetup, SetupStore } from "./setups.ts";
 import type { OwnerReach } from "./project.ts";
 import { Refusal } from "./refusal.ts";
@@ -26,9 +34,14 @@ import type { StoredPylon } from "./thread-store.ts";
 
 type OwnerRegistry = Pick<Registry, "threads">;
 
-const loginNames: Record<LoginKind, string> = { claude: "Claude", github: "GitHub" };
+const loginNames: Record<LoginKind, string> = { claude: "Claude", github: "GitHub", chatgpt: "ChatGPT" };
 const kinds = Object.keys(ownerGrants) as LoginKind[];
-const loginValue = (owned: Owned, kind: LoginKind) => kind === "claude" ? owned.claude : owned.github?.token;
+/**
+ * What a pylon holds for its owner's ChatGPT token while they have no login that works, which OpenAI refuses as a key.
+ * So a ChatGPT login is never missing, and a person without one starts Claude threads as before.
+ */
+export const chatgptSignedOut = "nexus-chatgpt-not-signed-in";
+const loginValue = (owned: Owned, kind: LoginKind) => kind === "claude" ? owned.claude : kind === "github" ? owned.github?.token : owned.chatgpt ?? chatgptSignedOut;
 /** What a removed owner's pylon holds in place of each of their values, which no service takes as a token. */
 export const ownerLeftValue = "nexus-owner-left-people";
 const ownerGrantNames = (pylon: Pick<StoredPylon, "boot">) => pylon.boot.network.secrets.flatMap((grant) => grant.owner === true ? [grant.name] : []);
@@ -62,11 +75,21 @@ export interface OwnerLogins {
   /** Hands `owned`'s logins and own secrets to `pylonId` on `node`'s probe. A failure is logged, and a snapshot hands them again. */
   hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned): Promise<void>;
   observed(node: NodeName, observation: Pick<NodeObservation, "probeBootId" | "pylons">): void;
+  /** The owner's ChatGPT login changed, so each of their pylons is handed it again, running or stopped, until a snapshot shows it in use. */
+  chatgptChanged(owner: Person): void;
+  /** Refreshes the ChatGPT login of each of `people` that has one with ten minutes left, and hands a token that changed. */
+  refreshChatgpt(people: readonly Person[]): Promise<void>;
   close(): Promise<void>;
 }
 
-export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "dropPylonSecrets" | "putBundle">>; log: Log }): OwnerLogins {
-  const { registry, logins, setups, probes, log } = options;
+/** The access token of a person's ChatGPT login, refreshed with ten minutes left as the harness's is. A refresh sends no device ID. */
+const chatgptAccess = (store: CredentialStore) => {
+  const credentials = { store, deviceId: "" };
+  return chatgptToken(harnessModels(credentials), credentials);
+};
+
+export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned" | "chatgpt">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "dropPylonSecrets" | "putBundle">>; log: Log; access?: (store: CredentialStore) => Promise<string | undefined> }): OwnerLogins {
+  const { registry, logins, setups, probes, log, access = chatgptAccess } = options;
   /** Each node's latest snapshot, numbered in the order they arrive, so a handoff is judged only by one that came after it. */
   const latest = new Map<NodeName, { seq: number; observation: Pick<NodeObservation, "probeBootId" | "pylons"> }>();
   let seq = 0;
@@ -76,6 +99,8 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
    */
   const state = new Map<NodeName, { bootId: string; settled: Set<PylonId>; handed: Map<PylonId, { afterSeq: number; runningBoot: string | null }>; missing: Map<PylonId, string> }>();
   const flights = new Map<NodeName, SingleFlight>();
+  /** How often each owner's ChatGPT login changed, so a handoff that read it before a change never counts as in use. */
+  const changes = new Map<Person, number>();
 
   /**
    * Whether the value of each owner grant `names` gives reached the probe, and none was missing. Each one the owner has
@@ -150,6 +175,7 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         settled.add(pylonId);
         continue;
       }
+      const change = changes.get(thread.owner) ?? 0;
       let owned: Owned;
       try {
         owned = await logins.owned(thread.owner);
@@ -162,8 +188,23 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
       const lacking = names.filter((name) => valueOf(owned, name) === undefined).join();
       if (missing.get(pylonId) === lacking) continue;
       const handoff = await hand(node, pylonId, thread.owner, owned, names, missing.has(pylonId));
+      // A change while this handoff ran asked for another run, which hands the value now stored, so neither outcome counts.
+      if ((changes.get(thread.owner) ?? 0) !== change) continue;
       if (handoff === "missing") missing.set(pylonId, lacking);
       if (handoff === "complete") handed.set(pylonId, { afterSeq: seq, runningBoot });
+    }
+  }
+
+  function chatgptChanged(owner: Person) {
+    changes.set(owner, (changes.get(owner) ?? 0) + 1);
+    for (const [node, { settled, handed, missing }] of state) {
+      for (const { pylon, thread } of registry.threads.pylonsWithThreadsOn(node)) {
+        if (thread.owner !== owner || !ownerGrantNames(pylon).includes(ownerGrants.chatgpt.name)) continue;
+        settled.delete(pylon.pylonId);
+        handed.delete(pylon.pylonId);
+        missing.delete(pylon.pylonId);
+      }
+      flight(node).catch((err: unknown) => log(`handing owners' logins on ${node} failed: ${(err as Error).message}`));
     }
   }
 
@@ -205,6 +246,30 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
     observed(node, observation) {
       latest.set(node, { seq: ++seq, observation });
       flight(node).catch((err: unknown) => log(`handing owners' logins on ${node} failed: ${(err as Error).message}`));
+    },
+    chatgptChanged,
+    async refreshChatgpt(people) {
+      for (const person of people) {
+        let before: string | undefined;
+        let after: string | undefined;
+        try {
+          before = (await logins.owned(person)).chatgpt;
+          after = await access(logins.chatgpt(person));
+        } catch (err) {
+          // pi-ai's message can carry the token endpoint's answer, so only its code is logged.
+          const why = refusedForGood(err);
+          if (why === null) {
+            log(`refreshing ${person}'s ChatGPT login failed with ${err instanceof ModelsError ? err.code : "an error"}, and is tried again at the next pass`);
+            continue;
+          }
+          log(`${person}'s ChatGPT login is broken, as ${why}. Their Codex sessions are refused until they run nexus login chatgpt`);
+          chatgptChanged(person);
+          continue;
+        }
+        if (after === before) continue;
+        log(`refreshed ${person}'s ChatGPT login, and hands the new token to their pylons`);
+        chatgptChanged(person);
+      }
     },
     close: () => Promise.all([...flights.values()].map((f) => f.settled())).then(() => undefined),
   };

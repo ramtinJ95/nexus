@@ -127,6 +127,10 @@ deployer GET /v1/logins -> 200
 deployer PUT /v1/logins/claude -> 400 the body must be {"token": string} and nothing else
 deployer DELETE /v1/logins/claude -> 200
 deployer POST /v1/logins/claude -> 405 POST is not allowed on /v1/logins/claude
+deployer PUT /v1/logins/chatgpt -> 400 a chatgpt login takes no token. Sign in with nexus login chatgpt, which prints a URL to approve
+deployer POST /v1/logins/chatgpt/sign-in -> 409 this install signs no person in to ChatGPT, as it is a one-person install, whose harness has its own login. Sign it in with src/control/login.ts
+deployer PUT /v1/logins/chatgpt/sign-in -> 400 the body must be {"url": string} and nothing else
+deployer GET /v1/logins/chatgpt/sign-in -> 405 GET is not allowed on /v1/logins/chatgpt/sign-in
 deployer GET /v1/own -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
 deployer PUT /v1/own/hosts/mcp.example.com -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
 deployer DELETE /v1/own/hosts/mcp.example.com -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
@@ -288,6 +292,10 @@ person GET /v1/logins -> 200
 person PUT /v1/logins/claude -> 400 the body must be {"token": string} and nothing else
 person DELETE /v1/logins/claude -> 200
 person POST /v1/logins/claude -> 405 POST is not allowed on /v1/logins/claude
+person PUT /v1/logins/chatgpt -> 400 a chatgpt login takes no token. Sign in with nexus login chatgpt, which prints a URL to approve
+person POST /v1/logins/chatgpt/sign-in -> 409 this install signs no person in to ChatGPT, as it is a one-person install, whose harness has its own login. Sign it in with src/control/login.ts
+person PUT /v1/logins/chatgpt/sign-in -> 400 the body must be {"url": string} and nothing else
+person GET /v1/logins/chatgpt/sign-in -> 405 GET is not allowed on /v1/logins/chatgpt/sign-in
 person GET /v1/own -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
 person PUT /v1/own/hosts/mcp.example.com -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
 person DELETE /v1/own/hosts/mcp.example.com -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
@@ -459,6 +467,10 @@ control-node GET /v1/logins -> 403 caller may not read their logins: only a pers
 control-node PUT /v1/logins/claude -> 403 caller may not set a login: only a person may, never the control plane, infrastructure nodes or pylons
 control-node DELETE /v1/logins/claude -> 403 caller may not remove a login: only a person may, never the control plane, infrastructure nodes or pylons
 control-node POST /v1/logins/claude -> 405 POST is not allowed on /v1/logins/claude
+control-node PUT /v1/logins/chatgpt -> 403 caller may not set a login: only a person may, never the control plane, infrastructure nodes or pylons
+control-node POST /v1/logins/chatgpt/sign-in -> 403 caller may not sign in to ChatGPT: only a person may, never the control plane, infrastructure nodes or pylons
+control-node PUT /v1/logins/chatgpt/sign-in -> 403 caller may not finish a ChatGPT sign-in: only a person may, never the control plane, infrastructure nodes or pylons
+control-node GET /v1/logins/chatgpt/sign-in -> 405 GET is not allowed on /v1/logins/chatgpt/sign-in
 control-node GET /v1/own -> 403 caller may not read their own hosts and secrets: only a person may, never the control plane, infrastructure nodes or pylons
 control-node PUT /v1/own/hosts/mcp.example.com -> 403 caller may not add a host for their own pylons: only a person may, never the control plane, infrastructure nodes or pylons
 control-node DELETE /v1/own/hosts/mcp.example.com -> 403 caller may not remove a host of their own: only a person may, never the control plane, infrastructure nodes or pylons
@@ -616,6 +628,10 @@ control-node-without-key GET /v1/logins -> 403 caller may not read their logins:
 control-node-without-key PUT /v1/logins/claude -> 403 caller may not set a login: only a person may, never the control plane, infrastructure nodes or pylons
 control-node-without-key DELETE /v1/logins/claude -> 403 caller may not remove a login: only a person may, never the control plane, infrastructure nodes or pylons
 control-node-without-key POST /v1/logins/claude -> 405 POST is not allowed on /v1/logins/claude
+control-node-without-key PUT /v1/logins/chatgpt -> 403 caller may not set a login: only a person may, never the control plane, infrastructure nodes or pylons
+control-node-without-key POST /v1/logins/chatgpt/sign-in -> 403 caller may not sign in to ChatGPT: only a person may, never the control plane, infrastructure nodes or pylons
+control-node-without-key PUT /v1/logins/chatgpt/sign-in -> 403 caller may not finish a ChatGPT sign-in: only a person may, never the control plane, infrastructure nodes or pylons
+control-node-without-key GET /v1/logins/chatgpt/sign-in -> 405 GET is not allowed on /v1/logins/chatgpt/sign-in
 control-node-without-key GET /v1/own -> 403 caller may not read their own hosts and secrets: only a person may, never the control plane, infrastructure nodes or pylons
 control-node-without-key PUT /v1/own/hosts/mcp.example.com -> 403 caller may not add a host for their own pylons: only a person may, never the control plane, infrastructure nodes or pylons
 control-node-without-key DELETE /v1/own/hosts/mcp.example.com -> 403 caller may not remove a host of their own: only a person may, never the control plane, infrastructure nodes or pylons
@@ -767,6 +783,10 @@ reporter GET /v1/logins -> 403 caller is not a tailnet node this control plane a
 reporter PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
 reporter DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
 reporter POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
+reporter PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows
+reporter POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
+reporter PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
+reporter GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
 reporter GET /v1/own -> 403 caller is not a tailnet node this control plane allows
 reporter PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
 reporter DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
@@ -906,6 +926,10 @@ reporter-wrong-key GET /v1/logins -> 403 caller is not a tailnet node this contr
 reporter-wrong-key PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
+reporter-wrong-key PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows
+reporter-wrong-key POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
+reporter-wrong-key PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
+reporter-wrong-key GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key GET /v1/own -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
@@ -1045,6 +1069,10 @@ node-without-key GET /v1/logins -> 403 caller is not a tailnet node this control
 node-without-key PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
 node-without-key DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
 node-without-key POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
+node-without-key PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows
+node-without-key POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
+node-without-key PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
+node-without-key GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
 node-without-key GET /v1/own -> 403 caller is not a tailnet node this control plane allows
 node-without-key PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
 node-without-key DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
@@ -1184,6 +1212,10 @@ stranger GET /v1/logins -> 403 caller is not a tailnet node this control plane a
 stranger PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
+stranger PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
+stranger POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
+stranger PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
+stranger GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger GET /v1/own -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
@@ -1317,6 +1349,10 @@ unnamed GET /v1/logins -> 403 caller is not a tailnet node this control plane al
 unnamed PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
 unnamed DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
 unnamed POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
+unnamed PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows
+unnamed POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
+unnamed PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
+unnamed GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
 unnamed GET /v1/own -> 403 caller is not a tailnet node this control plane allows
 unnamed PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
 unnamed DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows

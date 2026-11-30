@@ -739,7 +739,7 @@ interface LiveTerminal {
   child: boolean;
 }
 
-/** The harness a command line runs. Agents Nexus does not launch, such as Codex started by hand, read as shells. An agent run by node, such as pi, shows its script as the second argument. */
+/** The harness a command line runs. An agent Nexus has no launcher for reads as a shell. An agent run by node, such as pi, shows its script as the second argument. */
 function harnessOf(argv: readonly string[]): SessionHarness {
   const names = argv.slice(0, 2).map((arg) => arg.split("/").at(-1));
   return sessionHarnessSchema.options.find((h) => launchers[h] !== null && names.includes(launchers[h].kind)) ?? "shell";

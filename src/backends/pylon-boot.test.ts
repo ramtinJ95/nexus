@@ -8,7 +8,9 @@ import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { coreHome, tempDir, unixSockets } from "../test-support/kit.ts";
-import { bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
+import { asUserIn, bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
+import { launchers } from "../probe/guest/launchers.ts";
+import { chatgptTokenGrant, ownerGrants, type SecretGrant } from "../protocol/secret-grants.ts";
 import { bundleParts } from "./owner-setup.ts";
 import { artifactDirectory, tarCodec } from "../image/artifacts.ts";
 import { bakedDotfilesDir, home } from "../../images/pylon/nexus-contract.ts";
@@ -235,4 +237,18 @@ test("a checkout cloned with a build's GH_TOKEN placeholder keeps none, and a py
   placeholder = "GONDOLIN_SECRET_fedcba98765432100pylon";
   assert.equal(await boot(`git -C ${template} fetch --quiet origin main`), 0, "a pylon booted from the template fetches with its own placeholder");
   assert.equal(await boot(`git -C ${template} commit --quiet --allow-empty -m work && git -C ${template} push --quiet origin HEAD:feature`), 0, "and pushes");
+});
+
+test("pi signs in on the install's ChatGPT grant alone, and Codex on it or on an owner's, and a boot without the grant signs in neither", () => {
+  const logins = { pi: asUserIn(launchers.pi!.login!, home), codex: asUserIn(launchers.codex!.login!, home) };
+  const signedIn = (secrets: readonly SecretGrant[]) => {
+    const hooks = bootHooks({ network: { allowedHosts: [], secrets } });
+    return Object.entries(logins).flatMap(([kind, login]) => hooks.includes(login) ? [kind] : []);
+  };
+  const solo = bootHooks({ network: { allowedHosts: [], secrets: [chatgptTokenGrant] } });
+  const none = bootHooks({ network: { allowedHosts: [], secrets: [] } });
+  assert.deepEqual(solo, [none[0], logins.pi, logins.codex, ...none.slice(1)], "a one-person boot granted the token adds pi's login after the dotfiles pull, then Codex's");
+  assert.deepEqual(signedIn([chatgptTokenGrant]), ["pi", "codex"]);
+  assert.deepEqual(signedIn([ownerGrants.chatgpt]), ["codex"]);
+  assert.deepEqual(signedIn([]), []);
 });

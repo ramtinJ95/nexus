@@ -7,6 +7,11 @@ import { partHash } from "../conversation-view.ts";
 import { ok, created, noContent, parse, on, type Reply, type RouteEntry, type ApiKit } from "./kit.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { anyAllowed, type Caller } from "./access.ts";
+import { Refusal } from "../refusal.ts";
+import type { People } from "../people.ts";
+import type { LoginStore } from "../logins.ts";
+import { ownerGrants } from "../../protocol/secret-grants.ts";
+import type { SessionHarness } from "../../protocol/agent-kinds.ts";
 import { pylonRoutes as routes, type ImageSource, type OpenedSession } from "../../contract/pylon.ts";
 import { changesBaseSchema, checkoutPath, diffPaths, imageSourceSchema, previewSchema, sessionSchema } from "../../contract/pylon-parse.ts";
 
@@ -23,7 +28,7 @@ function imageType(bytes: Buffer): string | null {
   return null;
 }
 
-export function pylonRoutes(kit: ApiKit, { previewPorts }: { previewPorts: PortRange }): readonly RouteEntry[] {
+export function pylonRoutes(kit: ApiKit, { previewPorts, people, logins }: { previewPorts: PortRange; people?: People | undefined; logins: Pick<LoginStore, "kinds" | "broken"> }): readonly RouteEntry[] {
   const { thread, guard, wakeThread, inPylon, whileRunning, asReader, owns, pylonCommand, registry, agents } = kit;
 
   /** What each source of a conversation's image reads it with. Null is an image that is gone. */
@@ -95,12 +100,32 @@ export function pylonRoutes(kit: ApiKit, { previewPorts }: { previewPorts: PortR
   }
 
   /**
+   * Codex runs only on a ChatGPT login its pylon was granted: on a one-person install the install's own, which the
+   * project's chatgpt login brings, and on a shared install its owner's, which a pylon started before Codex came to the
+   * install lacks. pi is off on a shared install. Only the owner opens a session, so the refusal speaks to them.
+   */
+  async function refuseUnsigned(t: Thread, harness: SessionHarness): Promise<void> {
+    if (harness === "pi" && people?.shared === true) throw new Refusal("forbidden", "pi is off on a shared install, so no pi session opens there. Open a Codex or Claude Code session instead", "pylon-agents-only");
+    if (harness !== "codex") return;
+    const grant = registry.threads.pylon(t.pylonId)?.boot.network.secrets.find((s) => s.name === ownerGrants.chatgpt.name);
+    if (people?.shared !== true) {
+      if (grant === undefined) throw new Refusal("conflict", `a Codex session runs on the install's ChatGPT login, and thread ${t.id}'s pylon was not granted it, as project ${t.project} lacks the chatgpt login. Add the login to the project, then start a new thread`, "no-login");
+      return;
+    }
+    if (grant?.owner !== true) throw new Refusal("conflict", `thread ${t.id}'s pylon started before Codex came to this install, so it was granted no ChatGPT login. Start a new thread for Codex`, "no-login");
+    const [set, broken] = await Promise.all([logins.kinds(t.owner), logins.broken(t.owner)]);
+    if (!set.chatgpt) throw new Refusal("conflict", "a Codex session runs on your own ChatGPT login, and you have none. Run nexus login chatgpt first", "no-login");
+    if (broken.chatgpt !== undefined) throw new Refusal("conflict", `a Codex session runs on your own ChatGPT login, which broke at ${broken.chatgpt.at}, as ${broken.chatgpt.why}. Run nexus login chatgpt to sign in again`, "no-login");
+  }
+
+  /**
    * Opens a terminal in the pylon's checkout, with the harness's agent in it, and answers once the agent is
    * ready or waits for its human, such as at Claude Code's login. The node publishes its sessions again at once,
    * so ThreadDetail lists it within moments.
    */
   async function openSession(t: Thread, body: unknown): Promise<OpenedSession> {
     const { harness, title = harness } = parse(sessionSchema, body);
+    await refuseUnsigned(t, harness);
     const { terminal } = await pylonCommand(t, { kind: "open-session", harness, title });
     return { terminal, harness, title };
   }

@@ -56,6 +56,8 @@ import { loadImageRecipe } from "../image/recipe.ts";
 import { runningCommit } from "../deploy/health.ts";
 import { chatgptTokenHandoff } from "./chatgpt-token.ts";
 import { ownerLogins } from "./owner-logins.ts";
+import { chatgptLogins, type ChatgptSignInFlow } from "./api/login-routes.ts";
+import type { CredentialStore } from "@earendil-works/pi-ai";
 import { archiveOwnersLeft, retryFailedOfOwnersLeft } from "./owners-left.ts";
 import { isDraining, turnGate } from "./drain.ts";
 import { checkEveryMs, healthPasses, runDoctor, servedCertificate } from "./doctor-run.ts";
@@ -162,6 +164,9 @@ type NodeAddress = Pick<NodeRecord, "name" | "tailnetHost" | "tailnetNodeId">;
 export interface ControlPlaneOptions {
   /** Reads the token every probe is handed for the chatgpt login. Without it, probes get none. */
   chatgptToken?: () => Promise<string | undefined>;
+  /** Stand-ins for OpenAI on a shared install: a person's Sign in with ChatGPT, and the refresh of their token. */
+  chatgptSignIn?: ChatgptSignInFlow;
+  chatgptAccess?: (store: CredentialStore) => Promise<string | undefined>;
   /** Stands in for each node's probe in tests. */
   probe?: (node: NodeAddress) => ProbeClient;
   /** Stands in for GitHub's GET /user, which a GitHub login reads its git identity from, in tests and the verify stack. */
@@ -171,7 +176,7 @@ export interface ControlPlaneOptions {
 }
 
 /** Everything but the model login, so src/checks/control/thread-on-node.ts runs this same wiring with a scripted model. */
-export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, probe, githubIdentity, github: standIn }: ControlPlaneOptions = {}): Promise<ControlPlane> {
+export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, chatgptSignIn, chatgptAccess, probe, githubIdentity, github: standIn }: ControlPlaneOptions = {}): Promise<ControlPlane> {
   const token = config.github ? (await readFile(config.github.tokenFile, "utf8")).trim() : null;
   if (token !== null && !/^[A-Za-z0-9_]+$/.test(token)) throw new Error("github.tokenFile must contain only a GitHub token");
   const tailscaled = config.tailscaledSocket ?? linuxTailscaledSocket;
@@ -198,7 +203,10 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const handoff = services.start(chatgptToken === undefined || people.shared ? null : { everyMs: 60_000, ...chatgptTokenHandoff({ probes: () => [...probeMap.values()], token: chatgptToken }) });
   const logins = loginStore(personStore(config.harness.credentials));
   const setups = setupStore(personSetups(config.harness.credentials));
-  const owners = services.start(people.shared ? ownerLogins({ registry, logins, setups, probes: probeMap, log }) : null);
+  const owners = services.start(people.shared ? ownerLogins({ registry, logins, setups, probes: probeMap, log, ...chatgptAccess === undefined ? {} : { access: chatgptAccess } }) : null);
+  // Each person's ChatGPT token is refreshed with ten minutes left, so a pass a minute hands every pylon the new one well before the old expires.
+  if (people.shared) services.start({ everyMs: 60_000, poll: () => owners!.refreshChatgpt([...people.roles.keys()]) });
+  const chatgpt = owners === null ? undefined : services.start(chatgptLogins({ logins, changed: (person) => owners.chatgptChanged(person), ...chatgptSignIn === undefined ? {} : { flow: chatgptSignIn } }));
   const peers = services.start(peerHandoff({ registry, probes: probeMap, log }));
   const loop = services.start(startLoop({
     registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people,
@@ -315,6 +323,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     allowed: new Set([config.self.tailnetNodeId, ...config.callers ?? []]),
     people,
     logins,
+    ...chatgpt === undefined ? {} : { chatgpt },
     setups,
     ...githubIdentity === undefined ? {} : { githubIdentity },
     joins: {

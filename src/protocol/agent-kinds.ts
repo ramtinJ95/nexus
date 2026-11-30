@@ -34,6 +34,7 @@ export const agentKinds = {
     signIn: { grants: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: [anthropicApiHost] }, { name: "ANTHROPIC_API_KEY", hosts: [anthropicApiHost] }], held: false },
   },
   pi: { label: "pi", activity: "herdr", takes: { resume: true, prompt: false, model: false }, signIn: { grants: [chatgptTokenGrant], held: true } },
+  codex: { label: "Codex", activity: "herdr", takes: { resume: true, prompt: false, model: false }, signIn: { grants: [chatgptTokenGrant], held: true } },
   shell: { label: "Shell", activity: "herdr", takes: { resume: false, prompt: false, model: false }, signIn: null },
 } as const satisfies Record<string, AgentKind>;
 

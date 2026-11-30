@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { dir, image, observeNode, testApi } from "../test-support/api-kit.ts";
 import { testObservation } from "../test-support/kit.ts";
 import { loginStore } from "./logins.ts";
-import { ownerLogins } from "./owner-logins.ts";
+import { chatgptSignedOut, ownerLogins } from "./owner-logins.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
 import { networkOptions } from "../pylon-vm/network.ts";
@@ -62,11 +62,12 @@ test("an admin's edit of a shared project changes no host that receives an engin
   assert.deepEqual(boot.network.secrets, [
     { name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"], owner: true },
     { name: "GH_TOKEN", hosts: ["api.github.com", "github.com"], owner: true },
+    { name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com"], owner: true },
   ], "bob's tokens go only to their own hosts, whatever the project grants");
   assert.deepEqual(githubGuardOf(boot), { githubGuard: { defaultBranch: "main" } }, "bob's pylon boots behind the GitHub guard, with the project's default branch");
   assert.deepEqual(boot.gitIdentity, bobIdentity, "bob's commits are authored as the account of his GitHub login, not as the project says");
   assert.deepEqual(s.pylonSecrets.filter(([pylon]) => pylon === started.body.pylonId).map(([, name, value]) => [name, value]),
-    [["CLAUDE_CODE_OAUTH_TOKEN", bobClaude], ["GH_TOKEN", bobGithub]], "the probe holds bob's own values for bob's pylon");
+    [["CLAUDE_CODE_OAUTH_TOKEN", bobClaude], ["GH_TOKEN", bobGithub], ["NEXUS_CHATGPT_TOKEN", chatgptSignedOut]], "the probe holds bob's own values for bob's pylon, and no ChatGPT token, as he has no login");
 
   const spec: BootSpec = {
     resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: [...boot.network.allowedHosts],
@@ -125,8 +126,8 @@ test("a probe that restarted is handed each owner's values again, for that owner
     return s.pylonSecrets.map(([pylon, name, value]) => `${pylon} ${name} ${value}`).sort();
   };
   const both = [
-    `${pylons.alice} CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-alice-made-up`, `${pylons.alice} GH_TOKEN ghp_aliceMadeUp`,
-    `${pylons.bob} CLAUDE_CODE_OAUTH_TOKEN ${bobClaude}`, `${pylons.bob} GH_TOKEN ${bobGithub}`,
+    `${pylons.alice} CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-alice-made-up`, `${pylons.alice} GH_TOKEN ghp_aliceMadeUp`, `${pylons.alice} NEXUS_CHATGPT_TOKEN ${chatgptSignedOut}`,
+    `${pylons.bob} CLAUDE_CODE_OAUTH_TOKEN ${bobClaude}`, `${pylons.bob} GH_TOKEN ${bobGithub}`, `${pylons.bob} NEXUS_CHATGPT_TOKEN ${chatgptSignedOut}`,
   ].sort();
   assert.deepEqual(await handed("boot-1", "booting"), both, "a pylon still booting is handed its own values");
   assert.deepEqual(await handed("boot-1", "booting"), both, "and again while it boots, since its boot may have read them before they came");
@@ -162,6 +163,9 @@ test("a shared install starts no pylon on a node whose probe would fall back to 
   assert.equal((await s.call("POST", "/v1/threads", { project: "mono", claude: "alice's work" })).status, 201);
 });
 
+/** How many values one handoff puts: one for each owner grant. */
+const perHandoff = Object.keys(ownerGrants).length;
+
 /** ownerLogins over one pylon of bob's on one node, whose login reads wait for `gate` while it is set. */
 function onePylon() {
   const node = "n1" as NodeName;
@@ -177,7 +181,7 @@ function onePylon() {
       await gate;
       if (failing) throw new Error("the logins of bob@example.com cannot be read: EACCES");
       return { claude: bobClaude, github: { token: bobGithub, identity: bobIdentity }, hosts: [], secrets: [] };
-    } },
+    }, chatgpt: () => ({}) as never },
     setups: { frozen: async () => ({ files: [], bundle: null }) },
     probes: new Map([[node, { async putPylonSecret(pylon: PylonId, name: string) {
       if (refusing) throw new Error(`PUT /v1/secrets/${name}/pylons/${pylon}: HTTP 503: its running instance was not updated`);
@@ -197,10 +201,10 @@ test("a snapshot taken while a handoff was in flight never settles it, so a boot
   o.observe("stopped");
   release();
   await o.owners.close();
-  assert.equal(o.puts.length, 2, "one handoff of both values");
+  assert.equal(o.puts.length, perHandoff, "one handoff of each value");
   o.observe("booting");
   await o.owners.close();
-  assert.equal(o.puts.length, 4, "the pylon woke while its values were on the way, so it is handed them again");
+  assert.equal(o.puts.length, 2 * perHandoff, "the pylon woke while its values were on the way, so it is handed them again");
   o.observe("running", "2027-01-01T00:05:00Z");
   await o.owners.close();
   o.observe("running", "2027-01-01T00:05:00Z");
@@ -221,7 +225,7 @@ test("a login file that cannot be read is logged and read again on the next snap
   o.fail(false);
   o.observe("running");
   await o.owners.close();
-  assert.equal(o.puts.length, 2);
+  assert.equal(o.puts.length, perHandoff);
 });
 
 test("placement on a shared install passes by a node whose probe would fall back to its secret file, as a move does", async (t) => {
@@ -252,10 +256,10 @@ test("a value the probe could not swap into the running pylon is handed again on
   o.refuse(false);
   o.observe("running");
   await o.owners.close();
-  assert.equal(o.puts.length, 2, "the next snapshot hands them again");
+  assert.equal(o.puts.length, perHandoff, "the next snapshot hands them again");
   o.observe("running");
   await o.owners.close();
-  assert.equal(o.puts.length, 2, "and once they landed on the same running boot they are in use");
+  assert.equal(o.puts.length, perHandoff, "and once they landed on the same running boot they are in use");
 });
 
 test("a shared start refuses a node whose probe has not reported, since whether it keeps owner grants apart is unknown", async (t) => {
@@ -267,4 +271,186 @@ test("a shared start refuses a node whose probe has not reported, since whether 
   assert.equal(refused.status, 409);
   assert.match(refused.body.error, /fresh's probe has not reported yet, so whether it keeps an owner's logins from its secret file is unknown/);
   assert.deepEqual(s.pylonSecrets, [], "nothing was handed to it");
+});
+
+/** A made-up ChatGPT credential as pi-ai stores one, expiring in `minutes`. */
+const chatgptCredential = (access: string, minutes: number) => ({ type: "oauth" as const, access, refresh: `${access}-refresh`, expires: Date.now() + minutes * 60_000, clientId: "app_madeUp", scopes: ["chatgpt.tokens.use.direct"] });
+
+/**
+ * OpenAI's token endpoint as pi-ai's refresh calls it, stood in for: each answer is the next of `answers`, a new access
+ * token or a status it refuses with. It records each refresh token it was sent.
+ */
+function standInRefresh(t: { mock: { method: typeof import("node:test").mock.method } }, answers: (string | number)[]) {
+  const sent: Record<string, string>[] = [];
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) !== "https://auth.openai.com/api/accounts/oauth/token") return realFetch(input, init);
+    sent.push(Object.fromEntries(new URLSearchParams(String(init?.body))));
+    const next = answers.shift();
+    if (typeof next === "number") return Response.json({ error: "invalid_grant", error_description: "made-up-refresh-echo" }, { status: next });
+    return Response.json({ access_token: next, refresh_token: `${next}-refresh`, scope: "chatgpt.tokens.use.direct", expires_in: 3600 });
+  });
+  return sent;
+}
+
+/**
+ * ownerLogins over bob's running pylon, bob's stopped one, bob's pylon from before the chatgpt grant, and alice's running
+ * one, on one node whose probe refuses a pylon's puts while it is in `refusing`.
+ */
+async function threePeoplesPylons(t: import("node:test").TestContext) {
+  const node = "n1" as NodeName;
+  const pylon = (id: string) => `pylon-th-${id.padStart(12, "0")}` as PylonId;
+  const [bobRunning, bobStopped, bobOlder, aliceRunning] = [pylon("b1"), pylon("b2"), pylon("b3"), pylon("a1")];
+  const granted = { network: { secrets: Object.values(ownerGrants) } };
+  const rows = [
+    { pylon: { pylonId: bobRunning, boot: granted }, thread: { status: "active", owner: bob } },
+    { pylon: { pylonId: bobStopped, boot: granted }, thread: { status: "active", owner: bob } },
+    { pylon: { pylonId: bobOlder, boot: { network: { secrets: [ownerGrants.claude, ownerGrants.github] } } }, thread: { status: "active", owner: bob } },
+    { pylon: { pylonId: aliceRunning, boot: granted }, thread: { status: "active", owner: alice } },
+  ];
+  const logins = loginStore(join(dir, randomUUID()));
+  for (const person of [alice, bob]) {
+    await logins.set(person, { kind: "claude", token: `sk-ant-oat01-${person}-made-up` });
+    await logins.set(person, { kind: "github", token: `ghp_${person.slice(0, 3)}MadeUp`, identity: bobIdentity });
+  }
+  const puts: string[] = [];
+  const refusing = new Set<PylonId>();
+  let gate: Promise<void> | null = null;
+  const logged: string[] = [];
+  const owners = ownerLogins({
+    registry: { threads: { pylonsWithThreadsOn: () => rows } } as never, logins, setups: { frozen: async () => ({ files: [], bundle: null }) },
+    probes: new Map([[node, { async putPylonSecret(pylonId: PylonId, name: string, value: string) {
+      if (refusing.has(pylonId)) throw new Error(`PUT /v1/secrets/${name}/pylons/${pylonId}: HTTP 503`);
+      if (name === ownerGrants.chatgpt.name) await gate;
+      if (name === ownerGrants.chatgpt.name) puts.push(`${pylonId} ${value}`);
+    }, async putBundle() {}, async dropPylonSecrets() {} }]]),
+    log: (message) => { logged.push(message); },
+  });
+  t.after(() => owners.close());
+  const phases = { [bobRunning]: "running", [bobStopped]: "stopped", [bobOlder]: "running", [aliceRunning]: "running" } as const;
+  /** One snapshot, after which every handoff it set off has run. */
+  const snapshot = async () => {
+    owners.observed(node, { probeBootId: "b1", pylons: Object.entries(phases).map(([pylonId, phase]) => ({ pylonId, phase, bootedAt: "2027-01-01T00:00:00Z" }) as NodeObservation["pylons"][number]) });
+    await owners.close();
+  };
+  const handed = () => puts.splice(0).sort();
+  /** Holds every ChatGPT put until the function it answers is called. */
+  const hold = () => { let open!: () => void; gate = new Promise((resolve) => { open = resolve; }); return () => { gate = null; open(); }; };
+  return { owners, logins, snapshot, handed, refusing, logged, hold, pylons: { bobRunning, bobStopped, bobOlder, aliceRunning } };
+}
+
+test("two people's pylons hold their own ChatGPT tokens, and a refreshed one reaches every pylon of its owner, running or stopped, and no other", async (t) => {
+  const p = await threePeoplesPylons(t);
+  await p.logins.signedIn(alice, async () => chatgptCredential("made-up-alice-1", 60));
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-1", 5));
+  await p.snapshot();
+  assert.deepEqual(p.handed(), [`${p.pylons.aliceRunning} made-up-alice-1`, `${p.pylons.bobRunning} made-up-bob-1`, `${p.pylons.bobStopped} made-up-bob-1`].sort(), "each pylon holds its owner's token, and the pylon from before the grant none");
+  await p.snapshot();
+  assert.deepEqual(p.handed(), [], "a snapshot that shows them in use settles them");
+  const sent = standInRefresh(t, ["made-up-bob-2"]);
+  await p.owners.refreshChatgpt([alice, bob]);
+  await p.owners.close();
+  assert.deepEqual(sent.map((body) => [body.grant_type, body.client_id, body.refresh_token, body.resource]), [["refresh_token", "app_madeUp", "made-up-bob-1-refresh", "https://api.openai.com/v1"]], "only bob's token, with five minutes left, is refreshed");
+  assert.deepEqual(p.handed(), [`${p.pylons.bobRunning} made-up-bob-2`, `${p.pylons.bobStopped} made-up-bob-2`].sort(), "both of bob's pylons get the new token, and alice's nothing");
+  assert.equal((await p.logins.owned(bob)).chatgpt, "made-up-bob-2");
+  assert.match(p.logged.join("\n"), /refreshed bob@example\.com's ChatGPT login, and hands the new token to their pylons/);
+  assert.ok(!p.logged.join("\n").includes("made-up"), "no log line carries a token");
+  await p.owners.refreshChatgpt([alice, bob]);
+  await p.owners.close();
+  assert.deepEqual(p.handed(), [], "a pass with nothing to refresh hands nothing");
+});
+
+test("a handoff of a refreshed token that fails is handed again at each snapshot until one shows it in use", async (t) => {
+  const p = await threePeoplesPylons(t);
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-1", 5));
+  await p.snapshot();
+  await p.snapshot();
+  p.handed();
+  standInRefresh(t, ["made-up-bob-2"]);
+  p.refusing.add(p.pylons.bobStopped);
+  await p.owners.refreshChatgpt([bob]);
+  await p.owners.close();
+  assert.deepEqual(p.handed(), [`${p.pylons.bobRunning} made-up-bob-2`]);
+  assert.match(p.logged.join("\n"), new RegExp(`handing bob@example\\.com's logins to ${p.pylons.bobStopped} on n1 failed`));
+  await p.snapshot();
+  assert.deepEqual(p.handed(), [], "the probe still refuses");
+  p.refusing.clear();
+  await p.snapshot();
+  assert.deepEqual(p.handed(), [`${p.pylons.bobStopped} made-up-bob-2`], "the next snapshot hands it again");
+  await p.snapshot();
+  await p.snapshot();
+  assert.deepEqual(p.handed(), [], "once a snapshot shows it in use, it is settled");
+});
+
+test("a refresh OpenAI refuses for good marks the login broken, which nexus logins names, and the owner's pylons hold no token of theirs", async (t) => {
+  const p = await threePeoplesPylons(t);
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-1", 5));
+  await p.snapshot();
+  await p.snapshot();
+  p.handed();
+  const sent = standInRefresh(t, [503, 400]);
+  await p.owners.refreshChatgpt([bob]);
+  await p.owners.close();
+  assert.deepEqual(await p.logins.broken(bob), {}, "a 503 may pass");
+  assert.deepEqual(p.handed(), []);
+  await p.owners.refreshChatgpt([bob]);
+  await p.owners.close();
+  assert.equal(sent.length, 2, "the next pass tries again");
+  assert.equal((await p.logins.broken(bob)).chatgpt?.why, "OpenAI refused to refresh it with 400");
+  assert.deepEqual(p.handed(), [`${p.pylons.bobRunning} ${chatgptSignedOut}`, `${p.pylons.bobStopped} ${chatgptSignedOut}`].sort(), "each of bob's pylons holds the stand-in, which OpenAI refuses");
+  const log = p.logged.join("\n");
+  assert.match(log, /bob@example\.com's ChatGPT login is broken, as OpenAI refused to refresh it with 400\. Their Codex sessions are refused until they run nexus login chatgpt/);
+  assert.ok(!/made-up/.test(log), "no log line carries a token or OpenAI's answer");
+  await p.owners.refreshChatgpt([bob]);
+  await p.owners.close();
+  assert.equal(sent.length, 2, "a broken login is not refreshed again");
+});
+
+test("a person without a ChatGPT login starts a Claude thread as before, and their pylon carries the grant and holds the stand-in", async (t) => {
+  const s = await shared(t);
+  await s.call("PUT", "/v1/logins/claude", { token: "sk-ant-oat01-alice-made-up" });
+  await s.call("PUT", "/v1/logins/github", { token: "ghp_aliceMadeUp" });
+  const started = await s.call("POST", "/v1/threads", { project: "mono", claude: "alice's work" });
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  assert.ok(s.registry.threads.pylon(started.body.pylonId)!.boot.network.secrets.some((grant) => grant.name === "NEXUS_CHATGPT_TOKEN" && grant.owner === true), "a sign-in after the start still reaches the pylon");
+  assert.deepEqual(s.pylonSecrets.filter(([pylon, name]) => pylon === started.body.pylonId && name === "NEXUS_CHATGPT_TOKEN").map(([, , value]) => value), [chatgptSignedOut]);
+});
+
+test("a logout while a refreshed token is on its way still reaches the pylons, which end on the placeholder", async (t) => {
+  const p = await threePeoplesPylons(t);
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-1", 60));
+  await p.snapshot();
+  await p.snapshot();
+  p.handed();
+  const release = p.hold();
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-2", 60));
+  p.owners.chatgptChanged(bob);
+  await new Promise((resolve) => setImmediate(resolve));
+  await p.logins.remove(bob, "chatgpt");
+  p.owners.chatgptChanged(bob);
+  release();
+  await p.owners.close();
+  for (let i = 0; i < 3; i++) await p.snapshot();
+  const last = new Map(p.handed().map((put) => put.split(" ") as [string, string]));
+  assert.deepEqual(Object.fromEntries(last), { [p.pylons.bobRunning]: chatgptSignedOut, [p.pylons.bobStopped]: chatgptSignedOut });
+});
+
+test("a logout while a refreshed token is on its way reaches the pylons of an owner who lacks another login too", async (t) => {
+  const p = await threePeoplesPylons(t);
+  await p.logins.remove(bob, "claude");
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-1", 60));
+  await p.snapshot();
+  await p.snapshot();
+  p.handed();
+  const release = p.hold();
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-2", 60));
+  p.owners.chatgptChanged(bob);
+  await new Promise((resolve) => setImmediate(resolve));
+  await p.logins.remove(bob, "chatgpt");
+  p.owners.chatgptChanged(bob);
+  release();
+  await p.owners.close();
+  for (let i = 0; i < 3; i++) await p.snapshot();
+  const last = new Map(p.handed().map((put) => put.split(" ") as [string, string]));
+  assert.deepEqual(Object.fromEntries(last), { [p.pylons.bobRunning]: chatgptSignedOut, [p.pylons.bobStopped]: chatgptSignedOut });
 });

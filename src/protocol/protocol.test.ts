@@ -104,12 +104,12 @@ test("a job error code or a harness is one Nexus names, not any key an object ho
 
 test("a probe names the harness field a session open or close fails on, and why", () => {
   const messages = [
-    { kind: "open-session", harness: "codex", title: "x" },
+    { kind: "open-session", harness: "nosuchagent", title: "x" },
     { kind: "open-session", harness: "pi", title: "x", model: "m" },
     { kind: "open-session", harness: "pi", title: "x", prompt: "p" },
     { kind: "open-session", harness: "shell", title: "x", model: "m" },
     { kind: "open-session", harness: "shell", title: "x", resume: "s" },
-    { kind: "close-session", terminal: "t1", session: { harness: "codex", harnessSessionId: null, title: null } },
+    { kind: "close-session", terminal: "t1", session: { harness: "nosuchagent", harnessSessionId: null, title: null } },
   ].map((command) => {
     try {
       parsePylonCommand(JSON.stringify(command));
@@ -119,12 +119,12 @@ test("a probe names the harness field a session open or close fails on, and why"
     return assert.fail(`${JSON.stringify(command)} was taken`);
   });
   assert.deepEqual(messages, [
-    "command.harness: Invalid discriminator value. Expected 'claude-code' | 'pi' | 'shell'",
+    "command.harness: Invalid discriminator value. Expected 'claude-code' | 'pi' | 'codex' | 'shell'",
     "command.model: only a Claude Code session takes it",
     "command.prompt: only a Claude Code session takes it",
     "command.model: only a Claude Code session takes it",
     "command.resume: a shell session has nothing to resume",
-    'command.session.harness: Invalid option: expected one of "claude-code"|"pi"|"shell"',
+    'command.session.harness: Invalid option: expected one of "claude-code"|"pi"|"codex"|"shell"',
   ]);
 });
 
@@ -161,10 +161,10 @@ test("a probe refuses a command that fails any check of its fields", () => {
   const bad: unknown[] = [
     null, [], { kind: "reboot" }, {},
     { ...exec, argv: [] }, { ...exec, argv: "ls" }, { ...exec, argv: ["ls", 1] }, { ...exec, cwd: "home" }, { ...exec, cwd: "" }, { ...exec, timeoutMs: 0 }, { ...exec, timeoutMs: 60_001 }, { ...exec, timeoutMs: 1.5 }, { ...exec, timeoutMs: "100" },
-    { kind: "open-session", harness: "codex", title: "x" }, { kind: "open-session", harness: "shell" }, { kind: "open-session", harness: "shell", title: "" }, { kind: "open-session", harness: "shell", title: "x", resume: "s" },
+    { kind: "open-session", harness: "nosuchagent", title: "x" }, { kind: "open-session", harness: "shell" }, { kind: "open-session", harness: "shell", title: "" }, { kind: "open-session", harness: "shell", title: "x", resume: "s" },
     { kind: "open-session", harness: "pi", title: "x", model: "m" }, { kind: "open-session", harness: "pi", title: "x", prompt: "p" }, { kind: "open-session", harness: "claude-code", title: "x", model: "m".repeat(201) },
     { kind: "open-session", harness: "claude-code", title: "x", prompt: "p".repeat(131_073) }, { kind: "open-session", harness: "claude-code", title: "x", prompt: "" }, { kind: "open-session", harness: "pi", title: "x", resume: 1 },
-    { kind: "close-session" }, { kind: "close-session", terminal: "t1", session: null }, { kind: "close-session", terminal: "t1", session: { harness: "codex", harnessSessionId: null, title: null } },
+    { kind: "close-session" }, { kind: "close-session", terminal: "t1", session: null }, { kind: "close-session", terminal: "t1", session: { harness: "nosuchagent", harnessSessionId: null, title: null } },
     { kind: "close-session", terminal: "t1", session: { harness: "pi", title: null } }, { kind: "close-session", terminal: "t1", session: { harness: "pi", harnessSessionId: null } },
     { kind: "drop-failed-session" }, { kind: "drop-failed-session", id: "" },
     { ...send, session: "a/b" }, { ...send, session: "s".repeat(201) }, { ...send, session: 1 }, { ...send, text: "" }, { ...send, text: "t".repeat(500_001) }, { ...send, text: "a\tb" }, { ...send, text: "a\u001b[31mb" },

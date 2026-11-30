@@ -111,10 +111,10 @@ test("a pylon keeps its start's own hosts and secrets for life, and a later hand
     await s.owners!.close();
     return s.pylonSecrets.map(([, name, value]) => `${name} ${value}`).sort();
   };
-  assert.deepEqual(await handed("restarted"), ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-alice@example.com-made-up", "GH_TOKEN ghp_alice@example.comMadeUp", "MCP_TOKEN alice-mcp-rotated"],
+  assert.deepEqual(await handed("restarted"), ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-alice@example.com-made-up", "GH_TOKEN ghp_alice@example.comMadeUp", "MCP_TOKEN alice-mcp-rotated", "NEXUS_CHATGPT_TOKEN nexus-chatgpt-not-signed-in"],
     "a probe that restarted is handed the boot's own grants with their values now, and not a secret added since");
   await s.call("DELETE", "/v1/own/secrets/MCP_TOKEN");
-  assert.deepEqual(await handed("restarted-again"), ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-alice@example.com-made-up", "GH_TOKEN ghp_alice@example.comMadeUp"]);
+  assert.deepEqual(await handed("restarted-again"), ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-alice@example.com-made-up", "GH_TOKEN ghp_alice@example.comMadeUp", "NEXUS_CHATGPT_TOKEN nexus-chatgpt-not-signed-in"]);
   assert.match(s.logged.join("\n"), new RegExp(`${pylonId} on rj-firebat has no secret MCP_TOKEN of alice@example\\.com's, which they removed`));
   assert.ok(s.logged.every((line) => !line.includes("alice-mcp") && !line.includes("alice-later")), "no log line holds a value");
 

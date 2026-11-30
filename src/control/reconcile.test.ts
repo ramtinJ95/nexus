@@ -46,8 +46,8 @@ const fresh: PylonSource & { kind: "fresh" } = { kind: "fresh", preSetup: null }
 const fromTemplate: PylonSource & { kind: "template" } = { kind: "template", template };
 const spawn = (source: PylonSource): PlanStep => ({ kind: "submit", job: { kind: "spawn", pylonId, boot: { ...boot, source }, live, liveHash } });
 const spawnForReading = (source: PylonSource): PlanStep => ({ kind: "submit", job: { kind: "spawn", pylonId, boot: { ...boot, source }, live, liveHash, relaunch: false }, uncounted: true });
-const asking = (names: readonly string[]): Omit<BootInputs, "source"> => ({ ...boot, network: { allowedHosts: [], secrets: names.map((name) => ({ name, hosts: ["api.example.com"] })) } });
-const spawnAsking = (names: readonly string[], source: PylonSource): PlanStep => ({ kind: "submit", job: { kind: "spawn", pylonId, boot: { ...asking(names), source }, live, liveHash } });
+const asking = (names: readonly string[], owner = false): Omit<BootInputs, "source"> => ({ ...boot, network: { allowedHosts: [], secrets: names.map((name) => ({ name, hosts: ["api.example.com"], ...owner ? { owner: true as const } : {} })) } });
+const spawnAsking = (names: readonly string[], source: PylonSource, owner = false): PlanStep => ({ kind: "submit", job: { kind: "spawn", pylonId, boot: { ...asking(names, owner), source }, live, liveHash } });
 const pause: PlanStep = { kind: "submit", job: { kind: "pause", pylonId, checkpoint: nextCheckpoint } };
 const del: PlanStep = { kind: "submit", job: { kind: "delete", pylonId } };
 const gaveUpDeleting = (code: JobErrorCode) => `gave up deleting after 5 failed attempts, the last with ${code}: the probe's ${code} message. It is tried again every 10 min`;
@@ -84,7 +84,7 @@ interface Row {
   /** Why the node has no memory to boot the pylon. */
   noRoom?: string;
   /** The secrets the boot asks for, and the secrets the node holds. */
-  secrets?: { asked: readonly string[]; holds: readonly string[] };
+  secrets?: { asked: readonly string[]; holds: readonly string[]; owner?: true };
 }
 
 const none: Attempts = [0, null, null];
@@ -185,6 +185,7 @@ const rows: Record<string, Row> = {
   "a running pylon with an older liveHash waits for a probe that has not got its held secret": { desired: "running", observed: running("hash-old" as LiveHash), inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: [chatgptTokenGrant.name], holds: [] }, expect: held("held-secret") },
   "a running pylon with a matching liveHash is done, whether or not its probe has its held secret": { desired: "running", observed: running(liveHash), inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: [chatgptTokenGrant.name], holds: [] }, expect: done },
   "a pylon whose probe has not got its held secret still pauses": { desired: "paused", observed: running(liveHash), inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: [chatgptTokenGrant.name], holds: [] }, expect: pause },
+  "an owner's grant of a held secret's name boots on a probe that holds none for the node": { desired: "running", observed: "absent", inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: [chatgptTokenGrant.name], holds: [], owner: true }, expect: spawnAsking([chatgptTokenGrant.name], fresh, true) },
   "a boot asking only for a file secret boots, and the probe judges it": { desired: "running", observed: "absent", inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: ["GH_TOKEN"], holds: [] }, expect: spawnAsking(["GH_TOKEN"], fresh) },
 };
 
@@ -193,7 +194,7 @@ function input(row: Row): PlanInput {
   const attempt = lastCode === null ? null : { at: now - failedAgo!, code: lastCode, message: `the probe's ${lastCode} message`, ...job === undefined ? {} : { job } };
   return {
     pylonId, node, live, liveHash, nextCheckpoint,
-    boot: asking(row.secrets?.asked ?? []),
+    boot: asking(row.secrets?.asked ?? [], row.secrets?.owner === true),
     nodeOnline: row.online,
     desired: row.desired,
     firstBoot: row.firstBoot ?? fresh,

@@ -95,6 +95,23 @@ RUN cd /tmp \
  && tar -xzf nvim.tgz -C /usr/local --strip-components=1 --no-same-owner \
  && rm nvim.tgz
 
+# Codex is 429 MB unpacked, so it comes before the two pins that move most, whose bump then takes it from Docker's cache.
+# Its two npm tarballs, the wrapper and the Linux binary npm would take as its optional dependency, are checked against
+# their pins and unpacked by hand. The wrapper runs the binary from vendor/ beside it, so npm fetches nothing.
+ARG CODEX_VERSION
+ARG CODEX_SHA256
+ARG CODEX_LINUX_X64_SHA256
+RUN curl -fsSLo codex.tgz "https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}.tgz" \
+ && echo "${CODEX_SHA256}  codex.tgz" | sha256sum -c - \
+ && mkdir -p /usr/local/lib/node_modules/@openai/codex \
+ && tar -xzf codex.tgz -C /usr/local/lib/node_modules/@openai/codex --strip-components=1 --no-same-owner \
+ && rm codex.tgz
+RUN curl -fsSLo codex-linux.tgz "https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-linux-x64.tgz" \
+ && echo "${CODEX_LINUX_X64_SHA256}  codex-linux.tgz" | sha256sum -c - \
+ && tar -xzf codex-linux.tgz -C /usr/local/lib/node_modules/@openai/codex --strip-components=1 --no-same-owner package/vendor \
+ && ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
+ && rm codex-linux.tgz
+
 # Claude Code and pi are the pins that move most, so they come after the downloads above, which a bump of
 # either then takes from Docker's cache.
 ARG CLAUDE_CODE_VERSION
