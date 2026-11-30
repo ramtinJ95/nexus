@@ -148,8 +148,10 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   /** Each pylon whose values the node's probe was told to forget, in order. Tests replace the drop. */
   const droppedSecrets: PylonId[] = [];
   let dropPylonSecrets = async (pylonId: PylonId) => { droppedSecrets.push(pylonId); };
+  /** What else the node's probe does with each value it is handed, such as hold it as a real probe does. Tests replace it. */
+  let heldPylonSecret = async (_pylonId: PylonId, _name: string, _value: string) => {};
   const probes = new Map([[node, {
-    putPylonSecret: async (pylonId: PylonId, name: string, value: string) => { pylonSecrets.push([pylonId, name, value]); },
+    putPylonSecret: async (pylonId: PylonId, name: string, value: string) => { pylonSecrets.push([pylonId, name, value]); await heldPylonSecret(pylonId, name, value); },
     putBundle: (manifest: BundleManifest, archive: Buffer) => putBundle(manifest, archive),
     dropPylonSecrets: (pylonId: PylonId) => dropPylonSecrets(pylonId),
     command: (pylonId: PylonId, command: PylonCommand) => { commands.push([pylonId, command]); return answer(command); },
@@ -233,7 +235,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     });
   }
   return {
-    registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, bundles, putBundle(put: typeof putBundle) { putBundle = put; }, db, droppedSecrets, dropPylonSecrets(drop: typeof dropPylonSecrets) { dropPylonSecrets = drop; }, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
+    registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, bundles, putBundle(put: typeof putBundle) { putBundle = put; }, db, droppedSecrets, dropPylonSecrets(drop: typeof dropPylonSecrets) { dropPylonSecrets = drop; }, holdPylonSecrets(hold: typeof heldPylonSecret) { heldPylonSecret = hold; }, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
     get api() { return api; }, get port() { return api.port; }, get httpsPort() { return api.httpsPort; }, close: () => api.close(),
     /** How many requests the API has admitted. */
     requests: () => requests,

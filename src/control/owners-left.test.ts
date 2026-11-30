@@ -13,6 +13,8 @@ import { ownerLeft } from "./thread-store.ts";
 import { desiredPhase } from "./reconcile.ts";
 import { reviewerCaller } from "./agent-protocol.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
+import { nodeSecrets, type NodeSecrets } from "../probe/config.ts";
+import { ownerLeftValue } from "./owner-logins.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { ImageId, NodeName, Person, PylonId, ThreadId } from "../ids.ts";
 
@@ -27,12 +29,20 @@ const mono = {
 };
 
 /** A control plane on `people`, over the registry file and login store `from` ran on, as a restart opens them. */
-async function controlPlane(t: Parameters<typeof testApi>[0], people: People, from?: { db: string; store: string }) {
+/** The node's probe, which holds the values it is handed and forgets a pylon's, and outlives each control plane. */
+const probeOf = () => nodeSecrets({ value: () => undefined, names: () => [] });
+/** What a pylon of the node would boot with for `name`: its own value, or the stand-in when it holds none. */
+const bootsWith = (probe: NodeSecrets, pylon: PylonId, name: string) => probe.value(name, pylon, true);
+
+async function controlPlane(t: Parameters<typeof testApi>[0], people: People, from?: { db: string; store: string; probe: NodeSecrets }) {
   let caller: WhoisAnswer = tailnet.alice;
   const store = from?.store ?? join(dir, randomUUID());
   const logins = loginStore(store);
   const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }), logins, ...from === undefined ? {} : { db: from.db } });
   const as = (a: WhoisAnswer) => { caller = a; };
+  const probe = from?.probe ?? probeOf();
+  s.holdPylonSecrets(async (pylon, name, value) => { probe.holdFor(pylon, name, value); });
+  s.dropPylonSecrets(async (pylon) => { s.droppedSecrets.push(pylon); probe.forget(pylon); });
   if (from === undefined) {
     assert.equal((await s.call("POST", "/v1/projects", mono)).status, 201);
     assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
@@ -45,7 +55,7 @@ async function controlPlane(t: Parameters<typeof testApi>[0], people: People, fr
     s.owners!.observed(node, { probeBootId, pylons: Object.entries(pylons).map(([pylonId, phase]) => ({ pylonId, phase, bootedAt: "2027-01-01T00:00:00Z" }) as NodeObservation["pylons"][number]) });
     await s.owners!.close();
   };
-  return { ...s, as, store, archived, observe };
+  return { ...s, as, store, probe, archived, observe };
 }
 
 async function signIn(s: Awaited<ReturnType<typeof controlPlane>>, who: WhoisAnswer, claude: string, github: string) {
@@ -67,7 +77,7 @@ async function bobRemoved(t: Parameters<typeof testApi>[0], beforeRestart: (befo
   const check = await before.startThread({ request: { project: "mono", title: "review of bob's PR", claude: "review it" }, caller: reviewerCaller, owner: bob, role: "reviewer" });
   beforeRestart(before, bobThread);
   await forgetLogins(before.store, bob);
-  const after = await controlPlane(t, aliceAlone, { db: before.db, store: before.store });
+  const after = await controlPlane(t, aliceAlone, { db: before.db, store: before.store, probe: before.probe });
   return { before, after, aliceThread, bobThread, check };
 }
 
@@ -89,30 +99,47 @@ test("a restart without bob archives each of his open threads, the review's he o
   assert.equal((await after.call("GET", `/v1/threads/${aliceThread.id}`)).body.said.ownerLeft, null);
 });
 
-test("bob's probe is told to forget his pylons' values, and nobody is handed them again", async (t) => {
-  const { after, aliceThread, bobThread, check } = await bobRemoved(t);
+test("bob's running pylon is handed a placeholder for each of his values, and his probe forgets them all, while alice's keep hers", async (t) => {
+  const { before, after, aliceThread, bobThread, check } = await bobRemoved(t);
+  assert.equal(bootsWith(before.probe, bobThread.pylonId, "GH_TOKEN"), "ghp_bobOld", "before the restart the probe holds bob's token for his pylon");
   await after.observe("boot-1", { [aliceThread.pylonId]: "running", [bobThread.pylonId]: "running", [check.pylonId]: "stopped" });
-  assert.deepEqual(after.droppedSecrets.toSorted(), [bobThread.pylonId, check.pylonId].toSorted(), "the probe forgets every value of bob's pylons");
-  assert.deepEqual([...new Set(after.pylonSecrets.map(([pylon]) => pylon))], [aliceThread.pylonId], "only alice's pylon is handed values");
+  const bobs = after.pylonSecrets.filter(([pylon]) => pylon !== aliceThread.pylonId);
+  assert.deepEqual(new Set(bobs.map(([, , value]) => value)), new Set([ownerLeftValue]), "his pylons are handed only the placeholder, which the probe swaps into a running one");
+  assert.deepEqual(after.droppedSecrets.toSorted(), [bobThread.pylonId, check.pylonId].toSorted(), "then the probe forgets each of his pylons");
+  for (const pylon of [bobThread.pylonId, check.pylonId]) {
+    for (const name of ["GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) assert.equal(bootsWith(after.probe, pylon, name), bootsWith(after.probe, "pylon-never-handed" as PylonId, name), `${pylon} boots with the stand-in for ${name}`);
+  }
+  assert.ok(!after.probe.values().some((v) => v.includes("bobOld") || v.includes("bob-old")), "the probe holds no value of bob's");
+  assert.equal(bootsWith(after.probe, aliceThread.pylonId, "GH_TOKEN"), "ghp_aliceMadeUp", "alice's pylon keeps her token");
   await after.observe("boot-1", { [aliceThread.pylonId]: "running", [bobThread.pylonId]: "stopped", [check.pylonId]: "stopped" });
   assert.equal(after.droppedSecrets.length, 2, "a drop the probe took is not asked again on the same probe boot");
   await after.observe("boot-2", { [bobThread.pylonId]: "stopped" });
   assert.deepEqual(after.droppedSecrets.slice(2).toSorted(), [bobThread.pylonId, check.pylonId].toSorted(), "a restarted probe is told again");
 });
 
-test("a probe too old to forget, or one that fails, does not stop the archive, and the control plane says what holds", async (t) => {
+test("a probe too old to forget holds only placeholders of bob's, so when he is added back his wake never boots on an old token", async (t) => {
   const { after, bobThread } = await bobRemoved(t);
-  let refuse: Error = new Error("POST /v1/secrets/forget/x: connect ECONNREFUSED");
-  after.dropPylonSecrets(async () => { throw refuse; });
+  after.dropPylonSecrets(async () => { throw new Error("POST /v1/secrets/forget/x: connect ECONNREFUSED"); });
   await after.observe("boot-1", { [bobThread.pylonId]: "stopped" });
   assert.ok(after.logged.some((line) => line.includes("asked again at its next snapshot")), "an unreachable probe is asked again");
-  refuse = new ProbeHttpError("POST /v1/secrets/forget/x: HTTP 404: no route", 404);
+  after.dropPylonSecrets(async () => { throw new ProbeHttpError("POST /v1/secrets/forget/x: HTTP 404: no route", 404); });
   await after.observe("boot-1", { [bobThread.pylonId]: "stopped" });
-  assert.ok(after.logged.some((line) => line.includes("needs this release of Nexus on its probe") && line.includes(`with ${bobThread.pylonId} stopped, until it restarts`)), "a probe without the route is named");
+  assert.ok(after.logged.some((line) => line.includes("needs this release of Nexus on its probe") && line.includes(`no value of ${bob}'s for ${bobThread.pylonId}`)), "a probe without the route is named");
+  assert.deepEqual(["GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"].map((name) => bootsWith(after.probe, bobThread.pylonId, name)), [ownerLeftValue, ownerLeftValue], "it holds the placeholder in place of each of bob's values");
   const logged = after.logged.length;
   await after.observe("boot-1", { [bobThread.pylonId]: "stopped" });
   assert.equal(after.logged.length, logged, "and is not asked again on that probe boot");
   assert.equal(after.registry.threads.thread(bobThread.id)!.status, "archived", "the thread stays archived either way");
+
+  const back = await controlPlane(t, both, { db: after.db, store: after.store, probe: after.probe });
+  back.dropPylonSecrets(async () => { throw new ProbeHttpError("POST /v1/secrets/forget/x: HTTP 404: no route", 404); });
+  back.as(tailnet.bob);
+  assert.equal((await back.call("POST", `/v1/threads/${bobThread.id}/unarchive`)).status, 200, "bob added back unarchives before he signs in");
+  await back.observe("boot-1", { [bobThread.pylonId]: "stopped" });
+  assert.deepEqual(["GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"].map((name) => bootsWith(back.probe, bobThread.pylonId, name)), [ownerLeftValue, ownerLeftValue], "his wake boots on placeholders, never his old tokens");
+  await signIn(back, tailnet.bob, "sk-ant-oat01-bob-new", "ghp_bobNew");
+  await back.observe("boot-1", { [bobThread.pylonId]: "stopped" });
+  assert.deepEqual(["GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"].map((name) => bootsWith(back.probe, bobThread.pylonId, name)), ["ghp_bobNew", "sk-ant-oat01-bob-new"], "and on the tokens he stores after his return");
 });
 
 test("nobody can wake, message, review or reopen bob's thread and the refusal says why, while an admin can still delete it", async (t) => {
@@ -129,7 +156,7 @@ test("nobody can wake, message, review or reopen bob's thread and the refusal sa
 
 test("bob added again owns his threads again, and his wake boots on the tokens he stores after his return", async (t) => {
   const { after, bobThread } = await bobRemoved(t);
-  const back = await controlPlane(t, both, { db: after.db, store: after.store });
+  const back = await controlPlane(t, both, { db: after.db, store: after.store, probe: after.probe });
   assert.deepEqual(back.archived, [], "nothing more is archived");
   back.as(tailnet.alice);
   assert.equal((await back.call("GET", `/v1/threads/${bobThread.id}`)).body.said.ownerLeft, null, "nexus show no longer says he left");

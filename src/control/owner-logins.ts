@@ -22,12 +22,16 @@ import type { FrozenSetup, SetupStore } from "./setups.ts";
 import type { OwnerReach } from "./project.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
+import type { StoredPylon } from "./thread-store.ts";
 
 type OwnerRegistry = Pick<Registry, "threads">;
 
 const loginNames: Record<LoginKind, string> = { claude: "Claude", github: "GitHub" };
 const kinds = Object.keys(ownerGrants) as LoginKind[];
 const loginValue = (owned: Owned, kind: LoginKind) => kind === "claude" ? owned.claude : owned.github?.token;
+/** What a removed owner's pylon holds in place of each of their values, which no service takes as a token. */
+export const ownerLeftValue = "nexus-owner-left-people";
+const ownerGrantNames = (pylon: Pick<StoredPylon, "boot">) => pylon.boot.network.secrets.flatMap((grant) => grant.owner === true ? [grant.name] : []);
 const kindOf = (name: string) => kinds.find((kind) => ownerGrants[kind].name === name);
 /** The owner's value of the owner grant `name`: a login's token, or their own secret of that name. */
 function valueOf(owned: Owned, name: string): string | undefined {
@@ -96,20 +100,23 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
   }
 
   /**
-   * Whether `node`'s probe holds none of `owner`'s values for `pylonId`, once they left people: it forgot them, or it
-   * is too old to, and loses them when it restarts. The pylon stays stopped either way, since its thread cannot open.
+   * Whether `node`'s probe holds none of `owner`'s values for `pylonId`, once they left people. Each of the pylon's
+   * owner grants `names` is first overwritten with `ownerLeftValue`, which the probe swaps into a pylon still running,
+   * so its requests carry no token of theirs, and then the probe forgets them. A probe too old to forget holds only
+   * the overwrites.
    */
-  async function drop(node: NodeName, pylonId: PylonId, owner: Person): Promise<boolean> {
+  async function drop(node: NodeName, pylonId: PylonId, owner: Person, names: readonly string[]): Promise<boolean> {
     const probe = probes.get(node);
     if (probe === undefined) return false;
     try {
+      for (const name of names) await probe.putPylonSecret(pylonId, name, ownerLeftValue);
       await probe.dropPylonSecrets(pylonId);
     } catch (err) {
       if (!(err instanceof ProbeHttpError && err.status === 404)) {
         log(`${node}'s probe could not forget ${owner}'s values for ${pylonId}, and is asked again at its next snapshot: ${(err as Error).message}`);
         return false;
       }
-      log(`${node}'s probe cannot forget ${owner}'s values for ${pylonId}, so it needs this release of Nexus on its probe. They stay in its memory, with ${pylonId} stopped, until it restarts`);
+      log(`${node}'s probe cannot forget values, so it needs this release of Nexus on its probe. It holds no value of ${owner}'s for ${pylonId}, each overwritten with ${ownerLeftValue}`);
       return true;
     }
     log(`${node}'s probe forgot ${owner}'s values for ${pylonId}, as ${owner} left people`);
@@ -131,7 +138,7 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
     for (const { pylon, thread } of registry.threads.pylonsWithThreadsOn(node)) {
       const { pylonId } = pylon;
       if (thread.ownerLeft === true) {
-        if (!settled.has(pylonId) && await drop(node, pylonId, thread.owner)) settled.add(pylonId);
+        if (!settled.has(pylonId) && await drop(node, pylonId, thread.owner, ownerGrantNames(pylon))) settled.add(pylonId);
         continue;
       }
       if (thread.status === "deleted" || settled.has(pylonId) || !ownerBoot(pylon.boot)) continue;
@@ -150,7 +157,7 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         log(`${thread.owner}'s logins for ${pylonId} could not be read: ${(err as Error).message}`);
         continue;
       }
-      const names = pylon.boot.network.secrets.flatMap((grant) => grant.owner === true ? [grant.name] : []);
+      const names = ownerGrantNames(pylon);
       // A handoff that lacked a login is handed again once the owner stores one, so it still reaches the pylon.
       const lacking = names.filter((name) => valueOf(owned, name) === undefined).join();
       if (missing.get(pylonId) === lacking) continue;
