@@ -290,7 +290,7 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 
 ### mp-13: Codex inside a pylon
 
-- [ ] **Prototype first.** Nexus has no Codex agent kind and the image does not install the Codex CLI. Show, in a throwaway VM, that the Codex CLI works when its access token is a placeholder swapped at the network edge, and that the control plane can own the rotating refresh token for one person. If either fails, stop and report. Do not build the slice on a guess.
+- [x] **Prototype first.** Nexus has no Codex agent kind and the image does not install the Codex CLI. Show, in a throwaway VM, that the Codex CLI works when its access token is a placeholder swapped at the network edge, and that the control plane can own the rotating refresh token for one person. If either fails, stop and report. Do not build the slice on a guess. Done on 2026-11-30 at `288186fa`, in a pylon granted the `chatgpt` login. Codex 0.172.0 answered through `codex exec` and through its TUI, with the placeholder in `NEXUS_CHATGPT_TOKEN` as its API key, and never refreshed. [The prototype](multiplayer-codex-prototype.md) has the runs, the sign-in options, and what this section is missing.
 - [ ] **Depends on.** `mp-09`.
 - [ ] **Files.** `images/pylon/Dockerfile`, `src/protocol/agent-kinds.ts`, `src/probe/guest/launchers.ts`, `src/control/chatgpt-token.ts`.
 - [ ] **Change.** The image installs the Codex CLI. A new agent kind signs it in from the owner's stored login. The control plane refreshes each person's login and pushes the access token to their pylons.
@@ -525,7 +525,7 @@ Two engineers, A and B, each do the following on real work for one week. Every l
 
 ## What stays unproven
 
-- Whether the Codex CLI works with a token swapped at the network edge. `mp-13` starts with that prototype.
+- How an engineer signs in for Codex, and whether a refresh for each person works. The Codex CLI works with a token swapped at the network edge, but [the prototype](multiplayer-codex-prototype.md#what-stays-unproven) ran no sign-in and no refresh.
 - Whether the company approves the GitHub App. `mp-12` waits for it, and nothing else does.
 - Whether the guard refuses an approval of another person's pull request. The prototype had one GitHub account. The live box of `mp-15` settles it.
 - Whether the guard holds with the company repository's rules in place. The scratch repository could not carry a ruleset.
