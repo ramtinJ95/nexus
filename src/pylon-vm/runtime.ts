@@ -266,12 +266,13 @@ export function sandboxOptionsFor(
 	}
 	const consoleDevice = arch === "arm64" ? "ttyAMA0" : "ttyS0";
 	const accel = platform === "darwin" ? "hvf" : "kvm";
-	// Expedited RCU and KVM timer/TSC flags avoid kernel boot calibration stalls; quiet loglevel=3 keeps serial.log
-	// for kernel errors, /init, and sandboxd while avoiding ~500 ms of slow ISA UART dmesg spam.
+	// Expedited RCU, KVM timer/TSC flags, and blacklisting rtc_cmos (QEMU microvm has no CMOS RTC, so cmos_init
+	// otherwise spins ~1.3-1.9 s timing out with "broken or not accessible"; kvm-clock provides wall-clock time).
+	// quiet loglevel=3 keeps serial.log for kernel errors, /init, and sandboxd without ~500 ms of ISA UART dmesg spam.
 	const tuning = arch === "arm64"
 		? "rcupdate.rcu_expedited=1"
 		: accel === "kvm"
-			? "rcupdate.rcu_expedited=1 no_timer_check tsc=reliable"
+			? "rcupdate.rcu_expedited=1 no_timer_check tsc=reliable initcall_blacklist=cmos_init"
 			: "rcupdate.rcu_expedited=1";
 	return {
 		vmm: "qemu",

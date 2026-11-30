@@ -406,7 +406,7 @@ test("sandboxOptionsFor omits QEMU-only flags for krun and enables quiet fast bo
 	assert.deepEqual(sandboxOptionsFor("qemu", "/images/pylon", "linux", "x64"), {
 		vmm: "qemu",
 		accel: "kvm",
-		append: "console=ttyS0 quiet loglevel=3 rcupdate.rcu_expedited=1 no_timer_check tsc=reliable initramfs_async=1",
+		append: "console=ttyS0 quiet loglevel=3 rcupdate.rcu_expedited=1 no_timer_check tsc=reliable initcall_blacklist=cmos_init initramfs_async=1",
 		imagePath: "/images/pylon",
 		debug: ["protocol"],
 	});
