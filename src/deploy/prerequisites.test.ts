@@ -13,6 +13,8 @@ interface Machine {
   kernel: string;
   systemd: boolean;
   node: string;
+  /** What a node in the units' PATH that does not start prints. */
+  nodeRefusal?: string;
   /** The commands in the units' PATH. */
   commands: string[];
   /** The group of /dev/kvm, or missing. */
@@ -118,6 +120,7 @@ kernel() { echo ${m.kernel}; }
 systemd_booted() { ${m.systemd}; }
 node_major() { echo ${m.node}; }
 in_service_path() { case " ${m.commands.join(" ")} " in *" $1 "*) return 0 ;; esac; return 1; }
+node_refusal() { echo '${m.nodeRefusal ?? ""}'; }
 kvm_device() { ${m.kvm !== "missing"}; }
 kvm_device_group() { echo ${m.kvm}; }
 machine() { echo ${m.arch}; }
@@ -206,6 +209,12 @@ check_prerequisites node 'sudo deploy/install.sh'; printf '%s\\0' "\${misses[@]}
 test("Node older than 26 is a miss, and the fix fits the package manager", async () => {
   assert.equal((await misses({ ...complete, node: "22", manager: "dnf" }, "node")).join("\n"), "- Node 26 or newer must be in /usr/local/bin:/usr/bin, found 22.\n    Install Node 26 from https://nodejs.org/en/download into /usr/local.", "Fedora's own nodejs owns /usr/bin/node, so Node 26 goes beside it in /usr/local");
   assert.match((await misses({ ...complete, node: "20", manager: "other" }, "node")).join("\n"), /https:\/\/nodejs\.org\/en\/download/);
+});
+
+test("a node that is there and does not start is named with what it printed, not as missing", async () => {
+  const refusal = "node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory";
+  const found = (await misses({ ...complete, node: "none", nodeRefusal: refusal, manager: "dnf", commands: [...complete.commands, "node"] }, "node")).join("\n");
+  assert.equal(found, `- The node in /usr/local/bin:/usr/bin does not start: ${refusal}\n    If it names libatomic.so.1, install the library: sudo dnf install -y libatomic. Otherwise install Node 26 again.`);
 });
 
 test("pylon images are x86_64, so another architecture is a miss, and either QEMU binary missing is a miss", async () => {
