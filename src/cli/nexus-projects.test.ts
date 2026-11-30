@@ -336,7 +336,7 @@ test("on a shared install project show, edit and add say what a grant an owner b
   const shown = await s.nexus(["project", "show", "granted"]);
   assert.equal(shown.code, 0, shown.stderr);
   assert.match(shown.stdout, /^hosts: none\. logins: none\. secrets: GH_TOKEN\n(.*)$/m, "a project that named the grant before this change shows the note");
-  assert.equal(shown.stdout.split("\n").find((line) => line.startsWith("No pylon")), ghNote);
+  assert.equal(shown.stdout.split("\n").find((line) => line.startsWith("Template builds")), ghNote);
 
   const edited = await s.nexus(["project", "edit", "acme", "--secret", "GH_TOKEN:api.github.com,github.com", "--secret", "NPM_TOKEN:registry.npmjs.org"]);
   assert.equal(edited.code, 0, edited.stderr);
@@ -345,11 +345,11 @@ test("on a shared install project show, edit and add say what a grant an owner b
 
   const added = await s.nexus(["project", "add", "fresh", "https://github.com/example/repo.git", "--node", node, "--secret", "GH_TOKEN:api.github.com,github.com"]);
   assert.equal(added.stdout, `Added project fresh (https://github.com/example/repo.git) on ${node}\n${ghNote}\n`);
-  assert.doesNotMatch((await s.nexus(["project", "show", "acme"])).stdout.replace(ghNote, ""), /No pylon/, "the note is printed once");
+  assert.doesNotMatch((await s.nexus(["project", "show", "acme"])).stdout.replace(ghNote, ""), /Template builds/, "the note is printed once");
 
   const solo = await setup(t);
   solo.registry.projects.createProject({ ...project, id: "granted" as ProjectId, secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] }] });
-  assert.doesNotMatch((await solo.nexus(["project", "show", "granted"])).stdout, /No pylon/, "a solo install's show prints no note");
-  assert.doesNotMatch((await solo.nexus(["project", "edit", "granted", "--branch", "next"])).stdout, /No pylon/, "nor its edit");
+  assert.doesNotMatch((await solo.nexus(["project", "show", "granted"])).stdout, /Template builds/, "a solo install's show prints no note");
+  assert.doesNotMatch((await solo.nexus(["project", "edit", "granted", "--branch", "next"])).stdout, /Template builds/, "nor its edit");
   assert.ok(!("ownerGrantNotes" in await solo.json(["project", "show", "granted"])), "and its JSON is as before");
 });
