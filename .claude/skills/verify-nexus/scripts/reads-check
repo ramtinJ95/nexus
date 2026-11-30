@@ -14,7 +14,8 @@ fail() { echo "reads check: $*" >&2; exit 1; }
 # Named, so the trap stops this run alone, never one another caller started.
 export NEXUS_VERIFY_RUN="reads-check-$(date +%Y%m%d-%H%M%S)"
 trap '"$V" down >&2 || true' EXIT
-NEXUS_VERIFY_PEOPLE=1 "$V" up
+# The stack pauses an idle pylon after 2 minutes here, not the control plane's 20, so the run takes minutes.
+NEXUS_VERIFY_PEOPLE=1 NEXUS_VERIFY_IDLE=120 "$V" up
 "$V" doctor
 evidence=$("$V" evidence)
 alice=http://127.0.0.1:7470
@@ -24,7 +25,7 @@ gateway=http://127.0.0.1:7481
 printf '%s\n' "sk-ant-oat01-made-up-$(date +%s)-not-a-real-token" | "$V" cli reads-login-claude -- login claude >/dev/null
 printf '%s\n' "ghp_verifyalice0$(date +%s)" | "$V" cli reads-login-github -- login github >/dev/null
 
-T=$("$V" cli reads-start-alice -- start --project spoon --title "reads: alice's" --json | jq -r .id)
+T=$("$V" cli reads-start-alice -- start --project spoon --title "reads: alice's" --claude "reads: alice's" --json | jq -r .id)
 echo "alice started $T"
 facts() { curl -fsS "$alice/v1/threads/$T" | jq -c '{state: .pylon.actualState, human: .thread.lastHumanActivityAt}'; }
 for _ in $(seq 150); do
@@ -32,7 +33,7 @@ for _ in $(seq 150); do
   sleep 2
 done
 SERVER="setsid nohup node -e \"require('http').createServer((q, r) => r.end('reads-proof')).listen(8001)\" </dev/null >/tmp/reads-proof.log 2>&1 & sleep 1; echo started"
-"$V" cli reads-serve -- send "$T" "bash: $SERVER" --json >/dev/null
+"$V" cli reads-serve -- exec "$T" "$SERVER" >/dev/null
 for _ in $(seq 30); do
   "$V" cli reads-ports -- ports "$T" --json 2>/dev/null | jq -e '.[] | select(.port == 8001)' >/dev/null && break
   sleep 2
@@ -50,8 +51,8 @@ hit() {
   echo "$code" > "$out.status"
   echo "$code"
 }
-# The idle policy pauses a pylon 20 minutes after the last human activity, which the preview's publish was.
-for _ in $(seq 900); do
+# The idle policy pauses a pylon once its person has been away long enough, counted from the preview's publish.
+for _ in $(seq 150); do
   [ "$(facts | jq -r .state)" = paused ] && break
   sleep 2
 done

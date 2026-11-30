@@ -190,7 +190,7 @@ install() {
   local logcmd=${NEXUS_CONTROL_LOG:-journalctl -u nexus-control -o cat --since}
   local started; started=$(date '+%Y-%m-%d %H:%M:%S')
   local a b me
-  me=$($alice whoami --json | jq -r .person)
+  me=$($alice logins --json | jq -r .person)
   $alice login chatgpt
   $alice logins --json | jq -e '.set.chatgpt == true and .broken == {}' >/dev/null || fail "$me's nexus logins does not show ChatGPT as set"
   pass "$me signed in with nexus login chatgpt"
@@ -199,24 +199,26 @@ install() {
   for t in "$a" "$b"; do
     for _ in $(seq 300); do [ "$($alice show "$t" --json | jq -r .pylon.actualState)" = running ] && break; sleep 2; done
   done
+  # nexus exec runs its line with sh -c, which reads no profile, and a VM pylon gets its tokens from its profile.
+  guest() { $1 exec "$2" "bash -lc $(printf %q "$3")"; }
   ask() {
     local answer
-    answer=$($alice exec "$a" 'cd ~/workspace/repo && codex exec --skip-git-repo-check -s read-only "Reply with the single word: pong" </dev/null 2>/dev/null')
+    answer=$(guest "$alice" "$a" 'cd ~/workspace/repo && codex exec --skip-git-repo-check -s read-only "Reply with the single word: pong" </dev/null 2>/dev/null')
     echo "Codex answered: $answer"
     grep -qi pong <<< "$answer" || fail "Codex in $a did not answer pong"
   }
   ask
   pass "Codex in $me's pylon answers a question"
   local shape
-  shape=$($alice exec "$a" 'v=$NEXUS_CHATGPT_TOKEN; printf "%s %s" "${#v}" "$(printf %s "$v" | tr -cd . | wc -c)"')
+  shape=$(guest "$alice" "$a" 'v=$NEXUS_CHATGPT_TOKEN; printf "%s %s" "${#v}" "$(printf %s "$v" | tr -cd . | wc -c)"')
   echo "the guest's NEXUS_CHATGPT_TOKEN: length and dots: $shape"
   [ "${shape#* }" != 2 ] && [ "${shape% *}" -gt 0 ] || fail "the token inside the guest looks like a JWT, not the placeholder"
   $alice exec "$a" 'grep -rlE "eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\." ~/.codex 2>/dev/null' && fail "a JWT is in ~/.codex"
   pass "the token readable inside $me's guest is the placeholder, and ~/.codex holds no JWT"
   local status probe='curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $NEXUS_CHATGPT_TOKEN" https://api.openai.com/v1/models'
-  status=$($bob exec "$b" "$probe")
+  status=$(guest "$bob" "$b" "$probe")
   [ "$status" = 401 ] || fail "bob's pylon's ChatGPT key got $status, not 401"
-  status=$($alice exec "$a" "$probe")
+  status=$(guest "$alice" "$a" "$probe")
   [ "$status" = 200 ] || fail "$me's pylon's ChatGPT key got $status, not 200"
   pass "bob's pylon holds no ChatGPT token: its key gets 401, and $me's 200"
   echo "waiting for the control plane to refresh $me's ChatGPT login, which can take as long as the token lives"

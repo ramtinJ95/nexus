@@ -24,6 +24,9 @@
  * With NEXUS_VERIFY_HOLDS=1, each pylon that is not stopped holds the memory its boot asked for, as a VM pylon does, so the
  * node runs short once its pylons fill its memory. Docker's own backend reserves nothing, so without it no node is ever full.
  *
+ * With NEXUS_VERIFY_IDLE=<seconds>, an idle pylon pauses after that many seconds without its agent or its person, in place
+ * of the control plane's 5 and 20 minutes, so a check that needs a paused pylon does not wait 20 minutes for one.
+ *
  * Everything Docker holds for the run carries the label nexus.verify=<run>. The process writes <runDir>/state.json
  * once a thread can be started, and closes the probe and the control plane on SIGTERM or SIGINT. Containers
  * outlive it, as pylons outlive a probe. `verify-nexus down` removes them.
@@ -40,6 +43,7 @@ import { createDockerBackend } from "../../../../src/backends/docker-backend.ts"
 import type { VmBackend } from "../../../../src/backends/backend.ts";
 import { scriptedModel, scriptedModels } from "../../../../src/control/harness/test-fixture.ts";
 import { startControlPlane } from "../../../../src/control/main.ts";
+import { idlePolicy } from "../../../../src/control/reconcile.ts";
 import { openRegistry } from "../../../../src/control/registry.ts";
 import { nodeSecrets, type NodeSecrets } from "../../../../src/probe/config.ts";
 import { NoGithubIdentity } from "../../../../src/control/logins.ts";
@@ -133,6 +137,16 @@ function holdingSizes(backend: VmBackend): VmBackend {
     },
     list: async () => (await backend.list()).map((p) => p.vm === "stopped" ? p : { ...p, holds: { cpus: 0, memoryGiB: sizes.get(p.pylonId) ?? 0, diskGiB: 0 } }),
   });
+}
+// The pause of an idle pylon is the one thing a check has to wait out. Its real times, 5 and 20 minutes, are constants of
+// the control plane with tests of their own, so a check that only needs a paused pylon shortens both in this process.
+{
+  const v = process.env.NEXUS_VERIFY_IDLE;
+  if (v !== undefined && v !== "") {
+    if (!/^[1-9][0-9]*$/.test(v)) throw new Error(`NEXUS_VERIFY_IDLE must be a positive number of seconds, not ${JSON.stringify(v)}`);
+    Object.assign(idlePolicy, { agentIdleMs: Number(v) * 1000, humanIdleMs: Number(v) * 1000 });
+    console.log(`verify stack: an idle pylon pauses after ${v} s, not after the control plane's own 5 and 20 minutes`);
+  }
 }
 const seededThreads = (() => {
   const n = process.env.NEXUS_VERIFY_THREADS;
