@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { openHarnessHost, type ConversationId, type HarnessHost } from "./harness/host.ts";
 import { scriptedModel, scriptedModels, type ScriptedRequest } from "./harness/test-fixture.ts";
 import { desiredPhase } from "./reconcile.ts";
-import type { NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { NodeName, Person, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
 import { briefOf, judgmentPass, type JudgmentPass } from "./judgment.ts";
@@ -25,6 +25,20 @@ const health = (node: NodeName): NodeHealth => ({
   node, readAt: "2027-01-01T00:00:00Z", cpus: 16, load: { one: 0.5, five: 0.4, fifteen: 0.3 }, memory: { totalGiB: 64, availableGiB: 40, swapTotalGiB: 8, swapFreeGiB: 8 },
   disk: { path: "/var/lib/nexus", totalGiB: 400, freeGiB: 300 }, temperatures: null, pylons: [],
 });
+const alice = "alice@example.com" as Person;
+const bundleId = "bnd-0123456789ab" as const;
+/** A control plane that holds alice's bundle when `held`, and records each put with where the pylon was as it ran. */
+function bundleOwners(registry: () => Registry, options: { held: boolean; refuse?: string }) {
+  const puts: { node: NodeName; pylonNode: NodeName | undefined }[] = [];
+  const owners = {
+    heldBundle: async (person: Person, id: string) => options.held && person === alice && id === bundleId ? { id: bundleId, sha256: "b".repeat(64), archive: Buffer.from("gz") } : null,
+    async putBundle(node: NodeName) {
+      puts.push({ node, pylonNode: registry().threads.storedThreads({}).map((t) => registry().threads.pylon(t.pylonId)!).find((p) => p.boot.ownerSetup !== undefined)?.node });
+      if (options.refuse !== undefined) throw new Error(options.refuse);
+    },
+  };
+  return { owners, puts };
+}
 /** The controller log a failure ends with, in which the scripted judgment finds its answer. */
 const brokenWith = (judge: string) => `pylon is broken: the controller exited\nqemu: terminating on signal 15\njudge: ${judge}`;
 
@@ -58,7 +72,7 @@ interface World {
 
 /** The control plane's registry and harness on files in `dir`, with the judgment pass over them, as main.ts wires them. */
 /** `pass` is the registry the judgment pass reads through. */
-async function open(t: TestContext, dir: string, options: { held?: () => Promise<void> | null; clock?: () => number; pass?: (registry: Registry) => Registry } = {}): Promise<World> {
+async function open(t: TestContext, dir: string, options: { held?: () => Promise<void> | null; clock?: () => number; pass?: (registry: Registry) => Registry; owners?: Parameters<typeof judgmentPass>[0]["owners"] } = {}): Promise<World> {
   const registry = openRegistry(join(dir, "registry.db"));
   if (registry.nodes.nodes().length === 0) seed(registry);
   const seen: ScriptedRequest[] = [];
@@ -71,7 +85,7 @@ async function open(t: TestContext, dir: string, options: { held?: () => Promise
   const wakes: NodeName[] = [];
   const logs: string[] = [];
   const probes = new Map([nodeA, nodeB].map((node) => [node, { health: async () => health(node) }]));
-  const judge = judgmentPass({ registry: options.pass?.(registry) ?? registry, harness: host, probes, wake: (node) => wakes.push(node), log: (m) => logs.push(m), ...(options.clock ? { now: options.clock } : {}) });
+  const judge = judgmentPass({ registry: options.pass?.(registry) ?? registry, harness: host, probes, wake: (node) => wakes.push(node), log: (m) => logs.push(m), ...(options.clock ? { now: options.clock } : {}), ...(options.owners ? { owners: options.owners } : {}) });
   let closed = false;
   const close = async () => {
     if (closed) return;
@@ -98,14 +112,17 @@ async function world(t: TestContext, options: Parameters<typeof open>[2] = {}) {
   return { dir, ...await open(t, dir, options) };
 }
 
-function builder(registry: Registry, id: string, options: { project?: string; startedBy?: string; firstBoot?: "template" } = {}): ThreadId {
+function builder(registry: Registry, id: string, options: { project?: string; startedBy?: string; firstBoot?: "template"; bundle?: true } = {}): ThreadId {
   const thread = testThread({
-    id: id as ThreadId, title: `Build ${id}`, project: (options.project ?? "nexus") as ProjectId, conversationId: "1", startedBy: options.startedBy ?? laptop, createdAt: 1, lastHumanActivityAt: 0,
+    id: id as ThreadId, title: `Build ${id}`, ...options.bundle ? { owner: alice } : {}, project: (options.project ?? "nexus") as ProjectId, conversationId: "1", startedBy: options.startedBy ?? laptop, createdAt: 1, lastHumanActivityAt: 0,
     placement: { how: "default", node: nodeA }, setup: options.firstBoot === "template" ? { how: "template", template: "tpl-1" as never, builtAt: 1, commit: "c".repeat(40) } : { how: "fresh", reason: "no template yet" },
   });
   const pylon = testPylon(thread, {
     node: nodeA, liveHash: "hash",
-    boot: { repo: { kind: "clone", url: "https://github.com/acme/repo.git", checkout: { branch: "main", commit: "origin/main" } }, dotfiles: { repo: "https://github.com/acme/dotfiles.git", ref: "main" } },
+    boot: {
+      repo: { kind: "clone", url: "https://github.com/acme/repo.git", checkout: { branch: "main", commit: "origin/main" } }, dotfiles: { repo: "https://github.com/acme/dotfiles.git", ref: "main" },
+      ...options.bundle ? { ownerSetup: { person: alice, files: [], bundle: { id: bundleId, sha256: "b".repeat(64) } } } : {},
+    },
     firstBoot: options.firstBoot === "template" ? { kind: "template", template: "tpl-1" as never } : { kind: "fresh", preSetup: null },
   });
   registry.threads.createThread(thread, pylon);
@@ -167,6 +184,64 @@ test("a retry-elsewhere answer moves a pylon its node holds nothing of to the ot
   assert.equal(t2.placement?.node, nodeB);
   assert.equal(t2.setup?.how, "fresh");
   assert.ok(w.wakes.includes(nodeA) && w.wakes.includes(nodeB));
+});
+
+test("a move of a pylon with its owner's bundle puts the bundle on the new node before the pylon moves there", async (t) => {
+  let registry: Registry;
+  const { owners, puts } = bundleOwners(() => registry, { held: true });
+  const w = await world(t, { owners, pass: (r) => (registry = r) });
+  const id = builder(w.registry, "th-move", { firstBoot: "template", bundle: true });
+  fail(w.registry, id, brokenWith("retry-elsewhere"));
+  await w.until(() => phaseOf(w, id) === "done");
+
+  assert.deepEqual(puts, [{ node: nodeB, pylonNode: nodeA }], "put on node-b while the pylon was still on node-a");
+  const pylon = w.registry.threads.pylon(`pylon-${id}` as PylonId)!;
+  assert.deepEqual([pylon.node, pylon.failed, pylon.boot.ownerSetup?.bundle], [nodeB, null, { id: bundleId, sha256: "b".repeat(64) }], "the pylon keeps its bundle's ID and sha256");
+});
+
+test("a move whose bundle cannot be put on the new node does not run, and the person is told why, whether the judgment or the person chose it", async (t) => {
+  let registry: Registry;
+  const refuse = `node-b's probe cannot take bundle ${bundleId} of ${alice}, so it needs this release of Nexus on its probe`;
+  const { owners, puts } = bundleOwners(() => registry, { held: true, refuse });
+  const w = await world(t, { owners, pass: (r) => (registry = r) });
+  const id = builder(w.registry, "th-move", { firstBoot: "template", bundle: true });
+  fail(w.registry, id, brokenWith("retry-elsewhere"));
+  await w.until(() => phaseOf(w, id) === "asked");
+
+  const j = only(w.registry, id);
+  assert.deepEqual(j.phase, { kind: "asked", verdict: { answer: "person", why: `the judgment answered retry-elsewhere, which cannot run: ${refuse}`, by: "control plane" } });
+  assert.equal(w.registry.threads.pylon(`pylon-${id}` as PylonId)!.node, nodeA);
+  const question = w.registry.questions.question(`judgment:${j.failure}`)!;
+  assert.match(question.text, new RegExp(`cannot run: ${refuse.replace(/[.']/g, "\\$&")}`));
+  w.registry.questions.answerQuestion(question, { option: "Retry on another node", by: laptop, at: Date.now() });
+  await w.until(() => phaseOf(w, id) === "done");
+  const after = only(w.registry, id).phase;
+  assert.deepEqual(after.kind === "done" ? after.outcome : null, { kind: "left", why: `the person answered Retry on another node, which cannot run: ${refuse}` });
+  assert.deepEqual(puts.map((p) => p.node), [nodeB, nodeB]);
+  const pylon = w.registry.threads.pylon(`pylon-${id}` as PylonId)!;
+  assert.deepEqual([pylon.node, pylon.failed !== null], [nodeA, true], "the pylon stays failed on node-a, and the thread shows it");
+});
+
+test("a pylon whose bundle neither the control plane nor an online node holds is not moved, and the person is told to start a new thread", async (t) => {
+  let registry: Registry;
+  const { owners, puts } = bundleOwners(() => registry, { held: false });
+  const w = await world(t, { owners, pass: (r) => (registry = r) });
+  const id = builder(w.registry, "th-gone", { firstBoot: "template", bundle: true });
+  fail(w.registry, id, brokenWith("retry-elsewhere"));
+  await w.until(() => phaseOf(w, id) === "asked");
+
+  const why = `bundle ${bundleId} of ${alice}, the plugins and skills it boots with, is on no online node, and Nexus no longer holds it because ${alice} synced another setup since. Start a new thread, which takes the current setup`;
+  const j = only(w.registry, id);
+  assert.deepEqual(j.phase, { kind: "asked", verdict: { answer: "person", why: `the judgment answered retry-elsewhere, which cannot run: ${why}`, by: "control plane" } });
+  assert.deepEqual(w.registry.questions.question(`judgment:${j.failure}`)!.options, ["Retry", "Leave it failed"], "no move is offered");
+  assert.deepEqual(puts, []);
+
+  // Once node-a, where it failed, reports holding the bundle, a move can copy it from there.
+  const other = builder(w.registry, "th-copy", { firstBoot: "template", bundle: true });
+  observeNode(w.registry, { node: nodeA, artifacts: [image, bundleId] });
+  fail(w.registry, other, brokenWith("retry-elsewhere"), 0);
+  await w.until(() => phaseOf(w, other) === "done");
+  assert.equal(w.registry.threads.pylon(`pylon-${other}` as PylonId)!.node, nodeB);
 });
 
 test("a move goes to the person when the failed node still lists the pylon or holds its disk", async (t) => {

@@ -229,6 +229,13 @@ test("planPylon: a boot whose owner has a bundle the node has not listed yet spa
   assert.deepEqual(requiredArtifacts({ ...owned, source: { kind: "resume", checkpoint: lastCheckpoint } }), [image], "a wake boots the copy its disk unpacked");
 });
 
+test("planPylon: a pylon the failure judgment moved fetches its owner's bundle from the node it failed on, with the sha256 its boot keeps", () => {
+  const bundle = "bnd-0123456789ab" as const;
+  const owned = { ...boot, ownerSetup: { person: "alice@example.com", files: [], bundle: { id: bundle, sha256: "b".repeat(64) } } };
+  const row = rows["absent boots from the template"]!;
+  assert.deepEqual(planPylon({ ...input(row), boot: owned, holders: (id) => id === bundle ? [peer] : [] }, now), { kind: "submit", job: { kind: "fetch-artifact", artifact: bundle, from: peer, sha256: "b".repeat(64) } });
+});
+
 test("backoffMs follows 5 s, 15 s, 45 s, 2 min, 2 min", () => {
   assert.deepEqual([1, 2, 3, 4, 5, 6].map(backoffMs), [5_000, 15_000, 45_000, 120_000, 120_000, 120_000]);
   assert.throws(() => backoffMs(0), RangeError);

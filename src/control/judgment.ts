@@ -19,7 +19,8 @@ import { judgmentPrefix, latest, mint, roleOf } from "./agent-protocol.ts";
 import type { ConversationId, HarnessHost } from "./harness/host.ts";
 import type { ThreadSetup } from "./templates.ts";
 import { liveHashOf } from "../protocol/spawn.ts";
-import type { NodeName, ThreadId } from "../ids.ts";
+import type { BundleId, NodeName, Person, ThreadId } from "../ids.ts";
+import type { OwnerLogins } from "./owner-logins.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
 import type { NodeHealth, ProbeClient } from "../protocol/client.ts";
 import { isOpenStatus, openStatuses, retryRefusal } from "./reconcile.ts";
@@ -110,6 +111,11 @@ export interface Facts {
 }
 
 type Move = { to: NodeName; weighed: Weighed[] } | { refused: string };
+/**
+ * The owner's bundle a pylon boots with, which a move must bring to the new node: with its archive when the control
+ * plane holds it, which it does while the owner's setup names it. Null for a pylon with no bundle.
+ */
+type Carried = { id: BundleId; person: Person; held: Awaited<ReturnType<OwnerLogins["heldBundle"]>> } | null;
 
 const iso = (at: number) => new Date(at).toISOString();
 const reported = <T>(value: T | null, text: (v: T) => string) => value === null ? "not reported" : text(value);
@@ -182,10 +188,12 @@ export function judgmentPass(options: {
   /** For each node's health, which the brief states. */
   probes: ReadonlyMap<NodeName, Pick<ProbeClient, "health">>;
   wake(node: NodeName): void;
+  /** On a shared install, what puts the owner's bundle on the node a pylon moves to. */
+  owners?: Pick<OwnerLogins, "heldBundle" | "putBundle"> | null;
   log?: (message: string) => void;
   now?: () => number;
 }) {
-  const { registry, harness, probes, wake, log = (message: string) => console.error(message), now = Date.now } = options;
+  const { registry, harness, probes, wake, owners = null, log = (message: string) => console.error(message), now = Date.now } = options;
   /** The last error each thread's judgments hit, so a pass logs one only when it changes. */
   const errors = new Map<ThreadId, string>();
 
@@ -198,8 +206,19 @@ export function judgmentPass(options: {
     return roleOf(t.startedBy) === "builder" && isOpenStatus(t.status) && registry.projects.project(t.project)?.pipeline != null;
   }
 
-  /** Only a node that holds nothing of the pylon lets it go, since Nexus has no job that moves a disk or a preview. */
-  function move(pylon: StoredPylon): Move {
+  /** The bundle `pylon` boots with, read before the synchronous part of a pass, which a move cannot run without. */
+  async function carriedOf(pylon: StoredPylon): Promise<Carried> {
+    const bundle = pylon.boot.ownerSetup?.bundle;
+    if (bundle === undefined) return null;
+    const person = registry.threads.thread(pylon.thread)!.owner;
+    return { id: bundle.id, person, held: owners === null ? null : await owners.heldBundle(person, bundle.id) };
+  }
+
+  /**
+   * Only a node that holds nothing of the pylon lets it go, since Nexus has no job that moves a disk or a preview. A
+   * pylon with a bundle goes only where the control plane can put it or an online node can copy it from.
+   */
+  function move(pylon: StoredPylon, carried: Carried): Move {
     if (pylon.pauses > 0) return { refused: `its disk is on ${pylon.node}, and Nexus has no move job` };
     const listed = observed(pylon);
     if (listed !== "absent") return { refused: `${pylon.node} still lists it ${listed.phase}, and Nexus has no move job` };
@@ -207,6 +226,9 @@ export function judgmentPass(options: {
     if (pylon.submitted !== null) return { refused: `a job for it is in flight on ${pylon.node}` };
     const { best, weighed } = weighNodes(registry, pylon.boot, pylon.node);
     if (best === null) return { refused: weighed.length === 0 ? "Nexus has no other node" : `no other node can run it: ${refusals(weighed)}` };
+    if (carried !== null && carried.held === null && !registry.nodes.nodes().some((n) => n.name !== best && n.state === "online" && n.observation?.artifacts.includes(carried.id) === true)) {
+      return { refused: `bundle ${carried.id} of ${carried.person}, the plugins and skills it boots with, is on no online node, and Nexus no longer holds it because ${carried.person} synced another setup since. Start a new thread, which takes the current setup` };
+    }
     return { to: best, weighed };
   }
 
@@ -241,7 +263,7 @@ export function judgmentPass(options: {
       token, thread: t, agent: agent === "harness" ? "a Nexus agent" : agent === "claude" ? "a Claude worker" : "none", pylon,
       listed: observedPylon(registry, pylon), online: registry.nodes.node(pylon.node)?.state === "online", health: await health(pylon.node),
       others: weighNodes(registry, pylon.boot, pylon.node).weighed, earlier: registry.judgments.judgments(t.id).filter((j) => j.failure < failure),
-      retriesLeft: maxRetries - retriesSpent(t.id), retry: retryRefusal(observed(pylon)), move: move(pylon),
+      retriesLeft: maxRetries - retriesSpent(t.id), retry: retryRefusal(observed(pylon)), move: move(pylon, await carriedOf(pylon)),
     };
   }
 
@@ -340,10 +362,33 @@ export function judgmentPass(options: {
     };
   }
 
+  /**
+   * Puts the owner's bundle on the node a move of `pylon` would go to, before the save, as a start does before its pylon
+   * exists, so the planner never boots the pylon there ahead of it. Null when the control plane has no bundle to put.
+   */
+  async function putAhead(pylon: StoredPylon, carried: Carried): Promise<{ to: NodeName; failed: string | null } | null> {
+    if (carried?.held == null || owners === null) return null;
+    const where = move(pylon, carried);
+    if (!("to" in where)) return null;
+    try {
+      await owners.putBundle(where.to, carried.person, carried.held);
+      return { to: where.to, failed: null };
+    } catch (err) {
+      return { to: where.to, failed: (err as Error).message };
+    }
+  }
+
+  /** Why a move to `where` cannot run after the bundle was `put` ahead of it, or null when it can. */
+  function unput(where: Move, carried: Carried, put: Awaited<ReturnType<typeof putAhead>>): string | null {
+    if (!("to" in where) || carried?.held == null || owners === null) return null;
+    if (put === null || put.to !== where.to) return `the node it would move to became ${where.to} while Nexus put its bundle ${carried.id} on ${put?.to ?? "no node"}`;
+    return put.failed;
+  }
+
   /** The record once the person is asked, with the question, or done when nothing but leaving it failed could run. */
-  function ask(j: Judgment, verdict: Verdict, pylon: StoredPylon): Plan {
+  function ask(j: Judgment, verdict: Verdict, pylon: StoredPylon, carried: Carried): Plan {
     const retry = retryRefusal(observed(pylon));
-    const where = move(pylon);
+    const where = move(pylon, carried);
     if (retry !== null && "refused" in where) return done(j, verdict, `neither a retry nor a move can run, so the failure is the person's: ${retry}; ${where.refused}`);
     const choices = [...retry === null ? [judgmentOptions.retry] : [], ..."to" in where ? [judgmentOptions.move] : [], judgmentOptions.leave];
     const text = [
@@ -377,6 +422,9 @@ export function judgmentPass(options: {
       const { calls, last } = await harness.usage(conversation, null);
       if (last !== null) registry.usage.recordUsage(j.thread, calls, [{ source: "harness", key: String(conversation), position: last, before: "" }]);
     }
+    const before = registry.threads.pylon(registry.threads.thread(j.thread)!.pylonId)!;
+    const carried = await carriedOf(before);
+    const put = verdict.answer === "retry-elsewhere" && settled(j) === null ? await putAhead(before, carried) : null;
     // Nothing below awaits, so what it reads is what the save acts on.
     const withheld = registry.projects.project(registry.threads.thread(j.thread)!.project)?.pipeline == null ? "the project's pipeline was turned off"
       : retriesSpent(j.thread) >= maxRetries ? `Nexus already retried this thread's pylon ${maxRetries} times on its own` : null;
@@ -384,19 +432,25 @@ export function judgmentPass(options: {
       switch (verdict.answer) {
         case "retry": {
           const refused = retryRefusal(observed(pylon)) ?? withheld;
-          return refused === null ? retried(j, verdict, pylon, "verdict") : ask(j, rule(`the judgment answered retry, which cannot run: ${refused}`), pylon);
+          return refused === null ? retried(j, verdict, pylon, "verdict") : ask(j, rule(`the judgment answered retry, which cannot run: ${refused}`), pylon, carried);
         }
         case "retry-elsewhere": {
-          const where = move(pylon);
-          const refused = "refused" in where ? where.refused : withheld;
-          return refused === null && "to" in where ? moved(j, verdict, pylon, where, "verdict") : ask(j, rule(`the judgment answered retry-elsewhere, which cannot run: ${refused}`), pylon);
+          const where = move(pylon, carried);
+          const refused = "refused" in where ? where.refused : withheld ?? unput(where, carried, put);
+          return refused === null && "to" in where ? moved(j, verdict, pylon, where, "verdict") : ask(j, rule(`the judgment answered retry-elsewhere, which cannot run: ${refused}`), pylon, carried);
         }
-        case "person": return ask(j, verdict, pylon);
+        case "person": return ask(j, verdict, pylon, carried);
       }
     });
   }
 
-  function asked(j: Judgment, verdict: Verdict) {
+  async function asked(j: Judgment, verdict: Verdict) {
+    // Only a move needs the bundle, which is read and put before the synchronous part, as acting does.
+    const moving = registry.questions.question(judgmentId(j.failure))?.answer?.option === judgmentOptions.move && settled(j) === null;
+    const before = registry.threads.pylon(registry.threads.thread(j.thread)!.pylonId)!;
+    const carried = moving ? await carriedOf(before) : null;
+    const put = moving ? await putAhead(before, carried) : null;
+    // Nothing below awaits, so what it reads is what the save acts on.
     const question = registry.questions.question(judgmentId(j.failure));
     const answer = question?.answer ?? null;
     // An unarchive before this pass leaves the failure on the pylon, and the question withdrawn.
@@ -409,8 +463,9 @@ export function judgmentPass(options: {
           return refused === null ? retried(j, verdict, pylon, "answer") : done(j, verdict, `the person answered ${judgmentOptions.retry}, which cannot run: ${refused}`);
         }
         case judgmentOptions.move: {
-          const where = move(pylon);
-          return "to" in where ? moved(j, verdict, pylon, where, "answer") : done(j, verdict, `the person answered ${judgmentOptions.move}, which cannot run: ${where.refused}`);
+          const where = move(pylon, carried);
+          const refused = "refused" in where ? where.refused : unput(where, carried, put);
+          return refused === null && "to" in where ? moved(j, verdict, pylon, where, "answer") : done(j, verdict, `the person answered ${judgmentOptions.move}, which cannot run: ${refused}`);
         }
         default: return done(j, verdict, "the person left it failed");
       }

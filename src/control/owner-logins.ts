@@ -8,7 +8,7 @@
  * the pylon booted with and no other, so a pylon keeps its start's names and hosts for life, while a value its owner
  * changed reaches it at the next handoff.
  */
-import type { NodeName, Person, PylonId } from "../ids.ts";
+import type { BundleId, NodeName, Person, PylonId } from "../ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { isProbeError, ProbeHttpError } from "../protocol/http.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
@@ -53,6 +53,8 @@ export interface OwnerLogins {
    * with it exists. Refused, naming the bundle and the node, when the put fails.
    */
   putBundle(node: NodeName, owner: Person, bundle: NonNullable<FrozenSetup["bundle"]>): Promise<void>;
+  /** The bundle `id` with its archive when it is the one the owner's setup names now, which is the only one the control plane keeps, or else null. */
+  heldBundle(owner: Person, id: BundleId): Promise<NonNullable<FrozenSetup["bundle"]> | null>;
   /** Hands `owned`'s logins and own secrets to `pylonId` on `node`'s probe. A failure is logged, and a snapshot hands them again. */
   hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned): Promise<void>;
   observed(node: NodeName, observation: Pick<NodeObservation, "probeBootId" | "pylons">): void;
@@ -151,6 +153,10 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         if (isProbeError(err) && err.code === "unreachable") throw new Refusal("unavailable", `${what} could not be put on ${node}, whose probe did not answer: ${err.message}`, "probe-unreachable");
         throw new Refusal("conflict", `${what} could not be put on ${node}: ${(err as Error).message}`);
       }
+    },
+    async heldBundle(owner, id) {
+      const { bundle } = await setups.frozen(owner);
+      return bundle?.id === id ? bundle : null;
     },
     async hand(node, pylonId, owner, owned) {
       await hand(node, pylonId, owner, owned, [...kinds.map((kind) => ownerGrants[kind].name), ...owned.secrets.map((secret) => secret.name)]);
