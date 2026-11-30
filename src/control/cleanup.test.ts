@@ -40,12 +40,18 @@ function setUp(t: import("node:test").TestContext) {
   const refuse = new Map<PortableArtifactId, string>();
   let dropping = () => {};
   const put: PortableArtifactId[] = [];
+  let putFails = 0;
+  let dropLost = false;
   const probe = {
-    putBundle: async (manifest: { id: PortableArtifactId }) => { put.push(manifest.id); },
+    putBundle: async (manifest: { id: PortableArtifactId }) => {
+      put.push(manifest.id);
+      if (putFails > 0) { putFails--; throw new Error("the put timed out"); }
+    },
     artifactUsage: async () => ({ artifacts: [...[older, previous, current, oldTemplate.id, newest.id].map((id, i) => ({ id, bytes: (i + 1) * 1024 ** 3 })), ...held.filter((id) => id.startsWith("bnd-")).map((id) => ({ id, bytes: 1024 ** 2 }))] }),
     dropArtifacts: async (ids: readonly PortableArtifactId[]) => {
       dropped.push([...ids]);
       dropping();
+      if (dropLost) { dropLost = false; throw new Error("the drop's reply was lost"); }
       const outcome = (id: PortableArtifactId): DeleteOutcome =>
         !held.includes(id) ? { state: "gone" } : refuse.has(id) ? { state: "skipped", reason: refuse.get(id)! } : { state: "deleted", bytes: 4 * 1024 ** 3 };
       return { outcomes: Object.fromEntries(ids.map((id) => [id, outcome(id)])) };
@@ -60,7 +66,7 @@ function setUp(t: import("node:test").TestContext) {
     frozen: async (person: Person) => ({ bundle: synced.has(person) ? { id: synced.get(person)!, sha256: "0".repeat(64), archive: Buffer.from(synced.get(person)!) } : null }),
   };
   const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), people, setups, log: (m) => logs.push(m), now: () => clock++ });
-  return { registry, pass, dropped, refuse, observe, logs, synced, put, onDrop: (next: () => void) => { dropping = next; }, later: (ms = day) => { clock += ms; } };
+  return { registry, pass, dropped, refuse, observe, logs, synced, put, failPuts: (n: number) => { putFails = n; }, loseDrop: () => { dropLost = true; }, onDrop: (next: () => void) => { dropping = next; }, later: (ms = day) => { clock += ms; } };
 }
 
 const asked = (registry: Registry) => registry.questions.nodeQuestions(testNode);
@@ -413,4 +419,26 @@ test("more bundles than one request may name go to the probe in batches", async 
   observe([...artifacts, ...many]);
   await pass.poll();
   assert.deepEqual(bundlesDropped(dropped).map((ids) => ids.length), [1_000, 1]);
+});
+
+test("a put back that fails, or a drop whose reply was lost, is put back on a later pass while the bundle is current", async (t) => {
+  const { registry, pass, observe, synced, put, onDrop, failPuts, loseDrop } = setUp(t);
+  observe([...artifacts, b1]);
+  onDrop(() => {
+    synced.set(alice, b1);
+    registry.placement.reserve("p-starting" as never, testNode, { cpus: 2, memoryGiB: 4, diskGiB: 10 });
+  });
+  failPuts(1);
+  await pass.poll();
+  await pass.poll();
+  await pass.poll();
+  assert.deepEqual(put, [b1, b1], "the failed put goes again on the next pass, and once it lands no more");
+
+  const lost = setUp(t);
+  lost.observe([...artifacts, b2]);
+  lost.onDrop(() => { lost.synced.set(bob, b2); });
+  lost.loseDrop();
+  await lost.pass.poll();
+  await lost.pass.poll();
+  assert.deepEqual(lost.put, [b2]);
 });
