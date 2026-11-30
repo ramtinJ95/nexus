@@ -1,9 +1,9 @@
 {
   "syncCommit": "92146ab2a7fe8568e83bff448b03e9757f28e268",
   "covers": {
-    "src/control/review.ts": "0f7971b6535747f23bc692ac22da11b01c4835dbbbd577462d3f99227d1ac15e",
+    "src/control/review.ts": "4c6c7e064154e0fa5732dffae2c649c723beb6acbaf2a7abc2100efe25a13707",
     "src/control/landing.ts": "fbc0ccc0cbdf22925538c0e230dd38e9d281716b694db12199d160c9b700b9f4",
-    "src/control/review-model.ts": "8a7a8c165583acc00c4559a5dfebf842d03c847947c5ed4a3c515e900be6addb",
+    "src/control/review-model.ts": "6d454fbd609fdddf335e0ad66405a86bb7d25464714005ae257c460b0517bae9",
     "src/control/release-store.ts": "e98714acc4aca87e436b140bf05e5c86afe9b2d26b2a2186589ff0661dc2dbb0",
     "src/control/api/release-routes.ts": "8f54059373e63eeac8679d162fed09005f26d4167b997dddc09a5cac211333e0",
     "src/protocol/deploy.ts": "0a3214b10f4da49702b7c1c91e1e058dab917353f0a6341a39614c5afe96571c",
