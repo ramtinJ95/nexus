@@ -4,22 +4,23 @@ This page is for the machine that reaches the office machine, where the pilot ru
 
 This repository is public. Keep every output from the office in a private note, and write no machine, person or company name into a file here.
 
-## Where the arc stands on 2026-11-29
+## Where the arc stands on 2026-11-30
 
 | What | State |
 | --- | --- |
-| `multiplayer` | 288186fa, which contains `main` |
-| Slices merged | 26 of 29: `mp-00` to `mp-11`, `mp-14` to `mp-19`, `mp-21` to `mp-28` |
+| `multiplayer` | 7388d629, which contains `main` |
+| Slices merged | 27 of 29: `mp-00` to `mp-11` and `mp-14` to `mp-28` |
 | The pilot set | Every slice of it is merged |
-| Building now | `mp-20`, plugins and skills |
-| Not started | `mp-13`, and `mp-12`, which waits for the organisation owner |
-| The plan's boxes | 152 of 238 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
+| Building now | Nothing |
+| Not started | `mp-13`, whose prototype is done and which waits for the operator's sign-in decision, and `mp-12`, which waits for the organisation owner |
+| The plan's boxes | 160 of 238 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
 
-The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 26 merged slices, 15 have an open Live box, and most of those can only be met there.
+The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 27 merged slices, 15 have an open Live box, and most of those can only be met there.
 
-Three slices merged after the steps below were written, and each changes what the office machine does:
+Four slices merged after the steps below were written, and each changes what the office machine does:
 
-- `mp-19` gives each engineer `nexus setup sync`. It copies their Claude Code and Codex config files, without credentials, into every pylon they start afterwards. A pylon keeps the files of its start for life. The engineer's own hooks, plugins and skills are left out. The sync prints which keys it left out.
+- `mp-19` gives each engineer `nexus setup sync`. It copies their Claude Code and Codex config files, without credentials, into every pylon they start afterwards. A pylon keeps the files of its start for life. The engineer's own hooks are left out. The sync prints which keys it left out.
+- `mp-20` makes the same sync carry the Claude Code plugins the engineer enabled and the skills in `~/.claude/skills`, as one bundle of text files of at most 16 MiB and 4096 files. A file that is not text is left out, and the sync prints its path. A plugin's own hooks run in the pylon. A start puts its owner's bundle on the node first, so a node whose probe is older than the control plane refuses the start until it is upgraded.
 - `mp-26` holds a review's reviewer and check pylons in the same line as every other start. A review on a full machine waits its turn, ranked by its builder's owner.
 - `mp-23` holds a start that does not fit and boots it when room frees, which may be hours later. It adds a registry migration. A control plane from before it refuses the migrated registry, so going back past it means restoring the registry from before.
 
@@ -152,8 +153,7 @@ Decisions to take there, because only the office shows the facts:
 
 | Slice | State | Note |
 | --- | --- | --- |
-| `mp-20`, plugins and skills | Building | |
-| `mp-13`, Codex inside a pylon | Not started | Prototype first, as the plan says |
+| `mp-13`, Codex inside a pylon | Prototype done, slice not started | [The prototype](multiplayer-codex-prototype.md) ran no sign-in and no refresh. The operator decides how an engineer signs in and whether pi uses the same login, and the plan's section is rewritten from the prototype before the slice starts |
 | `mp-12`, GitHub App tokens | Waits for the organisation owner | A rotated token reaches a running pylon only after its probe restarts. An App token lasts 8 hours, so this slice adds the push on change |
 
 Found on the way, with no slice in the plan yet:
@@ -167,6 +167,7 @@ Found on the way, with no slice in the plan yet:
 - The second half of `main-1`'s live box has not run.
 - A restart of the control plane gives every waiting reviewer its three hours again, because the moment a reviewer left the line is kept in memory.
 - Among one person's pylons held for their cap, a freed place goes by pylon ID and not to the longest wait. The live runs of `mp-28` showed both orders.
+- A node never removes a setup bundle. The control plane keeps one bundle for each person, but each node keeps every bundle a start put on it, about 0.7 MB for each changed sync of the measured setup. This comes from reading the cleanup code, which lists images and templates only.
 
 ## How a slice goes from a brief to a merge
 
