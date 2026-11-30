@@ -131,6 +131,9 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   const redacted = (text: string) => redact(text, options.secrets.values());
   const pylons = createPylonStates({ backend, log, redacted });
   const serve = previews ?? noPreviews;
+  const cleanup = artifactCleanup(backend.artifacts, log);
+  /** Each drop request's fence, which handle opens as the request arrives and closes once its handler ends. */
+  const dropsArrived = new WeakMap<IncomingMessage, ReturnType<typeof cleanup.arrived>>();
   const deps: ProbeDeps = {
     backend,
     secrets: options.secrets,
@@ -141,6 +144,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     ports: { link: linkPort, unlink: unlinkPort },
     node,
     fetchPeer: (from, artifact, sha256, signal) => fetchArtifact(peerAddress(from), artifact, sha256, { whois, peers }, signal),
+    hold: cleanup.hold,
   };
   /** `flushed` settles once the observer's last write has left the probe, or failed to. */
   const observers = new Set<{ write(event: ProbeEvent): void; drop(err: Error): void; flushed(): Promise<void> }>();
@@ -169,7 +173,6 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   }, () => shutdown.signal.aborted);
 
   const watched = options.watched ?? [];
-  const cleanup = artifactCleanup(backend.artifacts, log);
 
   /**
    * Reads run one at a time, so snapshots resolve, and are published, in the order they were read. Otherwise a
@@ -444,6 +447,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
         return send(res, 400, `the put of ${JSON.stringify(bundle)} carries the manifest of ${manifest.id}, and only a bundle is put`);
       }
       // The store imports one write of an ID at a time, so a put beside a fetch of the same bundle waits for it.
+      await cleanup.hold(bundle);
       const held = await backend.artifacts.manifest(bundle);
       if (held !== null) {
         req.resume();
@@ -468,7 +472,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       } catch (err) {
         return send(res, 400, `a cleanup names the artifacts to delete, as {"drop": [...]}: ${(err as Error).message}`);
       }
-      const outcomes = await cleanup.drop(asked.drop);
+      const outcomes = await dropsArrived.get(req)!.drop(asked.drop);
       void publishSnapshot();
       return send(res, 200, JSON.stringify({ outcomes }), "application/json");
     },
@@ -480,11 +484,18 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     if (answerLocalHealth(req, res, () => ({ commit: runningCommit }))) return;
-    const routed = await routeOf(req, new URL(req.url ?? "/", "http://probe").pathname);
-    if ("status" in routed) return send(res, routed.status, routed.reason);
-    // routeOf reaches an upgrade route only for an upgrade, and gives each route the parameters its path names.
-    const handler = handlers[routed.name as HttpRouteName] as (req: IncomingMessage, res: ServerResponse, params: Readonly<Record<string, string>>) => Promise<unknown> | void;
-    return handler(req, res, routed.params);
+    const path = new URL(req.url ?? "/", "http://probe").pathname;
+    const drop = req.method === probeRoutes.dropArtifacts.method && path === probeRoutes.dropArtifacts.path ? cleanup.arrived() : null;
+    if (drop !== null) dropsArrived.set(req, drop);
+    try {
+      const routed = await routeOf(req, path);
+      if ("status" in routed) return send(res, routed.status, routed.reason);
+      // routeOf reaches an upgrade route only for an upgrade, and gives each route the parameters its path names.
+      const handler = handlers[routed.name as HttpRouteName] as (req: IncomingMessage, res: ServerResponse, params: Readonly<Record<string, string>>) => Promise<unknown> | void;
+      return await handler(req, res, routed.params);
+    } finally {
+      drop?.end();
+    }
   }
 
   /** GET /v1/pylons/{id}/stream. The guest process starts before the 101, so a pylon that cannot run it gets an HTTP error instead. */
