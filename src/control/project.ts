@@ -88,6 +88,15 @@ export function bootSecrets(project: Project, owner?: OwnerReach): readonly Secr
   const owners = [...Object.values(ownerGrants), ...owner.secrets];
   return [...project.secrets.filter((grant) => !ownerOnlyNames.includes(grant.name) && !owners.some((own) => own.name === grant.name)), ...owners];
 }
+/**
+ * What a shared install does with a project's grant of a name its owners bring from their own logins: bootSecrets keeps
+ * it from every pylon, a template build gets no secret at all, and effectiveAllowedHosts still adds its hosts.
+ */
+export function ownerGrantNote(grant: SecretGrant): string | undefined {
+  if (!ownerOnlyNames.includes(grant.name)) return undefined;
+  const hosts = grant.hosts.length === 1 ? grant.hosts[0] : `${grant.hosts.slice(0, -1).join(", ")} and ${grant.hosts.at(-1)}`;
+  return `No pylon or template build gets this project's ${grant.name}, and each engineer's pylon uses its owner's own login from nexus login instead, though ${hosts} still ${grant.hosts.length === 1 ? "joins" : "join"} the allowlist.`;
+}
 export type LoginKind = "claude" | "chatgpt";
 
 /**

@@ -28,10 +28,13 @@ const projectsQuery: QueryCodec<ProjectsQuery> = {
   decode: (params) => params.get("removed") === "true" ? { removed: true } : {},
 };
 
+/** A project as the list, an add and an edit answer it. A shared install adds a note for each grant an owner brings, so an admin reads what it does. */
+export type ProjectAnswer = Project & { ownerGrantNotes?: readonly string[] };
+
 export const projectRoutes = {
-  list: route<Project[]>()("GET", "/v1/projects", projectsQuery),
-  add: route<Project, z.input<typeof projectAddSchema>>()("POST", "/v1/projects"),
-  edit: route<Project, z.input<typeof projectEditSchema>>()("PATCH", "/v1/projects/{project}"),
+  list: route<ProjectAnswer[]>()("GET", "/v1/projects", projectsQuery),
+  add: route<ProjectAnswer, z.input<typeof projectAddSchema>>()("POST", "/v1/projects"),
+  edit: route<ProjectAnswer, z.input<typeof projectEditSchema>>()("PATCH", "/v1/projects/{project}"),
   remove: route<Project>()("DELETE", "/v1/projects/{project}"),
 } as const;
 
