@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setup } from "../test-support/cli-kit.ts";
 import { alice, bob } from "../test-support/api-kit.ts";
@@ -52,4 +52,47 @@ test("setup sync's help lists every file it reads, and a solo install refuses bo
     assert.equal(solo.code, 5, args.join(" "));
     assert.match(solo.stderr, /a solo install keeps no setup of one person's/);
   }
+});
+
+test("alice's sync packs her plugins and skills into one bundle and prints its ID, the plugins that bring hooks, and each item left out by path, as show does", async (t) => {
+  const s = await setup(t, { people });
+  s.callAs(alice);
+  const plugin = ".claude/plugins/cache/alice-tools/hello/1.0.0";
+  await put(s.home, ".claude/plugins/installed_plugins.json", JSON.stringify({ version: 2, plugins: {
+    "hello@alice-tools": [{ scope: "user", installPath: join(s.home, plugin), version: "1.0.0" }],
+    "nexus@claude-mods": [{ scope: "user", installPath: join(s.home, ".claude/plugins/cache/claude-mods/nexus/1.0.0"), version: "1.0.0" }],
+  } }));
+  await put(s.home, ".claude/settings.json", JSON.stringify({ enabledPlugins: { "hello@alice-tools": true, "nexus@claude-mods": true } }));
+  await put(s.home, `${plugin}/.claude-plugin/plugin.json`, '{"name": "hello"}\n');
+  await put(s.home, `${plugin}/hooks/hooks.json`, '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/hello"}]}]}}\n');
+  await put(s.home, `${plugin}/bin/hello`, "#!/bin/sh\necho hello\n");
+  await chmod(join(s.home, plugin, "bin/hello"), 0o755);
+  await put(s.home, `${plugin}/.mcp.json`, '{"mcpServers": {"hello": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/server"}}}\n');
+  await writeFile(join(s.home, plugin, "bin/server"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0]));
+  await put(s.home, ".claude/plugins/cache/claude-mods/nexus/1.0.0/README.md", "nexus\n");
+  await put(s.home, ".claude/skills/teach/SKILL.md", "teach\n");
+
+  const synced = await s.nexus(["setup", "sync"]);
+  assert.equal(synced.code, 0, synced.stderr);
+  const bundle = /Plugins and skills, in bundle (bnd-[0-9a-f]{12}) of \d+ bytes gzipped:\n/.exec(synced.stdout);
+  assert.ok(bundle !== null, synced.stdout);
+  const listed = [
+    "  claude plugin hello@alice-tools 1.0.0, brings hooks, which run beside Nexus's own; its manifest names bin/server, which was left out, so it may not work in a pylon",
+    "  skill teach",
+    "Left out of the bundle:",
+    "  bin/server of claude plugin hello@alice-tools: it is not UTF-8 text, and a bundle carries text only",
+    "  claude plugin nexus@claude-mods: recursive inside a pylon",
+  ].join("\n");
+  assert.ok(synced.stdout.includes(`${bundle[0]}${listed}\n`), synced.stdout);
+  const shown = await s.nexus(["setup", "show"]);
+  assert.ok(shown.stdout.includes(`${bundle[0]}${listed}\n`), shown.stdout);
+  assert.equal((await s.json(["setup", "show"])).bundle.id, bundle[1]);
+
+  await put(s.home, `${plugin}/.mcp.json`, JSON.stringify({ mcpServers: { hello: { env: { MCP_TOKEN: value } } } }));
+  assert.equal((await s.nexus(["secret", "set", "MCP_TOKEN", "mcp.alice.example"], undefined, `${value}\n`)).code, 0);
+  const refused = await s.nexus(["setup", "sync"]);
+  assert.equal(refused.code, 64, refused.stderr);
+  assert.equal(refused.stdout, `Nothing was uploaded:\n  ~/${plugin}/.mcp.json: mcpServers.hello.env.MCP_TOKEN holds what looks like a secret, and a plugin's or a skill's files carry none, not even one of yours. Remove it from the file\n`);
+  assert.equal((await s.json(["setup", "show"])).bundle.id, bundle[1], "a refused sync keeps the bundle stored before");
+  assert.ok(!refused.stdout.includes(value));
 });

@@ -13,16 +13,18 @@ import { PassThrough, Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { JobFailure } from "../protocol/jobs.ts";
-import type { ArtifactManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
+import type { ArtifactManifest, BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { readJson } from "../node-base/json-file.ts";
-import { type ImageId, isImageId, isPortableArtifactId, type PortableArtifactId } from "../ids.ts";
+import { type BundleId, type ImageId, isBundleId, isImageId, isPortableArtifactId, type PortableArtifactId } from "../ids.ts";
 import { parseArtifactManifest } from "../protocol/artifacts.ts";
 
 const execFileAsync = promisify(execFile);
 
 /** Each kind's manifest file. It stays out of the archive, because it holds the archive's sha256. */
-export const manifestFiles = { image: "image.json", template: "template.json" } as const;
-const manifestFileOf = (id: PortableArtifactId) => isImageId(id) ? manifestFiles.image : manifestFiles.template;
+export const manifestFiles = { image: "image.json", template: "template.json", bundle: "bundle.json" } as const;
+export const manifestFileOf = (id: PortableArtifactId) => isImageId(id) ? manifestFiles.image : isBundleId(id) ? manifestFiles.bundle : manifestFiles.template;
+/** A bundle's archive, the gzipped SetupBundle, which every backend keeps as it came. */
+export const bundleArchive = "bundle.json.gz";
 
 /**
  * The sparse archive peers fetch: every file of an artifact directory except its manifest, as a byte-stable
@@ -73,7 +75,7 @@ export function fileCodec(name: string): ArtifactCodec {
   };
 }
 
-type ManifestOf<I extends PortableArtifactId> = I extends ImageId ? ImageManifest : TemplateManifest;
+type ManifestOf<I extends PortableArtifactId> = I extends ImageId ? ImageManifest : I extends BundleId ? BundleManifest : TemplateManifest;
 
 export interface ArtifactDirectory {
   readonly root: string;
@@ -93,11 +95,14 @@ export interface ArtifactDirectory {
   drop(id: PortableArtifactId, dependents: readonly string[]): Promise<void>;
 }
 
+/** `codec` packs the images and templates. A bundle is its archive file alone, whatever the backend. */
 export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactDirectory {
   const checked = (id: PortableArtifactId) => {
-    if (!isPortableArtifactId(id)) throw new JobFailure("invalid", `${JSON.stringify(id)} is not an image or template ID`);
+    if (!isPortableArtifactId(id)) throw new JobFailure("invalid", `${JSON.stringify(id)} is not an image, template or bundle ID`);
     return id;
   };
+  const bundles = fileCodec(bundleArchive);
+  const codecOf = (id: PortableArtifactId) => isBundleId(id) ? bundles : codec;
   const path = (id: PortableArtifactId) => join(root, checked(id));
   const partialOf = (id: PortableArtifactId) => `${path(id)}.partial`;
   const archiveOf = (id: PortableArtifactId) => `${partialOf(id)}.archive`;
@@ -108,6 +113,17 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
     await rm(archiveOf(id), { force: true });
     await rm(doomedOf(id), { recursive: true, force: true });
   };
+  /**
+   * Each artifact's write in progress, so a publish, an import or a drop of an ID waits for the one before it, since
+   * each sweeps and fills the same partial paths. A start's put of a bundle and a fetch of it are both imports.
+   */
+  const writing = new Map<PortableArtifactId, Promise<unknown>>();
+  function serial<T>(id: PortableArtifactId, work: () => Promise<T>): Promise<T> {
+    const next = (writing.get(id) ?? Promise.resolve()).catch(() => {}).then(work);
+    writing.set(id, next);
+    void next.finally(() => { if (writing.get(id) === next) writing.delete(id); }).catch(() => {});
+    return next;
+  }
   const writeManifest = (dir: string, manifest: ArtifactManifest) =>
     writeFile(join(dir, manifestFileOf(manifest.id)), `${JSON.stringify(manifest, null, 2)}\n`);
 
@@ -135,66 +151,70 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
       return names.filter(isPortableArtifactId).filter((id) => existsSync(join(path(id), manifestFileOf(id)))).sort();
     },
 
-    async publish(id, fill, signal) {
+    publish: (id, fill, signal) => serial(id, async () => {
       const partial = partialOf(id);
       await sweep(id);
       await mkdir(partial, { recursive: true, mode: 0o700 });
       try {
         const unhashed = await fill(partial);
-        const published = { ...unhashed, id, sha256: await sha256Of(codec.pack(partial, manifestFileOf(id), signal)) } as ManifestOf<typeof id>;
+        const published = { ...unhashed, id, sha256: await sha256Of(codecOf(id).pack(partial, manifestFileOf(id), signal)) } as ManifestOf<typeof id>;
         await writeManifest(partial, published);
         await rename(partial, path(id));
         return published;
       } finally {
         await rm(partial, { recursive: true, force: true });
       }
-    },
+    }),
 
     async export(id) {
       const held = await manifest(id);
       if (held === null) throw new JobFailure("artifact-missing", `this node holds no ${id}`);
-      return { manifest: held, stream: codec.pack(path(id), manifestFileOf(id)) };
+      return { manifest: held, stream: codecOf(id).pack(path(id), manifestFileOf(id)) };
     },
 
-    async import(incoming, stream, signal) {
+    import(incoming, stream, signal) {
       // A peer's stream can break off before the pipeline below listens, and would throw out of the probe. The pipeline still sees the error.
       stream.on("error", () => undefined);
-      const { id } = incoming;
-      await sweep(id);
-      const held = await manifest(id);
-      if (held !== null) {
-        stream.destroy();
-        if (held.sha256 !== incoming.sha256) throw new JobFailure("invalid", `this node holds ${id} with sha256 ${held.sha256}, not ${incoming.sha256}`);
-        return;
-      }
-      const partial = partialOf(id);
-      const archive = archiveOf(id);
-      await mkdir(root, { recursive: true, mode: 0o700 });
-      try {
-        const hash = createHash("sha256");
-        const hashing = new Transform({ transform(chunk: Buffer, _encoding, done) { hash.update(chunk); done(null, chunk); } });
-        await pipeline(stream, hashing, createWriteStream(archive, { flags: "wx", mode: 0o600 }), { signal });
-        const sha256 = hash.digest("hex");
-        if (sha256 !== incoming.sha256) throw new JobFailure("backend", `the copy of ${id} hashes to ${sha256}, not ${incoming.sha256}, so it was thrown away`);
-        await mkdir(partial, { mode: 0o700 });
-        await codec.unpack(archive, partial);
-        // Gone before the rename, so a crash never strands an archive beside a held artifact, whose retried fetch never imports.
-        await rm(archive, { force: true });
-        await writeManifest(partial, incoming);
-        await rename(partial, path(id));
-      } finally {
-        await rm(archive, { force: true });
-        await rm(partial, { recursive: true, force: true });
-      }
+      return serial(incoming.id, async () => {
+        const { id } = incoming;
+        await sweep(id);
+        const held = await manifest(id);
+        if (held !== null) {
+          // A bundle's stream is a start's put, whose request must stay open to be answered, and is small enough to read to its end.
+          if (isBundleId(id)) stream.resume();
+          else stream.destroy();
+          if (held.sha256 !== incoming.sha256) throw new JobFailure("invalid", `this node holds ${id} with sha256 ${held.sha256}, not ${incoming.sha256}`);
+          return;
+        }
+        const partial = partialOf(id);
+        const archive = archiveOf(id);
+        await mkdir(root, { recursive: true, mode: 0o700 });
+        try {
+          const hash = createHash("sha256");
+          const hashing = new Transform({ transform(chunk: Buffer, _encoding, done) { hash.update(chunk); done(null, chunk); } });
+          await pipeline(stream, hashing, createWriteStream(archive, { flags: "wx", mode: 0o600 }), { signal });
+          const sha256 = hash.digest("hex");
+          if (sha256 !== incoming.sha256) throw new JobFailure("backend", `the copy of ${id} hashes to ${sha256}, not ${incoming.sha256}, so it was thrown away`);
+          await mkdir(partial, { mode: 0o700 });
+          await codecOf(id).unpack(archive, partial);
+          // Gone before the rename, so a crash never strands an archive beside a held artifact, whose retried fetch never imports.
+          await rm(archive, { force: true });
+          await writeManifest(partial, incoming);
+          await rename(partial, path(id));
+        } finally {
+          await rm(archive, { force: true });
+          await rm(partial, { recursive: true, force: true });
+        }
+      });
     },
 
-    async drop(id, dependents) {
+    drop: (id, dependents) => serial(id, async () => {
       if (dependents.length > 0) throw new JobFailure("invalid", `${id} is still needed by ${dependents.join(", ")}`);
       // Renamed aside first, so a crash midway never leaves a published directory with part of its files.
       await sweep(id);
       if (existsSync(path(id))) await rename(path(id), doomedOf(id));
       await sweep(id);
-    },
+    }),
   };
 }
 

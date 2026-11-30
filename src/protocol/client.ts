@@ -8,13 +8,13 @@ import type { Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { asSent, named, parseJson, unchecked } from "../parse.ts";
-import type { ArtifactManifest } from "./images.ts";
+import type { ArtifactManifest, BundleManifest } from "./images.ts";
 import type { JobId, NodeName, PortableArtifactId, PylonId, TailnetNodeId } from "../ids.ts";
 import { jobStatusSchema, parseSubmitReply, type JobEnvelope, type JobStatus, type SubmitReply } from "./jobs.ts";
 import { OlderProbe, parseProbeEvent, type DiskFact, type ProbeEvent } from "./observations.ts";
 import { parseCommandResult, type CommandResult, type PylonCommand } from "./commands.ts";
 import { clientByteStream, streamAnswerMs, streamPath, type ByteStream } from "./streams.ts";
-import { parseArtifactManifest } from "./artifacts.ts";
+import { artifactHeaders, parseArtifactManifest } from "./artifacts.ts";
 import { artifactUsageSchema, dropReplySchema, type ArtifactUsage, type DropReply, type DropRequest } from "./cleanup.ts";
 import { gitReadReplySchema, probePort, probeRoutes, type ProbeRoute } from "./routes.ts";
 import { routePath } from "../util/route-path.ts";
@@ -44,6 +44,11 @@ export interface ProbeClient {
   putSecret(name: string, value: string): Promise<void>;
   /** PUT /v1/secrets/{name}/pylons/{pylon}: one pylon's own value of a secret, which it reads before the node's. The probe holds it in memory and applies it to that pylon alone. */
   putPylonSecret(pylonId: PylonId, name: string, value: string): Promise<void>;
+  /**
+   * PUT /v1/bundles/{bundle}: a person's bundle, its gzipped archive and its manifest, which the node keeps in its
+   * artifact store. Holding it already is a no-op. A probe older than the route rejects with an HTTP 404.
+   */
+  putBundle(manifest: BundleManifest, archive: Buffer): Promise<void>;
   /** PUT /v1/peers: every other node, whose probes may fetch this node's images and templates and serve it theirs. */
   putPeers(peers: readonly TailnetNodeId[]): Promise<void>;
   /** GET /v1/node-health: the node's host as the probe reads it now. It answers after sampling its pylons' CPU for a second. */
@@ -87,6 +92,8 @@ const nodeHealthSchema = z.looseObject({
 }) satisfies z.ZodType<NodeHealth>;
 
 const requestTimeoutMs = 10_000;
+/** A bundle is at most a few MiB gzipped, which the probe hashes and renames in. */
+const bundleTimeoutMs = 60_000;
 /** Each artifact's drop is a rename and a removal, which a large one takes seconds for. */
 const dropTimeoutMs = 120_000;
 /** A command answers only when it is done: an exec of up to 60 s, or a session open that waits for its agent. */
@@ -103,7 +110,7 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
   let older: string | null = null;
 
   /** A silent socket for `requestTimeoutMs` fails the call as unreachable. Observe lifts the limit once its stream starts. */
-  function open(method: ProbeRoute["method"], path: string, body: string | null, signal?: AbortSignal, timeoutMs = requestTimeoutMs, contentType = "application/json"): Promise<IncomingMessage> {
+  function open(method: ProbeRoute["method"], path: string, body: string | Buffer | null, signal?: AbortSignal, timeoutMs = requestTimeoutMs, contentType = "application/json", headers: Record<string, string> = {}): Promise<IncomingMessage> {
     return new Promise((resolve, reject) => {
       const req = request({ host: tailnetHost, port, method, path, agent, timeout: timeoutMs, ...(signal ? { signal } : {}) }, (res) => {
         if (res.statusCode === 403) {
@@ -115,6 +122,7 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
       req.on("timeout", () => req.destroy(new Error(`no answer within ${timeoutMs} ms`)));
       req.on("error", (err) => reject(signal?.aborted || isProbeError(err) ? err : probeError("unreachable", `${node}: ${err.message}`)));
       if (body !== null) req.setHeader("content-type", contentType);
+      for (const [name, value] of Object.entries(headers)) req.setHeader(name, value);
       // A body can be a secret, so not even the request line goes out until whois names the connected peer.
       req.once("socket", (socket) => {
         verifyExpected(socket, "connection").then(() => req.end(body ?? undefined), (err: Error) => req.destroy(err));
@@ -139,8 +147,8 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
     if (res.status !== expected) throw statusError(res.method, res.path, res.status, res.body, conflict);
   }
 
-  async function call(method: ProbeRoute["method"], path: string, body: string | null = null, timeoutMs = requestTimeoutMs, contentType?: string): Promise<Reply> {
-    const res = await open(method, path, body, undefined, timeoutMs, contentType);
+  async function call(method: ProbeRoute["method"], path: string, body: string | Buffer | null = null, timeoutMs = requestTimeoutMs, contentType?: string, headers?: Record<string, string>): Promise<Reply> {
+    const res = await open(method, path, body, undefined, timeoutMs, contentType, headers);
     try {
       return { method, path, status: res.statusCode ?? 0, body: await text(res) };
     } catch (err) {
@@ -205,6 +213,11 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
     },
     async putPylonSecret(pylonId, name, value) {
       const res = await call(probeRoutes.putPylonSecret.method, routePath(probeRoutes.putPylonSecret, { name, pylon: pylonId }), value, requestTimeoutMs, "text/plain; charset=utf-8");
+      expectStatus(res, 204);
+    },
+    async putBundle(manifest, archive) {
+      const { "content-type": type, ...headers } = artifactHeaders(manifest);
+      const res = await call(probeRoutes.putBundle.method, routePath(probeRoutes.putBundle, { bundle: manifest.id }), archive, bundleTimeoutMs, type, headers);
       expectStatus(res, 204);
     },
     async artifactUsage() {

@@ -3,14 +3,14 @@
  * archive as the body.
  *
  * The wire encoding is private to this module. The probe answers through `artifactHeaders`, and reads through
- * `fetchArtifact` and `parseArtifactManifest`.
+ * `fetchArtifact`, `sentManifest` and `parseArtifactManifest`. The control plane puts a bundle with `artifactHeaders`.
  */
-import { request } from "node:http";
+import { request, type IncomingHttpHeaders } from "node:http";
 import type { Readable } from "node:stream";
 import { z } from "zod";
-import { pinsSchema, type ArtifactManifest, type ImageManifest, type TemplateManifest } from "./images.ts";
+import { pinsSchema, type ArtifactManifest, type BundleManifest, type ImageManifest, type TemplateManifest } from "./images.ts";
 import { asSent, named, nonEmpty, parse } from "../parse.ts";
-import { isImageId, isTemplateId, type NodeName, type PortableArtifactId, type ProjectId, type TailnetNodeId } from "../ids.ts";
+import { isBundleId, isImageId, isTemplateId, type BundleId, type NodeName, type PortableArtifactId, type ProjectId, type TailnetNodeId } from "../ids.ts";
 import { imageId, sha256, templateId } from "./fields.ts";
 import { probeError, ProbeHttpError, text, verifyPeer, type Whois } from "./http.ts";
 import { probeRoutes } from "./routes.ts";
@@ -20,9 +20,16 @@ const manifestHeader = "x-nexus-manifest";
 /** A copy that sends nothing for this long has broken off. tar can be slow to start on a large sparse file. */
 const artifactIdleMs = 60_000;
 
-/** The probe's side of GET /v1/artifacts/{id}: the headers ahead of the archive. */
+/** The headers ahead of an archive: the probe's answer to GET /v1/artifacts/{id}, and the control plane's PUT /v1/bundles/{bundle}. */
 export function artifactHeaders(manifest: ArtifactManifest): Record<string, string> {
   return { "content-type": "application/octet-stream", [manifestHeader]: Buffer.from(JSON.stringify(manifest)).toString("base64url") };
+}
+
+/** The probe's side of PUT /v1/bundles/{bundle}: the manifest its header carries. Throws when it carries none it reads. */
+export function sentManifest(headers: IncomingHttpHeaders): ArtifactManifest {
+  const header = headers[manifestHeader];
+  if (typeof header !== "string") throw new Error(`the request has no ${manifestHeader} header`);
+  return parseArtifactManifest(JSON.parse(Buffer.from(header, "base64url").toString("utf8")));
 }
 
 /** A peer's copy of an artifact, or why the peer refused it: it holds another sha256 under that ID. */
@@ -67,10 +74,15 @@ const templateManifestSchema = z.looseObject({
   id: templateId, key: z.looseObject({ project: named<ProjectId>(), image: imageId, setupHash: nonEmpty }), commit: nonEmpty, builtAt: nonEmpty, sha256,
 }) satisfies z.ZodType<TemplateManifest>;
 
-/** A manifest from a peer's header or from an artifact directory. */
+const bundleManifestSchema = z.looseObject({
+  id: z.string().pipe(z.custom<BundleId>(isBundleId, "expected a bundle ID")), sha256, bytes: z.number().int().nonnegative(), builtAt: nonEmpty,
+}) satisfies z.ZodType<BundleManifest>;
+
+/** A manifest from a peer's header, from an artifact directory, or from the control plane's put of a bundle. */
 export function parseArtifactManifest(value: unknown): ArtifactManifest {
   const { id } = parse(z.looseObject({ id: nonEmpty }), value, "manifest");
   if (isImageId(id)) return parse(asSent(imageManifestSchema), value, "manifest");
   if (isTemplateId(id)) return parse(asSent(templateManifestSchema), value, "manifest");
-  throw new Error(`manifest.id: ${id} is neither an image nor a template ID`);
+  if (isBundleId(id)) return parse(asSent(bundleManifestSchema), value, "manifest");
+  throw new Error(`manifest.id: ${id} is not an image, template or bundle ID`);
 }

@@ -3,11 +3,17 @@
  * so no credentials file is read: ~/.claude/.credentials.json, which holds Claude Code's OAuth tokens on Linux (macOS
  * keeps them in the Keychain), ~/.codex/auth.json, which holds Codex's API key or ChatGPT tokens, and
  * ~/.codex/.credentials.json, where Codex keeps MCP servers' OAuth tokens when it has no keyring. A listed path that is a
- * link to one of those is refused by its real path, which is resolved without opening the file.
+ * link to one of those is refused by its real path, which is resolved without opening the file. readBundle packs the
+ * plugins and skills Claude Code has under ~/.claude/plugins and ~/.claude/skills, and reads nothing else there.
  */
 import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { isSetupPath, maxSetupFileBytes, maxSetupFiles, setupFiles, type SetupUpload } from "../contract/setup.ts";
+import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { isSetupPath, maxSetupFileBytes, maxSetupFiles, setupFiles, type BundleFile, type BundleLeftOut, type SetupBundle, type SetupUpload } from "../contract/setup.ts";
+import type { BundleId } from "../ids.ts";
+import { leaveOuts, pluginMarkers, type LeaveOut } from "../image/agent-setup.ts";
+import { bundleIdOf, bundleName, bundleTooLarge, canonicalBundle, pluginParts } from "../setup-bundle.ts";
+import { bundleSecrets } from "../setup-scrub.ts";
+import { compare } from "../util/compare.ts";
 
 /** The names of the files that hold a token: those in ~/.claude and ~/.codex, and ~/.claude.json, which Claude Code keeps beside ~/.claude. */
 export const credentialFiles: readonly string[] = [".credentials.json", "auth.json", ".claude.json"];
@@ -19,6 +25,31 @@ const fsIo: SetupIo = { readFile: (path) => readFile(path), readdir, lstat, stat
 export type SetupRead = { kind: "read"; files: readonly SetupUpload[] } | { kind: "refused"; problems: readonly string[] };
 
 const missing = (err: unknown) => ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
+
+/** The path at `full` and each target its links name in turn, none of them opened, or null when the chain ends at nothing. */
+async function chain(io: SetupIo, full: string): Promise<string[] | null> {
+  const hops = [full];
+  while (hops.length < 40) {
+    const at = hops.at(-1)!;
+    try {
+      if (!(await io.lstat(at)).isSymbolicLink()) return hops;
+      // A relative target is relative to the folder the link is really in, and is left as written, since `a/..` is
+      // where a's own link leads and then up, which only the file system resolves.
+      const target = await io.readlink(at);
+      hops.push(isAbsolute(target) ? target : `${await io.realpath(dirname(at))}/${target}`);
+    } catch (err) {
+      if (missing(err)) return null;
+      throw err;
+    }
+  }
+  return hops;
+}
+
+/** Whether `bytes` read back as the same UTF-8 text, with no NUL. */
+function textOf(bytes: Buffer): string | null {
+  const content = bytes.toString("utf8");
+  return content.includes("\0") || !Buffer.from(content, "utf8").equals(bytes) ? null : content;
+}
 
 /**
  * Reads every listed file that exists. Refuses, listing every problem, a file over the overlay's limit, one that is not
@@ -37,28 +68,9 @@ export async function readSetup(home: string, io: SetupIo = fsIo): Promise<Setup
     }
   }
 
-  /** The path at `full` and each target its links name in turn, none of them opened, or null when the chain ends at nothing. */
-  async function chain(full: string): Promise<string[] | null> {
-    const hops = [full];
-    while (hops.length < 40) {
-      const at = hops.at(-1)!;
-      try {
-        if (!(await io.lstat(at)).isSymbolicLink()) return hops;
-        // A relative target is relative to the folder the link is really in, and is left as written, since `a/..` is
-        // where a's own link leads and then up, which only the file system resolves.
-        const target = await io.readlink(at);
-        hops.push(isAbsolute(target) ? target : `${await io.realpath(dirname(at))}/${target}`);
-      } catch (err) {
-        if (missing(err)) return null;
-        throw err;
-      }
-    }
-    return hops;
-  }
-
   async function readOne(path: string): Promise<void> {
     const full = join(home, path);
-    const hops = await chain(full);
+    const hops = await chain(io, full);
     if (hops === null) return;
     const through = hops.find((hop) => credentialFiles.includes(basename(hop)));
     if (through !== undefined) return void problems.push(`~/${path} is a link through ${through}, a credentials file, which nexus setup sync never reads`);
@@ -75,9 +87,8 @@ export async function readSetup(home: string, io: SetupIo = fsIo): Promise<Setup
     const facts = await io.stat(real);
     if (!facts.isFile()) return void problems.push(`~/${path} is not a file`);
     if (facts.size > maxSetupFileBytes) return void problems.push(`~/${path} is ${facts.size} bytes, over the ${maxSetupFileBytes}-byte limit of a file a pylon is given`);
-    const bytes = await io.readFile(real);
-    const content = bytes.toString("utf8");
-    if (content.includes("\0") || !Buffer.from(content, "utf8").equals(bytes)) return void problems.push(`~/${path} is not UTF-8 text`);
+    const content = textOf(await io.readFile(real));
+    if (content === null) return void problems.push(`~/${path} is not UTF-8 text`);
     files.push({ path, content });
   }
 
@@ -104,4 +115,184 @@ export async function readSetup(home: string, io: SetupIo = fsIo): Promise<Setup
   }
   if (files.length > maxSetupFiles) problems.push(`there are ${files.length} files to sync, over the ${maxSetupFiles} a pylon is given: ${files.map((f) => f.path).join(", ")}`);
   return problems.length > 0 ? { kind: "refused", problems } : { kind: "read", files: files.sort((a, b) => a.path < b.path ? -1 : 1) };
+}
+
+export type BundleRead =
+  | { kind: "packed"; bundle: SetupBundle; id: BundleId; leftOut: readonly BundleLeftOut[] }
+  | { kind: "refused"; problems: readonly string[] };
+
+const textOnly = "it is not UTF-8 text, and a bundle carries text only";
+
+/**
+ * Packs the Claude Code plugins and skills of the home at `home` into one bundle. It reads only
+ * ~/.claude/plugins/installed_plugins.json's user-scope entries, ~/.claude/settings.json's `enabledPlugins` and
+ * `skillOverrides`, each enabled plugin's installPath, which must be under ~/.claude/plugins, and each entry of
+ * ~/.claude/skills that holds a SKILL.md. A link is followed to a file inside its plugin's or skill's folder, and one
+ * through a credentials file refuses the bundle. The image's leave-out rules apply, and each file that is not text is
+ * left out. Every file is put to the secret test with the names of the person's own secrets `secrets`, and any secret
+ * refuses the bundle, naming the file and the key. Lists every problem rather than the first.
+ */
+export async function readBundle(home: string, secrets: ReadonlySet<string>, io: SetupIo = fsIo): Promise<BundleRead> {
+  const problems: string[] = [];
+  const leftOut: BundleLeftOut[] = [];
+  const files: (BundleFile & { source: string })[] = [];
+  const plugins: { id: string; version: string }[] = [];
+  const skills: string[] = [];
+  const claude = join(home, ".claude");
+  const rule = (kind: LeaveOut["kind"], name: string) => leaveOuts.find((r) => r.kind === kind && r.name === name);
+
+  /** A JSON file's object, `{}` when it is absent, or null after recording why it cannot be read. */
+  async function config(path: string): Promise<Record<string, unknown> | null> {
+    const hops = await chain(io, join(home, path));
+    if (hops === null) return {};
+    const through = hops.find((hop) => credentialFiles.includes(basename(hop)));
+    if (through !== undefined) {
+      problems.push(`~/${path} is a link through ${through}, a credentials file, which nexus setup sync never reads`);
+      return null;
+    }
+    try {
+      const value: unknown = JSON.parse((await io.readFile(join(home, path))).toString("utf8"));
+      if (typeof value === "object" && value !== null && !Array.isArray(value)) return value as Record<string, unknown>;
+    } catch {
+      // Refused below, as a file that is not a JSON object.
+    }
+    problems.push(`~/${path} is not a JSON object`);
+    return null;
+  }
+  const record = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+  /**
+   * Every file under `root`, a plugin's or skill's real folder, into the bundle under `prefix`, each named by its path
+   * under the home through `source`. `what` names the plugin or skill in what it leaves out.
+   */
+  async function pack(root: string, dir: string, prefix: string, source: string, what: string, skip: ReadonlySet<string>): Promise<void> {
+    for (const name of (await io.readdir(dir)).sort()) {
+      const full = join(dir, name);
+      const rel = relative(root, full).split(sep).join("/");
+      if (skip.has(rel)) continue;
+      const kind = await io.lstat(full);
+      if (kind.isDirectory()) {
+        await pack(root, full, prefix, source, what, skip);
+        continue;
+      }
+      let real = full;
+      if (kind.isSymbolicLink()) {
+        const hops = await chain(io, full);
+        if (hops === null) continue;
+        const through = hops.find((hop) => credentialFiles.includes(basename(hop)));
+        if (through !== undefined) {
+          problems.push(`~/${source}/${rel} is a link through ${through}, a credentials file, which nexus setup sync never reads`);
+          continue;
+        }
+        real = await io.realpath(full);
+        if ((await io.stat(real)).isDirectory()) {
+          leftOut.push({ what, path: rel, why: "it is a link to a folder, which a bundle does not follow" });
+          continue;
+        }
+        if (!real.startsWith(`${root}${sep}`)) {
+          leftOut.push({ what, path: rel, why: `it is a link to ${real}, outside the folder` });
+          continue;
+        }
+      }
+      const facts = await io.stat(real);
+      if (!facts.isFile()) continue;
+      const content = textOf(await io.readFile(real));
+      if (content === null) {
+        leftOut.push({ what, path: rel, why: textOnly });
+        continue;
+      }
+      files.push({ path: `${prefix}/${rel}`, content, ...(facts.mode & 0o111) !== 0 ? { executable: true as const } : {}, source: `${source}/${rel}` });
+    }
+  }
+
+  const installed = await config(".claude/plugins/installed_plugins.json");
+  const settings = await config(".claude/settings.json");
+  if (installed === null || settings === null) return { kind: "refused", problems };
+  const enabled = record(settings.enabledPlugins);
+  const off = new Set(Object.entries(record(settings.skillOverrides)).flatMap(([name, value]) => value === "off" ? [name] : []));
+
+  let pluginsRoot: string | null = null;
+  try {
+    pluginsRoot = await io.realpath(join(claude, "plugins"));
+  } catch (err) {
+    if (!missing(err)) throw err;
+  }
+  for (const [id, installs] of Object.entries(record(installed.plugins)).sort(([a], [b]) => compare(a, b))) {
+    const install = (Array.isArray(installs) ? installs as unknown[] : []).map(record).find((i) => i.scope === "user");
+    if (install === undefined || enabled[id] !== true) continue;
+    const what = `claude plugin ${id}`;
+    const left = rule("claude-plugin", id);
+    if (left !== undefined) {
+      leftOut.push({ what, why: left.why });
+      continue;
+    }
+    const { name, marketplace } = pluginParts(id);
+    if (!bundleName.test(name) || !bundleName.test(marketplace)) {
+      leftOut.push({ what, why: "it is not <name>@<marketplace>, each a folder's name a pylon can make" });
+      continue;
+    }
+    const at = typeof install.installPath === "string" ? install.installPath : "";
+    const inside = (path: string, under: string | null) => under !== null && path.startsWith(`${under}${sep}`);
+    let real: string | null = null;
+    try {
+      real = await io.realpath(at);
+    } catch (err) {
+      if (!missing(err) && at !== "") throw err;
+    }
+    if (!inside(normalize(at), join(claude, "plugins")) || real === null || !inside(real, pluginsRoot)) {
+      problems.push(`${what}: its installPath ${at || "(none)"} is not a folder under ~/.claude/plugins, which is all nexus setup sync reads of a plugin`);
+      continue;
+    }
+    plugins.push({ id, version: typeof install.version === "string" ? install.version : "" });
+    await pack(real, real, `plugins/${marketplace}/${name}`, relative(home, normalize(at)).split(sep).join("/"), what, pluginMarkers);
+  }
+
+  let entries: string[] = [];
+  try {
+    entries = (await io.readdir(join(claude, "skills"))).sort();
+  } catch (err) {
+    if (!missing(err)) throw err;
+  }
+  for (const name of entries) {
+    if (name.startsWith(".")) continue;
+    const at = join(claude, "skills", name);
+    const hops = await chain(io, at);
+    const through = hops?.find((hop) => credentialFiles.includes(basename(hop)));
+    if (through !== undefined) {
+      problems.push(`~/.claude/skills/${name} is a link through ${through}, a credentials file, which nexus setup sync never reads`);
+      continue;
+    }
+    let real: string;
+    try {
+      real = await io.realpath(at);
+      if (!(await io.stat(real)).isDirectory() || !(await io.stat(join(real, "SKILL.md"))).isFile()) continue;
+    } catch (err) {
+      if (missing(err)) continue;
+      throw err;
+    }
+    const what = `skill ${name}`;
+    const left = rule("skill", name);
+    if (left !== undefined || off.has(name) || !bundleName.test(name)) {
+      leftOut.push({ what, why: left?.why ?? (off.has(name) ? "skillOverrides turns it off" : "its name is not a folder's name a pylon can make") });
+      continue;
+    }
+    const before = files.length;
+    await pack(real, real, `skills/${name}`, `.claude/skills/${name}`, what, new Set());
+    // A SKILL.md that is a link out of the folder is left out, and Claude Code loads no skill without one.
+    if (!files.slice(before).some((f) => f.path === `skills/${name}/SKILL.md`)) {
+      files.splice(before);
+      leftOut.push({ what, why: "its SKILL.md was left out, and Claude Code loads no skill without one" });
+      continue;
+    }
+    skills.push(name);
+  }
+
+  problems.push(...bundleSecrets(files.map((f) => ({ path: f.source, content: f.content })), secrets));
+  const bundle = canonicalBundle({ plugins, skills, files: files.map(({ source: _, ...file }) => file) });
+  const large = bundleTooLarge(bundle.files.reduce((sum, f) => sum + Buffer.byteLength(f.content, "utf8"), 0), bundle.files.length);
+  if (large !== null) {
+    const largest = [...files].sort((a, b) => b.content.length - a.content.length).slice(0, 3).map((f) => `~/${f.source}`);
+    problems.push(`${large}. The largest files are ${largest.join(", ")}`);
+  }
+  return problems.length > 0 ? { kind: "refused", problems } : { kind: "packed", bundle, id: bundleIdOf(bundle), leftOut };
 }

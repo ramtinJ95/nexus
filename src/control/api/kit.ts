@@ -30,7 +30,8 @@ export type Reply =
  * `identity` is who owns the caller's device, as whois names it, `roles` what roleOf gives the caller, and `host` its
  * MagicDNS name, which only the join's whois gives.
  */
-interface Request { query: URLSearchParams; body(empty?: unknown): Promise<unknown>; caller: TailnetNodeId; identity: TailnetIdentity; roles: ReadonlySet<Role>; host: string | null }
+/** `body` reads up to 1 MiB of JSON, or `limit` characters for a route that takes more. */
+interface Request { query: URLSearchParams; body(empty?: unknown, limit?: number): Promise<unknown>; caller: TailnetNodeId; identity: TailnetIdentity; roles: ReadonlySet<Role>; host: string | null }
 export type Route = (match: RegExpExecArray, req: Request) => Reply | Promise<Reply>;
 /** A route any allowed caller or tailnet node changes state with says why it may. */
 type WritePolicy = Policy & ({ role: Exclude<Policy["role"], "allowed" | "tailnet"> } | { why: string });

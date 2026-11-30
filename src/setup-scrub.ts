@@ -27,13 +27,24 @@ function keySaysSecret(key: string): boolean {
   return words.some((w, i) => secretWords.has(w) || secretPairs.has(`${w} ${words[i + 1]}`));
 }
 
+/** A run of words in angle brackets on one line, such as `<routine folder slug>`, which a document writes in place of a value. */
+const bracketed = /<[^<>\n]*\s[^<>\n]*>/g;
 /**
- * Whether `value`, found under `key`, is a secret: one with a token's shape, any value under the name of one of the
- * person's own secrets `secrets`, and any value under a key that names a secret but a path or a URL.
+ * Whether `value`, which `line` holds, starts one of the line's bracketed runs of words. The prose pattern stops at a
+ * space, so it reads `<routine folder slug>` as `<routine`, and only the line shows the run is closed.
  */
-export function isSecret(key: string, value: string, secrets: ReadonlySet<string> = new Set()): boolean {
+const placeholder = (value: string, line: string) => value.startsWith("<") && [...line.matchAll(bracketed)].some(([run]) => run.startsWith(value));
+
+/**
+ * Whether `value`, found under `key` on `line`, is a secret: one with a token's shape, any value under the name of one
+ * of the person's own secrets `secrets`, and any value under a key that names a secret but a path, a URL or a
+ * placeholder. A JSON or TOML value is its own line.
+ */
+export function isSecret(key: string, value: string, secrets: ReadonlySet<string> = new Set(), line = value): boolean {
   if (reference.test(value)) return false;
-  if (tokenShape.test(value) || secrets.has(key)) return true;
+  if (tokenShape.test(value)) return true;
+  if (placeholder(value, line)) return false;
+  if (secrets.has(key)) return true;
   return keySaysSecret(key) && !/^(?:~\/|\.\.?\/|https?:\/\/)/.test(value);
 }
 
@@ -50,8 +61,11 @@ function tomlText(written: string): string {
   }
 }
 
-/** A `key: value` or `key = value` in prose, whose value is one run of at least 8 characters, so `{ token: string }` is not one. */
-const prosePair = /(["'`]?)([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;}]{8,})/g;
+/**
+ * A `key: value` or `key = value` in prose, whose value is one run of at least 8 characters, so `{ token: string }` is
+ * not one. A key starts where a run of key characters does, so a long run is read once rather than from each of its characters.
+ */
+const prosePair = /(["'`]?)(?<![A-Za-z0-9_.-])([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;}]{8,})/g;
 
 /**
  * Codex's fields whose value names an environment variable rather than holding a credential: bearer_token_env_var and
@@ -95,28 +109,69 @@ function unmapped(path: string, at: string, key: string): string {
 }
 
 /**
+ * Every string and number under `value`, handed to `visit` with where it is and its own key, and the value with each
+ * replaced by what `visit` returns. A number may be a password or a PIN, and its replacement is a string.
+ */
+function walkJson(value: unknown, visit: (at: string, key: string, value: string) => string, at = "", key = ""): unknown {
+  if (typeof value === "string") return visit(at, key, value);
+  if (typeof value === "number") {
+    const kept = visit(at, key, String(value));
+    return kept === String(value) ? value : kept;
+  }
+  if (Array.isArray(value)) return value.map((item, i) => walkJson(item, visit, `${at}[${i}]`, key));
+  if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walkJson(v, visit, at === "" ? k : `${at}.${k}`, k)]));
+  return value;
+}
+
+/**
+ * Text that sets values rather than computes them, such as `.env`, YAML, shell and `.cfg`, or has no extension, whose
+ * every value under a secret's key is refused however short, as `PASSWORD=hunter2` is. Code is left to the token test,
+ * since its `token = crypto.randomUUID()` names no secret.
+ */
+const configRead = /(?:\.(?:env|ya?ml|sh|bash|zsh|cfg|ini|conf|properties|txt)|(?:^|\/)\.env(?:\.[^/]*)?|(?:^|\/)[^/.]+)$/;
+/** A `key: value` or `key = value` in such a file, whose value is a run of any length, a `${NAME}` whole. */
+const configPair = /(["'`]?)(?<![A-Za-z0-9_.-])([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;]+)/g;
+
+/**
  * Pure. Leaves the keys setupLeftOut names out of ~/.claude/settings.json, and replaces or refuses every secret in every
  * file. `secrets` is the names of the person's own secrets. Lists every problem rather than the first.
  */
 export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<string>): Scrubbed {
+  return scrub(files, secrets, "replace");
+}
+
+/**
+ * Pure. What refuses a bundle's files, each named by its path under the home: the test scrubSetup runs, with the JSON
+ * walk on every `.json` file. A bundle carries no `${NAME}`, so a secret under the name of one of the person's own
+ * secrets is refused too. No file is changed. Lists every problem rather than the first.
+ */
+export function bundleSecrets(files: readonly SetupUpload[], secrets: ReadonlySet<string>): readonly string[] {
+  const result = scrub(files, secrets, "refuse");
+  return result.kind === "refused" ? result.problems : [];
+}
+
+/** `replace` puts `${NAME}` for a secret under the name of one of `secrets`, and `refuse` refuses it as any other. */
+function scrub(files: readonly SetupUpload[], secrets: ReadonlySet<string>, own: "replace" | "refuse"): Scrubbed {
   const problems: string[] = [];
   const leftOut: SetupKeyLeftOut[] = [];
   const replaced: SetupReplaced[] = [];
   /** Each file's values already refused by their key, held in memory only, so the token-shape pass does not refuse them a second time. */
   const refused = new Map<string, Set<string>>();
+  /** The `.json` files JSON.parse does not read, such as one with comments, whose lines the prose pass reads instead. */
+  const unread = new Set<string>();
   const replace = (path: string, at: string, key: string, value: string): string => {
     if (!isSecret(key, value, secrets)) return value;
-    if (secrets.has(key)) {
+    if (own === "replace" && secrets.has(key)) {
       replaced.push({ path, key: at, secret: key });
       return `\${${key}}`;
     }
-    problems.push(unmapped(path, at, key));
+    problems.push(own === "replace" ? unmapped(path, at, key) : `~/${path}: ${at} holds what looks like a secret, and a plugin's or a skill's files carry none, not even one of yours. Remove it from the file`);
     refused.set(path, (refused.get(path) ?? new Set()).add(value));
     return value;
   };
 
   const scrubbed = files.map(({ path, content }): SetupUpload => {
-    if (path === ".claude/settings.json") {
+    if (own === "replace" && path === ".claude/settings.json") {
       let settings: unknown;
       try {
         settings = JSON.parse(content);
@@ -133,14 +188,16 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
         if (why !== undefined) leftOut.push({ path, key, why });
         return why === undefined;
       }));
-      const walk = (value: unknown, at: string, key: string): unknown =>
-        typeof value === "string" ? replace(path, at, key, value)
-        // A number may be a password or a PIN, and its replacement is the string `${NAME}`.
-        : typeof value === "number" ? (replace(path, at, key, String(value)) === String(value) ? value : `\${${key}}`)
-        : Array.isArray(value) ? value.map((item, i) => walk(item, `${at}[${i}]`, key))
-        : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, at === "" ? k : `${at}.${k}`, k)]))
-        : value;
-      return { path, content: `${JSON.stringify(walk(kept, "", ""), null, 2)}\n` };
+      return { path, content: `${JSON.stringify(walkJson(kept, (at, key, value) => replace(path, at, key, value)), null, 2)}\n` };
+    }
+    // Only a bundle has a `.json` file but settings.json, and refuses rather than replaces, so the file stays as it is.
+    if (path.endsWith(".json")) {
+      try {
+        walkJson(JSON.parse(content), (at, key, value) => replace(path, at, key, value));
+      } catch {
+        unread.add(path);
+      }
+      return { path, content };
     }
     if (path.endsWith(".toml")) {
       return { path, content: content.replace(tomlPair, (whole, before: string, keys: string, eq: string, literal: string, at: number) => {
@@ -158,10 +215,10 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
 
   // A token's shape the passes above did not reach is refused here, and in prose a secret-sounding key's value.
   for (const { path, content } of scrubbed) {
-    const prose = path.endsWith(".md");
+    const pairs = configRead.test(path) ? configPair : path.endsWith(".md") || unread.has(path) ? prosePair : null;
     content.split("\n").forEach((line, i) => {
-      for (const [, , key, value] of prose ? line.matchAll(prosePair) : []) {
-        if (isSecret(key!, value!, secrets)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);
+      for (const [, , key, value] of pairs === null ? [] : line.matchAll(pairs)) {
+        if (isSecret(key!, value!, secrets, line)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);
       }
       if (tokenShape.test(line) && ![...refused.get(path) ?? []].some((value) => line.includes(value))) problems.push(`~/${path}: line ${i + 1} holds what looks like a token. Remove it from the file`);
     });

@@ -174,9 +174,18 @@ async function boot(branch?: string): Promise<Result> {
           { path: ".claude/rules/review.md", content: "Review before a pull request.\n" },
           { path: ".codex/config.toml", content: 'model = "gpt-6"\n' },
         ], leftOut: [] };
-        for (const [path, body] of [["/v1/own/hosts/mcp.alice.example", undefined], ["/v1/own/secrets/MCP_TOKEN", { value: "mp-probe-made-up", hosts: ["mcp.alice.example"] }], ["/v1/own/setup", setup]] as const) {
+        // mp-20's bundle of plugins and skills, which NEXUS_PROBE_BUNDLE names as a file of { bundle, ref } a release before it answers 404 for.
+        const packed = process.env.NEXUS_PROBE_BUNDLE === undefined ? null : JSON.parse(readFileSync(process.env.NEXUS_PROBE_BUNDLE, "utf8")) as { bundle: unknown; ref: Record<string, unknown> };
+        const put = packed === null ? null : await send(`${state.api}/v1/own/setup/bundle`, agent, "PUT", packed.bundle);
+        if (put !== null && put.status !== 200 && put.status !== 404) throw new Error(`PUT /v1/own/setup/bundle: HTTP ${put.status}: ${JSON.stringify(put.body)}`);
+        const synced = put?.status === 200 ? { ...setup, bundle: { id: (put.body as { id: string }).id, ...packed!.ref } } : setup;
+        for (const [path, body] of [["/v1/own/hosts/mcp.alice.example", undefined], ["/v1/own/secrets/MCP_TOKEN", { value: "mp-probe-made-up", hosts: ["mcp.alice.example"] }], ["/v1/own/setup", synced]] as const) {
           const res = await send(`${state.api}${path}`, agent, "PUT", body);
-          if (res.status !== 200 && res.status !== 404) throw new Error(`PUT ${path}: HTTP ${res.status}: ${JSON.stringify(res.body)}`);
+          if (res.status === 400 && path === "/v1/own/setup") {
+            // mp-20's sync must say its bundle, even as null.
+            const again = await send(`${state.api}${path}`, agent, "PUT", { ...setup, bundle: null });
+            if (again.status !== 200) throw new Error(`PUT ${path}: HTTP ${again.status}: ${JSON.stringify(again.body)}`);
+          } else if (res.status !== 200 && res.status !== 404) throw new Error(`PUT ${path}: HTTP ${res.status}: ${JSON.stringify(res.body)}`);
         }
       }
       // The stack's spoon names a repository only its image holds, so the control plane cannot read its setup and every
@@ -237,12 +246,14 @@ async function boot(branch?: string): Promise<Result> {
           if (exit !== "0") throw new Error(`${timedThread.id}'s resume exited ${exit}`);
           // mp-19's hook prints how long it took to apply the owner's files. A release before it prints nothing.
           const own = /^own setup: applied \d+ files of \S+ in (\d+) ms$/m.exec(`${log.stdout}${log.stderr}`)?.[1];
-          return { done: { ns: process.hrtime.bigint() - start, setup: d.thread.setup, ownSetupMs: own === undefined ? null : Number(own) } };
+          // mp-20's hook prints how long unpacking the owner's bundle took, apart from the files.
+          const unpack = /^own setup: unpacked bundle \S+ of \S+ \(\d+ files\) in (\d+) ms$/m.exec(`${log.stdout}${log.stderr}`)?.[1];
+          return { done: { ns: process.hrtime.bigint() - start, setup: d.thread.setup, ownSetupMs: own === undefined ? null : Number(own), unpackMs: unpack === undefined ? null : Number(unpack) } };
         });
         if (booted.setup?.how !== "template") throw new Error(`${timedThread.id} reads ${JSON.stringify(booted.setup)} once running`);
         const bootMs = ms(booted.ns);
         console.error(`boot: ${timedThread.id} ran from template ${template} with its resume exited 0, ${bootMs} ms after POST /v1/threads`);
-        return { bootMs, template, ownSetupMs: booted.ownSetupMs, failed: 0 };
+        return { bootMs, template, ownSetupMs: booted.ownSetupMs, unpackMs: booted.unpackMs, failed: 0 };
       } finally {
         await call("DELETE", `/v1/threads/${timedThread.id}`).catch((err: unknown) => console.error(`boot: deleting ${timedThread.id} failed: ${(err as Error).message}`));
       }

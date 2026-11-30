@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { retryable } from "../protocol/jobs.ts";
 import { heldSecrets, logTailBounds } from "../protocol/observations.ts";
-import type { ArtifactId, CheckpointId, JobId, LiveHash, NodeName, Person, PylonId } from "../ids.ts";
+import { isBundleId, type ArtifactId, type CheckpointId, type JobId, type LiveHash, type NodeName, type Person, type PylonId } from "../ids.ts";
 import type { People } from "./people.ts";
 import type { Job, JobEnvelope, JobErrorCode, JobStatus } from "../protocol/jobs.ts";
 import type {
@@ -260,11 +260,14 @@ const planRules: readonly Rule[] = [
   // A running VM ignores its boot inputs, so it needs no artifacts, even after its template is collected.
   (i) => {
     if (i.observed !== "absent" && i.observed.phase === "running") return null;
-    const missing = requiredArtifacts({ ...i.boot, source: bootSource(i) }).find((id) => !i.nodeArtifacts.has(id));
+    // A start, or a move, put the owner's bundle on the node, which the backend checks, and a node's observation may list
+    // it only later. A bundle no other node holds is left to that check, and one another node holds is fetched from it.
+    const missing = requiredArtifacts({ ...i.boot, source: bootSource(i) }).find((id) => !i.nodeArtifacts.has(id) && (!isBundleId(id) || i.holders(id).length > 0));
     if (missing === undefined) return null;
     const from = i.holders(missing)[0];
     if (from === undefined) return fail("artifact-missing", `no online node holds ${missing}`);
-    return submit({ kind: "fetch-artifact", artifact: missing, from, sha256: i.artifactSha256(missing) });
+    const sha256 = isBundleId(missing) ? i.boot.ownerSetup!.bundle!.sha256 : i.artifactSha256(missing);
+    return submit({ kind: "fetch-artifact", artifact: missing, from, sha256 });
   },
   // 7c. A pylon woken for reading needs nothing of `live`, and its probe reports no liveHash for a spawn that did not
   // bring the sessions back, so the spawn once its thread runs again brings them back.

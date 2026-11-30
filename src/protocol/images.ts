@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { PylonResources } from "./spawn.ts";
 import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import { compare } from "../util/compare.ts";
-import type { ImageId, NodeName, ProjectId, TemplateId } from "../ids.ts";
+import type { BundleId, ImageId, NodeName, ProjectId, TemplateId } from "../ids.ts";
 
 /**
  * Lives in this repo under images/pylon/ and is sent inline in the build-image job:
@@ -157,5 +157,15 @@ export interface TemplateManifest {
   builtAt: string;
   sha256: string; // of the archive peers fetch, artifactArchive in src/image/artifacts.ts
 }
+/**
+ * bundle.json in a bundle's artifact directory, beside bundle.json.gz, the gzipped SetupBundle a pylon's boot unpacks.
+ * It names no person, so two people with the same setup share the bytes on a node.
+ */
+export interface BundleManifest {
+  id: BundleId;
+  sha256: string; // of bundle.json.gz
+  bytes: number; // of bundle.json.gz
+  builtAt: string;
+}
 /** What a peer sends ahead of an artifact's archive. */
-export type ArtifactManifest = ImageManifest | TemplateManifest;
+export type ArtifactManifest = ImageManifest | TemplateManifest | BundleManifest;

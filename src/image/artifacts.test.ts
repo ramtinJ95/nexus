@@ -2,14 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, open, readdir, rm, truncate, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readdir, readFile, rm, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
+import { gzipSync } from "node:zlib";
 import { artifactArchive, artifactDirectory, fileCodec, sha256Of, tarCodec, type ArtifactDirectory } from "./artifacts.ts";
 import { JobFailure } from "../protocol/jobs.ts";
-import type { ImageManifest, TemplateManifest } from "../protocol/images.ts";
-import type { ImageId, TemplateId } from "../ids.ts";
+import type { BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
+import type { BundleId, ImageId, TemplateId } from "../ids.ts";
 import { gnuTar, tempDir, testImage } from "../test-support/kit.ts";
 
 const template: TemplateId = "tpl-0123456789ab";
@@ -65,6 +66,40 @@ test("an import verifies the copy, then holds the same artifact as the exporter"
   assert.deepEqual(await peer.manifest(template), manifest);
   assert.equal(await sha256Of((await peer.export(template)).stream), manifest.sha256);
   assert.deepEqual(await leftovers(peer), []);
+});
+
+test("a fetch of a bundle that a start's put overlaps imports once, with the put waiting for the fetch, so neither sweeps the other's partial files", async (t) => {
+  const root = await scratch(t);
+  const store = artifactDirectory(join(root, "a"), tarCodec);
+  const archive = gzipSync(JSON.stringify({ plugins: [], skills: ["teach"], files: [{ path: "skills/teach/SKILL.md", content: "teach\n".repeat(10_000) }] }));
+  const manifest: BundleManifest = { id: "bnd-0123456789ab", sha256: createHash("sha256").update(archive).digest("hex"), bytes: archive.length, builtAt: "2027-01-01T00:00:00.000Z" };
+  const fetched = new PassThrough();
+  const fetch = store.import(manifest, fetched, AbortSignal.timeout(60_000));
+  fetched.write(archive.subarray(0, archive.length >> 1));
+  await new Promise((done) => setTimeout(done, 50));
+  const putStream = Readable.from([archive]);
+  const put = store.import(manifest, putStream, AbortSignal.timeout(60_000));
+  await new Promise((done) => setTimeout(done, 50));
+  fetched.end(archive.subarray(archive.length >> 1));
+  await Promise.all([fetch, put]);
+  assert.deepEqual(await readFile(join(store.path(manifest.id), "bundle.json.gz")), archive);
+  assert.equal(putStream.readableEnded, true, "the put's stream is read to its end, so its request can be answered");
+  assert.deepEqual(await leftovers(store), []);
+});
+
+test("a store whose images and templates are tar archives keeps a bundle as the gzip file it came as, so its export is those bytes", async (t) => {
+  const root = await scratch(t);
+  const store = artifactDirectory(join(root, "a"), tarCodec);
+  const archive = gzipSync(JSON.stringify({ plugins: [], skills: ["teach"], files: [{ path: "skills/teach/SKILL.md", content: "teach\n" }] }));
+  const manifest: BundleManifest = { id: "bnd-0123456789ab", sha256: createHash("sha256").update(archive).digest("hex"), bytes: archive.length, builtAt: "2027-01-01T00:00:00.000Z" };
+  await store.import(manifest, Readable.from([archive]), AbortSignal.timeout(60_000));
+  assert.deepEqual(await store.list(), [manifest.id]);
+  assert.deepEqual(await store.manifest(manifest.id), manifest);
+  assert.deepEqual(await readFile(join(store.path(manifest.id), "bundle.json.gz")), archive);
+  assert.equal(await sha256Of((await store.export(manifest.id)).stream), manifest.sha256);
+  await store.import(manifest, Readable.from([archive]), AbortSignal.timeout(60_000));
+  await assert.rejects(store.import({ ...manifest, sha256: "0".repeat(64) }, Readable.from([archive]), AbortSignal.timeout(60_000)), /holds bnd-0123456789ab with sha256/);
+  assert.throws(() => store.path("bnd-0123456789ab/.." as BundleId), (err: unknown) => err instanceof JobFailure && err.code === "invalid");
 });
 
 test("a copy that differs by one byte or breaks off is thrown away, and nothing of it is left", async (t) => {

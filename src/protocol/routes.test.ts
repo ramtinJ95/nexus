@@ -24,10 +24,12 @@ const before = [
   ["POST", "/v1/cleanup", "control-plane"],
   ["POST", "/v1/deployer/wake", "control-plane"],
   ["GET", "/v1/artifacts/{artifact}", "peer-probe"],
+  ["PUT", "/v1/bundles/{bundle}", "control-plane"],
 ] as const;
 const routeAuthBefore = {
   "/v1/jobs": "control-plane", "/v1/observe": "control-plane", "/v1/pylons": "control-plane", "/v1/manifests": "control-plane", "/v1/secrets": "control-plane",
   "/v1/peers": "control-plane", "/v1/node-health": "control-plane", "/v1/cleanup": "control-plane", "/v1/deployer": "control-plane", "/v1/artifacts": "peer-probe",
+  "/v1/bundles": "control-plane",
 } as const;
 
 const routes = Object.values(probeRoutes);
@@ -95,6 +97,7 @@ test("each call the client and an artifact fetch make is a route in the table, w
     client.artifactUsage(),
     client.dropArtifacts([artifact]),
     client.wakeDeployer(),
+    client.putBundle({ id: "bnd-0123456789ab", sha256: "0".repeat(64), bytes: 1, builtAt: notAfter }, Buffer.from("x")),
     fetchArtifact({ host: "127.0.0.1", port }, artifact, "0".repeat(64), { whois, peers: ["nPROBE" as TailnetNodeId] }, AbortSignal.timeout(60_000)),
   ];
   await Promise.allSettled(calls);

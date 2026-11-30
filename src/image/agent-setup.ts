@@ -115,7 +115,7 @@ export type Capture =
   | { kind: "refused"; problems: readonly string[] };
 
 /** Claude Code's own markers in a plugin's cache directory, never in a marketplace. */
-const pluginMarkers = new Set([".in_use", ".orphaned_at"]);
+export const pluginMarkers: ReadonlySet<string> = new Set([".in_use", ".orphaned_at"]);
 
 /**
  * Pure. Ships every enabled plugin, pi package, loading pi extension, skill and shepherdr profile that `rules` does

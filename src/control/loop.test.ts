@@ -211,6 +211,7 @@ function fakeNode(options: { autoFinish: boolean; node?: NodeName; heldSecrets?:
     wakeDeployer: () => Promise.reject(new Error("unused")),
     readGit: () => Promise.reject(new Error("unused")),
     putPeers: async () => {},
+    putBundle: async () => {},
     putPylonSecret: () => Promise.reject(new Error("unused")),
     async putSecret(name) {
       if (!reachable) throw Object.assign(new Error("probe unreachable"), { code: "unreachable" });

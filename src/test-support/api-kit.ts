@@ -41,6 +41,7 @@ import type { NodeObservation, ServiceFact } from "../protocol/observations.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { ByteStream } from "../protocol/streams.ts";
 import type { NodeHealth } from "../protocol/client.ts";
+import type { BundleManifest } from "../protocol/images.ts";
 
 export const node = "rj-firebat" as NodeName;
 export const laptop = "nLAPTOP" as TailnetNodeId;
@@ -139,8 +140,12 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const mirror: ProjectMirror = { setupInputs(p, ref) { reads.push(ref); return read(p, ref); } };
   /** Each pylon's own secret values the node's probe was handed, in order. */
   const pylonSecrets: [PylonId, string, string][] = [];
+  /** Each bundle a start put on the node's probe, in order. Tests replace the put. */
+  const bundles: { manifest: BundleManifest; archive: Buffer }[] = [];
+  let putBundle = async (manifest: BundleManifest, archive: Buffer) => { bundles.push({ manifest, archive }); };
   const probes = new Map([[node, {
     putPylonSecret: async (pylonId: PylonId, name: string, value: string) => { pylonSecrets.push([pylonId, name, value]); },
+    putBundle: (manifest: BundleManifest, archive: Buffer) => putBundle(manifest, archive),
     command: (pylonId: PylonId, command: PylonCommand) => { commands.push([pylonId, command]); return answer(command); },
     stream: (pylonId: PylonId, argv: readonly string[]) => { streams.push([pylonId, argv]); return pipe(argv); },
     health: () => health(),
@@ -222,7 +227,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     });
   }
   return {
-    registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
+    registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, bundles, putBundle(put: typeof putBundle) { putBundle = put; }, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
     get api() { return api; }, get port() { return api.port; }, get httpsPort() { return api.httpsPort; }, close: () => api.close(),
     /** How many requests the API has admitted. */
     requests: () => requests,

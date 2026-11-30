@@ -1,7 +1,7 @@
 /** What a spawn carries, split by when it applies. */
 import { z } from "zod";
 import { canonicalSha256 } from "../util/canonical-sha256.ts";
-import type { CheckpointId, ImageId, LiveHash, PortableArtifactId, PylonId, TemplateId } from "../ids.ts";
+import type { BundleId, CheckpointId, ImageId, LiveHash, PortableArtifactId, PylonId, TemplateId } from "../ids.ts";
 import type { SecretGrant } from "./secret-grants.ts";
 
 export const gitIdentitySchema = z.strictObject({
@@ -50,8 +50,9 @@ export interface BootInputs {
    */
   ownerHosts?: readonly string[] | undefined;
   /**
-   * On a shared install, the config files the pylon's owner synced, as their start read them, which every boot applies
-   * after the dotfiles. The overlay stages their content, and a boot hook puts each in place.
+   * On a shared install, the config files the pylon's owner synced and their bundle of plugins and skills, as their
+   * start read them, which every boot applies after the dotfiles. The overlay stages the files' content, the start put
+   * the bundle on the pylon's node, and a boot hook puts each in place. Absent when the owner synced neither.
    */
   ownerSetup?: OwnerSetup | undefined;
   repo: RepoInit; // set up on template and fresh boots only
@@ -59,8 +60,11 @@ export interface BootInputs {
   dotfiles?: { repo: string; ref: string } | undefined;
 }
 
-/** An owner's synced files, each by its path under the home. */
-export interface OwnerSetup { person: string; files: readonly { path: string; content: string }[] }
+/**
+ * An owner's synced files, each by its path under the home, and the bundle of plugins and skills they synced, by its
+ * ID and its archive's sha256. The pylon keeps both for life.
+ */
+export interface OwnerSetup { person: string; files: readonly { path: string; content: string }[]; bundle?: { id: BundleId; sha256: string } }
 
 /** The image first, because a template or checkpoint is an overlay on it. */
 /** Whether a pylon booted with its owner's logins, which only a start on a shared install gives it. */
@@ -83,8 +87,10 @@ export function sshRefusal(boot: Pick<BootInputs, "network" | "repo" | "dotfiles
   return ssh.length === 0 ? null : `git on a shared install goes over HTTPS only, and ${ssh.join("; and ")}`;
 }
 
+/** A boot from the pylon's own disk needs no bundle, as its first boot unpacked it there. */
 export function requiredArtifacts(boot: BootInputs): readonly PortableArtifactId[] {
-  return boot.source.kind === "template" ? [boot.image, boot.source.template] : [boot.image];
+  const bundle = boot.source.kind !== "resume" && boot.ownerSetup?.bundle !== undefined ? [boot.ownerSetup.bundle.id] : [];
+  return [...boot.source.kind === "template" ? [boot.image, boot.source.template] : [boot.image], ...bundle];
 }
 
 /** Applied on every spawn, including to a running pylon. Hashed into LiveHash. */
@@ -99,4 +105,5 @@ export function liveHashOf(live: LiveSpec): LiveHash {
 
 /** The control plane allocates https ports from a per-node range. The probe publishes them with `tailscale serve`. */
 export interface PreviewAssignment { service: string; httpsPort: number }
-export interface OverlayFile { path: `/${string}`; mode: 0o644 | 0o755; owner: "user" | "root"; content: string }
+/** `0o600` is for a file only its owner reads, such as a part of an owner's bundle. */
+export interface OverlayFile { path: `/${string}`; mode: 0o600 | 0o644 | 0o755; owner: "user" | "root"; content: string }

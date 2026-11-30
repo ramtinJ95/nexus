@@ -51,6 +51,7 @@ function fakeProbe() {
     putSecret: () => Promise.reject(new Error("unused")),
     putPylonSecret: () => Promise.reject(new Error("unused")),
     putPeers: () => Promise.reject(new Error("unused")),
+    putBundle: () => Promise.reject(new Error("unused")),
     health: () => Promise.reject(new Error("unused")),
     artifactUsage: () => Promise.reject(new Error("unused")),
     dropArtifacts: () => Promise.reject(new Error("unused")),
