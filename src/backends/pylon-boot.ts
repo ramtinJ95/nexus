@@ -24,13 +24,17 @@ export const asUserIn = (script: string, cwd: string) => asUser(`cd ${q(cwd)} &&
 /**
  * Every boot, as user, before setup or resume. A failed or slow pull keeps what the disk has, which is the
  * image's baked copy until a pull succeeds. A boot without a dotfiles repository pulls nothing and keeps it too. Then the layer's install runs.
- * Each step's outcome (pull, install) is one `dotfiles:` line in the pylon's log, and none fails the boot. The fetch has its own limit,
- * so the fork's 120 s hook deadline never cuts off what follows it.
+ * Each step's outcome (pull, install) is one `dotfiles:` line in the pylon's log, and none fails the boot. The remote is asked
+ * for the ref's commit first, and a disk already at it fetches nothing: on 2026-11-30 a fetch that brought nothing took 2.5 to 3.7 s
+ * of a boot, and the question 0.5 s. Any other answer, as none, several refs or a tag's own object, fetches. Both have their own
+ * limits, so the fork's 120 s hook deadline never cuts off what follows them.
  */
 function dotfilesPull(dotfiles: BootInputs["dotfiles"]): string {
   const at = `$(git -C ${dotfilesDir} rev-parse --short HEAD 2>/dev/null || echo nothing)`;
   const pull = dotfiles === undefined ? [`echo 'dotfiles: no repository is set, keeping' "${at}"`] : [
-    `if timeout 60 git -C ${dotfilesDir} fetch --quiet --depth 1 ${q(dotfiles.repo)} ${q(dotfiles.ref)} && git -C ${dotfilesDir} checkout --quiet --detach FETCH_HEAD`,
+    `if test "$(timeout 10 git ls-remote ${q(dotfiles.repo)} ${q(dotfiles.ref)} 2>/dev/null | cut -f1)" = "$(git -C ${dotfilesDir} rev-parse HEAD 2>/dev/null || echo nothing)"`,
+    `then echo ${q(`dotfiles: ${dotfiles.repo} ${dotfiles.ref} is still at`)} "${at}"`,
+    `elif timeout 60 git -C ${dotfilesDir} fetch --quiet --depth 1 ${q(dotfiles.repo)} ${q(dotfiles.ref)} && git -C ${dotfilesDir} checkout --quiet --detach FETCH_HEAD`,
     `then echo ${q(`dotfiles: pulled ${dotfiles.repo} ${dotfiles.ref} at`)} "${at}"`,
     `else echo ${q(`dotfiles: the pull of ${dotfiles.repo} ${dotfiles.ref} failed, keeping`)} "${at}"`,
     "fi",
