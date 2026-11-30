@@ -105,7 +105,7 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 | `mp-10` | Git goes over HTTPS only | `mp-09` | `src/pylon-vm/network.ts`, `src/backends/pylon-vm/pylon-vm-backend.ts`, `src/control/api/project-routes.ts` |
 | `mp-11` | An engineer adds hosts and secrets for their own pylons | `mp-09` | `src/control/threads.ts`, new routes, `src/cli/commands/` |
 | `mp-12` | GitHub App tokens for each engineer | `mp-09`, the App's approval | `src/control/github.ts`, new login flow |
-| `mp-13` | Codex inside a pylon | `mp-09`, a prototype | `images/pylon/Dockerfile`, `src/protocol/agent-kinds.ts`, `src/probe/guest/launchers.ts` |
+| `mp-13` | Codex inside a pylon | `mp-09`, a prototype, `mp-30` | `images/pylon/Dockerfile`, `src/protocol/agent-kinds.ts`, `src/probe/guest/launchers.ts`, `src/control/logins.ts`, `src/control/owner-logins.ts` |
 | `mp-14` | Nexus never merges | `mp-02` | `src/control/review.ts`, `src/control/github.ts`, `src/control/api/review-routes.ts` |
 | `mp-15` | The network guard refuses merge and approve | `mp-10` | `src/pylon-vm/network.ts`, a new guard module |
 | `mp-16` | An engineer's thread is a pylon agent | `mp-09` | `src/contract/threads-parse.ts`, `src/control/threads.ts`, `src/control/planning.ts` |
@@ -121,6 +121,11 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 | `mp-26` | A review's pylons wait in the same line | `mp-23` | `src/control/threads.ts`, `src/control/placement.ts`, `src/control/gate.ts`, `src/control/review.ts` |
 | `mp-27` | A reviewer that never boots still goes to the person | `mp-26` | `src/control/review.ts` |
 | `mp-28` | A check held for its owner's cap has no deadline while it waits | `mp-27` | `src/control/gate.ts`, `src/control/review.ts` |
+| `mp-29` | The daily backup holds each person's stored logins | `mp-08`, `mp-20` | `src/control/backup.ts`, `deploy/README.md` |
+| `mp-30` | A removed person's pylons stop and lose their tokens | `mp-09`, `mp-24` | `src/control/owner-logins.ts`, `src/control/main.ts`, `src/probe/server.ts` |
+| `mp-31` | A node drops a setup bundle that nothing names | `mp-20` | `src/control/templates.ts`, `src/control/cleanup.ts`, `src/control/cleanup-model.ts` |
+| `mp-32` | Among one person's held pylons the longest wait boots first | `mp-28` | `src/control/loop.ts`, `src/control/placement.ts`, `src/control/placement-model.ts` |
+| `mp-33` | The reviewer's three hours survive a restart | `mp-28` | `src/control/review.ts`, `src/control/review-model.ts` |
 | `ops-1` | The office machine can run pylons | nothing | none |
 | `ops-2` | The company tailnet tags the node and admits the engineers | nothing | the company infrastructure repository |
 | `ops-3` | The shared install runs from `multiplayer` | `mp-21`, `mp-24`, `ops-1`, `ops-2` | none |
@@ -137,11 +142,13 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 - `mp-26` came from the build of `mp-23`, which left a review's pylons outside the line. It edits `src/control/threads.ts` and `src/control/placement.ts`, so it does not run beside `mp-20`.
 - `mp-27` came from the operator's review of `mp-26`. It edits `src/control/review.ts` and its test, which `mp-20` does not name, so the two run at the same time.
 - `mp-28` came from the build of `mp-27`. It edits `src/control/gate.ts`, `src/control/review.ts`, `src/control/placement-model.ts` and their tests, which `mp-20` does not name, so the two run at the same time.
+- `mp-29` to `mp-33` came from the list of findings with no slice, which the operator chose from on 2026-11-30. `mp-29`, `mp-30` and `mp-31` name no file in common and start at once. `mp-32` and `mp-33` name no file in common with each other or with those three.
+- `mp-13` follows `mp-30`, because both edit `src/control/owner-logins.ts` and `src/control/main.ts`.
 - Two slices that name the same file never run at the same time.
 
 ### What waits for the operator
 
-- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, `mp-26`, `mp-27`, and `mp-28`.
+- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-13`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, `mp-26`, `mp-27`, `mp-28`, `mp-30`, `mp-32`, and `mp-33`.
 - Every slice that touches a path [the merge policy](merge-policy.md) reserves is held for the operator as that policy says. That covers auth, login, whois, `src/control/review.ts`, `src/control/main.ts`, and `deploy/`, so it covers most of this plan.
 - `mp-12` waits for an owner of the company's GitHub organisation to approve the App.
 
@@ -290,14 +297,21 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 
 ### mp-13: Codex inside a pylon
 
+[The prototype](multiplayer-codex-prototype.md) showed that Codex runs on the placeholder when it takes it as an API key, and that it then never refreshes. So Codex needs no sign-in inside the guest, and the control plane alone holds the token that rotates. The operator decided two things on 2026-11-30. An engineer signs in with `nexus login chatgpt`, which the control plane runs, option A of the prototype. And pi stays off for engineers in this slice. No real sign-in and no real refresh has run yet, so the live box is the first proof of both.
+
 - [x] **Prototype first.** Nexus has no Codex agent kind and the image does not install the Codex CLI. Show, in a throwaway VM, that the Codex CLI works when its access token is a placeholder swapped at the network edge, and that the control plane can own the rotating refresh token for one person. If either fails, stop and report. Do not build the slice on a guess. Done on 2026-11-30 at `288186fa`, in a pylon granted the `chatgpt` login. Codex 0.172.0 answered through `codex exec` and through its TUI, with the placeholder in `NEXUS_CHATGPT_TOKEN` as its API key, and never refreshed. [The prototype](multiplayer-codex-prototype.md) has the runs, the sign-in options, and what this section is missing.
-- [ ] **Depends on.** `mp-09`.
-- [ ] **Files.** `images/pylon/Dockerfile`, `src/protocol/agent-kinds.ts`, `src/probe/guest/launchers.ts`, `src/control/chatgpt-token.ts`.
-- [ ] **Change.** The image installs the Codex CLI. A new agent kind signs it in from the owner's stored login. The control plane refreshes each person's login and pushes the access token to their pylons.
-- [ ] **Result.** An engineer opens a Codex session in their pylon and it runs on their own subscription.
-- [ ] **Unit.** Two people's pylons receive different tokens. A refresh for one person never races another refresh of the same login.
-- [ ] **Live.** As a real engineer, open a Codex session in a pylon and ask it one question. Pass when it answers, and the token readable inside the guest is the placeholder.
-- [ ] **Perf.** `boot`. Fail above 10% over base.
+- [ ] **Depends on.** `mp-09`, and `mp-30`, which edits `src/control/owner-logins.ts` and `src/control/main.ts` first.
+- [ ] **Files.** `images/pylon/Dockerfile`, `src/protocol/agent-kinds.ts`, `src/probe/guest/launchers.ts`, `src/protocol/observations.ts`, `src/protocol/secret-grants.ts`, `src/contract/logins.ts`, `src/control/logins.ts`, `src/control/owner-logins.ts`, `src/control/main.ts`, a new login route module, `src/cli/commands/`, `src/control/dashboard/thread-page.ts`, and `deploy/README.md`. Not `src/control/chatgpt-token.ts`, which stays the one-person install's handoff. Not `src/setup-scrub.ts`, which already refuses the token's name.
+- [ ] **Change.** The image installs the Codex CLI at a pinned version. A new agent kind `codex` has a launcher that writes a model provider into `~/.codex/config.toml`. The provider names `NEXUS_CHATGPT_TOKEN` as its API key and pins a model the token offers. The launcher runs no `codex login` and writes no `auth.json`.
+  - **Sign-in.** `nexus login chatgpt` starts the sign-in on the control plane and prints a URL. The engineer approves in a browser and pastes the redirect URL back. One sign-in is pending on the install at a time, for ten minutes at most, and a second is refused and told when the first ends. `nexus logout chatgpt` removes the login. Each person's login gets a device ID of its own.
+  - **Store and refresh.** The credential lives in the person's own file. Every write syncs the file and its directory before the new token is used. A refresh, a sign-in and a logout of one person run one at a time. A failed refresh marks the login as broken in `nexus logins`.
+  - **Handoff.** After each refresh the control plane hands the access token to every pylon of that owner whose boot carries the grant, running or stopped, and to no other pylon. A handoff that fails is retried until a snapshot shows the new value in use.
+  - **Optional.** A person without a ChatGPT login starts Claude threads as today. A Codex session of theirs is refused and names the login.
+  - **pi.** pi sessions stay refused on a shared install, as today.
+- [ ] **Result.** An engineer signs in once with `nexus login chatgpt`, opens a Codex session in their pylon, and it runs on their own subscription.
+- [ ] **Unit.** Two people's pylons receive different tokens. A refresh never overlaps another refresh, a sign-in or a logout of the same login. A refreshed token reaches every pylon of its owner, running or stopped, and no other pylon. A handoff that fails is retried. A failed refresh marks the login as broken. A person without a ChatGPT login still starts a Claude thread. A second sign-in while one is pending is refused, and a pending one ends at its deadline. `heldSecrets` lists `NEXUS_CHATGPT_TOKEN` once.
+- [ ] **Live.** The operator runs this, because it needs a real ChatGPT account and no builder may sign in. On the two-person stack, sign in as `alice` with `nexus login chatgpt`, open a Codex session in her pylon, and ask it one question. Pass when it answers, the token readable inside the guest is the placeholder, `bob`'s pylon holds no ChatGPT token, and a second question after one refresh still gets an answer. The builder writes the script and leaves the box open.
+- [ ] **Perf.** `boot`. Fail above 10% over base. Record the template's size before and after, since the Codex package is 429 MB.
 
 ### mp-14: Nexus never merges
 
@@ -476,6 +490,66 @@ A review goes to the person when its reviewer gives no answer in three hours. Si
 - [x] **Unit.** A check held for its owner's cap for more than 60 minutes is not handed to the person, and its review shows the cap's reason. Once the cap frees, the 60 minutes count from then. A check held for neither memory nor the cap gets its 60 minutes. The cases of `mp-27` pass unchanged.
 - [x] **Live.** On the two-person stack, `alice` runs a builder with an open pull request and a second thread, which is her cap. She asks for a review. Pass when `nexus show` of the builder says the review's check waits for her cap, and a pylon of the review boots once she archives the second thread, with no step by hand. The planner ticks a node's pylons in the order of their IDs, so the place goes to the reviewer or the check. If the reviewer takes it, the check says it waits for the cap her builder and reviewer hold, and the review is not handed to her.
 - [x] **Perf.** None. The change is one more read of a mark the planner already keeps.
+
+### mp-29: the daily backup holds each person's stored logins
+
+The daily backup copies the registry, the harness's files and `/etc/nexus`. It skips the `people` folder beside the harness's credentials, where a shared install keeps each person's logins, hosts, secrets, synced setup and bundle. A restore then brings back a registry whose people have no logins, and every engineer signs in and syncs again. This comes from reading `sources` in `src/control/backup.ts`. No restore has shown it.
+
+- [ ] **Depends on.** `mp-08` and `mp-20`.
+- [ ] **Files.** `src/control/backup.ts`, its test, and the table under Daily backup in `deploy/README.md`.
+- [ ] **Change.** A backup copies every file under `people`, with its mode and owner, as it copies the other credential files. A restore puts them back and removes each file under `people` that the backup does not hold, so a person added since the backup leaves no tokens behind. An install without that folder backs up and restores as today.
+- [ ] **Result.** After a restore each person's logins, hosts, secrets and setup are those of the backup's moment.
+- [ ] **Unit.** A backup of an install with two people's files holds both, and its manifest lists each with mode and owner. A restore brings back a deleted person's file with the same bytes, mode and owner. A restore removes a person's file written after the backup. An install with no `people` folder backs up and restores as today. A file under `people` that was swapped for a link is refused, as the other sources are.
+- [ ] **Live.** On the two-person stack, store a login as `alice`, run the backup against the stack's config, delete her file, and run the restore. Pass when `nexus logins` as `alice` shows the login again. If the stack cannot run the backup without root or systemd, stop and say so.
+- [ ] **Perf.** None. The backup runs once a day. Record the bytes it adds for the measured setup.
+
+### mp-30: a removed person's pylons stop and lose their tokens
+
+`deploy/install.sh --remove-person` deletes the person's file and restarts the control plane without them. Their threads stay open, and each running pylon keeps the tokens its probe holds for it until an admin archives the thread by hand. This comes from reading the code. No run has shown it.
+
+- [ ] **Depends on.** `mp-09` and `mp-24`.
+- [ ] **Files.** `src/control/owner-logins.ts`, `src/control/main.ts` or a new pass beside it, `src/control/thread-store.ts`, their tests, and `deploy/README.md`. If a probe has to forget a value, also `src/protocol/routes.ts`, `src/protocol/client.ts` and `src/probe/server.ts`.
+- [ ] **Change.** When the control plane starts and an open thread's owner is not in `people`, it archives the thread as an admin's archive does, which stops its pylon, and records why. The probe forgets every value it held for that pylon. Nobody can wake, message or review such a thread. An admin can still read and delete it. A person who is added again owns their threads again and wakes them on the tokens they store then. An install without `people` is the same as today.
+- [ ] **Result.** After `--remove-person` no pylon runs on that person's tokens, with no step by hand.
+- [ ] **Unit.** A removed person's running pylon is stopped and its thread is archived with a reason that names the login. Its probe is told to forget each value of that pylon. A wake of the thread by an admin is refused and says why. The other person's threads are untouched. A person removed and added again wakes their thread, and it boots on the tokens stored after the return. An install without `people` archives nothing.
+- [ ] **Live.** On the two-person stack, `bob` stores a token and starts a thread. Restart the stack's control plane with `bob` taken out of `people`. Pass when within 60 seconds his pylon is stopped, `nexus show` of the thread as `alice` gives the reason, and the probe reports no value held for that pylon.
+- [ ] **Perf.** None. The pass reads the open threads once at start.
+
+### mp-31: a node drops a setup bundle that nothing names
+
+A node never removes a setup bundle. The control plane keeps one bundle for each person, but each node keeps every bundle a start put on it, about 0.7 MB for each changed sync of the measured setup. The cleanup lists images and templates only. The builder of `mp-20` read this in `src/control/templates.ts` and `src/control/cleanup-model.ts`.
+
+- [ ] **Depends on.** `mp-20`.
+- [ ] **Files.** `src/control/templates.ts`, `src/control/cleanup.ts`, `src/control/cleanup-model.ts`, and their tests.
+- [ ] **Change.** The cleanup pass drops a bundle from a node, without a question, when no pylon of a thread that is not deleted names it on any node and it is no person's current bundle. Nothing is lost, because a start puts its owner's current bundle again. A copy on another node stays while a pylon names the bundle, because a moved pylon copies it from there. A bundle that a start put moments ago is never dropped before its pylon exists. Images and templates are asked about as today.
+- [ ] **Result.** A node holds each person's current bundle and the bundles its open pylons name, and no others.
+- [ ] **Unit.** An old bundle is dropped once the thread of the last pylon that names it is deleted. It is kept while a paused or archived pylon on any node names it. A person's current bundle that no pylon names is kept. A bundle whose start is still in flight is kept. A drop the probe refuses is tried again on the next pass. The candidates among images and templates are unchanged.
+- [ ] **Live.** On the two-person stack, `alice` syncs, starts a thread, syncs a changed setup, starts a second thread, and deletes the first. Pass when the node's list of artifacts loses the first bundle within one cleanup pass, and the second thread still wakes after a pause.
+- [ ] **Perf.** None. The pass runs on a timer and reads one more list.
+
+### mp-32: among one person's held pylons the longest wait boots first
+
+When a person's cap frees a place, it goes to whichever of their held pylons the planner ticks first, and the planner ticks a node's pylons in the order of their IDs. The line for memory already gives the place to the longest wait among equals. The live runs of `mp-28` showed both orders.
+
+- [ ] **Depends on.** `mp-28`.
+- [ ] **Files.** `src/control/loop.ts`, `src/control/placement.ts`, `src/control/placement-model.ts`, their tests, and the verify skill's `scripts/review-line-check` if its `cap` mode depends on the order.
+- [ ] **Change.** A place that a person's cap frees goes to the pylon of theirs that has waited longest for it. The wait counts from the start or the wake that was held, and it survives a restart of the control plane. The line for memory is unchanged, and so is an install without `people`.
+- [ ] **Result.** Starts held for a person's cap boot in the order they were asked for.
+- [ ] **Unit.** Three starts held for the cap, asked for in an order opposite to their IDs, boot in the order asked. A wake of a paused pylon that is held for the cap ranks by when the wake was asked for. The order holds after a restart. The cases of `mp-22`, `mp-23`, `mp-26` and `mp-28` pass unchanged.
+- [ ] **Live.** On the two-person stack with a cap of one for `alice`, she runs thread A, then starts B, then C. She archives A. Pass when B boots and C still waits. Run it three times, because IDs are random and the old order passes one run in two by chance.
+- [ ] **Perf.** None. The change is one comparison where the cap is weighed.
+
+### mp-33: the reviewer's three hours survive a restart
+
+Since `mp-27` the control plane keeps in memory the moment a reviewer's pylon left the line. A restart forgets it and gives every waiting reviewer its three hours again. A control plane that restarts more often than every three hours never hands a stuck review to the person. The mark of a finished review is also never removed. The operator's read of `mp-27` found both.
+
+- [ ] **Depends on.** `mp-28`.
+- [ ] **Files.** `src/control/review.ts`, `src/control/review-model.ts`, and their tests. The landing model covers `src/control/review.ts`, so the model is confirmed after the merge.
+- [ ] **Change.** The moment a reviewer's pylon left the line is saved with its review. After a restart the three hours go on from that moment. The mark goes when the review ends. A review saved before this change counts from the restart, once. If the review's saved record cannot carry the mark without a registry migration, stop and ask.
+- [ ] **Result.** A stuck review reaches the person within three hours of leaving the line, however often the control plane restarts.
+- [ ] **Unit.** A reviewer left the line two hours ago and is held for another reason. After a restart its review goes to the person one hour later, not three. A reviewer that is in line across a restart is still not handed over. A review saved without the mark counts from the restart. A finished review leaves no mark behind. The cases of `mp-27` and `mp-28` pass unchanged.
+- [ ] **Live.** None. The limit is three hours and no script waits that long, so the unit tests drive the clock.
+- [ ] **Perf.** None. The change is one more field on a record every step already saves.
 
 ### ops-1: the office machine can run pylons
 

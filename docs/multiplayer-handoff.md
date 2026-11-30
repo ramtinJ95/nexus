@@ -9,11 +9,11 @@ This repository is public. Keep every output from the office in a private note, 
 | What | State |
 | --- | --- |
 | `multiplayer` | 7388d629, which contains `main` |
-| Slices merged | 27 of 29: `mp-00` to `mp-11` and `mp-14` to `mp-28` |
+| Slices merged | 27 of 34: `mp-00` to `mp-11` and `mp-14` to `mp-28` |
 | The pilot set | Every slice of it is merged |
 | Building now | Nothing |
-| Not started | `mp-13`, whose prototype is done and which waits for the operator's sign-in decision, and `mp-12`, which waits for the organisation owner |
-| The plan's boxes | 160 of 238 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
+| Not started | `mp-29` to `mp-33`, which the operator chose from the findings below on 2026-11-30. `mp-13`, whose prototype is done and which follows `mp-30`. `mp-12`, which waits for the organisation owner |
+| The plan's boxes | 160 of 273 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
 
 The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 27 merged slices, 15 have an open Live box, and most of those can only be met there.
 
@@ -153,21 +153,21 @@ Decisions to take there, because only the office shows the facts:
 
 | Slice | State | Note |
 | --- | --- | --- |
-| `mp-13`, Codex inside a pylon | Prototype done, slice not started | [The prototype](multiplayer-codex-prototype.md) ran no sign-in and no refresh. The operator decides how an engineer signs in and whether pi uses the same login, and the plan's section is rewritten from the prototype before the slice starts |
+| `mp-13`, Codex inside a pylon | Prototype done, slice not started | [The prototype](multiplayer-codex-prototype.md) ran no sign-in and no refresh. The operator decided that an engineer signs in with `nexus login chatgpt`, run by the control plane, and that pi stays off for engineers. The live box needs the operator's own ChatGPT account |
+| `mp-29`, the backup holds each person's logins | Not started | A restore today loses every stored login, host and secret |
+| `mp-30`, a removed person's pylons stop | Not started | Until it merges, archive a removed person's threads by hand |
+| `mp-31`, a node drops unused setup bundles | Not started | |
+| `mp-32`, the longest wait boots first under the cap | Not started | |
+| `mp-33`, the reviewer's three hours survive a restart | Not started | |
 | `mp-12`, GitHub App tokens | Waits for the organisation owner | A rotated token reaches a running pylon only after its probe restarts. An App token lasts 8 hours, so this slice adds the push on change |
 
 Found on the way, with no slice in the plan yet:
 
 - The local account finding of step 7.
-- The daily backup skips `people/`. A restore loses every stored login, host and secret.
 - The `api` probe gives two different medians for a cause nobody has found, so an `api` perf box is weak proof.
 - A template build still uses the project's grants and the node's key. Only an engineer's pylon runs on its owner's credentials.
-- A project edit may still name a grant that only an owner gives. It is ignored at boot, and the edit does not refuse it.
-- A removed person's running pylons keep their tokens until an admin archives the threads.
+- A project may name a grant that an owner brings, such as `GH_TOKEN`. An engineer's pylon ignores it and takes its owner's. A template build still uses it, so the edit cannot simply refuse it, and nothing tells the admin which of the two happens.
 - The second half of `main-1`'s live box has not run.
-- A restart of the control plane gives every waiting reviewer its three hours again, because the moment a reviewer left the line is kept in memory.
-- Among one person's pylons held for their cap, a freed place goes by pylon ID and not to the longest wait. The live runs of `mp-28` showed both orders.
-- A node never removes a setup bundle. The control plane keeps one bundle for each person, but each node keeps every bundle a start put on it, about 0.7 MB for each changed sync of the measured setup. This comes from reading the cleanup code, which lists images and templates only.
 
 ## How a slice goes from a brief to a merge
 
