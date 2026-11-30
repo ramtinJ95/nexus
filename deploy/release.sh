@@ -109,6 +109,9 @@ prepare_control() {
   check_control_plane "$1"
   install_release "$1"
   install_unit "$1/deploy/nexus-control.service" nexus-control.service
+  # systemd 259 builds the backup unit's sandbox before the unit's own mkdir runs, and the sandbox refuses a folder
+  # that is not there. Fedora has no /var/backups, so the unit failed there until the folder was made here.
+  install -d -o root -g root -m 0700 /var/backups/nexus
   install_unit "$1/deploy/nexus-backup.service" nexus-backup.service
   install_unit "$1/deploy/nexus-backup.timer" nexus-backup.timer
 }

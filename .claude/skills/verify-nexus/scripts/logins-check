@@ -22,8 +22,10 @@ alice=$("$V" cli logins-alice -- logins --json | jq -c .)
 bob=$("$V" cli logins-bob --as bob -- logins --json | jq -c .)
 echo "alice's nexus logins: $alice"
 echo "bob's nexus logins:   $bob"
-[ "$alice" = '{"person":"alice@example.com","set":{"claude":true,"github":false}}' ] || fail "alice's logins are $alice"
-[ "$bob" = '{"person":"bob@example.com","set":{"claude":false,"github":false}}' ] || fail "bob's logins are $bob"
+# Only the two logins of mp-08 are compared, so a login added later, as mp-13 added chatgpt, does not fail this check.
+ours() { jq -c '{person, claude: .set.claude, github: .set.github}' <<<"$1"; }
+[ "$(ours "$alice")" = '{"person":"alice@example.com","claude":true,"github":false}' ] || fail "alice's logins are $alice"
+[ "$(ours "$bob")" = '{"person":"bob@example.com","claude":false,"github":false}' ] || fail "bob's logins are $bob"
 "$V" cli logins-alice-text -- logins
 
 file="$dir/people/alice%40example.com.json"

@@ -98,12 +98,12 @@ nexus nodes
 A and B each start a thread on `scratch`, so that both pylons run at once on the one node. Each runs these in their own thread.
 
 ```sh
-nexus exec <thread> 'gh api user --jq .login'
-nexus exec <thread> 'printenv GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN | cut -c1-12'
-nexus exec <thread> 'git commit --allow-empty -m "owner check" && git log -1 --format="%an <%ae>"'
+nexus exec <thread> "bash -lc 'gh api user --jq .login'"
+nexus exec <thread> "bash -lc 'printenv GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN | cut -c1-12'"
+nexus exec <thread> "bash -lc 'cd ~/workspace/repo && git commit --allow-empty -m \"owner check\" && git log -1 --format=\"%an <%ae>\"'"
 ```
 
-Run the third from the thread's checkout.
+`nexus exec` runs its line with `sh -c`, which reads no profile, and a pylon gets its tokens from its profile. So every command on this page that uses a token starts a login shell with `bash -lc`. Without it `gh` says it is not logged in, and a refusal then proves nothing about the guard. The rehearsal of 2026-11-30 found this.
 
 - [ ] In A's pylon GitHub names A, and in B's pylon it names B. Two pylons on one node then hold different values under one secret name.
 - [ ] What `printenv` shows is not the start of either person's real token.
@@ -116,8 +116,8 @@ The plan's boxes ask for a recording host. Here GitHub's own answer is the recor
 In A's pylon on `scratch`.
 
 ```sh
-nexus exec <thread> 'git remote -v; ssh -T -o BatchMode=yes -o ConnectTimeout=10 git@github.com; echo "ssh exit $?"'
-nexus exec <thread> 'git switch -c check/https-push && head -c 5242880 /dev/urandom > blob.bin && git add blob.bin && git commit -qm "5 MiB" && time git push -u origin check/https-push'
+nexus exec <thread> 'cd ~/workspace/repo && git remote -v; ssh -T -o BatchMode=yes -o ConnectTimeout=10 git@github.com; echo "ssh exit $?"'
+nexus exec <thread> "bash -lc 'cd ~/workspace/repo && git switch -c check/https-push && head -c 5242880 /dev/urandom > blob.bin && git add blob.bin && git commit -qm \"5 MiB\" && time git push -u origin check/https-push'"
 ```
 
 - [ ] The remote is an HTTPS URL, and the SSH attempt fails.
@@ -147,8 +147,8 @@ nexus exec <thread> 'curl -sSL -o /dev/null -m 60 -w "%{http_code}\n" https://gi
 Then B opens a pull request from B's thread, and A tries to act on it from inside A's pylon.
 
 ```sh
-nexus exec <thread> 'gh pr review <B's pull request> --approve; echo "approve exit $?"'
-nexus exec <thread> 'gh pr merge <B's pull request> --squash; echo "merge exit $?"'
+nexus exec <thread> "bash -lc 'cd ~/workspace/repo && gh pr review <B's pull request> --approve; echo approve exit \$?'"
+nexus exec <thread> "bash -lc 'cd ~/workspace/repo && gh pr merge <B's pull request> --squash; echo merge exit \$?'"
 ```
 
 - [ ] Both are refused, the refusals are in the pylon's log, and the pull request on GitHub has no review and is still open. The prototype had one GitHub account, so this is the first time the approval of another person's pull request is tried.
@@ -218,8 +218,8 @@ nexus own
 A pylon's hosts and secrets are fixed when it starts. So A and B each start a new thread on `scratch`, and each runs these in it.
 
 ```sh
-nexus exec <thread> 'printenv CHECK_TOKEN'
-nexus exec <thread> 'curl -sS -m 20 -H "authorization: Bearer $CHECK_TOKEN" https://postman-echo.com/headers'
+nexus exec <thread> "bash -lc 'printenv CHECK_TOKEN'"
+nexus exec <thread> "bash -lc 'curl -sS -m 20 -H \"authorization: Bearer \$CHECK_TOKEN\" https://postman-echo.com/headers'"
 ```
 
 Then A, who is an admin, and B, who is not.
