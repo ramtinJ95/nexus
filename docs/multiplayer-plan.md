@@ -126,6 +126,7 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 | `mp-31` | A node drops a setup bundle that nothing names | `mp-20` | `src/control/templates.ts`, `src/control/cleanup.ts`, `src/control/cleanup-model.ts` |
 | `mp-32` | Among one person's held pylons the longest wait boots first | `mp-28` | `src/control/loop.ts`, `src/control/placement.ts`, `src/control/placement-model.ts` |
 | `mp-33` | The reviewer's three hours survive a restart | `mp-28` | `src/control/review.ts`, `src/control/review-model.ts` |
+| `mp-34` | A project says what a grant that an owner brings does | `mp-05`, `mp-09` | `src/control/api/project-routes.ts`, `src/control/project.ts` |
 | `ops-1` | The office machine can run pylons | nothing | none |
 | `ops-2` | The company tailnet tags the node and admits the engineers | nothing | the company infrastructure repository |
 | `ops-3` | The shared install runs from `multiplayer` | `mp-21`, `mp-24`, `ops-1`, `ops-2` | none |
@@ -143,12 +144,13 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 - `mp-27` came from the operator's review of `mp-26`. It edits `src/control/review.ts` and its test, which `mp-20` does not name, so the two run at the same time.
 - `mp-28` came from the build of `mp-27`. It edits `src/control/gate.ts`, `src/control/review.ts`, `src/control/placement-model.ts` and their tests, which `mp-20` does not name, so the two run at the same time.
 - `mp-29` to `mp-33` came from the list of findings with no slice, which the operator chose from on 2026-11-30. `mp-29`, `mp-30` and `mp-31` name no file in common and start at once. `mp-32` and `mp-33` name no file in common with each other or with those three.
+- `mp-34` came from the operator's choice on 2026-11-30. It names no file in common with `mp-29` to `mp-33`, so it runs beside them.
 - `mp-13` follows `mp-30`, because both edit `src/control/owner-logins.ts` and `src/control/main.ts`.
 - Two slices that name the same file never run at the same time.
 
 ### What waits for the operator
 
-- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-13`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, `mp-26`, `mp-27`, `mp-28`, `mp-30`, `mp-32`, and `mp-33`.
+- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-13`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, `mp-26`, `mp-27`, `mp-28`, `mp-30`, `mp-32`, `mp-33`, and `mp-34`.
 - Every slice that touches a path [the merge policy](merge-policy.md) reserves is held for the operator as that policy says. That covers auth, login, whois, `src/control/review.ts`, `src/control/main.ts`, and `deploy/`, so it covers most of this plan.
 - `mp-12` waits for an owner of the company's GitHub organisation to approve the App.
 
@@ -550,6 +552,18 @@ Since `mp-27` the control plane keeps in memory the moment a reviewer's pylon le
 - [ ] **Unit.** A reviewer left the line two hours ago and is held for another reason. After a restart its review goes to the person one hour later, not three. A reviewer that is in line across a restart is still not handed over. A review saved without the mark counts from the restart. A finished review leaves no mark behind. The cases of `mp-27` and `mp-28` pass unchanged.
 - [ ] **Live.** None. The limit is three hours and no script waits that long, so the unit tests drive the clock.
 - [ ] **Perf.** None. The change is one more field on a record every step already saves.
+
+### mp-34: a project says what a grant that an owner brings does
+
+On a shared install no pylon gets a project's `GH_TOKEN` or Claude token. Each engineer's pylon gets its owner's own. No template build gets any secret either, on any install, so the project's grant does not clone a private repository. Only its hosts still join the allowlist. A project edit accepts such a grant and says nothing, so an admin cannot tell that no pylon gets it. The operator chose on 2026-11-30 to keep the edit allowed and to say what the grant does.
+
+- [x] **Depends on.** `mp-05` and `mp-09`.
+- [x] **Files.** `src/control/api/project-routes.ts`, `src/control/project.ts`, `src/contract/projects.ts`, `src/cli/commands/projects.ts`, `src/control/dashboard/shell.ts`, `docs/cli.md`, and their tests.
+- [x] **Change.** On a shared install, the answer to a project create or edit, and `nexus project show`, say of each grant whose name is in `ownerOnlyNames` that no pylon or template build gets this project's value, that each engineer's pylon uses its owner's own login from `nexus login`, and that the grant's hosts still join the allowlist. The dashboard's new-project dialog says the same of its GitHub access. No edit is refused that was accepted before, and no pylon or template build gets a different grant. An install without `people` prints what it prints today.
+- [x] **Result.** An admin who gives a project a `GH_TOKEN` reads at once that no pylon gets it.
+- [x] **Unit.** On a shared install an edit that names `GH_TOKEN` is accepted and its answer carries the note. A grant no owner brings carries none. `nexus project show` prints the note for a project that already named such a grant before this change. An install without `people` prints no note. The grants a pylon and a template build boot with are unchanged.
+- [x] **Live.** On the two-person stack, as the admin, give the project a `GH_TOKEN` grant. Pass when the command's output and `nexus project show` both carry the note, and `bob`'s next pylon still holds his own token.
+- [x] **Perf.** None. The change adds text to the answers of three project routes and to one dialog.
 
 ### ops-1: the office machine can run pylons
 

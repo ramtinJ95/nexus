@@ -1,4 +1,6 @@
-import { operator } from "../people.ts";
+import { operator, peopleOf } from "../people.ts";
+import { tailnet } from "../../test-support/people.ts";
+import { parseWhois } from "../../node-base/tailscaled.ts";
 import { test, type TestContext } from "node:test";
 import { envelope } from "../reconcile.ts";
 import assert from "node:assert/strict";
@@ -2031,6 +2033,13 @@ test("/projects/new opens the new-project dialog with the fields of nexus projec
   assert.match(textOf(dialog), /GitHub access sends the node's GH_TOKEN to api\.github\.com and github\.com/);
   assert.match(textOf(dialog), /Each pylon gets 2 CPUs, 4 GiB of memory and 10 GiB of disk\. nexus project add can set those, allowed hosts, logins and other secrets\./);
   assert.match(dialog, /<p id="project-error" class="error" role="alert" hidden><\/p>/, "the dialog has a place for the API's refusal");
+});
+
+test("on a shared install the new-project dialog says no pylon gets the GitHub access it offers", async (t) => {
+  const s = await setup(t, { people: peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin" }), whois: async () => ({ id: tailnet.alice.Node.StableID, ...parseWhois(tailnet.alice).identity }) });
+  const dialog = (await s.call("GET", "/projects/new")).text.split('<dialog id="project-dialog"')[1]!.split("</dialog>")[0]!;
+  assert.match(textOf(dialog), /No pylon or template build gets this project's GH_TOKEN, and each engineer's pylon uses its owner's own login from nexus login instead, though api\.github\.com and github\.com still join the allowlist\./);
+  assert.doesNotMatch(textOf(dialog), /GitHub access sends/);
 });
 
 test("the new-project form adds the project nexus project add would, and the API's refusal is its message", async (t) => {

@@ -2,7 +2,7 @@
  * Renders the console every page shares: the layout, the sidebar of threads by project, the start and add-project
  * dialogs, and the not-found page.
  */
-import { defaultProjectResources } from "../project.ts";
+import { defaultProjectResources, ownerGrantNote } from "../project.ts";
 import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
 import type { NodeRecord } from "../node-store.ts";
@@ -221,7 +221,8 @@ export const newProjectButton = html`<a class="btn btn-primary" href="/projects/
 /**
  * The fields `nexus project add` asks for. The node is `auto` unless changed to one of the known nodes, as `nexus
  * project add` without --node, and the API's own checks, such as for an ID that exists, answer in the dialog. GitHub
- * access is the one secret grant the dialog offers, githubTokenGrant, which the form carries for client.js to send.
+ * access is the one secret grant the dialog offers, githubTokenGrant, which the form carries for client.js to send. A
+ * shared install's hint says that no pylon gets it, in the note the project's answer carries.
  * Nodes come from the control plane's config and change only with a restart, so the dialog is not refreshed with the page.
  */
 function projectDialog(c: Context, open: boolean): Html {
@@ -246,7 +247,7 @@ ${nodeOptions(nodes)}
 <div><label for="project-branch">Branch</label><input id="project-branch" name="defaultBranch" required autocomplete="off" autocapitalize="off" spellcheck="false" value="main"></div>
 </div>
 <label class="check"><input type="checkbox" name="github"> GitHub access</label>
-<p class="hint">Threads clone the repository at this branch, or in a scratch project start an empty repository on it, and boot on this node unless they pick another. With auto, each boots on the node with the most room left among those that hold the image and the project's secrets. A scratch pylon keeps nothing once its thread is deleted, so its agent publishes what is worth keeping. GitHub access sends the node's <code>${githubTokenGrant.name}</code> to ${githubTokenGrant.hosts.join(" and ")}, so agents can create repositories and push. Each pylon gets ${cpus} CPUs, ${memoryGiB} GiB of memory and ${diskGiB} GiB of disk. <code>nexus project add</code> can set those, allowed hosts, logins and other secrets.</p>
+<p class="hint">Threads clone the repository at this branch, or in a scratch project start an empty repository on it, and boot on this node unless they pick another. With auto, each boots on the node with the most room left among those that hold the image and the project's secrets. A scratch pylon keeps nothing once its thread is deleted, so its agent publishes what is worth keeping. ${c.mine === null ? html`GitHub access sends the node's <code>${githubTokenGrant.name}</code> to ${githubTokenGrant.hosts.join(" and ")}, so agents can create repositories and push.` : ownerGrantNote(githubTokenGrant)} Each pylon gets ${cpus} CPUs, ${memoryGiB} GiB of memory and ${diskGiB} GiB of disk. <code>nexus project add</code> can set those, allowed hosts, logins and other secrets.</p>
 <p id="project-error" class="error" role="alert" hidden></p>
 <footer><button type="button" class="btn btn-ghost" data-close>Cancel</button><button type="submit" class="btn btn-primary">Add project${shortcut("send")}</button></footer>
 </form>`}

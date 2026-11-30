@@ -1,11 +1,11 @@
 import { requestIds, type ProjectId } from "../../ids.ts";
 import type { Features } from "../features.ts";
 import { HttpError } from "../http-error.ts";
-import type { AutoReviewMode, Project } from "../project.ts";
+import { ownerGrantNote, type AutoReviewMode, type Project } from "../project.ts";
 import { editedRules } from "../standing-rules.ts";
 import { ok, created, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed, type AdminPolicy } from "./access.ts";
-import { projectRoutes as routes } from "../../contract/projects.ts";
+import { projectRoutes as routes, type ProjectAnswer } from "../../contract/projects.ts";
 import { projectAddSchema, projectEditSchema, projectSchema } from "../../contract/projects-parse.ts";
 import { openStatuses } from "../reconcile.ts";
 import { sshGitUrl } from "../../protocol/spawn.ts";
@@ -15,6 +15,11 @@ const admin = (action: string): AdminPolicy => ({ role: "admin", action, solo: {
 
 export function projectRoutes(kit: ApiKit, features: Features, shared: boolean): readonly RouteEntry[] {
   const { registry, lands } = kit;
+
+  function answered(project: Project): ProjectAnswer {
+    const notes = shared ? project.secrets.flatMap((grant) => ownerGrantNote(grant) ?? []) : [];
+    return notes.length === 0 ? project : { ...project, ownerGrantNotes: notes };
+  }
 
   function refuseUnknownNode(project: Project) {
     if (project.defaultNode !== "auto" && registry.nodes.node(project.defaultNode) === undefined) throw new HttpError(400, `no node ${project.defaultNode}`);
@@ -51,7 +56,7 @@ export function projectRoutes(kit: ApiKit, features: Features, shared: boolean):
       });
       if (pipeline !== undefined) void features.pipeline?.poll();
       if (project === undefined) throw new HttpError(404, `no project ${id}`);
-      return ok(project);
+      return ok(answered(project));
     }),
     on(routes.remove, admin("remove a project"), ({ project: id }, r) => {
       // Check and mark in the same transaction. No await may let a start or an unarchive slip between them.
@@ -70,7 +75,7 @@ export function projectRoutes(kit: ApiKit, features: Features, shared: boolean):
       if (project === undefined) throw new HttpError(404, `no project ${id}`);
       return ok(project);
     }),
-    on(routes.list, anyAllowed, (_, r) => ok(registry.projects.projects(r.query))),
-    on(routes.add, { role: "admin", action: "add a project", solo: { role: "allowed", why: "adding a project changes no thread, pylon or project there is" } }, async (_, r) => created(createProject(await r.body()))),
+    on(routes.list, anyAllowed, (_, r) => ok(registry.projects.projects(r.query).map(answered))),
+    on(routes.add, { role: "admin", action: "add a project", solo: { role: "allowed", why: "adding a project changes no thread, pylon or project there is" } }, async (_, r) => created(answered(createProject(await r.body())))),
   ];
 }
