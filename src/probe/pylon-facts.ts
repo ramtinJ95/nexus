@@ -13,7 +13,7 @@ import { listOutputs } from "./guest/outputs.ts";
 import { listeningFacts } from "./guest/listening.ts";
 import { gitFacts } from "./guest/git-facts.ts";
 
-/** Short, because snapshots are read one at a time and a stuck guest would hold up every observer. */
+/** Short, because snapshots are read one at a time and a guest that stops answering holds up every observer for it once. See `late`. */
 const sessionReadTimeoutMs = 3_000;
 /** Longer, because a pylon's supervisor checks each service's health to answer. */
 const serviceReadTimeoutMs = 5_000;
@@ -45,6 +45,12 @@ interface PylonState {
   /** The fact kinds whose failure was logged since their last successful read. */
   logged: Set<FactKind>;
   /**
+   * The fact kinds whose read last exceeded its limit. No snapshot waits for one again until a read answers within the
+   * limit: on 2026-11-30 one pylon whose supervisor had stopped answering held up, for 5 s, the snapshot that told the
+   * control plane another pylon on its node had booted, and so that pylon's first turn.
+   */
+  late: Set<FactKind>;
+  /**
    * Reads still outstanding, timed out or not, so later snapshots cannot pile up RPCs behind one the controller has yet
    * to answer. Each removes itself when it settles, also across a pause.
    */
@@ -56,12 +62,15 @@ function notRunning(state: PylonState) {
   state.running = false;
   delete state.git;
   state.logged.clear();
+  state.late.clear();
 }
 
 export interface FactDeps {
   backend: VmBackend;
   log: (message: string) => void;
   redacted: (text: string) => string;
+  /** A pylon whose reads were late answers in time again, so the next snapshot has facts the last one went without. */
+  changed: () => void;
 }
 
 export type PylonStates = ReturnType<typeof createPylonStates>;
@@ -70,31 +79,48 @@ export type PylonStates = ReturnType<typeof createPylonStates>;
  * The probe's memory of each pylon, with the guest reads that fill it. `pylon` creates a pylon's state, and `pylons`
  * looks it up again without creating it, as a delete may have started.
  */
-export function createPylonStates({ backend, log, redacted }: FactDeps) {
+export function createPylonStates({ backend, log, redacted, changed }: FactDeps) {
   const pylons = new Map<PylonId, PylonState>();
   function pylon(pylonId: PylonId): PylonState {
     let state = pylons.get(pylonId);
-    if (state === undefined) pylons.set(pylonId, state = { diverged: 0, unlinked: new Set(), running: false, logged: new Set(), reads: new Map() });
+    if (state === undefined) pylons.set(pylonId, state = { diverged: 0, unlinked: new Set(), running: false, logged: new Set(), late: new Set(), reads: new Map() });
     return state;
   }
   const relinked = (pylonId: PylonId, service: ServiceName) => { pylons.get(pylonId)?.unlinked.delete(service); };
 
   /**
-   * A failed, late or still outstanding read answers `fallback`. `log.line` is logged once until a read succeeds, or on
-   * every failure with `log.every`. Without `log` nothing is.
+   * A failed, late or still outstanding read answers `fallback`. A read that exceeds `timeoutMs` makes its kind late for
+   * the pylon, and a late kind answers `fallback` at once, with a read started behind it unless one is outstanding. The
+   * first of those to answer within `timeoutMs` ends that and asks for a snapshot, which waits for its read as before.
+   * `log.line` is logged once until a read succeeds, or on every failure with `log.every`. Without `log` nothing is.
    */
   async function readFact<T>(pylonId: PylonId, kind: FactKind, timeoutMs: number, read: () => Promise<T>, options: {
     fallback: T; log?: { line: (reason: string) => string; every?: true };
   }): Promise<T> {
-    const { reads, logged } = pylon(pylonId);
+    const state = pylon(pylonId);
+    const { reads, logged, late } = state;
     let timer: NodeJS.Timeout | undefined;
     try {
       if (reads.has(kind)) throw new Error(`${kind} read is still outstanding`);
+      const started = Date.now();
       const pending = Promise.resolve().then(read);
       reads.set(kind, pending);
-      void pending.then(() => reads.delete(kind), () => reads.delete(kind));
+      void pending.then(() => {
+        reads.delete(kind);
+        if (late.has(kind) && Date.now() - started <= timeoutMs) {
+          late.delete(kind);
+          // The snapshot this asks for reads git again, rather than reuse what the late read left.
+          if (kind === "git") delete state.git;
+          changed();
+        }
+      }, () => reads.delete(kind));
+      if (late.has(kind)) throw new Error(`${kind} read exceeded ${timeoutMs} ms before, so nothing waits for it until one answers in time`);
       const facts = await Promise.race([pending, new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${kind} read exceeded ${timeoutMs} ms`)), timeoutMs);
+        timer = setTimeout(() => {
+          // A pause meanwhile ended the run these reads were of, and the next boot's start fresh.
+          if (state.running) late.add(kind);
+          reject(new Error(`${kind} read exceeded ${timeoutMs} ms`));
+        }, timeoutMs);
       })]);
       logged.delete(kind);
       return facts;
@@ -214,6 +240,7 @@ export function createPylonStates({ backend, log, redacted }: FactDeps) {
       delete state.liveHash;
       delete state.published;
       delete state.reportedListening;
+      state.late.clear();
     },
     forget(pylonId: PylonId) { pylons.delete(pylonId); },
     /** What a converge may route: none of the services unlinked since, which leaves the pylon diverged. */
