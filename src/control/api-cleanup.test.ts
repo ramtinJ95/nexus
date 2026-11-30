@@ -28,9 +28,10 @@ test("the node's cleanup is a card on its page and in Needs you, and Delete dele
   const s = await testApi(t, { deployment, cleanup });
   const dropped: PortableArtifactId[][] = [];
   pass = cleanupPass({
-    registry: s.registry, log: () => {}, people: solo, setups: { stored: async () => ({ files: [], leftOut: [], bundle: null }) },
+    registry: s.registry, log: () => {}, people: solo, setups: { stored: async () => ({ bundle: null }), frozen: async () => ({ bundle: null }) },
     probes: new Map([[node, {
       artifactUsage: async () => ({ artifacts: [{ id: older, bytes: 2 * 1024 ** 3 }, { id: current, bytes: 2 * 1024 ** 3 }] }),
+      putBundle: async () => {},
       dropArtifacts: async (ids: readonly PortableArtifactId[]) => {
         dropped.push([...ids]);
         return { outcomes: Object.fromEntries(ids.map((id): [string, DeleteOutcome] => [id, { state: "deleted", bytes: 2 * 1024 ** 3 }])) };

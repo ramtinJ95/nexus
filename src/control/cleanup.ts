@@ -7,7 +7,7 @@
  * nothing keeps is dropped without a question (bundleDrops), and one the probe refuses or a failed drop is sent again
  * on the next pass.
  */
-import type { BundleId, NodeName, Person, PortableArtifactId } from "../ids.ts";
+import { isBundleId, type BundleId, type NodeName, type Person, type PortableArtifactId } from "../ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { maxDrops, type ArtifactUsage, type DeleteOutcome } from "../protocol/cleanup.ts";
 import { releaseKeeps, type ReleaseInventory } from "../deploy/release-cleanup.ts";
@@ -24,8 +24,9 @@ type CleanupRegistry = Pick<Registry, "questions" | "images" | "nodes" | "projec
 export const cleanupEveryMs = 60_000;
 
 export function cleanupPass({ registry, probes, people, setups, log, now = Date.now }: {
-  registry: CleanupRegistry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "artifactUsage" | "dropArtifacts">>;
-  people: People; setups: { stored(person: Person): Promise<{ bundle: { id: BundleId } | null }> }; log: (message: string) => void; now?: () => number;
+  registry: CleanupRegistry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "artifactUsage" | "dropArtifacts" | "putBundle">>;
+  people: People;
+  setups: { stored(person: Person): Promise<{ bundle: { id: BundleId } | null }>; frozen(person: Person): Promise<{ bundle: { id: BundleId; sha256: string; archive: Buffer } | null }> }; log: (message: string) => void; now?: () => number;
 }) {
   function factsOf(node: NodeName): NodeFacts {
     const record = registry.nodes.node(node);
@@ -98,28 +99,46 @@ export function cleanupPass({ registry, probes, people, setups, log, now = Date.
     }
   }
 
+  const persons = (): Person[] => people.shared ? [...people.roles.keys()] : [];
+  const currentBundles = async () => new Set((await Promise.all(persons().map(async (p) => (await setups.stored(p)).bundle?.id))).filter((id) => id !== undefined));
+  const namedBundles = () => new Set<BundleId>(registry.nodes.nodes().flatMap(({ name }) => registry.threads.pylonsWithStatusOn(name)
+    .flatMap(({ pylon, status }) => status === "deleted" || pylon.boot.ownerSetup?.bundle === undefined ? [] : [pylon.boot.ownerSetup.bundle.id])));
+  const heldOn = (node: NodeName) => {
+    const record = registry.nodes.node(node);
+    return record?.state === "online" ? record.observation?.artifacts ?? null : null;
+  };
+
   /**
-   * Drops the node's bundles that nothing keeps. The people's current bundles are read first, and everything else in
-   * the same turn as the drop is sent, so a start that reserves its node after that read is seen.
+   * Drops the node's bundles that nothing keeps, a batch at a time. Before each batch the people's current bundles are
+   * read first, and everything else in the same turn as the batch is sent, so a start that reserves its node after that
+   * read is seen. A sync during the drop may make a dropped bundle current again, and a start of it may have put it
+   * meanwhile, so each such bundle is put back.
    */
   async function dropBundles(node: NodeName) {
     const probe = probes.get(node);
     if (probe === undefined || !people.shared) return;
-    const current = new Set((await Promise.all([...people.roles.keys()].map(async (p) => (await setups.stored(p)).bundle?.id))).filter((id) => id !== undefined));
-    const record = registry.nodes.node(node);
-    const held = record?.state === "online" ? record.observation?.artifacts ?? null : null;
-    if (held === null) return;
-    const named = new Set<BundleId>(registry.nodes.nodes().flatMap(({ name }) => registry.threads.pylonsWithStatusOn(name)
-      .flatMap(({ pylon, status }) => status === "deleted" || pylon.boot.ownerSetup?.bundle === undefined ? [] : [pylon.boot.ownerSetup.bundle.id])));
-    const drop = bundleDrops(held, { named, current, starting: registry.placement.reserved(node).length > 0 });
-    if (drop.length === 0) return;
-    const { outcomes } = await probe.dropArtifacts(drop);
-    const told = drop.flatMap((id) => {
-      const outcome = outcomes[id];
-      if (outcome?.state === "gone") return [];
-      return [`${id} ${outcome === undefined ? "unreported" : outcome.state === "skipped" ? `skipped: ${outcome.reason}` : "deleted"}`];
-    });
-    if (told.length > 0) log(`${node}: bundles nothing names: ${told.join(", ")}`);
+    const listed = heldOn(node)?.filter(isBundleId) ?? [];
+    for (let at = 0; at < listed.length; at += maxDrops) {
+      const current = await currentBundles();
+      if (heldOn(node) === null) return;
+      const drop = bundleDrops(listed.slice(at, at + maxDrops), { named: namedBundles(), current, starting: registry.placement.reserved(node).length > 0 });
+      if (drop.length === 0) continue;
+      const { outcomes } = await probe.dropArtifacts(drop);
+      const told = drop.flatMap((id) => {
+        const outcome = outcomes[id];
+        if (outcome?.state === "gone") return [];
+        return [`${id} ${outcome === undefined ? "unreported" : outcome.state === "skipped" ? `skipped: ${outcome.reason}` : "deleted"}`];
+      });
+      if (told.length > 0) log(`${node}: bundles nothing names: ${told.join(", ")}`);
+      const deleted = new Set(drop.filter((id) => outcomes[id]?.state === "deleted"));
+      if (deleted.size === 0) continue;
+      for (const person of persons()) {
+        const { bundle } = await setups.frozen(person);
+        if (bundle === null || !deleted.has(bundle.id)) continue;
+        await probe.putBundle({ id: bundle.id, sha256: bundle.sha256, bytes: bundle.archive.length, builtAt: new Date(now()).toISOString() }, bundle.archive);
+        log(`${node}: put back bundle ${bundle.id} of ${person}, which a sync made current while it was dropped`);
+      }
+    }
   }
 
   async function pass() {

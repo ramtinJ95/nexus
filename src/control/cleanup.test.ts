@@ -39,7 +39,9 @@ function setUp(t: import("node:test").TestContext) {
   const dropped: PortableArtifactId[][] = [];
   const refuse = new Map<PortableArtifactId, string>();
   let dropping = () => {};
+  const put: PortableArtifactId[] = [];
   const probe = {
+    putBundle: async (manifest: { id: PortableArtifactId }) => { put.push(manifest.id); },
     artifactUsage: async () => ({ artifacts: [...[older, previous, current, oldTemplate.id, newest.id].map((id, i) => ({ id, bytes: (i + 1) * 1024 ** 3 })), ...held.filter((id) => id.startsWith("bnd-")).map((id) => ({ id, bytes: 1024 ** 2 }))] }),
     dropArtifacts: async (ids: readonly PortableArtifactId[]) => {
       dropped.push([...ids]);
@@ -53,9 +55,12 @@ function setUp(t: import("node:test").TestContext) {
   let clock = now;
   const synced = new Map<Person, BundleId>();
   const people = { shared: true as const, roles: new Map([[alice, "engineer" as const], [bob, "engineer" as const]]), pylonCaps: new Map() };
-  const setups = { stored: async (person: Person) => ({ files: [], leftOut: [], bundle: synced.has(person) ? { id: synced.get(person)!, files: [], leftOut: [] } : null }) };
+  const setups = {
+    stored: async (person: Person) => ({ bundle: synced.has(person) ? { id: synced.get(person)! } : null }),
+    frozen: async (person: Person) => ({ bundle: synced.has(person) ? { id: synced.get(person)!, sha256: "0".repeat(64), archive: Buffer.from(synced.get(person)!) } : null }),
+  };
   const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), people, setups, log: (m) => logs.push(m), now: () => clock++ });
-  return { registry, pass, dropped, refuse, observe, logs, synced, onDrop: (next: () => void) => { dropping = next; }, later: (ms = day) => { clock += ms; } };
+  return { registry, pass, dropped, refuse, observe, logs, synced, put, onDrop: (next: () => void) => { dropping = next; }, later: (ms = day) => { clock += ms; } };
 }
 
 const asked = (registry: Registry) => registry.questions.nodeQuestions(testNode);
@@ -388,4 +393,24 @@ test("held bundles change neither the images and templates asked about nor the q
   await pass.poll();
   assert.deepEqual(keysOf(registry), [[oldTemplate.id, older]]);
   assert.match(asked(registry)[0]!.text, /^\S+ holds 2 things nothing needs any more, which take 5\.0 GiB\. Delete them\?\n\n- template tpl-00000000000a of project acme, 4\.0 GiB\n- image img-000000000001, 1\.0 GiB$/);
+});
+
+test("a bundle a sync made current again while its drop was in flight is put back on the node", async (t) => {
+  const { registry, pass, dropped, observe, synced, put, onDrop } = setUp(t);
+  observe([...artifacts, b1, b2]);
+  onDrop(() => {
+    synced.set(alice, b1);
+    registry.placement.reserve("p-starting" as never, testNode, { cpus: 2, memoryGiB: 4, diskGiB: 10 });
+  });
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1, b2]]);
+  assert.deepEqual(put, [b1]);
+});
+
+test("more bundles than one request may name go to the probe in batches", async (t) => {
+  const { pass, dropped, observe } = setUp(t);
+  const many = Array.from({ length: 1_001 }, (_, i) => `bnd-${i.toString(16).padStart(12, "0")}` as BundleId);
+  observe([...artifacts, ...many]);
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped).map((ids) => ids.length), [1_000, 1]);
 });
