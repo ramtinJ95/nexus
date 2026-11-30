@@ -19,10 +19,11 @@ import { JobFailure } from "../../protocol/jobs.ts";
 import { buildImage as buildPylonImage } from "../../image/build.ts";
 import { minPylonMemoryGiB, minPylonMemoryReason, ownerBoot, requiredArtifacts, sshRefusal, type BootInputs, type LiveSpec, type RepoInit } from "../../protocol/spawn.ts";
 import { shellQuote as q } from "../../shell.ts";
-import { type CheckpointId, type ImageId, isCheckpointId, isImageId, isTemplateId, maxPylonIdLength, type PortableArtifactId, type PylonId } from "../../ids.ts";
+import { type CheckpointId, type ImageId, type TemplateId, isCheckpointId, isImageId, isTemplateId, maxPylonIdLength, type PortableArtifactId, type PylonId } from "../../ids.ts";
 import { pylonIdSchema } from "../../protocol/fields.ts";
 import { pausedSessionsSchema, type PausedSession } from "../../protocol/observations.ts";
-import { imageIdOf, type TemplateManifest } from "../../protocol/images.ts";
+import { imageIdOf, type TemplateBuildInputs, type TemplateManifest } from "../../protocol/images.ts";
+import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import * as templates from "./pylon-vm-templates.ts";
 import { publicUrls } from "../../public-urls.ts";
 import { finishRelaunch, pauseSessions, type RelaunchMark } from "../../probe/guest/session-wake.ts";
@@ -80,6 +81,17 @@ export interface PylonVmBackendOptions {
  */
 export const githubGuardOf = (boot: Pick<BootInputs, "network">): Pick<BootSpec, "githubGuard"> =>
   ownerBoot(boot) ? { githubGuard: { defaultBranch: boot.network.defaultBranch ?? null } } : {};
+
+/**
+ * A template build's secrets and guard. A shared install's build of a project that grants GH_TOKEN gets the node's value,
+ * read before any VM boots, behind a guard that only reads. Every other build gets no secret and no guard.
+ */
+export function templateGithub(template: TemplateId, { github }: Pick<TemplateBuildInputs, "github">, secrets: SecretSource): Pick<BootSpec, "secrets" | "githubGuard"> {
+  if (github === undefined) return { secrets: {} };
+  const value = secrets.value(githubTokenGrant.name);
+  if (value === undefined) throw new JobFailure("secret-missing", `secret ${githubTokenGrant.name} is not in this node's secret file, and template ${template} clones its project's private repository with it`);
+  return { secrets: { [githubTokenGrant.name]: { hosts: [...github.hosts], value } }, githubGuard: { defaultBranch: github.defaultBranch, readOnly: true } };
+}
 
 /** How often a backend in use prunes the kept boot logs past their age. */
 const keptLogsPruneMs = 60 * 60_000;
@@ -595,10 +607,11 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       const { key, repo, resources } = inputs;
       if (resources.memoryGiB < minPylonMemoryGiB) throw new JobFailure("invalid", `template ${template} asks for ${resources.memoryGiB} GiB, but pylon VMs need at least ${minPylonMemoryGiB} GiB`);
       const remote = sshRemoteOf(repo.url);
+      const github = templateGithub(template, inputs, options.secrets);
       await holding([key.image], async () => templates.buildTemplate(stateRoot, sandbox, store, {
         config: { version: 1, diskGiB: resources.diskGiB, image: assetsOf(key.image), workspace: workspaceDir, setup: templateSetup(inputs), retrySetup: false, resume: [], services: {} },
-        // No secrets and no overlay during setup, so a template never holds either. No pylon owns the build, so nexus.pylon is blocked like any unlisted host.
-        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], secrets: {}, ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], hooks: [], publicUrls: {}, hostBridge: null },
+        // No overlay during setup, and no secret but a shared install's GH_TOKEN, whose value the host swaps in, so a template holds neither. No pylon owns the build, so nexus.pylon is blocked like any unlisted host.
+        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], hooks: [], publicUrls: {}, hostBridge: null, ...github },
         manifest: { id: template, key, commit: repo.commit },
       }, signal));
     },

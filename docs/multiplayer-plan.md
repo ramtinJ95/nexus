@@ -127,6 +127,7 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 | `mp-32` | Among one person's held pylons the longest wait boots first | `mp-28` | `src/control/loop.ts`, `src/control/placement.ts`, `src/control/placement-model.ts` |
 | `mp-33` | The reviewer's three hours survive a restart | `mp-28` | `src/control/review.ts`, `src/control/review-model.ts` |
 | `mp-34` | A project says what a grant that an owner brings does | `mp-05`, `mp-09` | `src/control/api/project-routes.ts`, `src/control/project.ts` |
+| `mp-35` | A template build clones with the project's `GH_TOKEN` | `mp-18`, `mp-34` | `src/control/templates.ts`, `src/protocol/images.ts`, `src/backends/pylon-vm/pylon-vm-backend.ts` |
 | `ops-1` | The office machine can run pylons | nothing | none |
 | `ops-2` | The company tailnet tags the node and admits the engineers | nothing | the company infrastructure repository |
 | `ops-3` | The shared install runs from `multiplayer` | `mp-21`, `mp-24`, `ops-1`, `ops-2` | none |
@@ -145,12 +146,13 @@ The scripts that the review of this design wrote are in [`interrogate/`](../inte
 - `mp-28` came from the build of `mp-27`. It edits `src/control/gate.ts`, `src/control/review.ts`, `src/control/placement-model.ts` and their tests, which `mp-20` does not name, so the two run at the same time.
 - `mp-29` to `mp-33` came from the list of findings with no slice, which the operator chose from on 2026-11-30. `mp-29`, `mp-30` and `mp-31` name no file in common and start at once. `mp-32` and `mp-33` name no file in common with each other or with those three.
 - `mp-34` came from the operator's choice on 2026-11-30. It names no file in common with `mp-29` to `mp-33`, so it runs beside them.
+- `mp-35` came from the run of 2026-11-30 on the two-person stack. It follows `mp-34`, because both edit `src/control/project.ts`. It names no source file that `mp-30` or `mp-31` changed. `mp-30` adds one line to the fake probe in `src/control/template-builds.test.ts`, and this slice adds a test at that file's end. It edits two lines of `src/control/threads.ts`, apart from the span of a start that `mp-31` changes.
 - `mp-13` follows `mp-30`, because both edit `src/control/owner-logins.ts` and `src/control/main.ts`.
 - Two slices that name the same file never run at the same time.
 
 ### What waits for the operator
 
-- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-13`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, `mp-26`, `mp-27`, `mp-28`, `mp-30`, `mp-32`, `mp-33`, and `mp-34`.
+- Every slice that changes what a person sees or types waits for the operator's review before merge: `mp-03`, `mp-06`, `mp-08`, `mp-11`, `mp-12`, `mp-13`, `mp-14`, `mp-15`, `mp-16`, `mp-17`, `mp-19`, `mp-20`, `mp-22`, `mp-23`, `mp-24`, `mp-25`, `mp-26`, `mp-27`, `mp-28`, `mp-30`, `mp-32`, `mp-33`, `mp-34`, and `mp-35`.
 - Every slice that touches a path [the merge policy](merge-policy.md) reserves is held for the operator as that policy says. That covers auth, login, whois, `src/control/review.ts`, `src/control/main.ts`, and `deploy/`, so it covers most of this plan.
 - `mp-12` waits for an owner of the company's GitHub organisation to approve the App.
 
@@ -564,6 +566,18 @@ On a shared install no pylon gets a project's `GH_TOKEN` or Claude token. Each e
 - [x] **Unit.** On a shared install an edit that names `GH_TOKEN` is accepted and its answer carries the note. A grant no owner brings carries none. `nexus project show` prints the note for a project that already named such a grant before this change. An install without `people` prints no note. The grants a pylon and a template build boot with are unchanged.
 - [x] **Live.** On the two-person stack, as the admin, give the project a `GH_TOKEN` grant. Pass when the command's output and `nexus project show` both carry the note, and `bob`'s next pylon still holds his own token.
 - [x] **Perf.** None. The change adds text to the answers of three project routes and to one dialog.
+
+### mp-35: a template build clones with the project's GH_TOKEN
+
+A template build gets no secret. Since `mp-10` a shared install clones over HTTPS, so the build of a private repository fails at its clone and every start of that project boots fresh. A run on 2026-11-30 on the two-person stack showed it. The operator chose that day to give the build the project's `GH_TOKEN`, a read-only token an admin stores on the node.
+
+- [ ] **Depends on.** `mp-18` and `mp-34`.
+- [ ] **Files.** `src/protocol/images.ts`, `src/control/templates.ts`, `src/control/project.ts`, `src/backends/pylon-vm/pylon-vm-backend.ts`, and their tests. The build found that only `src/control/threads.ts` knows the install is shared, so two of its lines pass that on. The operator added `src/pylon-vm/github-guard.ts` and `src/pylon-vm/contracts.ts` for a guard that only reads, and `src/control/template-builds.ts` for a node without the value. The note's copies in the CLI and dashboard tests, `docs/cli.md`, `docs/design.md`, and a test in `src/backends/pylon-boot.test.ts` changed too.
+- [ ] **Change.** On a shared install a template build gets the project's `GH_TOKEN` grant and no other secret. The node swaps the value in at the edge for the grant's hosts, and the template's disk never holds it. The build's egress carries the guard of `mp-15`, narrowed to reads: `GET`, `HEAD`, a clone or fetch, a Git LFS batch that downloads, and GraphQL with no mutation. The grant's name and hosts are part of the template key. A node without the value fails the build with a message that names it, before any VM boots, and drops the build's record, so the next start builds again. An install without `people` builds as before.
+- [ ] **Result.** A project on a private repository boots its pylons from a template.
+- [ ] **Unit.** On a shared install the build's inputs carry the project's `GH_TOKEN` grant and nothing else of the project's secrets. Without `people` the inputs and the key are what they were. Adding the grant changes the key. The VM backend boots the build with the grant and the guard. The guard of a build passes only reads, and an owner's guard is unchanged. A node without the value fails the build and names the secret, and the next start builds. A checkout cloned with a build's placeholder keeps none, and fetches and pushes with the next boot's. The note of `mp-34` says that template builds use the project's `GH_TOKEN`.
+- [ ] **Live.** On a node that runs VM pylons, with a project on a private repository and a read-only `GH_TOKEN` stored on the node, start a thread. Pass when the template build ends ready, a second start boots from the template, and a search of the template's disk for the token's value finds nothing. This needs a VM node, so it is one of [the checks to run in the office](multiplayer-office-checks.md#8-a-template-build-of-a-private-repository).
+- [ ] **Perf.** `boot` on the verify stack, base against head, as "Shared tools for proof" sets the runs. The stack's project is public, so this shows only that the change costs a boot nothing there.
 
 ### ops-1: the office machine can run pylons
 

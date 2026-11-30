@@ -1,7 +1,7 @@
 /** Nexus owns where and with what access: the Project record. Secret values live only on nodes. */
 import { z } from "zod";
 import type { NodeName, ProjectId } from "../ids.ts";
-import { chatgptTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
+import { chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
 import { anthropicApiHost } from "../protocol/agent-kinds.ts";
 import { ownerBoot, type BootInputs, type GitIdentity, type PylonResources } from "../protocol/spawn.ts";
 
@@ -90,12 +90,14 @@ export function bootSecrets(project: Project, owner?: OwnerReach): readonly Secr
 }
 /**
  * What a shared install does with a project's grant of a name its owners bring from their own logins: bootSecrets keeps
- * it from every pylon, a template build gets no secret at all, and effectiveAllowedHosts still adds its hosts.
+ * it from every pylon, a template build gets only GH_TOKEN, the node's value, and effectiveAllowedHosts still adds its hosts.
  */
 export function ownerGrantNote(grant: SecretGrant): string | undefined {
   if (!ownerOnlyNames.includes(grant.name)) return undefined;
   const hosts = grant.hosts.length === 1 ? grant.hosts[0] : `${grant.hosts.slice(0, -1).join(", ")} and ${grant.hosts.at(-1)}`;
-  return `No pylon or template build gets this project's ${grant.name}, and each engineer's pylon uses its owner's own login from nexus login instead, though ${hosts} still ${grant.hosts.length === 1 ? "joins" : "join"} the allowlist.`;
+  const reach = `${hosts} still ${grant.hosts.length === 1 ? "joins" : "join"} the allowlist.`;
+  if (grant.name === githubTokenGrant.name) return `Template builds clone with this project's ${grant.name}, the value each node holds, which should be a read-only token. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though ${reach}`;
+  return `No pylon or template build gets this project's ${grant.name}, and each engineer's pylon uses its owner's own login from nexus login instead, though ${reach}`;
 }
 export type LoginKind = "claude" | "chatgpt";
 

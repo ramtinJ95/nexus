@@ -326,7 +326,7 @@ test("item add lines up items behind each other, project edit --pipeline decides
   assert.equal((await s.nexus(["item", "show", "it-000000000000"])).code, 4);
 });
 
-const ghNote = "No pylon or template build gets this project's GH_TOKEN, and each engineer's pylon uses its owner's own login from nexus login instead, though api.github.com and github.com still join the allowlist.";
+const ghNote = "Template builds clone with this project's GH_TOKEN, the value each node holds, which should be a read-only token. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though api.github.com and github.com still join the allowlist.";
 
 test("on a shared install project show, edit and add say what a grant an owner brings does, and a solo install says nothing new", async (t) => {
   const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });

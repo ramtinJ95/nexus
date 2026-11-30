@@ -173,3 +173,66 @@ test("a boot is handed its owner's bundle in parts from the node's store, a firs
   assert.deepEqual(await ownerBundleParts(owned, store, true, "this node's store"), bundleParts(bundle.id, archive));
   assert.deepEqual(await ownerBundleParts({}, null, true, "no store"), [], "a solo install's boot has no owner setup and is handed no part");
 });
+
+/**
+ * Git's smart HTTP over git-http-backend, answering 401 unless Basic auth carries `password`, as GitHub does for a
+ * private repository once the edge has swapped a placeholder for the token. Here the edge is left out, so the password is
+ * the placeholder the boot's environment holds.
+ */
+async function privateGitServer(root: string, password: () => string) {
+  const { createServer } = await import("node:http");
+  const { spawn } = await import("node:child_process");
+  const server = createServer((req, res) => {
+    const auth = req.headers.authorization ?? "";
+    if (auth !== `Basic ${Buffer.from(`x-access-token:${password()}`).toString("base64")}`) {
+      res.writeHead(401, { "www-authenticate": 'Basic realm="private"' }).end();
+      return;
+    }
+    const url = new URL(req.url!, "http://localhost");
+    const cgi = spawn("git", ["http-backend"], { env: {
+      ...process.env, GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: "1", REMOTE_USER: "x-access-token", PATH_INFO: url.pathname,
+      QUERY_STRING: url.search.slice(1), REQUEST_METHOD: req.method!, CONTENT_TYPE: req.headers["content-type"] ?? "",
+    } });
+    req.pipe(cgi.stdin);
+    const chunks: Buffer[] = [];
+    cgi.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    cgi.on("close", () => {
+      const out = Buffer.concat(chunks);
+      const split = out.indexOf("\r\n\r\n");
+      const headers = out.subarray(0, split).toString().split("\r\n").map((line) => line.split(": ", 2) as [string, string]);
+      const status = Number(headers.find(([name]) => name.toLowerCase() === "status")?.[1]?.split(" ")[0] ?? 200);
+      res.writeHead(status, Object.fromEntries(headers.filter(([name]) => name.toLowerCase() !== "status"))).end(out.subarray(split + 4));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { server, port: (server.address() as { port: number }).port };
+}
+
+test("a checkout cloned with a build's GH_TOKEN placeholder keeps none, and a pylon booted from it fetches and pushes with its own", { skip: (await sh("test -x \"$(git --exec-path)/git-http-backend\"")) !== 0 && "needs git-http-backend" }, async (t) => {
+  const dir = await tempDir("nexus-pylon-boot-", t);
+  const [root, work, template] = ["root", "work", "template"].map((name) => join(dir, name)) as [string, string, string];
+  await run("git", ["init", "--quiet", "--bare", "--initial-branch=main", join(root, "private.git")]);
+  await run("git", ["clone", "--quiet", join(root, "private.git"), work]);
+  await git(work, "commit", "--quiet", "--allow-empty", "-m", "base");
+  await git(work, "push", "--quiet", "origin", "HEAD:main");
+  const head = await git(work, "rev-parse", "HEAD");
+  let placeholder = "GONDOLIN_SECRET_0123456789abcdef0build";
+  const { server, port } = await privateGitServer(root, () => placeholder);
+  t.after(() => server.close());
+  // As the image's /etc/gitconfig: git asks gh, and gh reads GH_TOKEN, only when the server asks for credentials.
+  const gitconfig = join(dir, "gitconfig");
+  await writeFile(gitconfig, `[credential]\n\thelper = "!f() { test \\"$1\\" = get && echo username=x-access-token && echo password=$GH_TOKEN; }; f"\n[user]\n\tname = t\n\temail = t@t\n`);
+  const boot = (script: string) => run("sh", ["-c", script], { env: { ...process.env, GH_TOKEN: placeholder, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" } }).then(() => 0, (err: { code: number; stderr: string }) => { t.diagnostic(err.stderr); return err.code; });
+  const url = `http://127.0.0.1:${port}/private.git`;
+
+  assert.notEqual(await run("sh", ["-c", `git ls-remote ${url}`], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" } }).then(() => 0, () => 1), 0, "the repository is private");
+  assert.equal(await boot(repoInitCommand({ kind: "clone", url, checkout: { branch: "main", commit: head } }, template)), 0, "the build clones");
+  const config = await readFile(join(template, ".git", "config"), "utf8");
+  assert.equal(await git(template, "remote", "get-url", "origin"), url, "the remote URL holds no credential");
+  assert.ok(!config.includes("GONDOLIN") && !config.includes("x-access-token"), config);
+  assert.equal(await sh(`grep -rl GONDOLIN_SECRET ${join(template, ".git")}`), 1, "no file of the checkout holds the build's placeholder");
+
+  placeholder = "GONDOLIN_SECRET_fedcba98765432100pylon";
+  assert.equal(await boot(`git -C ${template} fetch --quiet origin main`), 0, "a pylon booted from the template fetches with its own placeholder");
+  assert.equal(await boot(`git -C ${template} commit --quiet --allow-empty -m work && git -C ${template} push --quiet origin HEAD:feature`), 0, "and pushes");
+});

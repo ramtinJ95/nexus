@@ -29,7 +29,8 @@ export interface BuildContext {
  * - Failed with a code a retry cannot help: failed with its log, which every later start of its key on the node boots
  *   fresh with.
  * - Failed with a retryable code: the record goes, so the next start of its key builds again instead of an outage
- *   holding the key fresh for good.
+ *   holding the key fresh for good. So does a build with GH_TOKEN that failed because its node holds no value, which
+ *   the probe finds before any VM boots, so a start after an admin stores the value builds.
  */
 export async function tickTemplateBuild(record: BuildingTemplate, ctx: BuildContext): Promise<void> {
   const { probe, observation, registry } = ctx;
@@ -58,7 +59,7 @@ export async function tickTemplateBuild(record: BuildingTemplate, ctx: BuildCont
 }
 
 function failed(record: BuildingTemplate, code: JobErrorCode, message: string, { registry, log }: BuildContext) {
-  if (retryable[code]) {
+  if (retryable[code] || (code === "secret-missing" && record.inputs.github !== undefined)) {
     registry.images.deleteTemplate(record.id);
     log(`${record.id}: the template build on ${record.on} failed with ${code}, so the next thread of its setup builds it again: ${message}`);
     return;

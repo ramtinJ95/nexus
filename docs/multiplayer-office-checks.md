@@ -15,6 +15,7 @@ This repository is public. Do not commit any output of these checks, and do not 
 | [5. GitHub](#5-github) | A browser and a laptop with `gh` | The gate of `mp-12`, the token engineers use until then, and what the guard of `mp-15` leaves to the repository's settings | 25 minutes |
 | [6. A Claude token from the team subscription](#6-a-claude-token-from-the-team-subscription) | A laptop signed in to the team subscription | An item under "What stays unproven" | 5 minutes |
 | [7. The host firewall, SELinux, and swap](#7-the-host-firewall-selinux-and-swap) | The office machine, and a laptop on the tailnet | Whether laptops can reach the control plane after `ops-3`, and two items under "What stays unproven" | 10 minutes |
+| [8. A template build of a private repository](#8-a-template-build-of-a-private-repository) | The office machine after `ops-3`, and a laptop with `nexus` | The live box of `mp-35` | 20 minutes |
 
 Checks 1, 4, and 5 matter most. If time is short, do those.
 
@@ -262,6 +263,40 @@ Stop the server on the office machine with Ctrl-C afterwards.
 - [ ] The laptop prints `http 200`. Then the firewall and the tailnet policy both let the port through today.
 - [ ] If it does not, copy the error. An answer at once that says the host is unreachable or the connection was refused points at the machine's firewall. A timeout after five seconds points at the tailnet policy, which `ops-2` changes. The firewall block above says which rule is missing.
 
+## 8. A template build of a private repository
+
+This is the live box of `mp-35`. It runs only once `ops-3` has installed Nexus on the office machine and `mp-35` has merged, because it boots VM pylons. It stores a token on the node, so it is the one check on this page that changes a setting.
+
+Make a fine-grained personal access token that can only read. Give it access to one private repository of the company that has a `.nexus/setup`, and only the permission Contents, read-only. On the office machine, store it as the node's `GH_TOKEN`. Keep the value in a shell variable for the search at the end.
+
+```sh
+read -rs TOKEN
+printf %s "$TOKEN" | sudo NEXUS_GH_TOKEN_FILE=/dev/stdin deploy/install.sh --rotate github --non-interactive
+```
+
+As an admin, on a laptop, add a project for that repository with its `https://` URL and the grant, then start two threads on its default branch, one after the other.
+
+```sh
+nexus project add private-check https://github.com/<org>/<repo>.git --secret GH_TOKEN:api.github.com,github.com
+nexus start --project private-check --title first
+nexus show <first thread>
+nexus start --project private-check --title second
+nexus show <second thread>
+```
+
+- [ ] The first `nexus show` says the pylon booted fresh because no template of its setup was on the node yet, and the build that start asked for ends ready within its setup's time. The control plane's log names no `secret-missing` for it.
+- [ ] The second `nexus show` says the pylon booted from that template.
+- [ ] No file of the template's disk holds the token. Run this on the office machine, with the template's ID from the second `nexus show`. It prints `0`.
+
+```sh
+sudo qemu-img convert -O raw /var/lib/nexus/artifacts/<template>/disk.qcow2 /var/tmp/tpl.raw
+sudo grep -a -c -F -- "$TOKEN" /var/tmp/tpl.raw; sudo rm /var/tmp/tpl.raw
+```
+
+- [ ] In the second pylon, `git push origin HEAD:mp-35-check` works with its owner's own token, and `env | grep GH_TOKEN` shows a placeholder, not the token.
+
+Afterwards remove the project, delete the branch `mp-35-check`, and revoke the token, or keep it as the node's read-only `GH_TOKEN` and say so.
+
 ## What to bring back
 
 - [ ] `~/nexus-office-machine.txt`, `~/nexus-install-check.txt`, and `~/nexus-office-network.txt` from the office machine.
@@ -273,6 +308,7 @@ Stop the server on the office machine with Ctrl-C afterwards.
 - [ ] Whether the team token worked.
 - [ ] The number of pylons that fit.
 - [ ] `~/nexus-office-host.txt`, and what the laptop printed in check 7.
+- [ ] For check 8, which boxes held, and the count the search printed.
 
 ## Not for today
 

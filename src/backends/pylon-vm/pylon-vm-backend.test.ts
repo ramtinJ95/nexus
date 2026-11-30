@@ -15,7 +15,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import type { BackendPylon } from "../backend.ts";
-import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
+import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, templateGithub, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
 import { networkOptions } from "../../pylon-vm/network.ts";
 import { asUserIn, bootHooks, commitMissing } from "../pylon-boot.ts";
 import { launchers } from "../../probe/guest/launchers.ts";
@@ -1520,4 +1520,21 @@ test("retry records a responsive guest's sessions opened since its last pause", 
   const actions = controller.actions.map((a) => a.action);
   assert.ok(actions.includes("write-files") && actions.indexOf("write-files") < actions.indexOf("stop"), "the checkpoint holds the new session record");
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /sessions: recorded 1 for the wake/);
+});
+
+test("a shared install's build gets the node's GH_TOKEN for the grant's hosts behind a guard that only reads, and any other build gets no secret", () => {
+  const github = { hosts: ["api.github.com", "github.com"], defaultBranch: "trunk" };
+  const secrets = { value: (name: string, pylonId?: PylonId) => name === "GH_TOKEN" && pylonId === undefined ? "ghp_node_read_only" : "other", names: () => ["GH_TOKEN", "ANTHROPIC_API_KEY"] };
+  assert.deepEqual(templateGithub("tpl-private00000", { github }, secrets), {
+    secrets: { GH_TOKEN: { hosts: ["api.github.com", "github.com"], value: "ghp_node_read_only" } },
+    githubGuard: { defaultBranch: "trunk", readOnly: true },
+  });
+  assert.deepEqual(templateGithub("tpl-public000000", {}, secrets), { secrets: {} });
+});
+
+test("a build with GH_TOKEN on a node without its value is secret-missing, naming the secret, and boots nothing", async () => {
+  const { backend, stateRoot } = await backendWith();
+  const github = { hosts: ["api.github.com", "github.com"], defaultBranch: "main" };
+  await assert.rejects(backend.buildTemplate("tpl-nosecret0000", { ...buildInputs, github }, signal()), { code: "secret-missing", message: "secret GH_TOKEN is not in this node's secret file, and template tpl-nosecret0000 clones its project's private repository with it" });
+  assert.equal(existsSync(join(stateRoot, "templates")), false, "no build started");
 });

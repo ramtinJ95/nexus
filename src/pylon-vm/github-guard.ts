@@ -83,8 +83,12 @@ export const allowList: readonly Allowed[] = [
 type Check = "review" | "submit" | "service" | "push";
 type Allowed = ({ rest: string } | { graphql: string } | { git: string } | { download: string }) & { check?: Check; why: string };
 
-/** What the guard is given at boot. A null branch, from a pylon stored before boots carried it, refuses every push. */
-export interface GithubGuard { defaultBranch: string | null }
+/**
+ * What the guard is given at boot. A null branch, from a pylon stored before boots carried it, refuses every push.
+ * `readOnly`, a template build's, narrows the allow-list to reads: GET, HEAD, a clone or fetch, a Git LFS download and a
+ * GraphQL document with no mutation.
+ */
+export interface GithubGuard { defaultBranch: string | null; readOnly?: true }
 
 export interface GuardRequest { method: string; url: URL; headers: Headers; body: Buffer }
 
@@ -99,6 +103,7 @@ export function refusal(request: GuardRequest, guard: GithubGuard): string | nul
 	if (host !== "api.github.com") return method === "GET" || method === "HEAD" ? null : `only reads reach ${host}`;
 	if (path === "/graphql" && method !== "POST") return `GraphQL over ${method}`;
 	if (method === "GET" || method === "HEAD") return null;
+	if (guard.readOnly === true && path !== "/graphql") return `${method} ${path}, and a template build only reads GitHub`;
 	if ([...request.url.searchParams.keys()].length > 0) return "a write with query parameters";
 	const bytes = decodedBody(request);
 	if (bytes === null) return "the body's encoding cannot be read";
@@ -113,7 +118,7 @@ export function refusal(request: GuardRequest, guard: GithubGuard): string | nul
 	}
 	const body = bytes.length === 0 ? undefined : jsonObject(text);
 	if (typeof body === "string") return body;
-	if (path === "/graphql") return graphqlRefusal(body);
+	if (path === "/graphql") return graphqlRefusal(body, guard.readOnly === true ? noMutations : mutations);
 	const row = rest.find((r) => r.method === method && r.route.test(path));
 	if (row === undefined) return `${method} ${path} is not on the allow-list`;
 	return eventRefusal(row.check, body?.["event"], `the review event ${String(body?.["event"])}`);
@@ -164,7 +169,9 @@ const github = allowList.flatMap((row) => {
 	return [{ method, route: routeRegExp("git" in row ? "/[^/]+/[^/]+?(?:\\.git)?" : "/[^/]+/[^/]+", route), check: row.check }];
 });
 const gitLfs = /^\/[^/]+\/[^/]+?(?:\.git)?\/info\/lfs(?:\/|$)/;
-const mutations = new Map(allowList.flatMap((row) => ("graphql" in row && row.graphql !== "query" ? [[row.graphql, row.check] as const] : [])));
+const gitLfsBatch = /^\/[^/]+\/[^/]+?(?:\.git)?\/info\/lfs\/objects\/batch$/;
+const noMutations: ReadonlyMap<string, Check | undefined> = new Map();
+const mutations: ReadonlyMap<string, Check | undefined> = new Map(allowList.flatMap((row) => ("graphql" in row && row.graphql !== "query" ? [[row.graphql, row.check] as const] : [])));
 
 /**
  * Percent-decoded, slashes collapsed, no trailing slash, lower case, and `/repositories/<id>` as `/repos/~/~`, the
@@ -239,7 +246,7 @@ function eventRefusal(check: Check | undefined, event: unknown, what: string): s
  * Every operation in the document, not only the one `operationName` picks, with fragments expanded and each argument
  * resolved against the variables and their defaults. A query passes. A mutation passes when every root field is a row.
  */
-function graphqlRefusal(body: Record<string, unknown> | undefined): string | null {
+function graphqlRefusal(body: Record<string, unknown> | undefined, allowed: ReadonlyMap<string, Check | undefined>): string | null {
 	if (typeof body?.["query"] !== "string") return "a GraphQL body without a query string";
 	const variables = body["variables"] ?? {};
 	if (variables === null || typeof variables !== "object" || Array.isArray(variables)) return "GraphQL variables that are not an object";
@@ -254,13 +261,13 @@ function graphqlRefusal(body: Record<string, unknown> | undefined): string | nul
 	if (twice !== undefined) return `the GraphQL document defines the ${twice} twice`;
 	const fragments = new Map(doc.definitions.flatMap((d) => (d.kind === Kind.FRAGMENT_DEFINITION ? [[d.name.value, d.selectionSet] as const] : [])));
 	try {
-		return mutationRefusal(doc, fragments, variables as Record<string, unknown>);
+		return mutationRefusal(doc, fragments, variables as Record<string, unknown>, allowed);
 	} catch (error) {
 		return `the GraphQL document ${(error as Error).message}`;
 	}
 }
 
-function mutationRefusal(doc: DocumentNode, fragments: ReadonlyMap<string, SelectionSetNode>, variables: Record<string, unknown>): string | null {
+function mutationRefusal(doc: DocumentNode, fragments: ReadonlyMap<string, SelectionSetNode>, variables: Record<string, unknown>, allowed: ReadonlyMap<string, Check | undefined>): string | null {
 	for (const op of doc.definitions) {
 		if (op.kind !== Kind.OPERATION_DEFINITION || op.operation === "query") continue;
 		if (op.operation !== "mutation") return `a GraphQL ${op.operation}`;
@@ -271,10 +278,10 @@ function mutationRefusal(doc: DocumentNode, fragments: ReadonlyMap<string, Selec
 		}
 		for (const field of rootFields(op.selectionSet, fragments, new Set())) {
 			if (field.name === "__typename") continue;
-			if (!mutations.has(field.name)) return `the mutation ${field.name} is not on the allow-list`;
+			if (!allowed.has(field.name)) return `the mutation ${field.name} is not on the allow-list`;
 			const args = argumentsOf(field.arguments, vars);
 			const input = args["input"] as Record<string, unknown> | undefined;
-			const reason = eventRefusal(mutations.get(field.name), input?.["event"] ?? args["event"], `${field.name}'s event ${String(input?.["event"] ?? args["event"])}`);
+			const reason = eventRefusal(allowed.get(field.name), input?.["event"] ?? args["event"], `${field.name}'s event ${String(input?.["event"] ?? args["event"])}`);
 			if (reason !== null) return reason;
 		}
 	}
@@ -316,9 +323,10 @@ function valueOf(node: ValueNode, vars: Record<string, unknown>): unknown {
 }
 
 function githubRefusal(method: string, path: string, request: GuardRequest, guard: GithubGuard): string | null {
-	if (gitLfs.test(path)) return "Git LFS, which the guard does not pass, so a repository's LFS objects neither download nor upload";
+	if (gitLfs.test(path)) return guard.readOnly === true ? lfsDownloadRefusal(method, path, request) : "Git LFS, which the guard does not pass, so a repository's LFS objects neither download nor upload";
 	const row = github.find((r) => r.method === method && r.route.test(path));
 	if (row === undefined) return `${method} ${path} on github.com is not git over HTTPS or a download on the allow-list`;
+	if (row.check === "push" && guard.readOnly === true) return "a push, and a template build only reads GitHub";
 	if (row.check === "service") return /^git-(upload|receive)-pack$/.test(request.url.searchParams.get("service") ?? "") ? null : "a ref list for no git service";
 	if (row.check !== "push") return null;
 	if (guard.defaultBranch === null) return "this pylon booted before Nexus told the guard its project's default branch, so it cannot tell a push to it from another. Start a new thread";
@@ -330,6 +338,20 @@ function githubRefusal(method: string, path: string, request: GuardRequest, guar
 	if (commands.some(({ ref }) => same(ref) === branch)) return `a push to the default branch ${guard.defaultBranch}`;
 	const deleted = commands.find((c) => c.deletes);
 	return deleted === undefined ? null : `a push that deletes ${deleted.ref}`;
+}
+
+/** A template build's Git LFS: only the batch request of a download, which names the objects a checkout fetches. */
+function lfsDownloadRefusal(method: string, path: string, request: GuardRequest): string | null {
+	if (method !== "POST" || !gitLfsBatch.test(path)) return `Git LFS ${method} ${path}, and a template build passes only the batch request of a download`;
+	const bytes = decodedBody(request);
+	let body: Record<string, unknown> | string;
+	try {
+		body = bytes === null ? "the body's encoding cannot be read" : jsonObject(utf8.decode(bytes));
+	} catch {
+		body = "the body is not UTF-8";
+	}
+	if (typeof body === "string") return body;
+	return body["operation"] === "download" ? null : `a Git LFS ${String(body["operation"])}, and a template build only downloads`;
 }
 
 /**
