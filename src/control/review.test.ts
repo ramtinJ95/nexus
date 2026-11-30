@@ -7120,3 +7120,98 @@ test("on an install without people the reviewer's 3 hours count from the request
   await loop.poll();
   assert.deepEqual(shown(f.review().phase), gaveNoAnswer);
 });
+
+test("on a shared install a reviewer that left the line 2 hours before a restart and is held for another reason goes to the person 1 hour after the restart", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  r.restart();
+  await r.after(0);
+  assert.equal(r.inLine(), false, "held for its login, the planner puts it in no line");
+  await r.after(60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "3 hours after it left, not over them");
+  await r.after(1);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer, "its hours went on from when it left, not from the restart");
+});
+
+test("on a shared install a reviewer that left the line, waited in it again and stays there across a restart is not handed to the person", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  r.plan();
+  assert.equal(r.inLine(), true);
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  r.restart();
+  await r.after(0);
+  assert.equal(r.phase().kind, "reviewing", "a pass before the planner's first counts no time from when it first left");
+  r.plan();
+  await r.after(4 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "nor any time in line after the restart");
+});
+
+test("on a shared install a review saved without the line's mark counts its reviewer's 3 hours from the restart, once", async (t) => {
+  const r = await sharedReviewer(t, 4);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  const { lineLeft: _, ...unmarked } = r.s.registry.reviews.review(r.builder.id)!;
+  r.s.registry.reviews.saveReview(unmarked);
+  r.restart();
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "4 hours after the request, its hours count from the restart");
+  r.restart();
+  await r.after(60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "3 hours after the first restart, not over them");
+  await r.after(1);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer, "a second restart gives no more hours");
+});
+
+test("on a shared install a review keeps the line's mark while it runs and none once it ends, however it ends", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(0);
+  assert.equal(r.s.registry.reviews.review(r.builder.id)!.lineLeft, null, "in line");
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  assert.equal(typeof r.s.registry.reviews.review(r.builder.id)!.lineLeft, "number", "out of line");
+  await r.after(3 * 60 * 60_000 + 1);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer);
+  assert.equal("lineLeft" in r.s.registry.reviews.review(r.builder.id)!, false, "handed to the person");
+
+  const f = fixture(t, sharedReview);
+  const loop = f.loop();
+  await loop.start(f.builder, { land: null });
+  await loop.poll();
+  assert.equal(typeof f.review().lineLeft, "number");
+  loop.cancel(f.builder, "nLAPTOP");
+  assert.equal(f.review().phase.kind, "cancelled");
+  assert.equal("lineLeft" in f.review(), false, "cancelled");
+
+  const g = fixture(t, sharedReview);
+  const approving = g.loop();
+  await approving.start(g.builder, { land: null });
+  await approving.poll();
+  g.reply(g.review().reviewer, verdict(g.review(), {}));
+  for (let i = 0; i < 4 && g.review().phase.kind !== "approved"; i++) await approving.poll();
+  assert.equal(g.review().phase.kind, "approved");
+  assert.equal("lineLeft" in g.review(), false, "approved");
+});
+
+test("on a shared install a reviewer that waits in line again between passes and leaves while a pass reads it gets 3 hours from then", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  r.plan();
+  assert.equal(r.inLine(), true);
+  r.whileHearing(() => { r.holdFor("alice has no Claude login"); });
+  await r.after(2 * 60 * 60_000);
+  assert.equal(r.inLine(), false);
+  assert.equal(r.phase().kind, "reviewing", "the pass saw it in line before it left, so its hours count from then");
+});

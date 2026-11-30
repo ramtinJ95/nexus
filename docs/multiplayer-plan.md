@@ -545,13 +545,13 @@ When a person's cap frees a place, it goes to whichever of their held pylons the
 
 Since `mp-27` the control plane keeps in memory the moment a reviewer's pylon left the line. A restart forgets it and gives every waiting reviewer its three hours again. A control plane that restarts more often than every three hours never hands a stuck review to the person. The mark of a finished review is also never removed. The operator's read of `mp-27` found both.
 
-- [ ] **Depends on.** `mp-28`.
-- [ ] **Files.** `src/control/review.ts`, `src/control/review-model.ts`, and their tests. The landing model covers `src/control/review.ts`, so the model is confirmed after the merge.
-- [ ] **Change.** The moment a reviewer's pylon left the line is saved with its review. After a restart the three hours go on from that moment. The mark goes when the review ends. A review saved before this change counts from the restart, once. If the review's saved record cannot carry the mark without a registry migration, stop and ask.
-- [ ] **Result.** A stuck review reaches the person within three hours of leaving the line, however often the control plane restarts.
-- [ ] **Unit.** A reviewer left the line two hours ago and is held for another reason. After a restart its review goes to the person one hour later, not three. A reviewer that is in line across a restart is still not handed over. A review saved without the mark counts from the restart. A finished review leaves no mark behind. The cases of `mp-27` and `mp-28` pass unchanged.
-- [ ] **Live.** None. The limit is three hours and no script waits that long, so the unit tests drive the clock.
-- [ ] **Perf.** None. The change is one more field on a record every step already saves.
+- [x] **Depends on.** `mp-28`.
+- [x] **Files.** `src/control/review.ts`, `src/control/review-model.ts`, and their tests. The landing model covers `src/control/review.ts`, so the model is confirmed after the merge. Proved by `git diff origin/multiplayer --stat`: those three files, `docs/data-model.md`, this plan, and `docs/cli.md`, which copies the `Review` type.
+- [x] **Change.** The moment a reviewer's pylon left the line is saved with its review. After a restart the three hours go on from that moment. The mark goes when the review ends. A review saved before this change counts from the restart, once. If the review's saved record cannot carry the mark without a registry migration, stop and ask. Proved by the Unit runs below. The mark is the optional `lineLeft` of the stored review's JSON record, so no registry migration.
+- [x] **Result.** A stuck review reaches the person within three hours of leaving the line, however often the control plane restarts. Proved by the Unit runs below, with the clock driven by the test.
+- [x] **Unit.** A reviewer left the line two hours ago and is held for another reason. After a restart its review goes to the person one hour later, not three. A reviewer that is in line across a restart is still not handed over. A review saved without the mark counts from the restart. A finished review leaves no mark behind. The cases of `mp-27` and `mp-28` pass unchanged. Proved by the last five tests of `src/control/review.test.ts` and by the whole file and `.nexus/check` passing at the pull request's head. Each fails with its part of the fix taken out, and three fail on the base code.
+- [x] **Live.** None. The limit is three hours and no script waits that long, so the unit tests drive the clock.
+- [x] **Perf.** None. The change is one more field on a record every step already saves.
 
 ### mp-34: a project says what a grant that an owner brings does
 

@@ -488,8 +488,6 @@ export function reviewLoop(deps: ReviewDeps) {
   const early = new Map<string, { at: string; files: readonly ChangedFile[] | null }>();
   /** The holds question each builder was last left with, so a pass that changes nothing writes nothing. */
   const asked = new Map<ThreadId, string | null>();
-  /** When each shared install's reviewer's pylon left its node's line as this loop saw it, or null while it is in it. */
-  const leftLine = new Map<ThreadId, number | null>();
   const ask = (builder: ThreadId, question: Unanswered<HoldsQuestion> | null) => {
     if (asked.get(builder) === (question?.id ?? null)) return;
     registry.questions.replaceQuestions(builder, holdsPrefix, question);
@@ -615,31 +613,34 @@ export function reviewLoop(deps: ReviewDeps) {
    * the failure's wait is over, and after the last wait the loop asks the person.
    */
   /**
-   * Notes, on every step of a shared install's review, when its reviewer's pylon leaves its node's line, for memory or
-   * for its owner's cap, even while the request to the reviewer waits to be delivered. A pylon the planner gave up on
-   * waits in no line, whatever mark it kept.
+   * Null while the reviewer's pylon waits in its node's line, for memory or for its owner's cap, even while the request
+   * to it waits to be delivered, and otherwise when it left, as `r` marks it or as of now if `r` marks it in line. A
+   * pylon the planner gave up on waits in no line, whatever mark it kept. The line forms again on the planner's first
+   * pass after a restart, so a review first seen outside it counts from this control plane's start, and saves that.
    */
-  function seeLine(r: Review): void {
-    if (!people.shared) return;
+  function lineLeft(r: Review): number | null {
     const t = registry.threads.thread(r.reviewer);
     const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
-    const inLine = pylon !== undefined && lineWait(registry, pylon) !== null;
-    if (inLine) leftLine.set(r.reviewer, null);
-    else if (leftLine.get(r.reviewer) === null) leftLine.set(r.reviewer, now());
+    if (pylon !== undefined && lineWait(registry, pylon) !== null) return null;
+    return r.lineLeft === undefined ? startedAt : r.lineLeft ?? now();
+  }
+  /** `r` with the line's mark a step saves: on a shared install's review until it ends, and on no other. */
+  function marked(r: Review): Review {
+    const { lineLeft: kept, ...rest } = r;
+    const mark = people.shared && !ended(r) ? lineLeft(r) : undefined;
+    if (mark === kept) return r;
+    return mark === undefined ? rest : { ...rest, lineLeft: mark };
   }
   /**
    * When the wait for `party`'s answer counts from, or null while it does not count. On a shared install no time counts
    * while the reviewer's pylon waits in its node's line, and outside it the wait counts, booted or not, from the later
-   * of the request and when the pylon left the line. The line lives in memory and forms again on the planner's first
-   * pass, so a process that never saw the pylon in line counts from its own start, and a restart gives a reviewer its
-   * hours again.
+   * of the request and when the pylon left the line.
    */
   function answerFrom(r: Review, party: Party, since: number): number | null {
     if (party !== "reviewer" || !people.shared) return since;
-    // The planner may have marked the line while the step awaited.
-    seeLine(r);
-    const left = leftLine.get(r.reviewer);
-    return left === null ? null : Math.max(since, left ?? startedAt);
+    // Read again, as the planner may have marked the line while the step awaited.
+    const left = lineLeft(r);
+    return left === null ? null : Math.max(since, left);
   }
   function wait(r: Review, phase: Awaiting, party: Party, state: AgentState, missing: string | null): Review {
     const c = conversation(r, party);
@@ -941,7 +942,9 @@ export function reviewLoop(deps: ReviewDeps) {
   }
 
   async function step(r: Review): Promise<Review> {
-    seeLine(r);
+    // Saved before the step awaits anything, so a pylon that leaves the line meanwhile counts from then.
+    const seen = marked(r);
+    if (seen !== r) return seen;
     // The person is asked once the holds are known, whatever the phase waits on, and a failed read only delays it.
     const ready = await askHolds(r).then((ready) => {
       retried.ok(`${r.id} holds`);
@@ -1193,9 +1196,9 @@ export function reviewLoop(deps: ReviewDeps) {
     for (const stored of reviews) {
       let r = stored;
       try {
-        // A step that sent a message or changed phase saves before the next one acts on it.
+        // A step that sent a message, changed phase or moved the line's mark saves before the next one acts on it.
         for (let i = 0; i < 8; i++) {
-          let next = await step(r);
+          let next = marked(await step(r));
           if (next === r) break;
           let archive: Thread[] = [];
           if (next.phase.kind === "landed" && r.phase.kind !== "landed") {
@@ -1469,7 +1472,7 @@ export function reviewLoop(deps: ReviewDeps) {
       if (r === null) throw new Refusal("conflict", `thread ${builderId} has no review`);
       if (ended(r) && r.phase.kind !== "needs-person") throw new Refusal("conflict", `review ${r.id} of ${builderId} already ended ${r.phase.kind}, so there is nothing to cancel`);
       if (!cancellable(r)) throw new Refusal("conflict", `review ${r.id} of ${builderId} is ${r.phase.kind}, and a merge or deploy that has begun is seen through, so it cannot be cancelled. It ends landed or with the person`);
-      const next = end(r, { kind: "cancelled", who: "person", by });
+      const next = marked(end(r, { kind: "cancelled", who: "person", by }));
       const archive = finished(...reviewersOf(r));
       registry.reviews.saveReview(next, archive.map((t) => t.id));
       ask(r.builder, null);

@@ -301,6 +301,12 @@ export interface Review extends Talk<Outbox & { to: "builder" | "reviewer" }> {
   waiver: Waiver | null;
   phase: Phase;
   startedAt: number;
+  /**
+   * On a shared install, when the reviewer's pylon left its node's line, from which its hours count across a restart,
+   * or null while it waits there. A review first seen outside the line, such as one saved before this mark, has the
+   * moment the control plane that saw it started. Absent on an install without people and once the review ended.
+   */
+  lineLeft?: number | null;
 }
 
 /**
