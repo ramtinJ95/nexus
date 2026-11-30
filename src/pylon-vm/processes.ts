@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
+import { setTimeout as delay } from "node:timers/promises";
 import type { VM } from "@earendil-works/gondolin";
 import { z } from "zod";
 import { execOutputMaxBytes } from "../guest-contract.ts";
@@ -15,22 +16,26 @@ const outcome = z.strictObject({
 	truncated: z.boolean(),
 });
 const worker = [
-	"import ctypes,json,os,select,signal,subprocess,sys,time",
+	"import json,os,select,signal,subprocess,sys,time",
 	"cmd,cwd,path,cleanup,deadline=sys.argv[1:]",
 	"cleanup=cleanup=='true'",
-	"if cleanup: ctypes.CDLL(None).prctl(36,1,0,0,0)",
+	"if cleanup: import ctypes; ctypes.CDLL(None).prctl(36,1,0,0,0)",
 	"try: p=subprocess.Popen(['/bin/sh','-lc',cmd],cwd=cwd,start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)",
 	"except Exception as e:",
 	` open(path+'/output','wb').write(str(e).encode()[:${execOutputMaxBytes}]); open(path+'/done.tmp','w').write(json.dumps({'exitCode':127,'truncated':False})); os.rename(path+'/done.tmp',path+'/done'); sys.exit(0)`,
 	"open(path+'/pid.tmp','w').write(str(p.pid)); os.rename(path+'/pid.tmp',path+'/pid')",
 	"os.set_blocking(p.stdout.fileno(),False)",
-	"size=0; truncated=False; full=False; started=time.monotonic(); expired=False; killed=None",
+	"size=0; truncated=False; full=False; started=time.monotonic(); expired=False; killed=None; eof=False",
 	"with open(path+'/output','wb',buffering=0) as out:",
 	" while True:",
-	"  select.select([p.stdout],[],[],0.05)",
-	"  try: data=os.read(p.stdout.fileno(),65536)",
-	"  except BlockingIOError: data=b''",
-	"  if not data: time.sleep(0.05)",
+	"  data=b''",
+	"  if not eof:",
+	"   r,_,_=select.select([p.stdout],[],[],0.05)",
+	"   if r:",
+	"    try: data=os.read(p.stdout.fileno(),65536)",
+	"    except BlockingIOError: data=b''",
+	"    else:",
+	"     if not data: eof=True",
 	"  if data:",
 	`   room=0 if full else max(0,${execOutputMaxBytes}-size)`,
 	"   try: out.write(data[:room])",
@@ -52,6 +57,7 @@ const worker = [
 	"   except ProcessLookupError: pass",
 	"   break",
 	"  if p.poll() is not None and (cleanup or not data) and (killed is None or time.monotonic()-killed>=2): break",
+	"  if eof: time.sleep(0.05)",
 	"if cleanup:",
 	" while True:",
 	"  children=[]",
@@ -85,10 +91,11 @@ const worker = [
 	"os.rename(path+'/done.tmp',path+'/done')",
 ].join("\n");
 /**
- * argv: the command's directory, then the worker's. It makes the directory and leaves the worker running on its own,
- * without the launch's guest command mark, so a kill of a launch that got no answer leaves the command it started.
+ * argv: the command's directory, then the worker's. Uses /bin/sh rather than a second Python interpreter: it makes the
+ * directory, drops the launch's guest command mark so a reap of a timed-out launch leaves the worker running, and starts
+ * the worker in its own session at PID $!.
  */
-const launcher = "import os,subprocess,sys; os.mkdir(sys.argv[1],0o700); os.environ.pop('NEXUS_GUEST_COMMAND',None); print(subprocess.Popen(['python3']+sys.argv[2:],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True).pid)";
+const launcher = 'mkdir -m 700 "$1" || exit $?; shift; env -u NEXUS_GUEST_COMMAND setsid python3 "$@" </dev/null >/dev/null 2>&1 & echo $!';
 
 type Command = {
 	path: string;
@@ -141,17 +148,21 @@ export class GuestProcesses {
 		const handle = randomUUID();
 		const path = `${commandsRoot}/${handle}`;
 		await this.installWorker();
-		const started = await direct(this.vm, ["python3", "-c", launcher, path, workerPath, cmd, cwd, path, String(cleanup), String(deadlineSeconds)], 30000);
+		const started = await direct(this.vm, ["/bin/sh", "-c", launcher, "launcher", path, workerPath, cmd, cwd, path, String(cleanup), String(deadlineSeconds)], 30000);
 		if (started.exitCode !== 0)
 			throw new Error(`Guest command exited ${started.exitCode}: ${started.stderr || started.stdout}`);
 		const deadline = Date.now() + 5000;
 		let pid: Buffer | null;
-		while (true) {
-			// The worker writes pid before done, so a done seen first settles whether pid will ever appear.
-			const done = await this.read(`${path}/done`);
+		const pollSchedule = [10, 10, 10, 15, 25, 50];
+		for (let poll = 0; ; poll++) {
+			this.stopping.throwIfAborted();
 			pid = await this.read(`${path}/pid`);
 			if (pid !== null) break;
+			const done = await this.read(`${path}/done`);
 			if (done !== null) {
+				// The worker writes pid before done, so recheck pid once in case both landed between reads.
+				pid = await this.read(`${path}/pid`);
+				if (pid !== null) break;
 				const { exitCode } = outcome.parse(JSON.parse(done.toString("utf8")));
 				const output = (await this.read(`${path}/output`))?.toString("utf8");
 				await this.remove(path);
@@ -163,7 +174,8 @@ export class GuestProcesses {
 				throw new Error(
 					"Guest command did not start: neither its pid nor its done file appeared within 5 s. Check its working directory and image Python installation",
 				);
-			await new Promise((accept) => setTimeout(accept, 50));
+			const waitMs = pollSchedule[Math.min(poll, pollSchedule.length - 1)]!;
+			await delay(waitMs, undefined, { signal: this.stopping }).catch(() => {});
 		}
 		z.number().int().positive().parse(Number(pid.toString("utf8")));
 		const supervisor = Number(started.stdout.trim());
@@ -211,14 +223,18 @@ export class GuestProcesses {
 			return { pid, running: false, output: "", ...command.final };
 		const deadline = Date.now() + timeoutMs;
 		let done: Buffer | null;
-		while (true) {
+		const statusSchedule = [10, 10, 15, 25, 50, 100];
+		for (let poll = 0; ; poll++) {
 			this.stopping.throwIfAborted();
 			if (this.commands.get(pid) !== command) throw new Error(expired);
 			const probe = command.cursor.catch(() => {}).then(() => (command.final ? null : this.read(`${command.path}/done`)));
 			command.cursor = probe;
 			done = await probe;
 			if (done !== null || command.final || Date.now() >= deadline) break;
-			await new Promise((accept) => setTimeout(accept, 100));
+			const left = Math.max(0, deadline - Date.now());
+			if (left === 0) break;
+			const waitMs = statusSchedule[Math.min(poll, statusSchedule.length - 1)]!;
+			await delay(Math.min(waitMs, left), undefined, { signal: this.stopping }).catch(() => {});
 		}
 		// Only the supervisor writes done, so one that died, as on a full disk, leaves its command running for good.
 		if (done === null && !command.final && !(await this.supervised(command))) {

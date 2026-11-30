@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fakeVm, type WritePhase } from "./fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
-import { loadKvm, readIntent, reportResume, runHooks, SandboxRuntime, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
+import { loadKvm, readIntent, reportResume, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
 import { GuestProcesses } from "./processes.ts";
 
 type Status = Awaited<ReturnType<Parameters<typeof reportResume>[0]["status"]>>;
@@ -372,4 +372,48 @@ test("update-secret swaps a granted secret's new value into the running VM's req
 
 	assert.deepEqual(await update("STRIPE_KEY", "sk_live_new"), { held: false }, "a secret the boot did not grant is not held, and not an error");
 	assert.equal(await sent("api.openai.com"), "Bearer second-token");
+});
+
+test("selectVmm defaults to qemu and honors opt-in krun only when compatible", () => {
+	const capable = {
+		nestedVirtualization: false,
+		image: "/images/pylon",
+		platform: "linux" as const,
+		arch: "x64",
+		hasKvm: () => true,
+		hasKrunRunner: () => true,
+		imageHasKrun: () => true,
+	};
+	assert.equal(selectVmm(capable), "qemu", "defaults to qemu without explicit opt-in");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun" }), "krun", "explicit opt-in uses krun when host and image support it");
+	assert.equal(selectVmm({ ...capable, envVmm: "qemu" }), "qemu", "operator override forces qemu");
+	assert.equal(selectVmm({ ...capable, nestedVirtualization: true, envVmm: "krun" }), "qemu", "nested virtualization requires qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", checkpoint: { compatibleVmm: ["qemu", "krun"] } }), "krun");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", checkpoint: { compatibleVmm: ["qemu"] } }), "qemu", "qemu-only checkpoint stays on qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", checkpoint: {} }), "qemu", "legacy checkpoint without compatibleVmm stays on qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", imageHasKrun: () => false }), "qemu", "image without krunKernel falls back to qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", hasKvm: () => false }), "qemu", "Linux host without /dev/kvm falls back to qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", hasKrunRunner: () => false }), "qemu", "missing or unusable krun runner falls back to qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", platform: "darwin", arch: "arm64", hasKvm: () => false }), "krun", "macOS uses HVF instead of /dev/kvm");
+});
+
+test("sandboxOptionsFor omits QEMU-only flags for krun and enables quiet serial boot for qemu", () => {
+	assert.deepEqual(sandboxOptionsFor("krun", "/images/pylon", "linux", "x64"), {
+		vmm: "krun",
+		imagePath: "/images/pylon",
+		debug: ["protocol"],
+	});
+	assert.deepEqual(sandboxOptionsFor("qemu", "/images/pylon", "linux", "x64"), {
+		vmm: "qemu",
+		accel: "kvm",
+		append: "console=ttyS0 quiet loglevel=3 initramfs_async=1",
+		imagePath: "/images/pylon",
+		debug: ["protocol"],
+	});
+	assert.deepEqual(sandboxOptionsFor("qemu", undefined, "darwin", "arm64"), {
+		vmm: "qemu",
+		accel: "hvf",
+		append: "console=ttyAMA0 quiet loglevel=3 initramfs_async=1",
+		debug: ["protocol"],
+	});
 });

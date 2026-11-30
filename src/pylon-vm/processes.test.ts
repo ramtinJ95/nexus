@@ -97,7 +97,7 @@ test("a status that rereads done after its supervisor exited is not cut short by
 	}) as unknown as VM["fs"]["readFile"];
 	vm.fs.deleteFile = (async () => { files.clear(); }) as unknown as VM["fs"]["deleteFile"];
 	vm.exec = (async (argv: string[]) => {
-		if (argv[0] === "python3") return { exitCode: 0, stdout: "1577\n", stderr: "" };
+		if (argv[0] === "/bin/sh") return { exitCode: 0, stdout: "1577\n", stderr: "" };
 		// It wrote done and exited between the wait's last read and this check.
 		if (argv[0] === "grep") { files.set("done", exited(0)); exitedAt = "exited"; return { exitCode: 1, stdout: "", stderr: "" }; }
 		return { exitCode: 0, stdout: "", stderr: "" };
@@ -118,7 +118,7 @@ test("a command whose supervisor died before it wrote done, as on a full disk, e
 	const vm = guest(files);
 	let supervisorRuns = true;
 	vm.exec = (async (argv: string[]) => {
-		if (argv[0] === "python3") return { exitCode: 0, stdout: "1577\n", stderr: "" };
+		if (argv[0] === "/bin/sh") return { exitCode: 0, stdout: "1577\n", stderr: "" };
 		if (argv[0] === "grep") return { exitCode: supervisorRuns && argv.at(-1) === "/proc/1577/cmdline" ? 0 : 1, stdout: "", stderr: "" };
 		if (argv[0] === "df") return { exitCode: 0, stdout: "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/vda 10255636 10255636 0 100% /\n", stderr: "" };
 		return { exitCode: 0, stdout: "", stderr: "" };

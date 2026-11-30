@@ -27,7 +27,7 @@ import * as templates from "./pylon-vm-templates.ts";
 import { publicUrls } from "../../public-urls.ts";
 import { finishRelaunch, pauseSessions, type RelaunchMark } from "../../probe/guest/session-wake.ts";
 import { run, type RetryStopDeadlines, socketPathLimit, sweepScratch } from "../../pylon-vm/client.ts";
-import { imageLabel, settled, setupExitCode, type BootSpec, type Inspection, type SandboxConfig } from "../../pylon-vm/contracts.ts";
+import { imageLabel, inspectionSchema, settled, setupExitCode, type BootSpec, type Inspection, type SandboxConfig } from "../../pylon-vm/contracts.ts";
 import { bridgePylonHeader } from "../../pylon-vm/host-bridge.ts";
 import { directory, instanceFiles, stateFiles } from "../../pylon-vm/instance-layout.ts";
 import { listenHostBridge, type HostBridge } from "../../host-bridge.ts";
@@ -290,8 +290,8 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     };
   }
 
-  async function create(boot: BootInputs, live: LiveSpec, signal: AbortSignal): Promise<void> {
-    await holding(requiredArtifacts(boot), async () => {
+  async function create(boot: BootInputs, live: LiveSpec, signal: AbortSignal): Promise<Inspection | null> {
+    return holding(requiredArtifacts(boot), async () => {
       const { source } = boot;
       if (source.kind === "resume") throw new JobFailure("artifact-missing", `checkpoint ${source.checkpoint} of ${boot.pylonId} is not on this node`);
       const setup = diskSetup({ ...boot, source });
@@ -307,7 +307,8 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         services: {},
       };
       const spec = await bootSpec(boot, live);
-      await sandbox({ action: "create", name: instanceName(boot.pylonId), config, ...(disk === undefined ? {} : { disk }), boot: spec, labels: { [imageLabel]: boot.image } }, signal);
+      const reply = await sandbox({ action: "create", name: instanceName(boot.pylonId), config, ...(disk === undefined ? {} : { disk }), boot: spec, labels: { [imageLabel]: boot.image } }, signal);
+      return inspectionSchema.safeParse(reply).data ?? null;
     });
   }
 
@@ -461,19 +462,27 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       const { pylonId } = bootInputs;
       const name = instanceName(pylonId);
       await sandbox({ action: "finish-retry-stop", name }, signal);
+      let booted: Inspection | null = null;
+      let justBooted = false;
       for (;;) {
-        const instance = await settledInstance(pylonId, signal);
+        const instance = booted !== null && !["starting", "unavailable", "stopping"].includes(booted.status.state)
+          ? booted
+          : await settledInstance(pylonId, signal);
+        booted = null;
         if (instance === null) {
-          await create(bootInputs, live, signal);
+          booted = await create(bootInputs, live, signal);
+          justBooted = true;
           continue;
         }
         switch (instance.status.state) {
           case "running": {
             if (instance.status.startupError !== undefined) throw await setupFailure(pylonId, instance.status);
-            // A boot wrote the overlay and started the services before its hooks ran. A running VM gets both
-            // again in case they changed, and a changed URL restarts the services it reaches.
-            await sandbox({ action: "write-files", name, files: live.overlay }, signal);
-            await sandbox({ action: "public-urls", name, urls: publicUrls(pylonId, live.previews, options.previewHost) }, signal);
+            // A boot just wrote the overlay and started the services with these public URLs. Only an already-running
+            // VM gets both again in case they changed, and a changed URL restarts the services it reaches.
+            if (!justBooted) {
+              await sandbox({ action: "write-files", name, files: live.overlay }, signal);
+              await sandbox({ action: "public-urls", name, urls: publicUrls(pylonId, live.previews, options.previewHost) }, signal);
+            }
             await finishRelaunch(pylonId, pylonGuest(pylonId, instanceDir(pylonId), sandbox, statuses, shells), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, await readSidecar(pylonId)), relaunch);
             return;
           }
@@ -486,7 +495,9 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
             await settleSidecar(pylonId, instance.status.state === "stopped");
             const sidecar = await readSidecar(pylonId);
             await writeSidecar(pylonId, { checkpoint: sidecar.checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
-            await sandbox({ action: "start", name, boot: spec }, signal);
+            const reply = await sandbox({ action: "start", name, boot: spec }, signal);
+            booted = inspectionSchema.safeParse(reply).data ?? null;
+            justBooted = true;
             continue;
           }
           default:

@@ -96,6 +96,11 @@ function fakeVm() {
 		},
 		fs: {
 			async readFile(path: string) {
+				if (path.endsWith("/relay-status.json")) {
+					relay.reads++;
+					if (relay.status === undefined) throw fileNotFound(path);
+					return Buffer.from(relay.status);
+				}
 				guest.reads++;
 				if (guest.file === undefined) throw fileNotFound(path);
 				return Buffer.from(guest.file);

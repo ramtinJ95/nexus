@@ -68,6 +68,8 @@ export async function startPreviews(options: Omit<GatewayOptions, "route"> & {
 
 function tailscaleServe(cli: TailscaleCli, origin: PreviewGateway["origin"], routes: Map<number, PreviewRoute>, routesFile: string, get: HttpsGet): TailscaleServe {
   const changes = serialQueue();
+  /** True once a converge has swept any unmapped entries and no withdraw or failed apply has occurred since. */
+  let clean = false;
 
   async function status(signal: AbortSignal): Promise<Map<number, Listener>> {
     return parseServeStatus(await cli(["serve", "status", "--json"], signal), origin);
@@ -75,8 +77,10 @@ function tailscaleServe(cli: TailscaleCli, origin: PreviewGateway["origin"], rou
 
   async function apply(pylonId: PylonId, previews: readonly PreviewAssignment[], signal: AbortSignal): Promise<Map<number, string>> {
     signal.throwIfAborted();
+    clean = false;
     const listeners = await status(signal);
     const { add, remove, taken } = planServe(pylonId, previews, listeners, routes);
+    const before = JSON.stringify(routeRecords(routes));
     try {
       // Before a taken port fails the job, so two pylons that each want a port the other still routes do not both wait.
       for (const port of remove) {
@@ -93,7 +97,7 @@ function tailscaleServe(cli: TailscaleCli, origin: PreviewGateway["origin"], rou
       for (const { service, httpsPort } of previews) routes.set(httpsPort, { pylonId, service });
       for (const port of add) await cli(["serve", "--bg", `--https=${port}`, origin], signal);
     } finally {
-      await writeRoutes(routesFile, routes);
+      if (JSON.stringify(routeRecords(routes)) !== before) await writeRoutes(routesFile, routes);
     }
     const after = add.length + remove.length === 0 ? listeners : await status(signal);
     const urls = new Map<number, string>();
@@ -102,6 +106,7 @@ function tailscaleServe(cli: TailscaleCli, origin: PreviewGateway["origin"], rou
       if (listener?.kind !== "nexus") throw new Error(`tailscale serve reports no entry to the gateway on port ${httpsPort} after adding it`);
       urls.set(httpsPort, listener.url);
     }
+    clean = true;
     return urls;
   }
 
@@ -124,13 +129,20 @@ function tailscaleServe(cli: TailscaleCli, origin: PreviewGateway["origin"], rou
 
   return {
     async converge(pylonId, previews, signal) {
+      // A newly booted pylon with no previews needs no tailscale CLI call once stale entries have been swept.
+      if (clean && previews.length === 0 && ![...routes.values()].some((r) => r.pylonId === pylonId)) {
+        signal.throwIfAborted();
+        return;
+      }
       const urls = await changes.run(() => apply(pylonId, previews, signal));
       await Promise.all(previews.map((p) => warmUp(urls.get(p.httpsPort)!, `${pylonId}/${p.service}`, signal)));
     },
     async withdraw(pylonId, service) {
       // The entry is then Nexus's and unmapped, which the next converge of any pylon removes. Written even when the
       // table no longer maps it, because an earlier withdraw may have failed to write.
+      clean = false;
       await changes.run(async () => {
+        clean = false;
         for (const [port, route] of routes) {
           if (route.pylonId === pylonId && route.service === service) routes.delete(port);
         }

@@ -826,7 +826,7 @@ test("a template boot copies the template's disk in and sets up only the pylon's
   assert.equal(record.config.image, assets);
   assert.equal(record.config.setup.length, 1);
   assert.equal(record.config.retrySetup, true, "a failed checkout is not kept on the disk");
-  assert.match(record.config.setup[0], /git -C .*repo.* remote set-url origin .*Hello-World\.git.* && \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
+  assert.match(record.config.setup[0], /git -C .*repo.* remote set-url origin .*Hello-World\.git.* && \{ test ".*" = .*7fd1a60b.* \|\| \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\}; \} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
   assert.doesNotMatch(record.config.setup[0], / git update-ref/, "update-ref is git's own subcommand");
   assert.deepEqual(JSON.parse(await readFile(join(dir, "intent.json"), "utf8")), { prepare: false });
 });

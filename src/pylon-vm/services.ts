@@ -60,7 +60,8 @@ export class GuestServices {
 	private relays = new Map<number, number>();
 	/** The generation of the last relay map written, the last map, and the relay's last status. */
 	private generation = 0;
-	private relaysWritten = "";
+	/** startRelay initializes relays.json to an empty map at generation 0, so an empty route table needs no rewrite. */
+	private relaysWritten = "[]";
 	private relayStatus = noRelayStatus;
 	/** The ingress routes last set, and why each previewed port without one has none. */
 	private published: { prefix: string; port: number; stripPrefix: boolean }[] | undefined;
@@ -295,11 +296,14 @@ export class GuestServices {
 	 * and since every fact waits on the relay queue behind this, a fact only ever reports one the wait gave up on.
 	 */
 	private async confirm(): Promise<void> {
+		if (this.relayStatus.generation >= this.generation) return;
 		const deadline = Date.now() + 5000;
+		let pollMs = 25;
 		for (;;) {
 			this.relayStatus = await readRelayStatus(this.guest);
 			if (this.relayStatus.generation >= this.generation || Date.now() >= deadline) return;
-			await new Promise((accept) => setTimeout(accept, 100));
+			await new Promise((accept) => setTimeout(accept, pollMs));
+			pollMs = Math.min(100, pollMs * 2);
 		}
 	}
 	/**
@@ -550,9 +554,11 @@ export class GuestServices {
 				if (!wantsPreview(entry.service)) await this.start(name, entry, entry.service.timeoutMs);
 			}
 		// The relay may have confirmed a relay port since the routes last changed, or lost one.
-		await this.relayStep(async () => {
-			this.relayStatus = await readRelayStatus(this.guest);
-		});
+		if (this.relays.size > 0 || this.unrouted.size > 0) {
+			await this.relayStep(async () => {
+				this.relayStatus = await readRelayStatus(this.guest);
+			});
+		}
 		const facts = await Promise.all(
 			names.flatMap((name) => {
 				const entry = this.entries.get(name);

@@ -61,23 +61,26 @@ export const relayScript = [
 	" await asyncio.gather(pipe(r,uw,w),pipe(ur,w,uw))",
 	" w.close(); uw.close()",
 	"async def main():",
-	" log('relay started'); servers={}; failed={}; published=None",
+	" log('relay started'); servers={}; failed={}; published=None; last_stamp=None",
 	" while True:",
-	"  with open(mapPath) as f: m=json.load(f)",
-	"  wanted={int(k):v for k,v in m['relays'].items()}",
-	"  for listen in [l for l,(port,_) in servers.items() if wanted.get(l)!=port]:",
-	"   port,server=servers.pop(listen); log(f'stopped relaying 127.0.0.1:{listen} to port {port}'); server.close()",
-	"  for listen in [l for l in failed if l not in wanted]: failed.pop(listen)",
-	"  for listen,port in wanted.items():",
-	"   if listen in servers: continue",
-	"   try: server=await asyncio.start_server(lambda r,w,port=port: relay(r,w,port),'127.0.0.1',listen)",
-	"   except OSError as e:",
-	"    if failed.get(listen)!=str(e): log(f'cannot relay 127.0.0.1:{listen}: {e}')",
-	"    failed[listen]=str(e); continue",
-	"   failed.pop(listen,None); servers[listen]=(port,server); log(f'relaying 127.0.0.1:{listen} to port {port}')",
-	"  status={'generation':m['generation'],'bound':{str(l):p for l,(p,_) in servers.items()},'failed':{str(l):e for l,e in failed.items()}}",
-	"  if status!=published: publish(status); published=status",
-	"  await asyncio.sleep(0.2)",
+	"  st=os.stat(mapPath); stamp=(st.st_ino,st.st_size,st.st_mtime_ns)",
+	"  if stamp!=last_stamp or failed:",
+	"   with open(mapPath) as f: m=json.load(f)",
+	"   last_stamp=stamp",
+	"   wanted={int(k):v for k,v in m['relays'].items()}",
+	"   for listen in [l for l,(port,_) in servers.items() if wanted.get(l)!=port]:",
+	"    port,server=servers.pop(listen); log(f'stopped relaying 127.0.0.1:{listen} to port {port}'); server.close()",
+	"   for listen in [l for l in failed if l not in wanted]: failed.pop(listen)",
+	"   for listen,port in wanted.items():",
+	"    if listen in servers: continue",
+	"    try: server=await asyncio.start_server(lambda r,w,port=port: relay(r,w,port),'127.0.0.1',listen)",
+	"    except OSError as e:",
+	"     if failed.get(listen)!=str(e): log(f'cannot relay 127.0.0.1:{listen}: {e}')",
+	"     failed[listen]=str(e); continue",
+	"    failed.pop(listen,None); servers[listen]=(port,server); log(f'relaying 127.0.0.1:{listen} to port {port}')",
+	"   status={'generation':m['generation'],'bound':{str(l):p for l,(p,_) in servers.items()},'failed':{str(l):e for l,e in failed.items()}}",
+	"   if status!=published: publish(status); published=status",
+	"  await asyncio.sleep(0.05)",
 	"asyncio.run(main())",
 ].join("\n");
 
@@ -88,9 +91,12 @@ export const relayScript = [
  */
 export async function startRelay(guest: ServiceGuest): Promise<void> {
 	const loop = 'while :; do python3 -c "$0" "$1" "$2" "$3" 2>>"$3"; echo "relay exited $?, restarting in 1s" >>"$3"; sleep 1; done';
-	await checkedIn(guest, `rm -f ${q(relayLog)} ${q(relayStatus)}`);
-	await writeRelayMap(guest, 0, new Map());
-	await checkedIn(guest, `setsid env -u NEXUS_GUEST_COMMAND /bin/sh -c ${q(loop)} ${q(relayScript)} ${q(relayMap)} ${q(relayStatus)} ${q(relayLog)} </dev/null >/dev/null 2>&1 &`);
+	const empty = JSON.stringify({ generation: 0, relays: {} });
+	// Brace-group the backgrounded setsid so `&` backgrounds only the relay loop, not the preceding `&&` chain.
+	await checkedIn(
+		guest,
+		`rm -f ${q(relayLog)} ${q(relayStatus)} && mkdir -p ${q("/var/lib/pi-sandbox")} && printf '%s' ${q(empty)} > ${q(`${relayMap}.new`)} && mv ${q(`${relayMap}.new`)} ${q(relayMap)} && { setsid env -u NEXUS_GUEST_COMMAND /bin/sh -c ${q(loop)} ${q(relayScript)} ${q(relayMap)} ${q(relayStatus)} ${q(relayLog)} </dev/null >/dev/null 2>&1 & }`,
+	);
 }
 
 /** Replaces the map, from app port to relay port, in one rename, so the relay never reads half of it. */
@@ -99,8 +105,9 @@ export async function writeRelayMap(guest: ServiceGuest, generation: number, rel
 	await checkedIn(guest, `mkdir -p ${q("/var/lib/pi-sandbox")} && printf '%s' ${q(json)} > ${q(`${relayMap}.new`)} && mv ${q(`${relayMap}.new`)} ${q(relayMap)}`);
 }
 
-/** The relay's last status, or none before its first. */
+/** The relay's last status, or none before its first. Uses guest file RPC (no guest process on pylon-vm). */
 export async function readRelayStatus(guest: ServiceGuest): Promise<RelayStatus> {
-	const text = (await checkedIn(guest, `cat ${q(relayStatus)} 2>/dev/null || true`)).trim();
+	const bytes = await guest.readFile(relayStatus);
+	const text = bytes === null ? "" : bytes.toString("utf8").trim();
 	return text === "" ? noRelayStatus : relayStatusSchema.parse(JSON.parse(text));
 }

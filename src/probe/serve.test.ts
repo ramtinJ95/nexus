@@ -226,3 +226,34 @@ test("an existing Unix target blocks an operator's preview additions and removal
   await assert.rejects(serve.converge(a, [], signal), /must be root/);
   assert.deepEqual(tailscale.entries(), before);
 });
+
+test("after a clean converge, converging a pylon with no previews skips tailscale until a withdraw dirties the state", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "nexus-serve-skip-"));
+  t.after(() => rm(dir, { recursive: true }));
+  let cliCalls = 0;
+  let tailscale: ReturnType<typeof fakeTailscale> | undefined;
+  const serve = await startPreviews({
+    port: 0, origin: () => ({ unavailable: "unused" }), onHit: () => {},
+    cli: (args, signal) => { cliCalls++; return tailscale!.cli(args, signal); },
+    routesFile: join(dir, "routes.json"),
+    get: viaGateway(() => serve.origin).get,
+  });
+  t.after(() => serve.close());
+  tailscale = fakeTailscale();
+  const signal = AbortSignal.timeout(60_000);
+
+  // First converge sweeps stale entries.
+  await serve.converge(a, [], signal);
+  assert.equal(cliCalls, 1);
+  // Subsequent empty converges for pylons without routes invoke no tailscale CLI.
+  await serve.converge(b, [], signal);
+  assert.equal(cliCalls, 1);
+
+  // Adding and withdrawing marks the state dirty, so the next empty converge sweeps it.
+  await serve.converge(a, [{ service: "web", httpsPort: 10000 }], signal);
+  await serve.withdraw(a, "web");
+  const beforeSweep = cliCalls;
+  await serve.converge(b, [], signal);
+  assert.ok(cliCalls > beforeSweep);
+  assert.deepEqual(tailscale.entries(), {});
+});
