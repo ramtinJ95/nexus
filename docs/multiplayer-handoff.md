@@ -8,14 +8,14 @@ This repository is public. Keep every output from the office in a private note, 
 
 | What | State |
 | --- | --- |
-| `multiplayer` | 5c403b4d, which contains `main` |
-| Slices merged | 25 of 28: `mp-00` to `mp-11`, `mp-14` to `mp-19`, `mp-21` to `mp-27` |
+| `multiplayer` | 288186fa, which contains `main` |
+| Slices merged | 26 of 29: `mp-00` to `mp-11`, `mp-14` to `mp-19`, `mp-21` to `mp-28` |
 | The pilot set | Every slice of it is merged |
 | Building now | `mp-20`, plugins and skills |
 | Not started | `mp-13`, and `mp-12`, which waits for the organisation owner |
-| The plan's boxes | 145 of 231 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
+| The plan's boxes | 152 of 238 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
 
-The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 25 merged slices, 15 have an open Live box, and most of those can only be met there.
+The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 26 merged slices, 15 have an open Live box, and most of those can only be met there.
 
 Three slices merged after the steps below were written, and each changes what the office machine does:
 
@@ -166,6 +166,7 @@ Found on the way, with no slice in the plan yet:
 - A removed person's running pylons keep their tokens until an admin archives the threads.
 - The second half of `main-1`'s live box has not run.
 - A restart of the control plane gives every waiting reviewer its three hours again, because the moment a reviewer left the line is kept in memory.
+- Among one person's pylons held for their cap, a freed place goes by pylon ID and not to the longest wait. The live runs of `mp-28` showed both orders.
 
 ## How a slice goes from a brief to a merge
 
