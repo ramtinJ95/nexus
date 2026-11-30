@@ -124,11 +124,13 @@ function walkJson(value: unknown, visit: (at: string, key: string, value: string
 }
 
 /**
- * The files whose lines the prose pass reads for a secret under a secret's key: Markdown, and text that sets values
- * rather than computes them, such as `.env`, YAML, shell and `.cfg`, or has no extension. Code is left to the token
- * test, since its `token = crypto.randomUUID()` names no secret.
+ * Text that sets values rather than computes them, such as `.env`, YAML, shell and `.cfg`, or has no extension, whose
+ * every value under a secret's key is refused however short, as `PASSWORD=hunter2` is. Code is left to the token test,
+ * since its `token = crypto.randomUUID()` names no secret.
  */
-const proseRead = /(?:\.(?:md|env|ya?ml|sh|bash|zsh|cfg|ini|conf|properties|txt)|(?:^|\/)\.env(?:\.[^/]*)?|(?:^|\/)[^/.]+)$/;
+const configRead = /(?:\.(?:env|ya?ml|sh|bash|zsh|cfg|ini|conf|properties|txt)|(?:^|\/)\.env(?:\.[^/]*)?|(?:^|\/)[^/.]+)$/;
+/** A `key: value` or `key = value` in such a file, whose value is a run of any length, a `${NAME}` whole. */
+const configPair = /(["'`]?)(?<![A-Za-z0-9_.-])([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;]+)/g;
 
 /**
  * Pure. Leaves the keys setupLeftOut names out of ~/.claude/settings.json, and replaces or refuses every secret in every
@@ -213,9 +215,9 @@ function scrub(files: readonly SetupUpload[], secrets: ReadonlySet<string>, own:
 
   // A token's shape the passes above did not reach is refused here, and in prose a secret-sounding key's value.
   for (const { path, content } of scrubbed) {
-    const prose = proseRead.test(path) || unread.has(path);
+    const pairs = configRead.test(path) ? configPair : path.endsWith(".md") || unread.has(path) ? prosePair : null;
     content.split("\n").forEach((line, i) => {
-      for (const [, , key, value] of prose ? line.matchAll(prosePair) : []) {
+      for (const [, , key, value] of pairs === null ? [] : line.matchAll(pairs)) {
         if (isSecret(key!, value!, secrets, line)) problems.push(`~/${path}: line ${i + 1} holds what looks like a secret under ${key}. Remove it from the file`);
       }
       if (tokenShape.test(line) && ![...refused.get(path) ?? []].some((value) => line.includes(value))) problems.push(`~/${path}: line ${i + 1} holds what looks like a token. Remove it from the file`);

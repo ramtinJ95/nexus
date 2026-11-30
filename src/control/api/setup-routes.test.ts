@@ -157,6 +157,8 @@ test("a bundle the capture would not send is refused by name, and stores nothing
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/x.sh`, content: `TOKEN=ghp_${"a".repeat(36)}\n` }] }, /x\.sh: line 1 holds what looks like a token/);
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/.mcp.json`, content: '{"env": {"API_TOKEN": "opaque-private-value-123456"}}' }] }, /\.mcp\.json: env\.API_TOKEN holds what looks like a secret/);
   await refused({ ...bundle, files: bundle.files.filter((f) => f.path !== "skills/teach/SKILL.md") }, /skill teach has no SKILL\.md/);
+  await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/.env`, content: "PASSWORD=hunter2\n" }] }, /\.env: line 1 holds what looks like a secret under PASSWORD/);
+  await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/pin.yaml`, content: "pin_secret: 1234\n" }] }, /pin\.yaml: line 1 holds what looks like a secret under pin_secret/);
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/x.sh`, content: "x", executable: false }] }, /the body must be/);
   const large = Array.from({ length: 5 }, (_, i) => ({ path: `${plugin}/big-${i}.md`, content: "x".repeat(3_400_000) }));
   await refused({ ...bundle, files: [...bundle.files, ...large] }, new RegExp(`the bundle is ${17_000_000 + bundle.files.reduce((n, f) => n + f.content.length, 0)} bytes of files, over the 16777216 a bundle carries`));

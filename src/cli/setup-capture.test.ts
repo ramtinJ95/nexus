@@ -204,17 +204,22 @@ test("a skill whose SKILL.md is a link out of its folder is left out whole, sinc
   assert.deepEqual(packed.leftOut.filter((l) => l.what === "skill outside").map((l) => l.why).at(-1), "its SKILL.md was left out, and Claude Code loads no skill without one");
 });
 
-test("a value under a secret's key in a plugin's .env, YAML or shell file refuses the bundle, and the same line in its code does not", async (t) => {
+test("a value under a secret's key in a plugin's .env, YAML or shell file refuses the bundle however short, and the same line in its code does not", async (t) => {
   const { home, io, put } = await pluginHome(t);
   await put(`${pluginDir}/.env`, "API_TOKEN=opaque-private-value-123456\n");
   await put(`${pluginDir}/config.yaml`, "password: opaque-private-value-123456\n");
   await put(`${pluginDir}/bin/run.sh`, "SECRET=opaque-private-value-123456\n");
   await put(`${pluginDir}/lib/ask.ts`, "const token = crypto.randomUUID();\n");
+  await put(`${pluginDir}/short.env`, "PASSWORD=hunter2\nAPI_TOKEN=${API_TOKEN}\n");
+  await put(`${pluginDir}/pin.yaml`, "password: abc123\npin_secret: 1234\n");
   const refused = await readBundle(home, new Set(), io);
   assert.deepEqual(refused.kind === "refused" ? refused.problems : refused, [
     `~/${pluginDir}/.env: line 1 holds what looks like a secret under API_TOKEN. Remove it from the file`,
     `~/${pluginDir}/bin/run.sh: line 1 holds what looks like a secret under SECRET. Remove it from the file`,
     `~/${pluginDir}/config.yaml: line 1 holds what looks like a secret under password. Remove it from the file`,
+    `~/${pluginDir}/pin.yaml: line 1 holds what looks like a secret under password. Remove it from the file`,
+    `~/${pluginDir}/pin.yaml: line 2 holds what looks like a secret under pin_secret. Remove it from the file`,
+    `~/${pluginDir}/short.env: line 1 holds what looks like a secret under PASSWORD. Remove it from the file`,
   ]);
 });
 
