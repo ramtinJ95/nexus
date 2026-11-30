@@ -114,7 +114,7 @@ test("a template checkout warns when setup's packages may be stale and the repos
   }
 });
 
-test("a boot pulls the dotfiles repository it names, and keeps the image's baked layer without one or when the pull fails", async (t) => {
+test("a boot pulls the dotfiles repository it names when the remote moved, and keeps the image's baked layer without one or when the pull fails", async (t) => {
   const dir = await tempDir("nexus-dotfiles-pull-", t);
   const [baked, remote] = [join(dir, "baked"), join(dir, "remote")];
   for (const [repo, layer] of [[baked, "baked"], [remote, "pulled"]] as const) {
@@ -124,19 +124,35 @@ test("a boot pulls the dotfiles repository it names, and keeps the image's baked
     await git(repo, "commit", "--quiet", "-m", layer);
   }
   const [bakedAt, remoteAt] = [await git(baked, "rev-parse", "--short", "HEAD"), await git(remote, "rev-parse", "--short", "HEAD")];
+  // A git that records each command it is asked for, so a boot shows whether it fetched.
+  const [bin, asked] = [join(dir, "bin"), join(dir, "asked")];
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), `#!/bin/sh\necho "$*" >> ${asked}\nexec ${(await run("sh", ["-c", "command -v git"])).stdout.trim()} "$@"\n`, { mode: 0o755 });
   let boots = 0;
-  const boot = async (dotfiles: BootInputs["dotfiles"]) => {
-    const user = join(dir, `home-${boots++}`);
+  const boot = async (dotfiles: BootInputs["dotfiles"], user = join(dir, `home-${boots++}`)) => {
     await mkdir(join(user, ".nexus"), { recursive: true });
+    await writeFile(asked, "");
     const hook = bootHooks({ network: { allowedHosts: [], secrets: [] }, ...dotfiles === undefined ? {} : { dotfiles } })[0]!
       .replaceAll(bakedDotfilesDir, baked).replaceAll(home, user);
-    const { stdout } = await run("bash", ["-c", `runuser() { bash -c "$4"; }; ${hook}`]);
-    return { log: stdout.trim().split("\n").filter((line) => line.startsWith("dotfiles:")), layer: await run("cat", [join(user, ".nexus/layer")]).then((r) => r.stdout.trim()) };
+    const { stdout } = await run("bash", ["-c", `runuser() { bash -c "$4"; }; ${hook}`], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    return {
+      log: stdout.trim().split("\n").filter((line) => line.startsWith("dotfiles:")), layer: await run("cat", [join(user, ".nexus/layer")]).then((r) => r.stdout.trim()),
+      fetched: (await readFile(asked, "utf8")).split("\n").some((line) => / fetch /.test(line)),
+    };
   };
-  assert.deepEqual(await boot(undefined), { log: [`dotfiles: no repository is set, keeping ${bakedAt}`, "dotfiles: installed"], layer: "baked" });
-  assert.deepEqual(await boot({ repo: remote, ref: "main" }), { log: [`dotfiles: pulled ${remote} main at ${remoteAt}`, "dotfiles: installed"], layer: "pulled" });
+  assert.deepEqual(await boot(undefined), { log: [`dotfiles: no repository is set, keeping ${bakedAt}`, "dotfiles: installed"], layer: "baked", fetched: false });
+  const pulled = join(dir, "home-pulled");
+  assert.deepEqual(await boot({ repo: remote, ref: "main" }, pulled), { log: [`dotfiles: pulled ${remote} main at ${remoteAt}`, "dotfiles: installed"], layer: "pulled", fetched: true });
+  assert.deepEqual(await boot({ repo: remote, ref: "main" }, pulled), { log: [`dotfiles: ${remote} main is still at ${remoteAt}`, "dotfiles: installed"], layer: "pulled", fetched: false }, "a disk at the remote's commit fetches nothing");
+  await writeFile(join(remote, "install"), "#!/bin/sh\necho newer > ../layer\n", { mode: 0o755 });
+  await git(remote, "commit", "--quiet", "-am", "newer");
+  const newerAt = await git(remote, "rev-parse", "--short", "HEAD");
+  assert.deepEqual(await boot({ repo: remote, ref: "main" }, pulled), { log: [`dotfiles: pulled ${remote} main at ${newerAt}`, "dotfiles: installed"], layer: "newer", fetched: true }, "a remote that moved is pulled");
+  // Two refs end in the name, so the answer names no single commit, and the fetch decides as before.
+  await git(remote, "branch", "team/main");
+  assert.deepEqual(await boot({ repo: remote, ref: "main" }, pulled), { log: [`dotfiles: pulled ${remote} main at ${newerAt}`, "dotfiles: installed"], layer: "newer", fetched: true });
   const typo = join(dir, "typo");
-  assert.deepEqual(await boot({ repo: typo, ref: "main" }), { log: [`dotfiles: the pull of ${typo} main failed, keeping ${bakedAt}`, "dotfiles: installed"], layer: "baked" });
+  assert.deepEqual(await boot({ repo: typo, ref: "main" }), { log: [`dotfiles: the pull of ${typo} main failed, keeping ${bakedAt}`, "dotfiles: installed"], layer: "baked", fetched: true });
 });
 
 test("every boot starts Herdr Core last, as user and detached, unless one runs", { skip: unixSockets !== true && unixSockets }, async (t) => {
