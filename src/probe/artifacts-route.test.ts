@@ -22,14 +22,22 @@ const peer = "nPEER" as TailnetNodeId;
 const first: BundleId = "bnd-000000000001";
 const second: BundleId = "bnd-000000000002";
 
+/** A wait the test holds open: `running` settles once something enters it, and `release` lets it go on. */
+function gate(t: TestContext) {
+  let entered!: () => void;
+  let release!: () => void;
+  const running = new Promise<void>((resolve) => { entered = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  // A failed assertion still lets it go, or the probe's close would wait for the request held in it.
+  t.after(release);
+  return { running, release, pass: () => { entered(); return released; } };
+}
+
 /** A node's real artifact store, whose drop of an ID can be held open until the test lets it go. */
 async function storeBackend(t: TestContext, prefix: string) {
   const store = artifactDirectory(await tempDir(prefix, t), fileCodec("disk"));
   const fail = (): never => { throw new Error("no pylon here"); };
-  const held = new Map<PortableArtifactId, { entered: () => void; release: Promise<void> }>();
-  const releases: (() => void)[] = [];
-  // A failed assertion still lets each held drop go, or the probe's close would wait for it.
-  t.after(() => { for (const release of releases) release(); });
+  const held = new Map<PortableArtifactId, ReturnType<typeof gate>>();
   const backend: VmBackend = {
     ensureRunning: fail, ensurePaused: fail, ensureDeleted: fail, buildTemplate: fail, buildImage: fail, guest: fail,
     list: async () => [], state: async () => "absent", updateSecret: async () => [],
@@ -39,20 +47,15 @@ async function storeBackend(t: TestContext, prefix: string) {
       export: (id) => store.export(id), import: (manifest, stream, signal) => store.import(manifest, stream, signal),
       bytes: async (id) => existsSync(store.path(id)) ? 1 : null,
       async drop(id) {
-        const gate = held.get(id);
-        if (gate !== undefined) { gate.entered(); await gate.release; }
+        await held.get(id)?.pass();
         await store.drop(id, []);
       },
     },
   };
-  /** Holds the next drop of `id` open: `entered` settles once it runs, and `release` lets it go on. */
   function holdDrop(id: PortableArtifactId) {
-    let entered!: () => void;
-    let release!: () => void;
-    const running = new Promise<void>((resolve) => { entered = resolve; });
-    held.set(id, { entered, release: new Promise<void>((resolve) => { release = resolve; }) });
-    releases.push(release);
-    return { running, release };
+    const waiting = gate(t);
+    held.set(id, waiting);
+    return waiting;
   }
   return { store, backend, holdDrop };
 }
@@ -78,10 +81,17 @@ async function setup(t: TestContext) {
     backend: source.backend, secrets: nodeSecrets({ value: () => undefined, names: () => [] }), log: () => undefined,
   });
   t.after(() => holder.close());
+  let whoisHeld: ReturnType<typeof gate> | null = null;
   const probe = await startProbe({
     node, host: "127.0.0.1", port: 0, auth: { controlPlane, peers: [peer] },
     // The holder answers as the configured peer, and every other caller is the control plane.
-    whois: async (_address, port) => port === holder.port ? peer : controlPlane,
+    async whois(_address, port) {
+      if (port === holder.port) return peer;
+      const held = whoisHeld;
+      whoisHeld = null;
+      await held?.pass();
+      return controlPlane;
+    },
     peerAddress: () => ({ host: "127.0.0.1", port: holder.port }),
     backend: local.backend, secrets: nodeSecrets({ value: () => undefined, names: () => [] }), log: () => undefined,
   });
@@ -100,7 +110,9 @@ async function setup(t: TestContext) {
     }
   };
   const holds = async (id: BundleId) => (await local.store.list()).includes(id) && existsSync(join(local.store.path(id), bundleArchive));
-  return { client, local, put, fetch, holds };
+  /** Holds the next request from the control plane in its whois. */
+  const holdWhois = () => (whoisHeld = gate(t));
+  return { client, local, put, fetch, holds, holdWhois };
 }
 
 /** Settles once the held delete runs, and fails if the request ends without reaching it. */
@@ -157,18 +169,33 @@ test("a drop request that arrives after the put deletes the bundle, while an old
   assert.equal((await older).outcomes[second]?.state, "skipped");
 });
 
-test("a put beside the running delete of the same bundle waits for it, then imports it again, so the node holds what the put answered for", async (t) => {
-  const { client, local, put, holds } = await setup(t);
+for (const how of ["put", "copy from a peer"] as const) {
+  test(`a ${how} beside the running delete of the same bundle waits for it, then imports it again, so the node holds what it answered for`, async (t) => {
+    const { client, local, put, fetch, holds } = await setup(t);
+    await put(second);
+    const secondDrop = local.holdDrop(second);
+    const dropping = client.dropArtifacts([second]);
+    await deleteRunning(secondDrop, dropping);
+    let answered = false;
+    const asking = (how === "put" ? put(second) : fetch(second).then((status) => assert.equal(status.state, "succeeded"))).then(() => { answered = true; });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(answered, false, "it waits for the delete already running");
+    secondDrop.release();
+    await asking;
+    assert.equal((await dropping).outcomes[second]?.state, "deleted");
+    assert.equal(await holds(second), true, "the delete ran first and the bundle was imported after it");
+  });
+}
+
+test("a drop request still waiting to learn its caller skips a bundle put meanwhile", async (t) => {
+  const { client, put, holds, holdWhois } = await setup(t);
   await put(second);
-  const secondDrop = local.holdDrop(second);
+  const whois = holdWhois();
   const dropping = client.dropArtifacts([second]);
-  await deleteRunning(secondDrop, dropping);
-  let answered = false;
-  const putting = put(second).then(() => { answered = true; });
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(answered, false, "the put waits for the delete already running");
-  secondDrop.release();
-  await putting;
-  assert.equal((await dropping).outcomes[second]?.state, "deleted");
-  assert.equal(await holds(second), true, "the delete ran first and the put imported the bundle after it");
+  await whois.running;
+  await put(second);
+  whois.release();
+  const skipped = (await dropping).outcomes[second];
+  assert.ok(skipped?.state === "skipped" && putAgain.test(skipped.reason), JSON.stringify(skipped));
+  assert.equal(await holds(second), true);
 });

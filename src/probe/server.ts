@@ -132,6 +132,8 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   const pylons = createPylonStates({ backend, log, redacted });
   const serve = previews ?? noPreviews;
   const cleanup = artifactCleanup(backend.artifacts, log);
+  /** Each drop request's fence, which handle opens as the request arrives and closes once its handler ends. */
+  const dropsArrived = new WeakMap<IncomingMessage, ReturnType<typeof cleanup.arrived>>();
   const deps: ProbeDeps = {
     backend,
     secrets: options.secrets,
@@ -470,7 +472,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       } catch (err) {
         return send(res, 400, `a cleanup names the artifacts to delete, as {"drop": [...]}: ${(err as Error).message}`);
       }
-      const outcomes = await cleanup.drop(asked.drop);
+      const outcomes = await dropsArrived.get(req)!.drop(asked.drop);
       void publishSnapshot();
       return send(res, 200, JSON.stringify({ outcomes }), "application/json");
     },
@@ -482,11 +484,18 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     if (answerLocalHealth(req, res, () => ({ commit: runningCommit }))) return;
-    const routed = await routeOf(req, new URL(req.url ?? "/", "http://probe").pathname);
-    if ("status" in routed) return send(res, routed.status, routed.reason);
-    // routeOf reaches an upgrade route only for an upgrade, and gives each route the parameters its path names.
-    const handler = handlers[routed.name as HttpRouteName] as (req: IncomingMessage, res: ServerResponse, params: Readonly<Record<string, string>>) => Promise<unknown> | void;
-    return handler(req, res, routed.params);
+    const path = new URL(req.url ?? "/", "http://probe").pathname;
+    const drop = req.method === probeRoutes.dropArtifacts.method && path === probeRoutes.dropArtifacts.path ? cleanup.arrived() : null;
+    if (drop !== null) dropsArrived.set(req, drop);
+    try {
+      const routed = await routeOf(req, path);
+      if ("status" in routed) return send(res, routed.status, routed.reason);
+      // routeOf reaches an upgrade route only for an upgrade, and gives each route the parameters its path names.
+      const handler = handlers[routed.name as HttpRouteName] as (req: IncomingMessage, res: ServerResponse, params: Readonly<Record<string, string>>) => Promise<unknown> | void;
+      return await handler(req, res, routed.params);
+    } finally {
+      drop?.end();
+    }
   }
 
   /** GET /v1/pylons/{id}/stream. The guest process starts before the 101, so a pylon that cannot run it gets an HTTP error instead. */

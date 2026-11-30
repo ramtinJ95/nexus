@@ -57,28 +57,33 @@ export function artifactCleanup(artifacts: VmBackend["artifacts"], log: (message
       return { artifacts: sized.filter((a): a is { id: PortableArtifactId; bytes: number } => a.bytes !== null) };
     },
     /**
-     * POST /v1/cleanup. The backend refuses an artifact a pylon, a template or a create still needs, which leaves it
-     * skipped with the refusal. One the node was asked to hold after the request arrived is skipped too.
+     * POST /v1/cleanup, from the moment the request reaches the probe, before its caller is known or its body read. The
+     * control plane may give up on it in either wait. `end` runs once the request is answered or fails.
      */
-    async drop(ids: readonly PortableArtifactId[]): Promise<Record<string, DeleteOutcome>> {
+    arrived() {
       const held = new Set<PortableArtifactId>();
       heldSince.add(held);
-      try {
-        const outcomes: Record<string, DeleteOutcome> = {};
-        for (const id of new Set(ids)) {
-          outcomes[id] = held.has(id)
-            ? { state: "skipped", reason: `${id} was put on this node again after the request to delete it arrived` }
-            : await (deleting.get(id) ?? dropOnce(id));
-        }
-        return outcomes;
-      } finally {
-        heldSince.delete(held);
-      }
+      return {
+        /**
+         * The backend refuses an artifact a pylon, a template or a create still needs, which leaves it skipped with the
+         * refusal. One the node was asked to hold after the request arrived is skipped too.
+         */
+        async drop(ids: readonly PortableArtifactId[]): Promise<Record<string, DeleteOutcome>> {
+          const outcomes: Record<string, DeleteOutcome> = {};
+          for (const id of new Set(ids)) {
+            outcomes[id] = held.has(id)
+              ? { state: "skipped", reason: `${id} was put on this node again after the request to delete it arrived` }
+              : await (deleting.get(id) ?? dropOnce(id));
+          }
+          return outcomes;
+        },
+        end: () => void heldSince.delete(held),
+      };
     },
     /**
      * A bundle put or a copy from a peer asks the node to hold `id`, whether it holds it already or not. No drop request
-     * in flight deletes it after this. A delete of it already running ends first, so the caller then finds it absent and
-     * imports it rather than answer for a copy that is about to go.
+     * in flight deletes it after this. A delete of it already running ends first, so the caller then reads the node again
+     * and imports it if it went, rather than answer for a copy that is about to go.
      */
     async hold(id: PortableArtifactId): Promise<void> {
       for (const held of heldSince) held.add(id);
