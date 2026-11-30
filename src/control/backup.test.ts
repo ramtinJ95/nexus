@@ -471,6 +471,8 @@ test("a restore replaces a linked folder without following it, and a rerun after
   // with a later person's tokens, and a staged setups folder.
   await writeFile(join(p.people, "dave.json"), '{"claude":"dave-token"}\n');
   await rename(p.people, join(p.state, ".people.old-0b6a3c1e-2f4d-4e5a-9b7c-1d2e3f4a5b6c"));
+  await mkdir(join(p.state, ".people.old-0b6a3c1e-2f4d-4e5a-9b7c-1d2e3f4a5b6c", "dave.bundles", "deeper"), { recursive: true });
+  await symlink(elsewhere, join(p.state, ".people.old-0b6a3c1e-2f4d-4e5a-9b7c-1d2e3f4a5b6c", "dave.bundles", "deeper", "linked"));
   await mkdir(join(p.state, ".setups.restore-7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"));
 
   await restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped });

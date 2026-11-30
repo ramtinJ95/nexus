@@ -230,7 +230,8 @@ async function walkFolder(path: string, visit: (rel: string, at: string) => Prom
         continue;
       }
       const sub = await open(within(held, entry.name), directory).catch((err: NodeJS.ErrnoException) => {
-        throw err.code === "ELOOP" ? new Error(`${join(path, name)} is not a directory`) : err.code === "ENOENT" || err.code === "ENOTDIR" ? new Changed() : err;
+        // Gone or swapped for a link since the listing. The next copy lists a link as a file and refuses it.
+        throw ["ENOENT", "ENOTDIR", "ELOOP"].includes(err.code!) ? new Changed() : err;
       });
       try {
         await walk(sub, name);
@@ -433,45 +434,48 @@ const leftOver = (name: string) => new RegExp(`^\\.${name}\\.(restore|old)-[0-9a
 async function stageFolder(dir: string, folder: Folder & { dir: NonNullable<Folder["dir"]> }, entries: Entry[]): Promise<string> {
   const stage = join(dirname(folder.path), `.${basename(folder.path)}.restore-${randomUUID()}`);
   await mkdir(stage, { mode: 0o700 });
+  const held = await open(stage, directory);
+  const facts = await held.stat();
+  // Only root makes a directory root owns, so an empty one of root's at the name is the one just made.
+  const ours = facts.uid === process.getuid!() && (await readdir(within(held))).length === 0;
   try {
-    const held = await open(stage, directory);
-    try {
-      const facts = await held.stat();
-      if (facts.uid !== process.getuid!() || (facts.mode & 0o777) !== 0o700 || (await readdir(within(held))).length > 0) {
-        throw new Error(`${stage} was replaced as it was made, so the restore stops`);
+    if (!ours) throw new Error(`${stage} was replaced as it was made, so the restore stops`);
+    const dirs = new Set<string>();
+    for (const entry of entries) {
+      const rel = relative(folder.path, entry.path);
+      for (let up = dirname(rel); up !== "."; up = dirname(up)) dirs.add(up);
+      await mkdir(within(held, dirname(rel)), { recursive: true, mode: 0o700 });
+      const file = await open(within(held, rel), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      try {
+        await file.writeFile(createReadStream(join(dir, entry.name)));
+        await file.chown(entry.uid, entry.gid);
+        await file.chmod(entry.mode);
+        await file.sync();
+      } finally {
+        await file.close();
       }
-      const dirs = new Set<string>();
-      for (const entry of entries) {
-        const rel = relative(folder.path, entry.path);
-        for (let up = dirname(rel); up !== "."; up = dirname(up)) dirs.add(up);
-        await mkdir(within(held, dirname(rel)), { recursive: true, mode: 0o700 });
-        const file = await open(within(held, rel), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-        try {
-          await file.writeFile(createReadStream(join(dir, entry.name)));
-          await file.chown(entry.uid, entry.gid);
-          await file.chmod(entry.mode);
-          await file.sync();
-        } finally {
-          await file.close();
-        }
-      }
-      for (const rel of dirs) {
-        const sub = await open(within(held, rel), directory);
-        try {
-          await sub.chown(folder.dir.uid, folder.dir.gid);
-          await sub.chmod(folder.dir.mode);
-        } finally {
-          await sub.close();
-        }
-      }
-      await held.chown(folder.dir.uid, folder.dir.gid);
-      await held.chmod(folder.dir.mode);
-    } finally {
-      await held.close();
     }
+    for (const rel of dirs) {
+      const sub = await open(within(held, rel), directory);
+      try {
+        await sub.chown(folder.dir.uid, folder.dir.gid);
+        await sub.chmod(folder.dir.mode);
+      } finally {
+        await sub.close();
+      }
+    }
+    await held.chown(folder.dir.uid, folder.dir.gid);
+    await held.chmod(folder.dir.mode);
   } catch (err) {
-    await discard(stage);
+    if (ours) {
+      await own(held);
+      await empty(held);
+      const at = await lstat(stage).catch(missing);
+      if (at !== null && at.dev === facts.dev && at.ino === facts.ino) await rmdir(stage);
+    }
     throw err;
+  } finally {
+    await held.close();
   }
   return stage;
 }
@@ -551,8 +555,8 @@ export async function restore(options: { root: string; name: string; unitState: 
       stages.push({ path: folder.path, stage: facts === null ? null : await stageFolder(dir, { ...folder, dir: facts }, held(folder)) });
     }
   } catch (err) {
-    for (const { partial } of staged) await rm(partial, { force: true });
-    for (const { stage } of stages) if (stage !== null) await discard(stage);
+    for (const { stage } of stages) if (stage !== null) await discard(stage).catch(() => {});
+    for (const { partial } of staged) await rm(partial, { force: true }).catch(() => {});
     throw err;
   }
   for (const { entry, partial } of staged) {
