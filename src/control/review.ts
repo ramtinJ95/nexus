@@ -942,6 +942,9 @@ export function reviewLoop(deps: ReviewDeps) {
   }
 
   async function step(r: Review): Promise<Review> {
+    // Saved before the step awaits anything, so a pylon that leaves the line meanwhile counts from then.
+    const seen = marked(r);
+    if (seen !== r) return seen;
     // The person is asked once the holds are known, whatever the phase waits on, and a failed read only delays it.
     const ready = await askHolds(r).then((ready) => {
       retried.ok(`${r.id} holds`);

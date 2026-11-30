@@ -7201,3 +7201,17 @@ test("on a shared install a review keeps the line's mark while it runs and none 
   assert.equal(g.review().phase.kind, "approved");
   assert.equal("lineLeft" in g.review(), false, "approved");
 });
+
+test("on a shared install a reviewer that waits in line again between passes and leaves while a pass reads it gets 3 hours from then", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  r.plan();
+  assert.equal(r.inLine(), true);
+  r.whileHearing(() => { r.holdFor("alice has no Claude login"); });
+  await r.after(2 * 60 * 60_000);
+  assert.equal(r.inLine(), false);
+  assert.equal(r.phase().kind, "reviewing", "the pass saw it in line before it left, so its hours count from then");
+});
