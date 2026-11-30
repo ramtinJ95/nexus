@@ -17,8 +17,8 @@ Group=root
 Environment=PATH=/usr/local/bin:/usr/bin
 ExecStart=/usr/bin/env node /opt/nexus/control-current/src/control/backup.ts backup /etc/nexus/control.json
 UMask=0077
-# ReadWritePaths refuses a path that does not exist, so the directory is made outside the sandbox before the first run.
-ExecStartPre=+/usr/bin/env mkdir -p -m 0700 /var/backups/nexus
+# ReadWritePaths refuses a path that does not exist, and systemd 259 builds the sandbox before any command of the unit
+# runs, so the unit cannot make /var/backups/nexus itself. prepare_control in deploy/release.sh makes it.
 StateDirectory=nexus-backup
 StateDirectoryMode=0755
 ReadWritePaths=/var/backups/nexus /var/lib/nexus-control
