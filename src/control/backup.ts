@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream, type Stats } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
@@ -95,8 +95,8 @@ async function sha256(path: string): Promise<string> {
  * sources, so a link it swaps in after a check by path would land a file only root may read in the backup. O_NONBLOCK
  * keeps a FIFO swapped in from holding the open.
  */
-async function openSource(path: string): Promise<{ file: FileHandle; facts: Stats }> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((err: NodeJS.ErrnoException) => {
+async function openSource(path: string, at = path): Promise<{ file: FileHandle; facts: Stats }> {
+  const file = await open(at, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((err: NodeJS.ErrnoException) => {
     const message = err.code === "ENOENT" ? `${path} is missing` : err.code === "ELOOP" ? `${path} is not a regular file` : `${path} does not open: ${err.message}`;
     throw Object.assign(new Error(message), { code: err.code });
   });
@@ -170,9 +170,9 @@ export async function backup(options: { config: ControlPlaneConfig; root: string
   return dir;
 }
 
-/** Copies one source into the backup `dir`, and returns its manifest entry and the facts of the file it read. */
-async function copySource(dir: string, source: Source): Promise<{ entry: Entry; facts: Stats }> {
-  const { file, facts } = await openSource(source.path);
+/** Copies one source, opened at `at`, into the backup `dir`, and returns its manifest entry and the facts of the file it read. */
+async function copySource(dir: string, source: Source, at = source.path): Promise<{ entry: Entry; facts: Stats }> {
+  const { file, facts } = await openSource(source.path, at);
   const copy = join(dir, source.name);
   try {
     await mkdir(dirname(copy), { recursive: true, mode: 0o700 });
@@ -204,58 +204,77 @@ class Changed extends Error {}
 const tries = 3;
 const identity = (facts: Stats) => `${facts.dev}:${facts.ino}:${facts.ctimeMs}:${facts.size}`;
 const missing = (err: NodeJS.ErrnoException) => err.code === "ENOENT" ? null : Promise.reject(err);
+const directory = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+/** A path that reaches into the directory `held` holds, wherever it has been renamed to since. */
+const within = (held: FileHandle, rel = "") => join(`/proc/self/fd/${held.fd}`, rel);
 
 /**
- * The folder at `path` and each file under it, by path relative to it, with what identifies that version of the file.
- * It descends only into directories, never through a link. A store writes `<file>.<uuid>.partial` and renames it over
- * the file, so a `.partial` is a write in progress and never a stored state, and is left out.
+ * Visits each file under the folder at `path`, by its path relative to the folder and a path that reaches it through
+ * the open directory above it, and returns the folder's facts, or null when it is missing. It opens each directory
+ * without following a link and reads only through it, so a link swapped in for a directory is never followed. A store
+ * writes `<file>.<uuid>.partial` and renames it over the file, so a `.partial` is a write in progress and never a
+ * stored state, and is left out.
  */
-async function listFolder(path: string): Promise<{ dir: Stats | null; files: Map<string, string> }> {
-  const dir = await lstat(path).catch(missing);
-  if (dir === null) return { dir, files: new Map() };
-  if (!dir.isDirectory()) throw new Error(`${path} is not a directory`);
-  const files = new Map<string, string>();
-  const walk = async (rel: string) => {
-    const found = await readdir(join(path, rel), { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
-      throw err.code === "ENOENT" ? new Changed() : err;
-    });
+async function walkFolder(path: string, visit: (rel: string, at: string) => Promise<void>): Promise<Stats | null> {
+  const top = await open(path, directory).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return null;
+    throw err.code === "ELOOP" || err.code === "ENOTDIR" ? new Error(`${path} is not a directory`) : err;
+  });
+  if (top === null) return null;
+  const walk = async (held: FileHandle, rel: string) => {
+    const found = (await readdir(within(held), { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : 1);
     for (const entry of found) {
       const name = join(rel, entry.name);
-      if (entry.isDirectory()) await walk(name);
-      else if (!entry.name.endsWith(".partial")) {
-        const facts = await lstat(join(path, name)).catch(missing);
-        if (facts !== null) files.set(name, identity(facts));
+      if (!entry.isDirectory()) {
+        if (!entry.name.endsWith(".partial")) await visit(name, within(held, entry.name));
+        continue;
+      }
+      const sub = await open(within(held, entry.name), directory).catch((err: NodeJS.ErrnoException) => {
+        throw err.code === "ELOOP" ? new Error(`${join(path, name)} is not a directory`) : err.code === "ENOENT" || err.code === "ENOTDIR" ? new Changed() : err;
+      });
+      try {
+        await walk(sub, name);
+      } finally {
+        await sub.close();
       }
     }
   };
-  await walk("");
-  return { dir, files: new Map([...files].sort(([a], [b]) => a < b ? -1 : 1)) };
+  try {
+    await walk(top, "");
+    return await top.stat();
+  } finally {
+    await top.close();
+  }
 }
 
 /**
  * Copies every file under a folder, as it copies any other source, so a link or a FIFO is refused. The control plane
  * writes these while the backup runs, but only by renaming a whole new file over the old one, so each copy is one whole
- * version. The folder is listed again after the copy, and when any file was replaced, added or removed meanwhile, the
- * copy starts again, so a person's setup never names a bundle the backup does not hold.
+ * version. The folder is walked again after the copy, and when any file was replaced, added or removed meanwhile, the
+ * copy starts again. When nothing was, every copied version stood together between the two walks, so a person's setup
+ * never names a bundle the backup does not hold.
  */
 async function copyFolder(dir: string, folder: { name: Folder["name"]; path: string }): Promise<{ record: Folder; entries: Entry[] }> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const before = await listFolder(folder.path);
+      const copied = new Map<string, string>();
       const entries: Entry[] = [];
-      for (const [rel, version] of before.files) {
+      const facts = await walkFolder(folder.path, async (rel, at) => {
         const source: Source = { name: join(folder.name, rel), path: join(folder.path, rel), kind: "file" };
-        const { entry, facts } = await copySource(dir, source).catch((err: NodeJS.ErrnoException) => {
+        const { entry, facts } = await copySource(dir, source, at).catch((err: NodeJS.ErrnoException) => {
           throw err.code === "ENOENT" ? new Changed() : err;
         });
-        if (identity(facts) !== version) throw new Changed();
+        copied.set(rel, identity(facts));
         entries.push(entry);
-      }
-      const after = await listFolder(folder.path);
-      const same = (before.dir === null) === (after.dir === null) && before.dir?.ino === after.dir?.ino
-        && before.files.size === after.files.size && [...before.files].every(([rel, version]) => after.files.get(rel) === version);
+      });
+      const after = new Map<string, string>();
+      const again = await walkFolder(folder.path, async (rel, at) => {
+        const facts = await lstat(at).catch(missing);
+        if (facts !== null) after.set(rel, identity(facts));
+      });
+      const same = (facts === null ? again === null : again !== null && identity(facts) === identity(again))
+        && copied.size === after.size && [...copied].every(([rel, version]) => after.get(rel) === version);
       if (!same) throw new Changed();
-      const { dir: facts } = before;
       return { record: { ...folder, dir: facts === null ? null : { mode: facts.mode & 0o7777, uid: facts.uid, gid: facts.gid } }, entries };
     } catch (err) {
       if (!(err instanceof Changed)) throw err;
@@ -302,6 +321,13 @@ export async function verify(dir: string): Promise<Verdict> {
     .map((e) => relative(dir, join(e.parentPath, e.name)));
   const unnamed = present.filter((name) => name !== manifestFile && !named.has(name));
   if (unnamed.length > 0) return { ok: false, reason: `the manifest does not name ${unnamed.join(", ")}` };
+  for (const folder of manifest.folders ?? []) {
+    for (const entry of manifest.entries.filter((e) => e.name.startsWith(`${folder.name}/`))) {
+      const rel = entry.name.slice(folder.name.length + 1);
+      if (rel.split("/").includes("..") || entry.path !== join(folder.path, rel)) return { ok: false, reason: `${entry.name} is not under ${folder.path}` };
+      if (folder.dir === null) return { ok: false, reason: `${entry.name} is in ${folder.path}, which the manifest says was missing` };
+    }
+  }
   for (const entry of manifest.entries) {
     const copy = join(dir, entry.name);
     const facts = await lstat(copy).catch(() => undefined);
@@ -354,31 +380,40 @@ export async function runBackup(options: { configPath: string; root: string; etc
   return dir;
 }
 
-/**
- * Opens the directory at `path` and refuses it unless the kernel's path of the open directory is `path`. The control
- * plane's user owns the folder a restore works in as root, and can rename what is in it, so the restore reaches into
- * a directory it made or took only through `within` the open one, wherever it is renamed to.
- */
-async function openHere(path: string): Promise<FileHandle> {
-  const held = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-  if (await readlink(`/proc/self/fd/${held.fd}`) !== path) {
-    await held.close();
-    throw new Error(`${path} leads elsewhere through a link, so the restore stops`);
-  }
-  return held;
+/** Gives the directory `held` holds to the restore's user alone, root on a host, so its old owner can change nothing in it. */
+async function own(held: FileHandle) {
+  await held.chown(process.getuid!(), process.getgid!());
+  await held.chmod(0o700);
 }
-const within = (held: FileHandle, rel = "") => join(`/proc/self/fd/${held.fd}`, rel);
 
-/** Gives a directory to the restore's user alone, root on a host, so its old owner can no longer change what is in it, then removes it. */
+/** Removes everything in the directory `held` holds, taking each directory in it before reading it, never by a path a link could redirect. */
+async function empty(held: FileHandle) {
+  for (const entry of await readdir(within(held), { withFileTypes: true })) {
+    const at = within(held, entry.name);
+    if (!entry.isDirectory()) {
+      await unlink(at);
+      continue;
+    }
+    const sub = await open(at, directory);
+    try {
+      await own(sub);
+      await empty(sub);
+    } finally {
+      await sub.close();
+    }
+    await rmdir(at);
+  }
+}
+
+/** Removes what is at `path`. A directory the control plane's user owned is taken first, so it cannot steer the removal through a link. */
 async function discard(path: string) {
-  const facts = await lstat(path).catch(missing);
-  if (facts === null) return;
-  if (!facts.isDirectory()) return void await rm(path, { force: true });
-  const held = await openHere(path);
+  const held = await open(path, directory).catch((err: NodeJS.ErrnoException) =>
+    err.code === "ENOENT" ? null : err.code === "ELOOP" || err.code === "ENOTDIR" ? "not a directory" as const : Promise.reject(err));
+  if (held === null) return;
+  if (held === "not a directory") return void await rm(path, { force: true });
   try {
-    await held.chown(process.getuid!(), process.getgid!());
-    await held.chmod(0o700);
-    for (const name of await readdir(within(held))) await rm(within(held, name), { recursive: true, force: true });
+    await own(held);
+    await empty(held);
   } finally {
     await held.close();
   }
@@ -391,41 +426,52 @@ const leftOver = (name: string) => new RegExp(`^\\.${name}\\.(restore|old)-[0-9a
 
 /**
  * Writes the backup's copy of a folder beside it, each file with its recorded mode and owner and each directory with
- * the folder's, and returns where. The staged directory is root's alone until everything in it is written.
+ * the folder's, and returns where. The control plane's user owns the directory it is staged in, and could rename the
+ * new stage away and put its own directory there, so the stage is opened once, refused unless it is the restore's own
+ * empty directory, and written only through that open directory. It is the restore's alone until everything is written.
  */
 async function stageFolder(dir: string, folder: Folder & { dir: NonNullable<Folder["dir"]> }, entries: Entry[]): Promise<string> {
-  const stage = join(await realpath(dirname(folder.path)), `.${basename(folder.path)}.restore-${randomUUID()}`);
+  const stage = join(dirname(folder.path), `.${basename(folder.path)}.restore-${randomUUID()}`);
   await mkdir(stage, { mode: 0o700 });
-  const held = await openHere(stage);
   try {
-    const dirs = new Set<string>();
-    for (const entry of entries) {
-      const rel = relative(folder.path, entry.path);
-      for (let up = dirname(rel); up !== "."; up = dirname(up)) dirs.add(up);
-      await mkdir(within(held, dirname(rel)), { recursive: true, mode: 0o700 });
-      const file = await open(within(held, rel), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      try {
-        await file.writeFile(createReadStream(join(dir, entry.name)));
-        await file.chown(entry.uid, entry.gid);
-        await file.chmod(entry.mode);
-        await file.sync();
-      } finally {
-        await file.close();
+    const held = await open(stage, directory);
+    try {
+      const facts = await held.stat();
+      if (facts.uid !== process.getuid!() || (facts.mode & 0o777) !== 0o700 || (await readdir(within(held))).length > 0) {
+        throw new Error(`${stage} was replaced as it was made, so the restore stops`);
       }
-    }
-    for (const rel of dirs) {
-      const sub = await open(within(held, rel), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      try {
-        await sub.chown(folder.dir.uid, folder.dir.gid);
-        await sub.chmod(folder.dir.mode);
-      } finally {
-        await sub.close();
+      const dirs = new Set<string>();
+      for (const entry of entries) {
+        const rel = relative(folder.path, entry.path);
+        for (let up = dirname(rel); up !== "."; up = dirname(up)) dirs.add(up);
+        await mkdir(within(held, dirname(rel)), { recursive: true, mode: 0o700 });
+        const file = await open(within(held, rel), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        try {
+          await file.writeFile(createReadStream(join(dir, entry.name)));
+          await file.chown(entry.uid, entry.gid);
+          await file.chmod(entry.mode);
+          await file.sync();
+        } finally {
+          await file.close();
+        }
       }
+      for (const rel of dirs) {
+        const sub = await open(within(held, rel), directory);
+        try {
+          await sub.chown(folder.dir.uid, folder.dir.gid);
+          await sub.chmod(folder.dir.mode);
+        } finally {
+          await sub.close();
+        }
+      }
+      await held.chown(folder.dir.uid, folder.dir.gid);
+      await held.chmod(folder.dir.mode);
+    } finally {
+      await held.close();
     }
-    await held.chown(folder.dir.uid, folder.dir.gid);
-    await held.chmod(folder.dir.mode);
-  } finally {
-    await held.close();
+  } catch (err) {
+    await discard(stage);
+    throw err;
   }
   return stage;
 }
@@ -436,7 +482,7 @@ async function stageFolder(dir: string, folder: Folder & { dir: NonNullable<Fold
  * first step removes, and that restore stages the folder again.
  */
 async function swapFolder(path: string, stage: string | null) {
-  const aside = join(await realpath(dirname(path)), `.${basename(path)}.old-${randomUUID()}`);
+  const aside = join(dirname(path), `.${basename(path)}.old-${randomUUID()}`);
   const moved = await rename(path, aside).then(() => true, (err: NodeJS.ErrnoException) => err.code === "ENOENT" ? false : Promise.reject(err));
   if (stage !== null) await rename(stage, path);
   if (moved) await discard(aside);
@@ -473,17 +519,14 @@ export async function restore(options: { root: string; name: string; unitState: 
   }
   for (const folder of manifest.folders ?? []) {
     if (!(await stat(dirname(folder.path)).catch(() => undefined))?.isDirectory()) throw new Error(`${dirname(folder.path)} is missing. Install the control role first`);
-    for (const entry of held(folder)) {
-      if (entry.path !== join(folder.path, entry.name.slice(folder.name.length + 1))) throw new Error(`${entry.name} is not under ${folder.path}, so the backup is not restored`);
-    }
-    if (folder.dir === null && held(folder).length > 0) throw new Error(`the backup holds files under ${folder.path} but not the folder, so it is not restored`);
   }
   // A crash of an earlier restore leaves a staged folder or the old one set aside, which may hold the tokens of a person
-  // the backup does not have.
-  for (const folder of manifest.folders ?? []) {
-    const parent = await realpath(dirname(folder.path));
+  // the backup does not have. A backup taken before backups held the folders removes these too.
+  const credentials = manifest.entries.find((e) => e.name === "harness-credentials.json")!.path;
+  for (const folder of folders(credentials)) {
     const left = leftOver(basename(folder.path));
-    for (const name of await readdir(parent)) if (left.test(name)) await discard(join(parent, name));
+    const names = await readdir(dirname(folder.path)).catch(missing) ?? [];
+    for (const name of names) if (left.test(name)) await discard(join(dirname(folder.path), name));
   }
   // Every file and folder is staged before any target changes, so a failure here leaves the control plane's state as it was.
   const staged: { entry: Entry; partial: string }[] = [];
@@ -518,7 +561,6 @@ export async function restore(options: { root: string; name: string; unitState: 
     await rename(partial, entry.path);
   }
   for (const { path, stage } of stages) await swapFolder(path, stage);
-  const credentials = manifest.entries.find((e) => e.name === "harness-credentials.json")!.path;
   return { manifest, untouched: manifest.folders === undefined ? folders(credentials).map((f) => f.path) : [] };
 }
 

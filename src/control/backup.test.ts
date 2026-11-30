@@ -425,8 +425,12 @@ test("a restore of a backup taken before backups held people and setups leaves b
   await writeFile(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   await m.stop();
   await twoPeople(m);
+  const crashed = join(p.state, ".people.old-0b6a3c1e-2f4d-4e5a-9b7c-1d2e3f4a5b6c");
+  await mkdir(crashed);
+  await writeFile(join(crashed, "dave.json"), '{"claude":"dave-token"}\n');
   const restored = await restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped });
   assert.deepEqual(restored.untouched, [p.people, p.setups]);
+  assert.deepEqual((await readdir(p.state)).filter((f) => f.startsWith(".")), [], "an earlier crashed restore's folder is removed");
   assert.deepEqual((await readdir(p.people)).sort(), ["alice.json", "bob.json"]);
   assert.deepEqual((await readdir(join(p.setups, "alice.bundles"))), ["b1.json.gz"]);
 });
@@ -512,4 +516,39 @@ test("a backup taken while a person syncs holds each setup with the bundle it na
   syncing = false;
   await syncs;
   assert.ok(outcomes.includes("held"), outcomes.join(" "));
+});
+
+test("a backup whose manifest puts a person's file outside its folder, or in a folder it says was missing, does not verify", async (t) => {
+  const m = await controlPlane(t);
+  await twoPeople(m);
+  const dir = await m.run(m.day(1));
+  const good = await manifestOf(dir);
+  const rewrite = async (edit: (manifest: { entries: Listed[]; folders?: { name: string; dir: unknown }[] }) => void) => {
+    const manifest = structuredClone(good) as { entries: Listed[]; folders?: { name: string; dir: unknown }[] };
+    edit(manifest);
+    await writeFile(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    return verify(dir);
+  };
+  const outside = await rewrite((manifest) => { manifest.entries.find((e) => e.name === "people/bob.json")!.path = join(m.etc, "bob.json"); });
+  assert.deepEqual(outside, { ok: false, reason: `people/bob.json is not under ${join(m.dir, "var-lib-nexus-control", "people")}` });
+  const missingFolder = await rewrite((manifest) => { manifest.folders!.find((f) => f.name === "people")!.dir = null; });
+  assert.equal(missingFolder.ok, false);
+  assert.match((missingFolder as { reason: string }).reason, /people\/alice\.json is in .*people, which the manifest says was missing/);
+  await m.stop();
+  await assert.rejects(restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped }), /does not verify/);
+});
+
+test("a restore that fails while it stages a folder leaves both folders as they were and nothing staged", { skip: process.getuid!() === 0 && "root may give a file to any owner" }, async (t) => {
+  const m = await controlPlane(t);
+  const p = await twoPeople(m);
+  const dir = await m.run(m.day(1));
+  const manifest = await manifestOf(dir);
+  manifest.entries.find((e) => e.name === "setups/alice.json")!.uid = 0;
+  await writeFile(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  await m.stop();
+  await writeFile(join(p.people, "dave.json"), '{"claude":"dave-token"}\n');
+  await assert.rejects(restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped }), /EPERM/);
+  assert.deepEqual((await readdir(p.people)).sort(), ["alice.json", "bob.json", "dave.json"]);
+  assert.deepEqual((await readdir(p.setups)).sort(), ["alice.bundles", "alice.json"]);
+  assert.deepEqual((await readdir(p.state)).filter((f) => f.startsWith(".")), [], "no staged folder or file is left");
 });
