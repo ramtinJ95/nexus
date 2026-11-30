@@ -294,7 +294,7 @@ sudo qemu-img convert -O raw /var/lib/nexus/artifacts/<template>/disk.qcow2 /var
 sudo grep -a -c -F -- "$TOKEN" /var/tmp/tpl.raw; sudo rm /var/tmp/tpl.raw
 ```
 
-- [ ] In the second pylon, `git push origin HEAD:mp-35-check` works with its owner's own token, and `env | grep GH_TOKEN` shows a placeholder, not the token.
+- [ ] In the second pylon, `git push origin HEAD:mp-35-check` works with its owner's own token, and `env | grep GH_TOKEN` shows a placeholder, not the token. Run both through `nexus exec <thread> "bash -lc '...'"`, because `nexus exec` alone reads no profile and so has no token.
 
 Afterwards remove the project, delete the branch `mp-35-check`, and revoke the token, or keep it as the node's read-only `GH_TOKEN` and say so.
 
@@ -314,12 +314,14 @@ By hand, the steps are these. Alice runs `nexus login chatgpt`, opens the URL it
 nexus login chatgpt
 nexus logins
 nexus start --project <project> --claude "codex check"
-nexus exec <alice's thread> 'cd ~/workspace/repo && codex exec --skip-git-repo-check -s read-only "Reply with the single word: pong" </dev/null'
+nexus exec <alice's thread> "bash -lc 'cd ~/workspace/repo && codex exec --skip-git-repo-check -s read-only \"Reply with the single word: pong\" </dev/null'"
 ```
 
+`nexus exec` runs its line with `sh -c`, which reads no profile, and a pylon gets its tokens from its profile. So each line of this check that uses `NEXUS_CHATGPT_TOKEN` runs inside `bash -lc '...'`, as the script does.
+
 - [ ] `nexus logins` shows `chatgpt` as `set`, and Codex answers `pong`.
-- [ ] The token readable inside alice's guest is the placeholder: `nexus exec <alice's thread> 'v=$NEXUS_CHATGPT_TOKEN; echo ${#v} $(printf %s "$v" | tr -cd . | wc -c)'` prints a length and a dot count that is not 2, so it is no JWT, and `~/.codex` holds no JWT.
-- [ ] Bob's pylon holds no ChatGPT token: from it, `curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $NEXUS_CHATGPT_TOKEN" https://api.openai.com/v1/models` prints `401`, and the same from alice's prints `200`.
+- [ ] The token readable inside alice's guest is the placeholder: `nexus exec <alice's thread> "bash -lc 'v=\$NEXUS_CHATGPT_TOKEN; echo \${#v} \$(printf %s \"\$v\" | tr -cd . | wc -c)'"` prints a length and a dot count that is not 2, so it is no JWT, and `~/.codex` holds no JWT.
+- [ ] Bob's pylon holds no ChatGPT token: from a login shell in it, `curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $NEXUS_CHATGPT_TOKEN" https://api.openai.com/v1/models` prints `401`, and the same from alice's prints `200`.
 - [ ] Once the control plane's log says `refreshed <alice>'s ChatGPT login`, a second question to Codex in her pylon still gets `pong`. The token's lifetime is not known, so this wait can be long.
 
 Afterwards alice runs `nexus logout chatgpt`, or keeps her login and says so.
