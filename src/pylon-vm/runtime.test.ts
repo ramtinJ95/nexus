@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fakeVm, type WritePhase } from "./fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
-import { loadKvm, readIntent, reportResume, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
+import { loadKvm, qcow2VirtualSizeBytes, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
 import { GuestProcesses } from "./processes.ts";
 
 type Status = Awaited<ReturnType<Parameters<typeof reportResume>[0]["status"]>>;
@@ -397,7 +397,7 @@ test("selectVmm defaults to qemu and honors opt-in krun only when compatible", (
 	assert.equal(selectVmm({ ...capable, envVmm: "krun", platform: "darwin", arch: "arm64", hasKvm: () => false }), "krun", "macOS uses HVF instead of /dev/kvm");
 });
 
-test("sandboxOptionsFor omits QEMU-only flags for krun and enables quiet serial boot for qemu", () => {
+test("sandboxOptionsFor omits QEMU-only flags for krun and enables quiet fast boot for qemu", () => {
 	assert.deepEqual(sandboxOptionsFor("krun", "/images/pylon", "linux", "x64"), {
 		vmm: "krun",
 		imagePath: "/images/pylon",
@@ -406,14 +406,34 @@ test("sandboxOptionsFor omits QEMU-only flags for krun and enables quiet serial 
 	assert.deepEqual(sandboxOptionsFor("qemu", "/images/pylon", "linux", "x64"), {
 		vmm: "qemu",
 		accel: "kvm",
-		append: "console=ttyS0 quiet loglevel=3 initramfs_async=1",
+		append: "console=ttyS0 quiet loglevel=3 rcupdate.rcu_expedited=1 no_timer_check tsc=reliable initramfs_async=1",
 		imagePath: "/images/pylon",
 		debug: ["protocol"],
 	});
 	assert.deepEqual(sandboxOptionsFor("qemu", undefined, "darwin", "arm64"), {
 		vmm: "qemu",
 		accel: "hvf",
-		append: "console=ttyAMA0 quiet loglevel=3 initramfs_async=1",
+		append: "console=ttyAMA0 quiet loglevel=3 rcupdate.rcu_expedited=1 initramfs_async=1",
 		debug: ["protocol"],
 	});
+});
+
+test("qcow2VirtualSizeBytes and rootfsOptionsFor skip redundant resize when resumed disk already meets diskGiB", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "qcow2-size-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const disk = join(dir, "disk.qcow2");
+	const header = Buffer.alloc(64);
+	header.write("QFI\xfb", 0, "latin1");
+	header.writeBigUInt64BE(10n * (1n << 30n), 24);
+	await writeFile(disk, header);
+	assert.equal(qcow2VirtualSizeBytes(disk), 10n * (1n << 30n));
+	assert.deepEqual(rootfsOptionsFor(10, disk), { mode: "cow" }, "already 10 GiB skips resize");
+	assert.deepEqual(rootfsOptionsFor(8, disk), { mode: "cow" }, "larger disk skips resize");
+	assert.deepEqual(rootfsOptionsFor(12, disk), { mode: "cow", size: "12G" }, "growing disk keeps size");
+	assert.deepEqual(rootfsOptionsFor(10, undefined), { mode: "cow", size: "10G" }, "fresh boot keeps size");
+
+	const bad = join(dir, "not-qcow2");
+	await writeFile(bad, Buffer.alloc(64));
+	assert.equal(qcow2VirtualSizeBytes(bad), null);
+	assert.deepEqual(rootfsOptionsFor(10, bad), { mode: "cow", size: "10G" }, "unreadable header falls back safely");
 });

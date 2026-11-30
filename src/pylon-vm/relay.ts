@@ -90,7 +90,7 @@ export const relayScript = [
  * a relay that keeps crashing cannot fill the disk.
  */
 export async function startRelay(guest: ServiceGuest): Promise<void> {
-	const loop = 'while :; do python3 -c "$0" "$1" "$2" "$3" 2>>"$3"; echo "relay exited $?, restarting in 1s" >>"$3"; sleep 1; done';
+	const loop = 'while :; do python3 -S -c "$0" "$1" "$2" "$3" 2>>"$3"; echo "relay exited $?, restarting in 1s" >>"$3"; sleep 1; done';
 	const empty = JSON.stringify({ generation: 0, relays: {} });
 	// Brace-group the backgrounded setsid so `&` backgrounds only the relay loop, not the preceding `&&` chain.
 	await checkedIn(

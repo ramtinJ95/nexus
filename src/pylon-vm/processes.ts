@@ -16,23 +16,73 @@ const outcome = z.strictObject({
 	truncated: z.boolean(),
 });
 const worker = [
-	"import json,os,select,signal,subprocess,sys,time",
+	"import os,pwd,select,signal,sys,time",
 	"cmd,cwd,path,cleanup,deadline=sys.argv[1:]",
 	"cleanup=cleanup=='true'",
-	"if cleanup: import ctypes; ctypes.CDLL(None).prctl(36,1,0,0,0)",
-	"try: p=subprocess.Popen(['/bin/sh','-lc',cmd],cwd=cwd,start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)",
-	"except Exception as e:",
-	` open(path+'/output','wb').write(str(e).encode()[:${execOutputMaxBytes}]); open(path+'/done.tmp','w').write(json.dumps({'exitCode':127,'truncated':False})); os.rename(path+'/done.tmp',path+'/done'); sys.exit(0)`,
-	"open(path+'/pid.tmp','w').write(str(p.pid)); os.rename(path+'/pid.tmp',path+'/pid')",
-	"os.set_blocking(p.stdout.fileno(),False)",
-	"size=0; truncated=False; full=False; started=time.monotonic(); expired=False; killed=None; eof=False",
+	"deadline=float(deadline)",
+	"if cleanup:",
+	" import ctypes; ctypes.CDLL(None).prctl(36,1,0,0,0)",
+	"def parse_runuser_login(s):",
+	` prefix="'runuser' '-l' 'user' '-c' '"`,
+	` if not (s.startswith(prefix) and s.endswith("'")): return None`,
+	" body=s[len(prefix):-1]; out=[]; i=0; n=len(body)",
+	" while i<n:",
+	`  if body[i]=="'":`,
+	`   if body[i:i+4]!="'\\\\''": return None`,
+	`   out.append("'"); i+=4`,
+	"  else:",
+	"   out.append(body[i]); i+=1",
+	" return ''.join(out)",
+	"def finish(code,trunc):",
+	" with open(path+'/done.tmp','w') as f: f.write('{\"exitCode\":%d,\"truncated\":%s}'%(code,'true' if trunc else 'false'))",
+	" os.rename(path+'/done.tmp',path+'/done')",
+	"if not os.path.isdir(cwd):",
+	` with open(path+'/output','wb') as f: f.write(('No such directory: '+cwd).encode()[:${execOutputMaxBytes}])`,
+	" finish(127,False); sys.exit(0)",
+	"user_script=parse_runuser_login(cmd) if os.geteuid()==0 else None",
+	"user_pw=None",
+	"if user_script is not None:",
+	" try: user_pw=pwd.getpwnam('user')",
+	" except KeyError: user_pw=None",
+	"rfd,wfd=os.pipe()",
+	"pid=os.fork()",
+	"if pid==0:",
+	" try:",
+	"  signal.signal(signal.SIGPIPE,signal.SIG_DFL)",
+	"  os.setsid()",
+	"  os.dup2(wfd,1); os.dup2(wfd,2)",
+	"  os.close(rfd); os.close(wfd)",
+	"  if user_pw is not None:",
+	"   sh=user_pw.pw_shell or '/bin/sh'",
+	"   os.initgroups(user_pw.pw_name,user_pw.pw_gid)",
+	"   os.setgid(user_pw.pw_gid); os.setuid(user_pw.pw_uid)",
+	"   os.chdir(user_pw.pw_dir if os.path.isdir(user_pw.pw_dir) else cwd)",
+	"   env={'HOME':user_pw.pw_dir,'USER':user_pw.pw_name,'LOGNAME':user_pw.pw_name,'SHELL':sh,'TERM':os.environ.get('TERM') or 'linux','PATH':'/usr/local/bin:/usr/bin:/bin'}",
+	"   os.execve(sh,[sh,'-lc',user_script],env)",
+	"  os.chdir(cwd)",
+	"  os.execv('/bin/sh',['/bin/sh','-lc',cmd])",
+	" except BaseException as e:",
+	"  try: os.write(2,str(e).encode())",
+	"  except OSError: pass",
+	"  os._exit(127)",
+	"os.close(wfd)",
+	"with open(path+'/pid.tmp','w') as f: f.write(str(pid))",
+	"os.rename(path+'/pid.tmp',path+'/pid')",
+	"os.set_blocking(rfd,False)",
+	"size=0; truncated=False; full=False; started=time.monotonic(); expired=False; killed=None; eof=False; rc=None",
+	"def poll():",
+	" global rc",
+	" if rc is not None: return rc",
+	" p,st=os.waitpid(pid,os.WNOHANG)",
+	" if p: rc=os.WEXITSTATUS(st) if os.WIFEXITED(st) else -os.WTERMSIG(st)",
+	" return rc",
 	"with open(path+'/output','wb',buffering=0) as out:",
 	" while True:",
 	"  data=b''",
 	"  if not eof:",
-	"   r,_,_=select.select([p.stdout],[],[],0.05)",
+	"   r,_,_=select.select([rfd],[],[],0.05)",
 	"   if r:",
-	"    try: data=os.read(p.stdout.fileno(),65536)",
+	"    try: data=os.read(rfd,65536)",
 	"    except BlockingIOError: data=b''",
 	"    else:",
 	"     if not data: eof=True",
@@ -46,18 +96,23 @@ const worker = [
 	"   except OSError: pass",
 	"  if killed is None and os.path.exists(path+'/kill'):",
 	"   killed=time.monotonic()",
-	"   try: os.killpg(p.pid,signal.SIGTERM)",
+	"   try: os.killpg(pid,signal.SIGTERM)",
 	"   except ProcessLookupError: pass",
 	"  if killed is not None and time.monotonic()-killed>=2:",
-	"   try: os.killpg(p.pid,signal.SIGKILL)",
+	"   try: os.killpg(pid,signal.SIGKILL)",
 	"   except ProcessLookupError: pass",
-	"  if float(deadline)>0 and time.monotonic()-started>float(deadline):",
+	"  if deadline>0 and time.monotonic()-started>deadline:",
 	"   expired=True",
-	"   try: os.killpg(p.pid,signal.SIGKILL)",
+	"   try: os.killpg(pid,signal.SIGKILL)",
 	"   except ProcessLookupError: pass",
 	"   break",
-	"  if p.poll() is not None and (cleanup or not data) and (killed is None or time.monotonic()-killed>=2): break",
-	"  if eof: time.sleep(0.05)",
+	"  if poll() is not None and (cleanup or not data) and (killed is None or time.monotonic()-killed>=2): break",
+	"  if eof: time.sleep(0.005)",
+	"if rc is None:",
+	" try:",
+	"  _,st=os.waitpid(pid,0)",
+	"  rc=os.WEXITSTATUS(st) if os.WIFEXITED(st) else -os.WTERMSIG(st)",
+	" except ChildProcessError: rc=124 if expired else 1",
 	"if cleanup:",
 	" while True:",
 	"  children=[]",
@@ -76,26 +131,24 @@ const worker = [
 	"    if os.waitpid(-1,os.WNOHANG)[0]==0: break",
 	"   except ChildProcessError: break",
 	"  time.sleep(0.01)",
-	"p.wait()",
 	"try:",
 	" with open(path+'/output','ab',buffering=0) as out:",
-	"  for attempt in range(4):",
-	"   try: data=os.read(p.stdout.fileno(),65536)",
+	"  for _ in range(4):",
+	"   try: data=os.read(rfd,65536)",
 	"   except BlockingIOError: break",
 	"   if not data: break",
 	`   room=0 if full else max(0,${execOutputMaxBytes}-size); out.write(data[:room]); size+=min(room,len(data)); truncated=truncated or len(data)>room`,
 	"except OSError: truncated=True",
-	"p.stdout.close()",
-	"code=124 if expired else (p.returncode if p.returncode>=0 else 128-p.returncode)",
-	"open(path+'/done.tmp','w').write(json.dumps({'exitCode':code,'truncated':truncated}))",
-	"os.rename(path+'/done.tmp',path+'/done')",
+	"os.close(rfd)",
+	"code=124 if expired else (rc if rc>=0 else 128-rc)",
+	"finish(code,truncated)",
 ].join("\n");
 /**
  * argv: the command's directory, then the worker's. Uses /bin/sh rather than a second Python interpreter: it makes the
  * directory, drops the launch's guest command mark so a reap of a timed-out launch leaves the worker running, and starts
- * the worker in its own session at PID $!.
+ * the worker under `python3 -S` (no site.py scan) in its own session at PID $!.
  */
-const launcher = 'mkdir -m 700 "$1" || exit $?; shift; env -u NEXUS_GUEST_COMMAND setsid python3 "$@" </dev/null >/dev/null 2>&1 & echo $!';
+const launcher = 'mkdir -m 700 "$1" || exit $?; shift; env -u NEXUS_GUEST_COMMAND setsid python3 -S "$@" </dev/null >/dev/null 2>&1 & echo $!';
 
 type Command = {
 	path: string;
@@ -139,6 +192,10 @@ export class GuestProcesses {
 		});
 		return this.worker;
 	}
+	/** Pre-writes worker.py during boot so the first hook does not wait on a separate file RPC. */
+	preload(): Promise<void> {
+		return this.installWorker();
+	}
 	async launch(
 		cmd: string,
 		cwd: string,
@@ -153,7 +210,7 @@ export class GuestProcesses {
 			throw new Error(`Guest command exited ${started.exitCode}: ${started.stderr || started.stdout}`);
 		const deadline = Date.now() + 5000;
 		let pid: Buffer | null;
-		const pollSchedule = [10, 10, 10, 15, 25, 50];
+		const pollSchedule = [5, 5, 10, 10, 15, 25, 50];
 		for (let poll = 0; ; poll++) {
 			this.stopping.throwIfAborted();
 			pid = await this.read(`${path}/pid`);
@@ -223,7 +280,7 @@ export class GuestProcesses {
 			return { pid, running: false, output: "", ...command.final };
 		const deadline = Date.now() + timeoutMs;
 		let done: Buffer | null;
-		const statusSchedule = [10, 10, 15, 25, 50, 100];
+		const statusSchedule = [5, 5, 10, 15, 25, 50, 100];
 		for (let poll = 0; ; poll++) {
 			this.stopping.throwIfAborted();
 			if (this.commands.get(pid) !== command) throw new Error(expired);

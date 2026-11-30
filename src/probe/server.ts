@@ -207,9 +207,9 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   async function readSnapshot(): Promise<NodeObservation> {
     // Jobs before pylons, so the pylons show the result of every job listed as finished. See NodeObservation.jobs.
     const retained = jobs.retained();
-    const [listed, host] = await Promise.all([backend.list(), hostCapacity(backend.storage, watched)]);
+    const [listed, host, storedArtifacts] = await Promise.all([backend.list(), hostCapacity(backend.storage, watched), backend.artifacts.list()]);
     // A running pylon's disk has moved on from the checkpoint it booted from, so only stopped disks count.
-    const artifacts = [...await backend.artifacts.list(), ...listed.flatMap((p) => p.vm === "stopped" && p.checkpoint !== null ? [p.checkpoint] : [])];
+    const artifacts = [...storedArtifacts, ...listed.flatMap((p) => p.vm === "stopped" && p.checkpoint !== null ? [p.checkpoint] : [])];
     const present = new Set(listed.map((p) => p.pylonId));
     pylons.missing(present);
     nodeShutdown.listed(present);

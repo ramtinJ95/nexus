@@ -238,12 +238,6 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     lastRecorded: async () => sidecar.sessions ?? null,
   });
 
-  /** Before a boot. A pause that reached stopped wrote its checkpoint. Any other pending pause did not. */
-  async function settleSidecar(pylonId: PylonId, stopped: boolean): Promise<void> {
-    const { pausing, ...sidecar } = await readSidecar(pylonId);
-    if (pausing !== undefined) await writeSidecar(pylonId, { ...sidecar, checkpoint: stopped ? pausing : sidecar.checkpoint });
-  }
-
   /** A published image only. Gondolin checks the assets themselves when it boots them. */
   function assetsOf(image: ImageId): string {
     const assets = store.path(image);
@@ -374,11 +368,13 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       const image = instance.labels[imageLabel];
       if (image === undefined) throw new Error(`instance ${pylonId} in ${stateRoot} has no ${imageLabel} label, so this backend did not create it`);
       const state = vmState(instance);
-      const sidecar = await readSidecar(pylonId);
-      const record = await readRecord(instanceDir(pylonId)).catch((err: unknown) => {
-        if (existsError(err, "ENOENT")) return null; // destroyed since the list
-        throw err;
-      });
+      const [sidecar, record] = await Promise.all([
+        readSidecar(pylonId),
+        readRecord(instanceDir(pylonId)).catch((err: unknown) => {
+          if (existsError(err, "ENOENT")) return null; // destroyed since the list
+          throw err;
+        }),
+      ]);
       if (record === null) return null;
       const up = vmHolds.safeParse(["starting", "unavailable", "running", "stopping"].includes(instance.status.state) ? instance.status.resources : undefined);
       const vm: BackendVm = state.vm === "stopped" ? { vm: "stopped", sessions: sidecar.sessions ?? null }
@@ -464,6 +460,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       await sandbox({ action: "finish-retry-stop", name }, signal);
       let booted: Inspection | null = null;
       let justBooted = false;
+      let justCreated = false;
       for (;;) {
         const instance = booted !== null && !["starting", "unavailable", "stopping"].includes(booted.status.state)
           ? booted
@@ -472,6 +469,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         if (instance === null) {
           booted = await create(bootInputs, live, signal);
           justBooted = true;
+          justCreated = true;
           continue;
         }
         switch (instance.status.state) {
@@ -483,7 +481,9 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
               await sandbox({ action: "write-files", name, files: live.overlay }, signal);
               await sandbox({ action: "public-urls", name, urls: publicUrls(pylonId, live.previews, options.previewHost) }, signal);
             }
-            await finishRelaunch(pylonId, pylonGuest(pylonId, instanceDir(pylonId), sandbox, statuses, shells), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, await readSidecar(pylonId)), relaunch);
+            if (!justCreated) {
+              await finishRelaunch(pylonId, pylonGuest(pylonId, instanceDir(pylonId), sandbox, statuses, shells), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, await readSidecar(pylonId)), relaunch);
+            }
             return;
           }
           // The instance holds the pylon's newest disk whatever the boot source says, so it is started as it is.
@@ -491,10 +491,9 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
           // if this probe dies first.
           case "stopped": case "interrupted": case "failed": {
             await refuseFixedChanges(bootInputs, instance);
-            const spec = await bootSpec(bootInputs, live);
-            await settleSidecar(pylonId, instance.status.state === "stopped");
-            const sidecar = await readSidecar(pylonId);
-            await writeSidecar(pylonId, { checkpoint: sidecar.checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
+            const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live), readSidecar(pylonId)]);
+            const checkpoint = pausing !== undefined && instance.status.state === "stopped" ? pausing : sidecar.checkpoint;
+            await writeSidecar(pylonId, { checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
             const reply = await sandbox({ action: "start", name, boot: spec }, signal);
             booted = inspectionSchema.safeParse(reply).data ?? null;
             justBooted = true;

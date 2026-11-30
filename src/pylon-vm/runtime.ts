@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, createWriteStream, existsSync } from "node:fs";
+import { accessSync, closeSync, constants, createWriteStream, existsSync, openSync, readSync } from "node:fs";
 import { access, readFile, rename } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
@@ -213,6 +213,42 @@ export function selectVmm(input: VmmSelectionInput): VmmBackend {
 	return "krun";
 }
 
+/**
+ * Reads a qcow2 image's virtual disk size from its 32-byte header (magic `QFI\xfb`, big-endian uint64 at byte 24),
+ * or null if the file is missing, unreadable, or not a qcow2 image. Avoids spawning `qemu-img info`.
+ */
+export function qcow2VirtualSizeBytes(diskPath: string): bigint | null {
+	let fd: number | undefined;
+	try {
+		fd = openSync(diskPath, "r");
+		const header = Buffer.alloc(32);
+		if (readSync(fd, header, 0, 32, 0) < 32) return null;
+		if (header[0] !== 0x51 || header[1] !== 0x46 || header[2] !== 0x49 || header[3] !== 0xfb) return null;
+		return header.readBigUInt64BE(24);
+	} catch {
+		return null;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+/**
+ * Omits `rootfs.size` when resuming a checkpoint whose qcow2 virtual size already meets `diskGiB`, avoiding
+ * Gondolin's host `qemu-img resize` check and guest `resize2fs /dev/vda` (~500 ms on every template boot and wake).
+ */
+export function rootfsOptionsFor(
+	diskGiB: number,
+	resumedDiskPath?: string,
+	readVirtualSize: (path: string) => bigint | null = qcow2VirtualSizeBytes,
+): NonNullable<VMOptions["rootfs"]> {
+	if (resumedDiskPath !== undefined) {
+		const sizeBytes = readVirtualSize(resumedDiskPath);
+		const targetBytes = BigInt(diskGiB) * (1n << 30n);
+		if (sizeBytes !== null && sizeBytes >= targetBytes) return { mode: "cow" };
+	}
+	return { mode: "cow", size: `${diskGiB}G` };
+}
+
 export function sandboxOptionsFor(
 	vmm: VmmBackend,
 	image: string | undefined,
@@ -229,11 +265,18 @@ export function sandboxOptionsFor(
 		};
 	}
 	const consoleDevice = arch === "arm64" ? "ttyAMA0" : "ttyS0";
+	const accel = platform === "darwin" ? "hvf" : "kvm";
+	// Expedited RCU and KVM timer/TSC flags avoid kernel boot calibration stalls; quiet loglevel=3 keeps serial.log
+	// for kernel errors, /init, and sandboxd while avoiding ~500 ms of slow ISA UART dmesg spam.
+	const tuning = arch === "arm64"
+		? "rcupdate.rcu_expedited=1"
+		: accel === "kvm"
+			? "rcupdate.rcu_expedited=1 no_timer_check tsc=reliable"
+			: "rcupdate.rcu_expedited=1";
 	return {
 		vmm: "qemu",
-		accel: platform === "darwin" ? "hvf" : "kvm",
-		// Keep serial.log for kernel errors, /init, and sandboxd while avoiding ~500 ms of slow ISA UART dmesg spam.
-		append: `console=${consoleDevice} quiet loglevel=3 initramfs_async=1`,
+		accel,
+		append: `console=${consoleDevice} quiet loglevel=3 ${tuning} initramfs_async=1`,
 		...(image ? { imagePath: image } : {}),
 		debug: ["protocol"],
 	};
@@ -372,7 +415,7 @@ export class SandboxRuntime {
 			cpus: resources.cpus,
 			memory: `${resources.memoryGiB}G`,
 			tmpfs: {},
-			rootfs: { mode: "cow", size: `${config.diskGiB}G` },
+			rootfs: rootfsOptionsFor(config.diskGiB, resume ? disk : undefined),
 			sessionLabel: `pi-sandbox:${this.record.name}`,
 			sandbox: sandboxOptionsFor(vmm, config.image),
 			// The daemon rotates it as it does the controller's log.
@@ -405,7 +448,8 @@ export class SandboxRuntime {
 		// Before the services, whose routes all point at the relay. Overlaps with writing the boot overlay files.
 		const guest = vmGuest(vm);
 		// Placeholders are new on every boot, and login shells, which every guest command runs through, read profile.d.
-		await Promise.all([
+		// Preload worker.py and read the setup marker in parallel with startRelay and writeFiles.
+		const [, , , markerBytes] = await Promise.all([
 			startRelay(guest),
 			writeFiles(vm, [
 				{
@@ -424,9 +468,11 @@ export class SandboxRuntime {
 				},
 				...this.spec.files,
 			], this.stopping.signal),
+			this.processes.preload(),
+			resume ? readGuestFile(vm, setupMarker, this.stopping.signal) : Promise.resolve(null),
 		]);
 		await runHooks(this.processes, this.spec.hooks);
-		const marker = resume ? ((await readGuestFile(vm, setupMarker, this.stopping.signal))?.toString("utf8") ?? null) : null;
+		const marker = markerBytes?.toString("utf8") ?? null;
 		const done = setupOnDisk(marker, this.record);
 		this.setupRecorded = done !== null;
 		this.failures = done?.setupError ? [{ kind: "setup", message: done.setupError }] : [];

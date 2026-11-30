@@ -307,8 +307,7 @@ export async function writeFiles(
 	const made = await direct(vm, ["mkdir", "-p", "-m", "700", staging], 30000);
 	if (made.exitCode !== 0)
 		throw new Error(`Guest command exited ${made.exitCode}: ${made.stderr || made.stdout}`);
-	for (const [i, file] of files.entries())
-		await vm.fs.writeFile(`${staging}/${i}`, file.content, { signal });
+	await Promise.all(files.map((file, i) => vm.fs.writeFile(`${staging}/${i}`, file.content, { signal })));
 	const install = files.map((file, i) =>
 		installFileCommand(file.path, file.owner, file.mode, `${staging}/${i}`),
 	);

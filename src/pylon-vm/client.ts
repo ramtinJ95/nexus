@@ -384,7 +384,7 @@ async function launch(
 		});
 		child.unref();
 		const launchDeadline = Date.now() + 1_500_000;
-		for (let pollMs = 25; Date.now() < launchDeadline; pollMs = Math.min(50, pollMs * 2)) {
+		for (let pollMs = 10; Date.now() < launchDeadline; pollMs = Math.min(25, pollMs + 5)) {
 			await delay(pollMs, undefined, { signal });
 			if (failure) throw failure;
 			const status = statusSchema.parse(
@@ -502,20 +502,21 @@ async function dispatch(root: string, action: Action, signal: AbortSignal | unde
 				.sort()
 				.map(async (name) => {
 					const dir = directory(root, action.kind, name);
-					try {
-						return await request(
-							dir,
-							{ action: "inspect", name },
-							AbortSignal.timeout(1500),
-						);
-					} catch {
+					if (existsSync(instanceFiles(dir).socket)) {
 						try {
-							return await offline(dir);
-						} catch (error) {
-							// Destroyed since readdir: it is absent now.
-							if (existsError(error, "ENOENT")) return null;
-							throw error;
-						}
+							return await request(
+								dir,
+								{ action: "inspect", name },
+								AbortSignal.timeout(1500),
+							);
+						} catch {}
+					}
+					try {
+						return await offline(dir);
+					} catch (error) {
+						// Destroyed since readdir: it is absent now.
+						if (existsError(error, "ENOENT")) return null;
+						throw error;
 					}
 				}),
 		);

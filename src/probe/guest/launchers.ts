@@ -84,7 +84,7 @@ console.log("pi: signed in to ChatGPT as its openai provider");
  * Claude's SessionStart hook: labels its terminal with the session it runs, as it starts and after a /clear or a
  * /resume, under the label shepherdr uses. Outside a Herdr Core terminal it does nothing.
  */
-export const labelClaudeSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "claude.session_id=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).session_id))')" >/dev/null 2>&1; exit 0`;
+export const labelClaudeSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "claude.session_id=$(if command -v jq >/dev/null 2>&1; then jq -r .session_id; else python3 -S -c 'import json,sys;print(json.load(sys.stdin)["session_id"],end="")'; fi)" >/dev/null 2>&1; exit 0`;
 
 const claudeHook = (command: string) => [{ hooks: [{ type: "command", command }] }];
 

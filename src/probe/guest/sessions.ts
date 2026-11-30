@@ -190,7 +190,7 @@ async function resumeInPlace(guest: Guest, address: string, session: InPlace & S
   }
   // Core answers once the line is typed, before the shell runs it, and its wait does not wait on a shell that is not
   // working, so the terminal is the agent's only once its foreground leaves the shell for the launch.
-  for (const deadline = Date.now() + agentStartTimeoutMs; ; await delay(claudeReadyPollMs)) {
+  for (const deadline = Date.now() + agentStartTimeoutMs; ; await delay(25)) {
     const t = await core(guest, "terminal.get", { terminal: address });
     if (t.state !== "live" || liveTerminal(t) !== null) break;
     if (Date.now() >= deadline) throw new Error(`the shell at ${address} did not run the ${agentKinds[session.harness].label} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
@@ -674,8 +674,7 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
       outcomes.push({ record: r, result: "failed", terminal: err instanceof LaunchStalled ? err.terminal : null, message: (err as Error).message });
     }
   }
-  await recordOutcomes(guest, file, outcomes);
-  await removeLeftovers(guest);
+  await Promise.all([recordOutcomes(guest, file, outcomes), removeLeftovers(guest)]);
   return outcomes;
 }
 
@@ -686,7 +685,7 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
  * and the lost program's argv, then with its shell and no foreground yet for half a second.
  */
 async function restored(guest: Guest, waitsFor: (t: Terminal) => boolean, withinMs: number): Promise<readonly Terminal[]> {
-  for (const deadline = Date.now() + withinMs; ; await delay(100)) {
+  for (const deadline = Date.now() + withinMs; ; await delay(25)) {
     const { terminals } = await core(guest, "terminal.list", {});
     if (!terminals.some((t) => t.keep && t.foreground === null && waitsFor(t)) || Date.now() >= deadline) return terminals;
   }
