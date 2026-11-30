@@ -8,16 +8,16 @@ This repository is public. Keep every output from the office in a private note, 
 
 | What | State |
 | --- | --- |
-| `multiplayer` | 37402bb5, which contains `main` |
-| Slices merged | 34 of 36: `mp-00` to `mp-11` and `mp-14` to `mp-35` |
+| `multiplayer` | e49bb70b, which contains `main` |
+| Slices merged | 35 of 37: `mp-00` to `mp-11` and `mp-14` to `mp-36` |
 | The pilot set | Every slice of it is merged |
-| Building now | `mp-13`, and `mp-36`, which has no section in the plan until its pull request merges |
+| Building now | `mp-13` |
 | Not started | `mp-12`, which waits for the organisation owner |
-| The plan's boxes | 206 of 287 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
+| The plan's boxes | 213 of 294 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
 
-The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 34 merged slices, 16 have an open Live box, and most of those can only be met there.
+The code for the pilot is done. Nothing has run on the office machine yet, so nothing is proven on a real shared install. Of the 35 merged slices, 16 have an open Live box, and most of those can only be met there.
 
-Ten slices merged after the steps below were written, and each changes what the office machine does:
+Eleven slices merged after the steps below were written, and each changes what the office machine does:
 
 - `mp-19` gives each engineer `nexus setup sync`. It copies their Claude Code and Codex config files, without credentials, into every pylon they start afterwards. A pylon keeps the files of its start for life. The engineer's own hooks are left out. The sync prints which keys it left out.
 - `mp-20` makes the same sync carry the Claude Code plugins the engineer enabled and the skills in `~/.claude/skills`, as one bundle of text files of at most 16 MiB and 4096 files. A file that is not text is left out, and the sync prints its path. A plugin's own hooks run in the pylon. A start puts its owner's bundle on the node first, so a node whose probe is older than the control plane refuses the start until it is upgraded.
@@ -27,7 +27,8 @@ Ten slices merged after the steps below were written, and each changes what the 
 - `mp-32` gives a place that a person's cap frees to the pylon of theirs that waited longest. A start keeps its place across a restart of the control plane. A held wake counts from the restart.
 - `mp-33` saves the moment a reviewer's pylon left the line with its review, so a restart no longer gives a waiting reviewer its three hours again.
 - `mp-30` archives, at each start of the control plane, every open thread whose owner is no longer in `people`. Their pylons stop and the node forgets their tokens. `--remove-person` restarts the control plane, so it needs no step by hand. A login left out of `people` by mistake loses its open threads the same way. Add it back and unarchive them. Its stored logins stay, because only `--remove-person` deletes them.
-- `mp-31` drops a setup bundle from a node, without a question, once no pylon names it and it is no person's current bundle. One case is open until `mp-36`. A drop request that the control plane gave up on may still run on the node and delete a bundle that a start put meanwhile, and that pylon's first boot then fails. The operator accepted it on 2026-11-30.
+- `mp-31` drops a setup bundle from a node, without a question, once no pylon names it and it is no person's current bundle. One case stayed open, which `mp-36` closes.
+- `mp-36` closes that case in the node's probe. A drop request that the control plane gave up on may still run on the node. It now skips a bundle that a start put, or a move copied, after the request reached the probe. Before, it deleted the bundle and that pylon's first boot failed. A node with an older probe has no such fence, so upgrade every node's probe with the control plane.
 - `mp-35` gives a template build on a shared install the project's `GH_TOKEN`, from the value the node holds, and no other secret. The build may read from GitHub and write nothing. A node that holds no value fails the build with a message that names the secret, and the next start builds again. A node with an older probe fails the build as before.
 
 ## What to do from the machine that reaches the office machine
@@ -163,7 +164,6 @@ Decisions to take there, because only the office shows the facts:
 | Slice | State | Note |
 | --- | --- | --- |
 | `mp-13`, Codex inside a pylon | Building | [The prototype](multiplayer-codex-prototype.md) ran no sign-in and no refresh. The operator decided that an engineer signs in with `nexus login chatgpt`, run by the control plane, and that pi stays off for engineers. The live box needs the operator's own ChatGPT account |
-| `mp-36`, a drop request never deletes an artifact put after it arrived | Building | It closes the case `mp-31` left open, in the node's probe. A node with an older probe keeps the case |
 | `mp-12`, GitHub App tokens | Waits for the organisation owner | A rotated token reaches a running pylon only after its probe restarts. An App token lasts 8 hours, so this slice adds the push on change |
 
 This page said until 2026-11-30 that a template build uses the project's grants and the node's key. That was wrong. Until `mp-35` a template build got no secret on any install, and on a one-person install it still gets none. A run on the two-person stack that day, with a private repository over HTTPS, showed the build fail at its clone after 4 s and the next start boot fresh. The stack's Docker pylons get no secrets either, so the run did not show a VM pylon's fresh boot cloning on its owner's token. That is still open for the office.
@@ -172,6 +172,7 @@ Found on the way, with no slice in the plan yet:
 
 - A held wake's place under the cap does not survive a restart. The registry keeps no moment a wake was asked for, so keeping it needs a registry migration. The builder of `mp-32` found it, and the operator chose to build without one.
 - The local account finding of step 7.
+- A `drop-artifact` job may name a setup bundle, and the probe runs it as a plain delete without the fence of `mp-36`. Nothing in the control plane sends that job today. Whatever starts to send it for bundles has to fence it too. The builder of `mp-36` read it in `src/protocol/jobs.ts` and `src/probe/run.ts`.
 - A template whose build failed is not built again while its key is unchanged. The failed record has no age limit, so every start of that project on that node boots fresh until the setup, the image or the project's `GH_TOKEN` grant changes. The builder of `mp-35` read it in `src/control/templates.ts` and `src/control/template-builds.ts`. The one exception since `mp-35` is a build that failed for a missing `GH_TOKEN` value.
 - The guard of an engineer's pylon refuses every Git LFS request, and the hosts that serve LFS objects are on no allowlist. A repository that uses LFS would not work in a pylon on a shared install. The builder of `mp-35` read it, and no run has shown it.
 - The `api` probe gives two different medians for a cause nobody has found, so an `api` perf box is weak proof.
