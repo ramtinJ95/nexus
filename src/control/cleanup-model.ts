@@ -1,10 +1,10 @@
 /**
  * What a node could delete, and the question that asks the person about it: the templates and images garbage() picks
  * that no pylon on the node boots from, and the releases nothing keeps (releaseKeeps). Pure, so the cleanup pass, the
- * delete and the deployer's route read one rule.
+ * delete and the deployer's route read one rule. Bundles nothing names are dropped without a question (bundleDrops).
  */
 import { createHash } from "node:crypto";
-import { isImageId, isTemplateId, type ArtifactId, type ImageId, type NodeName, type ProjectId, type PylonId, type TemplateId } from "../ids.ts";
+import { isBundleId, isImageId, isTemplateId, type ArtifactId, type BundleId, type ImageId, type NodeName, type ProjectId, type PylonId, type TemplateId } from "../ids.ts";
 import type { DeleteOutcome } from "../protocol/cleanup.ts";
 import { releaseKeeps, type ReleaseInventory } from "../deploy/release-cleanup.ts";
 import { garbage, templateMaxAgeMs, type TemplateRecord } from "./templates.ts";
@@ -86,6 +86,19 @@ export function artifactKept(node: NodeName, facts: NodeFacts, id: ImageId | Tem
   if (record?.state === "ready") return "it is its project's newest ready template";
   return isImageId(id) ? "a template or a template build on the node needs it" : "Nexus keeps it now";
 }
+
+/**
+ * What keeps a node's bundles. `named`: the bundles the pylons of threads not deleted name, on any node, since a moved
+ * pylon copies its bundle from a node that holds it. `current`: each person's current bundle.
+ */
+export interface BundleFacts { named: ReadonlySet<BundleId>; current: ReadonlySet<BundleId> }
+
+/**
+ * The bundles a node holds that nothing keeps, which the pass drops without asking anyone: nothing is lost, because a
+ * start puts its owner's current bundle again.
+ */
+export const bundleDrops = (held: readonly ArtifactId[], facts: BundleFacts): BundleId[] =>
+  held.filter((id): id is BundleId => isBundleId(id) && !facts.named.has(id) && !facts.current.has(id));
 
 export const cleanupIntervalMs = 24 * 3_600_000;
 

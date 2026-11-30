@@ -1,6 +1,7 @@
 {
   "holdsOnEveryChange": [
     ".claude/skills/verify-nexus/scripts/bundle-check: verify-changed",
+    ".claude/skills/verify-nexus/scripts/bundle-drop-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/cap-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/github-stand-in.ts: verify-changed",
     ".claude/skills/verify-nexus/scripts/https-git-check: verify-changed",

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { cleanupPass, type CleanupPass } from "./cleanup.ts";
 import { cleanupQuestion } from "./cleanup-model.ts";
 import { observeNode } from "../test-support/registry-kit.ts";
+import { solo } from "./people.ts";
 import { testImage } from "../test-support/kit.ts";
 import { deployment, laptop, node, reporterHeaders, testApi } from "../test-support/api-kit.ts";
 import type { DeleteOutcome } from "../protocol/cleanup.ts";
@@ -27,7 +28,7 @@ test("the node's cleanup is a card on its page and in Needs you, and Delete dele
   const s = await testApi(t, { deployment, cleanup });
   const dropped: PortableArtifactId[][] = [];
   pass = cleanupPass({
-    registry: s.registry, log: () => {},
+    registry: s.registry, log: () => {}, people: solo, setups: { stored: async () => ({ bundle: null }) },
     probes: new Map([[node, {
       artifactUsage: async () => ({ artifacts: [{ id: older, bytes: 2 * 1024 ** 3 }, { id: current, bytes: 2 * 1024 ** 3 }] }),
       dropArtifacts: async (ids: readonly PortableArtifactId[]) => {

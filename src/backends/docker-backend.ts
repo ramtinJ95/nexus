@@ -345,13 +345,9 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     if (store === null) throw new JobFailure("invalid", "this Docker backend has no artifact store, so it has no templates");
     return store;
   }
-  /** Docker images stand in for Nexus images and are configured per node, so only templates and bundles move, and only templates go. */
+  /** Docker images stand in for Nexus images and are configured per node, so only templates and bundles move and go. */
   function stored(id: PortableArtifactId): TemplateId | BundleId {
     if (isImageId(id)) throw new JobFailure("invalid", `the Docker backend's images are configured Docker images, so ${id} is neither copied nor dropped`);
-    return id;
-  }
-  function templateId(id: PortableArtifactId): TemplateId {
-    if (!isTemplateId(id)) throw new JobFailure("invalid", `the Docker backend drops only templates, and ${id} is none`);
     return id;
   }
 
@@ -395,9 +391,9 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     bytes: async (id) => store !== null && !isImageId(id) && existsSync(store.path(id)) ? diskBytes(store.path(id)) : null,
     // Pylons booted from the template keep its layers, so nothing on the node depends on its tag.
     async drop(id) {
-      const template = templateId(id);
-      await templates().drop(template, []);
-      if (await imagePresent(templateRef(template))) await docker(["rmi", "--force", templateRef(template)]);
+      const kept = stored(id);
+      await templates().drop(kept, []);
+      if (isTemplateId(kept) && await imagePresent(templateRef(kept))) await docker(["rmi", "--force", templateRef(kept)]);
     },
   };
 

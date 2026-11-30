@@ -227,10 +227,15 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     if (tight !== null && !(tight.frees && waits)) throw tight.frees ? new NoRoom("conflict", `${node} ${tight.why}`) : new Refusal("conflict", `${node} ${tight.why}`);
     const release = registry.placement.reserve(pylonId, node, resources);
     const releaseProject = registry.projects.reserveStart(project.id);
+    let releaseBundles = () => {};
     try {
       // First, so a node that cannot take the owner's bundle refuses the start before its conversation exists. A put of a
-      // start refused later leaves the bundle on the node, where it is only content another start may use.
-      if (ownerLogins?.setup.bundle != null) await owners!.putBundle(node, owner, ownerLogins.setup.bundle);
+      // start refused later leaves the bundle on the node, where it is only content another start may use. The cleanup
+      // drops no bundle on the node from the put until the pylon's row names it.
+      if (ownerLogins?.setup.bundle != null) {
+        releaseBundles = await registry.placement.holdBundles(node);
+        await owners!.putBundle(node, owner, ownerLogins.setup.bundle);
+      }
       // A template's disk is its project's size, and a pylon's disk size is fixed once it exists.
       const disk: SetupRead | null = resources.diskGiB === project.resources.diskGiB ? null
         : { fresh: `the start asked for a ${resources.diskGiB} GiB disk, and this project's templates have ${project.resources.diskGiB} GiB` };
@@ -268,6 +273,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       // Once the pylon's row exists, placement counts it from there.
       release();
       releaseProject();
+      releaseBundles();
     }
   };
 }
