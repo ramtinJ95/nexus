@@ -38,20 +38,12 @@ function setUp(t: import("node:test").TestContext) {
   observe([older, previous, current, oldTemplate.id, newest.id]);
   const dropped: PortableArtifactId[][] = [];
   const refuse = new Map<PortableArtifactId, string>();
-  let dropping = () => {};
-  const put: PortableArtifactId[] = [];
-  let putFails = 0;
-  let dropLost = false;
+  let dropping: () => unknown = () => {};
   const probe = {
-    putBundle: async (manifest: { id: PortableArtifactId }) => {
-      put.push(manifest.id);
-      if (putFails > 0) { putFails--; throw new Error("the put timed out"); }
-    },
     artifactUsage: async () => ({ artifacts: [...[older, previous, current, oldTemplate.id, newest.id].map((id, i) => ({ id, bytes: (i + 1) * 1024 ** 3 })), ...held.filter((id) => id.startsWith("bnd-")).map((id) => ({ id, bytes: 1024 ** 2 }))] }),
     dropArtifacts: async (ids: readonly PortableArtifactId[]) => {
       dropped.push([...ids]);
-      dropping();
-      if (dropLost) { dropLost = false; throw new Error("the drop's reply was lost"); }
+      await dropping();
       const outcome = (id: PortableArtifactId): DeleteOutcome =>
         !held.includes(id) ? { state: "gone" } : refuse.has(id) ? { state: "skipped", reason: refuse.get(id)! } : { state: "deleted", bytes: 4 * 1024 ** 3 };
       return { outcomes: Object.fromEntries(ids.map((id) => [id, outcome(id)])) };
@@ -61,12 +53,9 @@ function setUp(t: import("node:test").TestContext) {
   let clock = now;
   const synced = new Map<Person, BundleId>();
   const people = { shared: true as const, roles: new Map([[alice, "engineer" as const], [bob, "engineer" as const]]), pylonCaps: new Map() };
-  const setups = {
-    stored: async (person: Person) => ({ bundle: synced.has(person) ? { id: synced.get(person)! } : null }),
-    frozen: async (person: Person) => ({ bundle: synced.has(person) ? { id: synced.get(person)!, sha256: "0".repeat(64), archive: Buffer.from(synced.get(person)!) } : null }),
-  };
+  const setups = { stored: async (person: Person) => ({ bundle: synced.has(person) ? { id: synced.get(person)! } : null }) };
   const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), people, setups, log: (m) => logs.push(m), now: () => clock++ });
-  return { registry, pass, dropped, refuse, observe, logs, synced, put, failPuts: (n: number) => { putFails = n; }, loseDrop: () => { dropLost = true; }, onDrop: (next: () => void) => { dropping = next; }, later: (ms = day) => { clock += ms; } };
+  return { registry, pass, dropped, refuse, observe, logs, synced, onDrop: (next: () => unknown) => { dropping = next; }, later: (ms = day) => { clock += ms; } };
 }
 
 const asked = (registry: Registry) => registry.questions.nodeQuestions(testNode);
@@ -369,16 +358,42 @@ test("a person's current bundle that no pylon names stays until a sync replaces 
   assert.deepEqual(bundlesDropped(dropped), [[b1]]);
 });
 
-test("a bundle a start put stays while its start is in flight, though its owner synced another meanwhile", async (t) => {
+test("a node whose bundles a start holds is skipped, and its bundles drop on the next pass once the start lets go", async (t) => {
   const { registry, pass, dropped, observe, synced } = setUp(t);
   synced.set(alice, b2);
   observe([...artifacts, b1]);
-  const release = registry.placement.reserve("p-starting" as never, testNode, { cpus: 2, memoryGiB: 4, diskGiB: 10 });
+  const release = await registry.placement.holdBundles(testNode);
   await pass.poll();
   assert.deepEqual(bundlesDropped(dropped), [], "the start has not saved its pylon yet");
   release();
   await pass.poll();
   assert.deepEqual(bundlesDropped(dropped), [[b1]]);
+});
+
+test("a start during a drop puts its bundle only once the drop returns, and the bundle stays though its owner synced away before the pylon was saved", async (t) => {
+  const { registry, pass, dropped, observe, synced, onDrop } = setUp(t);
+  observe([...artifacts, b1]);
+  const order: string[] = [];
+  let start: Promise<() => void> | undefined;
+  onDrop(async () => {
+    onDrop(() => {});
+    synced.set(alice, b1);
+    start = registry.placement.holdBundles(testNode).then((release) => { order.push("the start puts its bundle"); return release; });
+    synced.set(alice, b2);
+    await new Promise((resolve) => setImmediate(resolve));
+    order.push("the drop returns");
+  });
+  await pass.poll();
+  const release = await start!;
+  assert.deepEqual(order, ["the drop returns", "the start puts its bundle"]);
+  assert.deepEqual(bundlesDropped(dropped), [[b1]]);
+  observe([...artifacts, b1]);
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]], "no drop while the start holds the node, though nothing names or keeps the bundle yet");
+  naming(registry, b1);
+  release();
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]], "its pylon names it now");
 });
 
 test("a bundle drop the probe refuses is sent again on the next pass, and nobody is asked", async (t) => {
@@ -401,18 +416,6 @@ test("held bundles change neither the images and templates asked about nor the q
   assert.match(asked(registry)[0]!.text, /^\S+ holds 2 things nothing needs any more, which take 5\.0 GiB\. Delete them\?\n\n- template tpl-00000000000a of project acme, 4\.0 GiB\n- image img-000000000001, 1\.0 GiB$/);
 });
 
-test("a bundle a sync made current again while its drop was in flight is put back on the node", async (t) => {
-  const { registry, pass, dropped, observe, synced, put, onDrop } = setUp(t);
-  observe([...artifacts, b1, b2]);
-  onDrop(() => {
-    synced.set(alice, b1);
-    registry.placement.reserve("p-starting" as never, testNode, { cpus: 2, memoryGiB: 4, diskGiB: 10 });
-  });
-  await pass.poll();
-  assert.deepEqual(bundlesDropped(dropped), [[b1, b2]]);
-  assert.deepEqual(put, [b1]);
-});
-
 test("more bundles than one request may name go to the probe in batches", async (t) => {
   const { pass, dropped, observe } = setUp(t);
   const many = Array.from({ length: 1_001 }, (_, i) => `bnd-${i.toString(16).padStart(12, "0")}` as BundleId);
@@ -421,24 +424,3 @@ test("more bundles than one request may name go to the probe in batches", async 
   assert.deepEqual(bundlesDropped(dropped).map((ids) => ids.length), [1_000, 1]);
 });
 
-test("a put back that fails, or a drop whose reply was lost, is put back on a later pass while the bundle is current", async (t) => {
-  const { registry, pass, observe, synced, put, onDrop, failPuts, loseDrop } = setUp(t);
-  observe([...artifacts, b1]);
-  onDrop(() => {
-    synced.set(alice, b1);
-    registry.placement.reserve("p-starting" as never, testNode, { cpus: 2, memoryGiB: 4, diskGiB: 10 });
-  });
-  failPuts(1);
-  await pass.poll();
-  await pass.poll();
-  await pass.poll();
-  assert.deepEqual(put, [b1, b1], "the failed put goes again on the next pass, and once it lands no more");
-
-  const lost = setUp(t);
-  lost.observe([...artifacts, b2]);
-  lost.onDrop(() => { lost.synced.set(bob, b2); });
-  lost.loseDrop();
-  await lost.pass.poll();
-  await lost.pass.poll();
-  assert.deepEqual(lost.put, [b2]);
-});

@@ -89,18 +89,16 @@ export function artifactKept(node: NodeName, facts: NodeFacts, id: ImageId | Tem
 
 /**
  * What keeps a node's bundles. `named`: the bundles the pylons of threads not deleted name, on any node, since a moved
- * pylon copies its bundle from a node that holds it. `current`: each person's current bundle. `starting`: a start
- * placed on the node holds its reservation, which it takes before it puts its owner's bundle and gives up once its
- * pylon is saved, so a bundle a start put and a sync then replaced stays until its pylon names it.
+ * pylon copies its bundle from a node that holds it. `current`: each person's current bundle.
  */
-export interface BundleFacts { named: ReadonlySet<BundleId>; current: ReadonlySet<BundleId>; starting: boolean }
+export interface BundleFacts { named: ReadonlySet<BundleId>; current: ReadonlySet<BundleId> }
 
 /**
  * The bundles a node holds that nothing keeps, which the pass drops without asking anyone: nothing is lost, because a
  * start puts its owner's current bundle again.
  */
 export const bundleDrops = (held: readonly ArtifactId[], facts: BundleFacts): BundleId[] =>
-  facts.starting ? [] : held.filter((id): id is BundleId => isBundleId(id) && !facts.named.has(id) && !facts.current.has(id));
+  held.filter((id): id is BundleId => isBundleId(id) && !facts.named.has(id) && !facts.current.has(id));
 
 export const cleanupIntervalMs = 24 * 3_600_000;
 

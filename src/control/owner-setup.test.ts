@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
-import { image, sharedProject, testApi } from "../test-support/api-kit.ts";
+import { image, node, sharedProject, testApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
 import { bootHooks } from "../backends/pylon-boot.ts";
@@ -135,4 +135,35 @@ test("a start whose bundle the node does not take is refused, naming the bundle 
   assert.equal(old.body.code, "probe-too-old");
   assert.match(old.body.error, new RegExp(`rj-firebat.s probe cannot take bundle ${id} of ${alice}`));
   assert.equal(s.registry.threads.threads().length, 0, "no thread was started");
+});
+
+test("a start waits for a bundle drop in flight on its node, then holds the node's bundles from its put until its pylon is saved", async (t) => {
+  const s = await shared(t);
+  await syncBundle(s);
+  const drop = s.registry.placement.dropBundles(node)!;
+  const order: string[] = [];
+  s.putBundle(async () => {
+    order.push("put");
+    assert.equal(s.registry.placement.dropBundles(node), null, "no drop while the start holds the node");
+  });
+  const started = s.start(tailnet.alice).then(() => { order.push("saved"); });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(order.length, 0, "the start waits for the drop");
+  order.push("the drop returns");
+  drop();
+  await started;
+  assert.deepEqual(order, ["the drop returns", "put", "saved"]);
+  const next = s.registry.placement.dropBundles(node);
+  assert.notEqual(next, null, "the saved start let go");
+  next!();
+});
+
+test("a start whose bundle put fails lets go of its node's bundles", async (t) => {
+  const s = await shared(t);
+  await syncBundle(s);
+  s.putBundle(async () => { throw new ProbeHttpError("node-1: PUT /v1/bundles/x: HTTP 503: the disk is full", 503); });
+  assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "work on it" })).status, 409);
+  const drop = s.registry.placement.dropBundles(node);
+  assert.notEqual(drop, null);
+  drop!();
 });
