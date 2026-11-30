@@ -180,4 +180,83 @@ None. The session tables keep `harness` as `TEXT NOT NULL` with no `CHECK` (`src
 
 ## Rerunning it
 
-The scripts were throwaway and live in the session's scratch directory, not in the repository. To rerun the passing half, install `@openai/codex` into any directory, write the `config.toml` above into a fresh `CODEX_HOME`, and run the `codex exec` command with stdin closed. If stdin stays open, `codex exec` waits for more input after `Reading additional input from stdin...` and never starts the turn.
+The scripts were throwaway, so this section gives each step in full. If stdin stays open, `codex exec` waits after `Reading additional input from stdin...` and never starts the turn, so every run below closes stdin.
+
+### Half 1
+
+Install `@openai/codex` into any directory, write the `config.toml` above into a fresh `CODEX_HOME`, and run the `codex exec` command from [the run](#the-run). That run sends one request to the model.
+
+### Half 2
+
+This recipe sends no request to the model and uses no real token. The auth file holds made-up values, and the refresh goes to a listener on `127.0.0.1` that answers 403, as the edge does.
+
+1. Install Codex and make a home that points its ChatGPT traffic at a host the edge blocks.
+
+   ```sh
+   S=$(mktemp -d)
+   npm install --prefix "$S/npm" @openai/codex@0.172.0
+   C="$S/npm/node_modules/.bin/codex"
+   mkdir -p "$S/home" "$S/work"
+   printf 'check_for_update_on_startup = false\nchatgpt_base_url = "https://example.com/backend-api/"\n' > "$S/home/config.toml"
+   ```
+
+2. Write a ChatGPT `auth.json` whose access token is a JWT with `alg: none` that expired an hour ago. The refresh token and account ID are made up.
+
+   ```sh
+   python3 -I - "$S/home/auth.json" <<'EOF'
+   import base64, json, sys, time
+   b = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).rstrip(b"=").decode()
+   now = int(time.time())
+   claims = {"exp": now - 3600, "iat": now - 7200, "email": "fake@example.invalid",
+             "https://api.openai.com/auth": {"chatgpt_account_id": "00000000-0000-0000-0000-000000000000", "chatgpt_plan_type": "plus"}}
+   jwt = b({"alg": "none", "typ": "JWT"}) + "." + b(claims) + ".fakesig"
+   json.dump({"OPENAI_API_KEY": None, "last_refresh": "2026-01-01T00:00:00Z",
+              "tokens": {"id_token": jwt, "access_token": jwt, "refresh_token": "fake-refresh-not-real",
+                         "account_id": "00000000-0000-0000-0000-000000000000"}}, open(sys.argv[1], "w"))
+   EOF
+   ```
+
+   For the case of a token that Codex cannot decode, write `"not-a-jwt"` as `id_token` and `access_token` instead.
+
+3. Start a listener that prints each refresh request's shape and refuses it. It prints the `client_id`, `grant_type`, and `scope` fields as they are, and only the length of any other field.
+
+   ```sh
+   cat > "$S/catch.py" <<'EOF'
+   import http.server, json
+   class H(http.server.BaseHTTPRequestHandler):
+       def do_POST(self):
+           body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+           shape = {k: v if k in ("grant_type", "client_id", "scope") else f"<{len(str(v))} chars>" for k, v in body.items()}
+           print(json.dumps({"path": self.path, "content_type": self.headers.get("content-type"), "body": shape}), flush=True)
+           msg = b"403 Forbidden: blocked by policy"
+           self.send_response(403); self.send_header("content-length", str(len(msg))); self.end_headers(); self.wfile.write(msg)
+       def log_message(self, *a): pass
+   http.server.HTTPServer(("127.0.0.1", 18555), H).serve_forever()
+   EOF
+   python3 -I "$S/catch.py" > "$S/catch.log" & LISTENER=$!
+   ```
+
+4. Check the login, then run one turn with the refresh pointed at the listener, and stop the listener.
+
+   ```sh
+   cd "$S/work"
+   env -u NEXUS_CHATGPT_TOKEN CODEX_HOME="$S/home" "$C" login status </dev/null
+   env -u NEXUS_CHATGPT_TOKEN CODEX_HOME="$S/home" \
+     CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:18555/oauth/token RUST_LOG=warn,codex_login=info \
+     timeout 60 "$C" exec --skip-git-repo-check -s read-only 'say pong' </dev/null 2> "$S/exec.err"
+   echo "exit=$?"
+   kill "$LISTENER"
+   sort "$S/catch.log" | uniq -c
+   grep -o 'Failed to refresh token: [^"]*' "$S/exec.err" | sort | uniq -c
+   ```
+
+On 2026-11-30 the commands printed this:
+
+```text
+Logged in using ChatGPT
+exit=1
+     33 {"path": "/oauth/token", "content_type": "application/json", "body": {"client_id": "app_EMoamEEZ73f0CkXaXp7hrann", "grant_type": "refresh_token", "refresh_reason": "<16 chars>", "refresh_token": "<21 chars>"}}
+     32 Failed to refresh token: Failed to refresh token: 403 Forbidden
+```
+
+The run also makes four calls to `https://chatgpt.com/backend-api/codex/models` with the made-up JWT, which answer 401. The `chatgpt_base_url` setting does not redirect them. To see that the env-key setup never refreshes, run [the half 1 command](#the-run) with `RUST_LOG=info,codex_login=info`. Its log has no `Refreshing token` line.
