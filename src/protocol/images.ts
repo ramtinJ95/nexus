@@ -142,8 +142,14 @@ export interface TemplateBuildInputs {
   key: TemplateKey;
   repo: { url: string; branch: string; commit: string };
   preSetup: string | null;
-  allowedHosts: readonly string[]; // no secrets during setup, as in Amp
+  allowedHosts: readonly string[];
   resources: PylonResources;
+  /**
+   * Only on a shared install whose project grants GH_TOKEN: the build sends the node's value to these hosts, behind a
+   * GitHub guard that only reads, so a private repository clones. A build without it gets no secret, as in Amp. An older
+   * probe ignores it and boots the build with no secret and no guard, so its clone fails as before.
+   */
+  github?: { hosts: readonly string[]; defaultBranch: string };
 }
 
 /**

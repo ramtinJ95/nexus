@@ -2038,7 +2038,7 @@ test("/projects/new opens the new-project dialog with the fields of nexus projec
 test("on a shared install the new-project dialog says no pylon gets the GitHub access it offers", async (t) => {
   const s = await setup(t, { people: peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin" }), whois: async () => ({ id: tailnet.alice.Node.StableID, ...parseWhois(tailnet.alice).identity }) });
   const dialog = (await s.call("GET", "/projects/new")).text.split('<dialog id="project-dialog"')[1]!.split("</dialog>")[0]!;
-  assert.match(textOf(dialog), /No pylon or template build gets this project's GH_TOKEN, and each engineer's pylon uses its owner's own login from nexus login instead, though api\.github\.com and github\.com still join the allowlist\./);
+  assert.match(textOf(dialog), /Template builds clone with this project's GH_TOKEN, the value each node holds, which should be a read-only token\. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though api\.github\.com and github\.com still join the allowlist\./);
   assert.doesNotMatch(textOf(dialog), /GitHub access sends/);
 });
 

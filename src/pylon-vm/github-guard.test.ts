@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { allowList, githubGuardHook, guardName, pushedRefs, refusal, type GuardRequest } from "./github-guard.ts";
-import type { BootSpec } from "./contracts.ts";
+import { bootSchema, type BootSpec } from "./contracts.ts";
 import { networkOptions } from "./network.ts";
 
 /**
@@ -323,4 +323,67 @@ test("a boot without the guard sends GitHub requests as before, and the guard le
 	assert.ok(merge instanceof Request);
 	assert.equal(merge.headers.get("expect"), "100-continue");
 	assert.equal(await githubGuardHook({ defaultBranch: "main" })(new Request("https://example.com/pulls/1/merge", { method: "PUT", body: "{}" })), undefined);
+});
+
+const build = { defaultBranch: "main", readOnly: true } as const;
+/** What a template build may send, read from the request alone: a read, a clone or fetch, or GraphQL with no mutation. */
+function onlyReads(request: GuardRequest): boolean {
+	const method = request.method.toUpperCase();
+	if (method === "GET" || method === "HEAD") return true;
+	if (method !== "POST") return false;
+	if (request.url.hostname === "github.com") return /\/git-upload-pack$/.test(request.url.pathname);
+	if (request.url.pathname !== "/graphql") return false;
+	const query = (JSON.parse(request.body.toString("utf8")) as { query?: unknown }).query;
+	return typeof query === "string" && !/\b(?:mutation|subscription)\b/.test(query);
+}
+
+test("a template build's guard passes every recorded request that only reads and the owner's guard passes, and refuses the rest", () => {
+	let passed = 0;
+	for (const [, requests] of [...probes, ...unprobed, ...shapes, ...reads]) {
+		for (const request of requests) {
+			if (/\/info\/lfs(?:\/|$)/i.test(request.url.pathname)) continue;
+			const where = `${request.method} ${request.url.href.slice(0, 120)}`;
+			const owner = refusal(request, { defaultBranch: "main" });
+			const got = refusal(request, build);
+			if (owner === null && onlyReads(request)) {
+				assert.equal(got, null, `${where} passes`);
+				passed++;
+			} else assert.notEqual(got, null, `${where} is refused`);
+		}
+	}
+	assert.ok(passed > 20, "the table holds reads of every kind");
+});
+
+test("a template build's guard refuses each write an owner's guard passes, and names the build", () => {
+	for (const request of [push("new branch", pass), api("POST", `/repos/${repo}/issues/1/comments`, pass, { body: "x" }), gql("mutation CommentCreate($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }", pass, { input: { subjectId: pr, body: "x" } })]) {
+		assert.equal(refusal(request, { defaultBranch: "main" }), null);
+		assert.match(refusal(request, build) ?? "passed", /template build only reads GitHub|not on the allow-list/);
+	}
+});
+
+test("a template build's guard passes a Git LFS batch that downloads and refuses one that uploads, and every other LFS request", () => {
+	const batch = (operation: string, path = `/${repo}.git/info/lfs/objects/batch`) =>
+		gh("POST", path, pass, JSON.stringify({ operation, transfers: ["basic"], objects: [{ oid: "a".repeat(64), size: 1 }] }), { "content-type": "application/vnd.git-lfs+json" });
+	assert.equal(refusal(batch("download"), build), null);
+	assert.equal(refusal(batch("download", `/${repo}/info/lfs/objects/batch`), build), null, "with or without .git");
+	assert.match(refusal(batch("upload"), build) ?? "passed", /Git LFS upload, and a template build only downloads/);
+	assert.match(refusal({ ...batch("download"), body: Buffer.from('{"operation":"download","operation":"upload"}') }, build) ?? "passed", /operation twice/);
+	assert.match(refusal({ ...batch("download"), body: gzipSync(JSON.stringify({ operation: "upload" })), headers: new Headers({ "content-encoding": "gzip" }) }, build) ?? "passed", /Git LFS upload/);
+	assert.match(refusal(gh("POST", `/${repo}.git/info/lfs/locks`, pass, "{}"), build) ?? "passed", /only the batch request of a download/);
+	assert.match(refusal(gh("POST", `/${repo}.git/info/lfs/locks/verify`, pass, "{}"), build) ?? "passed", /only the batch request of a download/);
+	assert.match(refusal(batch("download"), { defaultBranch: "main" }) ?? "passed", /^Git LFS, which the guard does not pass/, "an owner's guard still refuses it");
+});
+
+test("the boot spec refuses a guard field it does not know, so no flag it drops can turn the guard off", () => {
+	assert.equal(bootSchema.safeParse(spec(build)).success, true);
+	assert.equal(bootSchema.safeParse(spec({ defaultBranch: "main", readOnly: false } as never)).success, false);
+	assert.equal(bootSchema.safeParse(spec({ defaultBranch: "main", writes: "none" } as never)).success, false);
+});
+
+test("a template build's hook refuses a push with a 403 that names the guard", async () => {
+	const { httpHooks } = networkOptions(spec(build), "tpl-aaaaaaaaaaaa");
+	const reply = await httpHooks!.onRequest!(new Request(`https://github.com/${repo}/git-receive-pack`, { method: "POST", body: Buffer.from(pushes["new branch"]!, "base64") }));
+	assert.ok(reply instanceof Response);
+	assert.equal(reply.status, 403);
+	assert.match(((await reply.json()) as { message: string }).message, new RegExp(`^${guardName} refused this request: a push, and a template build only reads GitHub`));
 });

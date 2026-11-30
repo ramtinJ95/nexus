@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chooseTemplate, garbage, setupHashOf, templateIdOf, templateMaxAgeMs, type SetupInputs, type TemplateRecord } from "./templates.ts";
 import type { TemplateBuildInputs, TemplateKey } from "../protocol/images.ts";
-import type { RemoteProject } from "./project.ts";
+import { effectiveAllowedHosts, type RemoteProject } from "./project.ts";
+import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import type { ArtifactId, CheckpointId, ImageId, NodeName, ProjectId } from "../ids.ts";
 
 const now = 1_800_000_000_000;
@@ -171,4 +172,38 @@ test("garbage drops an image on the pass after its last template is gone", () =>
 test("garbage after a wiped registry drops templates and old images, never the current image or a checkpoint", () => {
   const held: ArtifactId[] = [image, oldImage, template, "ckpt-t1-1"];
   assert.deepEqual(garbage(held, [], { imageBuildNode: node, current: image }, now), [oldImage, template]);
+});
+
+const github = { name: "GH_TOKEN", hosts: ["github.com"] };
+const privateRepo: RemoteProject = {
+  ...project, repoUrl: "https://github.com/ramtin/acme-web.git", defaultBranch: "trunk", logins: ["claude"],
+  secrets: [{ name: "ANTHROPIC_API_KEY", hosts: ["api.anthropic.com"] }, github, { name: "K", hosts: ["api.stripe.com"] }],
+};
+
+test("chooseTemplate: on a shared install a build gets the project's GH_TOKEN grant and the default branch, and no other secret", () => {
+  const choice = chooseTemplate(privateRepo, key, checkout, [], node, [], now, true);
+  assert.ok(choice.kind === "build");
+  assert.deepEqual(choice.inputs.github, { hosts: ["github.com"], defaultBranch: "trunk" });
+  assert.deepEqual(Object.keys(choice.inputs).sort(), ["allowedHosts", "github", "key", "preSetup", "repo", "resources"], "no field carries another grant");
+  const none = chooseTemplate({ ...privateRepo, secrets: [] }, key, checkout, [], node, [], now, true);
+  assert.ok(none.kind === "build" && !("github" in none.inputs), "a project without the grant builds with none");
+});
+
+test("chooseTemplate: without people a build's inputs are what they were, with no grant", () => {
+  const choice = chooseTemplate(privateRepo, key, checkout, [], node, [], now);
+  assert.deepEqual(choice, {
+    kind: "build", template: templateIdOf(key, node, now), on: node,
+    inputs: { key, repo: { url: privateRepo.repoUrl, branch: "feature", commit: "c1" }, preSetup: null, allowedHosts: ["api.anthropic.com", "api.stripe.com", "claude.ai", "claude.com", "downloads.claude.ai", "github.com", "platform.claude.com", "registry.npmjs.org"], resources: project.resources },
+  });
+});
+
+test("setupHashOf: on a shared install the GH_TOKEN grant's name and hosts join the key, and without people the key is what it was", () => {
+  const solo = { setupBlob: inputs.setupBlob, preSetup: null, allowedHosts: effectiveAllowedHosts(privateRepo), diskGiB: privateRepo.resources.diskGiB };
+  assert.equal(setupHashOf(privateRepo, inputs), canonicalSha256(solo), "a solo install keeps its keys");
+  const without = { ...privateRepo, secrets: privateRepo.secrets.filter((g) => g !== github) };
+  assert.equal(setupHashOf(without, inputs), setupHashOf(privateRepo, inputs), "github.com is the repository's host already, so a solo key ignores the grant");
+  const shared = setupHashOf(privateRepo, inputs, true);
+  assert.notEqual(shared, setupHashOf(without, inputs, true), "gaining the grant builds a new template");
+  assert.equal(setupHashOf(without, inputs, true), setupHashOf(without, inputs), "a shared project without the grant keeps the solo key");
+  assert.notEqual(setupHashOf({ ...privateRepo, secrets: [...without.secrets, { ...github, hosts: ["api.github.com", "github.com"] }] }, inputs, true), shared, "the grant's hosts are in the key");
 });

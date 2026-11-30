@@ -326,7 +326,7 @@ test("item add lines up items behind each other, project edit --pipeline decides
   assert.equal((await s.nexus(["item", "show", "it-000000000000"])).code, 4);
 });
 
-const ghNote = "No pylon or template build gets this project's GH_TOKEN, and each engineer's pylon uses its owner's own login from nexus login instead, though api.github.com and github.com still join the allowlist.";
+const ghNote = "Template builds clone with this project's GH_TOKEN, the value each node holds, which should be a read-only token. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though api.github.com and github.com still join the allowlist.";
 
 test("on a shared install project show, edit and add say what a grant an owner brings does, and a solo install says nothing new", async (t) => {
   const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
@@ -336,7 +336,7 @@ test("on a shared install project show, edit and add say what a grant an owner b
   const shown = await s.nexus(["project", "show", "granted"]);
   assert.equal(shown.code, 0, shown.stderr);
   assert.match(shown.stdout, /^hosts: none\. logins: none\. secrets: GH_TOKEN\n(.*)$/m, "a project that named the grant before this change shows the note");
-  assert.equal(shown.stdout.split("\n").find((line) => line.startsWith("No pylon")), ghNote);
+  assert.equal(shown.stdout.split("\n").find((line) => line.startsWith("Template builds")), ghNote);
 
   const edited = await s.nexus(["project", "edit", "acme", "--secret", "GH_TOKEN:api.github.com,github.com", "--secret", "NPM_TOKEN:registry.npmjs.org"]);
   assert.equal(edited.code, 0, edited.stderr);
@@ -345,11 +345,11 @@ test("on a shared install project show, edit and add say what a grant an owner b
 
   const added = await s.nexus(["project", "add", "fresh", "https://github.com/example/repo.git", "--node", node, "--secret", "GH_TOKEN:api.github.com,github.com"]);
   assert.equal(added.stdout, `Added project fresh (https://github.com/example/repo.git) on ${node}\n${ghNote}\n`);
-  assert.doesNotMatch((await s.nexus(["project", "show", "acme"])).stdout.replace(ghNote, ""), /No pylon/, "the note is printed once");
+  assert.doesNotMatch((await s.nexus(["project", "show", "acme"])).stdout.replace(ghNote, ""), /Template builds/, "the note is printed once");
 
   const solo = await setup(t);
   solo.registry.projects.createProject({ ...project, id: "granted" as ProjectId, secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] }] });
-  assert.doesNotMatch((await solo.nexus(["project", "show", "granted"])).stdout, /No pylon/, "a solo install's show prints no note");
-  assert.doesNotMatch((await solo.nexus(["project", "edit", "granted", "--branch", "next"])).stdout, /No pylon/, "nor its edit");
+  assert.doesNotMatch((await solo.nexus(["project", "show", "granted"])).stdout, /Template builds/, "a solo install's show prints no note");
+  assert.doesNotMatch((await solo.nexus(["project", "edit", "granted", "--branch", "next"])).stdout, /Template builds/, "nor its edit");
   assert.ok(!("ownerGrantNotes" in await solo.json(["project", "show", "granted"])), "and its JSON is as before");
 });

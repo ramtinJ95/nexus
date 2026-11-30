@@ -1,6 +1,7 @@
 import type { Checkout } from "../protocol/spawn.ts";
 import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import { effectiveAllowedHosts, type Project, type RemoteProject } from "./project.ts";
+import { githubTokenGrant, type SecretGrant } from "../protocol/secret-grants.ts";
 import type { JobEnvelope } from "../protocol/jobs.ts";
 import { isImageId, isTemplateId, type ArtifactId, type ImageId, type NodeName, type PortableArtifactId, type ProjectId, type TemplateId } from "../ids.ts";
 import type { TemplateBuildInputs, TemplateKey } from "../protocol/images.ts";
@@ -35,15 +36,24 @@ export interface ProjectMirror {
   setupInputs(project: RemoteProject, ref: { branch: string } | { commit: string }, signal?: AbortSignal): Promise<SetupInputs | null>;
 }
 
+/** The project's GH_TOKEN grant, which a shared install's template build clones with. A solo install's build gets none. */
+const buildGrant = (project: Project, shared: boolean): SecretGrant | undefined =>
+  shared ? project.secrets.find((grant) => grant.name === githubTokenGrant.name) : undefined;
+
 /**
  * sha256 of setupBlob, project.preSetup and effectiveAllowedHosts(project), since the hosts setup can reach change what
  * it can install. The disk size is in it because a template's disk is the pylon's, and a pylon's disk size is fixed
  * once it exists. inputBlobs joins it only when it names a path, so a project that lists no template inputs keeps the
- * keys its templates were built under.
+ * keys its templates were built under. The build's grant joins it by name and hosts, so a build that failed to clone
+ * without it is tried again once the project grants it, and a solo install keeps its keys.
  */
-export function setupHashOf(project: Project, inputs: SetupInputs): string {
+export function setupHashOf(project: Project, inputs: SetupInputs, shared = false): string {
   const blobs = inputs.inputBlobs === undefined || Object.keys(inputs.inputBlobs).length === 0 ? {} : { inputBlobs: inputs.inputBlobs };
-  return canonicalSha256({ setupBlob: inputs.setupBlob, preSetup: project.preSetup, allowedHosts: effectiveAllowedHosts(project), diskGiB: project.resources.diskGiB, ...blobs });
+  const grant = buildGrant(project, shared);
+  return canonicalSha256({
+    setupBlob: inputs.setupBlob, preSetup: project.preSetup, allowedHosts: effectiveAllowedHosts(project), diskGiB: project.resources.diskGiB, ...blobs,
+    ...grant === undefined ? {} : { buildGrant: { name: grant.name, hosts: grant.hosts } },
+  });
 }
 export function templateIdOf(key: TemplateKey, node: NodeName, startedAt: number): TemplateId {
   return `tpl-${canonicalSha256({ project: key.project, image: key.image, setupHash: key.setupHash, node, startedAt }).slice(0, 12)}`;
@@ -80,10 +90,11 @@ export type ThreadSetup =
  * - building with this key on targetNode: wait.
  * - failed with this key on targetNode: fresh, with its log, so the thread's agent can see and fix the failing setup.
  * - otherwise: build on targetNode, so the first spawn copies nothing. The build checks out `checkout`,
- *   the commit setupInputs resolved for the thread that asked, under a new ID minted from `now`.
+ *   the commit setupInputs resolved for the thread that asked, under a new ID minted from `now`. On a shared install it
+ *   clones with the project's GH_TOKEN grant, if any, as `key` was hashed with `shared` too.
  * reuse and wait return the ID of the record they found.
  */
-export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkout: Checkout, templates: readonly TemplateRecord[], targetNode: NodeName, held: readonly ArtifactId[], now: number): TemplateChoice {
+export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkout: Checkout, templates: readonly TemplateRecord[], targetNode: NodeName, held: readonly ArtifactId[], now: number, shared = false): TemplateChoice {
   const records = templates.filter((t) => t.key.project === key.project && t.key.image === key.image && t.key.setupHash === key.setupHash);
   const reusable = records
     .filter((t): t is ReadyTemplate => t.state === "ready" && t.builtOn === targetNode && held.includes(t.id) && now - t.builtAt < templateMaxAgeMs)
@@ -93,6 +104,7 @@ export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkou
   if (building !== undefined) return { kind: "wait", template: building.id };
   const failed = records.find((t): t is Extract<TemplateRecord, { state: "failed" }> => t.state === "failed" && t.on === targetNode);
   if (failed !== undefined) return { kind: "fresh", reason: `the build of template ${failed.id} failed on ${failed.on}: ${failed.logTail}` };
+  const grant = buildGrant(project, shared);
   return {
     kind: "build",
     template: templateIdOf(key, targetNode, now),
@@ -103,6 +115,7 @@ export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkou
       preSetup: project.preSetup,
       allowedHosts: effectiveAllowedHosts(project),
       resources: project.resources,
+      ...grant === undefined ? {} : { github: { hosts: grant.hosts, defaultBranch: project.defaultBranch } },
     },
   };
 }

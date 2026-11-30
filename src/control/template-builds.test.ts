@@ -212,3 +212,28 @@ test("builds of one setup chosen on two nodes in the same millisecond are two re
   s.registry.images.deleteTemplate(builds[0]!.id);
   assert.deepEqual(s.registry.images.buildingTemplates(peer), [builds[1]], "a retryable failure on one node forgets only that node's build");
 });
+
+test("a build with GH_TOKEN on a node without the value drops its record, so the next start builds again, and its other failures stay", async (t) => {
+  const withToken: BuildingTemplate = { ...building, inputs: { ...building.inputs, repo: { ...building.inputs.repo, url: "https://github.com/acme/private.git" }, github: { hosts: ["api.github.com", "github.com"], defaultBranch: "main" } } };
+  const remote: RemoteProject = { id: project, repoUrl: withToken.inputs.repo.url, defaultBranch: "main", defaultNode: node, resources: building.inputs.resources, allowedHosts: [], secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] }], logins: [], preSetup: null };
+  const missing = "secret GH_TOKEN is not in this node's secret file, and template tpl-aaaaaaaaaaaa clones its project's private repository with it";
+  const run = async (record: BuildingTemplate, code: JobErrorCode, message: string) => {
+    const s = setup(t);
+    s.registry.images.saveTemplate(record);
+    await s.pass();
+    s.fake.fail(s.fake.sent[0]!.jobId, code, message, "");
+    await s.pass();
+    return s;
+  };
+
+  const s = await run(withToken, "secret-missing", missing);
+  assert.deepEqual(s.stored(), []);
+  assert.match(s.logged.join("\n"), /the template build on rj-firebat failed with secret-missing, so the next thread of its setup builds it again: secret GH_TOKEN is not in this node's secret file/);
+  assert.equal(chooseTemplate(remote, key, { branch: "main", commit }, s.stored(), node, [], Date.now(), true).kind, "build", "the start after an admin stores the value builds");
+
+  const ssh = await run(building, "secret-missing", "acme.git over SSH, and this node has no git SSH key");
+  assert.deepEqual(ssh.stored().map((r) => r.state), ["failed"], "a build without the grant keeps its failure");
+  const setupFailed = await run(withToken, "setup-failed", "Setup exited 1");
+  assert.deepEqual(setupFailed.stored().map((r) => r.state), ["failed"], "a failed setup with the grant keeps its failure");
+  assert.equal(chooseTemplate(remote, key, { branch: "main", commit }, setupFailed.stored(), node, [], Date.now(), true).kind, "fresh");
+});

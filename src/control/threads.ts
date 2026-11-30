@@ -163,9 +163,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     });
     if ("fresh" in read) return fresh(read.fresh);
     const { project: remote, inputs } = read;
-    const key = { project: remote.id, image, setupHash: setupHashOf(remote, inputs) };
+    const key = { project: remote.id, image, setupHash: setupHashOf(remote, inputs, people.shared) };
     const templates = registry.images.templates(remote.id).filter((t) => !people.shared || t.state === "failed" || t.defaultHead === true);
-    const choice = chooseTemplate(remote, key, read.build ?? { branch, commit: inputs.commit }, templates, node, registry.nodes.node(node)?.observation?.artifacts ?? [], now);
+    const choice = chooseTemplate(remote, key, read.build ?? { branch, commit: inputs.commit }, templates, node, registry.nodes.node(node)?.observation?.artifacts ?? [], now, people.shared);
     switch (choice.kind) {
       case "reuse": return {
         setup: { how: "template", template: choice.template, builtAt: choice.builtAt, commit: inputs.commit },

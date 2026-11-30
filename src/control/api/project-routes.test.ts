@@ -61,7 +61,7 @@ test("on a shared install a project with an SSH repoUrl is refused, and a solo i
 
 const ghToken = { name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] };
 const npmToken = { name: "NPM_TOKEN", hosts: ["registry.npmjs.org"] };
-const ghNote = "No pylon or template build gets this project's GH_TOKEN, and each engineer's pylon uses its owner's own login from nexus login instead, though api.github.com and github.com still join the allowlist.";
+const ghNote = "Template builds clone with this project's GH_TOKEN, the value each node holds, which should be a read-only token. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though api.github.com and github.com still join the allowlist.";
 
 test("on a shared install an edit that names GH_TOKEN is accepted and its answer says what the grant does", async (t) => {
   const caller = answer(tailnet.alice);
