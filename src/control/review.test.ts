@@ -11,6 +11,7 @@ import type { NodeName, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { AutoReview, SecondReview } from "./project.ts";
 import type { ProjectId } from "../ids.ts";
 import { freeHeldRoom, wakeShort } from "./placement.ts";
+import { checkRuns } from "./gate.ts";
 import { alice, image as apiImage, observeNode as observeApiNode, sharedProject, testApi } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";
 import { pylonCapOf } from "./people.ts";
@@ -63,7 +64,7 @@ const tempDb = () => join(registries, `${randomUUID()}.db`);
 const previous = "p".repeat(40);
 
 /** `agentState` replaces the fake that reads replies and model failures from the fixture's maps. */
-function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"] } = {}) {
+function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
   const registry = openRegistry(options.path ?? ":memory:");
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   const repo = options.repo ?? "ramtinJ95/nexus";
@@ -182,7 +183,10 @@ function fixture(t: import("node:test").TestContext, options: { path?: string; r
       replies: replies.get(target.id) ?? [], failure: failures.get(target.id) ?? null,
     })),
     runs: () => ({
-      checks: {
+      checks: options.gate ? checkRuns({
+        registry, probes: new Map(), wake: () => {},
+        startThread: async () => { const id = add(`th-check-${checkThreads.length + 1}`, false, checkCaller); checkThreads.push(id); return registry.threads.thread(id)!; },
+      }) : {
         async start(builder, __, head, ifRoom) {
           if (checkStartFails) throw new Error("no node took the check pylon");
           if (checkRefused !== null) return { refused: checkRefused, room: false };
@@ -2352,7 +2356,7 @@ test("a gate's wait holds neither its own review's steps, nor the person's revie
   const loop = f.loop();
   await loop.start(f.builder, { land: null });
   await loop.poll();
-  assert.equal(checkBeside(f.review()), ", .nexus/check waits for a node to have room for it: no node has room for this pylon: node is overcommitted");
+  assert.equal(checkBeside(f.review()), ", .nexus/check waits to start: no node has room for this pylon: node is overcommitted");
   assert.equal(f.review().second?.kind, "starting");
   f.failStart = () => null;
   f.tick(61_000);
@@ -2745,7 +2749,7 @@ test("a check beside the reviewer starts only where a node has room, and otherwi
   await loop.start(f.builder, { land: null });
   await loop.poll();
   assert.deepEqual(f.checkThreads, [], "no check pylon the node cannot hold");
-  assert.equal(checkBeside(f.review()), ", .nexus/check waits for a node to have room for it: no node has room for this pylon: node is overcommitted");
+  assert.equal(checkBeside(f.review()), ", .nexus/check waits to start: no node has room for this pylon: node is overcommitted");
   f.checkRoom = true;
   await loop.poll();
   assert.deepEqual(f.checkIfRoom, [true], "room that frees while the reviewer reads starts the check beside it");
@@ -6783,7 +6787,7 @@ test("on a shared install a review's check whose pylon waits in its node's line 
   const loop = f.loop();
   await loop.start(f.builder, { land: null });
   await loop.poll();
-  assert.equal(checkBeside(f.review()), `, .nexus/check waits for a node to have room for it: ${inLine}`);
+  assert.equal(checkBeside(f.review()), `, .nexus/check waits to start: ${inLine}`);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.equal(f.review().phase.kind, "checking");
@@ -6803,6 +6807,57 @@ test("on a shared install a review's check whose pylon waits in its node's line 
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`.nexus/check gave no verdict within 60 minutes at ${head1}.`] });
 });
 
+/** A shared review whose check runs on the real gate, with the planner's ways to hold its check pylon's boot as loop.ts records them. */
+async function sharedCheck(t: import("node:test").TestContext) {
+  const f = fixture(t, { ...sharedReview, gate: true });
+  const loop = f.loop();
+  await loop.start(f.builder, { land: null });
+  await loop.poll();
+  const thread = f.checkThreads.at(-1)!;
+  const { pylonId } = f.registry.threads.thread(thread)!;
+  const hold = (as: "cap" | "memory" | null, why: string | null) => {
+    f.registry.placement.holdFor(pylonId, node, as);
+    f.registry.threads.holdBoot(pylonId, thread, why);
+  };
+  const approve = async () => {
+    f.reply(f.review().reviewer, verdict(f.review(), {}));
+    await loop.poll();
+    assert.equal(f.review().phase.kind, "checking");
+  };
+  return { f, loop, hold, approve };
+}
+const capped = "alice@example.com already runs 2 pylons, and may run 2 at once: th-builder (th-builder), th-reviewer (th-reviewer). Archiving one of them frees its place";
+
+test("on a shared install a review's check held for its owner's cap shows the cap's reason, is not handed to the person for the wait, and its 60 minutes count from when the cap frees", async (t) => {
+  const { f, loop, hold, approve } = await sharedCheck(t);
+  hold("cap", capped);
+  await loop.poll();
+  assert.equal(checkBeside(f.review()), `, .nexus/check waits to start: ${capped}`);
+  await approve();
+  f.tick(90 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "checking", "time held for the cap counts toward no deadline");
+  hold(null, null);
+  await loop.poll();
+  f.tick(59 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "checking", "the 60 minutes count from when the cap freed");
+  f.tick(2 * 60_000);
+  await loop.poll();
+  assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`.nexus/check gave no verdict within 60 minutes at ${head1}.`] });
+});
+
+test("on a shared install a review's check whose boot is held for neither memory nor its owner's cap gets its 60 minutes", async (t) => {
+  const { f, loop, hold, approve } = await sharedCheck(t);
+  hold(null, "the spawn has yet to boot it");
+  await loop.poll();
+  assert.equal(checkBeside(f.review()), `, .nexus/check running at ${head1.slice(0, 12)} in check thread ${f.checkThreads[0]}`);
+  await approve();
+  f.tick(61 * 60_000);
+  await loop.poll();
+  assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`.nexus/check gave no verdict within 60 minutes at ${head1}.`] });
+});
+
 test("on a shared install a live check whose verify pylon waits in its node's line says why in the line's words", async (t) => {
   const f = fixture(t, sharedReview);
   f.verifies = true;
@@ -6814,7 +6869,7 @@ test("on a shared install a live check whose verify pylon waits in its node's li
   await loop.poll();
   await loop.poll();
   assert.equal(f.review().phase.kind, "verifying");
-  assert.equal(liveNote(f.review()), `live check waiting for a node to take its verify pylon: ${inLine}`);
+  assert.equal(liveNote(f.review()), `live check waiting to start its verify pylon: ${inLine}`);
   f.tick(90 * 60_000);
   await loop.poll();
   assert.equal(f.review().phase.kind, "verifying", "time in line counts toward no deadline");
@@ -6836,7 +6891,7 @@ test("on a shared install no review's start waits behind another review's gate p
   const loop = f.loop();
   await loop.start(f.builder, { land: null });
   await loop.poll();
-  assert.match(checkBeside(f.review()), /waits for a node to have room for it/, "a check that waited for room before the line took review starts");
+  assert.match(checkBeside(f.review()), /\.nexus\/check waits to start: /, "a check that waited for room before the line took review starts");
   const other = f.add("th-builder-2", true);
   const pr = { ...f.pr, number: 8, url: "https://github.com/ramtinJ95/nexus/pull/8" };
   f.registry.prWatches.savePrWatch(other, { links: [{ pr, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
@@ -6844,7 +6899,7 @@ test("on a shared install no review's start waits behind another review's gate p
   await loop.start(other, { land: null });
   await loop.poll();
   assert.doesNotMatch(reviewSaidText(reviewOf(f, other)), /waits for th-builder:/);
-  assert.match(checkBeside(reviewOf(f, other)), /waits for a node to have room for it/, "the later review's check tried its own start");
+  assert.match(checkBeside(reviewOf(f, other)), /\.nexus\/check waits to start: /, "the later review's check tried its own start");
 });
 
 test("on a shared install a reviewer start refused for a reason other than room goes to the person at once", async (t) => {

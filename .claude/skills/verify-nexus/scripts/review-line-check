@@ -3,10 +3,18 @@
 # sized so two pylons fit, alice runs a builder whose pushed branch links the stand-in's open pull request, and bob runs
 # one thread. Alice asks for a review. Its reviewer is made and held, and `nexus show` of the reviewer says it waits for
 # memory, naming the pylons that hold the room. Once bob archives his thread, the reviewer boots with no step by hand,
-# while the review is still reviewing. Exits 0 only if every step did what it should.
+# while the review is still reviewing.
+# With `cap`, the live box of mp-28: the node has room, and alice runs her builder and a second thread, which fill her
+# cap of two. Once she asks for a review, `nexus show` of the builder says the review's check waits for her cap, in the
+# cap's words, and its check thread's show says the same. Once she archives the second thread, the review's reviewer or
+# its check boots with no step by hand, whichever the planner ticks first. If the reviewer does, the check still waits
+# for the cap the builder and the reviewer now hold, and says so. The review is not handed to her for the wait.
+# Exits 0 only if every step did what it should.
 set -euo pipefail
 V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
 fail() { echo "review line check: $*" >&2; exit 1; }
+mode=${1:-memory}
+case $mode in memory | cap) ;; *) fail "the mode is memory or cap, not $mode" ;; esac
 # Polls a CLI step as $1 every 3 s, for up to $3 s, until jq's filter $4 on its stdout is true.
 until_json() {
   local who=$1 step=$2 seconds=$3 filter=$4; shift 4
@@ -27,43 +35,103 @@ for who in alice bob; do
   printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "review-line-login-github-$who" --as "$who" -- login github >/dev/null
 done
 
-# The probe reports its host's memory, so spoon's pylons, the review's among them, are sized for two to fit and a third not to.
-total=$("$V" cli review-line-nodes --as alice -- nodes --json | jq -r '.[0].capacity.memoryGiB')
-size=$(jq -n --argjson m "$total" '$m * 0.4 | floor')
-jq -e -n --argjson m "$total" --argjson s "$size" '$s >= 1 and 2 * $s <= $m and 3 * $s > $m' >/dev/null || fail "no whole GiB size fits two pylons and not three in ${total} GiB"
-"$V" cli review-line-size --as alice -- project edit spoon --memory "$size" --json >/dev/null
-echo "review line check: the node has ${total} GiB of memory, so spoon's pylons of ${size} GiB fit two at once"
+memory_line() {
+  # The probe reports its host's memory, so spoon's pylons, the review's among them, are sized for two to fit and a third not to.
+  total=$("$V" cli review-line-nodes --as alice -- nodes --json | jq -r '.[0].capacity.memoryGiB')
+  size=$(jq -n --argjson m "$total" '$m * 0.4 | floor')
+  jq -e -n --argjson m "$total" --argjson s "$size" '$s >= 1 and 2 * $s <= $m and 3 * $s > $m' >/dev/null || fail "no whole GiB size fits two pylons and not three in ${total} GiB"
+  "$V" cli review-line-size --as alice -- project edit spoon --memory "$size" --json >/dev/null
+  echo "review line check: the node has ${total} GiB of memory, so spoon's pylons of ${size} GiB fit two at once"
 
-A=$("$V" cli review-line-start-alice --as alice -- start --project spoon --claude "review line: alice's builder" --json | jq -r .id)
-B=$("$V" cli review-line-start-bob --as bob -- start --project spoon --claude "review line: bob's" --json | jq -r .id)
-until_json alice review-line-running-a 120 '.pylon.actualState == "running"' show "$A"
-until_json bob review-line-running-b 120 '.pylon.actualState == "running"' show "$B"
+  A=$("$V" cli review-line-start-alice --as alice -- start --project spoon --claude "review line: alice's builder" --json | jq -r .id)
+  B=$("$V" cli review-line-start-bob --as bob -- start --project spoon --claude "review line: bob's" --json | jq -r .id)
+  until_json alice review-line-running-a 120 '.pylon.actualState == "running"' show "$A"
+  until_json bob review-line-running-b 120 '.pylon.actualState == "running"' show "$B"
 
-"$V" cli review-line-push --as alice -- exec "$A" "cd /home/user/workspace/repo && git checkout -q -b alice/cache && git -c user.name=alice -c user.email=alice@invalid commit -q --allow-empty -m cache && git push -q -u origin alice/cache" >/dev/null
-until_json alice review-line-linked 300 '.pullRequests | any(.number == 1 and .state == "open")' show "$A"
-echo "review line check: alice's $A pushed alice/cache, and the PR watch linked the stand-in's pull request #1"
+  "$V" cli review-line-push --as alice -- exec "$A" "cd /home/user/workspace/repo && git checkout -q -b alice/cache && git -c user.name=alice -c user.email=alice@invalid commit -q --allow-empty -m cache && git push -q -u origin alice/cache" >/dev/null
+  until_json alice review-line-linked 300 '.pullRequests | any(.number == 1 and .state == "open")' show "$A"
+  echo "review line check: alice's $A pushed alice/cache, and the PR watch linked the stand-in's pull request #1"
 
-"$V" cli review-line-review --as alice -- review "$A" --json >/dev/null
-until_json alice review-line-reviewer 60 '.reviewView.reviewer.thread != null' show "$A"
-R=$(show alice review-line-reviewer-id "$A" | jq -r .reviewView.reviewer.thread)
-until_json alice review-line-held 120 '.pylon.held.why | test("so it waits for memory, [0-9.]+ GiB short\\. The room is held by ")' show "$R"
-held=$("$V" cli review-line-show-held --as alice -- show "$R")
-echo "$held"
-grep -q "^held: .*waits for memory" <<<"$held" || fail "alice's show of the reviewer $R does not say it waits for memory"
-grep -q "^held: .*alice@example.com's $A (review line: alice's builder)" <<<"$held" || fail "alice's show of $R does not name her builder $A as holding the room"
-grep -q "^held: .*bob@example.com's $B (review line: bob's)" <<<"$held" || fail "alice's show of $R does not name bob's $B as holding the room"
-until_json alice review-line-check-held 120 '.said.review | any(test("\\.nexus/check waits for a node to have room for it: .*so it waits for memory"))' show "$A"
-builder=$("$V" cli review-line-show-builder --as alice -- show "$A")
-echo "$builder"
-grep -q "^review .*: reviewing, .*\.nexus/check waits for a node to have room for it: .*so it waits for memory" <<<"$builder" || fail "alice's show of $A does not say the review's check waits for memory"
-page=$(curl -fsS "http://127.0.0.1:7470/threads/$A")
-grep -q "so it waits for memory" <<<"$page" || fail "the dashboard's page of $A does not say the review's check waits for memory"
-echo "review line check: the dashboard's page of $A says: $(grep -o '\.nexus/check waits for a node[^<]*' <<<"$page" | head -1)"
-[ "$(show alice review-line-state-r "$R" | jq -r .pylon.actualState)" != running ] || fail "the reviewer $R runs on a node whose room alice's builder and bob's thread hold"
+  "$V" cli review-line-review --as alice -- review "$A" --json >/dev/null
+  until_json alice review-line-reviewer 60 '.reviewView.reviewer.thread != null' show "$A"
+  R=$(show alice review-line-reviewer-id "$A" | jq -r .reviewView.reviewer.thread)
+  until_json alice review-line-held 120 '.pylon.held.why | test("so it waits for memory, [0-9.]+ GiB short\\. The room is held by ")' show "$R"
+  held=$("$V" cli review-line-show-held --as alice -- show "$R")
+  echo "$held"
+  grep -q "^held: .*waits for memory" <<<"$held" || fail "alice's show of the reviewer $R does not say it waits for memory"
+  grep -q "^held: .*alice@example.com's $A (review line: alice's builder)" <<<"$held" || fail "alice's show of $R does not name her builder $A as holding the room"
+  grep -q "^held: .*bob@example.com's $B (review line: bob's)" <<<"$held" || fail "alice's show of $R does not name bob's $B as holding the room"
+  until_json alice review-line-check-held 120 '.said.review | any(test("\\.nexus/check waits to start: .*so it waits for memory"))' show "$A"
+  builder=$("$V" cli review-line-show-builder --as alice -- show "$A")
+  echo "$builder"
+  grep -q "^review .*: reviewing, .*\.nexus/check waits to start: .*so it waits for memory" <<<"$builder" || fail "alice's show of $A does not say the review's check waits for memory"
+  page=$(curl -fsS "http://127.0.0.1:7470/threads/$A")
+  grep -q "so it waits for memory" <<<"$page" || fail "the dashboard's page of $A does not say the review's check waits for memory"
+  echo "review line check: the dashboard's page of $A says: $(grep -o '\.nexus/check waits to start[^<]*' <<<"$page" | head -1)"
+  [ "$(show alice review-line-state-r "$R" | jq -r .pylon.actualState)" != running ] || fail "the reviewer $R runs on a node whose room alice's builder and bob's thread hold"
 
-"$V" cli review-line-archive-b --as bob -- archive "$B" --json >/dev/null
-until_json alice review-line-running-r 180 '.pylon.actualState == "running" and .pylon.held == null' show "$R"
-phase=$(show alice review-line-phase "$A" | jq -r .reviewView.phase.kind)
-[ "$phase" = reviewing ] || fail "the review is $phase once its reviewer booted, not reviewing"
-[ "$(show alice review-line-state-a "$A" | jq -r .pylon.actualState)" = running ] || fail "alice's builder stopped, though no running pylon pauses to make room"
-echo "review line check: alice's review of $A made its reviewer $R, held for memory behind her builder and bob's $B; once bob archived his, the reviewer booted with no step by hand and the review is reviewing"
+  "$V" cli review-line-archive-b --as bob -- archive "$B" --json >/dev/null
+  until_json alice review-line-running-r 180 '.pylon.actualState == "running" and .pylon.held == null' show "$R"
+  phase=$(show alice review-line-phase "$A" | jq -r .reviewView.phase.kind)
+  [ "$phase" = reviewing ] || fail "the review is $phase once its reviewer booted, not reviewing"
+  [ "$(show alice review-line-state-a "$A" | jq -r .pylon.actualState)" = running ] || fail "alice's builder stopped, though no running pylon pauses to make room"
+  echo "review line check: alice's review of $A made its reviewer $R, held for memory behind her builder and bob's $B; once bob archived his, the reviewer booted with no step by hand and the review is reviewing"
+}
+
+cap_line() {
+  "$V" cli review-cap-size --as alice -- project edit spoon --memory 3 --json >/dev/null
+  local A C R K held builder state
+  A=$("$V" cli review-cap-start-alice --as alice -- start --project spoon --claude "review cap: alice's builder" --json | jq -r .id)
+  C=$("$V" cli review-cap-start-second --as alice -- start --project spoon --claude "review cap: alice's second" --json | jq -r .id)
+  until_json alice review-cap-running-a 120 '.pylon.actualState == "running"' show "$A"
+  until_json alice review-cap-running-c 120 '.pylon.actualState == "running"' show "$C"
+
+  "$V" cli review-cap-push --as alice -- exec "$A" "cd /home/user/workspace/repo && git checkout -q -b alice/cache && git -c user.name=alice -c user.email=alice@invalid commit -q --allow-empty -m cache && git push -q -u origin alice/cache" >/dev/null
+  until_json alice review-cap-linked 300 '.pullRequests | any(.number == 1 and .state == "open")' show "$A"
+  echo "review line check: alice's $A pushed alice/cache, and her $C fills her cap of two"
+
+  "$V" cli review-cap-review --as alice -- review "$A" --json >/dev/null
+  until_json alice review-cap-reviewer 60 '.reviewView.reviewer.thread != null' show "$A"
+  R=$(show alice review-cap-reviewer-id "$A" | jq -r .reviewView.reviewer.thread)
+  until_json alice review-cap-check-held 120 '.said.review | any(test("\\.nexus/check waits to start: alice@example\\.com already runs 2 pylons, and may run 2 at once: "))' show "$A"
+  builder=$("$V" cli review-cap-show-builder --as alice -- show "$A")
+  echo "$builder"
+  for p in "$A" "$C"; do
+    grep -q "^review .*: reviewing, .*\.nexus/check waits to start: alice@example.com already runs 2 pylons, and may run 2 at once: .*$p .*Archiving one of them frees its place" <<<"$builder" || fail "alice's show of $A does not say the review's check waits for the cap her $p holds"
+  done
+  K=$("$V" cli review-cap-threads --as alice -- threads --json | jq -r '[.[] | select(.title | startswith("Check of "))][0].id')
+  [ -n "$K" ] && [ "$K" != null ] || fail "alice's threads list no check thread"
+  held=$("$V" cli review-cap-show-check --as alice -- show "$K")
+  grep -q "^held: .*alice@example.com already runs 2 pylons" <<<"$held" || fail "alice's show of the check thread $K does not say her cap holds it"
+  echo "review line check: the review's check thread $K waits for alice's cap"
+
+  "$V" cli review-cap-archive-c --as alice -- archive "$C" --json >/dev/null
+  local booted=""
+  for _ in $(seq 1 60); do
+    for p in "$K" "$R"; do
+      show alice "review-cap-booted-$p" "$p" 2>/dev/null | jq -e '.pylon.actualState == "running" and .pylon.held == null' >/dev/null && booted=$p
+    done
+    [ -n "$booted" ] && break
+    sleep 3
+  done
+  [ -n "$booted" ] || fail "neither the check $K nor the reviewer $R booted once alice archived $C"
+  if [ "$booted" = "$R" ]; then
+    # The planner ticks a node's pylons in the order of their IDs, so the reviewer may take the place first.
+    held=$("$V" cli review-cap-show-check-again --as alice -- show "$K")
+    for p in "$A" "$R"; do
+      grep -q "^held: .*alice@example.com already runs 2 pylons, and may run 2 at once: .*$p " <<<"$held" || fail "the check $K does not say alice's $p holds her cap"
+    done
+    builder=$("$V" cli review-cap-show-builder-again --as alice -- show "$A")
+    grep -q "^review .*\.nexus/check waits to start: alice@example.com already runs 2 pylons" <<<"$builder" || fail "alice's show of $A no longer says the check waits for her cap"
+    echo "review line check: the reviewer $R took the place, and the check $K waits for the cap her builder and reviewer hold, the ordinary case"
+  fi
+  state=$(show alice review-cap-phase "$A" | jq -r .reviewView.phase.kind)
+  [ "$state" != needs-person ] || fail "the review went to alice while its pylons waited for her cap"
+  [ "$(show alice review-cap-state-a "$A" | jq -r .pylon.actualState)" = running ] || fail "alice's builder stopped, though no running pylon pauses to make room"
+  echo "review line check: alice's review of $A held its reviewer $R and check $K for her cap; once she archived $C, $booted booted with no step by hand and the review is $state"
+}
+
+case $mode in
+  memory) memory_line ;;
+  cap) cap_line ;;
+esac
