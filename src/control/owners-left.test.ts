@@ -58,13 +58,14 @@ async function signIn(s: Awaited<ReturnType<typeof controlPlane>>, who: WhoisAns
  * alice and bob each run a thread, and a review starts a thread for bob. Then, as deploy/install.sh --remove-person
  * does, bob's stored logins are deleted and the control plane restarts without him.
  */
-async function bobRemoved(t: Parameters<typeof testApi>[0]) {
+async function bobRemoved(t: Parameters<typeof testApi>[0], beforeRestart: (before: Awaited<ReturnType<typeof controlPlane>>, bobThread: { id: ThreadId; pylonId: PylonId }) => void = () => {}) {
   const before = await controlPlane(t, both);
   await signIn(before, tailnet.alice, "sk-ant-oat01-alice-made-up", "ghp_aliceMadeUp");
   const aliceThread = (await before.call("POST", "/v1/threads", { project: "mono", claude: "alice's work" })).body;
   await signIn(before, tailnet.bob, "sk-ant-oat01-bob-old", "ghp_bobOld");
   const bobThread = (await before.call("POST", "/v1/threads", { project: "mono", claude: "bob's work" })).body;
   const check = await before.startThread({ request: { project: "mono", title: "review of bob's PR", claude: "review it" }, caller: reviewerCaller, owner: bob, role: "reviewer" });
+  beforeRestart(before, bobThread);
   await forgetLogins(before.store, bob);
   const after = await controlPlane(t, aliceAlone, { db: before.db, store: before.store });
   return { before, after, aliceThread, bobThread, check };
@@ -132,9 +133,16 @@ test("bob added again owns his threads again, and his wake boots on the tokens h
   assert.deepEqual(back.archived, [], "nothing more is archived");
   back.as(tailnet.alice);
   assert.equal((await back.call("GET", `/v1/threads/${bobThread.id}`)).body.said.ownerLeft, null, "nexus show no longer says he left");
+  const bobs = () => back.pylonSecrets.filter(([pylon]) => pylon === bobThread.pylonId).map(([, name, value]) => `${name} ${value}`).toSorted();
   await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
   await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
-  assert.deepEqual(back.pylonSecrets.filter(([pylon]) => pylon === bobThread.pylonId), [], "his pylon is handed nothing while his store is empty, as --remove-person left it");
+  assert.deepEqual(bobs(), [], "his pylon is handed nothing while his store is empty, as --remove-person left it");
+  back.as(tailnet.bob);
+  assert.equal((await back.call("PUT", "/v1/logins/claude", { token: "sk-ant-oat01-bob-new" })).status, 200);
+  await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
+  assert.deepEqual(bobs(), ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-bob-new"], "the login he stores first is handed at the next snapshot");
+  await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
+  assert.deepEqual(bobs(), [], "and not again while the other is still missing");
   await signIn(back, tailnet.bob, "sk-ant-oat01-bob-new", "ghp_bobNew");
   assert.equal((await back.call("POST", `/v1/threads/${bobThread.id}/unarchive`)).status, 200, "bob unarchives his thread");
   await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
@@ -153,4 +161,16 @@ test("an install without people archives nothing, and the operator's threads nev
   assert.equal(s.registry.threads.thread(started.id)!.status, "active");
   assert.equal(s.registry.threads.thread(started.id)!.ownerLeft, undefined);
   assert.equal(ownerLeft(aliceAlone, operator), false, "a shared install keeps the operator's threads from before people");
+});
+
+test("a backfill run's read held on bob's thread when he is removed is let go before the planner starts, and never wakes his pylon", async (t) => {
+  const { after, bobThread } = await bobRemoved(t, (before, held) => {
+    before.registry.threads.setThreadStatus(held.id, "archived");
+    before.registry.usage.startUsageBackfill([held.id], Date.now());
+    before.registry.usage.holdUsageBackfill(held.id, Date.now());
+    assert.equal(desiredPhase(before.registry.threads.thread(held.id)!, Date.now()), "reading", "the run holds bob's pylon to read it");
+  });
+  assert.equal(after.registry.usage.usageHold()?.phase, "pausing", "the hold is let go");
+  assert.notEqual(desiredPhase(after.registry.threads.thread(bobThread.id)!, Date.now()), "reading", "and his pylon is not woken");
+  assert.equal(after.registry.usage.usageBackfillThreads().find((r) => r.thread === bobThread.id)?.reason, `its owner ${bob} left control.json's people, and no wake boots their pylon`);
 });

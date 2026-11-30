@@ -70,7 +70,7 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
    * Per node and probe boot: the pylons whose values are known to be in use, and those handed and waiting on a later
    * snapshot, with the boot the pylon was running on when the handoff began, if it ran.
    */
-  const state = new Map<NodeName, { bootId: string; settled: Set<PylonId>; handed: Map<PylonId, { afterSeq: number; runningBoot: string | null }>; missing: Set<PylonId> }>();
+  const state = new Map<NodeName, { bootId: string; settled: Set<PylonId>; handed: Map<PylonId, { afterSeq: number; runningBoot: string | null }>; missing: Map<PylonId, string> }>();
   const flights = new Map<NodeName, SingleFlight>();
 
   /**
@@ -125,7 +125,7 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
     const at = latest.get(node);
     if (at === undefined) return;
     const { seq: now, observation } = at;
-    if (state.get(node)?.bootId !== observation.probeBootId) state.set(node, { bootId: observation.probeBootId, settled: new Set(), handed: new Map(), missing: new Set() });
+    if (state.get(node)?.bootId !== observation.probeBootId) state.set(node, { bootId: observation.probeBootId, settled: new Set(), handed: new Map(), missing: new Map() });
     const { settled, handed, missing } = state.get(node)!;
     const seen = new Map(observation.pylons.map((p) => [p.pylonId, p]));
     for (const { pylon, thread } of registry.threads.pylonsWithThreadsOn(node)) {
@@ -151,9 +151,11 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         continue;
       }
       const names = pylon.boot.network.secrets.flatMap((grant) => grant.owner === true ? [grant.name] : []);
-      // A handoff that lacked a login is handed again at each snapshot, so one the owner stores later still reaches the pylon.
+      // A handoff that lacked a login is handed again once the owner stores one, so it still reaches the pylon.
+      const lacking = names.filter((name) => valueOf(owned, name) === undefined).join();
+      if (missing.get(pylonId) === lacking) continue;
       const handoff = await hand(node, pylonId, thread.owner, owned, names, missing.has(pylonId));
-      if (handoff === "missing") missing.add(pylonId);
+      if (handoff === "missing") missing.set(pylonId, lacking);
       if (handoff === "complete") handed.set(pylonId, { afterSeq: seq, runningBoot });
     }
   }
