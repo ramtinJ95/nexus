@@ -293,6 +293,8 @@ test("the control role, prepared by the deployer or installed by hand, installs 
     assert.equal(result.code, 0, result.stderr);
     const ran = await m.ran();
     assert.ok(ran.includes("install_unit nexus-backup.service") && ran.includes("install_unit nexus-backup.timer"), ran.join("\n"));
+    const folder = ran.indexOf("install -d -o root -g root -m 0700 /var/backups/nexus");
+    assert.ok(folder !== -1 && folder < ran.indexOf("install_unit nexus-backup.service"), `the backup folder is made before the unit that needs it:\n${ran.join("\n")}`);
   }
   const control = await readFile(resolve(import.meta.dirname, "../../deploy/nexus-control.service"), "utf8");
   assert.match(control, /^Wants=nexus-backup\.timer$/m, "starting the control plane starts the timer the preparation only enabled");
