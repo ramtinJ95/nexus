@@ -191,7 +191,7 @@ test("each route of the table answers only its caller role, and refuses every ot
     return res.status;
   };
   const answered: Record<keyof typeof probeRoutes, number> = {
-    submit: 400, job: 404, observe: 200, command: 409, readGit: 409, stream: 409, manifest: 404, putSecret: 404, putPylonSecret: 400, putPeers: 400,
+    submit: 400, job: 404, observe: 200, command: 409, readGit: 409, stream: 409, manifest: 404, putSecret: 404, putPylonSecret: 400, dropPylonSecrets: 204, putPeers: 400,
     health: process.platform === "linux" ? 200 : 500, artifactUsage: 200, dropArtifacts: 400, wakeDeployer: 404, fetchArtifact: 400, putBundle: 400,
   };
   const callers: [CallerRole | null, TailnetNodeId | null][] = [["control-plane", controlPlane], ["peer-probe", peer], [null, "nSTRANGER" as TailnetNodeId], [null, null]];
@@ -2447,4 +2447,25 @@ test("a mark goes, from the snapshots and the record, once a spawn of its pylon 
   await until("the record forgets pylon-c", async () => isDeepStrictEqual(await recordIn(file), { pylons: { [pylonB]: {} } }), 5_000);
   fake.pylons.set(pylonC, down(pylonC, "ckpt-c-shutdown-1"));
   assert.deepEqual(await marked(), [pylonB], "a pylon listed again has no mark");
+});
+
+test("a pause leaves a pylon's values on its probe, and the control plane's drop forgets them all, for that pylon alone", async (t) => {
+  const secrets = nodeSecrets({ value: () => undefined, names: () => [] });
+  const { client } = await setup(t, { secrets });
+  const other = "pylon-other" as PylonId;
+  await client.putPylonSecret(pylonId, "GH_TOKEN", "ghp_removedPersonsToken");
+  await client.putPylonSecret(pylonId, "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-removedPersonsToken");
+  await client.putPylonSecret(other, "GH_TOKEN", "ghp_staysWithItsPylon");
+  for (const job of [spawnJob, { kind: "pause", pylonId, checkpoint: "ckpt-unit-1" as CheckpointId }] satisfies Job[]) {
+    const env = envelope(job, node, Date.now());
+    await client.submit(env);
+    assert.equal((await finished(client, env.jobId)).state, "succeeded");
+  }
+  assert.equal(secrets.value("GH_TOKEN", pylonId, true), "ghp_removedPersonsToken", "a stopped pylon's values stay held until the control plane drops them");
+  await client.dropPylonSecrets(pylonId);
+  await client.dropPylonSecrets(pylonId);
+  const standIn = secrets.value("GH_TOKEN", "pylon-never-handed" as PylonId, true);
+  assert.deepEqual([secrets.value("GH_TOKEN", pylonId, true), secrets.value("CLAUDE_CODE_OAUTH_TOKEN", pylonId, true), secrets.value("GH_TOKEN", other, true)],
+    [standIn, standIn, "ghp_staysWithItsPylon"], "the pylon's next boot reads stand-ins, and the other pylon keeps its value");
+  assert.deepEqual(secrets.values(), ["ghp_staysWithItsPylon"], "the probe holds no value of the dropped pylon");
 });

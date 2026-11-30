@@ -386,6 +386,12 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       if (failed !== undefined) return send(res, 503, redacted(`${pylon} holds the new ${name}, but its running instance was not updated: ${failed.reason}`));
       res.writeHead(204).end();
     },
+    async dropPylonSecrets(_req, res, { pylon }) {
+      if (!isPylonId(pylon)) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon ID`);
+      options.secrets.forget(pylon);
+      log(`forgot every value held for ${pylon}, at the control plane's request`);
+      res.writeHead(204).end();
+    },
     async putPeers(req, res) {
       let next: readonly TailnetNodeId[];
       try {

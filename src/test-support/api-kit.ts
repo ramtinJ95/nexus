@@ -93,11 +93,13 @@ export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features"
   gitIdentity?: { name: string; email: string };
   /** The registry's clock. */
   clock?: () => number;
+  /** The registry file to open, as a restart of the control plane opens the one it ran on. */
+  db?: string;
 };
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
-  const { deployment, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, ...apiOptions } = options;
-  const registry = openRegistry(join(dir, `${randomUUID()}.db`), clock);
+  const { deployment, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), ...apiOptions } = options;
+  const registry = openRegistry(db, clock);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
@@ -143,9 +145,13 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   /** Each bundle a start put on the node's probe, in order. Tests replace the put. */
   const bundles: { manifest: BundleManifest; archive: Buffer }[] = [];
   let putBundle = async (manifest: BundleManifest, archive: Buffer) => { bundles.push({ manifest, archive }); };
+  /** Each pylon whose values the node's probe was told to forget, in order. Tests replace the drop. */
+  const droppedSecrets: PylonId[] = [];
+  let dropPylonSecrets = async (pylonId: PylonId) => { droppedSecrets.push(pylonId); };
   const probes = new Map([[node, {
     putPylonSecret: async (pylonId: PylonId, name: string, value: string) => { pylonSecrets.push([pylonId, name, value]); },
     putBundle: (manifest: BundleManifest, archive: Buffer) => putBundle(manifest, archive),
+    dropPylonSecrets: (pylonId: PylonId) => dropPylonSecrets(pylonId),
     command: (pylonId: PylonId, command: PylonCommand) => { commands.push([pylonId, command]); return answer(command); },
     stream: (pylonId: PylonId, argv: readonly string[]) => { streams.push([pylonId, argv]); return pipe(argv); },
     health: () => health(),
@@ -227,7 +233,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     });
   }
   return {
-    registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, bundles, putBundle(put: typeof putBundle) { putBundle = put; }, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
+    registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, bundles, putBundle(put: typeof putBundle) { putBundle = put; }, db, droppedSecrets, dropPylonSecrets(drop: typeof dropPylonSecrets) { dropPylonSecrets = drop; }, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
     get api() { return api; }, get port() { return api.port; }, get httpsPort() { return api.httpsPort; }, close: () => api.close(),
     /** How many requests the API has admitted. */
     requests: () => requests,

@@ -6,7 +6,7 @@ import type { NodeName, Person, TailnetNodeId, ThreadId } from "../../ids.ts";
 import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
 import type { QueuedRecord } from "../queue-store.ts";
 import type { Registry } from "../registry.ts";
-import type { Thread } from "../thread-store.ts";
+import { ownerLeft, ownerLeftText, type Thread } from "../thread-store.ts";
 import type { ThreadStatus } from "../reconcile.ts";
 import { HttpError } from "../http-error.ts";
 import { answerRefusal, type AnswerRefusal, type Question } from "../questions.ts";
@@ -210,6 +210,7 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
   function actsOn(id: string, caller: Caller, policy: OwnerPolicy) {
     const owner = ownerOtherThan(id, caller);
     if (owner === null || (policy.admin === true && caller.roles.has("deployer"))) return;
+    if (ownerLeft(people, owner)) throw new Refusal("conflict", `thread ${id} is ${owner}'s, so nobody may ${policy.action} now: ${ownerLeftText(owner)}`);
     throw new Refusal("forbidden", `thread ${id} is ${owner}'s, so only ${owner}${policy.admin === true ? " or an admin" : ""} may ${policy.action}`);
   }
 

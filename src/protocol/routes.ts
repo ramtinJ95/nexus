@@ -40,6 +40,7 @@ export const probeRoutes = {
   manifest: { method: "GET", path: "/v1/manifests/{artifact}", role: "control-plane" },
   putSecret: { method: "PUT", path: "/v1/secrets/{name}", role: "control-plane" },
   putPylonSecret: { method: "PUT", path: "/v1/secrets/{name}/pylons/{pylon}", role: "control-plane" },
+  dropPylonSecrets: { method: "POST", path: "/v1/secrets/forget/{pylon}", role: "control-plane" },
   putPeers: { method: "PUT", path: "/v1/peers", role: "control-plane" },
   health: { method: "GET", path: "/v1/node-health", role: "control-plane" },
   artifactUsage: { method: "GET", path: "/v1/cleanup", role: "control-plane" },

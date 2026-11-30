@@ -213,6 +213,7 @@ function fakeNode(options: { autoFinish: boolean; node?: NodeName; heldSecrets?:
     putPeers: async () => {},
     putBundle: async () => {},
     putPylonSecret: () => Promise.reject(new Error("unused")),
+    dropPylonSecrets: () => Promise.reject(new Error("unused")),
     async putSecret(name) {
       if (!reachable) throw Object.assign(new Error("probe unreachable"), { code: "unreachable" });
       if (!heldSecrets?.includes(name)) throw new Error(`${name} is not a secret the control plane hands over`);

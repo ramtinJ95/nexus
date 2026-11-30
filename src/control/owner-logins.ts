@@ -61,7 +61,7 @@ export interface OwnerLogins {
   close(): Promise<void>;
 }
 
-export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "putBundle">>; log: Log }): OwnerLogins {
+export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "dropPylonSecrets" | "putBundle">>; log: Log }): OwnerLogins {
   const { registry, logins, setups, probes, log } = options;
   /** Each node's latest snapshot, numbered in the order they arrive, so a handoff is judged only by one that came after it. */
   const latest = new Map<NodeName, { seq: number; observation: Pick<NodeObservation, "probeBootId" | "pylons"> }>();
@@ -92,6 +92,27 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
   }
 
   /**
+   * Whether `node`'s probe holds none of `owner`'s values for `pylonId`, once they left people: it forgot them, or it
+   * is too old to, and loses them when it restarts. The pylon stays stopped either way, since its thread cannot open.
+   */
+  async function drop(node: NodeName, pylonId: PylonId, owner: Person): Promise<boolean> {
+    const probe = probes.get(node);
+    if (probe === undefined) return false;
+    try {
+      await probe.dropPylonSecrets(pylonId);
+    } catch (err) {
+      if (!(err instanceof ProbeHttpError && err.status === 404)) {
+        log(`${node}'s probe could not forget ${owner}'s values for ${pylonId}, and is asked again at its next snapshot: ${(err as Error).message}`);
+        return false;
+      }
+      log(`${node}'s probe cannot forget ${owner}'s values for ${pylonId}, so it needs this release of Nexus on its probe. They stay in its memory, with ${pylonId} stopped, until it restarts`);
+      return true;
+    }
+    log(`${node}'s probe forgot ${owner}'s values for ${pylonId}, as ${owner} left people`);
+    return true;
+  }
+
+  /**
    * A handoff is in use once a snapshot that came after it shows the pylon stopped, whose next boot reads the values,
    * or running on the boot it ran on before the handoff began, which the probe swapped them into. Anything else, such
    * as a boot that may have read the stand-in, is handed again.
@@ -105,6 +126,10 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
     const seen = new Map(observation.pylons.map((p) => [p.pylonId, p]));
     for (const { pylon, thread } of registry.threads.pylonsWithThreadsOn(node)) {
       const { pylonId } = pylon;
+      if (thread.ownerLeft === true) {
+        if (!settled.has(pylonId) && await drop(node, pylonId, thread.owner)) settled.add(pylonId);
+        continue;
+      }
       if (thread.status === "deleted" || settled.has(pylonId) || !ownerBoot(pylon.boot)) continue;
       const observed = seen.get(pylonId);
       const runningBoot = observed?.phase === "running" ? observed.bootedAt : null;

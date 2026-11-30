@@ -1,0 +1,147 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { dir, image, testApi } from "../test-support/api-kit.ts";
+import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
+import { parseWhois } from "../node-base/tailscaled.ts";
+import { loginStore, type LoginStore } from "./logins.ts";
+import { operator, peopleOf, solo, type People } from "./people.ts";
+import { archiveOwnersLeft } from "./owners-left.ts";
+import { ownerLeft } from "./thread-store.ts";
+import { desiredPhase } from "./reconcile.ts";
+import { reviewerCaller } from "./agent-protocol.ts";
+import { ProbeHttpError } from "../protocol/http.ts";
+import type { NodeObservation } from "../protocol/observations.ts";
+import type { ImageId, NodeName, Person, PylonId, ThreadId } from "../ids.ts";
+
+const alice = tailnet.alice.UserProfile!.LoginName as Person;
+const bob = tailnet.bob.UserProfile!.LoginName as Person;
+const both = peopleOf({ [alice]: "admin", [bob]: "engineer" });
+const aliceAlone = peopleOf({ [alice]: "admin" });
+const node = "rj-firebat" as NodeName;
+const mono = {
+  id: "mono", repoUrl: "https://github.com/acme/mono.git", defaultBranch: "main", defaultNode: "rj-firebat",
+  resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
+};
+
+/** A control plane on `people`, over the registry file and login store `from` ran on, as a restart opens them. */
+async function controlPlane(t: Parameters<typeof testApi>[0], people: People, from?: { db: string; logins: LoginStore }) {
+  let caller: WhoisAnswer = tailnet.alice;
+  const logins = from?.logins ?? loginStore(join(dir, randomUUID()));
+  const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }), logins, ...from === undefined ? {} : { db: from.db } });
+  const as = (a: WhoisAnswer) => { caller = a; };
+  if (from === undefined) {
+    assert.equal((await s.call("POST", "/v1/projects", mono)).status, 201);
+    assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
+    s.registry.images.setCurrentImage(image.id as ImageId);
+  }
+  const archived = archiveOwnersLeft(s.registry, people, (line) => { s.logged.push(line); });
+  /** Hands the node's snapshot to owner logins with each pylon in `phase`, and waits for what it does with it. */
+  const observe = async (probeBootId: string, pylons: Record<PylonId, "running" | "stopped">) => {
+    s.pylonSecrets.length = 0;
+    s.owners!.observed(node, { probeBootId, pylons: Object.entries(pylons).map(([pylonId, phase]) => ({ pylonId, phase, bootedAt: "2027-01-01T00:00:00Z" }) as NodeObservation["pylons"][number]) });
+    await s.owners!.close();
+  };
+  return { ...s, as, logins, archived, observe };
+}
+
+async function signIn(s: Awaited<ReturnType<typeof controlPlane>>, who: WhoisAnswer, claude: string, github: string) {
+  s.as(who);
+  assert.equal((await s.call("PUT", "/v1/logins/claude", { token: claude })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/logins/github", { token: github })).status, 200);
+}
+
+/** alice and bob each run a thread, and a review starts a thread for bob, then the control plane restarts without bob. */
+async function bobRemoved(t: Parameters<typeof testApi>[0]) {
+  const before = await controlPlane(t, both);
+  await signIn(before, tailnet.alice, "sk-ant-oat01-alice-made-up", "ghp_aliceMadeUp");
+  const aliceThread = (await before.call("POST", "/v1/threads", { project: "mono", claude: "alice's work" })).body;
+  await signIn(before, tailnet.bob, "sk-ant-oat01-bob-old", "ghp_bobOld");
+  const bobThread = (await before.call("POST", "/v1/threads", { project: "mono", claude: "bob's work" })).body;
+  const check = await before.startThread({ request: { project: "mono", title: "review of bob's PR", claude: "review it" }, caller: reviewerCaller, owner: bob, role: "reviewer" });
+  const after = await controlPlane(t, aliceAlone, { db: before.db, logins: before.logins });
+  return { before, after, aliceThread, bobThread, check };
+}
+
+test("a restart without bob archives each of his open threads, the review's he owns too, and pauses their pylons, naming his login", async (t) => {
+  const { after, aliceThread, bobThread, check } = await bobRemoved(t);
+  assert.deepEqual(after.archived.toSorted(), [bobThread.id, check.id].toSorted(), "bob's thread and the reviewer started for him are archived");
+  for (const id of [bobThread.id, check.id] as ThreadId[]) {
+    const thread = after.registry.threads.thread(id)!;
+    assert.equal(thread.status, "archived");
+    assert.equal(desiredPhase(thread, Date.now()), "paused", `${id}'s pylon is stopped`);
+  }
+  assert.equal(after.registry.threads.thread(aliceThread.id)!.status, "active", "alice's thread is untouched");
+  assert.ok(after.logged.some((line) => line.includes(`archived thread ${bobThread.id}`) && line.includes(`${bob} is no longer in control.json's people`)), "the control plane logs why, naming bob");
+
+  after.as(tailnet.alice);
+  const shown = await after.call("GET", `/v1/threads/${bobThread.id}`);
+  assert.equal(shown.status, 200, "an admin still reads bob's thread");
+  assert.match(shown.body.said.ownerLeft, new RegExp(`its owner ${bob.replace(".", "\\.")} is no longer in control.json's people`), "nexus show says why it is archived");
+  assert.equal((await after.call("GET", `/v1/threads/${aliceThread.id}`)).body.said.ownerLeft, null);
+});
+
+test("bob's probe is told to forget his pylons' values, and nobody is handed them again", async (t) => {
+  const { after, aliceThread, bobThread, check } = await bobRemoved(t);
+  await after.observe("boot-1", { [aliceThread.pylonId]: "running", [bobThread.pylonId]: "running", [check.pylonId]: "stopped" });
+  assert.deepEqual(after.droppedSecrets.toSorted(), [bobThread.pylonId, check.pylonId].toSorted(), "the probe forgets every value of bob's pylons");
+  assert.deepEqual([...new Set(after.pylonSecrets.map(([pylon]) => pylon))], [aliceThread.pylonId], "only alice's pylon is handed values");
+  await after.observe("boot-1", { [aliceThread.pylonId]: "running", [bobThread.pylonId]: "stopped", [check.pylonId]: "stopped" });
+  assert.equal(after.droppedSecrets.length, 2, "a drop the probe took is not asked again on the same probe boot");
+  await after.observe("boot-2", { [bobThread.pylonId]: "stopped" });
+  assert.deepEqual(after.droppedSecrets.slice(2).toSorted(), [bobThread.pylonId, check.pylonId].toSorted(), "a restarted probe is told again");
+});
+
+test("a probe too old to forget, or one that fails, does not stop the archive, and the control plane says what holds", async (t) => {
+  const { after, bobThread } = await bobRemoved(t);
+  let refuse: Error = new Error("POST /v1/secrets/forget/x: connect ECONNREFUSED");
+  after.dropPylonSecrets(async () => { throw refuse; });
+  await after.observe("boot-1", { [bobThread.pylonId]: "stopped" });
+  assert.ok(after.logged.some((line) => line.includes("asked again at its next snapshot")), "an unreachable probe is asked again");
+  refuse = new ProbeHttpError("POST /v1/secrets/forget/x: HTTP 404: no route", 404);
+  await after.observe("boot-1", { [bobThread.pylonId]: "stopped" });
+  assert.ok(after.logged.some((line) => line.includes("needs this release of Nexus on its probe") && line.includes(`with ${bobThread.pylonId} stopped, until it restarts`)), "a probe without the route is named");
+  const logged = after.logged.length;
+  await after.observe("boot-1", { [bobThread.pylonId]: "stopped" });
+  assert.equal(after.logged.length, logged, "and is not asked again on that probe boot");
+  assert.equal(after.registry.threads.thread(bobThread.id)!.status, "archived", "the thread stays archived either way");
+});
+
+test("nobody can wake, message, review or reopen bob's thread and the refusal says why, while an admin can still delete it", async (t) => {
+  const { after, bobThread } = await bobRemoved(t);
+  after.as(tailnet.alice);
+  for (const [path, body] of [["unarchive", {}], ["activity", {}], ["messages", { text: "carry on" }], ["review", {}]] as const) {
+    const refused = await after.call("POST", `/v1/threads/${bobThread.id}/${path}`, body);
+    assert.equal(refused.status, 409, path);
+    assert.match(refused.body.error, new RegExp(`nobody may .* now: its owner ${bob.replace(".", "\\.")} is no longer in control.json's people`), path);
+  }
+  assert.throws(() => after.registry.threads.setThreadStatus(bobThread.id, "active"), new RegExp(`thread ${bobThread.id} cannot open: its owner ${bob.replace(".", "\\.")} is no longer`), "no pass of the control plane reopens it either");
+  assert.equal((await after.call("DELETE", `/v1/threads/${bobThread.id}`)).status, 200, "an admin still deletes it");
+});
+
+test("bob added again owns his threads again, and his wake boots on the tokens he stores after his return", async (t) => {
+  const { after, bobThread } = await bobRemoved(t);
+  const back = await controlPlane(t, both, { db: after.db, logins: after.logins });
+  assert.deepEqual(back.archived, [], "nothing more is archived");
+  back.as(tailnet.alice);
+  assert.equal((await back.call("GET", `/v1/threads/${bobThread.id}`)).body.said.ownerLeft, null, "nexus show no longer says he left");
+  await signIn(back, tailnet.bob, "sk-ant-oat01-bob-new", "ghp_bobNew");
+  assert.equal((await back.call("POST", `/v1/threads/${bobThread.id}/unarchive`)).status, 200, "bob unarchives his thread");
+  await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
+  assert.deepEqual(back.pylonSecrets.filter(([pylon]) => pylon === bobThread.pylonId).map(([, name, value]) => `${name} ${value}`).toSorted(),
+    ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-bob-new", "GH_TOKEN ghp_bobNew"], "his pylon's next boot reads only what he stored after his return");
+  assert.deepEqual(back.droppedSecrets, [], "and his probe is not told to forget them");
+});
+
+test("an install without people archives nothing, and the operator's threads never count as left", async (t) => {
+  const s = await testApi(t);
+  assert.equal((await s.call("POST", "/v1/projects", mono)).status, 201);
+  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
+  s.registry.images.setCurrentImage(image.id as ImageId);
+  const started = (await s.call("POST", "/v1/threads", { project: "mono", claude: "the operator's work" })).body;
+  assert.deepEqual(archiveOwnersLeft(s.registry, solo, () => assert.fail("nothing is logged")), []);
+  assert.equal(s.registry.threads.thread(started.id)!.status, "active");
+  assert.equal(s.registry.threads.thread(started.id)!.ownerLeft, undefined);
+  assert.equal(ownerLeft(aliceAlone, operator), false, "a shared install keeps the operator's threads from before people");
+});

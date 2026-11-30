@@ -82,6 +82,8 @@ export async function readProbeConfig(path: string): Promise<ProbeConfig> {
 export interface NodeSecrets extends SecretSource {
   hold(name: string, value: string): void;
   holdFor(pylonId: PylonId, name: string, value: string): void;
+  /** Drops every value held for `pylonId`, whose next boot reads the stand-in. */
+  forget(pylonId: PylonId): void;
   /** Every value it holds, the pylons' own too, which is what a failure that leaves the node is redacted of. */
   values(): readonly string[];
 }
@@ -105,6 +107,7 @@ export function nodeSecrets(file: SecretSource): NodeSecrets {
     values: () => [...names().flatMap((name) => nodeValue(name) ?? []), ...[...pylons.values()].flatMap((own) => [...own.values()])],
     hold(name, value) { held.set(name, value); },
     holdFor(pylonId, name, value) { pylons.set(pylonId, (pylons.get(pylonId) ?? new Map<string, string>()).set(name, value)); },
+    forget(pylonId) { pylons.delete(pylonId); },
   };
 }
 

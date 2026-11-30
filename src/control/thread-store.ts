@@ -23,6 +23,7 @@ import type { NodeStore } from "./node-store.ts";
 import type { Placement } from "./placement-model.ts";
 import { upgradeAttempts, upgradeSubmitted } from "./record-upgrade.ts";
 import { removalOf, type Removal, type RetainedThread, type RetentionClock } from "./retention.ts";
+import { operator, type People } from "./people.ts";
 
 /** A thread's own row, without what its sessions and the usage backfill say. */
 export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt"> {
@@ -45,7 +46,18 @@ export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnR
   standingRulesRevision?: number;
 }
 
+/**
+ * Whether `owner` left a shared install: a login that `people` no longer names. The operator, who owns the threads from
+ * before `people`, never left, and on a solo install nobody did.
+ */
+export const ownerLeft = (people: People, owner: Person): boolean => people.shared && owner !== operator && !people.roles.has(owner);
+/** Why a thread whose owner left stays archived, which `nexus show` and every refusal to reopen or act on it say. */
+export const ownerLeftText = (owner: Person) =>
+  `its owner ${owner} is no longer in control.json's people, so it stays archived and its pylon stays stopped. It opens again once an admin adds ${owner} back with sudo deploy/install.sh --person ${owner}=engineer and they unarchive it`;
+
 export interface Thread extends StoredThread, ActivityFacts, ArchiveFacts, ClaudeStop {
+  /** Its owner left `people`, as ownerLeft decides. */
+  ownerLeft?: true;
   sessionWaiting?: boolean;
   /** What the most recently waiting session's report said, when it said anything. */
   sessionWaitingMessage?: string;
@@ -197,6 +209,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   const { setting, setSetting } = db.hold(holding);
   const { node } = nodes;
   let participants: readonly ThreadParticipant[] = [];
+  /** Who may own an open thread, which the control plane sets once at start from control.json's people. */
+  let people: People = { shared: false };
   const reconcile = (thread: ThreadId) => { for (const p of participants) p.reconcile?.(thread); };
   const { addWorker, claudeStops: stopsCut, workerFailed, launching, turnStarted, turnBeat, turnEnded, sessionEnded, pylonStopped, rewindTranscript, ...claude } = claudeWorkerStore(db, {
     reconcile, updateAttention, appendEvent,
@@ -355,6 +369,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         ...(starts.length === 0 ? {} : { workingSince: Math.min(...starts) }), ...stops.get(thread.id),
         ...(archive === undefined ? {} : archiveFacts(archive, backedUp)),
         ...(unbooted.has(thread.id) ? { awaitingFirstBoot: true } : {}),
+        ...(ownerLeft(people, thread.owner) ? { ownerLeft: true } : {}),
       };
     });
     const facts = participants.flatMap((p) => p.facts === undefined ? [] : [p.facts(threads)]);
@@ -439,6 +454,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   }
 
   function setThreadStatus(id: ThreadId, status: ThreadStatus) {
+    const owner = sql("SELECT owner FROM threads WHERE id = ?").get(id)?.owner as Person | undefined;
+    if (isOpenStatus(status) && owner !== undefined && ownerLeft(people, owner)) throw new Refusal("conflict", `thread ${id} cannot open: ${ownerLeftText(owner)}`);
     transaction(() => {
       sql("UPDATE threads SET status = $status, deleted_at = CASE WHEN $status = 'deleted' THEN coalesce(deleted_at, $at) END WHERE id = $id").run({ $status: status, $at: clock(), $id: id });
       if (status === "archived") sql("INSERT INTO thread_archives (thread, archived_at) VALUES (?, ?) ON CONFLICT(thread) DO NOTHING").run(id, clock());
@@ -884,6 +901,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       transaction(() => { recordReply(at, id); appendEvent("thread.turn-ended", id, {} , at); updateAttention(id); });
     },
     setThreadStatus,
+    /** Sets who may own an open thread, from control.json's people, before any pass reads or reopens a thread. */
+    admitOwners(next: People) { people = next; },
     /**
      * Removes the deleted thread from the registry: its rows of every table whose holding purges them (db.ts), and its
      * own row last, in one transaction. A thread that is not deleted is left as it is.

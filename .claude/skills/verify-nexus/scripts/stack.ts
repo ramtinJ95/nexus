@@ -52,6 +52,8 @@ import { defaultReleaseBranch } from "../../../../src/protocol/deploy.ts";
 import { probePort } from "../../../../src/protocol/routes.ts";
 import { testPylon, testThread } from "../../../../src/test-support/registry-kit.ts";
 import { tailnet, type WhoisAnswer } from "../../../../src/test-support/people.ts";
+import { forgetLogins } from "../../../../src/deploy/setup.ts";
+import { personStore } from "../../../../src/deploy/credentials.ts";
 import type { ImageManifest } from "../../../../src/protocol/images.ts";
 import { githubStandIn } from "./github-stand-in.ts";
 import type { Project } from "../../../../src/control/project.ts";
@@ -202,9 +204,15 @@ async function verifyGithubIdentity(token: string): Promise<GitIdentity> {
  * that pylon would boot with: its name, the pylon, and the first 12 hex digits of the value's SHA-256, never the value.
  */
 function pylonValuesLogged(secrets: NodeSecrets): NodeSecrets {
+  const held = new Map<PylonId, Map<string, string>>();
   return { ...secrets, holdFor(pylonId, name, value) {
     log(`probe: holds ${name} for ${pylonId}, sha256 ${createHash("sha256").update(value).digest("hex").slice(0, 12)}`);
+    held.set(pylonId, (held.get(pylonId) ?? new Map<string, string>()).set(name, value));
     secrets.holdFor(pylonId, name, value);
+  }, forget(pylonId) {
+    secrets.forget(pylonId);
+    const kept = [...held.get(pylonId) ?? []].filter(([name, value]) => secrets.value(name, pylonId, true) === value).map(([name]) => name);
+    log(kept.length === 0 ? `probe: holds no value for ${pylonId}` : `probe: still holds ${kept.join(" and ")} for ${pylonId}`);
   } };
 }
 
@@ -386,18 +394,22 @@ if (seededThreads > 0) {
 }
 seed.close();
 
-const controlPlane = await startControlPlane({
+const credentials = join(runDir, "unused-credentials.json");
+type PersonEntry = "admin" | "engineer" | { role: "admin"; pylonCap: number };
+const peopleOf = (who: readonly WhoisAnswer[]): Record<string, PersonEntry> => Object.fromEntries(who.map((p): [string, PersonEntry] =>
+  [p.UserProfile!.LoginName, p !== tailnet.alice ? "engineer" : aliceCap === undefined ? "admin" : { role: "admin", pylonCap: aliceCap }]));
+const startStackControlPlane = async (people: Record<string, PersonEntry>) => startControlPlane({
   db: join(runDir, "registry.db"),
   listen: { host: "127.0.0.1", port: ports.api, hostnames: ["127.0.0.1", "localhost"] },
   self: { tailnetNodeId: controlPlaneId },
   nodes: [{ name: node, tailnetHost: "127.0.0.1", tailnetNodeId: probeId }],
   imageBuildNode: node,
   releaseBranch: defaultReleaseBranch,
-  ...shared ? { people: { [tailnet.alice.UserProfile!.LoginName]: aliceCap === undefined ? "admin" : { role: "admin", pylonCap: aliceCap }, [tailnet.bob.UserProfile!.LoginName]: "engineer" } }
+  ...shared ? { people }
     : { callers: [tailnet.alice.Node.StableID, tailnet.bob.Node.StableID] },
   // Over HTTPS with the stand-in, so a review's check, which goes only to a node that can boot it, needs no git SSH key.
   dotfiles: { repo: reviews ? reviewUrl : verifyRepo, ref: "main" },
-  harness: { storage: join(runDir, "harness.sqlite"), credentials: join(runDir, "unused-credentials.json"), model: scriptedModel },
+  harness: { storage: join(runDir, "harness.sqlite"), credentials, model: scriptedModel },
   tailscaledSocket: socket,
   previewPorts: { first: 10200, last: 10299 },
   resumeAfterUsageLimit: false,
@@ -405,7 +417,16 @@ const controlPlane = await startControlPlane({
   githubIdentity: verifyGithubIdentity,
   ...reviews && { github: githubStandIn({ repo: "verify/spoon", branch: reviewBranch, base: "main", head: (await exec("git", ["-C", reviewRepo, "rev-parse", reviewBranch])).stdout.trim() }) },
 });
+let controlPlane = await startStackControlPlane(peopleOf([tailnet.alice, tailnet.bob]));
 closers.push(() => controlPlane.close());
+// SIGUSR2 does to the stack what deploy/install.sh --remove-person bob does to an install: bob's stored logins go, and
+// the control plane starts again on people without him. The probe and the pylons keep running.
+if (shared) process.on("SIGUSR2", () => void (async () => {
+  log(`control plane: ${await forgetLogins(personStore(credentials), tailnet.bob.UserProfile!.LoginName)}`);
+  await controlPlane.close();
+  controlPlane = await startStackControlPlane(peopleOf([tailnet.alice]));
+  log("control plane: restarted on people without bob");
+})().catch((err: unknown) => log(`control plane: the restart without bob failed: ${(err as Error).stack}`)));
 
 if (seededThreads === 0) await call("POST", "/v1/projects", project);
 

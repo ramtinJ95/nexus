@@ -68,6 +68,7 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     ...noChange === null ? [] : [`outcome: needs no change, so it opened no pull request: ${noChange}`],
     ...t.usageLimit === undefined ? [] : [`usage limit: ${usageLimitText(t.usageLimit, Date.now())}. \`nexus send ${t.id} continue\` resumes it once the limit resets`],
     `status: ${t.status}${t.working ? ", agent working" : ""}`,
+    ...!said.ownerLeft ? [] : [`archived: ${said.ownerLeft}`],
     `pylon: ${p.id} on ${p.node}, ${p.actualState}${observed}`,
     ...p.held === undefined || !said.held ? [] : [`held: since ${when(p.held.since)}. ${said.held}`],
     ...t.awaitingFirstBoot !== true || t.status === "archived" || t.status === "deleted" ? [] : [`waiting: started ${when(t.createdAt)} and not booted yet. It boots once it has room, however long that takes, until it is archived or deleted`],

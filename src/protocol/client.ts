@@ -44,6 +44,8 @@ export interface ProbeClient {
   putSecret(name: string, value: string): Promise<void>;
   /** PUT /v1/secrets/{name}/pylons/{pylon}: one pylon's own value of a secret, which it reads before the node's. The probe holds it in memory and applies it to that pylon alone. */
   putPylonSecret(pylonId: PylonId, name: string, value: string): Promise<void>;
+  /** POST /v1/secrets/forget/{pylon}: the probe forgets every value it holds for the pylon. */
+  dropPylonSecrets(pylonId: PylonId): Promise<void>;
   /**
    * PUT /v1/bundles/{bundle}: a person's bundle, its gzipped archive and its manifest, which the node keeps in its
    * artifact store. Holding it already is a no-op. A probe older than the route rejects with an HTTP 404.
@@ -214,6 +216,9 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
     async putPylonSecret(pylonId, name, value) {
       const res = await call(probeRoutes.putPylonSecret.method, routePath(probeRoutes.putPylonSecret, { name, pylon: pylonId }), value, requestTimeoutMs, "text/plain; charset=utf-8");
       expectStatus(res, 204);
+    },
+    async dropPylonSecrets(pylonId) {
+      expectStatus(await call(probeRoutes.dropPylonSecrets.method, routePath(probeRoutes.dropPylonSecrets, { pylon: pylonId })), 204);
     },
     async putBundle(manifest, archive) {
       const { "content-type": type, ...headers } = artifactHeaders(manifest);

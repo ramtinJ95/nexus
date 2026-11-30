@@ -4,7 +4,7 @@
  * that enforces it.
  */
 import type { ServerDetail, ThreadDetail, ThreadNeed, ThreadSaid } from "./wire.ts";
-import type { Thread } from "./thread-store.ts";
+import { ownerLeftText, type Thread } from "./thread-store.ts";
 import type { BootHold } from "./attention.ts";
 import type { Action } from "./dashboard/contract.ts";
 import { usageLimitText } from "../contract/threads.ts";
@@ -155,6 +155,7 @@ export function threadSaid(d: Omit<ServerDetail, "said">): ThreadSaid {
     guest: p.notAnswering === undefined ? null : `as its last ${p.notAnswering.timeouts} guest commands got no answer, so messages, files and diffs fail. ${freshVm(t.id)}`,
     disk: d.keptPastDay == null ? null : `${keptPast}, as ${d.keptPastDay}`,
     usage: t.status !== "archived" || t.usageUnread === undefined ? null : `unread, as ${t.usageUnread}, so ${diskGoes(p.actualState === "absent")} without it`,
+    ownerLeft: t.ownerLeft === true ? ownerLeftText(t.owner) : null,
     paused: sessionPaused(t),
     prWatch: prWatchText(d.prWatch),
     review: d.review === null ? null : reviewSaid(d.review),
