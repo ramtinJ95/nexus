@@ -91,20 +91,23 @@ const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TE
 
 /**
  * Writes Nexus's part of ~/.codex/config.toml between marker lines, keeping the rest of the file, and drops the keys and
- * tables of the same names from the rest, which TOML would refuse twice. Codex then takes the chatgpt login's placeholder
- * as an API key, which the host swaps for the real token toward api.openai.com only, so it never signs in and never
- * refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
+ * tables of the same names from the rest, which TOML would refuse twice. It reads the file as TOML does, so a line
+ * inside a multi-line string or array is never taken for a key or a table, and a table is known by its name however it
+ * is quoted or commented. Codex then reads the file, and one it refuses is put back as it was. Codex takes the chatgpt
+ * login's placeholder as an API key, which the host swaps for the real token toward api.openai.com only, so it never
+ * signs in and never refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
  */
-const codexLogin = `
+const codexLogin = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
 const dir = path.join(process.env.HOME, ".codex");
 const file = path.join(dir, "config.toml");
 if (!process.env.${chatgptTokenGrant.name}) {
   console.log("codex: ${chatgptTokenGrant.name} is not set, so ~/.codex/config.toml is left as it is");
   process.exit(1);
 }
-let text = "";
+let text = null;
 try {
   text = fs.readFileSync(file, "utf8");
 } catch (error) {
@@ -115,28 +118,81 @@ try {
 }
 const begin = "# >>> nexus", end = "# <<< nexus";
 const ownKeys = new Set(["model", "model_provider", "check_for_update_on_startup"]);
-const ownTables = new Set(["[model_providers.nexus-chatgpt]", ${JSON.stringify(`[projects."${checkoutDir}"]`)}]);
-const kept = [];
-let inBlock = false, table = null, skipping = false;
-for (const line of text.split("\\n")) {
-  if (line.startsWith(begin)) { inBlock = true; continue; }
-  if (line.startsWith(end)) { inBlock = false; continue; }
-  if (inBlock) continue;
-  if (/^\\s*\\[/.test(line)) { table = line.trim(); skipping = ownTables.has(table); }
-  if (skipping) continue;
-  const key = /^\\s*([A-Za-z0-9_-]+)\\s*=/.exec(line);
-  if (table === null && key !== null && ownKeys.has(key[1])) continue;
-  kept.push(line);
+const ownTables = new Set(["model_providers.nexus-chatgpt", ${JSON.stringify(`projects.${checkoutDir}`)}]);
+function tableName(line) {
+  const inner = line.replace(/#[^"']*$/, "").trim().replace(/^\[\[?/, "").replace(/\]\]?$/, "");
+  const parts = [];
+  let part = "", quote = null;
+  for (const c of inner) {
+    if (quote !== null) { if (c === quote) quote = null; else part += c; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === ".") { parts.push(part.trim()); part = ""; }
+    else part += c;
+  }
+  parts.push(part.trim());
+  return parts.join(".");
 }
-const rest = kept.join("\\n").trim();
+let multiline = null, depth = 0;
+function scan(line) {
+  for (let i = 0; i < line.length;) {
+    if (multiline !== null) {
+      const close = line.indexOf(multiline, i);
+      if (close < 0) return;
+      i = close + 3;
+      multiline = null;
+      continue;
+    }
+    const c = line[i];
+    if (c === "#") return;
+    if (line.startsWith('"""', i) || line.startsWith("'''", i)) { multiline = line.slice(i, i + 3); i += 3; continue; }
+    if (c === '"') { i++; while (i < line.length && line[i] !== '"') i += line[i] === "\\" ? 2 : 1; i++; continue; }
+    if (c === "'") { const close = line.indexOf("'", i + 1); i = close < 0 ? line.length : close + 1; continue; }
+    if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") depth--;
+    i++;
+  }
+}
+const kept = [];
+let inBlock = false, skippingTable = false, droppingKey = false, rootTable = true;
+for (const line of (text ?? "").split("\n")) {
+  const top = multiline === null && depth === 0;
+  if (top && line.startsWith(begin)) { inBlock = true; continue; }
+  if (top && line.startsWith(end)) { inBlock = false; continue; }
+  if (inBlock) continue;
+  if (top) {
+    droppingKey = false;
+    if (/^\s*\[/.test(line)) {
+      rootTable = false;
+      skippingTable = ownTables.has(tableName(line));
+    } else if (rootTable) {
+      const key = /^\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*=/.exec(line);
+      droppingKey = key !== null && ownKeys.has(key[1] ?? key[2] ?? key[3]);
+    }
+  }
+  scan(line);
+  if (!skippingTable && !droppingKey) kept.push(line);
+}
+const rest = kept.join("\n").trim();
 const head = [begin + ": written at every boot, so an edit inside is lost", 'model = "${codexModel}"', 'model_provider = "nexus-chatgpt"', "check_for_update_on_startup = false", end];
 const tail = [begin, "[model_providers.nexus-chatgpt]", 'name = "ChatGPT via the Nexus edge"', 'base_url = "https://api.openai.com/v1"',
   'env_key = "${chatgptTokenGrant.name}"', 'wire_api = "responses"', "requires_openai_auth = false", "",
   ${JSON.stringify(`[projects."${checkoutDir}"]`)}, 'trust_level = "trusted"', "",
   "[[hooks.SessionStart]]", "[[hooks.SessionStart.hooks]]", 'type = "command"', "command = '''" + ${JSON.stringify(labelCodexSession)} + "'''", end];
+const put = (content) => {
+  fs.writeFileSync(file + ".nexus-tmp", content, { mode: 0o600 });
+  fs.renameSync(file + ".nexus-tmp", file);
+};
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-fs.writeFileSync(file + ".nexus-tmp", [...head, ...rest === "" ? [] : ["", rest], "", ...tail, ""].join("\\n"), { mode: 0o600 });
-fs.renameSync(file + ".nexus-tmp", file);
+put([...head, ...rest === "" ? [] : ["", rest], "", ...tail, ""].join("\n"));
+try {
+  execFileSync("codex", ["features", "list"], { stdio: "ignore", timeout: 30000 });
+} catch (error) {
+  if (error.code !== "ENOENT") {
+    if (text === null) fs.rmSync(file, { force: true }); else put(text);
+    console.log("codex: Codex refuses ~/.codex/config.toml with Nexus's part in it, so the file is left as it was");
+    process.exit(1);
+  }
+}
 console.log("codex: its model provider sends ${chatgptTokenGrant.name}, so it runs on the ChatGPT login");
 `;
 

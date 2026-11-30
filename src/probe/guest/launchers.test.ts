@@ -40,3 +40,44 @@ test("Codex's boot login leaves config.toml as it is when the pylon has no ChatG
   assert.equal(failed?.code, 1);
   assert.match(failed!.stdout, /NEXUS_CHATGPT_TOKEN is not set, so ~\/\.codex\/config\.toml is left as it is/);
 });
+
+test("Codex's boot login reads config.toml as TOML: a commented or quoted table, a quoted key and a line inside a multi-line string or array are each what TOML says", async (t) => {
+  const home = await tempDir("nexus-codex-login-", t);
+  const file = join(home, ".codex", "config.toml");
+  await mkdir(join(home, ".codex"));
+  const instructions = 'developer_instructions = """\nmodel = "keep this line"\n[projects."/home/user/workspace/repo"]\n"""';
+  await writeFile(file, [
+    '"model" = "o3"',
+    instructions,
+    "mcp_servers.docs.args = [",
+    '  "[not-a-table]",',
+    "]",
+    'mcp_servers.docs.command = "docs-mcp"',
+    '[ projects . "/home/user/workspace/repo" ] # the checkout',
+    'trust_level = "untrusted"',
+    "[projects.'/elsewhere']",
+    'trust_level = "trusted"',
+    "",
+  ].join("\n"));
+  await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  const written = await readFile(file, "utf8");
+  assert.ok(!written.includes('"model" = "o3"'), "a quoted key Nexus owns is dropped");
+  assert.ok(written.includes(instructions), "a multi-line string is kept whole, with the lines inside it");
+  assert.ok(written.includes('mcp_servers.docs.args = [\n  "[not-a-table]",\n]'), "a line of a multi-line array is not a table");
+  assert.ok(!written.includes("# the checkout") && !written.includes("untrusted"), "the checkout's table is known by its name, with spaces and a comment");
+  assert.ok(written.includes("[projects.'/elsewhere']\ntrust_level = \"trusted\""), "another project's trust stays");
+});
+
+test("Codex's boot login puts config.toml back as it was when Codex refuses the file it wrote", async (t) => {
+  const home = await tempDir("nexus-codex-login-", t);
+  const bin = join(home, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "codex"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await mkdir(join(home, ".codex"));
+  const before = 'approval_policy = "never"\n';
+  await writeFile(join(home, ".codex", "config.toml"), before);
+  const failed = await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } }).then(() => null, (err: { code: number; stdout: string }) => err);
+  assert.equal(failed?.code, 1);
+  assert.match(failed!.stdout, /Codex refuses ~\/\.codex\/config\.toml with Nexus's part in it, so the file is left as it was/);
+  assert.equal(await readFile(join(home, ".codex", "config.toml"), "utf8"), before);
+});

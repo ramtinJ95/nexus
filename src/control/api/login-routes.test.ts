@@ -234,10 +234,14 @@ test("a pasted redirect URL must come from the person who started the sign-in, c
   assert.ok(s.bodies.every((body) => !body.includes("made-up-access") && !body.includes("made-up-refresh")), "no answer carries a token");
 });
 
-test("an error OpenAI put in the redirect URL ends the sign-in", async (t) => {
+test("an error OpenAI put in the redirect URL ends the sign-in, and only with its state", async (t) => {
   const { flow, runs } = standInFlow();
   const s = await signingIn(t, flow);
   await s.call("POST", "/v1/logins/chatgpt/sign-in", {});
+  const old = await s.call("PUT", "/v1/logins/chatgpt/sign-in", { url: redirect({ error: "access_denied", state: "made-up-older-state" }) });
+  assert.equal(old.status, 400);
+  assert.match(old.body.error, /belongs to another sign-in.*still pending/, "an error from an older sign-in ends nothing");
+  assert.equal(runs[0]!.ended, false);
   const r = await s.call("PUT", "/v1/logins/chatgpt/sign-in", { url: redirect({ error: "access_denied", state: runs[0]!.state }) });
   assert.equal(r.status, 400);
   assert.match(r.body.error, /ChatGPT turned the sign-in down with access_denied, so it ended/);
@@ -320,4 +324,16 @@ test("a second paste while the first one's code is being exchanged is refused, a
   release();
   assert.equal((await first).status, 200);
   assert.equal(runs.length, 1);
+});
+
+test("two starts at the same moment make one sign-in, and the other person is told when it ends", async (t) => {
+  const { flow, runs } = standInFlow();
+  const chatgpt = chatgptLogins({ logins: loginStore(join(dir, randomUUID())), flow, changed() {} });
+  t.after(() => chatgpt.close());
+  const [first, second] = await Promise.allSettled([chatgpt.start(alice), chatgpt.start(bob)]);
+  assert.equal(first.status, "fulfilled");
+  assert.equal(second.status, "rejected");
+  assert.match((second as PromiseRejectedResult).reason.message, /another person's ChatGPT sign-in is pending on this install until/);
+  assert.equal(runs.length, 1, "only one flow holds the port");
+  await chatgpt.finish(alice, redirect({ code: "c", state: runs[0]!.state }));
 });

@@ -99,6 +99,8 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
    */
   const state = new Map<NodeName, { bootId: string; settled: Set<PylonId>; handed: Map<PylonId, { afterSeq: number; runningBoot: string | null }>; missing: Map<PylonId, string> }>();
   const flights = new Map<NodeName, SingleFlight>();
+  /** How often each owner's ChatGPT login changed, so a handoff that read it before a change never counts as in use. */
+  const changes = new Map<Person, number>();
 
   /**
    * Whether the value of each owner grant `names` gives reached the probe, and none was missing. Each one the owner has
@@ -173,6 +175,7 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         settled.add(pylonId);
         continue;
       }
+      const change = changes.get(thread.owner) ?? 0;
       let owned: Owned;
       try {
         owned = await logins.owned(thread.owner);
@@ -186,11 +189,13 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
       if (missing.get(pylonId) === lacking) continue;
       const handoff = await hand(node, pylonId, thread.owner, owned, names, missing.has(pylonId));
       if (handoff === "missing") missing.set(pylonId, lacking);
-      if (handoff === "complete") handed.set(pylonId, { afterSeq: seq, runningBoot });
+      // A change while this handoff ran asked for another run, which hands the value now stored.
+      if (handoff === "complete" && (changes.get(thread.owner) ?? 0) === change) handed.set(pylonId, { afterSeq: seq, runningBoot });
     }
   }
 
   function chatgptChanged(owner: Person) {
+    changes.set(owner, (changes.get(owner) ?? 0) + 1);
     for (const [node, { settled, handed, missing }] of state) {
       for (const { pylon, thread } of registry.threads.pylonsWithThreadsOn(node)) {
         if (thread.owner !== owner || !ownerGrantNames(pylon).includes(ownerGrants.chatgpt.name)) continue;

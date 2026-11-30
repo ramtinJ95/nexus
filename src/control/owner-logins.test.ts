@@ -315,11 +315,13 @@ async function threePeoplesPylons(t: import("node:test").TestContext) {
   }
   const puts: string[] = [];
   const refusing = new Set<PylonId>();
+  let gate: Promise<void> | null = null;
   const logged: string[] = [];
   const owners = ownerLogins({
     registry: { threads: { pylonsWithThreadsOn: () => rows } } as never, logins, setups: { frozen: async () => ({ files: [], bundle: null }) },
     probes: new Map([[node, { async putPylonSecret(pylonId: PylonId, name: string, value: string) {
       if (refusing.has(pylonId)) throw new Error(`PUT /v1/secrets/${name}/pylons/${pylonId}: HTTP 503`);
+      if (name === ownerGrants.chatgpt.name) await gate;
       if (name === ownerGrants.chatgpt.name) puts.push(`${pylonId} ${value}`);
     }, async putBundle() {}, async dropPylonSecrets() {} }]]),
     log: (message) => { logged.push(message); },
@@ -332,7 +334,9 @@ async function threePeoplesPylons(t: import("node:test").TestContext) {
     await owners.close();
   };
   const handed = () => puts.splice(0).sort();
-  return { owners, logins, snapshot, handed, refusing, logged, pylons: { bobRunning, bobStopped, bobOlder, aliceRunning } };
+  /** Holds every ChatGPT put until the function it answers is called. */
+  const hold = () => { let open!: () => void; gate = new Promise((resolve) => { open = resolve; }); return () => { gate = null; open(); }; };
+  return { owners, logins, snapshot, handed, refusing, logged, hold, pylons: { bobRunning, bobStopped, bobOlder, aliceRunning } };
 }
 
 test("two people's pylons hold their own ChatGPT tokens, and a refreshed one reaches every pylon of its owner, running or stopped, and no other", async (t) => {
@@ -410,4 +414,23 @@ test("a person without a ChatGPT login starts a Claude thread as before, and the
   assert.equal(started.status, 201, JSON.stringify(started.body));
   assert.ok(s.registry.threads.pylon(started.body.pylonId)!.boot.network.secrets.some((grant) => grant.name === "NEXUS_CHATGPT_TOKEN" && grant.owner === true), "a sign-in after the start still reaches the pylon");
   assert.deepEqual(s.pylonSecrets.filter(([pylon, name]) => pylon === started.body.pylonId && name === "NEXUS_CHATGPT_TOKEN").map(([, , value]) => value), [chatgptSignedOut]);
+});
+
+test("a logout while a refreshed token is on its way still reaches the pylons, which end on the placeholder", async (t) => {
+  const p = await threePeoplesPylons(t);
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-1", 60));
+  await p.snapshot();
+  await p.snapshot();
+  p.handed();
+  const release = p.hold();
+  await p.logins.signedIn(bob, async () => chatgptCredential("made-up-bob-2", 60));
+  p.owners.chatgptChanged(bob);
+  await new Promise((resolve) => setImmediate(resolve));
+  await p.logins.remove(bob, "chatgpt");
+  p.owners.chatgptChanged(bob);
+  release();
+  await p.owners.close();
+  for (let i = 0; i < 3; i++) await p.snapshot();
+  const last = new Map(p.handed().map((put) => put.split(" ") as [string, string]));
+  assert.deepEqual(Object.fromEntries(last), { [p.pylons.bobRunning]: chatgptSignedOut, [p.pylons.bobStopped]: chatgptSignedOut });
 });
