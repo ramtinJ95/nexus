@@ -62,6 +62,9 @@ export interface ImageRecipe {
     nodeSha256: string; // of node-v<node>-linux-x64.tar.xz, from that release's SHASUMS256.txt
     claudeCode: string;
     pi: string;
+    codex?: string; // "0.172.0", the Codex CLI. An image built before the pin has none, nor its digests
+    codexSha256?: string; // of @openai/codex's npm tarball, the wrapper that runs the platform's binary
+    codexLinuxX64Sha256?: string; // of @openai/codex's <codex>-linux-x64 npm tarball, which holds that binary
     herdr?: string; // "0.9.5", Herdr before Core. Only an image built before Herdr left the image has it
     herdrSha256?: string; // of herdr-linux-x86_64, that release asset's digest on GitHub. An image built before the pin, or after Herdr left, has none
     herdrCore?: string; // "0.1.20", which every session runs in. An image built before the pin has none, nor its digest
@@ -85,6 +88,9 @@ export const pinsSchema = z.strictObject({
   nodeSha256: z.string().regex(/^[0-9a-f]{64}$/),
   claudeCode: z.string().min(1),
   pi: z.string().min(1),
+  codex: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
+  codexSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
+  codexLinuxX64Sha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
   herdr: z.string().min(1).exactOptional(),
   herdrSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
   herdrCore: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
@@ -100,10 +106,13 @@ export const pinsSchema = z.strictObject({
   neovimSha256: z.string().regex(/^[0-9a-f]{64}$/),
 }) satisfies z.ZodType<ImageRecipe["pins"]>;
 
-/** The pins of a recipe to build: an image built before Herdr Core was pinned may lack it, a build may not, and no build installs Herdr 0.9.5. */
+/** The pins of a recipe to build: an image built before Herdr Core or Codex was pinned may lack them, a build may not, and no build installs Herdr 0.9.5. */
 export const buildPinsSchema = pinsSchema.omit({ herdr: true, herdrSha256: true }).extend({
   herdrCore: z.string().regex(/^\d+\.\d+\.\d+$/),
   herdrCoreSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  codex: z.string().regex(/^\d+\.\d+\.\d+$/),
+  codexSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  codexLinuxX64Sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type BuildPins = z.infer<typeof buildPinsSchema>;
 

@@ -167,14 +167,14 @@ test("bob added again owns his threads again, and his wake boots on the tokens h
   back.as(tailnet.bob);
   assert.equal((await back.call("PUT", "/v1/logins/claude", { token: "sk-ant-oat01-bob-new" })).status, 200);
   await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
-  assert.deepEqual(bobs(), ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-bob-new"], "the login he stores first is handed at the next snapshot");
+  assert.deepEqual(bobs(), ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-bob-new", "NEXUS_CHATGPT_TOKEN nexus-chatgpt-not-signed-in"], "the login he stores first is handed at the next snapshot, with the placeholder for the ChatGPT login he does not have");
   await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
   assert.deepEqual(bobs(), [], "and not again while the other is still missing");
   await signIn(back, tailnet.bob, "sk-ant-oat01-bob-new", "ghp_bobNew");
   assert.equal((await back.call("POST", `/v1/threads/${bobThread.id}/unarchive`)).status, 200, "bob unarchives his thread");
   await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
   assert.deepEqual(back.pylonSecrets.filter(([pylon]) => pylon === bobThread.pylonId).map(([, name, value]) => `${name} ${value}`).toSorted(),
-    ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-bob-new", "GH_TOKEN ghp_bobNew"], "his pylon's next boot reads only what he stored after his return");
+    ["CLAUDE_CODE_OAUTH_TOKEN sk-ant-oat01-bob-new", "GH_TOKEN ghp_bobNew", "NEXUS_CHATGPT_TOKEN nexus-chatgpt-not-signed-in"], "his pylon's next boot reads only what he stored after his return");
   assert.deepEqual(back.droppedSecrets, [], "and his probe is not told to forget them");
 });
 

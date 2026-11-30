@@ -1,7 +1,9 @@
+import type { AuthInteraction, Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { HttpError } from "../http-error.ts";
 import { NoGithubIdentity, tokenFault, type Login, type LoginStore } from "../logins.ts";
+import { harnessModels, loginChatGpt } from "../harness/credentials.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
-import { loginKinds, loginRoutes as routes, type LoginKind } from "../../contract/logins.ts";
+import { loginKinds, loginRoutes as routes, tokenKinds, type ChatgptSignIn, type LoginKind, type TokenKind } from "../../contract/logins.ts";
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { Refusal } from "../refusal.ts";
 import type { Person } from "../../ids.ts";
@@ -27,7 +29,7 @@ function kindOf(kind: string): LoginKind {
 }
 
 /** A GitHub token is stored with the identity GitHub reads for it, so a token GitHub refuses or cannot be asked about is not stored. */
-async function loginOf(kind: LoginKind, token: string, githubIdentity: (token: string) => Promise<GitIdentity>): Promise<Login> {
+async function loginOf(kind: TokenKind, token: string, githubIdentity: (token: string) => Promise<GitIdentity>): Promise<Login> {
   if (kind === "claude") return { kind, token };
   try {
     return { kind, token, identity: await githubIdentity(token) };
@@ -37,8 +39,140 @@ async function loginOf(kind: LoginKind, token: string, githubIdentity: (token: s
   }
 }
 
-export function loginRoutes(kit: Pick<ApiKit, "personAs">, store: LoginStore, githubIdentity: (token: string) => Promise<GitIdentity>): readonly RouteEntry[] {
-  const view = async (person: Person) => ok({ person, set: await store.kinds(person) });
+/** How long a ChatGPT sign-in waits for its redirect URL. */
+export const chatgptSignInMs = 10 * 60_000;
+/** Where OpenAI sends the browser once the person approves, which pi-ai's Sign in with ChatGPT names. */
+export const chatgptRedirect = "http://127.0.0.1:1455/auth/callback";
+
+/**
+ * pi-ai's Sign in with ChatGPT for one person, with their device ID: it notifies the URL to approve, then prompts for
+ * the redirect URL and exchanges its code. Tests stand in for it.
+ */
+export type ChatgptSignInFlow = (deviceId: string, interaction: AuthInteraction) => Promise<Credential>;
+
+/** pi-ai's flow, run against a store of its own, so the person's file is written only in their turn. */
+export const piChatgptSignIn: ChatgptSignInFlow = async (deviceId, interaction) => {
+  let signedIn: Credential | undefined;
+  const scratch: CredentialStore = {
+    read: async () => signedIn,
+    list: async () => [],
+    modify: async (_id, fn) => signedIn = await fn(signedIn) ?? signedIn,
+    delete: async () => { signedIn = undefined; },
+  };
+  const credentials = { store: scratch, deviceId };
+  await loginChatGpt(harnessModels(credentials), credentials, interaction);
+  if (signedIn === undefined) throw new Error("the sign-in stored no credential");
+  return signedIn;
+};
+
+/**
+ * The ChatGPT sign-ins of a shared install. One is pending at a time, because OpenAI returns the browser to one port of
+ * the control plane, which pi-ai opens for it. It ends at its deadline, once a redirect URL is taken, or when its person
+ * starts another. A paste must come from the person who started it, carry its state and a code, and come before its
+ * deadline. A wrong state or a missing code is refused and leaves it pending. An error OpenAI put in the URL ends it.
+ */
+export interface ChatgptLogins {
+  start(person: Person): Promise<ChatgptSignIn>;
+  finish(person: Person, url: string): Promise<void>;
+  /** The person's ChatGPT login changed outside a sign-in, as at a logout, so their pylons are handed what is left. */
+  changed(person: Person): void;
+  close(): Promise<void>;
+}
+
+interface Pending { person: Person; state: string; endsAt: number; taken: boolean; stop: AbortController; paste(url: string): void; credential: Promise<Credential>; ended: Promise<void> }
+
+const noSignIn = () => new Refusal("conflict", `you have no ChatGPT sign-in pending. One ends ${chatgptSignInMs / 60_000} minutes after nexus login chatgpt starts it, and once its redirect URL is taken. Run nexus login chatgpt again`);
+/** What failed in an exchange, in words that never quote OpenAI's answer, which pi-ai's message holds. */
+const exchangeFault = (err: unknown) => {
+  const status = /\((\d{3})\)/.exec((err as Error).message)?.[1];
+  return status === undefined ? "the exchange of its code failed" : `OpenAI answered the exchange of its code with ${status}`;
+};
+
+export function chatgptLogins(options: { logins: Pick<LoginStore, "chatgptDevice" | "signedIn">; flow?: ChatgptSignInFlow; changed(person: Person): void; now?: () => number }): ChatgptLogins {
+  const { logins, flow = piChatgptSignIn, changed, now = Date.now } = options;
+  let pending: Pending | null = null;
+
+  async function end(p: Pending) {
+    p.stop.abort();
+    await p.ended;
+  }
+
+  return {
+    async start(person) {
+      if (pending !== null && pending.person !== person && !pending.taken && now() < pending.endsAt) {
+        throw new Refusal("conflict", `another person's ChatGPT sign-in is pending on this install until ${new Date(pending.endsAt).toISOString()}. One runs at a time, because OpenAI returns each to the same port of the control plane. Run nexus login chatgpt again then`);
+      }
+      if (pending !== null && pending.taken) throw new Refusal("conflict", "a ChatGPT sign-in on this install is exchanging its code with OpenAI. Run nexus login chatgpt again in a moment");
+      if (pending !== null) await end(pending);
+      const deviceId = await logins.chatgptDevice(person);
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), chatgptSignInMs);
+      let paste!: (url: string) => void;
+      const pasted = new Promise<string>((resolve) => { paste = resolve; });
+      let shown!: (url: string) => void;
+      const url = new Promise<string>((resolve) => { shown = resolve; });
+      const credential = flow(deviceId, {
+        signal: stop.signal,
+        notify: (event) => { if (event.type === "auth_url") shown(event.url); },
+        prompt: (prompt) => prompt.type === "manual_code"
+          ? Promise.race([pasted, new Promise<never>((_, reject) => stop.signal.addEventListener("abort", () => reject(new Error("the sign-in ended")), { once: true }))])
+          : Promise.reject(new Error(`Nexus answers no ${prompt.type} prompt`)),
+      });
+      const p: Pending = { person, state: "", endsAt: now() + chatgptSignInMs, taken: false, stop, paste, credential, ended: credential.then(() => {}, () => {}).finally(() => {
+        clearTimeout(timer);
+        if (pending === p) pending = null;
+      }) };
+      pending = p;
+      const approve = await Promise.race([url, credential.then(() => null)]).catch((err: unknown) => {
+        throw new Refusal("unavailable", `the ChatGPT sign-in could not start: ${(err as Error).message}`);
+      });
+      if (approve === null) throw new Refusal("unavailable", "the ChatGPT sign-in ended before it gave a URL");
+      p.state = new URL(approve).searchParams.get("state") ?? "";
+      return { url: approve, endsAt: new Date(p.endsAt).toISOString() };
+    },
+    async finish(person, pastedUrl) {
+      const p = pending;
+      if (p === null || p.person !== person || p.taken || now() >= p.endsAt) throw noSignIn();
+      let url: URL;
+      try {
+        url = new URL(pastedUrl.trim());
+      } catch {
+        throw new HttpError(400, `paste the whole address your browser shows once you approve, which starts with ${chatgptRedirect}`);
+      }
+      if (`${url.origin}${url.pathname}` !== chatgptRedirect) throw new HttpError(400, `the address must start with ${chatgptRedirect}, where OpenAI sends the browser once you approve`);
+      const error = url.searchParams.get("error");
+      if (error !== null) {
+        await end(p);
+        throw new HttpError(400, `ChatGPT turned the sign-in down${/^[a-z_]{1,64}$/.test(error) ? ` with ${error}` : ""}, so it ended. Run nexus login chatgpt again`);
+      }
+      if (url.searchParams.get("state") !== p.state) throw new HttpError(400, "that address belongs to another sign-in, as its state differs from this one's. Paste the address from the browser that opened the URL nexus login chatgpt printed last. This sign-in is still pending");
+      if (!url.searchParams.get("code")) throw new HttpError(400, "that address holds no code. Paste the address your browser shows once you approve. This sign-in is still pending");
+      p.taken = true;
+      try {
+        await logins.signedIn(person, () => {
+          p.paste(url.href);
+          return p.credential;
+        });
+      } catch (err) {
+        await end(p);
+        throw new HttpError(502, `the ChatGPT sign-in was not stored: ${exchangeFault(err)}. Run nexus login chatgpt again`);
+      }
+      changed(person);
+    },
+    changed,
+    async close() {
+      if (pending !== null) await end(pending);
+    },
+  };
+}
+
+function signIns(chatgpt: ChatgptLogins | undefined): ChatgptLogins {
+  if (chatgpt !== undefined) return chatgpt;
+  throw new Refusal("conflict", "this install signs no person in to ChatGPT, as it is a one-person install, whose harness has its own login. Sign it in with src/control/login.ts", "solo-install");
+}
+
+export function loginRoutes(kit: Pick<ApiKit, "personAs">, store: LoginStore, githubIdentity: (token: string) => Promise<GitIdentity>, chatgpt?: ChatgptLogins): readonly RouteEntry[] {
+  const view = async (person: Person) => ok({ person, set: await store.kinds(person), broken: await store.broken(person) });
   function personFor(r: Caller, action: string): Person {
     const person = kit.personAs(r);
     if (person === null) throw new Refusal("forbidden", `only a person in control.json's people may ${action}`);
@@ -50,16 +184,27 @@ export function loginRoutes(kit: Pick<ApiKit, "personAs">, store: LoginStore, gi
     on(routes.set, own("set a login"), async (params, r) => {
       const kind = kindOf(params.kind);
       const person = personFor(r, "set a login");
+      if (!(tokenKinds as readonly string[]).includes(kind)) throw new HttpError(400, `a ${kind} login takes no token. Sign in with nexus login ${kind}, which prints a URL to approve`);
       const token = tokenOf(await r.body());
-      const fault = tokenFault(kind, token);
+      const fault = tokenFault(kind as TokenKind, token);
       if (fault !== undefined) throw new HttpError(400, `the ${kind} token was not stored: ${fault}`);
-      await store.set(person, await loginOf(kind, token, githubIdentity));
+      await store.set(person, await loginOf(kind as TokenKind, token, githubIdentity));
       return view(person);
     }),
     on(routes.remove, own("remove a login"), async (params, r) => {
       const kind = kindOf(params.kind);
       const person = personFor(r, "remove a login");
       await store.remove(person, kind);
+      if (kind === "chatgpt") chatgpt?.changed(person);
+      return view(person);
+    }),
+    on(routes.startChatgpt, own("sign in to ChatGPT"), async (_, r) => ok(await signIns(chatgpt).start(personFor(r, "sign in to ChatGPT")))),
+    on(routes.finishChatgpt, own("finish a ChatGPT sign-in"), async (_, r) => {
+      const person = personFor(r, "finish a ChatGPT sign-in");
+      const body = await r.body();
+      const url = (body as { url?: unknown } | null)?.url;
+      if (typeof url !== "string" || Object.keys(body as object).length !== 1) throw new HttpError(400, 'the body must be {"url": string} and nothing else');
+      await signIns(chatgpt).finish(person, url);
       return view(person);
     }),
   ];

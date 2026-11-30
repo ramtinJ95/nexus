@@ -154,7 +154,7 @@ test("--help or -h after a command prints its lines of nexus --help and exits 0 
     + "    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer on Claude Opus 5.5 for the PRs the rule names\n"
     + "    [--rules-file PATH|- | --clear-rules]   the standing rules from a file, or - for stdin, or none\n");
   assert.equal((await s.nexus(["retry", "-h"])).stdout, "  nexus abort|retry|retry-pylon|wake <thread>\n");
-  assert.equal((await s.nexus(["session", "open", "--help"])).stdout, "  nexus session open <thread> [--harness claude-code|pi|shell] [--title T]\n");
+  assert.equal((await s.nexus(["session", "open", "--help"])).stdout, "  nexus session open <thread> [--harness claude-code|pi|codex|shell] [--title T]\n");
   const show = await s.nexus(["show", "--help"]);
   assert.deepEqual([show.code, show.stdout], [0, "  nexus show <thread>                          a thread with its pylon, sessions, previews and outputs\n    thread show <thread> is the same\n"], "help needs no thread");
   assert.deepEqual(s.proxy.connects, [], "no help run sent a request");

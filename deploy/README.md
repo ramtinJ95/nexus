@@ -154,6 +154,22 @@ It must not hold Workflows or Administration. A token with Workflows can push a 
 
 On an install with `people`, every pylon boots with its owner's Claude token as `CLAUDE_CODE_OAUTH_TOKEN` and their GitHub token as `GH_TOKEN`, read when the thread starts, and commits as their GitHub identity. A start whose owner lacks either login is refused and names it. A pylon never falls back to a node's `secrets.env` or a project's grant of `GH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and a project's git identity and `control.json`'s `gitIdentity` are not used. A token changed later reaches the person's new threads at once, and their existing pylons only once their node's probe restarts.
 
+#### Each person's ChatGPT login, for Codex
+
+On an install with `people`, a person signs in to ChatGPT once, and their Codex sessions run on their own subscription:
+
+```sh
+nexus login chatgpt
+```
+
+It prints a URL. Open it in a browser and approve. The browser then lands on an address that starts with `http://127.0.0.1:1455/auth/callback` and fails to load, because that port is the control plane's. Paste the whole address back into the command. The control plane runs pi-ai's Sign in with ChatGPT, exchanges the code with OpenAI, and stores the access and refresh tokens in the person's own file, with a device ID of their own that each sign-in sends OpenAI. The refresh token never leaves the control plane.
+
+One sign-in is pending on the install at a time, because OpenAI returns every one to that one port. It ends ten minutes after it starts, once its address is pasted, or when the same person starts another. Another person's start meanwhile is refused and told when the first ends. A paste is refused when it does not start with the callback address, when its `state` is not the pending sign-in's, or when it holds no code, and the sign-in stays pending. A paste from anyone but the person who started it, a second paste, and a paste after the deadline are refused as no sign-in pending. An `error` in the address ends the sign-in.
+
+The control plane refreshes each person's token once it has ten minutes left, in a pass every minute, and hands the new one to every pylon of theirs, running or stopped, until a snapshot shows it in use. Every write of the file syncs it and its directory, so a power loss cannot bring back a refresh token OpenAI already rotated. When OpenAI refuses a refresh with a 4xx, such as `invalid_grant` after a revoke, the login is broken: `nexus logins` shows `broken since <time>, as OpenAI refused to refresh it with <status>`, the person's pylons hold a placeholder that OpenAI refuses as a key in place of the token, so Codex answers `401 Incorrect API key provided`, and a new Codex session is refused and names `nexus login chatgpt`. Signing in again ends it. A refresh that fails for any other reason, such as a timeout or a 5xx, is tried again at the next pass. `nexus logout chatgpt` removes the tokens, keeps the device ID, and hands the pylons the placeholder.
+
+Every pylon started on a shared install carries the grant, so a sign-in after a thread's start reaches its pylon too, and a person without a ChatGPT login starts Claude threads as before. A pylon started before this release has no such grant, and a Codex session in it is refused. pi stays off on a shared install: no pi session opens there, and pi is not signed in. The image installs the Codex CLI at the version `images/pylon/pins.json` pins, with its own sandbox off, since the pylon is the sandbox. On a one-person install Codex runs on the harness's ChatGPT login, as pi does, in a pylon whose project has the `chatgpt` login, and a Codex session in any other pylon is refused and names that login.
+
 The installer ends with what is left and the command for each, in the order to do them. First come the rest of the setup: admitting your Mac or joining the node, the `nexus` CLI on the Mac with `deploy/mac/install` and `nexus connect`, and Docker with buildx for image builds and the probe's access to it. Next comes a rerun for any credential that was skipped. Last comes the first image, which needs the control plane running. A rerun lists only what is still missing, and says `Nothing is left to do.` once that is nothing. The control plane's machine lists the CLI until it holds an image, since the first image is built from the Mac with it, and a node's list leaves the CLI out, as the control plane's names it.
 
 ### Rerun to upgrade, admit or recover

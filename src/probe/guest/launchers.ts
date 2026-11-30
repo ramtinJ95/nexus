@@ -80,6 +80,66 @@ fs.renameSync(file + ".nexus-tmp", file);
 console.log("pi: signed in to ChatGPT as its openai provider");
 `;
 
+/** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. */
+export const codexModel = "gpt-6-astra";
+
+/**
+ * Codex's SessionStart hook, which it runs as a session takes its first prompt: labels its terminal with the session,
+ * which `codex resume` takes. Outside a Herdr Core terminal it does nothing.
+ */
+const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "codex.session_id=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).session_id))')" >/dev/null 2>&1; exit 0`;
+
+/**
+ * Writes Nexus's part of ~/.codex/config.toml between marker lines, keeping the rest of the file, and drops the keys and
+ * tables of the same names from the rest, which TOML would refuse twice. Codex then takes the chatgpt login's placeholder
+ * as an API key, which the host swaps for the real token toward api.openai.com only, so it never signs in and never
+ * refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
+ */
+const codexLogin = `
+const fs = require("node:fs");
+const path = require("node:path");
+const dir = path.join(process.env.HOME, ".codex");
+const file = path.join(dir, "config.toml");
+if (!process.env.${chatgptTokenGrant.name}) {
+  console.log("codex: ${chatgptTokenGrant.name} is not set, so ~/.codex/config.toml is left as it is");
+  process.exit(1);
+}
+let text = "";
+try {
+  text = fs.readFileSync(file, "utf8");
+} catch (error) {
+  if (error.code !== "ENOENT") {
+    console.log("codex: ~/.codex/config.toml cannot be read, so it is left as it is");
+    process.exit(1);
+  }
+}
+const begin = "# >>> nexus", end = "# <<< nexus";
+const ownKeys = new Set(["model", "model_provider", "check_for_update_on_startup"]);
+const ownTables = new Set(["[model_providers.nexus-chatgpt]", ${JSON.stringify(`[projects."${checkoutDir}"]`)}]);
+const kept = [];
+let inBlock = false, table = null, skipping = false;
+for (const line of text.split("\\n")) {
+  if (line.startsWith(begin)) { inBlock = true; continue; }
+  if (line.startsWith(end)) { inBlock = false; continue; }
+  if (inBlock) continue;
+  if (/^\\s*\\[/.test(line)) { table = line.trim(); skipping = ownTables.has(table); }
+  if (skipping) continue;
+  const key = /^\\s*([A-Za-z0-9_-]+)\\s*=/.exec(line);
+  if (table === null && key !== null && ownKeys.has(key[1])) continue;
+  kept.push(line);
+}
+const rest = kept.join("\\n").trim();
+const head = [begin + ": written at every boot, so an edit inside is lost", 'model = "${codexModel}"', 'model_provider = "nexus-chatgpt"', "check_for_update_on_startup = false", end];
+const tail = [begin, "[model_providers.nexus-chatgpt]", 'name = "ChatGPT via the Nexus edge"', 'base_url = "https://api.openai.com/v1"',
+  'env_key = "${chatgptTokenGrant.name}"', 'wire_api = "responses"', "requires_openai_auth = false", "",
+  ${JSON.stringify(`[projects."${checkoutDir}"]`)}, 'trust_level = "trusted"', "",
+  "[[hooks.SessionStart]]", "[[hooks.SessionStart.hooks]]", 'type = "command"', "command = '''" + ${JSON.stringify(labelCodexSession)} + "'''", end];
+fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+fs.writeFileSync(file + ".nexus-tmp", [...head, ...rest === "" ? [] : ["", rest], "", ...tail, ""].join("\\n"), { mode: 0o600 });
+fs.renameSync(file + ".nexus-tmp", file);
+console.log("codex: its model provider sends ${chatgptTokenGrant.name}, so it runs on the ChatGPT login");
+`;
+
 /**
  * Claude's SessionStart hook: labels its terminal with the session it runs, as it starts and after a /clear or a
  * /resume, under the label shepherdr uses. Outside a Herdr Core terminal it does nothing.
@@ -116,6 +176,18 @@ const table = {
     sessionLabel: "pi.session_file",
     login: `node -e ${q(piChatgptLogin)}`,
     oneTerminal: false,
+  },
+  // Codex names a session only as it takes its first prompt, through the SessionStart hook its login writes, so an
+  // unprompted session comes back fresh. Its own sandbox is off, because the pylon is the sandbox.
+  codex: {
+    kind: "codex",
+    resume: async (_guest, id) => ({ args: ["resume", id], hasHistory: true }),
+    fresh: () => [],
+    flags: ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"],
+    sessionFlags: ["resume"],
+    sessionLabel: "codex.session_id",
+    login: `node -e ${q(codexLogin)}`,
+    oneTerminal: true,
   },
   shell: null,
 } satisfies { [H in SessionHarness]: LauncherOf<H> };

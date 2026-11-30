@@ -1306,6 +1306,7 @@ test("the thread page's sessions open, show in the terminal and close from the p
     'close-session t2 Close the Shell session "shell"? Its terminal closes, and what runs there ends.',
     "open-session shell",
     "open-session pi",
+    "open-session codex",
     "open-session claude-code",
   ]);
   assert.equal((await s.call("POST", `/v1/threads/${worker.id}/archive`)).status, 200);
@@ -1325,7 +1326,7 @@ test("the thread page lists a session of a harness this control plane does not k
   const fix = await s.start("acme", "Fix checkout");
   s.observe(fix);
   s.registry.threads.apply({ record: "sessions", pylonId: fix.pylonId, sessions: [
-    { id: "t1", state: "running", terminal: "t1", harness: "codex" as never, harnessSessionId: null, title: "agent", status: "working", message: null },
+    { id: "t1", state: "running", terminal: "t1", harness: "nosuchagent" as never, harnessSessionId: null, title: "agent", status: "working", message: null },
   ] });
   const res = await s.call("GET", `/threads/${fix.id}`);
   assert.equal(res.status, 200);
@@ -1359,7 +1360,7 @@ test("the thread page shows its pylon, sessions with how to attach, previews as 
   assert.match(sessions, /^Sessions 3 /);
   assert.match(sessions, /Claude Code review working t1 session 5f0c/);
   assert.match(sessions, /pi idle t2 session \/home\/user\/\.pi\/sessions\/a\.jsonl/);
-  assert.match(sessions, /Shell idle t3 Show in terminal Close New shell New pi New Claude Show in terminal attaches the terminal tab to that session alone\. herdr-app shows them all\. Attach from a shell in the pylon hc Copy$/);
+  assert.match(sessions, /Shell idle t3 Show in terminal Close New shell New pi New Codex New Claude Show in terminal attaches the terminal tab to that session alone\. herdr-app shows them all\. Attach from a shell in the pylon hc Copy$/);
 
   const previews = sectionOf(res.text, "previews-h");
   assert.ok(previews.includes('href="https://rj-firebat.tail.ts.net:8443/"'), "a ready preview links to its tailnet HTTPS URL");

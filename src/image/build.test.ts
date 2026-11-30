@@ -22,6 +22,9 @@ const pins: BuildPins = {
   nodeSha256: "b".repeat(64),
   claudeCode: "2.1.308",
   pi: "1.4.0",
+  codex: "0.172.0",
+  codexSha256: "7".repeat(64),
+  codexLinuxX64Sha256: "8".repeat(64),
   herdrCore: "0.1.20",
   herdrCoreSha256: "9".repeat(64),
   piEnv: "1.4.0",
@@ -189,6 +192,9 @@ test("every download in the Dockerfile is checked against a sha256 that buildIma
     assert.match(buildArgs.get(checked[1]!) ?? "", /^[0-9a-f]{64}$/, `${checked[1]} is a sha256 from pins.json`);
   }
   assert.equal(buildArgs.get("HERDR_CORE_SHA256"), recipe.pins.herdrCoreSha256);
+  assert.equal(buildArgs.get("CODEX_SHA256"), recipe.pins.codexSha256);
+  assert.equal(buildArgs.get("CODEX_LINUX_X64_SHA256"), recipe.pins.codexLinuxX64Sha256);
+  for (const tarball of ["codex-${CODEX_VERSION}.tgz", "codex-${CODEX_VERSION}-linux-x64.tgz"]) assert.ok(runs.some((run) => run.includes(`https://registry.npmjs.org/@openai/codex/-/${tarball}`)), `Codex's ${tarball} is its pinned release`);
   assert.ok(runs.some((run) => run.includes("https://releases.herdr.dev/core/${HERDR_CORE_VERSION}/herdr-core-linux-x86_64.tar.gz")), "Herdr Core is its pinned release");
   const lines = dockerfile.split("\n");
   const lastDownload = lines.findLastIndex((line) => /\bcurl -/.test(line));
@@ -220,6 +226,7 @@ test("the smoke boot expects each tool's exact pinned version, and whatever the 
     "node version": `v${recipe.pins.node}\n`,
     "claude version": `${recipe.pins.claudeCode} (Claude Code)\n`,
     "pi version": `${recipe.pins.pi}\n`,
+    "codex version": `codex-cli ${recipe.pins.codex}\n`,
     "herdr-core version": `hc ${recipe.pins.herdrCore}\n`,
     "pi-env version": `pi-env ${recipe.pins.piEnv}\n`,
     "nexus version": execFileSync(process.execPath, [join(pylonRecipeDir, "nexus"), "--version"], { encoding: "utf8" }),

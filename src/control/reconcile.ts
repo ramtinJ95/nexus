@@ -274,8 +274,9 @@ const planRules: readonly Rule[] = [
   ({ observed: o, liveHash, desired }) => o !== "absent" && o.phase === "running" && (o.liveHash === liveHash || desired === "reading") ? done : null,
   // 7d. A probe older than a held secret fails the spawn for good, as in a deploy that upgrades the control plane first,
   // and one that has not been handed it yet, as after a restart, would boot a pylon whose first requests are refused.
+  // An owner's grant of the same name is handed for its one pylon, never to the node, so it holds no boot.
   (i) => {
-    const missing = i.boot.network.secrets.find((s) => heldSecrets.includes(s.name) && !i.nodeSecrets.has(s.name));
+    const missing = i.boot.network.secrets.find((s) => s.owner !== true && heldSecrets.includes(s.name) && !i.nodeSecrets.has(s.name));
     return missing === undefined ? null : held("held-secret", secretNotHandedOver(i.node, missing.name));
   },
   // 7e. A boot or a wake never commits more memory than its node has. It waits, with no attempt counted, until a pause or a delete frees it.

@@ -299,7 +299,7 @@ ${t.status === "active" && html`<div class="s-new">${newSessions.map(([harness, 
 </div>`;
 }
 
-const newSessions = [["shell", "New shell"], ["pi", "New pi"], ["claude-code", "New Claude"]] as const satisfies readonly (readonly [SessionHarness, string])[];
+const newSessions = [["shell", "New shell"], ["pi", "New pi"], ["codex", "New Codex"], ["claude-code", "New Claude"]] as const satisfies readonly (readonly [SessionHarness, string])[];
 
 /**
  * A running session shows in the terminal. Any but the worker's own closes, and a failed one in no terminal is dropped by

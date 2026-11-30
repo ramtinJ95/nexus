@@ -4,11 +4,24 @@ import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
+import { ModelsError } from "@earendil-works/pi-ai/models";
+import type { Credential } from "@earendil-works/pi-ai";
 import { loginStore, ownCaps } from "./logins.ts";
 import { Refusal } from "./refusal.ts";
 import type { Person } from "../ids.ts";
 
 const alice = "alice@example.com" as Person;
+const bob = "bob@example.com" as Person;
+/** A made-up ChatGPT credential as pi-ai stores one. */
+const chatgpt = (access: string): Credential => ({ type: "oauth", access, refresh: `${access}-refresh`, expires: Date.now() + 3_600_000, clientId: "app_madeUp", scopes: ["chatgpt.tokens.use.direct"] });
+/** pi-ai's error for a refresh the token endpoint answered with `status`. */
+const refreshFailed = (status: number) => new ModelsError("oauth", "OAuth refresh failed for openai", { cause: new Error(`OpenAI OAuth token request failed (${status}): {"error":"invalid_grant","refresh_token":"made-up-echo"}`) });
+/** A promise and the function that settles it, for a step a test holds open. */
+function held<T = void>() {
+  let release!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => { release = resolve; });
+  return { promise, release };
+}
 const aliceFile = "alice%40example.com.json";
 
 async function store(t: { after(fn: () => Promise<void>): void }) {
@@ -33,7 +46,7 @@ async function store(t: { after(fn: () => Promise<void>): void }) {
 test("two logins set at once both land", async (t) => {
   const { logins } = await store(t);
   await Promise.all([logins.set(alice, { kind: "claude", token: "made-up-claude" }), logins.set(alice, { kind: "github", token: "madeUpGithub", identity: { name: "Alice", email: "alice@example.com" } })]);
-  assert.deepEqual(await logins.kinds(alice), { claude: true, github: true });
+  assert.deepEqual(await logins.kinds(alice), { claude: true, github: true, chatgpt: false });
 });
 
 for (const how of ["write", "rename"] as const) {
@@ -94,4 +107,80 @@ test("a person's caps hold however many adds come at once", async (t) => {
   assert.equal((await logins.own(alice)).secrets.length, ownCaps.secrets);
   await logins.setSecret(alice, { name: "TOKEN_0", hosts: ["api.example.com"], value: "made-up-again" });
   assert.equal((await logins.owned(alice)).secrets.find((s) => s.name === "TOKEN_0")?.value, "made-up-again", "a person at the cap still replaces a secret they have");
+});
+
+test("every write syncs the new file before it replaces the old one, and the directory after, so a crash cannot bring back a rotated refresh token", async (t) => {
+  const dir = join(tmpdir(), `nexus-logins-${randomUUID()}`);
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const steps: string[] = [];
+  const logins = loginStore(dir, {
+    async sync(path) { steps.push(path === dir ? "sync directory" : path.endsWith(".partial") ? "sync new file" : `sync ${path}`); },
+    async rename(from, to) { steps.push("rename"); return rename(from, to); },
+  });
+  await logins.signedIn(alice, async () => chatgpt("made-up-access-1"));
+  assert.deepEqual(steps, ["sync new file", "rename", "sync directory"], "a sign-in's write is on disk before it resolves");
+  steps.length = 0;
+  await logins.chatgpt(alice).modify("openai", async () => chatgpt("made-up-access-2"));
+  assert.deepEqual(steps, ["sync new file", "rename", "sync directory"], "a refresh's write too");
+  assert.equal((await logins.owned(alice)).chatgpt, "made-up-access-2");
+});
+
+test("a refresh, a sign-in and a logout of one person's ChatGPT login run one at a time, and another person's do not wait", async (t) => {
+  const { logins } = await store(t);
+  await logins.signedIn(alice, async () => chatgpt("made-up-first"));
+  const order: string[] = [];
+  const exchange = held<Credential>();
+  const signIn = logins.signedIn(alice, async () => { order.push("sign-in starts"); const c = await exchange.promise; order.push("sign-in ends"); return c; });
+  const refreshing = held();
+  const refresh = logins.chatgpt(alice).modify("openai", async (current) => {
+    order.push(`refresh starts on ${current?.type === "oauth" ? current.access : "nothing"}`);
+    await refreshing.promise;
+    order.push("refresh ends");
+    return chatgpt("made-up-refreshed");
+  });
+  const second = logins.chatgpt(alice).modify("openai", async (current) => { order.push(`second refresh on ${current?.type === "oauth" ? current.access : "nothing"}`); return undefined; });
+  const logout = logins.remove(alice, "chatgpt").then(() => { order.push("logout"); });
+  await logins.signedIn(bob, async () => chatgpt("made-up-bob"));
+  assert.equal((await logins.owned(bob)).chatgpt, "made-up-bob", "bob's sign-in lands while alice's waits on OpenAI");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, ["sign-in starts"], "nothing else of alice's runs while her sign-in waits");
+  exchange.release(chatgpt("made-up-signed-in"));
+  await signIn;
+  while (order.length < 3) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([...order], ["sign-in starts", "sign-in ends", "refresh starts on made-up-signed-in"], "the refresh starts on the sign-in's credential, after it is stored");
+  refreshing.release();
+  await Promise.all([refresh, second, logout]);
+  assert.deepEqual(order.slice(3), ["refresh ends", "second refresh on made-up-refreshed", "logout"]);
+  assert.deepEqual(await logins.kinds(alice), { claude: false, github: false, chatgpt: false });
+});
+
+test("a refresh OpenAI refuses for good marks the login broken, which serves no token until the next sign-in, and a passing failure does not", async (t) => {
+  const { logins, dir } = await store(t);
+  await logins.signedIn(alice, async () => chatgpt("made-up-access"));
+  const deviceId = await logins.chatgptDevice(alice);
+  await assert.rejects(logins.chatgpt(alice).modify("openai", async () => { throw refreshFailed(503); }));
+  assert.deepEqual(await logins.broken(alice), {}, "a 503 may pass, so the login is not broken");
+  assert.equal((await logins.owned(alice)).chatgpt, "made-up-access");
+  await assert.rejects(logins.chatgpt(alice).modify("openai", async () => { throw refreshFailed(400); }));
+  const { chatgpt: broken } = await logins.broken(alice);
+  assert.equal(broken?.why, "OpenAI refused to refresh it with 400");
+  assert.ok(!JSON.stringify(await readFile(join(dir, aliceFile), "utf8")).includes("invalid_grant"), "the reason never quotes OpenAI's answer");
+  assert.equal((await logins.owned(alice)).chatgpt, undefined, "a broken login hands no token");
+  assert.equal(await logins.chatgpt(alice).read("openai"), undefined, "and pi-ai reads none, so it tries no refresh");
+  assert.deepEqual(await logins.kinds(alice), { claude: false, github: false, chatgpt: true }, "it is still set, so nexus logins says it is broken");
+  await logins.signedIn(alice, async () => chatgpt("made-up-again"));
+  assert.deepEqual(await logins.broken(alice), {}, "a sign-in ends it");
+  assert.equal((await logins.owned(alice)).chatgpt, "made-up-again");
+  assert.equal(await logins.chatgptDevice(alice), deviceId, "every sign-in of a person sends the same device ID");
+});
+
+test("each person's ChatGPT sign-ins send a device ID of their own, which a logout keeps", async (t) => {
+  const { logins } = await store(t);
+  const [a, b] = [await logins.chatgptDevice(alice), await logins.chatgptDevice(bob)];
+  assert.match(a, /^[0-9a-f-]{36}$/);
+  assert.notEqual(a, b);
+  await logins.signedIn(alice, async () => chatgpt("made-up"));
+  await logins.remove(alice, "chatgpt");
+  assert.equal(await logins.chatgptDevice(alice), a);
+  assert.equal((await logins.owned(alice)).chatgpt, undefined);
 });

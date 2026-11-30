@@ -54,7 +54,8 @@ const coreStart = asUserIn(`if ${ensureCore}; then echo 'herdr-core: running'; e
  * agents' logins follow both, whose files may replace theirs, and the core starts last, so its terminals get what they set.
  */
 export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network" | "ownerSetup">): string[] {
-  const granted = (harness: SessionHarness) => agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name)) ?? false;
+  // An owner's ChatGPT grant signs in Codex alone, as pi is off on a shared install.
+  const granted = (harness: SessionHarness) => agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name && (harness !== "pi" || s.owner !== true))) ?? false;
   const ownSecrets = boot.network.secrets.flatMap((grant) => grant.owner === true && !ownerOnlyNames.includes(grant.name) ? [grant.name] : []);
   const owner = boot.ownerSetup;
   return [

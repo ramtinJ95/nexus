@@ -389,7 +389,7 @@ test("session open opens Claude Code by default, waits for a paused pylon, and s
   assert.equal((await s.nexus(["session", "close", thread.id, "failed-0123456789ab"])).code, 0);
   assert.deepEqual(s.commands, [{ kind: "drop-failed-session", id: "failed-0123456789ab" }]);
 
-  assert.equal((await s.nexus(["session", "open", thread.id, "--harness", "codex"])).code, 64);
+  assert.equal((await s.nexus(["session", "open", thread.id, "--harness", "nosuchagent"])).code, 64);
   assert.equal((await s.nexus(["session", "close", thread.id])).code, 64);
   await s.json(["archive", thread.id]);
   s.commands.length = 0;

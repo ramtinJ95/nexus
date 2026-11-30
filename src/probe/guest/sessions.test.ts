@@ -296,7 +296,7 @@ test("session facts read each terminal's harness from its foreground, its sessio
   core.add({ argv: ["pi", "--session", "/old.jsonl"], labels: { "pi.session_file": "/new.jsonl" }, status: status("done") });
   core.add({ argv: ["node", "/usr/local/bin/claude", "--session-id", "bbbb"], status: status("error") });
   core.add({ argv: ["claude", "--resume", "--model", "opus"], status: status("blocked") });
-  core.add({ argv: ["codex", "resume", "cccc"], labels: { "nexus.title": "codex" }, status: status("idle") });
+  core.add({ argv: ["nosuchagent", "resume", "cccc"], labels: { "nexus.title": "nosuchagent" }, status: status("idle") });
   core.add({ argv: ["bash", "-l"] });
   core.add({ argv: ["claude", "--resume", "dddd"], status: status("asleep") });
   const running = (terminal: string, harness: string, harnessSessionId: string | null, s: string, title: string) => ({ id: terminal, state: "running", terminal, harness, harnessSessionId, status: s, title });
@@ -306,7 +306,7 @@ test("session facts read each terminal's harness from its foreground, its sessio
     running("t3", "pi", "/new.jsonl", "idle", "pi"),
     running("t4", "claude-code", "bbbb", "idle", "Claude Code"),
     running("t5", "claude-code", null, "blocked", "Claude Code"),
-    running("t6", "shell", null, "idle", "codex"),
+    running("t6", "shell", null, "idle", "nosuchagent"),
     running("t7", "shell", null, "unknown", "Shell"),
     running("t8", "claude-code", "dddd", "unknown", "Claude Code"),
   ]);
@@ -1048,7 +1048,7 @@ test("a sessions file is read as the sessions it records, without its models or 
   const { harnessSessionId: _, ...noSessionId } = shell;
   const bad: unknown[] = [
     null, [], { ...file, version: 3 }, { ...file, recordedAt: "" }, { ...file, sessions: null }, { ...file, failed: undefined },
-    { ...file, sessions: [{ ...shell, harness: "codex" }] }, { ...file, sessions: [{ ...shell, title: "" }] }, { ...file, sessions: [{ ...shell, cwd: 1 }] }, { ...file, sessions: [{ ...shell, terminal: undefined }] },
+    { ...file, sessions: [{ ...shell, harness: "nosuchagent" }] }, { ...file, sessions: [{ ...shell, title: "" }] }, { ...file, sessions: [{ ...shell, cwd: 1 }] }, { ...file, sessions: [{ ...shell, terminal: undefined }] },
     { ...file, sessions: [{ ...claude, model: "" }] }, { ...file, sessions: [{ ...shell, harnessSessionId: "" }] }, { ...file, sessions: [null] },
     { ...file, sessions: [{ ...shell, harness: "toString" }] }, { ...file, sessions: [{ ...shell, harness: "constructor" }] },
     { ...file, failed: [{ ...failed, inTerminal: "no" }] }, { ...file, failed: [{ ...failed, message: "" }] }, { ...file, failed: [{ ...failed, record: null }] },

@@ -264,16 +264,22 @@ test("a boot reads its pylon's own value before the node's, and keeps it out of 
   await assert.rejects(backend.ensureRunning(bootOf("pylon-bob", grant), live, signal()), { code: "secret-missing", message: /GH_TOKEN/ }, "alice's value is not bob's");
 });
 
-test("a boot granted the ChatGPT token signs pi in after the dotfiles pull, as user, and only such a boot", () => {
+test("a boot granted the ChatGPT token signs pi and then Codex in after the dotfiles pull, as user, and only such a boot", () => {
   const gitIdentity = { name: "Example Person", email: "person@example.com" };
   const granted = bootHooks(bootOf("pylon-pi", { gitIdentity, network: { allowedHosts: ["api.openai.com"], secrets: [chatgptTokenGrant] } }));
   const signIn = asUserIn(launchers.pi!.login!, "/home/user");
-  assert.equal(granted.length, 4);
+  const codex = asUserIn(launchers.codex!.login!, "/home/user");
+  assert.equal(granted.length, 5);
   assert.match(granted[0]!, /dotfiles: pulled/);
   assert.equal(granted[1], signIn, "after the pull, whose install may replace ~/.pi/agent files");
-  assert.match(granted[2]!, /git config --global user\.name/);
-  assert.match(granted[3]!, /herdr-core serve/, "the core starts last");
-  assert.ok(!bootHooks(bootOf("pylon-pi", { gitIdentity })).includes(signIn));
+  assert.equal(granted[2], codex, "and Codex's, whose ~/.codex/config.toml the pull may replace too");
+  assert.match(granted[3]!, /git config --global user\.name/);
+  assert.match(granted[4]!, /herdr-core serve/, "the core starts last");
+  const ungranted = bootHooks(bootOf("pylon-pi", { gitIdentity }));
+  assert.equal(ungranted.length, 3, "a boot without the grant runs the hooks it always ran");
+  assert.match(ungranted[0]!, /dotfiles: pulled/);
+  assert.match(ungranted[1]!, /git config --global user\.name/);
+  assert.match(ungranted[2]!, /herdr-core serve/);
 });
 
 test("pi's ChatGPT sign-in merges the placeholder into auth.json, keeping every other provider, and leaves a file it cannot read alone", async () => {

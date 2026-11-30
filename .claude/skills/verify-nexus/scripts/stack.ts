@@ -29,7 +29,7 @@
  * outlive it, as pylons outlive a probe. `verify-nexus down` removes them.
  */
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { connect, createServer as createTcpServer } from "node:net";
@@ -43,6 +43,8 @@ import { startControlPlane } from "../../../../src/control/main.ts";
 import { openRegistry } from "../../../../src/control/registry.ts";
 import { nodeSecrets, type NodeSecrets } from "../../../../src/probe/config.ts";
 import { NoGithubIdentity } from "../../../../src/control/logins.ts";
+import type { ChatgptSignInFlow } from "../../../../src/control/api/login-routes.ts";
+import type { CredentialStore } from "@earendil-works/pi-ai";
 import type { GitIdentity } from "../../../../src/protocol/spawn.ts";
 import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/probe/fake-tailscale.ts";
 import { startProbe } from "../../../../src/probe/server.ts";
@@ -198,6 +200,30 @@ async function verifyGithubIdentity(token: string): Promise<GitIdentity> {
   if (login === undefined) throw new NoGithubIdentity("GitHub refused the token with 401", true);
   return { name: login[0]!.toUpperCase() + login.slice(1), email: `${login.length * 1000}+${login}@users.noreply.github.com` };
 }
+
+/**
+ * With people, the stack stands in for OpenAI's Sign in with ChatGPT and its refresh, so no account is needed and no
+ * request reaches OpenAI. A sign-in shows a URL with a state of its own, refuses a paste of another state as pi-ai does,
+ * and makes the access token `verify-chatgpt-<code>-1` from the pasted code. Every refresh pass, one a minute, takes each
+ * signed-in person's token to the next number, so each pass hands their pylons a new one.
+ */
+const realChatgpt = (() => {
+  const v = process.env.NEXUS_VERIFY_CHATGPT;
+  if (v === undefined) return false;
+  if (v !== "real" || !shared) throw new Error(`NEXUS_VERIFY_CHATGPT must be real, with NEXUS_VERIFY_PEOPLE=1, or unset, not ${JSON.stringify(v)}`);
+  return true;
+})();
+const chatgptSignIn: ChatgptSignInFlow = async (_deviceId, interaction) => {
+  const state = randomUUID();
+  interaction.notify({ type: "auth_url", url: `https://auth.openai.com/api/accounts/authorize?stand-in=verify-nexus&state=${state}` });
+  const pasted = new URL(await interaction.prompt({ type: "manual_code", message: "paste the redirect URL" }));
+  if (pasted.searchParams.get("state") !== state) throw new Error("OAuth state mismatch");
+  return { type: "oauth", access: `verify-chatgpt-${pasted.searchParams.get("code")}-1`, refresh: "verify-chatgpt-refresh", expires: Date.now() + 3_600_000, clientId: "app_verify", scopes: [] };
+};
+const chatgptAccess = async (store: CredentialStore) => {
+  const next = await store.modify("openai", async (c) => c?.type === "oauth" ? { ...c, access: c.access.replace(/-(\d+)$/, (_, n: string) => `-${Number(n) + 1}`) } : undefined);
+  return next?.type === "oauth" ? next.access : undefined;
+};
 
 /**
  * Docker pylons get no secrets, so the probe's log line for each value it holds for one pylon is what shows whose value
@@ -415,6 +441,8 @@ const startStackControlPlane = async (people: Record<string, PersonEntry>) => st
   resumeAfterUsageLimit: false,
 }, scriptedModels(), {
   githubIdentity: verifyGithubIdentity,
+  // With NEXUS_VERIFY_CHATGPT=real, a sign-in and its refresh go to OpenAI, for an operator with a real account.
+  ...shared && !realChatgpt && { chatgptSignIn, chatgptAccess },
   ...reviews && { github: githubStandIn({ repo: "verify/spoon", branch: reviewBranch, base: "main", head: (await exec("git", ["-C", reviewRepo, "rev-parse", reviewBranch])).stdout.trim() }) },
 });
 let controlPlane = await startStackControlPlane(peopleOf([tailnet.alice, tailnet.bob]));

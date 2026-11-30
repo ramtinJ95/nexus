@@ -1,11 +1,13 @@
+import { createInterface } from "node:readline";
 import { buffer } from "node:stream/consumers";
-import { loginKinds, loginRoutes, type LoginKind, type Logins } from "../../contract/logins.ts";
+import { loginKinds, loginRoutes, tokenKinds, type LoginKind, type Logins } from "../../contract/logins.ts";
 import { UsageError } from "../transport.ts";
-import { request, table, type Command } from "../kit.ts";
+import { request, table, type Command, type Terminal } from "../kit.ts";
 
 const looks: Readonly<Record<LoginKind, { name: string; from: string }>> = {
   claude: { name: "Claude", from: "claude setup-token prints one" },
   github: { name: "GitHub", from: "a fine-grained token with contents and pull requests, read and write" },
+  chatgpt: { name: "ChatGPT", from: "no token: it prints a URL to approve in a browser, then reads the address the browser lands on" },
 };
 
 function kindOf(arg: string): LoginKind {
@@ -13,17 +15,42 @@ function kindOf(arg: string): LoginKind {
   throw new UsageError(`no login ${arg}: the logins are ${loginKinds.join(", ")}`);
 }
 
-const loginsText = (l: Logins) => `Logins of ${l.person}:\n${table(["Login", "State"], loginKinds.map((kind) => [kind, l.set[kind] ? "set" : "not set"]))}`;
+const stateOf = (l: Logins, kind: LoginKind) => {
+  const broken = l.broken[kind];
+  return broken !== undefined ? `broken since ${broken.at}, as ${broken.why}. Run nexus login ${kind}` : l.set[kind] ? "set" : "not set";
+};
+const loginsText = (l: Logins) => `Logins of ${l.person}:\n${table(["Login", "State"], loginKinds.map((kind) => [kind, stateOf(l, kind)]))}`;
+
+/** The first line typed or piped after `prompt`, or null once stdin closes. */
+async function lineAfter(terminal: Terminal, prompt: string): Promise<string | null> {
+  terminal.output.write(prompt);
+  const lines = createInterface({ input: terminal.input, terminal: false });
+  const line = await new Promise<string | null>((resolve) => {
+    lines.once("line", resolve);
+    lines.once("close", () => resolve(null));
+  });
+  lines.close();
+  return line;
+}
 
 export const loginsCommands: Readonly<Record<string, Command>> = {
   login: {
     help: [
-      `  nexus login ${loginKinds.join("|")} < TOKEN`,
-      `    store your own token, read from stdin, for your pylons; ${loginKinds.map((kind) => `${kind}: ${looks[kind].from}`).join("; ")}`,
+      `  nexus login ${tokenKinds.join("|")} < TOKEN`,
+      `    store your own token, read from stdin, for your pylons; ${tokenKinds.map((kind) => `${kind}: ${looks[kind].from}`).join("; ")}`,
+      "  nexus login chatgpt",
+      "    sign in to ChatGPT for your Codex sessions: approve the URL it prints in a browser, then paste the address the browser lands on",
     ],
     args: [1, 1],
     async run(api, [arg], _, __, { io }) {
       const kind = kindOf(arg!);
+      if (kind === "chatgpt") {
+        const { url, endsAt } = await request(api, loginRoutes.startChatgpt, {});
+        const pasted = await lineAfter({ input: io.stdin, output: io.stderr }, `Open this URL in a browser and approve:\n\n  ${url}\n\nThe browser then lands on an address that starts with http://127.0.0.1:1455/auth/callback, which fails to load. Copy that whole address and paste it here before ${endsAt}:\n`);
+        if (pasted === null || pasted.trim() === "") throw new UsageError(`nexus login chatgpt read no address. The sign-in stays pending until ${endsAt}, and nexus login chatgpt starts it again`);
+        const logins = await request(api, loginRoutes.finishChatgpt, { body: { url: pasted.trim() } });
+        return { json: logins, text: `Signed in to ChatGPT. Your Codex sessions run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
+      }
       if (io.stdin.isTTY === true) throw new UsageError(`nexus login ${kind} reads the token from stdin, so a terminal never shows it. Pipe it in, such as: pbpaste | nexus login ${kind}`);
       const token = (await buffer(io.stdin)).toString("utf8").trim();
       if (token === "") throw new UsageError(`nexus login ${kind} read no token from stdin`);

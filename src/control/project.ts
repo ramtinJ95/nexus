@@ -79,9 +79,9 @@ export const noReach: OwnerReach = { hosts: [], secrets: [] };
 
 /**
  * What a new thread's pylon is granted: the project's grants, plus the ChatGPT token when the project has the chatgpt
- * login. With `owner`, on a shared install, the owner's own Claude and GitHub logins and their own secrets take the place
- * of any grant a project makes of those names, so no person's edit of a project decides where another person's token
- * goes. The ChatGPT token is the harness's own login there too, the install's one, so an owner's pylon gets none.
+ * login. With `owner`, on a shared install, the owner's own Claude, GitHub and ChatGPT logins and their own secrets take
+ * the place of any grant a project makes of those names, so no person's edit of a project decides where another
+ * person's token goes. The ChatGPT token there is the owner's own login, never the harness's, which is the install's one.
  */
 export function bootSecrets(project: Project, owner?: OwnerReach): readonly SecretGrant[] {
   if (owner === undefined) return project.logins.includes("chatgpt") ? [...project.secrets, chatgptTokenGrant] : project.secrets;

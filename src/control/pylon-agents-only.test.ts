@@ -182,7 +182,7 @@ test("a shared pylon booted before mp-16 with the harness's ChatGPT grant loses 
   const path = join(await tempDir("pylon-agents-only-registry-", t), "registry.db");
   const before = openRegistry(path);
   seedRegistry(before);
-  const secrets = [...Object.values(ownerGrants), chatgptTokenGrant];
+  const secrets = [ownerGrants.claude, ownerGrants.github, chatgptTokenGrant];
   const shared = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets } }, claudePrompt: "fix it" });
   const solo = addThread(before, { boot: { network: { allowedHosts: ["api.openai.com"], secrets: [chatgptTokenGrant] } } });
   before.close();
@@ -194,7 +194,7 @@ test("a shared pylon booted before mp-16 with the harness's ChatGPT grant loses 
   t.after(() => after.close());
   const held = (id: PylonId) => after.threads.pylon(id)!.boot.network.secrets.filter((s) => heldSecrets.includes(s.name)).map((s) => s.name);
   assert.deepEqual(held(shared.pylonId), [], "the shared pylon's boot asks for no held secret, so a probe after a restart wakes it");
-  assert.deepEqual(after.threads.pylon(shared.pylonId)!.boot.network.secrets, Object.values(ownerGrants), "its owner's own logins stay");
+  assert.deepEqual(after.threads.pylon(shared.pylonId)!.boot.network.secrets, [ownerGrants.claude, ownerGrants.github], "its owner's own logins stay");
   assert.deepEqual(held(solo.pylonId), [chatgptTokenGrant.name], "a solo install's pylon keeps the grant its probe is still handed");
 });
 
