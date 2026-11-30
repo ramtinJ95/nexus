@@ -70,13 +70,16 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
    * Per node and probe boot: the pylons whose values are known to be in use, and those handed and waiting on a later
    * snapshot, with the boot the pylon was running on when the handoff began, if it ran.
    */
-  const state = new Map<NodeName, { bootId: string; settled: Set<PylonId>; handed: Map<PylonId, { afterSeq: number; runningBoot: string | null }> }>();
+  const state = new Map<NodeName, { bootId: string; settled: Set<PylonId>; handed: Map<PylonId, { afterSeq: number; runningBoot: string | null }>; missing: Set<PylonId> }>();
   const flights = new Map<NodeName, SingleFlight>();
 
-  /** Whether the value of each owner grant `names` gives reached the probe. Each one the owner has since removed is left out and logged by name. */
-  async function hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned, names: readonly string[]): Promise<boolean> {
+  /**
+   * Whether the value of each owner grant `names` gives reached the probe, and none was missing. Each one the owner has
+   * since removed is left out and logged by name, unless `quiet`.
+   */
+  async function hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned, names: readonly string[], quiet = false): Promise<"complete" | "missing" | "failed"> {
     const probe = probes.get(node);
-    if (probe === undefined) return false;
+    if (probe === undefined) return "failed";
     const missing = names.filter((name) => valueOf(owned, name) === undefined);
     try {
       for (const name of names) {
@@ -85,10 +88,11 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
       }
     } catch (err) {
       log(`handing ${owner}'s logins to ${pylonId} on ${node} failed: ${(err as Error).message}`);
-      return false;
+      return "failed";
     }
-    if (missing.length > 0) log(`${pylonId} on ${node} has no ${missing.map(labelOf).join(" or ")} of ${owner}'s, which they removed`);
-    return true;
+    if (missing.length === 0) return "complete";
+    if (!quiet) log(`${pylonId} on ${node} has no ${missing.map(labelOf).join(" or ")} of ${owner}'s, which they removed`);
+    return "missing";
   }
 
   /**
@@ -121,8 +125,8 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
     const at = latest.get(node);
     if (at === undefined) return;
     const { seq: now, observation } = at;
-    if (state.get(node)?.bootId !== observation.probeBootId) state.set(node, { bootId: observation.probeBootId, settled: new Set(), handed: new Map() });
-    const { settled, handed } = state.get(node)!;
+    if (state.get(node)?.bootId !== observation.probeBootId) state.set(node, { bootId: observation.probeBootId, settled: new Set(), handed: new Map(), missing: new Set() });
+    const { settled, handed, missing } = state.get(node)!;
     const seen = new Map(observation.pylons.map((p) => [p.pylonId, p]));
     for (const { pylon, thread } of registry.threads.pylonsWithThreadsOn(node)) {
       const { pylonId } = pylon;
@@ -147,7 +151,10 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         continue;
       }
       const names = pylon.boot.network.secrets.flatMap((grant) => grant.owner === true ? [grant.name] : []);
-      if (await hand(node, pylonId, thread.owner, owned, names)) handed.set(pylonId, { afterSeq: seq, runningBoot });
+      // A handoff that lacked a login is handed again at each snapshot, so one the owner stores later still reaches the pylon.
+      const handoff = await hand(node, pylonId, thread.owner, owned, names, missing.has(pylonId));
+      if (handoff === "missing") missing.add(pylonId);
+      if (handoff === "complete") handed.set(pylonId, { afterSeq: seq, runningBoot });
     }
   }
 

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { dir, image, testApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
-import { loginStore, type LoginStore } from "./logins.ts";
+import { loginStore } from "./logins.ts";
+import { forgetLogins } from "../deploy/setup.ts";
 import { operator, peopleOf, solo, type People } from "./people.ts";
 import { archiveOwnersLeft } from "./owners-left.ts";
 import { ownerLeft } from "./thread-store.ts";
@@ -26,9 +27,10 @@ const mono = {
 };
 
 /** A control plane on `people`, over the registry file and login store `from` ran on, as a restart opens them. */
-async function controlPlane(t: Parameters<typeof testApi>[0], people: People, from?: { db: string; logins: LoginStore }) {
+async function controlPlane(t: Parameters<typeof testApi>[0], people: People, from?: { db: string; store: string }) {
   let caller: WhoisAnswer = tailnet.alice;
-  const logins = from?.logins ?? loginStore(join(dir, randomUUID()));
+  const store = from?.store ?? join(dir, randomUUID());
+  const logins = loginStore(store);
   const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }), logins, ...from === undefined ? {} : { db: from.db } });
   const as = (a: WhoisAnswer) => { caller = a; };
   if (from === undefined) {
@@ -43,7 +45,7 @@ async function controlPlane(t: Parameters<typeof testApi>[0], people: People, fr
     s.owners!.observed(node, { probeBootId, pylons: Object.entries(pylons).map(([pylonId, phase]) => ({ pylonId, phase, bootedAt: "2027-01-01T00:00:00Z" }) as NodeObservation["pylons"][number]) });
     await s.owners!.close();
   };
-  return { ...s, as, logins, archived, observe };
+  return { ...s, as, store, archived, observe };
 }
 
 async function signIn(s: Awaited<ReturnType<typeof controlPlane>>, who: WhoisAnswer, claude: string, github: string) {
@@ -52,7 +54,10 @@ async function signIn(s: Awaited<ReturnType<typeof controlPlane>>, who: WhoisAns
   assert.equal((await s.call("PUT", "/v1/logins/github", { token: github })).status, 200);
 }
 
-/** alice and bob each run a thread, and a review starts a thread for bob, then the control plane restarts without bob. */
+/**
+ * alice and bob each run a thread, and a review starts a thread for bob. Then, as deploy/install.sh --remove-person
+ * does, bob's stored logins are deleted and the control plane restarts without him.
+ */
 async function bobRemoved(t: Parameters<typeof testApi>[0]) {
   const before = await controlPlane(t, both);
   await signIn(before, tailnet.alice, "sk-ant-oat01-alice-made-up", "ghp_aliceMadeUp");
@@ -60,7 +65,8 @@ async function bobRemoved(t: Parameters<typeof testApi>[0]) {
   await signIn(before, tailnet.bob, "sk-ant-oat01-bob-old", "ghp_bobOld");
   const bobThread = (await before.call("POST", "/v1/threads", { project: "mono", claude: "bob's work" })).body;
   const check = await before.startThread({ request: { project: "mono", title: "review of bob's PR", claude: "review it" }, caller: reviewerCaller, owner: bob, role: "reviewer" });
-  const after = await controlPlane(t, aliceAlone, { db: before.db, logins: before.logins });
+  await forgetLogins(before.store, bob);
+  const after = await controlPlane(t, aliceAlone, { db: before.db, store: before.store });
   return { before, after, aliceThread, bobThread, check };
 }
 
@@ -122,10 +128,13 @@ test("nobody can wake, message, review or reopen bob's thread and the refusal sa
 
 test("bob added again owns his threads again, and his wake boots on the tokens he stores after his return", async (t) => {
   const { after, bobThread } = await bobRemoved(t);
-  const back = await controlPlane(t, both, { db: after.db, logins: after.logins });
+  const back = await controlPlane(t, both, { db: after.db, store: after.store });
   assert.deepEqual(back.archived, [], "nothing more is archived");
   back.as(tailnet.alice);
   assert.equal((await back.call("GET", `/v1/threads/${bobThread.id}`)).body.said.ownerLeft, null, "nexus show no longer says he left");
+  await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
+  await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
+  assert.deepEqual(back.pylonSecrets.filter(([pylon]) => pylon === bobThread.pylonId), [], "his pylon is handed nothing while his store is empty, as --remove-person left it");
   await signIn(back, tailnet.bob, "sk-ant-oat01-bob-new", "ghp_bobNew");
   assert.equal((await back.call("POST", `/v1/threads/${bobThread.id}/unarchive`)).status, 200, "bob unarchives his thread");
   await back.observe("boot-9", { [bobThread.pylonId]: "stopped" });
