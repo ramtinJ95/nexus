@@ -557,13 +557,13 @@ Since `mp-27` the control plane keeps in memory the moment a reviewer's pylon le
 
 On a shared install no pylon gets a project's `GH_TOKEN` or Claude token. Each engineer's pylon gets its owner's own. No template build gets any secret either, on any install, so the project's grant does not clone a private repository. Only its hosts still join the allowlist. A project edit accepts such a grant and says nothing, so an admin cannot tell that no pylon gets it. The operator chose on 2026-11-30 to keep the edit allowed and to say what the grant does.
 
-- [ ] **Depends on.** `mp-05` and `mp-09`.
-- [ ] **Files.** `src/control/api/project-routes.ts`, `src/control/project.ts`, `src/contract/projects.ts`, `src/cli/commands/projects.ts`, `src/control/dashboard/shell.ts`, `docs/cli.md`, and their tests.
-- [ ] **Change.** On a shared install, the answer to a project create or edit, and `nexus project show`, say of each grant whose name is in `ownerOnlyNames` that no pylon or template build gets this project's value, that each engineer's pylon uses its owner's own login from `nexus login`, and that the grant's hosts still join the allowlist. The dashboard's new-project dialog says the same of its GitHub access. No edit is refused that was accepted before, and no pylon or template build gets a different grant. An install without `people` prints what it prints today.
-- [ ] **Result.** An admin who gives a project a `GH_TOKEN` reads at once that no pylon gets it.
-- [ ] **Unit.** On a shared install an edit that names `GH_TOKEN` is accepted and its answer carries the note. A grant no owner brings carries none. `nexus project show` prints the note for a project that already named such a grant before this change. An install without `people` prints no note. The grants a pylon and a template build boot with are unchanged.
-- [ ] **Live.** On the two-person stack, as the admin, give the project a `GH_TOKEN` grant. Pass when the command's output and `nexus project show` both carry the note, and `bob`'s next pylon still holds his own token.
-- [ ] **Perf.** None. The change adds text to two answers.
+- [x] **Depends on.** `mp-05` and `mp-09`.
+- [x] **Files.** `src/control/api/project-routes.ts`, `src/control/project.ts`, `src/contract/projects.ts`, `src/cli/commands/projects.ts`, `src/control/dashboard/shell.ts`, `docs/cli.md`, and their tests.
+- [x] **Change.** On a shared install, the answer to a project create or edit, and `nexus project show`, say of each grant whose name is in `ownerOnlyNames` that no pylon or template build gets this project's value, that each engineer's pylon uses its owner's own login from `nexus login`, and that the grant's hosts still join the allowlist. The dashboard's new-project dialog says the same of its GitHub access. No edit is refused that was accepted before, and no pylon or template build gets a different grant. An install without `people` prints what it prints today.
+- [x] **Result.** An admin who gives a project a `GH_TOKEN` reads at once that no pylon gets it.
+- [x] **Unit.** On a shared install an edit that names `GH_TOKEN` is accepted and its answer carries the note. A grant no owner brings carries none. `nexus project show` prints the note for a project that already named such a grant before this change. An install without `people` prints no note. The grants a pylon and a template build boot with are unchanged.
+- [x] **Live.** On the two-person stack, as the admin, give the project a `GH_TOKEN` grant. Pass when the command's output and `nexus project show` both carry the note, and `bob`'s next pylon still holds his own token.
+- [x] **Perf.** None. The change adds text to the answers of three project routes and to one dialog.
 
 ### ops-1: the office machine can run pylons
 
