@@ -274,6 +274,49 @@ test("on a shared install a person's place goes to their start that waited longe
   assert.equal(why(first), null, "her first start takes her one place");
 });
 
+/** A shared install whose alice, with a cap of one, has started a thread on rj-other and then one on rj-firebat, both with room. */
+async function capAcrossNodes(t: import("node:test").TestContext) {
+  const login = tailnet.alice.UserProfile!.LoginName as Person;
+  const people = peopleOf({ [login]: { role: "admin", pylonCap: 1 } });
+  const s = await testApi(t, { people });
+  s.callAs(alice);
+  assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
+  assert.equal((await s.call("POST", "/v1/images", testImage)).status, 201);
+  s.registry.images.setCurrentImage(testImage.id as ImageId);
+  observeNode(s, "rj-firebat", { total: 64, committed: 0 });
+  observeNode(s, "rj-other", { total: 64, committed: 0 });
+  const start = async (claude: string, node: string) => {
+    const started = await s.call("POST", "/v1/threads", { project: "acme", claude, node });
+    assert.equal(started.status, 201, JSON.stringify(started.body));
+    const th = started.body as Thread;
+    assert.equal(s.registry.threads.pylon(th.pylonId)!.node, node);
+    return th;
+  };
+  const older = await start("older", "rj-other");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const younger = await start("younger", "rj-firebat");
+  const why = (th: Thread) => {
+    const pylon = s.registry.threads.pylon(th.pylonId)!;
+    return wakeShort(s.registry, pylon, s.registry.nodes.node(pylon.node)!.observation!, { cap: pylonCapOf(people, login) });
+  };
+  return { s, login, older, younger, why };
+}
+
+test("on a shared install a person's older start on another node takes their cap's place before a younger one, whichever node is weighed first, with no hold yet in memory", async (t) => {
+  const { login, older, younger, why } = await capAcrossNodes(t);
+  const behind = `${login} already runs 0 pylons, and may run 1 at once. Its places go first to ${older.id} (${older.title}), which waited longer`;
+  assert.equal(why(younger), behind, "the younger start on rj-firebat waits for the older one on rj-other");
+  assert.equal(why(older), null, "the older start takes her one place");
+  assert.equal(why(younger), behind, "weighed again after the older one, the younger still waits");
+});
+
+test("on a shared install a person's older start held for memory on another node takes no place of their cap from a younger start on a node with room", async (t) => {
+  const { s, older, younger, why } = await capAcrossNodes(t);
+  observeNode(s, "rj-other", { total: 64, committed: 64 });
+  assert.match(why(older) ?? "", /^rj-other has 64 of 64 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory/);
+  assert.equal(why(younger), null, "the younger start boots on rj-firebat in the place the older one could not use");
+});
+
 /** A shared install whose alice runs a builder on rj-firebat, which has no memory left, and the review starts her builder's review makes. */
 async function fullReviewNode(t: import("node:test").TestContext) {
   const login = tailnet.alice.UserProfile!.LoginName as Person;
