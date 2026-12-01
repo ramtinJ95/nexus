@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tempDir } from "../test-support/kit.ts";
 import { bearerMatches, newProbeKey, parseProbeKey, readProbeKey, writeProbeKeyFile } from "./probe-key.ts";
 
-test("newProbeKey generates a valid 64-hex key and parseProbeKey rejects short or malformed keys without echoing them", () => {
+test("newProbeKey generates a valid 64-hex key and parseProbeKey rejects short, padded, or malformed keys without echoing them", () => {
   const key = newProbeKey();
   assert.match(key, /^[0-9a-f]{64}$/);
   assert.equal(parseProbeKey("/etc/nexus/probe-key", `  ${key}\n`), key);
+  assert.equal(parseProbeKey("/etc/nexus/probe-key", `${"A".repeat(42)}==`), `${"A".repeat(42)}==`);
+  assert.throws(() => parseProbeKey("/etc/nexus/probe-key", `${"A".repeat(42)}===`), /32 to 256/);
   assert.throws(() => parseProbeKey("/etc/nexus/probe-key", "too-short-secret"), (err: Error) => /32 to 256/.test(err.message) && !err.message.includes("too-short-secret"));
   assert.throws(() => parseProbeKey("/etc/nexus/probe-key", "a".repeat(30) + " bad space"), (err: Error) => /32 to 256/.test(err.message) && !err.message.includes("bad space"));
 });
@@ -43,6 +45,11 @@ test("writeProbeKeyFile writes mode 0600 and readProbeKey refuses world-readable
   const subdir = join(dir, "a-dir");
   await mkdir(subdir, { mode: 0o700 });
   await assert.rejects(readProbeKey(subdir), /not a regular file/);
+
+  await chmod(path, 0o600);
+  const link = join(dir, "link-key");
+  await symlink(path, link);
+  await assert.rejects(readProbeKey(link), /not a regular file/);
 
   const bad = join(dir, "bad-key");
   await writeFile(bad, "short\n", { mode: 0o600 });

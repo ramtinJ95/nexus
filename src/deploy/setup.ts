@@ -26,7 +26,7 @@ import { shellQuote } from "../shell.ts";
 import { tailscaleCli, tailscaleStatus, type TailnetDevice, type TailscaleStatus } from "../tailscale.ts";
 import { localApiWhois } from "../node-base/tailscaled.ts";
 import { newProbeKey, readProbeKey, writeProbeKeyFile } from "../node-base/probe-key.ts";
-import { backupStatusFile, configFiles, deployerFiles, ports, prefix, readReleaseCommit, rootPath, servicePath, stateDirs, unitNames, users } from "../node-base/node-layout.ts";
+import { backupStatusFile, configFiles, deployerFiles, ports, prefix, readReleaseCommit, roleLinks, rootPath, servicePath, stateDirs, unitNames, users } from "../node-base/node-layout.ts";
 import { awaitHealthy } from "./health.ts";
 import { registryVersion, releaseMigrations, schemaStep } from "./plan.ts";
 import { nodeRegistry } from "./worker.ts";
@@ -178,7 +178,7 @@ export function merge(existing: Json, generated: Json, changes: Change[], at = "
   return existing;
 }
 
-export interface Existing { control?: Json; controlPlane?: Json; probe?: Json; deployer?: Json; gitKey: boolean; probeKey?: boolean }
+export interface Existing { control?: Json; controlPlane?: Json; probe?: Json; deployer?: Json; gitKey: boolean; probeKey?: boolean; probeKeySupported?: { control: boolean; probe: boolean } }
 
 export interface FileWrite {
   path: string;
@@ -387,6 +387,8 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
   const controlId = control?.id ?? self.id;
   const files: FileWrite[] = [];
 
+  const controlSupportsProbeKey = existing.probeKeySupported?.control ?? true;
+  const probeSupportsProbeKey = existing.probeKeySupported?.probe ?? true;
   let controlUrl = `http://${control?.host}:${ports.control}/`;
   if (control === undefined) {
     const nodeEntry = (d: Device) => ({ name: d.name, tailnetHost: d.host, tailnetNodeId: d.id });
@@ -400,7 +402,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       ...existing.control === undefined ? { imageBuildNode: self.name } : {},
       ...shared || naming ? {} : { callers: admitted.map((d) => d.id), deployers: admitted.map((d) => d.id) },
       deployKeys: Object.fromEntries([[self.id, tokenDigest(token)], ...addNodes.map((a) => [a.node.id, a.digest])]),
-      probeKeyFile: paths.controlProbeKey,
+      ...controlSupportsProbeKey ? { probeKeyFile: paths.controlProbeKey } : {},
       ...flags.dotfiles === undefined ? {} : { dotfiles: { repo: flags.dotfiles, ref: dotfilesRef } },
       ...releaseBranch,
       ...flags.githubWatch && !(isObject(existing.control) && isObject(existing.control.github) && "appId" in existing.control.github) ? { github: { tokenFile: stores.githubWatch.file } } : {},
@@ -430,7 +432,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       ...existing.gitKey ? { gitSsh: { privateKeyFile: paths.gitKey, knownHostsFile: paths.gitKnownHosts } } : {},
     },
     secretsFile: paths.secrets,
-    ...control === undefined || existing.probeKey === true ? { probeKeyFile: paths.probeKey } : {},
+    ...probeSupportsProbeKey && (control === undefined || existing.probeKey === true) ? { probeKeyFile: paths.probeKey } : {},
     previews: { gatewayPort: ports.gateway },
   }));
 
@@ -574,10 +576,24 @@ async function tailnet(): Promise<Tailnet> {
   return tailnetDevices(await tailscaleStatus(tailscaleCli()));
 }
 
+async function roleSupportsProbeKey(role: keyof typeof roleLinks, upgrade: boolean): Promise<boolean> {
+  if (upgrade) return true;
+  const link = join(prefix, roleLinks[role]);
+  if (!await system.exists(link)) return true;
+  return system.exists(join(link, "src/node-base/probe-key.ts"));
+}
+
 async function ensureControlProbeKeys(): Promise<void> {
   const hasControl = await system.exists(paths.controlProbeKey);
   const hasProbe = await system.exists(paths.probeKey);
-  if (hasControl && hasProbe) return;
+  if (hasControl && hasProbe) {
+    const controlKey = await readProbeKey(paths.controlProbeKey);
+    const probeKey = await readProbeKey(paths.probeKey);
+    if (controlKey !== probeKey) {
+      throw new Error(`${paths.controlProbeKey} and ${paths.probeKey} hold different probe keys. Copy the control plane's key to ${paths.probeKey} (or remove one and rerun) so this machine's probe trusts its control plane`);
+    }
+    return;
+  }
   const key = hasControl
     ? await readProbeKey(paths.controlProbeKey)
     : hasProbe
@@ -595,9 +611,14 @@ async function ensureControlProbeKeys(): Promise<void> {
 
 async function write(flags: Flags): Promise<number> {
   const errors: string[] = [];
+  const probeKeySupported = {
+    control: await roleSupportsProbeKey("control", flags.upgrade),
+    probe: await roleSupportsProbeKey("probe", flags.upgrade),
+  };
   const existing: Existing = {
     gitKey: await system.exists(paths.gitKey),
     probeKey: await system.exists(paths.probeKey),
+    probeKeySupported,
     ...await readJsonFile(paths.control, errors).then((control) => control === undefined ? {} : { control }),
     ...await readJsonFile(paths.controlPlane, errors).then((controlPlane) => controlPlane === undefined ? {} : { controlPlane }),
     ...await readJsonFile(paths.probe, errors).then((probe) => probe === undefined ? {} : { probe }),
@@ -618,7 +639,7 @@ async function write(flags: Flags): Promise<number> {
     }
     if (check.kind === "unchecked") console.log(`--dotfiles ${step.url} is not checked yet: ${check.reason}`);
   }
-  if (flags.node === undefined) await ensureControlProbeKeys();
+  if (flags.node === undefined && (probeKeySupported.control || probeKeySupported.probe)) await ensureControlProbeKeys();
   for (const f of result.files) if (f.state !== "unchanged") await saveJson(f.path, f.value, { mode: f.mode, mkdir: true });
   console.log(report(result.files));
   return 0;
@@ -693,13 +714,14 @@ async function gather(flags: Flags, manager: PackageManager): Promise<Facts> {
  * the endpoint is that tailnet node. The control plane records this node as its own whois of the caller says.
  */
 export async function joinControlPlane(deployer: Pick<WorkerConfig, "controlUrl" | "controlNodeId" | "token">, token: string, whois: Whois, onProbeKey?: (key: string) => Promise<void> | void): Promise<string> {
+  let joined: { node: string; probeKey?: unknown };
   try {
-    const joined = await jsonRequest(new URL("v1/join", deployer.controlUrl), "POST", { token, deployKey: tokenDigest(deployer.token) }, null, { id: deployer.controlNodeId, whois }) as { node: string; probeKey?: unknown };
-    if (typeof joined.probeKey === "string") await onProbeKey?.(joined.probeKey);
-    return joined.node;
+    joined = await jsonRequest(new URL("v1/join", deployer.controlUrl), "POST", { token, deployKey: tokenDigest(deployer.token) }, null, { id: deployer.controlNodeId, whois }) as { node: string; probeKey?: unknown };
   } catch (err) {
     throw new Error(`the control plane at ${deployer.controlUrl} did not take the join: ${refusal(err) ?? (err as Error).message}`);
   }
+  if (typeof joined.probeKey === "string") await onProbeKey?.(joined.probeKey);
+  return joined.node;
 }
 
 /** The control plane's own words when it refused with `{ "error": string }`. */

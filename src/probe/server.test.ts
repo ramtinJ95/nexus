@@ -2539,10 +2539,14 @@ test("when auth.controlPlaneKey is set, control-plane HTTP and stream calls requ
   const unauthed = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId });
   const wrongKey = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId, probeKey: "b".repeat(64) });
 
-  // Same tailnet node ID without key (e.g. an ordinary local user on the control plane's machine) is refused with 403.
+  // Same tailnet node ID without key (e.g. an ordinary local user on the control plane's machine) is refused with 403 and a distinct key reason.
   callAs(controlPlane);
-  assert.equal((await fetch(`${base}/v1/jobs/x`)).status, 403);
-  assert.equal((await fetch(`${base}/v1/jobs/x`, { headers: { authorization: `Bearer ${"b".repeat(64)}` } })).status, 403);
+  const missingKeyRes = await fetch(`${base}/v1/jobs/x`);
+  assert.equal(missingKeyRes.status, 403);
+  assert.equal(await missingKeyRes.text(), "caller did not present the probe key this route requires");
+  const wrongKeyRes = await fetch(`${base}/v1/jobs/x`, { headers: { authorization: `Bearer ${"b".repeat(64)}` } });
+  assert.equal(wrongKeyRes.status, 403);
+  assert.equal(await wrongKeyRes.text(), "caller did not present the probe key this route requires");
   assert.equal((await fetch(`${base}/v1/jobs/x`, { headers: { authorization: `Basic ${probeKey}` } })).status, 403);
   await assert.rejects(unauthed.job("job-1" as JobId), { code: "forbidden" });
   await assert.rejects(wrongKey.job("job-1" as JobId), { code: "forbidden" });

@@ -275,6 +275,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     model: config.harness.model,
     locator: registryLocator({ registry, probes: probeMap, woken: loop.woken, waitMs: jobDeadlineMs.spawn }),
     tailscaled,
+    ...(config.probeKeyFile === undefined ? {} : { probeKeyFile: config.probeKeyFile }),
     threads: conversations.filter(({ thread }) => thread.status !== "deleted").map(({ thread, id }) => ({ threadId: thread.id, conversationId: id, agentTurnRunning: thread.agentTurnRunning })),
     deleted: conversations.filter(({ thread }) => thread.status === "deleted").map(({ id }) => id),
     onAborted: (id) => registry.threads.recordAborted(String(id)),

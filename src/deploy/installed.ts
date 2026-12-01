@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { checkControlPlaneFile, parseWorkerConfig, readControlPlane, type ControlPlane, type WorkerConfig } from "./control-plane.ts";
 import { controlApi } from "./worker.ts";
 import { readJson } from "../node-base/json-file.ts";
+import { readProbeKey } from "../node-base/probe-key.ts";
 import { localApiWhois } from "../node-base/tailscaled.ts";
 import { configFiles, deployerFiles, deployerLink, links, readReleaseCommit, releaseName, releasesDir, roleLinks, type LinkName } from "../node-base/node-layout.ts";
 import type { ReleaseView, Role } from "../protocol/deploy.ts";
@@ -80,12 +81,22 @@ export async function installedProblems(prefix: string, etc: string, readDesired
     const dir = releases.get(roleLinks[parser.role]);
     if (!roles.includes(parser.role) || dir === undefined) continue;
     const path = at(parser.file);
+    let parsed: unknown;
     try {
       const read: unknown = (await import(pathToFileURL(join(dir, parser.module)).href) as Record<string, unknown>)[parser.read];
       if (typeof read !== "function") throw new Error(`release ${basename(dir)} has no ${parser.read} in ${parser.module} to check it with`);
-      await read(path);
+      parsed = await read(path);
     } catch (error) {
       problems.push({ what: `${named(path, error)}.`, fix: correct(path) });
+      continue;
+    }
+    if (typeof parsed === "object" && parsed !== null && "probeKeyFile" in parsed && typeof (parsed as { probeKeyFile?: unknown }).probeKeyFile === "string") {
+      const keyPath = (parsed as { probeKeyFile: string }).probeKeyFile;
+      try {
+        await readProbeKey(keyPath);
+      } catch (error) {
+        problems.push({ what: `${named(keyPath, error)}.`, fix: correct(keyPath) });
+      }
     }
   }
 

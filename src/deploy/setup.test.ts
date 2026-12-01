@@ -742,6 +742,14 @@ test("control installs wire probeKeyFile on control.json and probe.json; worker 
 
   const workerAfterJoin = files(run(["--node", "rj-firebat"], { gitKey: false, probeKey: true }, nodeTailnet));
   assert.equal(parseProbeConfig(JSON.stringify(value(workerAfterJoin, paths.probe))).probeKeyFile, paths.probeKey);
+
+  // Kept releases older than probeKeyFile must not receive the unknown key on a rerun without --upgrade.
+  const keptOldControl = files(run(["--admit", "Ramtins-MacBook-Pro"], { gitKey: false, probeKeySupported: { control: false, probe: false } }));
+  assert.equal("probeKeyFile" in value(keptOldControl, paths.control), false);
+  assert.equal("probeKeyFile" in value(keptOldControl, paths.probe), false);
+
+  const keptOldWorker = files(run(["--node", "rj-firebat"], { gitKey: false, probeKey: true, probeKeySupported: { control: false, probe: false } }, nodeTailnet));
+  assert.equal("probeKeyFile" in value(keptOldWorker, paths.probe), false);
 });
 
 test("install rewrites probe config and reruns the probe installer when join writes a new probe key", async () => {

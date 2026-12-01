@@ -6,11 +6,13 @@
  * Uses only Node builtins so deploy scripts can load it before npm ci.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { constants } from "node:fs";
 import { chmod, mkdir, open, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-/** Minimum 32 chars of RFC 6750 b64token (such as 64 hex chars from randomBytes(32)). */
-export const probeKeyPattern = /^[A-Za-z0-9\-._~+/]{32,256}=*$/;
+/** 32 to 256 RFC 6750 b64token chars with up to 2 `=` padding chars (such as 64 hex chars from randomBytes(32)). */
+export const probeKeyPattern = /^[A-Za-z0-9\-._~+/]{32,256}={0,2}$/;
+const maxBearerLength = "Bearer ".length + 258;
 
 export function newProbeKey(): string {
   return randomBytes(32).toString("hex");
@@ -25,11 +27,14 @@ export function parseProbeKey(path: string, text: string): string {
 }
 
 /**
- * Reads a probe key file from a single open descriptor so the mode check and read refer to the same inode.
+ * Reads a probe key file from a single open descriptor without following symlinks or blocking on FIFOs.
  * Refuses any file readable or writable by others (`o-rwx`).
  */
 export async function readProbeKey(path: string): Promise<string> {
-  const file = await open(path, "r");
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ELOOP") throw new Error(`${path} is not a regular file (refusing symlink)`);
+    throw err;
+  });
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error(`${path} is not a regular file`);
@@ -46,7 +51,7 @@ const digestOf = (value: string) => createHash("sha256").update(value).digest();
 
 /** Constant-time check that an Authorization header carries `Bearer <expected>`. */
 export function bearerMatches(authorization: string | undefined, expected: string): boolean {
-  if (typeof authorization !== "string" || !authorization.startsWith("Bearer ") || authorization.length > 270) return false;
+  if (typeof authorization !== "string" || !authorization.startsWith("Bearer ") || authorization.length > maxBearerLength) return false;
   return timingSafeEqual(digestOf(authorization.slice(7)), digestOf(expected));
 }
 
