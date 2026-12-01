@@ -6,7 +6,7 @@ import { directory, instanceFiles, isTombstone, scratchDirectory, stagingDirecto
 test("every state and instance file keeps the name it had on disk", () => {
 	const root = "/state";
 	const { kind, ...files } = stateFiles(root);
-	assert.deepEqual(files, { scratch: "/state/tmp", hostBridge: "/state/host-bridge.sock", events: "/state/events.sqlite", keptLogs: "/state/kept-logs" });
+	assert.deepEqual(files, { scratch: "/state/tmp", standby: "/state/standby", hostBridge: "/state/host-bridge.sock", events: "/state/events.sqlite", keptLogs: "/state/kept-logs" });
 	assert.equal(kind("instances"), "/state/instances");
 	assert.equal(kind("templates"), "/state/templates");
 	assert.equal(directory(root, "instances", "p1"), "/state/instances/p1");

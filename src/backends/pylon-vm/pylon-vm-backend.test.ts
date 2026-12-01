@@ -658,7 +658,7 @@ test("a pause records the sessions while the guest runs, before it stops the VM,
   const dir = await leftInstance(instances, "pylon-rec", "running");
   await writeFile(join(dir, "controller.log"), "");
   const controller = await fakeController(dir, "pylon-rec", (action) => {
-    if (action.action === "exec") return finished(noCoreExit);
+    if (action.action === "direct-exec" || action.action === "exec") return finished(noCoreExit);
     if (action.action === "stop") {
       controller.state.current = "stopped";
       return { name: "pylon-rec", state: "stopped" };
@@ -666,9 +666,9 @@ test("a pause records the sessions while the guest runs, before it stops the VM,
     return assert.fail(`unexpected ${action.action}`);
   });
   await backend.ensurePaused("pylon-rec" as PylonId, "ckpt-rec-1", signal());
-  assert.deepEqual(controller.actions.map((a) => a.action), ["exec", "stop"]);
-  const listing = ["sh", "-c", coreCall, "core", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "terminal.list", params: {} })].map(q).join(" ");
-  assert.ok(String(controller.actions[0]!.cmd).startsWith(`${asUserIn(listing, "/home/user").slice(0, -1)} `), "the pause lists Core's terminals as user, in its home");
+  assert.deepEqual(controller.actions.map((a) => a.action), ["direct-exec", "stop"]);
+  const listing = ["sh", "-c", coreCall, "core", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "terminal.list", params: {} })];
+  assert.deepEqual((controller.actions[0]!.argv as string[]).slice(0, listing.length), listing, "the pause lists Core's terminals via direct-exec");
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /^\d{4}-\d\d-\d\dT[\d:.]+Z sessions: no Herdr Core runs, so the last record stands\n$/);
   assert.deepEqual((await backend.list()).map((p) => [p.vm, p.checkpoint]), [["stopped", "ckpt-rec-1"]]);
 });
@@ -679,7 +679,7 @@ test("a pause keeps what it recorded beside the checkpoint, which the stopped py
   await writeFile(join(dir, "controller.log"), "");
   const controller = await fakeController(dir, "pylon-kept", (action) => {
     if (action.action === "exec") return String(action.cmd).includes("terminal.list") ? oneShell("sh") : finished(3); // no sessions file yet
-    if (action.action === "direct-exec") return { exitCode: 3, output: "", truncated: false };
+    if (action.action === "direct-exec") return JSON.stringify(action.argv).includes("terminal.list") ? { ...oneShell("sh"), truncated: false } : { exitCode: 3, output: "", truncated: false };
     if (action.action === "write-files") return {};
     if (action.action === "stop") {
       controller.state.current = "stopped";
@@ -1091,7 +1091,7 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
   const saved = [{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "saved shell" }];
   await writeFile(join(dir, "nexus-checkpoint.json"), JSON.stringify({ checkpoint: "ckpt-retry-0", sessions: saved }));
   const controller = await fakeController(dir, id, (action) => {
-    if (action.action === "exec") { execSeen.resolve(); return new Promise(() => {}); }
+    if (action.action === "direct-exec" || action.action === "exec") { execSeen.resolve(); return new Promise(() => {}); }
     assert.equal(action.action, "stop", "a timed-out recording must not continue guest operations");
     controller.state.current = "stopped";
     return { name: id, state: "stopped" };
@@ -1099,7 +1099,7 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
   await backend.ensurePaused(id, "ckpt-retry-1", signal(), true);
   assert.equal(readsBounded, 1, "the stuck session read ended on its own short deadline, not the normal command deadline");
   await backend.ensurePaused(id, "ckpt-retry-1", signal(), true);
-  assert.deepEqual(controller.actions.map((a) => a.action), ["exec", "stop"]);
+  assert.deepEqual(controller.actions.map((a) => a.action), ["direct-exec", "stop"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-retry-1", sessions: saved });
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /sessions: recording failed, so the wake relaunches what the last record holds/);
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /retry: stopped old controller \(booted at 2026-10-22T00:00:00Z\)/);
@@ -1187,7 +1187,8 @@ async function stuckController(t: TestContext, dir: string, id: PylonId, stop: "
         res.end(JSON.stringify({ ok: true, result: String(action.cmd).replace(/['\\\\]/g, "").includes("terminal.list") ? exec.list : exec.other }));
       } else if (${JSON.stringify(exec !== undefined)} && action.action === "direct-exec") {
         const exec = ${JSON.stringify(exec ?? null)};
-        res.end(JSON.stringify({ ok: true, result: { exitCode: exec.other.exitCode, output: exec.other.output, truncated: false } }));
+        const reply = JSON.stringify(action.argv).includes("terminal.list") ? exec.list : exec.other;
+        res.end(JSON.stringify({ ok: true, result: { exitCode: reply.exitCode, output: reply.output, truncated: false } }));
       } else if (${JSON.stringify(exec !== undefined)} && action.action === "write-files") {
         res.end(JSON.stringify({ ok: true, result: {} }));
       } else if (action.action === "stop") {
@@ -1445,7 +1446,7 @@ test("retry records a responsive guest's sessions opened since its last pause", 
   await writeFile(join(dir, "nexus-checkpoint.json"), JSON.stringify({ checkpoint: "ckpt-retryrec-1", sessions: [] }));
   const controller = await fakeController(dir, id, (action) => {
     if (action.action === "exec") return String(action.cmd).includes("terminal.list") ? oneShell("new shell") : finished(3);
-    if (action.action === "direct-exec") return { exitCode: 3, output: "", truncated: false };
+    if (action.action === "direct-exec") return JSON.stringify(action.argv).includes("terminal.list") ? { ...oneShell("new shell"), truncated: false } : { exitCode: 3, output: "", truncated: false };
     if (action.action === "write-files") return {};
     if (action.action === "stop") {
       controller.state.current = "stopped";
