@@ -21,8 +21,8 @@ export type PluginId = `${string}@${string}`;
  * because pi loads packages in that order.
  */
 export interface AgentSetup {
-  /** The public dotfiles repo, fetched over HTTPS at `commit` during docker build. Every path below is in it. */
-  dotfiles: { url: HttpsUrl; commit: Commit };
+  /** The public dotfiles repo, fetched over HTTPS at `commit` during docker build. Required when any path below names it; omitted for a clean base image. */
+  dotfiles?: { url: HttpsUrl; commit: Commit };
   claude: {
     /** Cloned at `commit` into /opt/nexus/agent-setup/marketplaces/<name> and added as a local directory marketplace. */
     marketplaces: readonly { name: string; url: HttpsUrl; commit: Commit }[];
@@ -63,8 +63,7 @@ export function basename(path: DotfilesPath): string {
  * skill with an empty or repeated `for`.
  */
 export function parseAgentSetup(json: string): AgentSetup {
-  const root = fields(JSON.parse(json) as unknown, "manifest", ["dotfiles", "claude", "pi", "skills"]);
-  const dotfiles = fields(root.dotfiles, "dotfiles", ["url", "commit"]);
+  const root = fields(JSON.parse(json) as unknown, "manifest", ["claude", "pi", "skills"], ["dotfiles"]);
   const claude = fields(root.claude, "claude", ["marketplaces", "plugins"]);
   const marketplaces = list(claude.marketplaces, "claude.marketplaces").map((value, i) => {
     const field = `claude.marketplaces[${i}]`;
@@ -110,8 +109,16 @@ export function parseAgentSetup(json: string): AgentSetup {
     return { path: asDotfilesPath(s.path, `${field}.path`), for: harnesses };
   });
   unique(skills.map((s) => basename(s.path)), "skills", "skill name");
+  const needsDotfiles = skills.length > 0 || extensions.length > 0 || shepherdrProfiles.length > 0 || packages.some((p) => p.kind === "local");
+  let dotfiles: { url: HttpsUrl; commit: Commit } | undefined;
+  if (Object.hasOwn(root, "dotfiles")) {
+    const raw = fields(root.dotfiles, "dotfiles", ["url", "commit"]);
+    dotfiles = { url: asHttpsUrl(raw.url, "dotfiles.url"), commit: asCommit(raw.commit, "dotfiles.commit") };
+  } else if (needsDotfiles) {
+    throw new Error("manifest: missing dotfiles");
+  }
   return {
-    dotfiles: { url: asHttpsUrl(dotfiles.url, "dotfiles.url"), commit: asCommit(dotfiles.commit, "dotfiles.commit") },
+    ...(dotfiles === undefined ? {} : { dotfiles }),
     claude: { marketplaces, plugins },
     pi: { packages, extensions, shepherdrProfiles },
     skills,
@@ -131,7 +138,7 @@ export function formatAgentSetup(setup: AgentSetup): string {
   const skills = sorted(setup.skills, (s) => s.path).map((s) => ({ path: s.path, for: harnessOrder.filter((h) => s.for.includes(h)) }));
   return [
     "{",
-    `  "dotfiles": ${JSON.stringify({ url: setup.dotfiles.url, commit: setup.dotfiles.commit })},`,
+    ...(setup.dotfiles === undefined ? [] : [`  "dotfiles": ${JSON.stringify({ url: setup.dotfiles.url, commit: setup.dotfiles.commit })},`]),
     `  "claude": {`,
     `    "marketplaces": ${entries(marketplaces, "    ")},`,
     `    "plugins": ${entries(plugins, "    ")}`,
@@ -197,12 +204,12 @@ const versionPattern = /^[0-9A-Za-z.+-]+$/;
 const semverPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const npmNamePattern = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 
-function fields(value: unknown, field: string, keys: readonly string[], partial = false): Record<string, unknown> {
+function fields(value: unknown, field: string, keys: readonly string[], optional: readonly string[] | true = []): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${field}: expected an object`);
   const record = value as Record<string, unknown>;
   const missing = keys.filter((key) => !Object.hasOwn(record, key));
   if (missing.length > 0) throw new Error(`${field}: missing ${missing.join(", ")}`);
-  const unknown = partial ? [] : Object.keys(record).filter((key) => !keys.includes(key));
+  const unknown = optional === true ? [] : Object.keys(record).filter((key) => !keys.includes(key) && !optional.includes(key));
   if (unknown.length > 0) throw new Error(`${field}: unknown ${unknown.join(", ")}`);
   return record;
 }

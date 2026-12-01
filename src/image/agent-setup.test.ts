@@ -70,6 +70,7 @@ test("the parser refuses what the build cannot fetch exactly or install unambigu
     [{ ...small, claude: { ...small.claude, plugins: [{ id: "notes@elsewhere", version: "1.0.0" }] } }, /claude\.plugins\[0\]\.id: marketplace elsewhere/],
     [{ ...small, extra: true }, /manifest: unknown extra/],
     [{ ...small, claude: { plugins: [] } }, /claude: missing marketplaces/],
+    [{ claude: small.claude, pi: small.pi, skills: small.skills }, /manifest: missing dotfiles/],
   ];
   for (const [value, message] of refusals) assert.throws(() => parseAgentSetup(json(value)), message, json(value));
 });
@@ -650,4 +651,41 @@ esac
   const installed = Object.entries(hooks).flatMap(([hook, entries]) => entries.flatMap((entry) => entry.hooks.map((h) => `${hook} ${h.command}`)));
   assert.deepEqual(installed, claudeHooks.map(([hook, kind]) => `${hook} /usr/local/bin/nexus-claude-hook ${kind}`), "the build installed the hooks an agent run would fire");
   assert.deepEqual(calls.filter((call) => /^(claude|pi) /.test(call)), ["claude plugin list --json"]);
+});
+
+test("a clean base manifest omits dotfiles, skips git fetch, and creates ~/.claude/settings.json with Nexus's hooks alone", async (t) => {
+  const clean = { claude: { marketplaces: [], plugins: [] }, pi: { packages: [], extensions: [], shepherdrProfiles: [] }, skills: [] };
+  const parsed = parseAgentSetup(json(clean));
+  assert.equal(parsed.dotfiles, undefined);
+  assert.equal(formatAgentSetup(parsed), checkedIn);
+  assert.deepEqual(installedLayout(parsed), { plugins: [], claudeSkills: [], piSkills: [], piExtensions: [], piPackages: [], shepherdrProfiles: [] });
+
+  const root = await tempDir("agent-setup-clean-", t);
+  const setup = join(root, "setup");
+  await mkdir(setup);
+  for (const file of ["install.ts", "manifest.ts"]) await copyFile(join(pylonRecipeDir, "agent-setup", file), join(setup, file));
+  await writeFile(join(setup, agentSetupManifest.slice("agent-setup/".length)), checkedIn);
+  const home = join(root, "home");
+  await mkdir(home, { recursive: true });
+  await mkdir(join(root, "bin"));
+  const stub = `#!/bin/sh
+echo "$(basename "$0") $*" >> ${root}/calls
+case "$(basename "$0") $*" in
+  "claude plugin list --json") echo [] ;;
+  pi*) echo "No API key found" ;;
+  git*) exit 99 ;;
+esac
+`;
+  for (const tool of ["git", "claude", "pi"]) {
+    await writeFile(join(root, "bin", tool), stub);
+    await chmod(join(root, "bin", tool), 0o755);
+  }
+  const output = execFileSync(process.execPath, [join(setup, "install.ts")], { env: { ...process.env, HOME: home, PATH: `${join(root, "bin")}:${process.env.PATH}` }, encoding: "utf8" });
+  assert.equal(output, "ok\n");
+  const calls = (await readFile(join(root, "calls"), "utf8")).trim().split("\n");
+  assert.deepEqual(calls, ["claude plugin list --json"], "git is never called when no dotfiles items are configured");
+  const settings = JSON.parse(await readFile(join(home, ".claude", "settings.json"), "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
+  assert.deepEqual(Object.keys(settings), ["hooks"], "settings.json is created with only Nexus's hooks");
+  const installed = Object.entries(settings.hooks).flatMap(([hook, entries]) => entries.flatMap((entry) => entry.hooks.map((h) => `${hook} ${h.command}`)));
+  assert.deepEqual(installed, claudeHooks.map(([hook, kind]) => `${hook} /usr/local/bin/nexus-claude-hook ${kind}`));
 });
