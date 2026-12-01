@@ -127,7 +127,13 @@ const replySchema = z.object({
 /** One API call. `connect` exits 0 on an error reply too, so the reply decides. */
 export async function core<M extends CoreMethod>(guest: Guest, method: M, params: Params[M], timeoutMs = callTimeoutMs): Promise<z.infer<(typeof results)[M]>> {
   const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
-  const { exitCode, output, truncated } = await guest.exec(["sh", "-c", coreCall, "core", request, slimReply], { cwd: home, timeoutMs });
+  const argv = ["sh", "-c", coreCall, "core", request, slimReply];
+  const { exitCode, output, truncated } = guest.directExec !== undefined && timeoutMs <= 60_000
+    ? await guest.directExec(argv, { timeoutMs }).catch((err: unknown) => {
+      if (err instanceof Error && /timed out after \d+ ms/.test(err.message)) return { exitCode: null, output: "", truncated: false };
+      throw err;
+    })
+    : await guest.exec(argv, { cwd: home, timeoutMs });
   if (exitCode === null) throw new Error(`${method} did not finish within ${timeoutMs} ms`);
   if (exitCode === noCoreExit) throw new CoreError("no_core", `${method}: no Herdr Core runs`);
   if (exitCode === coreLostExit) throw new CoreError("core_lost", `${method}: no Herdr Core runs, but the programs of one that crashed still do`);

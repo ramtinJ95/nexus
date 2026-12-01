@@ -324,7 +324,10 @@ async function liveNamed(guest: Guest, name: string): Promise<string | null> {
  * launch went in. Anything else leaves the terminal as it is for the person, since Claude may still be starting.
  */
 async function awaitSubmission(guest: Guest, terminal: string, launchDir: string, note: string): Promise<void> {
-  const submitted = await guest.exec(["sh", "-c", 'i=0; until test -f "$1"; do i=$((i+1)); test "$i" -lt 600 || exit 1; sleep 0.05; done', "claude-submitted", `${launchDir}/submitted`], { cwd: home, timeoutMs: 35_000 }).catch(() => ({ exitCode: null }));
+  const argv = ["sh", "-c", 'i=0; until test -f "$1"; do i=$((i+1)); test "$i" -lt 1500 || exit 1; sleep 0.02; done', "claude-submitted", `${launchDir}/submitted`];
+  const submitted = await (guest.directExec !== undefined
+    ? guest.directExec(argv, { timeoutMs: 35_000 })
+    : guest.exec(argv, { cwd: home, timeoutMs: 35_000 })).catch(() => ({ exitCode: null }));
   if (submitted.exitCode === 0) return;
   const live = await liveTerminalAt(guest, terminal).catch(() => null);
   if (live?.harness === "claude-code" && live.status === "working") return;
