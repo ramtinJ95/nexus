@@ -25,11 +25,11 @@ type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "no
 /** A start's request ID with a hash of what it asks for, so a repeat of the ID with another body is told apart. */
 export const startKey = (requestId: string, fields: unknown): StartKey => ({ requestId, body: createHash("sha256").update(JSON.stringify(fields)).digest("hex") });
 
-/** The skill a Claude worker's first prompt runs, put in front unless the thread is a reviewer or the prompt already starts with it. */
+/** The skill a solo install's Claude worker's first prompt runs, put in front unless the install is shared, the thread is a reviewer, or the prompt already starts with it. */
 const claudeSkill = "/poteto-mode";
 const startsWithSkill = new RegExp(`^${claudeSkill}(?:\\s|$)`);
-const claudePromptOf = ({ request, role }: Pick<Start, "request" | "role">) =>
-  request.claude === undefined || role === "reviewer" || startsWithSkill.test(request.claude) ? request.claude : `${claudeSkill} ${request.claude}`;
+const claudePromptOf = ({ request, role }: Pick<Start, "request" | "role">, shared: boolean) =>
+  request.claude === undefined || shared || role === "reviewer" || startsWithSkill.test(request.claude) ? request.claude : `${claudeSkill} ${request.claude}`;
 
 /** A check or verify thread runs commands in its pylon and has no agent, so only another role's start talks to one. */
 const hasConversation = (role: Start["role"]): role is Exclude<Start["role"], "check" | "verify"> => role !== "check" && role !== "verify";
@@ -64,7 +64,7 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
 export function checkStart(registry: ThreadsRegistry, start: Pick<Start, "request" | "role">, people: People): Project {
   const { request } = start;
   if (people.shared && request.claude === undefined && hasConversation(start.role)) throw pylonAgentsOnly(harnessStarts[start.role]);
-  const claudePrompt = claudePromptOf(start);
+  const claudePrompt = claudePromptOf(start, people.shared);
   // A reviewer's first request carries the pull request's description and the builder's brief, which Nexus does not
   // bound, so it may be as long as an open session takes. The probe hands one past the command line's room in a file.
   const maxPromptChars = start.role === "reviewer" ? maxOpenPromptChars : maxPersonPromptChars;
@@ -188,7 +188,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
     // Decided once from the project as read now, so the thread records the rules its first message carries.
     const rules = standingRulesFor(project, start);
-    const prompt = claudePromptOf(start);
+    const prompt = claudePromptOf(start, people.shared);
     const claudePrompt = prompt === undefined ? undefined : withStandingRules(prompt, rules);
     const named = request.node !== undefined && request.node !== "auto";
     const image = registry.images.currentImage();

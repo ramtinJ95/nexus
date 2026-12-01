@@ -56,6 +56,8 @@ test("bob's pylon never receives alice's files, and hers boots with them staged 
 
   assert.equal(his.boot.ownerSetup, undefined);
   assert.ok(!his.text.includes(line) && !his.text.includes(".nexus/own"), "nothing bob's pylon is sent holds alice's files or the hook");
+  const started = await s.start(tailnet.alice);
+  assert.equal(s.registry.threads.claudeWorker(started.id as ThreadId)?.prompt, "work on it", "a shared install does not prefix Claude prompts with /poteto-mode");
 });
 
 test("a pylon keeps the files of its start for life, as the loop renders its overlay again", async (t) => {
