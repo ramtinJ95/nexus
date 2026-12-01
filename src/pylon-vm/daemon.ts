@@ -1,11 +1,11 @@
 import { once } from "node:events";
 import { closeSync, openSync, writeSync } from "node:fs";
-import { chmod, rm } from "node:fs/promises";
+import { chmod, rename, rm } from "node:fs/promises";
 import http from "node:http";
 import { text } from "node:stream/consumers";
 import { z } from "zod";
 import { instanceFiles, scratchDirectory, stateRootOf } from "./instance-layout.ts";
-import { type Action, actions, actionSchema, type BootSpec, bootSchema } from "./contracts.ts";
+import { type Action, actions, actionSchema, type BootSpec, bootSchema, type SandboxRecord } from "./contracts.ts";
 import { lifecycleQueue, NotRunning, readIntent, SandboxRuntime } from "./runtime.ts";
 import { publishIdentity, readIdentity } from "./identity.ts";
 import { controllerLogLimit, rotateLog } from "./log-rotation.ts";
@@ -13,6 +13,7 @@ import { stampLines } from "./controller-log.ts";
 import { agentError, existsError, readRecord } from "./storage.ts";
 import { parse } from "../parse.ts";
 import { BodyTooLarge, readBody } from "../node-base/request-body.ts";
+import { saveJson } from "../node-base/json-file.ts";
 
 const adoptSchema = z.strictObject({
 	dir: z.string().min(1),
@@ -43,29 +44,31 @@ function redirectOutputToLog(logPath: string): void {
 	process.stderr.write = writeToLog;
 }
 
-async function runInstance(dir: string, spec: BootSpec): Promise<void> {
-	const record = await readRecord(dir);
+async function runInstance(initialDir: string, spec: BootSpec): Promise<void> {
+	let currentDir = initialDir;
+	let currentRecord: SandboxRecord = await readRecord(currentDir);
 	// The log is opened for appending, so it holds every controller this instance had, and this line tells them apart.
-	console.error(`controller ${process.pid} started for ${record.name}`);
-	const { pid: pidFile, log, serial, socket } = instanceFiles(dir);
-	await publishIdentity(pidFile);
+	console.error(`controller ${process.pid} started for ${currentRecord.name}`);
+	await publishIdentity(instanceFiles(currentDir).pid);
+	const scratchDir = process.env.TMPDIR || scratchDirectory(stateRootOf(currentDir), currentDir);
 	// The scratch directory goes first: once controller.pid is gone, a launch may make both again for its own controller,
 	// so this runs once however many paths end the controller.
 	let retiring: Promise<void> | undefined;
 	const retire = () =>
 		(retiring ??= (async () => {
-			await rm(scratchDirectory(stateRootOf(dir), dir), { recursive: true, force: true });
-			await rm(pidFile, { force: true });
+			await rm(scratchDir, { recursive: true, force: true });
+			await rm(instanceFiles(currentDir).pid, { force: true });
 		})());
 	setInterval(() => {
+		const { log, serial } = instanceFiles(currentDir);
 		for (const file of [log, serial]) void rotateLog(file, controllerLogLimit).catch((error: unknown) => console.error(error));
 	}, 60_000).unref();
-	const runtime = new SandboxRuntime(dir, record, spec);
+	const runtime = new SandboxRuntime(currentDir, currentRecord, spec);
 	let prepare = false;
 	try {
-		const intent = await readIntent(dir);
+		const intent = await readIntent(currentDir);
 		prepare = intent.prepare;
-		await runtime.boot(intent.prepare);
+		await runtime.boot(intent.prepare, intent.standby === true);
 	} catch (error) {
 		process.exitCode = 1;
 		try {
@@ -82,7 +85,7 @@ async function runInstance(dir: string, spec: BootSpec): Promise<void> {
 	const queue = lifecycleQueue();
 	const closeServer = async () => {
 		server.close();
-		await rm(socket, { force: true });
+		await rm(instanceFiles(currentDir).socket, { force: true });
 	};
 	const refuse = (res: http.ServerResponse, error: unknown) => {
 		const failure = agentError(error);
@@ -98,9 +101,32 @@ async function runInstance(dir: string, spec: BootSpec): Promise<void> {
 	};
 	const handle = async (action: Action, res: http.ServerResponse) => {
 		try {
-			if (!("name" in action) || action.name !== record.name)
+			if (!("name" in action) || action.name !== currentRecord.name)
 				throw new Error("Sandbox name does not match this instance");
-			const result = await runtime.handle(action);
+			let result: unknown;
+			if (action.action === "claim") {
+				const nextRecord: SandboxRecord = {
+					version: 1,
+					name: action.newName,
+					config: action.config,
+					createdAt: new Date().toISOString(),
+					labels: action.labels,
+					...(currentRecord.scratch ? { scratch: currentRecord.scratch } : {}),
+					...(currentRecord.baseDisk ? { baseDisk: currentRecord.baseDisk } : {}),
+				};
+				// Prepare record, intent, and starting status in the hidden staging directory BEFORE renaming it into
+				// instances/, so no concurrent list()/inspect can ever observe standby metadata or a missing image label.
+				await saveJson(instanceFiles(action.fromDir).record, nextRecord);
+				await saveJson(instanceFiles(action.fromDir).intent, { prepare: false });
+				await saveJson(instanceFiles(action.fromDir).status, { name: action.newName, state: "starting", resources: action.boot.resources });
+				currentDir = action.dir;
+				currentRecord = nextRecord;
+				await rename(action.fromDir, action.dir);
+				console.error(`controller ${process.pid} claimed standby as ${currentRecord.name}`);
+				result = await runtime.claim(currentDir, currentRecord, action.boot);
+			} else {
+				result = await runtime.handle(action);
+			}
 			res.end(JSON.stringify({ ok: true, result }));
 			if (action.action === "stop" || action.action === "destroy") await closeServer();
 		} catch (error) {
@@ -125,7 +151,7 @@ async function runInstance(dir: string, spec: BootSpec): Promise<void> {
 		else void queue.run(() => handle(action, res));
 	});
 	server.once("close", () => {
-		void readIdentity(pidFile)
+		void readIdentity(instanceFiles(currentDir).pid)
 			.then(async (identity) => {
 				if (identity?.pid === process.pid) await retire();
 			})
@@ -152,12 +178,13 @@ async function runInstance(dir: string, spec: BootSpec): Promise<void> {
 	};
 	process.on("SIGTERM", shutdown);
 	process.on("SIGINT", shutdown);
-	server.listen(socket);
+	const initialSocket = instanceFiles(currentDir).socket;
+	server.listen(initialSocket);
 	await once(server, "listening");
 	// A failed accept leaves the server listening, and the VM lives in this process, so an exit would only break the pylon.
 	server.on("error", (error) => console.error(error));
 	try {
-		await chmod(socket, 0o600);
+		await chmod(initialSocket, 0o600);
 	} catch (error) {
 		// Shutdown can remove the socket while startup is still setting its permissions.
 		if (!ending || !existsError(error, "ENOENT")) throw error;

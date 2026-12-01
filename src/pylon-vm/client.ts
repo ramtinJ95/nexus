@@ -85,6 +85,31 @@ function request(
 }
 /** What no controller answered, since none listens on the socket: the request reached nothing, so falling back is safe. */
 const absent = Symbol("no controller");
+
+/** Sends a single action directly to a controller socket inside `dir` (returns null when no controller listens). */
+export async function sendToDir<I extends ActionInput>(
+	dir: string,
+	input: I,
+	signal?: AbortSignal,
+): Promise<Reply<I["action"]> | null> {
+	const action = actionSchema.parse(input);
+	const reply = await send(dir, action, signal);
+	if (reply === absent) return null;
+	return actions[action.action].reply.parse(reply) as Reply<I["action"]>;
+}
+
+/** Boots a standby controller in `dir` (whose record, baseDisk inside scratchDir, and standby intent are already written). */
+export async function launchInDir(
+	root: string,
+	dir: string,
+	name: string,
+	spec: BootSpec,
+	signal?: AbortSignal,
+	warmDaemons?: WarmDaemonPool,
+): Promise<unknown> {
+	await privateRoot(root);
+	return launch(root, dir, name, spec, signal, warmDaemons, true);
+}
 async function send(
 	dir: string,
 	action: Action,
@@ -239,6 +264,11 @@ export async function sweepScratch(root: string, now = Date.now()): Promise<stri
 		for (const name of await names(stateFiles(root).kind(kind))) {
 			const dir = directory(root, kind, name);
 			owners.set(scratchDirectory(root, dir), dir);
+			// A pylon claimed from a standby VM keeps its original standby scratch dir until its next stop.
+			try {
+				const record = await readRecord(dir);
+				if (record.scratch) owners.set(join(stateFiles(root).scratch, record.scratch), dir);
+			} catch {}
 		}
 	const old = async (path: string) => {
 		const modified = await stat(path).then((s) => s.mtimeMs, (error: unknown) => {
@@ -320,6 +350,7 @@ async function launch(
 	spec: BootSpec,
 	signal?: AbortSignal,
 	warmDaemons?: WarmDaemonPool,
+	preserveScratch = false,
 ): Promise<unknown> {
 	signal?.throwIfAborted();
 	if (existsSync(instanceFiles(dir).retryStop)) throw new Error("Retry stop is unfinished; finish it before starting the sandbox");
@@ -359,7 +390,7 @@ async function launch(
 		// often a tmpfs, where every byte a pylon writes to its disk would take host memory until the next pause.
 		// No controller runs here now, so whatever a crashed one left in it is garbage.
 		const tmpdir = scratchDirectory(root, dir);
-		await rm(tmpdir, { recursive: true, force: true });
+		if (!preserveScratch) await rm(tmpdir, { recursive: true, force: true });
 		await privateDirectory(tmpdir);
 		// Prefer a pre-warmed standby daemon (Node + Gondolin already imported); fall back cleanly to cold spawn.
 		let child = warmDaemons?.take({ dir, tmpdir, spec, env: baseEnv }) ?? null;
