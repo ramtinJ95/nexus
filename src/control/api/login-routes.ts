@@ -238,7 +238,8 @@ export function githubLogins(options: {
         try {
           answer = await flow.poll(p.deviceCode);
         } catch (err) {
-          throw new HttpError(502, `polling GitHub for the sign-in failed: ${(err as Error).message}`);
+          // 503 signals a transient poll hiccup while `pending` stays intact; terminal post-exchange identity errors use 502.
+          throw new HttpError(503, `polling GitHub for the sign-in failed: ${(err as Error).message}`);
         }
         if (pending.get(person) !== p) throw noGithubSignIn();
         if (answer.kind === "pending") return { status: "pending", intervalSeconds: p.intervalSeconds };

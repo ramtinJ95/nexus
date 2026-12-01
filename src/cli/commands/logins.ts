@@ -73,7 +73,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
           try {
             polled = await request(api, loginRoutes.pollGithub, {});
           } catch (err) {
-            const transient = err instanceof CliError && (err.kind === "unreachable" || (err.status !== null && err.status >= 500));
+            const transient = err instanceof CliError && (err.kind === "unreachable" || err.status === 503);
             if (transient && (!Number.isFinite(deadlineMs) || Date.now() < deadlineMs)) continue;
             throw err;
           }

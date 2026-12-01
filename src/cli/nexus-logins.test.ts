@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { main } from "./main.ts";
 import { setup } from "../test-support/cli-kit.ts";
-import { loginStore } from "../control/logins.ts";
+import { loginStore, NoGithubIdentity } from "../control/logins.ts";
 import { githubLogins } from "../control/api/login-routes.ts";
 import { GithubRefreshRefused } from "../control/github-app.ts";
 import type { Person } from "../ids.ts";
@@ -84,4 +84,33 @@ test("nexus login github runs the GitHub App device flow in a terminal, polls to
   const listed = await s.nexus(["logins"]);
   assert.equal(listed.code, 0, listed.stderr);
   assert.match(listed.stdout, /github\s+broken since .+, as GitHub refused to refresh it with bad_refresh_token\. Run nexus login github/);
+});
+
+test("nexus login github surfaces a terminal 502 identity failure immediately without retrying into no-pending-sign-in", async (t) => {
+  const storeDir = await mkdtemp(join(tmpdir(), "nexus-cli-ghapp-idfail-"));
+  t.after(() => rm(storeDir, { recursive: true, force: true }));
+  const logins = loginStore(storeDir);
+  const ghLogins = githubLogins({
+    logins,
+    flow: {
+      async start() {
+        return { deviceCode: "dc_idfail", userCode: "IDFL-0001", verificationUri: "https://github.com/login/device", expiresAtMs: Date.now() + 600_000, intervalSeconds: 0 };
+      },
+      async poll() {
+        return { kind: "complete", credential: { accessToken: "ghu_idfail", expiresAt: Date.now() + 60_000, refreshToken: "ghr_idfail" } };
+      },
+    },
+    githubIdentity: async () => { throw new NoGithubIdentity("GitHub answered GET /user with 500", false); },
+    changed() {},
+  });
+  t.after(() => ghLogins.close());
+  const s = await setup(t, { logins, githubLogins: ghLogins });
+
+  const stdin = Object.assign(new PassThrough(), { isTTY: true });
+  const stderr = new PassThrough();
+  let err = "";
+  stderr.on("data", (c: Buffer) => { err += c.toString(); });
+  assert.notEqual(await main(["login", "github"], { stdin, stdout: new PassThrough(), stderr, env: s.env() }), 0);
+  assert.match(err, /the github login was not stored: GitHub answered GET \/user with 500/);
+  assert.doesNotMatch(err, /no GitHub sign-in pending/);
 });

@@ -61,6 +61,9 @@ export const installationPermissionCeiling = {
 /** How far ahead of expiry an installation token is renewed. GitHub installation tokens live 60 minutes. */
 export const installationRefreshLeadMs = 5 * 60_000;
 
+/** Minimum wait before retrying a failed pre-expiry installation token mint while the cached token is still valid. */
+export const installationRetryBackoffMs = 30_000;
+
 /** How far ahead of expiry a person's 8-hour GitHub user token is renewed. */
 export const githubRefreshLeadMs = 10 * 60_000;
 
@@ -132,6 +135,7 @@ export function installationTokenSource(
   let cached: { token: string; expiresAtMs: number } | null = null;
   let inFlight: Promise<{ token: string; expiresAtMs: number }> | null = null;
   let scopedPermissions: Record<string, "read" | "write"> | null = null;
+  let retryAfterMs = 0;
 
   async function resolvePermissions(jwt: string): Promise<Record<string, "read" | "write">> {
     if (scopedPermissions !== null) return scopedPermissions;
@@ -193,14 +197,22 @@ export function installationTokenSource(
   async function current(): Promise<{ token: string; expiresAtMs: number }> {
     const now = clock();
     if (cached !== null && cached.expiresAtMs - now > installationRefreshLeadMs) return cached;
+    if (cached !== null && cached.expiresAtMs > now && now < retryAfterMs) return cached;
     if (inFlight === null) {
-      inFlight = mint().finally(() => { inFlight = null; });
+      inFlight = mint().then((entry) => {
+        retryAfterMs = 0;
+        return entry;
+      }).finally(() => { inFlight = null; });
     }
     try {
       return await inFlight;
     } catch (err) {
-      // Inside the pre-expiry lead window, keep serving a still-valid cached token rather than failing requests early.
-      if (cached !== null && cached.expiresAtMs > clock()) return cached;
+      // Inside the pre-expiry lead window, back off briefly and keep serving a still-valid cached token.
+      const failedAt = clock();
+      if (cached !== null && cached.expiresAtMs > failedAt) {
+        retryAfterMs = failedAt + installationRetryBackoffMs;
+        return cached;
+      }
       throw err;
     }
   }
@@ -217,7 +229,7 @@ export function installationTokenSource(
       } catch (err) {
         const status = (err as { status?: unknown }).status;
         if (status === 401 || status === 403 || status === 404) return { kind: "refused", source: "app" };
-        throw err;
+        throw Object.assign(err instanceof Error ? err : new Error(String(err)), { source: "app" as const });
       }
     },
   };

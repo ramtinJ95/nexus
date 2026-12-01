@@ -95,28 +95,40 @@ test("installationTokenSource mints scoped tokens, caches until 5 minutes before
   assert.equal(mintCount, 2);
 });
 
-test("installationTokenSource keeps returning a still-valid cached token if a pre-expiry refresh fails, and fails once expired", async () => {
+test("installationTokenSource keeps returning a still-valid cached token with backoff if a pre-expiry refresh fails, and fails once expired", async () => {
   let now = Date.UTC(2026, 11, 1, 12, 0, 0);
   let failMint = false;
+  let mintAttempts = 0;
   const source = installationTokenSource(
     { appId: "123", installationId: 42, privateKeyPem },
     async (input) => {
       if (String(input).endsWith("/app/installations/42")) {
         return new Response(JSON.stringify({ permissions: { contents: "write", pull_requests: "write", metadata: "read" } }), { status: 200 });
       }
+      mintAttempts++;
       if (failMint) return new Response("{}", { status: 503 });
       return new Response(JSON.stringify({ token: "ghs_cached_1", expires_at: new Date(now + 60 * 60_000).toISOString() }), { status: 201 });
     },
     () => now,
   );
   assert.equal(await source.token(), "ghs_cached_1");
+  assert.equal(mintAttempts, 1);
   failMint = true;
-  // Inside 5-min lead window (4 min left): still returns the valid cached token on refresh failure.
+  // Inside 5-min lead window (4 min left): tries once, backs off 30s, keeps returning cached token.
   now += 56 * 60_000;
   assert.equal(await source.token(), "ghs_cached_1");
-  // Once expired (1 min past): throws the mint failure.
+  assert.equal(mintAttempts, 2);
+  now += 10_000;
+  assert.equal(await source.token(), "ghs_cached_1");
+  assert.equal(mintAttempts, 2, "does not hammer GitHub during 30s backoff");
+  // After 30s backoff, retries once more.
+  now += 25_000;
+  assert.equal(await source.token(), "ghs_cached_1");
+  assert.equal(mintAttempts, 3);
+  // Once expired: throws the mint failure with source: 'app' on status().
   now += 5 * 60_000;
   await assert.rejects(source.token(), /HTTP 503/);
+  await assert.rejects(source.status(), (err: unknown) => (err as { source?: unknown })?.source === "app");
 });
 
 test("installationTokenSource.status reports refused on 401/403/404", async () => {

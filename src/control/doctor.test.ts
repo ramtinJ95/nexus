@@ -233,6 +233,7 @@ test("the control plane's GitHub token is ok with weeks left or no expiry, warns
   expect(healthy({ github: { kind: "accepted", expiresAt: null } }), null, "github-token", "ok", /no expiry/);
   expect(healthy({ github: { kind: "accepted", expiresAt: null, source: "app" } }), null, "github-token", "ok", /GitHub App installation token is valid and renews automatically/);
   expect(healthy({ github: { kind: "refused", source: "app" } }), null, "github-token", "fail", /GitHub App credentials.*github\.privateKeyFile/);
+  expect(healthy({ github: { kind: "unread", error: "HTTP-503", source: "app" } }), null, "github-token", "warn", /GitHub App installation token, with a HTTP-503 error/);
   expect(healthy({ github: { kind: "none" } }), null, "github-token", "ok", /names no github\.tokenFile, so the PR watch, the review loop and landings are off/);
   expect(expiring(13 * day), null, "github-token", "warn", /expires in 13 days, at 2026-11-14T12:00:00\.000Z.*Install a new token in github\.tokenFile/);
   expect(expiring(13 * day), null, "github-token", "warn", copy);

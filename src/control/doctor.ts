@@ -39,7 +39,7 @@ export interface DoctorFacts {
   tokenProjects: readonly ProjectId[];
   certificate: CertificateFact;
   /** What GitHub last said of the control plane's token, `none` when control.json names no github.tokenFile, or why GitHub gave no answer. */
-  github: TokenAnswer | { kind: "none" } | { kind: "unread"; error: string };
+  github: TokenAnswer | { kind: "none" } | { kind: "unread"; error: string; source?: "app" };
   /** Every device tailscaled on the control plane's machine lists, itself among them, or why its status could not be read. */
   tailnet: readonly TailnetDevice[] | { unreadable: string };
   /** The archived threads whose disk may be kept for their usage, as the registry's keptArchives lists them, less those whose node has no disk for them. */
@@ -177,7 +177,8 @@ function login(f: DoctorFacts): Verdict {
 function githubToken(f: DoctorFacts): Verdict {
   const t = f.github;
   if (t.kind === "none") return ok("control.json names no github.tokenFile, so the PR watch, the review loop and landings are off");
-  if (t.kind !== "unread" && t.source === "app") {
+  if (t.source === "app") {
+    if (t.kind === "unread") return warn(`GitHub gave no answer for the control plane's GitHub App installation token, with a ${t.error} error`);
     if (t.kind === "refused") return fail("GitHub refuses the control plane's GitHub App credentials, so the PR watch and review loop fail. Check github in control.json and github.privateKeyFile, then restart nexus-control");
     return ok("the control plane's GitHub App installation token is valid and renews automatically");
   }
