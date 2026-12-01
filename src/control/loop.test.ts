@@ -40,7 +40,7 @@ const previewPorts: PortRange = { first: 10200, last: 10209 };
  * A node as its probe presents it. Jobs run until `finish` unless `autoFinish` is set. Like the real probe, a
  * finished job is announced by a job event first and by a fresh snapshot a moment later.
  */
-function fakeNode(options: { autoFinish: boolean; node?: NodeName; heldSecrets?: readonly string[]; artifacts?: readonly ImageId[] }) {
+function fakeNode(options: { autoFinish: boolean; node?: NodeName; heldSecrets?: readonly string[]; artifacts?: readonly ImageId[]; initialLaunch?: true; longPrompts?: true }) {
   const node = options.node ?? firebat;
   /** The held secrets the node's probe takes. A spawn asking for another fails for good, as on a probe older than it. */
   let heldSecrets = options.heldSecrets;
@@ -69,6 +69,8 @@ function fakeNode(options: { autoFinish: boolean; node?: NodeName; heldSecrets?:
     capacity: { cpus: 16, committedCpus: 0, memoryGiB: 64, committedMemoryGiB: memory.committedGiB, diskFreeGiB: 100, committedDiskGiB: 0 },
     artifacts: options.artifacts ?? [image], jobs: [...jobs.values()].map((j) => j.status), pylons: [...pylons.values()], grants: { secrets: [...handed], gitSsh: false }, previewRoutes: [...routes.values()],
     events: [], heldSecrets: heldSecrets ?? [],
+    ...(options.initialLaunch ? { initialLaunch: true as const } : {}),
+    ...(options.longPrompts ? { longPrompts: true as const } : {}),
   });
   const unroute = (pylonId: PylonId) => { for (const [port, route] of routes) if (route.pylonId === pylonId) routes.delete(port); };
   const emit = (event: ProbeEvent) => { for (const push of streams) push(event); };
@@ -3144,4 +3146,42 @@ test("a removed person's pylon that failed while it ran is paused once a snapsho
   run(t, registry, fake.probe, { log: () => {}, onSnapshot: (at, observation) => retryFailedOfOwnersLeft(registry, at, observation, () => {}) });
   await until("the pause runs", () => fake.running().length === 1);
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh", "pause"], "the planner pauses the running VM rather than leave it on bob's tokens");
+});
+
+test("a fresh spawn on a probe with initialLaunch fences the Claude session ID and shares it with the follow-up open-session", async (t) => {
+  const registry = openRegistry(tempDb());
+  const thread = seed(registry, {}, "/poteto-mode ship it");
+  const fake = fakeNode({ autoFinish: true, initialLaunch: true, longPrompts: true });
+  const commands: unknown[] = [];
+  const probe: ProbeClient = {
+    ...fake.probe,
+    command: async (pylonId, command) => {
+      assert.equal(pylonId, thread.pylonId);
+      commands.push(command);
+      return { kind: "open-session", terminal: "t1" };
+    },
+  };
+  const loop = run(t, registry, probe);
+  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await loop.wake(node);
+  const spawn = fake.submitted.find((j) => j.kind === "spawn");
+  assert.ok(spawn?.kind === "spawn" && spawn.initialSession !== undefined, "fresh spawn carries initialSession");
+  const session = registry.threads.claudeWorker(thread.id)!.session;
+  assert.equal(spawn.initialSession.resume, session);
+  assert.equal(spawn.initialSession.prompt, "/poteto-mode ship it");
+  assert.equal(spawn.initialSession.model, "claude-opus-5-5");
+  assert.deepEqual(commands, [{ kind: "open-session", ...spawn.initialSession }]);
+});
+
+test("a probe without initialLaunch receives no initialSession on spawn", async (t) => {
+  const registry = openRegistry(tempDb());
+  const thread = seed(registry, {}, "/poteto-mode older probe");
+  const fake = fakeNode({ autoFinish: true });
+  const probe: ProbeClient = { ...fake.probe, command: async () => ({ kind: "open-session", terminal: "t1" }) };
+  const loop = run(t, registry, probe);
+  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await loop.wake(node);
+  const spawn = fake.submitted.find((j) => j.kind === "spawn");
+  assert.ok(spawn?.kind === "spawn");
+  assert.equal(spawn.initialSession, undefined);
 });

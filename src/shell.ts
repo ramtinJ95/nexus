@@ -10,6 +10,6 @@ export const shellQuote = (value: string): string => `'${value.replaceAll("'", `
 export function installFileCommand(path: string, owner: string, mode: number, source: string): string {
   const user = shellQuote(owner);
   const dir = shellQuote(posix.dirname(path));
-  const mkdir = owner === "root" ? `mkdir -p ${dir}` : `runuser -u ${user} -- mkdir -p ${dir}`;
+  const mkdir = owner === "root" ? `{ test -d ${dir} || mkdir -p ${dir}; }` : `{ test -d ${dir} || runuser -u ${user} -- mkdir -p ${dir}; }`;
   return `${mkdir} && install -o ${user} -g "$(id -gn ${user})" -m ${mode.toString(8)} ${shellQuote(source)} ${shellQuote(path)}`;
 }

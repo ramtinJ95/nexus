@@ -180,15 +180,18 @@ type SeedAlpine = AlpineConfig & { kernelPackage: string };
  */
 const recipeConfigKeys = new Set(["arch", "distro", "alpine", "oci", "rootfs", "env", "runtimeDefaults"]);
 
+/** The recipe's custom Gondolin rootfs /init, when present. */
+const rootfsInit = "rootfs-init.sh";
 /** The recipe's snippet that Gondolin's /init runs as root before sandboxd. */
 const rootfsInitExtra = "rootfs-init-extra.sh";
 
 /**
  * gondolin.json plus what buildImage adds, checked by Gondolin's own parser: oci.image, the seed copy, and
- * init.rootfsInitExtra as the recipe's copy of rootfs-init-extra.sh in `context`.
+ * init.rootfsInit / init.rootfsInitExtra pointing at the recipe's copies in `context`.
  */
 function gondolinConfig(recipe: ImageRecipe, image: string, seed: string, context: string): { config: BuildConfig; alpine: SeedAlpine } {
   recipeFile(recipe, rootfsInitExtra);
+  const hasRootfsInit = recipe.files.some((f) => f.path === rootfsInit);
   try {
     const config = JSON.parse(recipeFile(recipe, "gondolin.json")) as Partial<BuildConfig>;
     const refused = Object.keys(config).filter((key) => !recipeConfigKeys.has(key));
@@ -199,7 +202,10 @@ function gondolinConfig(recipe: ImageRecipe, image: string, seed: string, contex
       ...config,
       oci: { ...config.oci, image },
       postBuild: { copy: [{ src: seed, dest: "/lib/modules" }] },
-      init: { rootfsInitExtra: join(context, rootfsInitExtra) },
+      init: {
+        ...(hasRootfsInit ? { rootfsInit: join(context, rootfsInit) } : {}),
+        rootfsInitExtra: join(context, rootfsInitExtra),
+      },
     }));
     return { config: full, alpine: { ...alpine, kernelPackage: alpine.kernelPackage } };
   } catch (err) {

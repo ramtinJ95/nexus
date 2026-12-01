@@ -37,7 +37,10 @@ export function createCommands(deps: ProbeDeps, publishSnapshot: () => void): (p
     const policy = commandPolicies[command.kind] as CommandPolicy<PylonCommand["kind"]>;
     const run = () => runCommand(pylonId, command, deps, sends);
     const session = typeof policy.lock === "function" ? policy.lock(command) : undefined;
-    const running = session !== undefined ? claudeSessionLock(pylonId)([session], run) : run();
+    const claimed = command.kind === "open-session" && command.prompt !== undefined && command.resume !== undefined
+      ? deps.initialLaunches?.claim(pylonId, command.resume)
+      : undefined;
+    const running = claimed ?? (session !== undefined ? claudeSessionLock(pylonId)([session], run) : run());
     if (policy.remembered && "requestId" in command && command.requestId !== undefined) remember(pylonId, command.requestId, running);
     const result = await running;
     if (typeof policy.publishes === "function" ? policy.publishes(result) : policy.publishes) publishSnapshot();

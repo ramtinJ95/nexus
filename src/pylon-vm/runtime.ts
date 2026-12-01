@@ -1,12 +1,16 @@
+import { execFileSync } from "node:child_process";
+import { accessSync, closeSync, constants, createWriteStream, existsSync, openSync, readSync } from "node:fs";
 import { access, readFile, rename } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
-import { posix } from "node:path";
-import { createWriteStream } from "node:fs";
-import { VM, type VMOptions, VmCheckpoint } from "@earendil-works/gondolin";
+import { dirname, join, posix } from "node:path";
+import { loadAssetManifest, VM, type VMOptions, VmCheckpoint, type VmCheckpointData } from "@earendil-works/gondolin";
 import { z } from "zod";
 import { setupExited, type Action, type BootSpec, type SandboxRecord } from "./contracts.ts";
 import {
 	checked,
+	direct,
+	directAsUser,
 	freeReservedSlots,
 	notAnswering,
 	readGuestFile,
@@ -15,7 +19,7 @@ import {
 	vmGuest,
 	writeFiles,
 } from "./guest.ts";
-import { networkOptions } from "./network.ts";
+import { mutableNetworkOptions, type MutableNetwork, type NetworkBundle } from "./network.ts";
 import { openTerminal } from "./portals.ts";
 import { commandsRoot, GuestProcesses } from "./processes.ts";
 import { startRelay } from "./relay.ts";
@@ -124,6 +128,170 @@ export async function loadKvm(vm: VM, resources: BootSpec["resources"]): Promise
 	}
 }
 
+export type VmmBackend = "krun" | "qemu";
+
+export interface VmmSelectionInput {
+	nestedVirtualization: boolean;
+	image?: string | undefined;
+	checkpoint?: Pick<VmCheckpointData, "compatibleVmm" | "createdWithVmm"> | undefined;
+	envVmm?: string | undefined;
+	platform?: NodeJS.Platform | undefined;
+	arch?: string | undefined;
+	hasKvm?: (() => boolean) | undefined;
+	hasKrunRunner?: (() => boolean) | undefined;
+	imageHasKrun?: ((imageDir: string) => boolean) | undefined;
+}
+
+function defaultHasLinuxKvm(): boolean {
+	try {
+		accessSync("/dev/kvm", constants.R_OK | constants.W_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+let cachedKrunRunnerProbe: boolean | undefined;
+
+function probeExecutable(bin: string): boolean {
+	try {
+		execFileSync(bin, ["--version"], { stdio: "ignore" });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function defaultHasKrunRunner(platform: NodeJS.Platform = process.platform, arch: string = process.arch): boolean {
+	const envPath = process.env.GONDOLIN_KRUN_RUNNER?.trim();
+	if (envPath) return probeExecutable(envPath);
+	if (platform === process.platform && arch === process.arch && cachedKrunRunnerProbe !== undefined) {
+		return cachedKrunRunnerProbe;
+	}
+	let ok = false;
+	if ((platform === "linux" || platform === "darwin") && (arch === "x64" || arch === "arm64")) {
+		try {
+			const selfRequire = createRequire(import.meta.url);
+			const gondolinRequire = createRequire(selfRequire.resolve("@earendil-works/gondolin/package.json"));
+			const pkgPath = gondolinRequire.resolve(`@earendil-works/gondolin-krun-runner-${platform}-${arch}/package.json`);
+			const bin = join(dirname(pkgPath), "bin", "gondolin-krun-runner");
+			ok = probeExecutable(bin);
+		} catch {
+			ok = false;
+		}
+	}
+	if (platform === process.platform && arch === process.arch) cachedKrunRunnerProbe = ok;
+	return ok;
+}
+
+function defaultImageHasKrun(imageDir: string): boolean {
+	const manifest = loadAssetManifest(imageDir);
+	const kernel = manifest?.assets?.krunKernel;
+	if (!kernel) return false;
+	if (!existsSync(join(imageDir, kernel))) return false;
+	const initrd = manifest?.assets?.krunInitrd;
+	if (initrd && !existsSync(join(imageDir, initrd))) return false;
+	return true;
+}
+
+function checkpointSupportsKrun(data: Pick<VmCheckpointData, "compatibleVmm" | "createdWithVmm">): boolean {
+	if (Array.isArray(data.compatibleVmm) && data.compatibleVmm.length > 0) {
+		return data.compatibleVmm.some((v) => v.trim().toLowerCase() === "krun");
+	}
+	return data.createdWithVmm?.trim().toLowerCase() === "krun";
+}
+
+/**
+ * Defaults to QEMU (`qemu`), which runs every Debian pylon image (whose networking relies on Gondolin's initramfs)
+ * and nested-virtualization verify pylons without CPU-instruction issues. Setting `NEXUS_VMM=krun` or
+ * `GONDOLIN_VMM=krun` opts into libkrun (`krun`) when the pylon does not need nested virtualization, the checkpoint
+ * and image provide krun boot assets, and the host's `gondolin-krun-runner` passes `--version` with KVM/HVF.
+ */
+export function selectVmm(input: VmmSelectionInput): VmmBackend {
+	if (input.nestedVirtualization) return "qemu";
+	const override = input.envVmm?.trim().toLowerCase();
+	if (override !== "krun") return "qemu";
+	if (input.checkpoint && !checkpointSupportsKrun(input.checkpoint)) return "qemu";
+	const manifestDir = input.image ?? process.env.GONDOLIN_GUEST_DIR;
+	if (manifestDir && !(input.imageHasKrun ?? defaultImageHasKrun)(manifestDir)) return "qemu";
+	const platform = input.platform ?? process.platform;
+	const arch = input.arch ?? process.arch;
+	if (platform === "linux" && !(input.hasKvm ?? defaultHasLinuxKvm)()) return "qemu";
+	if (platform !== "linux" && platform !== "darwin") return "qemu";
+	if (!(input.hasKrunRunner ?? (() => defaultHasKrunRunner(platform, arch)))()) return "qemu";
+	return "krun";
+}
+
+/**
+ * Reads a qcow2 image's virtual disk size from its 32-byte header (magic `QFI\xfb`, big-endian uint64 at byte 24),
+ * or null if the file is missing, unreadable, or not a qcow2 image. Avoids spawning `qemu-img info`.
+ */
+export function qcow2VirtualSizeBytes(diskPath: string): bigint | null {
+	let fd: number | undefined;
+	try {
+		fd = openSync(diskPath, "r");
+		const header = Buffer.alloc(32);
+		if (readSync(fd, header, 0, 32, 0) < 32) return null;
+		if (header[0] !== 0x51 || header[1] !== 0x46 || header[2] !== 0x49 || header[3] !== 0xfb) return null;
+		return header.readBigUInt64BE(24);
+	} catch {
+		return null;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+/**
+ * Omits `rootfs.size` when resuming a checkpoint whose qcow2 virtual size already meets `diskGiB`, avoiding
+ * Gondolin's host `qemu-img resize` check and guest `resize2fs /dev/vda` (~500 ms on every template boot and wake).
+ */
+export function rootfsOptionsFor(
+	diskGiB: number,
+	resumedDiskPath?: string,
+	readVirtualSize: (path: string) => bigint | null = qcow2VirtualSizeBytes,
+): NonNullable<VMOptions["rootfs"]> {
+	if (resumedDiskPath !== undefined) {
+		const sizeBytes = readVirtualSize(resumedDiskPath);
+		const targetBytes = BigInt(diskGiB) * (1n << 30n);
+		if (sizeBytes !== null && sizeBytes >= targetBytes) return { mode: "cow" };
+	}
+	return { mode: "cow", size: `${diskGiB}G` };
+}
+
+export function sandboxOptionsFor(
+	vmm: VmmBackend,
+	image: string | undefined,
+	platform: NodeJS.Platform = process.platform,
+	arch: string = process.arch,
+): NonNullable<VMOptions["sandbox"]> {
+	if (vmm === "krun") {
+		// krun rejects QEMU-only options (accel, machineType, cpu) and defaults console to "none",
+		// because libkrun returns EINVAL when console="stdio" is paired with an ignored stdin.
+		return {
+			vmm: "krun",
+			...(image ? { imagePath: image } : {}),
+			debug: ["protocol"],
+		};
+	}
+	const consoleDevice = arch === "arm64" ? "ttyAMA0" : "ttyS0";
+	const accel = platform === "darwin" ? "hvf" : "kvm";
+	// Expedited RCU, KVM timer/TSC flags, and blacklisting rtc_cmos (QEMU microvm has no CMOS RTC, so cmos_init
+	// otherwise spins ~1.3-1.9 s timing out with "broken or not accessible"; kvm-clock provides wall-clock time).
+	// quiet loglevel=3 keeps serial.log for kernel errors, /init, and sandboxd without ~500 ms of ISA UART dmesg spam.
+	const tuning = arch === "arm64"
+		? "rcupdate.rcu_expedited=1"
+		: accel === "kvm"
+			? "rcupdate.rcu_expedited=1 no_timer_check tsc=reliable initcall_blacklist=cmos_init"
+			: "rcupdate.rcu_expedited=1";
+	return {
+		vmm: "qemu",
+		accel,
+		append: `console=${consoleDevice} quiet loglevel=3 ${tuning} initramfs_async=1`,
+		...(image ? { imagePath: image } : {}),
+		debug: ["protocol"],
+	};
+}
+
 /**
  * Gondolin hands the guest's serial console, QEMU's stdout, only to its protocol debug log, as `qemu` lines that start
  * `stdout: `, beside QEMU's own stderr lines. Those go to `write`, and the rest of that log, every guest command's
@@ -200,6 +368,7 @@ export class SandboxRuntime {
 		| undefined;
 	private state:
 		| "starting"
+		| "standby"
 		| "running"
 		| "stopping"
 		| "stopped"
@@ -218,9 +387,10 @@ export class SandboxRuntime {
 	}
 	private record: SandboxRecord;
 	private spec: BootSpec;
-	private network: ReturnType<typeof networkOptions> | undefined;
+	private network: NetworkBundle | undefined;
+	private mutableNetwork: MutableNetwork | undefined;
 	/** `running` adopts a VM that already runs, its services and its network, instead of booting one, so a test can drive it. */
-	constructor(dir: string, record: SandboxRecord, spec: BootSpec, running?: { vm: VM; settleMs: number; services?: GuestServices; network?: ReturnType<typeof networkOptions> }) {
+	constructor(dir: string, record: SandboxRecord, spec: BootSpec, running?: { vm: VM; settleMs: number; services?: GuestServices; network?: NetworkBundle }) {
 		this.dir = dir;
 		this.record = record;
 		this.spec = spec;
@@ -233,23 +403,53 @@ export class SandboxRuntime {
 			this.state = "running";
 		}
 	}
-	async boot(prepare: boolean): Promise<void> {
+	private inspection() {
+		return {
+			name: this.record.name,
+			createdAt: this.record.createdAt,
+			labels: this.record.labels,
+			workspace: this.record.config.workspace,
+			configPath: servicesFile(this.record.config.workspace),
+			status: this.status(),
+			connected: true,
+			services: this.managed?.names() ?? [],
+		};
+	}
+	async boot(prepare: boolean, standby = false): Promise<void> {
 		const config = this.record.config;
 		const { resources } = this.spec;
-		this.network = networkOptions(this.spec, this.record.name);
-		const { placeholders, secretManager: _, ...network } = this.network;
+		const mutable = mutableNetworkOptions(this.spec, this.record.name);
+		this.mutableNetwork = mutable;
+		this.network = mutable;
+		const { placeholders, secretManager: _, swap: __, ...network } = mutable;
+		const instanceDisk = instanceFiles(this.dir).disk;
+		let disk = instanceDisk;
+		let checkpoint: VmCheckpoint | undefined;
+		try {
+			await access(disk);
+			checkpoint = VmCheckpoint.load(disk);
+		} catch (error) {
+			if (!existsError(error, "ENOENT")) throw error;
+			if (this.record.baseDisk !== undefined) {
+				disk = this.record.baseDisk;
+				await access(disk);
+				checkpoint = VmCheckpoint.load(disk);
+			}
+		}
+		const resume = checkpoint !== undefined;
+		const vmm = selectVmm({
+			nestedVirtualization: resources.nestedVirtualization === true,
+			image: config.image,
+			checkpoint: checkpoint?.toJSON(),
+			envVmm: process.env.NEXUS_VMM ?? process.env.GONDOLIN_VMM,
+		});
 		const options: VMOptions = {
 			cpus: resources.cpus,
 			memory: `${resources.memoryGiB}G`,
 			tmpfs: {},
-			rootfs: { mode: "cow", size: `${config.diskGiB}G` },
+			rootfs: rootfsOptionsFor(config.diskGiB, resume ? disk : undefined),
 			sessionLabel: `pi-sandbox:${this.record.name}`,
-			sandbox: {
-				vmm: "qemu",
-				accel: process.platform === "darwin" ? "hvf" : "kvm",
-				...(config.image ? { imagePath: config.image } : {}),
-				debug: ["protocol"],
-			},
+			sandbox: sandboxOptionsFor(vmm, config.image),
 			// The daemon rotates it as it does the controller's log.
 			debugLog: serialConsole((line) => this.serial.write(line)),
 			...network,
@@ -258,16 +458,8 @@ export class SandboxRuntime {
 				PATH: "/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 			},
 		};
-		const disk = instanceFiles(this.dir).disk;
-		let resume = false;
-		try {
-			await access(disk);
-			resume = true;
-		} catch (error) {
-			if (!existsError(error, "ENOENT")) throw error;
-		}
-		const vm: VM = resume
-			? await (await VmCheckpoint.load(disk)).resume(options)
+		const vm: VM = checkpoint
+			? await checkpoint.resume(options)
 			: await VM.create(options);
 		this.vm = vm;
 		await vm.start();
@@ -275,46 +467,101 @@ export class SandboxRuntime {
 		this.processes = new GuestProcesses(vm, this.stopping.signal);
 		// Disabling scratch tmpfs preserves HOME on disk. OCI images still need
 		// normal Unix temporary-directory permissions for unprivileged tools.
-		await checked(vm, "mkdir -p /tmp /var/tmp; chmod 1777 /tmp /var/tmp");
-		await loadKvm(vm, resources);
-		await checked(vm, `echo 'write through' > ${writeCache}`);
-		await checked(vm, `mkdir -p ${q(config.workspace)}`);
-		// A checkpoint restores filesystem files, not processes. Old service pid
-		// files must never be mistaken for newly booted unrelated processes.
-		await checked(
+		// A checkpoint restores filesystem files, not processes, so old service pid
+		// files are cleared and the boot's command/staging dirs are reset in one direct exec.
+		const init = await direct(
 			vm,
-			`rm -f ${serviceRoot}/*.pid; rm -rf ${commandsRoot} ${stagingRoot}; mkdir -p -m 700 ${commandsRoot}`,
+			["/bin/sh", "-c", `mkdir -p /tmp /var/tmp ${q(config.workspace)} && chmod 1777 /tmp /var/tmp && echo 'write through' > ${writeCache} && rm -f ${serviceRoot}/*.pid && rm -rf ${commandsRoot} ${stagingRoot} && mkdir -p -m 700 ${commandsRoot}`],
+			30000,
 		);
-		// Before the services, whose routes all point at the relay.
+		if (init.exitCode !== 0)
+			throw new Error(`Guest command exited ${init.exitCode}: ${init.stderr || init.stdout}`);
+		await loadKvm(vm, resources);
+		// Before the services, whose routes all point at the relay. Overlaps with writing the boot overlay files.
 		const guest = vmGuest(vm);
-		await startRelay(guest);
+		const sshConf = {
+			path: "/etc/ssh/ssh_config.d/nexus.conf",
+			owner: "root" as const,
+			mode: 0o644,
+			content: guestSshConfig,
+		};
+		if (standby) {
+			await Promise.all([
+				startRelay(guest),
+				writeFiles(vm, [sshConf], this.stopping.signal),
+				this.processes.preload(),
+			]);
+			this.state = "standby";
+			await this.persistStatus();
+			return;
+		}
 		// Placeholders are new on every boot, and login shells, which every guest command runs through, read profile.d.
-		await writeFiles(vm, [
-			{
-				path: "/etc/profile.d/nexus-secrets.sh",
-				owner: "root",
-				mode: 0o644,
-				content: Object.entries(placeholders)
-					.map(([name, placeholder]) => `export ${name}=${q(placeholder)}\n`)
-					.join(""),
-			},
-			{
-				path: "/etc/ssh/ssh_config.d/nexus.conf",
-				owner: "root",
-				mode: 0o644,
-				content: guestSshConfig,
-			},
-			...this.spec.files,
-		], this.stopping.signal);
-		await runHooks(this.processes, this.spec.hooks);
-		const marker = resume ? ((await readGuestFile(vm, setupMarker, this.stopping.signal))?.toString("utf8") ?? null) : null;
+		// Preload worker.py and read the setup marker in parallel with startRelay and writeFiles.
+		const [, , , markerBytes] = await Promise.all([
+			startRelay(guest),
+			writeFiles(vm, [
+				{
+					path: "/etc/profile.d/nexus-secrets.sh",
+					owner: "root",
+					mode: 0o644,
+					content: Object.entries(placeholders)
+						.map(([name, placeholder]) => `export ${name}=${q(placeholder)}\n`)
+						.join(""),
+				},
+				sshConf,
+				...this.spec.files,
+			], this.stopping.signal),
+			this.processes.preload(),
+			resume ? readGuestFile(vm, setupMarker, this.stopping.signal) : Promise.resolve(null),
+		]);
+		await this.specialize(vm, guest, resume, prepare, markerBytes);
+	}
+	/**
+	 * Specializes a pre-booted air-gapped standby VM for a newly claimed pylon: atomically swaps in the thread's
+	 * real HTTP allowlist, secrets, and host bridge, writes `/etc/profile.d/nexus-secrets.sh` and overlay files,
+	 * then runs hooks, template setup, resume, and service startup.
+	 */
+	async claim(newDir: string, newRecord: SandboxRecord, newSpec: BootSpec) {
+		if (this.state !== "standby") throw new NotRunning(this.state, "claim");
+		const vm = this.requireVm();
+		const mutable = this.mutableNetwork;
+		if (mutable === undefined) throw new Error("Standby VM is missing mutable network hooks");
+		this.dir = newDir;
+		this.record = newRecord;
+		this.spec = newSpec;
+		this.state = "starting";
+		this.bootedAt = new Date().toISOString();
+		this.written = undefined;
+		await this.persistStatus();
+		const placeholders = mutable.swap(newSpec, newRecord.name);
+		const [, markerBytes] = await Promise.all([
+			writeFiles(vm, [
+				{
+					path: "/etc/profile.d/nexus-secrets.sh",
+					owner: "root",
+					mode: 0o644,
+					content: Object.entries(placeholders)
+						.map(([name, placeholder]) => `export ${name}=${q(placeholder)}\n`)
+						.join(""),
+				},
+				...newSpec.files,
+			], this.stopping.signal),
+			readGuestFile(vm, setupMarker, this.stopping.signal),
+		]);
+		await this.specialize(vm, vmGuest(vm), true, false, markerBytes);
+		return this.inspection();
+	}
+	private async specialize(vm: VM, guest: ReturnType<typeof vmGuest>, resume: boolean, prepare: boolean, markerBytes: Buffer | null): Promise<void> {
+		const config = this.record.config;
+		await runHooks(this.processes!, this.spec.hooks);
+		const marker = markerBytes?.toString("utf8") ?? null;
 		const done = setupOnDisk(marker, this.record);
 		this.setupRecorded = done !== null;
 		this.failures = done?.setupError ? [{ kind: "setup", message: done.setupError }] : [];
 		if (done === null) {
 			const setup = config.setup;
 			if (setup.length) {
-				const processes = this.processes;
+				const processes = this.processes!;
 				const { exitCode } = await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup");
 				if (exitCode !== 0) {
 					this.failures.push({ kind: "setup", message: setupExited(exitCode) });
@@ -331,8 +578,8 @@ export class SandboxRuntime {
 		// the whole setup, which leaves its processes running as resume would start them, so it skips resume.
 		const hooks = resume ? config.resume : [];
 		if (hooks.length) {
-			const pid = await this.processes.launch(chained(hooks), config.workspace);
-			if (await reportResume(this.processes, pid, 10000, console.log))
+			const pid = await this.processes!.launch(chained(hooks), config.workspace);
+			if (await reportResume(this.processes!, pid, 10000, console.log))
 				this.resumePid = pid;
 		}
 		this.managed = new GuestServices(
@@ -463,17 +710,7 @@ export class SandboxRuntime {
 		return this.state === "interrupted";
 	}
 	async handle(action: Action): Promise<unknown> {
-		if (action.action === "inspect")
-			return {
-				name: this.record.name,
-				createdAt: this.record.createdAt,
-				labels: this.record.labels,
-				workspace: this.record.config.workspace,
-				configPath: servicesFile(this.record.config.workspace),
-				status: this.status(),
-				connected: true,
-				services: this.managed?.names() ?? [],
-			};
+		if (action.action === "inspect") return this.inspection();
 		if (action.action === "update-secret") return this.updateSecret(action.secret, action.value);
 		if (action.action === "stop") return this.stop();
 		if (action.action === "destroy") {
@@ -502,10 +739,6 @@ export class SandboxRuntime {
 						`Guest terminal is already configured for ${this.terminal.user}. Stop and start the instance to choose another user`,
 					);
 				if (!this.terminal) {
-					await checked(
-						vm,
-						"command -v sshd >/dev/null && command -v sandboxssh >/dev/null || { echo 'Guest terminal requires an image with OpenSSH server and Gondolin SSH helper'; exit 1; }",
-					);
 					const ssh = await vm.enableSsh({
 						user: action.user,
 						listenHost: "127.0.0.1",
@@ -531,6 +764,8 @@ export class SandboxRuntime {
 					),
 					action.timeoutMs,
 				);
+			case "direct-exec":
+				return directAsUser(vm, action.argv, action.timeoutMs);
 			case "exec-status":
 				return this.processes!.status(action.pid, action.timeoutMs);
 			case "exec-kill":
@@ -585,8 +820,13 @@ export class SandboxRuntime {
 		return { held: true };
 	}
 	private async recordSetup(vm: VM): Promise<void> {
-		await checked(vm, `mkdir -p ${q(posix.dirname(setupMarker))}`);
-		await vm.fs.writeFile(setupMarker, setupMarkerOf(this.record, this.setupError));
+		const content = setupMarkerOf(this.record, this.setupError);
+		try {
+			await vm.fs.writeFile(setupMarker, content);
+		} catch {
+			await checked(vm, `mkdir -p ${q(posix.dirname(setupMarker))}`);
+			await vm.fs.writeFile(setupMarker, content);
+		}
 	}
 	async fail(error: unknown): Promise<void> {
 		console.error(error);
@@ -630,6 +870,6 @@ export function setupOnDisk(marker: string | null, record: SandboxRecord): Setup
 	if (ran.instance !== record.name || ran.createdAt !== record.createdAt) return null;
 	return ran.setupError === undefined ? {} : { setupError: ran.setupError };
 }
-export async function readIntent(dir: string): Promise<{ prepare: boolean }> {
-	return z.strictObject({ prepare: z.boolean() }).parse(JSON.parse(await readFile(instanceFiles(dir).intent, "utf8")));
+export async function readIntent(dir: string): Promise<{ prepare: boolean; standby?: true | undefined }> {
+	return z.strictObject({ prepare: z.boolean(), standby: z.literal(true).optional() }).parse(JSON.parse(await readFile(instanceFiles(dir).intent, "utf8")));
 }

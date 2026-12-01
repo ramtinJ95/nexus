@@ -20,6 +20,21 @@ import {
   type PortableArtifactId, type PylonId, type TemplateId,
 } from "../ids.ts";
 import { imageId, nodeNameSchema, objectAs, pylonIdField, sha256, templateId } from "./fields.ts";
+import { claudeSessionId } from "./agent-kinds.ts";
+import { maxOpenPromptChars } from "./commands.ts";
+
+/**
+ * A prompted Claude Code session a fresh `spawn` starts as soon as the VM is running, overlapping launch setup with
+ * snapshot publication and the control plane's follow-up `open-session` command. The control plane fences `resume`
+ * before sending the spawn, so the follow-up `open-session` command joins the same in-flight launch.
+ */
+export interface InitialSession {
+  harness: "claude-code";
+  title: string;
+  resume: string;
+  prompt: string;
+  model?: string;
+}
 
 /**
  * spawn means "make this pylon run and look like `live`". It is Amp's spawn plus wake plus "re-apply the
@@ -35,7 +50,7 @@ import { imageId, nodeNameSchema, objectAs, pylonIdField, sha256, templateId } f
  * and its previews. Deleting an absent pylon succeeds.
  */
 export type Job =
-  | { kind: "spawn"; pylonId: PylonId; boot: BootInputs; live: LiveSpec; liveHash: LiveHash; relaunch?: false }
+  | { kind: "spawn"; pylonId: PylonId; boot: BootInputs; live: LiveSpec; liveHash: LiveHash; relaunch?: false; initialSession?: InitialSession }
   | { kind: "pause"; pylonId: PylonId; checkpoint: CheckpointId; retry?: boolean }
   | { kind: "delete"; pylonId: PylonId }
   | { kind: "build-image"; image: ImageId; recipe: ImageRecipe }
@@ -159,11 +174,20 @@ const bootSchema = z.looseObject({
   dotfiles: unchecked<BootInputs["dotfiles"]>(),
 }) satisfies z.ZodType<BootInputs>;
 
+const initialSessionSchema = z.looseObject({
+  harness: z.literal("claude-code"),
+  title: nonEmpty,
+  resume: z.string().regex(claudeSessionId, "expected a Claude Code session ID"),
+  prompt: nonEmpty.max(maxOpenPromptChars),
+  model: nonEmpty.max(200).exactOptional(),
+}) satisfies z.ZodType<InitialSession>;
+
 const jobSchema = z.discriminatedUnion("kind", [
   z.looseObject({
     kind: z.literal("spawn"), pylonId: pylonIdField, boot: bootSchema,
     live: z.looseObject({ previews: z.array(unchecked<LiveSpec["previews"][number]>()), overlay: z.array(unchecked<LiveSpec["overlay"][number]>()) }),
     liveHash: named<LiveHash>(), relaunch: z.literal(false).exactOptional(),
+    initialSession: initialSessionSchema.exactOptional(),
   }).refine((job) => job.boot.pylonId === job.pylonId, { path: ["boot", "pylonId"], message: "differs from job.pylonId" }),
   z.looseObject({ kind: z.literal("pause"), pylonId: pylonIdField, checkpoint: checkpointId, retry: z.boolean().exactOptional() }),
   z.looseObject({ kind: z.literal("delete"), pylonId: pylonIdField }),

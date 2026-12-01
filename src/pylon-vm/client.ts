@@ -38,6 +38,7 @@ import {
 } from "./storage.ts";
 import { killGraceMs, reapGroup, signalGroup } from "../process-group.ts";
 import { saveJson } from "../node-base/json-file.ts";
+import { baseDaemonEnv, type WarmDaemonPool } from "./warm-daemons.ts";
 
 /** sun_path holds 104 bytes on macOS and 108 on Linux, including the terminating NUL. The shorter rules. */
 export const socketPathLimit = 104;
@@ -84,6 +85,31 @@ function request(
 }
 /** What no controller answered, since none listens on the socket: the request reached nothing, so falling back is safe. */
 const absent = Symbol("no controller");
+
+/** Sends a single action directly to a controller socket inside `dir` (returns null when no controller listens). */
+export async function sendToDir<I extends ActionInput>(
+	dir: string,
+	input: I,
+	signal?: AbortSignal,
+): Promise<Reply<I["action"]> | null> {
+	const action = actionSchema.parse(input);
+	const reply = await send(dir, action, signal);
+	if (reply === absent) return null;
+	return actions[action.action].reply.parse(reply) as Reply<I["action"]>;
+}
+
+/** Boots a standby controller in `dir` (whose record, baseDisk inside scratchDir, and standby intent are already written). */
+export async function launchInDir(
+	root: string,
+	dir: string,
+	name: string,
+	spec: BootSpec,
+	signal?: AbortSignal,
+	warmDaemons?: WarmDaemonPool,
+): Promise<unknown> {
+	await privateRoot(root);
+	return launch(root, dir, name, spec, signal, warmDaemons, true);
+}
 async function send(
 	dir: string,
 	action: Action,
@@ -238,6 +264,11 @@ export async function sweepScratch(root: string, now = Date.now()): Promise<stri
 		for (const name of await names(stateFiles(root).kind(kind))) {
 			const dir = directory(root, kind, name);
 			owners.set(scratchDirectory(root, dir), dir);
+			// A pylon claimed from a standby VM keeps its original standby scratch dir until its next stop.
+			try {
+				const record = await readRecord(dir);
+				if (record.scratch) owners.set(join(stateFiles(root).scratch, record.scratch), dir);
+			} catch {}
 		}
 	const old = async (path: string) => {
 		const modified = await stat(path).then((s) => s.mtimeMs, (error: unknown) => {
@@ -318,6 +349,8 @@ async function launch(
 	name: string,
 	spec: BootSpec,
 	signal?: AbortSignal,
+	warmDaemons?: WarmDaemonPool,
+	preserveScratch = false,
 ): Promise<unknown> {
 	signal?.throwIfAborted();
 	if (existsSync(instanceFiles(dir).retryStop)) throw new Error("Retry stop is unfinished; finish it before starting the sandbox");
@@ -352,39 +385,48 @@ async function launch(
 		// The boot's resources, so the node counts what a VM still coming up holds.
 		await saveJson(instanceFiles(dir).status, { state: "starting", name, resources: spec.resources });
 		await rm(instanceFiles(dir).socket, { force: true });
-		const env: NodeJS.ProcessEnv = {};
-		for (const key of ["PATH", "HOME", "XDG_CACHE_HOME", "GONDOLIN_DEBUG"])
-			if (process.env[key]) env[key] = process.env[key];
+		const baseEnv = baseDaemonEnv();
 		// Gondolin puts the running disk's overlay and its sockets in the temporary directory. The system one is
 		// often a tmpfs, where every byte a pylon writes to its disk would take host memory until the next pause.
 		// No controller runs here now, so whatever a crashed one left in it is garbage.
-		env.TMPDIR = scratchDirectory(root, dir);
-		await rm(env.TMPDIR, { recursive: true, force: true });
-		await privateDirectory(env.TMPDIR);
-		const fd = openSync(instanceFiles(dir).log, "a", 0o600);
-		// The spec carries secret values, so it goes over a pipe and never through the environment or a file.
-		const child = spawn(process.execPath, [daemonPath, dir], {
-			detached: true,
-			stdio: ["pipe", fd, fd],
-			env,
-		});
-		closeSync(fd);
+		const tmpdir = scratchDirectory(root, dir);
+		if (!preserveScratch) await rm(tmpdir, { recursive: true, force: true });
+		await privateDirectory(tmpdir);
+		// Prefer a pre-warmed standby daemon (Node + Gondolin already imported); fall back cleanly to cold spawn.
+		let child = warmDaemons?.take({ dir, tmpdir, spec, env: baseEnv }) ?? null;
 		let failure: Error | undefined;
+		if (child === null) {
+			const env: NodeJS.ProcessEnv = { ...baseEnv, TMPDIR: tmpdir };
+			const fd = openSync(instanceFiles(dir).log, "a", 0o600);
+			// The spec carries secret values, so it goes over a pipe and never through the environment or a file.
+			child = spawn(process.execPath, [daemonPath, dir], {
+				detached: true,
+				stdio: ["pipe", fd, fd],
+				env,
+			});
+			closeSync(fd);
+			child.stdin!.on("error", (error) => {
+				failure = error;
+			});
+			child.stdin!.end(JSON.stringify(spec));
+		} else {
+			child.stdin?.on("error", (error) => {
+				failure = error;
+			});
+		}
 		child.on("error", (error) => {
 			failure = error;
 		});
-		child.stdin!.on("error", (error) => {
-			failure = error;
-		});
-		child.stdin!.end(JSON.stringify(spec));
 		child.on("exit", (code) => {
 			failure = new Error(
 				`Sandbox controller exited (${code}). Inspect controller logs before retrying`,
 			);
 		});
 		child.unref();
-		for (let attempt = 0; attempt < 6000; attempt++) {
-			await delay(250, undefined, { signal });
+		const launchDeadline = Date.now() + 1_500_000;
+		for (let pollMs = 10; Date.now() < launchDeadline; pollMs = Math.min(25, pollMs + 5)) {
+			await delay(pollMs, undefined, { signal });
+			if (failure) throw failure;
 			const status = statusSchema.parse(
 				JSON.parse(await readFile(instanceFiles(dir).status, "utf8")),
 			);
@@ -410,6 +452,7 @@ async function create(
 	root: string,
 	action: Extract<Action, { action: "create" | "prepare" }>,
 	signal?: AbortSignal,
+	warmDaemons?: WarmDaemonPool,
 ): Promise<unknown> {
 	const kind = action.action === "prepare" ? "templates" : "instances";
 	const dir = directory(root, kind, action.name);
@@ -445,7 +488,7 @@ async function create(
 		throw error;
 	}
 	try {
-		return await launch(root, dir, action.name, action.boot, signal);
+		return await launch(root, dir, action.name, action.boot, signal, warmDaemons);
 	} catch (error) {
 		if (signal?.aborted || action.action !== "prepare") throw error;
 		const log = await readLogTail(instanceFiles(dir).log, 20);
@@ -471,14 +514,15 @@ export async function run<I extends ActionInput>(
 	input: I,
 	signal?: AbortSignal,
 	deadlines = retryStopDeadlines,
+	warmDaemons?: WarmDaemonPool,
 ): Promise<Reply<I["action"]>> {
 	const action = actionSchema.parse(input);
-	return actions[action.action].reply.parse(await dispatch(root, action, signal, deadlines)) as Reply<I["action"]>;
+	return actions[action.action].reply.parse(await dispatch(root, action, signal, deadlines, warmDaemons)) as Reply<I["action"]>;
 }
-async function dispatch(root: string, action: Action, signal: AbortSignal | undefined, deadlines: RetryStopDeadlines): Promise<unknown> {
+async function dispatch(root: string, action: Action, signal: AbortSignal | undefined, deadlines: RetryStopDeadlines, warmDaemons?: WarmDaemonPool): Promise<unknown> {
 	await privateRoot(root);
 	if (action.action === "create" || action.action === "prepare")
-		return create(root, action, signal);
+		return create(root, action, signal, warmDaemons);
 	if (action.action === "list") {
 		const base = stateFiles(root).kind(action.kind);
 		let names: string[];
@@ -500,20 +544,21 @@ async function dispatch(root: string, action: Action, signal: AbortSignal | unde
 				.sort()
 				.map(async (name) => {
 					const dir = directory(root, action.kind, name);
-					try {
-						return await request(
-							dir,
-							{ action: "inspect", name },
-							AbortSignal.timeout(1500),
-						);
-					} catch {
+					if (existsSync(instanceFiles(dir).socket)) {
 						try {
-							return await offline(dir);
-						} catch (error) {
-							// Destroyed since readdir: it is absent now.
-							if (existsError(error, "ENOENT")) return null;
-							throw error;
-						}
+							return await request(
+								dir,
+								{ action: "inspect", name },
+								AbortSignal.timeout(1500),
+							);
+						} catch {}
+					}
+					try {
+						return await offline(dir);
+					} catch (error) {
+						// Destroyed since readdir: it is absent now.
+						if (existsError(error, "ENOENT")) return null;
+						throw error;
 					}
 				}),
 		);
@@ -554,7 +599,7 @@ async function dispatch(root: string, action: Action, signal: AbortSignal | unde
 		};
 	}
 	if (action.action === "start")
-		return launch(root, dir, action.name, action.boot, signal);
+		return launch(root, dir, action.name, action.boot, signal, warmDaemons);
 	const reply = await send(dir, action, signal);
 	if (reply !== absent) return reply;
 	if (action.action === "stop") return settle(dir);

@@ -12,6 +12,47 @@ import { hostBridgeHook } from "./host-bridge.ts";
 
 type Remote = NonNullable<BootSpec["ssh"]>["remotes"][number];
 
+export type NetworkBundle = Pick<VMOptions, "httpHooks" | "ssh"> & {
+	placeholders: Record<string, string>;
+	secretManager: SecretManager;
+};
+
+export interface MutableNetwork extends NetworkBundle {
+	/**
+	 * Atomically replaces the active HTTP allowlist, secret substitution map, secretManager, and hostBridge hook
+	 * for a claimed standby VM. Returns the newly generated placeholders for `/etc/profile.d/nexus-secrets.sh`.
+	 */
+	swap(spec: BootSpec, instance: string): Record<string, string>;
+}
+
+/**
+ * Wraps `networkOptions` in a dynamic `HttpHooks` delegate so a warm-standby VM can boot completely air-gapped
+ * (`allowedHosts: []`, zero secrets) and atomically switch to a claimed thread's real network policy and secrets
+ * without restarting QEMU. `onResponse` is intentionally omitted so Gondolin keeps zero-buffering streaming.
+ */
+export function mutableNetworkOptions(spec: BootSpec, instance: string): MutableNetwork {
+	let active = networkOptions(spec, instance);
+	const httpHooks: HttpHooks = {
+		isRequestAllowed: (request) => active.httpHooks?.isRequestAllowed?.(request) ?? false,
+		isIpAllowed: (info) => active.httpHooks?.isIpAllowed?.(info) ?? false,
+		onRequest: (request) => active.httpHooks?.onRequest?.(request),
+	};
+	return {
+		httpHooks,
+		...(active.ssh === undefined ? {} : { ssh: active.ssh }),
+		get placeholders() {
+			return active.placeholders;
+		},
+		get secretManager() {
+			return active.secretManager;
+		},
+		swap(nextSpec: BootSpec, nextInstance: string): Record<string, string> {
+			active = networkOptions(nextSpec, nextInstance);
+			return active.placeholders;
+		},
+	};
+}
+
 /**
  * Gondolin's network options for one boot, the secret placeholders the guest sees in place of values, and the
  * manager that changes a value on the running VM. The host substitutes a value only in requests to its own hosts,

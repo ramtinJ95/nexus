@@ -32,6 +32,7 @@ SupplementaryGroups=kvm
 WorkingDirectory=/var/lib/nexus
 # Controllers start as `node` from this PATH, so Node 26 must be in one of these directories.
 Environment=PATH=/usr/local/bin:/usr/bin
+Environment=NODE_COMPILE_CACHE=/var/lib/nexus/.node-compile-cache
 ExecStart=/usr/bin/env node /opt/nexus/current/src/probe/main.ts /etc/nexus/probe.json
 KillMode=process
 TimeoutStopSec=180

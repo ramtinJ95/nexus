@@ -68,24 +68,39 @@ export type ShellFlights = Map<PylonId, Promise<Reply<"shell">>>;
 export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses: StatusCache, shells: ShellFlights = new Map()): Guest {
 	const name = pylonId;
 	const ready = (facts: Reply<"services">) => settled(facts, () => run({ action: "services", name, op: "status" }));
-	return {
-		async exec(argv, { cwd, timeoutMs }) {
-			const deadline = Date.now() + timeoutMs;
-			// The fork waits at most 60 s per call, and a wait never kills the command.
-			const wait = () => Math.max(0, Math.min(60_000, deadline - Date.now()));
-			const cmd = asUserIn(argv.map(q).join(" "), cwd);
-			let reply = await run({ action: "exec", name, cmd, cwd: "/", timeoutMs: wait() });
-			let output = reply.output;
-			while (reply.running) {
-				if (Date.now() >= deadline) {
-					await run({ action: "exec-kill", name, pid: reply.pid });
-					return { exitCode: null, output, truncated: reply.truncated ?? false };
-				}
-				reply = await run({ action: "exec-status", name, pid: reply.pid, timeoutMs: wait() });
-				output += reply.output;
+	const execAsUser = async (argv: readonly string[], { cwd, timeoutMs }: { cwd: string; timeoutMs: number }) => {
+		const deadline = Date.now() + timeoutMs;
+		// The fork waits at most 60 s per call, and a wait never kills the command.
+		const wait = () => Math.max(0, Math.min(60_000, deadline - Date.now()));
+		const cmd = asUserIn(argv.map(q).join(" "), cwd);
+		let reply = await run({ action: "exec", name, cmd, cwd: "/", timeoutMs: wait() });
+		let output = reply.output;
+		while (reply.running) {
+			if (Date.now() >= deadline) {
+				await run({ action: "exec-kill", name, pid: reply.pid });
+				return { exitCode: null, output, truncated: reply.truncated ?? false };
 			}
-			if (reply.exitCode === undefined) throw new Error(`exec in ${pylonId} finished without an exit code`);
-			return { exitCode: reply.exitCode, output, truncated: reply.truncated ?? false };
+			reply = await run({ action: "exec-status", name, pid: reply.pid, timeoutMs: wait() });
+			output += reply.output;
+		}
+		if (reply.exitCode === undefined) throw new Error(`exec in ${pylonId} finished without an exit code`);
+		return { exitCode: reply.exitCode, output, truncated: reply.truncated ?? false };
+	};
+	let directSupported = true;
+	return {
+		exec: execAsUser,
+		async directExec(argv, { timeoutMs }) {
+			if (!directSupported) return execAsUser(argv, { cwd: "/", timeoutMs });
+			try {
+				return await run({ action: "direct-exec", name, argv: [...argv], timeoutMs: Math.min(60_000, Math.max(0, timeoutMs)) });
+			} catch (err) {
+				// Rolling-upgrade fallback: an older running controller does not recognize the `direct-exec` action.
+				if (err instanceof Error && /Invalid (?:option|input|union)|unrecognized|direct-exec/i.test(err.message)) {
+					directSupported = false;
+					return execAsUser(argv, { cwd: "/", timeoutMs });
+				}
+				throw err;
+			}
 		},
 
 		/**

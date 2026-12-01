@@ -175,6 +175,46 @@ function reap(vm: VM, held: Slots): void {
 export function direct(vm: VM, argv: string[], timeoutMs = 3000): Promise<{ exitCode: number; stdout: string; stderr: string }> {
 	return counted(vm, timeoutMs + 10000, async (env) => await vm.exec(argv, { cwd: "/", env }));
 }
+
+/**
+ * Runs `argv` directly via sandboxd as `user` with a bounded 64 KiB output sink and `timeout` watchdog, bypassing
+ * GuestProcesses worker/polling overhead (~2-4 ms RTT vs ~37 ms). Intended for read-only probe fact reads.
+ */
+export async function directAsUser(
+	vm: VM,
+	argv: readonly string[],
+	timeoutMs = 3000,
+): Promise<{ exitCode: number; output: string; truncated: boolean }> {
+	const chunks: Buffer[] = [];
+	let bytes = 0;
+	let truncated = false;
+	const makeSink = () => new Writable({
+		write(chunk: Buffer, _encoding, done) {
+			const room = execOutputMaxBytes - bytes;
+			if (chunk.length > room) truncated = true;
+			if (room > 0) {
+				const part = chunk.subarray(0, room);
+				chunks.push(part);
+				bytes += part.length;
+			}
+			done();
+		},
+	});
+	const secs = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
+	const wrapped = ["timeout", "-k", "1", secs, "setpriv", "--reuid=user", "--regid=user", "--init-groups", "--", ...argv];
+	const result = await counted(vm, timeoutMs + 10000, async (env) =>
+		await vm.exec(wrapped, {
+			cwd: "/",
+			env: { ...env, HOME: "/home/user", USER: "user", LOGNAME: "user" },
+			stdout: makeSink(),
+			stderr: makeSink(),
+		}),
+	);
+	if (result.exitCode === 124) {
+		throw new Error(`Guest command timed out after ${timeoutMs} ms`);
+	}
+	return { exitCode: result.exitCode, output: Buffer.concat(chunks).toString("utf8"), truncated };
+}
 export async function execute(
 	vm: VM,
 	cmd: string,
@@ -197,9 +237,35 @@ export async function execute(
 		},
 	});
 	// The guest watchdog owns a separate process group and terminates it on timeout.
+	// Uses `python3 -S` (built-ins only) and bypasses `runuser` PAM for exact single-quoted `'runuser' '-l' 'user' '-c' '<script>'`
+	// boot hooks/setup commands, dropping privileges directly with initgroups/setgid/setuid + `bash -lc`.
 	const watchdog = [
-		"import json,os,signal,subprocess,sys,time",
-		"p=subprocess.Popen(['/bin/sh','-lc',sys.argv[1]],start_new_session=True,stderr=subprocess.STDOUT)",
+		"import json,os,pwd,signal,subprocess,sys,time",
+		"def parse_runuser_login(s):",
+		` prefix="'runuser' '-l' 'user' '-c' '"`,
+		` if not (s.startswith(prefix) and s.endswith("'")): return None`,
+		" body=s[len(prefix):-1]; out=[]; i=0; n=len(body)",
+		" while i<n:",
+		`  if body[i]=="'":`,
+		`   if body[i:i+4]!="'\\\\''": return None`,
+		`   out.append("'"); i+=4`,
+		"  else:",
+		"   out.append(body[i]); i+=1",
+		" return ''.join(out)",
+		"cmd=sys.argv[1]",
+		"user_script=parse_runuser_login(cmd) if os.geteuid()==0 else None",
+		"user_pw=None",
+		"if user_script is not None:",
+		" try: user_pw=pwd.getpwnam('user')",
+		" except KeyError: user_pw=None",
+		"if user_pw is not None:",
+		" sh=user_pw.pw_shell or '/bin/sh'",
+		" env={'HOME':user_pw.pw_dir,'USER':user_pw.pw_name,'LOGNAME':user_pw.pw_name,'SHELL':sh,'TERM':os.environ.get('TERM') or 'linux','PATH':'/usr/local/bin:/usr/bin:/bin'}",
+		" def drop():",
+		"  os.initgroups(user_pw.pw_name,user_pw.pw_gid); os.setgid(user_pw.pw_gid); os.setuid(user_pw.pw_uid)",
+		" p=subprocess.Popen([sh,'-lc',user_script],cwd=user_pw.pw_dir if os.path.isdir(user_pw.pw_dir) else None,env=env,preexec_fn=drop,start_new_session=True,stderr=subprocess.STDOUT)",
+		"else:",
+		" p=subprocess.Popen(['/bin/sh','-lc',cmd],start_new_session=True,stderr=subprocess.STDOUT)",
 		"try:",
 		" code=p.wait(timeout=float(sys.argv[2]))",
 		" result={'state':'exited','exitCode':code if code>=0 else 128-code}",
@@ -214,7 +280,7 @@ export async function execute(
 		"sys.stderr.write(json.dumps(result))",
 	].join("\n");
 	const result = await counted(vm, timeoutMs + 10000, async (env) =>
-		await vm.exec(["python3", "-c", watchdog, cmd, String(timeoutMs / 1000)], {
+		await vm.exec(["python3", "-S", "-c", watchdog, cmd, String(timeoutMs / 1000)], {
 			cwd,
 			env,
 			stdout: sink,
@@ -304,13 +370,16 @@ export async function writeFiles(
 ): Promise<void> {
 	if (files.length === 0) return;
 	const staging = `${stagingRoot}/${randomUUID()}`;
-	await checked(vm, `mkdir -p ${q(staging)}; chmod 700 ${q(staging)}`);
-	for (const [i, file] of files.entries())
-		await vm.fs.writeFile(`${staging}/${i}`, file.content, { signal });
+	const made = await direct(vm, ["mkdir", "-p", "-m", "700", staging], 30000);
+	if (made.exitCode !== 0)
+		throw new Error(`Guest command exited ${made.exitCode}: ${made.stderr || made.stdout}`);
+	await Promise.all(files.map((file, i) => vm.fs.writeFile(`${staging}/${i}`, file.content, { signal })));
 	const install = files.map((file, i) =>
 		installFileCommand(file.path, file.owner, file.mode, `${staging}/${i}`),
 	);
-	await checked(vm, [...install, `rm -rf ${q(staging)}`].join(" &&\n"));
+	const installed = await direct(vm, ["/bin/sh", "-c", [...install, `rm -rf ${q(staging)}`].join(" &&\n")], 30000);
+	if (installed.exitCode !== 0)
+		throw new Error(`Guest command exited ${installed.exitCode}: ${installed.stderr || installed.stdout}`);
 }
 export async function serviceRunning(guest: ServiceGuest, name: string): Promise<boolean> {
 	const result = await guest.execute(

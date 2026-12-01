@@ -99,7 +99,10 @@ export async function addOutput(guest: Guest, declaration: OutputDeclaration): P
 
 /** In declaration order. Throws on a record that is not one this module wrote, naming its file. */
 export async function listOutputs(guest: Guest, timeoutMs = callTimeoutMs): Promise<DeclaredOutput[]> {
-  const listing = await sh(guest, `for f in ${outputsDir}/*.json; do test -e "$f" || continue; printf '%s\\t' "\${f##*/}"; cat "$f"; done`, [], "/", timeoutMs);
+  const script = `for f in ${outputsDir}/*.json; do test -e "$f" || continue; printf '%s\\t' "\${f##*/}"; cat "$f"; done`;
+  const listing = guest.directExec !== undefined
+    ? await guest.directExec(["sh", "-c", script], { timeoutMs })
+    : await sh(guest, script, [], "/", timeoutMs);
   if (listing.exitCode !== 0) throw new Error(`listing ${outputsDir} failed with exit ${listing.exitCode}: ${listing.output}`);
   if (listing.truncated) throw new Error(`listing ${outputsDir} passed the guest's output limit, so ${outputsDir} holds more than the probe wrote`);
   return listing.output.split("\n").filter((line) => line !== "").map((line) => {

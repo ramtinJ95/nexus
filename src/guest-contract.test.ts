@@ -20,7 +20,7 @@ test("each name and limit equals the literal it replaced", () => {
     coreStartMs: 5_000,
   });
   assert.equal(startCore, "setsid -f tini -s -- herdr-core serve </dev/null >/dev/null 2>&1");
-  assert.equal(ensureCore, `{ up() ${coreRunning}; up || { ${startCore}; i=50; while [ $((i-=1)) -gt 0 ] && ! up; do sleep 0.1; done; up; }; }`);
+  assert.equal(ensureCore, `{ up() ${coreRunning}; up || { ${startCore}; i=250; while [ $((i-=1)) -gt 0 ] && ! up; do sleep 0.02; done; up; }; }`);
   assert.equal(terminalPattern.source, "^t[0-9a-z]{1,12}$");
   assert.equal(terminalPattern.flags, "");
   assert.deepEqual(asUser("id"), ["runuser", "-l", "user", "-c", "id"]);

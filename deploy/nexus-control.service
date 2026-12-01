@@ -22,6 +22,7 @@ Group=nexus-control
 WorkingDirectory=/var/lib/nexus-control
 # The bridges start as this Node, so Node 26 must be in one of these directories.
 Environment=PATH=/usr/local/bin:/usr/bin
+Environment=NODE_COMPILE_CACHE=/var/lib/nexus-control/.node-compile-cache
 ExecStart=/usr/bin/env node /opt/nexus/control-current/src/control/main.ts /etc/nexus/control.json
 TimeoutStopSec=30
 # The listen address exists only once tailscaled is up, so an early start fails and is retried.

@@ -20,30 +20,41 @@ const argChars = 256;
 /**
  * Keeps only what Nexus reads of each terminal in the reply. A terminal comes with its whole screen, and its arguments
  * hold a prompted launch's prompt, twice with its foreground's, so a list of a few could pass the guest's exec output
- * cap. No argument Nexus reads, a session ID, a model or a program's name, comes near `argChars`.
+ * cap. No argument Nexus reads, a session ID, a model or a program's name, comes near `argChars`. Runs in jq (~5 ms)
+ * rather than spawning Node inside the guest on every Core call.
  */
-const slimReply = `
-let text = "";
-process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", () => {
-  const lines = text.trimEnd().split("\\n");
-  const at = lines.findLastIndex((line) => line.startsWith("{"));
-  let reply;
-  try { reply = JSON.parse(lines[at]); } catch { process.stdout.write(text); return; }
-  const cut = (args) => Array.isArray(args) ? args.map((arg) => typeof arg === "string" ? arg.slice(0, ${argChars}) : arg) : args;
-  const slim = (t) => ({
-    address: t.address, name: t.name, state: t.state, labels: t.labels, argv: cut(t.argv), cwd: t.cwd, parent: t.parent, keep: t.keep, pid: t.pid,
-    foreground: t.foreground && { argv: cut(t.foreground.argv), cwd: t.foreground.cwd, name: t.foreground.name },
-    status: t.status && { state: t.status.state, app: t.status.app }, exit_code: t.exit_code,
-  });
-  const result = reply && reply.result;
-  if (result && Array.isArray(result.terminals)) result.terminals = result.terminals.map(slim);
-  else if (result && typeof result.address === "string" && "screen" in result) reply.result = slim(result);
-  else if (result && typeof result.text === "string") result.text = result.text.trimEnd().slice(-${screenChars});
-  process.stdout.write([...lines.slice(0, at), JSON.stringify(reply)].join("\\n") + "\\n");
-});`;
+const slimReply = [
+  `def cut: if type == "array" then map(if type == "string" then .[0:${argChars}] else . end) else . end;`,
+  `def slim: {`,
+  `  address, name, state, labels, argv: (.argv | cut), cwd, parent, keep, pid,`,
+  `  foreground: (if .foreground then { argv: (.foreground.argv | cut), cwd: .foreground.cwd, name: .foreground.name } else .foreground end),`,
+  `  status: (if .status then ({ state: .status.state } + (if .status | has("app") then { app: .status.app } else {} end)) else .status end)`,
+  `} + (if has("exit_code") then { exit_code } else {} end);`,
+  `. as $raw`,
+  `| (sub("[ \\t\\r\\n]+$"; "") | split("\\n")) as $lines`,
+  `| ([range($lines | length) | select($lines[.] | startswith("{"))] | last // -1) as $at`,
+  `| if $at < 0 then $raw`,
+  `  else`,
+  `    (try ($lines[$at] | fromjson) catch null) as $reply`,
+  `    | if ($reply | type) != "object" then $raw`,
+  `      else`,
+  `        ($reply`,
+  `        | if (.result | type) == "object" then`,
+  `            if (.result.terminals | type) == "array" then`,
+  `              .result.terminals |= map(slim)`,
+  `            elif ((.result.address | type) == "string") and (.result | has("screen")) then`,
+  `              .result |= slim`,
+  `            elif (.result.text | type) == "string" then`,
+  `              .result.text |= (sub("[ \\t\\r\\n]+$"; "") | if length > ${screenChars} then .[-${screenChars}:] else . end)`,
+  `            else . end`,
+  `          else . end) as $out`,
+  `        | (($lines[0:$at] + [$out | tojson]) | join("\\n")) + "\\n"`,
+  `      end`,
+  `  end`,
+].join("\n");
 
 /** `$1` is the request and `$2` slimReply. */
-export const coreCall = `${coreRunning} || { ${coreHeld} && exit ${coreLostExit}; exit ${noCoreExit}; }; printf '%s\\n' "$1" | herdr-core connect | exec node -e "$2"`;
+export const coreCall = `${coreRunning} || { ${coreHeld} && exit ${coreLostExit}; exit ${noCoreExit}; }; printf '%s\\n' "$1" | herdr-core connect | exec jq -Rsj "$2"`;
 
 /**
  * A Core error. `kind` is Core's, such as `not_found`, `name_taken`, `blocked`, `unavailable`, `finished` or `live`;
@@ -116,7 +127,13 @@ const replySchema = z.object({
 /** One API call. `connect` exits 0 on an error reply too, so the reply decides. */
 export async function core<M extends CoreMethod>(guest: Guest, method: M, params: Params[M], timeoutMs = callTimeoutMs): Promise<z.infer<(typeof results)[M]>> {
   const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
-  const { exitCode, output, truncated } = await guest.exec(["sh", "-c", coreCall, "core", request, slimReply], { cwd: home, timeoutMs });
+  const argv = ["sh", "-c", coreCall, "core", request, slimReply];
+  const { exitCode, output, truncated } = guest.directExec !== undefined && timeoutMs <= 60_000
+    ? await guest.directExec(argv, { timeoutMs }).catch((err: unknown) => {
+      if (err instanceof Error && /timed out after \d+ ms/.test(err.message)) return { exitCode: null, output: "", truncated: false };
+      throw err;
+    })
+    : await guest.exec(argv, { cwd: home, timeoutMs });
   if (exitCode === null) throw new Error(`${method} did not finish within ${timeoutMs} ms`);
   if (exitCode === noCoreExit) throw new CoreError("no_core", `${method}: no Herdr Core runs`);
   if (exitCode === coreLostExit) throw new CoreError("core_lost", `${method}: no Herdr Core runs, but the programs of one that crashed still do`);

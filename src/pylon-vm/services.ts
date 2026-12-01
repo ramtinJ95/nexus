@@ -60,7 +60,8 @@ export class GuestServices {
 	private relays = new Map<number, number>();
 	/** The generation of the last relay map written, the last map, and the relay's last status. */
 	private generation = 0;
-	private relaysWritten = "";
+	/** startRelay initializes relays.json to an empty map at generation 0, so an empty route table needs no rewrite. */
+	private relaysWritten = "[]";
 	private relayStatus = noRelayStatus;
 	/** The ingress routes last set, and why each previewed port without one has none. */
 	private published: { prefix: string; port: number; stripPrefix: boolean }[] | undefined;
@@ -89,7 +90,12 @@ export class GuestServices {
 		this.publicUrls = publicUrls;
 	}
 	async initialize(): Promise<void> {
-		const assignments = await readJson(instanceFiles(this.dir).services);
+		const files = instanceFiles(this.dir);
+		const [assignments, adHoc, rawLinked] = await Promise.all([
+			readJson(files.services),
+			readJson(files.adHoc),
+			readJson(files.linked, []),
+		]);
 		if (assignments !== undefined) this.assignments = assignmentsSchema.parse(assignments);
 		// Saved by a controller that let Nexus's own ports through, they are dropped rather than failing the wake.
 		for (const [name, assignment] of Object.entries(this.assignments))
@@ -97,7 +103,6 @@ export class GuestServices {
 				console.log(`services: ${name}'s saved port ${assignment.port} ${reservedPortMessage}, so it gets another`);
 				delete this.assignments[name];
 			}
-		const adHoc = await readJson(instanceFiles(this.dir).adHoc);
 		for (const [name, service] of Object.entries(adHoc === undefined ? {} : z.record(z.string(), z.unknown()).parse(adHoc))) {
 			try {
 				this.adHocConfig[name] = parse(configSchema.shape.services, { [name]: service }, "adhoc.json")[name]!;
@@ -106,7 +111,7 @@ export class GuestServices {
 			}
 		}
 		// A linked port outlives the boot, because the control plane keeps its preview for the thread's life.
-		const linked = linkedSchema.parse(await readJson(instanceFiles(this.dir).linked, []));
+		const linked = linkedSchema.parse(rawLinked);
 		for (const port of linked) {
 			if (reservedPorts.has(port)) console.log(`services: linked port ${port} ${reservedPortMessage}, so it is not routed`);
 			else this.attached.set(port, await openPortal(await this.ingress(), `/${linkedName(port)}`));
@@ -295,11 +300,14 @@ export class GuestServices {
 	 * and since every fact waits on the relay queue behind this, a fact only ever reports one the wait gave up on.
 	 */
 	private async confirm(): Promise<void> {
+		if (this.relayStatus.generation >= this.generation) return;
 		const deadline = Date.now() + 5000;
+		let pollMs = 25;
 		for (;;) {
 			this.relayStatus = await readRelayStatus(this.guest);
 			if (this.relayStatus.generation >= this.generation || Date.now() >= deadline) return;
-			await new Promise((accept) => setTimeout(accept, 100));
+			await new Promise((accept) => setTimeout(accept, pollMs));
+			pollMs = Math.min(100, pollMs * 2);
 		}
 	}
 	/**
@@ -494,21 +502,29 @@ export class GuestServices {
 			// A reopened controller has no active entries. Reconcile disk-backed
 			// service ownership first, not only processes in this controller.
 			// Attached raw portals have separate ownership and routes.
+			let assignmentsChanged = false;
 			for (const name of Object.keys(this.assignments)) {
-				if (!config[name] || !this.eligible(config[name]))
+				if (!config[name] || !this.eligible(config[name])) {
 					delete this.assignments[name];
+					assignmentsChanged = true;
+				}
 			}
+			let entriesRemoved = false;
 			for (const [name, entry] of this.entries) {
 				if (entry.declared && (!config[name] || !this.eligible(config[name]))) {
 					await this.stop(name);
 					await entry.portal?.close();
 					this.entries.delete(name);
 					this.held.delete(name);
-					delete this.assignments[name];
+					if (name in this.assignments) {
+						delete this.assignments[name];
+						assignmentsChanged = true;
+					}
+					entriesRemoved = true;
 				}
 			}
-			await saveJson(instanceFiles(this.dir).services, this.assignments);
-			await this.routes();
+			if (assignmentsChanged) await saveJson(instanceFiles(this.dir).services, this.assignments);
+			if (entriesRemoved || this.published === undefined) await this.routes();
 			if (selected && !config[selected] && !this.entries.has(selected))
 				throw new Error(
 					`Service ${selected} is no longer declared. Edit ${this.configPath}`,
@@ -550,9 +566,11 @@ export class GuestServices {
 				if (!wantsPreview(entry.service)) await this.start(name, entry, entry.service.timeoutMs);
 			}
 		// The relay may have confirmed a relay port since the routes last changed, or lost one.
-		await this.relayStep(async () => {
-			this.relayStatus = await readRelayStatus(this.guest);
-		});
+		if (this.relays.size > 0 || this.unrouted.size > 0) {
+			await this.relayStep(async () => {
+				this.relayStatus = await readRelayStatus(this.guest);
+			});
+		}
 		const facts = await Promise.all(
 			names.flatMap((name) => {
 				const entry = this.entries.get(name);
