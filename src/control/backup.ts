@@ -67,12 +67,12 @@ export async function sources(config: ControlPlaneConfig, etc: string): Promise<
     .filter((entry) => !entry.isDirectory())
     .map((entry) => join(entry.parentPath, entry.name))
     .sort();
-  const tokenFile = config.github?.tokenFile;
+  const githubFile = config.github === undefined ? undefined : "tokenFile" in config.github ? { name: "github-token", path: config.github.tokenFile } : { name: "github-app-key", path: config.github.privateKeyFile };
   return [
     { name: "registry.db", path: config.db, kind: "sqlite" },
     { name: "harness.sqlite", path: config.harness.storage, kind: "sqlite" },
     { name: "harness-credentials.json", path: config.harness.credentials, kind: "file" },
-    ...tokenFile !== undefined && relative(etc, tokenFile).startsWith("..") ? [{ name: "github-token", path: tokenFile, kind: "file" as const }] : [],
+    ...githubFile !== undefined && relative(etc, githubFile.path).startsWith("..") ? [{ name: githubFile.name, path: githubFile.path, kind: "file" as const }] : [],
     ...files.map((path) => ({ name: join("etc", relative(etc, path)), path, kind: "file" as const })),
   ];
 }

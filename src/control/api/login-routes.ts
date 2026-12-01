@@ -1,9 +1,10 @@
 import type { AuthInteraction, Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { HttpError } from "../http-error.ts";
 import { NoGithubIdentity, tokenFault, type Login, type LoginStore } from "../logins.ts";
+import type { GitHubDeviceFlow } from "../github-app.ts";
 import { harnessModels, loginChatGpt } from "../harness/credentials.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
-import { loginKinds, loginRoutes as routes, tokenKinds, type ChatgptSignIn, type LoginKind, type TokenKind } from "../../contract/logins.ts";
+import { loginKinds, loginRoutes as routes, tokenKinds, type ChatgptSignIn, type GithubSignIn, type GithubSignInPoll, type LoginKind, type TokenKind } from "../../contract/logins.ts";
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { Refusal } from "../refusal.ts";
 import type { Person } from "../../ids.ts";
@@ -180,7 +181,117 @@ function signIns(chatgpt: ChatgptLogins | undefined): ChatgptLogins {
   throw new Refusal("conflict", "this install signs no person in to ChatGPT, as it is a one-person install, whose harness has its own login. Sign it in with src/control/login.ts", "solo-install");
 }
 
-export function loginRoutes(kit: Pick<ApiKit, "personAs">, store: LoginStore, githubIdentity: (token: string) => Promise<GitIdentity>, chatgpt?: ChatgptLogins): readonly RouteEntry[] {
+/**
+ * Per-person GitHub App OAuth Device Flow sign-ins. Unlike ChatGPT, each person may have a pending device flow of
+ * their own at the same time (no shared loopback port). Starting a new sign-in replaces that person's earlier one.
+ */
+export interface GithubLogins {
+  start(person: Person): Promise<GithubSignIn>;
+  poll(person: Person): Promise<{ status: "pending"; intervalSeconds: number } | { status: "complete" }>;
+  /** The person's GitHub login changed outside a sign-in (such as at logout), so their pylons are handed what is left. */
+  changed(person: Person): void;
+  close(): Promise<void>;
+}
+
+interface PendingGithub { deviceCode: string; expiresAtMs: number; intervalSeconds: number; polling: boolean }
+
+const noGithubSignIn = () => new Refusal("conflict", "you have no GitHub sign-in pending. Run nexus login github again");
+
+export function githubLogins(options: {
+  logins: Pick<LoginStore, "setGithubApp">;
+  flow: Pick<GitHubDeviceFlow, "start" | "poll">;
+  githubIdentity: (token: string) => Promise<GitIdentity>;
+  changed(person: Person): void;
+  now?: () => number;
+}): GithubLogins {
+  const { logins, flow, githubIdentity, changed, now = Date.now } = options;
+  const pending = new Map<Person, PendingGithub>();
+
+  return {
+    async start(person) {
+      let started;
+      try {
+        started = await flow.start();
+      } catch (err) {
+        throw new Refusal("unavailable", `the GitHub sign-in could not start: ${(err as Error).message}`);
+      }
+      pending.set(person, { deviceCode: started.deviceCode, expiresAtMs: started.expiresAtMs, intervalSeconds: started.intervalSeconds, polling: false });
+      return {
+        userCode: started.userCode,
+        verificationUri: started.verificationUri,
+        expiresAt: new Date(started.expiresAtMs).toISOString(),
+        intervalSeconds: started.intervalSeconds,
+      };
+    },
+
+    async poll(person) {
+      const p = pending.get(person);
+      if (p === undefined) throw noGithubSignIn();
+      if (now() >= p.expiresAtMs) {
+        pending.delete(person);
+        throw new Refusal("conflict", "the GitHub sign-in code expired. Run nexus login github again");
+      }
+      if (p.polling) return { status: "pending", intervalSeconds: p.intervalSeconds };
+      p.polling = true;
+      try {
+        let answer;
+        try {
+          answer = await flow.poll(p.deviceCode);
+        } catch (err) {
+          // 503 signals a transient poll hiccup while `pending` stays intact; terminal post-exchange identity errors use 502.
+          throw new HttpError(503, `polling GitHub for the sign-in failed: ${(err as Error).message}`);
+        }
+        if (pending.get(person) !== p) throw noGithubSignIn();
+        if (answer.kind === "pending") return { status: "pending", intervalSeconds: p.intervalSeconds };
+        if (answer.kind === "slow_down") {
+          p.intervalSeconds = answer.intervalSeconds ?? (p.intervalSeconds + 5);
+          return { status: "pending", intervalSeconds: p.intervalSeconds };
+        }
+        if (answer.kind === "failed") {
+          pending.delete(person);
+          throw new HttpError(400, `${answer.why}. Run nexus login github again`);
+        }
+        let identity: GitIdentity;
+        try {
+          identity = await githubIdentity(answer.credential.accessToken);
+        } catch (err) {
+          pending.delete(person);
+          if (!(err instanceof NoGithubIdentity)) throw err;
+          throw new HttpError(err.refused ? 400 : 502, `the github login was not stored: ${err.message}. Its git identity comes from GitHub${err.refused ? "" : ", so try again"}`);
+        }
+        if (pending.get(person) !== p) throw noGithubSignIn();
+        pending.delete(person);
+        await logins.setGithubApp(person, answer.credential, identity);
+        changed(person);
+        return { status: "complete" };
+      } finally {
+        p.polling = false;
+      }
+    },
+
+    changed(person) {
+      pending.delete(person);
+      changed(person);
+    },
+
+    async close() {
+      pending.clear();
+    },
+  };
+}
+
+function githubSignIns(github: GithubLogins | undefined): GithubLogins {
+  if (github !== undefined) return github;
+  throw new Refusal("conflict", "this install has no GitHub App configured. Pipe a fine-grained token instead: pbpaste | nexus login github", "no-github-app");
+}
+
+export function loginRoutes(
+  kit: Pick<ApiKit, "personAs">,
+  store: LoginStore,
+  githubIdentity: (token: string) => Promise<GitIdentity>,
+  chatgpt?: ChatgptLogins,
+  github?: GithubLogins,
+): readonly RouteEntry[] {
   const view = async (person: Person) => ok({ person, set: await store.kinds(person), broken: await store.broken(person) });
   function personFor(r: Caller, action: string): Person {
     const person = kit.personAs(r);
@@ -194,6 +305,7 @@ export function loginRoutes(kit: Pick<ApiKit, "personAs">, store: LoginStore, gi
       const kind = kindOf(params.kind);
       const person = personFor(r, "set a login");
       if (!(tokenKinds as readonly string[]).includes(kind)) throw new HttpError(400, `a ${kind} login takes no token. Sign in with nexus login ${kind}, which prints a URL to approve`);
+      if (kind === "github" && github !== undefined) throw new HttpError(400, "this install uses a GitHub App, so a github login takes no token. Run nexus login github in a terminal to sign in");
       const token = tokenOf(await r.body());
       const fault = tokenFault(kind as TokenKind, token);
       if (fault !== undefined) throw new HttpError(400, `the ${kind} token was not stored: ${fault}`);
@@ -205,6 +317,7 @@ export function loginRoutes(kit: Pick<ApiKit, "personAs">, store: LoginStore, gi
       const person = personFor(r, "remove a login");
       await store.remove(person, kind);
       if (kind === "chatgpt") chatgpt?.changed(person);
+      if (kind === "github") github?.changed(person);
       return view(person);
     }),
     on(routes.startChatgpt, own("sign in to ChatGPT"), async (_, r) => ok(await signIns(chatgpt).start(personFor(r, "sign in to ChatGPT")))),
@@ -215,6 +328,13 @@ export function loginRoutes(kit: Pick<ApiKit, "personAs">, store: LoginStore, gi
       if (typeof url !== "string" || Object.keys(body as object).length !== 1) throw new HttpError(400, 'the body must be {"url": string} and nothing else');
       await signIns(chatgpt).finish(person, url);
       return view(person);
+    }),
+    on(routes.startGithub, own("sign in to GitHub"), async (_, r) => ok(await githubSignIns(github).start(personFor(r, "sign in to GitHub")))),
+    on(routes.pollGithub, own("finish a GitHub sign-in"), async (_, r) => {
+      const person = personFor(r, "finish a GitHub sign-in");
+      const polled = await githubSignIns(github).poll(person);
+      if (polled.status === "pending") return ok(polled satisfies GithubSignInPoll);
+      return ok({ status: "complete", logins: { person, set: await store.kinds(person), broken: await store.broken(person) } } satisfies GithubSignInPoll);
     }),
   ];
 }

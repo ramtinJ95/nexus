@@ -399,7 +399,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       deployKeys: Object.fromEntries([[self.id, tokenDigest(token)], ...addNodes.map((a) => [a.node.id, a.digest])]),
       ...flags.dotfiles === undefined ? {} : { dotfiles: { repo: flags.dotfiles, ref: dotfilesRef } },
       ...releaseBranch,
-      ...flags.githubWatch ? { github: { tokenFile: stores.githubWatch.file } } : {},
+      ...flags.githubWatch && !(isObject(existing.control) && isObject(existing.control.github) && "appId" in existing.control.github) ? { github: { tokenFile: stores.githubWatch.file } } : {},
       harness: {
         storage: `${stateDirs.control}/harness.sqlite`,
         credentials: stores.harness.file,

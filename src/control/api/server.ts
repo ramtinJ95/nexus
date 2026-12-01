@@ -54,7 +54,7 @@ import { solo, type People } from "../people.ts";
 import { githubIdentity, type LoginStore } from "../logins.ts";
 import type { SetupStore } from "../setups.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
-import { loginRoutes, type ChatgptLogins } from "./login-routes.ts";
+import { loginRoutes, type ChatgptLogins, type GithubLogins } from "./login-routes.ts";
 import { ownRoutes } from "./own-routes.ts";
 import { setupRoutes } from "./setup-routes.ts";
 import { pylonAccess } from "./pylon-access.ts";
@@ -106,6 +106,8 @@ export interface ApiOptions {
   setups: SetupStore;
   /** A shared install's ChatGPT sign-ins. A one-person install has none, as its harness has the install's one login. */
   chatgpt?: ChatgptLogins;
+  /** A shared install's GitHub App device sign-ins, when control.json configures a GitHub App. */
+  githubLogins?: GithubLogins;
   /** The git identity GitHub gives for a token, read when a person sets their GitHub login. Tests stand in for GitHub. */
   githubIdentity?: (token: string) => Promise<GitIdentity>;
   /** `POST /v1/join`, the one route a machine that is no node or caller yet may call. Omitted: no machine can join. */
@@ -159,7 +161,7 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
     ...pylonRoutes(kit, options),
     ...imageRoutes(kit, options.features),
     ...doctorRoutes(kit, options),
-    ...loginRoutes(kit, options.logins, options.githubIdentity ?? ((token) => githubIdentity(token)), options.chatgpt),
+    ...loginRoutes(kit, options.logins, options.githubIdentity ?? ((token) => githubIdentity(token)), options.chatgpt, options.githubLogins),
     ...ownRoutes(kit, options.people ?? solo, options.logins),
     ...setupRoutes(kit, options.people ?? solo, options.setups, () => options.registry.now()),
   ];

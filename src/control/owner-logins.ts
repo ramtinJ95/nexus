@@ -25,6 +25,7 @@ import type { LoginKind } from "../contract/logins.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import type { Log } from "./log-once.ts";
 import { refusedForGood, type LoginStore, type Owned } from "./logins.ts";
+import { githubRefreshLeadMs, type GithubOAuthCredential } from "./github-app.ts";
 import { chatgptToken, harnessModels } from "./harness/credentials.ts";
 import type { FrozenSetup, SetupStore } from "./setups.ts";
 import type { OwnerReach } from "./project.ts";
@@ -41,15 +42,18 @@ const kinds = Object.keys(ownerGrants) as LoginKind[];
  * So a ChatGPT login is never missing, and a person without one starts Claude threads as before.
  */
 export const chatgptSignedOut = "nexus-chatgpt-not-signed-in";
-const loginValue = (owned: Owned, kind: LoginKind) => kind === "claude" ? owned.claude : kind === "github" ? owned.github?.token : owned.chatgpt ?? chatgptSignedOut;
+/** What a pylon holds for its owner's GitHub token after their GitHub login breaks or they log out, which GitHub refuses. */
+export const githubSignedOut = "nexus-github-not-signed-in";
+const startLoginValue = (owned: Owned, kind: LoginKind) => kind === "claude" ? owned.claude : kind === "github" ? owned.github?.token : owned.chatgpt ?? chatgptSignedOut;
+const handoffLoginValue = (owned: Owned, kind: LoginKind, clearGithub: boolean) => kind === "claude" ? owned.claude : kind === "github" ? owned.github?.token ?? (owned.githubBroken || clearGithub ? githubSignedOut : undefined) : owned.chatgpt ?? chatgptSignedOut;
 /** What a removed owner's pylon holds in place of each of their values, which no service takes as a token. */
 export const ownerLeftValue = "nexus-owner-left-people";
 const ownerGrantNames = (pylon: Pick<StoredPylon, "boot">) => pylon.boot.network.secrets.flatMap((grant) => grant.owner === true ? [grant.name] : []);
 const kindOf = (name: string) => kinds.find((kind) => ownerGrants[kind].name === name);
 /** The owner's value of the owner grant `name`: a login's token, or their own secret of that name. */
-function valueOf(owned: Owned, name: string): string | undefined {
+function valueOf(owned: Owned, name: string, clearGithub = false): string | undefined {
   const kind = kindOf(name);
-  return kind === undefined ? owned.secrets.find((secret) => secret.name === name)?.value : loginValue(owned, kind);
+  return kind === undefined ? owned.secrets.find((secret) => secret.name === name)?.value : handoffLoginValue(owned, kind, clearGithub);
 }
 const labelOf = (name: string) => {
   const kind = kindOf(name);
@@ -77,8 +81,12 @@ export interface OwnerLogins {
   observed(node: NodeName, observation: Pick<NodeObservation, "probeBootId" | "pylons">): void;
   /** The owner's ChatGPT login changed, so each of their pylons is handed it again, running or stopped, until a snapshot shows it in use. */
   chatgptChanged(owner: Person): void;
+  /** The owner's GitHub login changed, so each of their pylons is handed it again, running or stopped, until a snapshot shows it in use. */
+  githubChanged(owner: Person): void;
   /** Refreshes the ChatGPT login of each of `people` that has one with ten minutes left, and hands a token that changed. */
   refreshChatgpt(people: readonly Person[]): Promise<void>;
+  /** Refreshes the GitHub App login of each of `people` that has one within ten minutes of expiry, and hands a token that changed. */
+  refreshGithub(people: readonly Person[]): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -88,8 +96,17 @@ const chatgptAccess = (store: CredentialStore) => {
   return chatgptToken(harnessModels(credentials), credentials);
 };
 
-export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<LoginStore, "owned" | "chatgpt">; setups: Pick<SetupStore, "frozen">; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "dropPylonSecrets" | "putBundle">>; log: Log; access?: (store: CredentialStore) => Promise<string | undefined> }): OwnerLogins {
-  const { registry, logins, setups, probes, log, access = chatgptAccess } = options;
+export function ownerLogins(options: {
+  registry: OwnerRegistry;
+  logins: Pick<LoginStore, "owned" | "chatgpt" | "refreshGithubApp">;
+  setups: Pick<SetupStore, "frozen">;
+  probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "dropPylonSecrets" | "putBundle">>;
+  log: Log;
+  access?: (store: CredentialStore) => Promise<string | undefined>;
+  githubRefresh?: (refreshToken: string) => Promise<GithubOAuthCredential>;
+  now?: () => number;
+}): OwnerLogins {
+  const { registry, logins, setups, probes, log, access = chatgptAccess, githubRefresh, now: clock = Date.now } = options;
   /** Each node's latest snapshot, numbered in the order they arrive, so a handoff is judged only by one that came after it. */
   const latest = new Map<NodeName, { seq: number; observation: Pick<NodeObservation, "probeBootId" | "pylons"> }>();
   let seq = 0;
@@ -99,8 +116,10 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
    */
   const state = new Map<NodeName, { bootId: string; settled: Set<PylonId>; handed: Map<PylonId, { afterSeq: number; runningBoot: string | null }>; missing: Map<PylonId, string> }>();
   const flights = new Map<NodeName, SingleFlight>();
-  /** How often each owner's ChatGPT login changed, so a handoff that read it before a change never counts as in use. */
+  /** How often each owner's ChatGPT or GitHub login changed, so a handoff that read it before a change never counts as in use. */
   const changes = new Map<Person, number>();
+  /** Owners whose GitHub login was explicitly changed/removed, so a missing GitHub token overwrites running pylons with `githubSignedOut`. */
+  const githubCleared = new Set<Person>();
 
   /**
    * Whether the value of each owner grant `names` gives reached the probe, and none was missing. Each one the owner has
@@ -109,10 +128,11 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
   async function hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned, names: readonly string[], quiet = false): Promise<"complete" | "missing" | "failed"> {
     const probe = probes.get(node);
     if (probe === undefined) return "failed";
-    const missing = names.filter((name) => valueOf(owned, name) === undefined);
+    const clearGithub = githubCleared.has(owner);
+    const missing = names.filter((name) => valueOf(owned, name, clearGithub) === undefined);
     try {
       for (const name of names) {
-        const value = valueOf(owned, name);
+        const value = valueOf(owned, name, clearGithub);
         if (value !== undefined) await probe.putPylonSecret(pylonId, name, value);
       }
     } catch (err) {
@@ -183,9 +203,11 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         log(`${thread.owner}'s logins for ${pylonId} could not be read: ${(err as Error).message}`);
         continue;
       }
+      if (owned.github !== undefined) githubCleared.delete(thread.owner);
       const names = ownerGrantNames(pylon);
       // A handoff that lacked a login is handed again once the owner stores one, so it still reaches the pylon.
-      const lacking = names.filter((name) => valueOf(owned, name) === undefined).join();
+      const clearGithub = githubCleared.has(thread.owner);
+      const lacking = names.filter((name) => valueOf(owned, name, clearGithub) === undefined).join();
       if (missing.get(pylonId) === lacking) continue;
       const handoff = await hand(node, pylonId, thread.owner, owned, names, missing.has(pylonId));
       // A change while this handoff ran asked for another run, which hands the value now stored, so neither outcome counts.
@@ -195,11 +217,11 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
     }
   }
 
-  function chatgptChanged(owner: Person) {
+  function loginChanged(owner: Person, grantName: string) {
     changes.set(owner, (changes.get(owner) ?? 0) + 1);
     for (const [node, { settled, handed, missing }] of state) {
       for (const { pylon, thread } of registry.threads.pylonsWithThreadsOn(node)) {
-        if (thread.owner !== owner || !ownerGrantNames(pylon).includes(ownerGrants.chatgpt.name)) continue;
+        if (thread.owner !== owner || !ownerGrantNames(pylon).includes(grantName)) continue;
         settled.delete(pylon.pylonId);
         handed.delete(pylon.pylonId);
         missing.delete(pylon.pylonId);
@@ -207,6 +229,11 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
       flight(node).catch((err: unknown) => log(`handing owners' logins on ${node} failed: ${(err as Error).message}`));
     }
   }
+  const chatgptChanged = (owner: Person) => loginChanged(owner, ownerGrants.chatgpt.name);
+  const githubChanged = (owner: Person) => {
+    githubCleared.add(owner);
+    loginChanged(owner, ownerGrants.github.name);
+  };
 
   const flight = (node: NodeName) => {
     let f = flights.get(node);
@@ -217,7 +244,7 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
   return {
     async forStart(owner) {
       const owned = await logins.owned(owner);
-      const missing = kinds.filter((kind) => loginValue(owned, kind) === undefined);
+      const missing = kinds.filter((kind) => startLoginValue(owned, kind) === undefined);
       if (missing.length > 0) {
         throw new Refusal("conflict", `${owner} has no ${missing.map((kind) => loginNames[kind]).join(" or ")} login, and on a shared install a pylon boots with its owner's own logins and never a shared one. Run ${missing.map((kind) => `nexus login ${kind}`).join(" and ")} first`, "no-login");
       }
@@ -248,6 +275,7 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
       flight(node).catch((err: unknown) => log(`handing owners' logins on ${node} failed: ${(err as Error).message}`));
     },
     chatgptChanged,
+    githubChanged,
     async refreshChatgpt(people) {
       for (const person of people) {
         let before: string | undefined;
@@ -269,6 +297,26 @@ export function ownerLogins(options: { registry: OwnerRegistry; logins: Pick<Log
         if (after === before) continue;
         log(`refreshed ${person}'s ChatGPT login, and hands the new token to their pylons`);
         chatgptChanged(person);
+      }
+    },
+    async refreshGithub(people) {
+      if (githubRefresh === undefined) return;
+      for (const person of people) {
+        let outcome;
+        try {
+          outcome = await logins.refreshGithubApp(person, githubRefresh, clock(), githubRefreshLeadMs);
+        } catch (err) {
+          log(`refreshing ${person}'s GitHub login failed (${(err as Error).message}), and is tried again at the next pass`);
+          continue;
+        }
+        if (outcome.kind === "unchanged") continue;
+        if (outcome.kind === "broken") {
+          log(`${person}'s GitHub login is broken, as ${outcome.why}. Their pylons hold no GitHub token until they run nexus login github`);
+          githubChanged(person);
+          continue;
+        }
+        log(`refreshed ${person}'s GitHub login, and hands the new token to their pylons`);
+        githubChanged(person);
       }
     },
     close: () => Promise.all([...flights.values()].map((f) => f.settled())).then(() => undefined),

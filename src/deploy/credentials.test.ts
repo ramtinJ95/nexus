@@ -197,6 +197,18 @@ test("a rerun over credentials already in place asks nothing, runs nothing and c
   }
 });
 
+test("when control.json holds a GitHub App block, provision leaves it alone and never prompts for or adds github.tokenFile", async (t) => {
+  const m = await machine(t, "control");
+  const control = JSON.parse(await readFile(m.at("/etc/nexus/control.json"), "utf8")) as Record<string, unknown>;
+  const { callers: _c, deployers: _d, ...rest } = control;
+  await m.put("/etc/nexus/control.json", `${JSON.stringify({ ...rest, people: { "alice@example.com": "admin" }, github: { appId: "123", clientId: "Iv23liTest", installationId: 42, privateKeyFile: "/etc/nexus/github-app.pem" } })}\n`, 0o644);
+  const said: string[] = [];
+  const next = await provision("control", m.host, scripted({ NEXUS_GH_TOKEN: ghToken, NEXUS_GIT_KEY: "no" }), (line) => said.push(line));
+  assert.equal(next.has("watch"), false, "never asks setup.ts to write github.tokenFile alongside an App block");
+  assert.equal(await m.host.exists(stores.githubWatch.file), false);
+  assert.ok(said.includes("Left GitHub App configuration in /etc/nexus/control.json alone."));
+});
+
 test("a declined or unfinished PR watch is offered again on a rerun, with the GitHub token already in place and nothing rewritten", async (t) => {
   const m = await machine(t, "control");
   const rest = { NEXUS_HARNESS_LOGIN: "skip", NEXUS_CLAUDE_TOKEN: undefined, NEXUS_GIT_KEY: "no" };

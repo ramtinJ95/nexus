@@ -21,7 +21,7 @@ const keptCommits = 1024;
  * process listing. Only an https:// remote is read, or a file:// one in tests: the control plane holds no SSH key, so any
  * other remote is refused before git runs, and git itself may use no other transport.
  */
-export function projectMirror(options: { githubToken: string | null }): ProjectMirror {
+export function projectMirror(options: { githubToken: string | (() => Promise<string | null>) | null }): ProjectMirror {
   const kept = new Map<string, SetupInputs>();
   const inFlight = new Map<string, Promise<SetupInputs | null>>();
   // The paths are in the key, so an edit of a project's templateInputs never gets a read made for the old list.
@@ -38,10 +38,11 @@ export function projectMirror(options: { githubToken: string | null }): ProjectM
       if (!/^(?:https|file):\/\//.test(project.repoUrl)) throw new Error(`the control plane reads only https:// remotes, and holds no SSH key for ${project.repoUrl}`);
       const deadline = AbortSignal.timeout(readTimeoutMs);
       const bounded = signal === undefined ? deadline : AbortSignal.any([deadline, signal]);
-      const env = gitEnv(project.repoUrl, options.githubToken);
+      const githubToken = typeof options.githubToken === "function" ? await options.githubToken() : options.githubToken;
+      const env = gitEnv(project.repoUrl, githubToken);
       try {
         bounded.throwIfAborted();
-        const commit = "commit" in ref ? ref.commit : await tipOf(project.repoUrl, ref.branch, options.githubToken, env, bounded);
+        const commit = "commit" in ref ? ref.commit : await tipOf(project.repoUrl, ref.branch, githubToken, env, bounded);
         if (commit === null) return null;
         const paths = project.templateInputs ?? [];
         const key = keyOf(project.repoUrl, commit, paths);

@@ -49,7 +49,11 @@ export async function runDoctor(s: DoctorSources): Promise<DoctorReport> {
     s.backupStatus().catch((err: unknown) => ({ unreadable: `${codeOf(err)} reading it` })),
     s.login().catch((err: unknown) => ({ unreadable: codeOf(err) })),
     s.certificate().catch((err: unknown): CertificateFact => ({ kind: "unreachable", hostname: "the dashboard", error: `${codeOf(err)} reading it` })),
-    s.githubToken().catch((err: unknown) => ({ kind: "unread" as const, error: codeOf(err) })),
+    s.githubToken().catch((err: unknown) => ({
+      kind: "unread" as const,
+      error: codeOf(err),
+      ...(err as { source?: unknown })?.source === "app" ? { source: "app" as const } : {},
+    })),
     s.tailnet().then((t) => [...t.self === null ? [] : [t.self], ...t.peers], (err: unknown) => ({ unreadable: codeOf(err) })),
   ]);
   const now = (s.clock ?? Date.now)();

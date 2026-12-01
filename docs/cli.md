@@ -228,7 +228,7 @@ interface BundleLeftOut { what: string; why: string; path?: string }
  */
 interface BundlePlugin { id: string; version: string; hooks?: true; needs?: readonly string[] }
 /** What a sync says of the bundle it uploaded, and what is stored of it: never a file's content. */
-interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: readonly string[]; leftOut: readonly BundleLeftOut[] }
+interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: readonly string[]; codexSkills?: readonly string[]; leftOut: readonly BundleLeftOut[] }
 /**
  * What is stored for a person, as every route answers it: no file's content. `changedAt` is when a sync last changed
  * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's.

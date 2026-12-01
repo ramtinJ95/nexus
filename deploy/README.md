@@ -142,7 +142,36 @@ nexus logout github
 
 `nexus login` reads the token from stdin and refuses a terminal, so the token never shows on screen. `nexus logins` says which kinds are set, and no route or command prints a stored token. Each person's tokens are one file in `people/` beside `harness-credentials.json`, `/var/lib/nexus-control/people/` by default, mode 0600 and owned by `nexus-control`. On an install without `people` in `control.json`, the one person is `operator`, whatever device they call from. Only a person may call these routes, never a node, a pylon or the control plane's own machine, and a person reaches only their own file. The daily backup does not copy `people/`, so after a restore each person runs `nexus login` again.
 
-A person's GitHub token is a fine-grained token for the repositories their projects use, with these repository permissions and no others:
+A person's GitHub token is either a GitHub App OAuth login (preferred on a shared install) or a fine-grained personal access token.
+
+#### GitHub App on a shared install
+
+With a GitHub App configured in `/etc/nexus/control.json`, engineers sign in once in a browser and no long-lived personal access token is stored:
+
+```json
+"github": {
+  "appId": "123456",
+  "clientId": "Iv23li...",
+  "installationId": 98765432,
+  "privateKeyFile": "/etc/nexus/github-app.pem"
+}
+```
+
+Put the App's PEM private key at `/etc/nexus/github-app.pem` owned by `root:nexus-control`, mode `0640`. Register the App with:
+
+- **Device flow:** enabled.
+- **Expire user authorization tokens:** enabled (8-hour user tokens with rotating refresh tokens).
+- **Webhook:** disabled.
+- **Repository permissions:** Contents (read and write), Pull requests (read and write), Metadata (read), Checks (read), and Commit statuses (read). Checks and Commit statuses are required by the PR watch and review loop. Do not request Workflows, Administration, Actions, Secrets, Members, or any organisation permissions.
+
+With `github` configured as an App (shared installs with `people` only):
+
+- The control plane requests 1-hour installation tokens scoped to read access (`contents: read`, `metadata: read`, `checks: read`, `statuses: read`) plus `pull_requests: write` for applying labels — never `contents: write`, so the control plane's API calls cannot push or merge. Because a single App also grants `contents: write` for engineers' user tokens, the PEM key itself could mint wider tokens if read (protect `/etc/nexus/github-app.pem` and backups accordingly; key-level separation would require a second read-only App).
+- Each engineer runs `nexus login github` in a terminal, opens the verification URL in a browser, and enters the one-time code. The control plane stores their rotating refresh token, renews each 8-hour access token within 10 minutes of expiry, and pushes the fresh token live to that person's running pylons (and clears them on logout or permanent refresh failure). If a refresh is permanently refused, `nexus logins` marks `github` as broken until they run `nexus login github` again.
+
+#### Fine-grained personal access tokens (without a GitHub App)
+
+Without a GitHub App in `control.json`, a person's GitHub token is a fine-grained token for the repositories their projects use, with these repository permissions and no others:
 
 - Contents: read and write.
 - Pull requests: read and write.
@@ -152,7 +181,7 @@ It must not hold Workflows or Administration. A token with Workflows can push a 
 
 `nexus login github` asks GitHub whose token it is, with one `GET https://api.github.com/user` from the control plane, and keeps that account's git identity beside the token: its name, or its login when it has none, and its public address, or else its `<id>+<login>@users.noreply.github.com` address. A token GitHub refuses is not stored, and neither is one GitHub cannot be asked about, which the command says to try again.
 
-On an install with `people`, every pylon boots with its owner's Claude token as `CLAUDE_CODE_OAUTH_TOKEN` and their GitHub token as `GH_TOKEN`, read when the thread starts, and commits as their GitHub identity. A start whose owner lacks either login is refused and names it. A pylon never falls back to a node's `secrets.env` or a project's grant of `GH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and a project's git identity and `control.json`'s `gitIdentity` are not used. A token changed later reaches the person's new threads at once, and their existing pylons only once their node's probe restarts.
+On an install with `people`, every pylon boots with its owner's Claude token as `CLAUDE_CODE_OAUTH_TOKEN` and their GitHub token as `GH_TOKEN`, read when the thread starts, and commits as their GitHub identity. A start whose owner lacks either login is refused and names it. A pylon never falls back to a node's `secrets.env` or a project's grant of `GH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and a project's git identity and `control.json`'s `gitIdentity` are not used. A static token changed later reaches the person's new threads at once and existing pylons once their node's probe restarts, while GitHub App and ChatGPT tokens push live to running pylons on sign-in, renewal, broken refresh, and logout.
 
 #### Each person's ChatGPT login, for Codex
 
@@ -618,10 +647,10 @@ The control role installs `nexus-backup.timer`, which runs `nexus-backup.service
 | `registry.db` | `db` in `control.json`, `/var/lib/nexus-control/registry.db` | SQLite's `VACUUM INTO` from a read-only connection, so the copy is one consistent snapshot of the live database |
 | `harness.sqlite` | `harness.storage`, `/var/lib/nexus-control/harness.sqlite` | the same |
 | `harness-credentials.json` | `harness.credentials`, `/var/lib/nexus-control/harness-credentials.json` | its bytes as they are |
-| `github-token` | `github.tokenFile`, only when it lies outside `/etc/nexus` | its bytes as they are |
+| `github-token` / `github-app-key` | `github.tokenFile` or `github.privateKeyFile`, only when it lies outside `/etc/nexus` | its bytes as they are |
 | `people/<path>` | every file under `people` beside `harness.credentials`, `/var/lib/nexus-control/people`, at any depth: each person's logins, hosts and secrets in `<person>.json` | its bytes as they are, the whole folder at one moment |
 | `setups/<path>` | every file under `setups` beside it, `/var/lib/nexus-control/setups`: each person's synced setup in `<person>.json` and their bundle in `<person>.bundles/<id>.json.gz` | the same |
-| `etc/<path>` | every file under `/etc/nexus`: `control.json`, `control-plane.json`, `probe.json`, `deployer.json` with the deployer's token, `secrets.env`, `github-token`, `git_ed25519`, `git_known_hosts` | its bytes as they are |
+| `etc/<path>` | every file under `/etc/nexus`: `control.json`, `control-plane.json`, `probe.json`, `deployer.json` with the deployer's token, `secrets.env`, `github-token`, `github-app.pem`, `git_ed25519`, `git_known_hosts` | its bytes as they are |
 
 After the copies, the run checks each copied database with `PRAGMA integrity_check`, and then writes `manifest.json` last: each file's source path, size, SHA-256, and the source's mode and owner. A directory without a manifest is incomplete, and nothing counts it as a backup. Only once the new backup verifies does the run delete older ones, keeping the newest 7, along with any incomplete directory a crashed run left. A run that fails removes its own directory, leaves the earlier backups as they were, and fails the unit, so `systemctl status nexus-backup` and `journalctl -u nexus-backup` say why. A missing source fails the run, so a control plane that has not started yet, with no registry, has no backup. So does a source that is a link or not a regular file. A service user owns most sources and could swap one for a link to a file only root may read, so each is opened without following a link and read from that open file, and SQLite must hold the same file it was opened as. Copies and their SHA-256 are streamed, so a database past 2 GiB is backed up like any other.
 

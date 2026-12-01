@@ -17,10 +17,18 @@ export interface Logins { person: string; set: Record<LoginKind, boolean>; broke
 /** A ChatGPT sign-in the control plane started for the caller: the URL they approve in a browser, and when it ends. */
 export interface ChatgptSignIn { url: string; endsAt: string }
 
+/** A GitHub App device sign-in the control plane started for the caller: the URL and one-time code to approve. */
+export interface GithubSignIn { userCode: string; verificationUri: string; expiresAt: string; intervalSeconds: number }
+
+/** One poll of a pending GitHub App device sign-in: either still waiting, or complete with the updated login state. */
+export type GithubSignInPoll = { status: "pending"; intervalSeconds: number } | { status: "complete"; logins: Logins };
+
 export const loginRoutes = {
   list: route<Logins>()("GET", "/v1/logins"),
   set: route<Logins, { token: string }>()("PUT", "/v1/logins/{kind}"),
   remove: route<Logins>()("DELETE", "/v1/logins/{kind}"),
   startChatgpt: route<ChatgptSignIn>()("POST", "/v1/logins/chatgpt/sign-in"),
   finishChatgpt: route<Logins, { url: string }>()("PUT", "/v1/logins/chatgpt/sign-in"),
+  startGithub: route<GithubSignIn>()("POST", "/v1/logins/github/sign-in"),
+  pollGithub: route<GithubSignInPoll>()("PUT", "/v1/logins/github/sign-in"),
 } as const;
