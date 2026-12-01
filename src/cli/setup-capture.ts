@@ -167,14 +167,14 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, io:
    * Every file under `root`, a plugin's or skill's real folder, into the bundle under `prefix`, each named by its path
    * under the home through `source`. `what` names the plugin or skill in what it leaves out.
    */
-  async function pack(root: string, dir: string, prefix: string, source: string, what: string, skip: ReadonlySet<string>): Promise<void> {
+  async function pack(root: string, dir: string, prefix: string, source: string, what: string, skip: ReadonlySet<string>, allowedRoots: readonly string[] = [root]): Promise<void> {
     for (const name of (await io.readdir(dir)).sort()) {
       const full = join(dir, name);
       const rel = relative(root, full).split(sep).join("/");
       if (skip.has(rel)) continue;
       const kind = await io.lstat(full);
       if (kind.isDirectory()) {
-        await pack(root, full, prefix, source, what, skip);
+        await pack(root, full, prefix, source, what, skip, allowedRoots);
         continue;
       }
       let real = full;
@@ -191,7 +191,7 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, io:
           leftOut.push({ what, path: rel, why: "it is a link to a folder, which a bundle does not follow" });
           continue;
         }
-        if (!real.startsWith(`${root}${sep}`)) {
+        if (!allowedRoots.some((allowed) => real.startsWith(`${allowed}${sep}`))) {
           leftOut.push({ what, path: rel, why: `it is a link to ${real}, outside the folder` });
           continue;
         }
@@ -249,6 +249,37 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, io:
     await pack(real, real, `plugins/${marketplace}/${name}`, relative(home, normalize(at)).split(sep).join("/"), what, pluginMarkers);
   }
 
+  /** Real directories of ~/.claude and ~/.codex, so a Stow-style SKILL.md symlink never widens a skill's root into agent config. */
+  const agentRealDirs: string[] = [];
+  for (const name of [".claude", ".codex"]) {
+    try {
+      agentRealDirs.push(await io.realpath(join(home, name)));
+    } catch (err) {
+      if (!missing(err)) throw err;
+    }
+  }
+  /**
+   * Allowed symlink target roots for a skill directory. A dotfile manager such as GNU Stow may create a real skill
+   * directory whose files (including SKILL.md) are symlinks into a single source folder outside ~/.claude and ~/.codex.
+   */
+  async function skillRoots(real: string): Promise<string[]> {
+    const roots = [real];
+    const skillMd = join(real, "SKILL.md");
+    try {
+      if ((await io.lstat(skillMd)).isSymbolicLink()) {
+        const hops = await chain(io, skillMd);
+        if (hops === null || hops.some((hop) => credentialFiles.includes(basename(hop)))) return roots;
+        const target = await io.realpath(skillMd);
+        const dir = dirname(target);
+        const insideAgent = agentRealDirs.some((a) => dir === a || dir.startsWith(`${a}${sep}`));
+        if (basename(target) === "SKILL.md" && dir !== real && !insideAgent) roots.push(dir);
+      }
+    } catch (err) {
+      if (!missing(err)) throw err;
+    }
+    return roots;
+  }
+
   let entries: string[] = [];
   try {
     entries = (await io.readdir(join(claude, "skills"))).sort();
@@ -279,7 +310,7 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, io:
       continue;
     }
     const before = files.length;
-    await pack(real, real, `skills/${name}`, `.claude/skills/${name}`, what, new Set());
+    await pack(real, real, `skills/${name}`, `.claude/skills/${name}`, what, new Set(), await skillRoots(real));
     // A SKILL.md that is a link out of the folder is left out, and Claude Code loads no skill without one.
     if (!files.slice(before).some((f) => f.path === `skills/${name}/SKILL.md`)) {
       files.splice(before);
@@ -322,7 +353,7 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, io:
         continue;
       }
       const before = files.length;
-      await pack(real, real, `codex-skills/${name}`, `${rootRel}/${name}`, what, new Set());
+      await pack(real, real, `codex-skills/${name}`, `${rootRel}/${name}`, what, new Set(), await skillRoots(real));
       if (!files.slice(before).some((f) => f.path === `codex-skills/${name}/SKILL.md`)) {
         files.splice(before);
         leftOut.push({ what, why: "its SKILL.md was left out, and Codex loads no skill without one" });

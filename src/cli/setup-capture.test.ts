@@ -295,3 +295,26 @@ test("codex skills are packed from ~/.codex/skills and ~/.agents/skills, skippin
   assert.equal(refused.kind, "refused");
   assert.match(refused.kind === "refused" ? refused.problems.join("\n") : "", /~\/\.agents\/skills\/agents-only\/notes\.md: line 1 holds what looks like a token/);
 });
+
+test("a Stow-managed skill directory whose SKILL.md and sibling files are symlinks into a single dotfiles folder packs cleanly while links outside it are still left out", async (t) => {
+  const { home, io, put } = await engineerHome(t);
+  await put("dotfiles/skills/stowed/SKILL.md", "stowed skill\n");
+  await put("dotfiles/skills/stowed/notes/extra.md", "extra\n");
+  await put("dotfiles/other/secret.md", "other\n");
+  await mkdir(join(home, ".agents/skills/stowed/notes"), { recursive: true });
+  await symlink(join(home, "dotfiles/skills/stowed/SKILL.md"), join(home, ".agents/skills/stowed/SKILL.md"));
+  await symlink(join(home, "dotfiles/skills/stowed/notes/extra.md"), join(home, ".agents/skills/stowed/notes/extra.md"));
+  await symlink(join(home, "dotfiles/other/secret.md"), join(home, ".agents/skills/stowed/escaped.md"));
+
+  const packed = await readBundle(home, new Set(), io);
+  assert.equal(packed.kind, "packed", JSON.stringify(packed));
+  if (packed.kind !== "packed") return;
+  assert.deepEqual(packed.bundle.codexSkills, ["stowed"]);
+  assert.deepEqual(packed.bundle.files, [
+    { path: "codex-skills/stowed/SKILL.md", content: "stowed skill\n" },
+    { path: "codex-skills/stowed/notes/extra.md", content: "extra\n" },
+  ]);
+  assert.equal(packed.leftOut.length, 1);
+  assert.equal(packed.leftOut[0]!.path, "escaped.md");
+  assert.match(packed.leftOut[0]!.why, /outside the folder/);
+});
