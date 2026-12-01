@@ -63,6 +63,8 @@ export interface VmBackend {
   readonly storage: string | null;
   /** The process each running pylon runs under on the host, or null from a backend that cannot name them. */
   processes(): Promise<readonly { pylonId: PylonId; pid: number }[] | null>;
+  /** Optional cleanup hook called when the probe closes (e.g. closing idle pre-warmed controller daemons). */
+  close?(): Promise<void> | void;
 }
 
 interface BackendPylonBase {
