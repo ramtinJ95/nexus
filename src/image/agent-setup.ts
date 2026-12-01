@@ -608,7 +608,7 @@ export function captureSummary(capture: Extract<Capture, { kind: "captured" }>, 
     ...(mac.versions.pi === pins.pi ? [] : [`this Mac runs pi ${mac.versions.pi} and the image pins ${pins.pi} (pins.json is yours to change)`]),
   ];
   const rows: [string, readonly string[]][] = [
-    ["dotfiles", [`${setup.dotfiles.url} at ${setup.dotfiles.commit.slice(0, 7)}${evidence}`]],
+    ...(setup.dotfiles === undefined ? [] : [["dotfiles", [`${setup.dotfiles.url} at ${setup.dotfiles.commit.slice(0, 7)}${evidence}`]] as [string, readonly string[]]]),
     ["claude", setup.claude.plugins.map((p) => `${p.id} ${p.version}`)],
     ["skills", [`${setup.skills.length}: ${forHarness("claude")} for Claude Code, ${forHarness("pi")} for pi`]],
     ["pi", [`${setup.pi.packages.length} packages, ${setup.pi.extensions.length} extensions, ${setup.pi.shepherdrProfiles.length} shepherdr profiles`]],

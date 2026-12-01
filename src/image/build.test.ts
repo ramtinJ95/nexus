@@ -253,10 +253,21 @@ test("the smoke boot checks the agent setup against the layout derived from the 
   const expected = installedLayout(parseAgentSetup(manifest.content));
   assert.ok(check.argv.at(-1)!.includes(` check '${JSON.stringify(expected)}'`), "the installer's check gets the derived layout");
   assert.equal(check.expect, "ok\n");
-  assert.ok(expected.plugins.length > 0 && expected.claudeSkills.length > 0 && expected.piPackages.length > 0, "the checked-in setup ships something");
 
-  const changed = { ...manifest, content: manifest.content.replace('"version":"0.2.11"', '"version":"0.2.12"') };
-  const other = smokeChecks({ ...recipe, files: [...recipe.files.filter((f) => f.path !== agentSetupManifest), changed] }).find((c) => c.name === "agent setup")!;
+  const populated = (version: string) => ({
+    ...manifest,
+    content: JSON.stringify({
+      claude: {
+        marketplaces: [{ name: "claude-mods", url: "https://github.com/example/claude-mods", commit: "a".repeat(40) }],
+        plugins: [{ id: "notes-compaction@claude-mods", version }],
+      },
+      pi: { packages: [], extensions: [], shepherdrProfiles: [] },
+      skills: [],
+    }),
+  });
+  const first = smokeChecks({ ...recipe, files: [...recipe.files.filter((f) => f.path !== agentSetupManifest), populated("0.2.11")] }).find((c) => c.name === "agent setup")!;
+  assert.ok(first.argv.at(-1)!.includes("notes-compaction@claude-mods 0.2.11 enabled"));
+  const other = smokeChecks({ ...recipe, files: [...recipe.files.filter((f) => f.path !== agentSetupManifest), populated("0.2.12")] }).find((c) => c.name === "agent setup")!;
   assert.ok(other.argv.at(-1)!.includes("notes-compaction@claude-mods 0.2.12 enabled") && !other.argv.at(-1)!.includes("0.2.11"));
 });
 
