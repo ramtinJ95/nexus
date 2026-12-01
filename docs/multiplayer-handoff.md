@@ -8,7 +8,7 @@ This repository is public. Keep every output from the office in a private note, 
 
 | What | State |
 | --- | --- |
-| `multiplayer` | Contains the rehearsal fixes (`#764`), start-time fix (`#766`), `main` synced through `0090722f` (`#765`, `#767`, `#768`–`#773`), a clean base pylon image (`#776`), and `nexus setup sync` support for Claude slash commands and Codex skills |
+| `multiplayer` | Contains the rehearsal fixes (`#764`), start-time fix (`#766`), `main` synced through `0090722f` (`#765`, `#767`, `#768`–`#773`), a clean base pylon image (`#776`), Claude slash commands + Codex skills + Stow symlinks in `nexus setup sync` (`#777`, `#779`), and direct Claude prompts without `/poteto-mode` on shared installs (`#778`) |
 | Slices merged | 36 of 37: `mp-00` to `mp-11` and `mp-13` to `mp-36` |
 | The pilot set | Every slice of it is merged |
 | Building now | Nothing |
@@ -59,11 +59,13 @@ Before it, every check script of the two-person stack ran against the head of `m
 
 Each number below is from the rehearsal machine (Fedora Server 44 with KVM inside KVM, 2 CPU / 3 GiB pylons, minimal setup script). The office machine runs KVM directly and has no external dotfiles repository, so starts and wakes there should be faster still.
 
-| Case | Before (`2026-11-30`) | After (`main` sync `#768`–`#773`) |
+| Case | Before (`2026-11-30`) | After (`main` sync `#768`–`#773` + clean base image `#776`) |
 | --- | --- | --- |
-| A start from a template (warm standby hit) | 21.0 to 22.4 s, median 21.4 s | **11.3 to 11.5 s** to first reply (`running <= 3.5 s`, `worker <= 7.2 s`) |
-| A start from a template (cold standby miss, prior image) | 21.0 to 22.4 s | **14.5 to 15.4 s** to first reply (`running <= 6.7–7.4 s`, `worker <= 10.4–12.0 s`) |
-| A wake of an archived pylon (prior image) | 17.1 to 17.8 s | **10.5 to 10.9 s** (drops another ~2.3 s once the image is built with `images/pylon/rootfs-init.sh` CA caching) |
+| A start from a template (warm standby hit) | 21.0 to 22.4 s, median 21.4 s | **3.5 to 3.8 s** to `running` (including unpacking a 730 KB gzipped setup bundle), **~11.3 to 11.5 s** to first reply |
+| A start from a template (cold standby miss) | 21.0 to 22.4 s | **6.7 to 7.4 s** to `running`, **14.5 to 15.4 s** to first reply |
+| A wake of an archived pylon | 17.1 to 17.8 s | **10.1 s** to `running` on nested KVM with the rebuilt image (cached CA trust in `images/pylon/rootfs-init.sh`) |
+
+The final 2026-12-01 rehearsal on the Fedora 44 VM also built and rolled out the clean base image (`#776`), verified zero leaked operator plugins/skills/`pi` packages and all 8 Nexus hooks intact, confirmed direct Claude prompts without `/poteto-mode` (`#778`), and unpacked a full GNU Stow developer bundle (`#777`, `#779`) inside a live VM pylon with `0` SELinux AVCs and `nexus doctor` clean (`0 failed, 0 warned, 14 ok`).
 
 On bare-metal KVM with the newly built image (Gondolin `0.14.0` + cached CA trust), a template start with a real repository reached Claude interactive in **6.7 to 7.6 s** (`first-reply` **9.1 to 9.7 s**, including an external dotfiles fetch that a shared install skips) and an archived wake reached interactive in **6.0 s**.
 
@@ -104,7 +106,7 @@ Everything below waits for something the rehearsal machine did not have. The ste
 Twelve slices merged after the steps below were first written, and each changes what the office machine does:
 
 - `mp-19` gives each engineer `nexus setup sync`. It copies their Claude Code and Codex config files (including `~/.claude/rules/**/*.md` and `~/.claude/commands/**/*.md`), without credentials, into every pylon they start afterwards. A pylon keeps the files of its start for life. The engineer's own hooks are left out. The sync prints which keys it left out.
-- `mp-20` makes the same sync carry the Claude Code plugins the engineer enabled, the skills in `~/.claude/skills`, and the Codex skills in `~/.codex/skills` and `~/.agents/skills`, as one bundle of text files of at most 16 MiB and 4096 files. The base pylon image on `multiplayer` ships clean (only Nexus's own Claude hooks baked into `~/.claude/settings.json`), so every engineer starts from a blank slate and brings their own plugins, skills, and commands via `nexus setup sync`. A file that is not text is left out, and the sync prints its path. A plugin's own hooks run in the pylon. A start puts its owner's bundle on the node first, so a node whose probe is older than the control plane refuses the start until it is upgraded.
+- `mp-20` makes the same sync carry the Claude Code plugins the engineer enabled, the skills in `~/.claude/skills`, and the Codex skills in `~/.codex/skills` and `~/.agents/skills` (including GNU Stow–style symlinked skill files, `#779`), as one bundle of text files of at most 16 MiB and 4096 files. The base pylon image on `multiplayer` ships clean (only Nexus's own Claude hooks baked into `~/.claude/settings.json`, `#776`), and shared installs send Claude prompts directly without prepending `/poteto-mode` (`#778`), so every engineer starts from a blank slate and brings their own plugins, skills, and commands via `nexus setup sync`. A file that is not text is left out, and the sync prints its path. A plugin's own hooks run in the pylon. A start puts its owner's bundle on the node first, so a node whose probe is older than the control plane refuses the start until it is upgraded.
 - `mp-26` holds a review's reviewer and check pylons in the same line as every other start. A review on a full machine waits its turn, ranked by its builder's owner.
 - `mp-23` holds a start that does not fit and boots it when room frees, which may be hours later. It adds a registry migration. A control plane from before it refuses the migrated registry, so going back past it means restoring the registry from before.
 - `mp-29` puts `people` and `setups` into the daily backup, so a backup now holds every engineer's tokens. A restore makes both folders exactly what the backup holds, so a person added since the backup keeps no tokens. A release from before `mp-29` refuses a backup taken after it, until those age out after 7 days.
@@ -157,7 +159,7 @@ sudo restorecon -R /usr/local
 sudo systemd-run --wait --pipe /usr/local/bin/node --version
 ```
 
-Pass when it prints the Node version. A denial shows in `sudo ausearch -m avc -ts recent`. On the rehearsal machine it printed the version, and the install and every pylon after it ran with no denial. The office machine has other software and its own policy, so run it there too.
+Pass when it prints the Node version. A denial shows in `sudo ausearch --input-logs -m avc -ts recent` (include `--input-logs` over non-interactive SSH so `ausearch` does not wait on stdin). On the rehearsal machine it printed the version, and the install and every pylon after it ran with no denial. The office machine has other software and its own policy, so run it there too.
 
 ### 4. Change the company tailnet
 
@@ -235,7 +237,7 @@ Write the choice into `ops-3`.
   time nexus start --project <project> --branch <a pushed branch that is not the default> --claude "Answer with the single word ok." --watch
   ```
 
-  The first run of the first line boots fresh and builds the template, so `nexus show <thread>` says how it booted. Later runs come from the template. The second line always boots fresh, with the clone and the setup script in full. The rehearsal's numbers, 21 s from a template and 23 to 29 s fresh with a setup script that does almost nothing, are in [How long a pylon takes to start](#how-long-a-pylon-takes-to-start). If a fresh boot of the company repository takes minutes, that is the cost of every branch but the default one, and it is a finding to bring back.
+  The first run of the first line boots fresh and builds the template, so `nexus show <thread>` says how it booted. Later runs come from the template. The second line always boots fresh, with the clone and the setup script in full. The rehearsal's numbers (down to `3.5–3.8 s` `running` / `~11.3 s` first reply on a warm-standby template hit, and `23–29 s` fresh with a minimal setup script) are in [How long a pylon takes to start](#how-long-a-pylon-takes-to-start). If a fresh boot of the company repository takes minutes, that is the cost of every branch but the default one, and it is a finding to bring back.
 - Decide the cap. The machine fits three pylons of 8 GiB or six of 4 GiB. A cap of two lets one engineer hold two thirds of a machine that fits three. `--person <login>=engineer:1` sets a cap of one. A review needs room too. With a cap of two the rehearsal's review waited about ten minutes for its check pylon, until the builder's pylon paused for idleness. With a cap of three the builder, the reviewer and the check run together. With a cap of one a review cannot run beside its builder.
 
 Write the size, how many fit, the start times and the cap into `ops-3`.
