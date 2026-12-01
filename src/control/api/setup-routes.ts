@@ -27,10 +27,11 @@ const isText = (value: unknown, max: number): value is string => typeof value ==
 
 const keyed = (value: unknown, keys: string): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).sort().join() === keys;
 
-/** `{"id", "plugins", "skills", "leftOut"}`, or null. Its plugins and skills are checked against the bundle it names. */
+/** `{"id", "plugins", "skills", "codexSkills"?, "leftOut"}`, or null. Its plugins and skills are checked against the bundle it names. */
 function bundleRefOf(value: unknown): BundleRef | null | undefined {
   if (value === null) return null;
-  if (!keyed(value, "id,leftOut,plugins,skills") || !isBundleId(value.id) || !Array.isArray(value.plugins) || !Array.isArray(value.skills)) return undefined;
+  if ((!keyed(value, "id,leftOut,plugins,skills") && !keyed(value, "codexSkills,id,leftOut,plugins,skills")) || !isBundleId(value.id) || !Array.isArray(value.plugins) || !Array.isArray(value.skills)) return undefined;
+  if (value.codexSkills !== undefined && (!Array.isArray(value.codexSkills) || !value.codexSkills.every((skill) => isText(skill, 256)))) return undefined;
   const leftOk = (l: unknown): l is BundleLeftOut => (keyed(l, "what,why") || keyed(l, "path,what,why")) && isText(l.what, 512) && isText(l.why, 512) && (l.path === undefined || isText(l.path, 1024));
   if (!Array.isArray(value.leftOut) || value.leftOut.length > maxBundleFiles || !value.leftOut.every(leftOk)) return undefined;
   return value as unknown as BundleRef;
@@ -46,7 +47,7 @@ function syncOf(body: unknown): SetupSync {
   const leftOk = (l: unknown): l is SetupKeyLeftOut => keyed(l, "key,path,why") && isText(l.path, 256) && isText(l.key, 256) && isText(l.why, 512);
   const ref = bundleRefOf(bundle);
   if (!Array.isArray(files) || !files.every(fileOk) || !Array.isArray(leftOut) || leftOut.length > 64 || !leftOut.every(leftOk) || ref === undefined) {
-    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null} and nothing else');
+    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "codexSkills"?: [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null} and nothing else');
   }
   return { files, leftOut, bundle: ref };
 }
@@ -55,9 +56,10 @@ function syncOf(body: unknown): SetupSync {
 function bundleOf(body: unknown): SetupBundle {
   const pluginOk = (p: unknown) => keyed(p, "id,version") && isText(p.id, 256) && isText(p.version, 256);
   const fileOk = (f: unknown): f is BundleFile => (keyed(f, "content,path") || (keyed(f, "content,executable,path") && f.executable === true)) && isText(f.path, 1024) && isText(f.content, maxBundleBytes);
-  if (!keyed(body, "files,plugins,skills") || !Array.isArray(body.plugins) || !body.plugins.every(pluginOk) || !Array.isArray(body.skills) || !body.skills.every((skill) => isText(skill, 256))
+  if ((!keyed(body, "files,plugins,skills") && !keyed(body, "codexSkills,files,plugins,skills")) || !Array.isArray(body.plugins) || !body.plugins.every(pluginOk) || !Array.isArray(body.skills) || !body.skills.every((skill) => isText(skill, 256))
+    || (body.codexSkills !== undefined && (!Array.isArray(body.codexSkills) || !body.codexSkills.every((skill) => isText(skill, 256))))
     || !Array.isArray(body.files) || !body.files.every(fileOk)) {
-    throw new HttpError(400, 'the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else');
+    throw new HttpError(400, 'the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "codexSkills"?: [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else');
   }
   return body as unknown as SetupBundle;
 }
@@ -88,7 +90,7 @@ export function setupRoutes(kit: Pick<ApiKit, "personAs">, people: People, store
       const ref = sync.bundle;
       const held = ref === null ? null : await store.bundle(person, ref.id);
       if (ref !== null && held === null) throw new Refusal("conflict", `${person} holds no bundle ${ref.id}, so the setup was not stored. Run nexus setup sync again`);
-      if (ref !== null && !isDeepStrictEqual({ plugins: ref.plugins, skills: ref.skills }, bundleSummary(held!.bundle, ref.leftOut))) {
+      if (ref !== null && !isDeepStrictEqual({ plugins: ref.plugins, skills: ref.skills, ...(ref.codexSkills === undefined ? {} : { codexSkills: ref.codexSkills }) }, bundleSummary(held!.bundle, ref.leftOut))) {
         throw new HttpError(400, `the setup was not stored: its plugins and skills are not those of bundle ${ref.id}`);
       }
       await store.sync(person, { ...sync, bundle: ref === null ? null : { ...ref, bytes: held!.bytes, sha256: held!.sha256 } }, now());

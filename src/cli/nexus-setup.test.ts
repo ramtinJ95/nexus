@@ -71,14 +71,18 @@ test("alice's sync packs her plugins and skills into one bundle and prints its I
   await writeFile(join(s.home, plugin, "bin/server"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0]));
   await put(s.home, ".claude/plugins/cache/claude-mods/nexus/1.0.0/README.md", "nexus\n");
   await put(s.home, ".claude/skills/teach/SKILL.md", "teach\n");
+  await put(s.home, ".claude/commands/review.md", "review command\n");
+  await put(s.home, ".agents/skills/grilling/SKILL.md", "grilling\n");
 
   const synced = await s.nexus(["setup", "sync"]);
   assert.equal(synced.code, 0, synced.stderr);
+  assert.ok(synced.stdout.includes("~/.claude/commands/review.md"), synced.stdout);
   const bundle = /Plugins and skills, in bundle (bnd-[0-9a-f]{12}) of \d+ bytes gzipped:\n/.exec(synced.stdout);
   assert.ok(bundle !== null, synced.stdout);
   const listed = [
     "  claude plugin hello@alice-tools 1.0.0, brings hooks, which run beside Nexus's own; its manifest names bin/server, which was left out, so it may not work in a pylon",
     "  skill teach",
+    "  codex skill grilling",
     "Left out of the bundle:",
     "  bin/server of claude plugin hello@alice-tools: it is not UTF-8 text, and a bundle carries text only",
     "  claude plugin nexus@claude-mods: recursive inside a pylon",

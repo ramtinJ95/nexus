@@ -102,7 +102,7 @@ if (bundle !== null) {
         const plugins = value.plugins.filter((p) => p.id.endsWith("@" + market)).map((p) => p.id.slice(0, p.id.lastIndexOf("@")));
         write(join(dir, "plugins", market, ".claude-plugin", "marketplace.json"), json({ name: market, owner: { name: person }, plugins: plugins.map((name) => ({ name, source: "./" + name })) }));
       }
-      write(join(dir, "bundle.json"), json({ id, plugins: value.plugins, skills: value.skills, files: value.files.length, unpackedAt: new Date().toISOString() }));
+      write(join(dir, "bundle.json"), json({ id, plugins: value.plugins, skills: value.skills, codexSkills: value.codexSkills ?? [], files: value.files.length, unpackedAt: new Date().toISOString() }));
       unpacked = value.files.length;
     }
     for (const name of partsOf()) rmSync(join(parts, name), { force: true });
@@ -130,6 +130,12 @@ if (bundle !== null) {
       rmSync(to, { recursive: true, force: true });
       mkdirSync(dirname(to), { recursive: true });
       cpSync(join(dir, "skills", skill), to, { recursive: true });
+    }
+    for (const skill of unpack.codexSkills ?? []) {
+      const to = join(home, ".agents/skills", skill);
+      rmSync(to, { recursive: true, force: true });
+      mkdirSync(dirname(to), { recursive: true });
+      cpSync(join(dir, "codex-skills", skill), to, { recursive: true });
     }
     console.log(unpacked === null
       ? "own setup: applied bundle " + bundle.id + " of " + person + " in " + (Date.now() - started) + " ms"
