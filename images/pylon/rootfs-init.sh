@@ -4,7 +4,7 @@
 #   1. Honors `quiet` on /proc/cmdline to skip verbose `/dev` + virtio-port dumps over 115200-baud UART (-330 ms).
 #   2. Skips `update-ca-certificates` when the node's MITM CA matches the last successfully installed cert (-650 ms).
 #   3. Polls `wait_for_sandboxfs` every 10 ms instead of 100 ms (same 30 s budget, -50 to -90 ms).
-# Gondolin build still injects /etc/profile.d/gondolin-image-env.sh and rootfs-init-extra.sh right before `exec /usr/bin/sandboxd`.
+# Gondolin build still injects /etc/profile.d/gondolin-image-env.sh and rootfs-init-extra.sh right before launching sandboxd.
 set -eu
 
 CONSOLE="/dev/console"
