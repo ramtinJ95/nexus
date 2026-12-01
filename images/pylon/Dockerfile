@@ -18,7 +18,7 @@ FROM debian:bookworm-slim@${DEBIAN_DIGEST}
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       bash coreutils util-linux ca-certificates git python3 openssh-server openssh-client sudo curl \
-      procps e2fsprogs ripgrep fd-find xz-utils libatomic1 tini kmod jq docker.io \
+      procps e2fsprogs ripgrep fd-find xz-utils libatomic1 tini kmod jq docker.io gcc libc6-dev \
  && rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd
 
@@ -111,6 +111,63 @@ RUN curl -fsSLo codex-linux.tgz "https://registry.npmjs.org/@openai/codex/-/code
  && tar -xzf codex-linux.tgz -C /usr/local/lib/node_modules/@openai/codex --strip-components=1 --no-same-owner package/vendor \
  && ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
  && rm codex-linux.tgz
+
+# Go toolchain (go, gofmt) from its official release tarball, checked like Node. Symlinks in /usr/local/bin keep go
+# and gofmt on every default PATH as well as gondolin.json's PATH.
+ARG GO_VERSION
+ARG GO_SHA256
+RUN cd /tmp \
+ && curl -fsSLO "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" \
+ && echo "${GO_SHA256}  go${GO_VERSION}.linux-amd64.tar.gz" | sha256sum -c - \
+ && rm -rf /usr/local/go \
+ && tar -xzf "go${GO_VERSION}.linux-amd64.tar.gz" -C /usr/local --no-same-owner \
+ && ln -sf /usr/local/go/bin/go /usr/local/bin/go \
+ && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
+ && rm "go${GO_VERSION}.linux-amd64.tar.gz"
+
+# Task runner (go-task) from its release tarball, checked like gh.
+ARG TASK_VERSION
+ARG TASK_SHA256
+RUN cd /tmp \
+ && curl -fsSLo task.tgz "https://github.com/go-task/task/releases/download/v${TASK_VERSION}/task_linux_amd64.tar.gz" \
+ && echo "${TASK_SHA256}  task.tgz" | sha256sum -c - \
+ && tar -xzf task.tgz task \
+ && install -m 0755 task /usr/local/bin/task \
+ && rm task.tgz task
+
+# Helper to start the image's dockerd on demand inside a pylon VM (loads the Alpine .ko.gz modules and starts
+# dockerd --iptables=false, waiting until `docker info` succeeds). Nothing runs it unless a project or agent asks.
+RUN printf '%s\n' \
+  '#!/bin/sh' \
+  'set -eu' \
+  'if docker info >/dev/null 2>&1; then exit 0; fi' \
+  'scratch=$(mktemp -d)' \
+  'for module in overlay bridge veth; do' \
+  '  for path in $(modprobe --show-depends "$module" | awk '\''$1 == "insmod" { print $2 }'\''); do' \
+  '    name=$(basename "$path" .ko.gz | tr - _)' \
+  '    if [ -d "/sys/module/$name" ]; then continue; fi' \
+  '    zcat "$path" > "$scratch/$name.ko"' \
+  '    sudo insmod "$scratch/$name.ko"' \
+  '  done' \
+  'done' \
+  'rm -rf "$scratch"' \
+  '[ -e /sys/fs/cgroup/cgroup.controllers ] || sudo mount -t cgroup2 none /sys/fs/cgroup' \
+  'log="${NEXUS_DOCKERD_LOG:-/tmp/nexus-dockerd.log}"' \
+  'grp="$(id -gn)"' \
+  'sudo sh -c "nohup dockerd --group '\''$grp'\'' --iptables=false --init-path /usr/bin/tini-static >'\''$log'\'' 2>&1 </dev/null &"' \
+  'i=0' \
+  'until docker info >/dev/null 2>&1; do' \
+  '  [ "$i" -lt 30 ] || { tail -20 "$log" >&2; echo "dockerd did not answer within 60 s. Its log is $log." >&2; exit 1; }' \
+  '  sleep 2' \
+  '  i=$((i + 1))' \
+  'done' \
+  > /usr/local/bin/nexus-dockerd \
+ && chmod 0755 /usr/local/bin/nexus-dockerd
+
+# pnpm before Claude Code and pi so bumps of either reuse this layer.
+ARG PNPM_VERSION
+RUN npm install --global "pnpm@${PNPM_VERSION}" \
+ && npm cache clean --force
 
 # Claude Code and pi are the pins that move most, so they come after the downloads above, which a bump of
 # either then takes from Docker's cache.

@@ -35,4 +35,10 @@ test("a build needs Codex's version and both its tarballs' digests, and an image
   }
   const { codex: _, codexSha256: __, codexLinuxX64Sha256: ___, ...before } = pins;
   assert.ok(pinsSchema.safeParse(before).success, "an image's manifest from before Codex was pinned");
+  for (const name of ["go", "goSha256", "task", "taskSha256", "pnpm"]) {
+    const { [name]: _, ...without } = pins;
+    assert.equal(buildPinsSchema.safeParse(without).success, false, `a build without ${name} is refused`);
+  }
+  const { go: _g, goSha256: _gs, task: _t, taskSha256: _ts, pnpm: _p, ...beforeToolchains } = pins;
+  assert.ok(pinsSchema.safeParse(beforeToolchains).success, "an image's manifest from before Go/task/pnpm were pinned");
 });

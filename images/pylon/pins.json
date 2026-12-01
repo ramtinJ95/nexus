@@ -17,5 +17,10 @@
   "gh": "2.103.3",
   "ghSha256": "4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d",
   "neovim": "0.12.6",
-  "neovimSha256": "474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87"
+  "neovimSha256": "474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87",
+  "go": "1.27.4",
+  "goSha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
+  "task": "3.54.0",
+  "taskSha256": "680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb",
+  "pnpm": "12.3.4"
 }

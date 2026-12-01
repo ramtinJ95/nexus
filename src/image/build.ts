@@ -98,6 +98,11 @@ function dockerBuildArgs(pins: BuildPins): Record<string, string> {
     GH_SHA256: pins.ghSha256,
     NEOVIM_VERSION: pins.neovim,
     NEOVIM_SHA256: pins.neovimSha256,
+    GO_VERSION: pins.go,
+    GO_SHA256: pins.goSha256,
+    TASK_VERSION: pins.task,
+    TASK_SHA256: pins.taskSha256,
+    PNPM_VERSION: pins.pnpm,
   };
 }
 
@@ -405,6 +410,9 @@ function versionChecks(recipe: ImageRecipe & { pins: BuildPins }): SmokeCheck[] 
     ["pi-env", `${piEnv} --version`, `pi-env ${pins.piEnv}`],
     ["nexus", "nexus --version", `nexus ${nexusCliVersion(recipe)}`],
     ["nvim", "nvim --version | head -n 1", `NVIM v${pins.neovim}`],
+    ["go", "go version", `go version go${pins.go} linux/amd64`],
+    ["task", "task --version", pins.task],
+    ["pnpm", "pnpm --version", pins.pnpm],
   ];
   return versions.map(([tool, script, output]) => ({ name: `${tool} version`, argv: userSmoke(script), expect: `${output}\n` }));
 }
@@ -439,8 +447,8 @@ export function smokeChecks(recipe: ImageRecipe & { pins: BuildPins }): readonly
     },
     {
       name: "guest tools",
-      argv: userSmoke("command -v ssh sshd sandboxssh rg fd; grep -c '^Include /etc/ssh/ssh_config.d/\\*.conf' /etc/ssh/ssh_config"),
-      expect: "/usr/bin/ssh\n/usr/sbin/sshd\n/usr/bin/sandboxssh\n/usr/bin/rg\n/usr/local/bin/fd\n1\n",
+      argv: userSmoke("command -v ssh sshd sandboxssh rg fd gofmt gcc nexus-dockerd; grep -c '^Include /etc/ssh/ssh_config.d/\\*.conf' /etc/ssh/ssh_config"),
+      expect: "/usr/bin/ssh\n/usr/sbin/sshd\n/usr/bin/sandboxssh\n/usr/bin/rg\n/usr/local/bin/fd\n/usr/local/go/bin/gofmt\n/usr/bin/gcc\n/usr/local/bin/nexus-dockerd\n1\n",
     },
     {
       // nexus-kvm runs only when the boot spec asks for it, and this boot did not.

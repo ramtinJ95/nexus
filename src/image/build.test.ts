@@ -36,6 +36,11 @@ const pins: BuildPins = {
   ghSha256: "d".repeat(64),
   neovim: "0.12.6",
   neovimSha256: "e".repeat(64),
+  go: "1.27.4",
+  goSha256: "f".repeat(64),
+  task: "3.54.0",
+  taskSha256: "1".repeat(64),
+  pnpm: "12.3.4",
 };
 const manifest: ImageRecipe["files"][number] = { path: agentSetupManifest, mode: 0o644, content: await readFile(join(pylonRecipeDir, agentSetupManifest), "utf8") };
 const modelPolicy: ImageRecipe["files"][number] = { path: "claude-managed-settings.json", mode: 0o644, content: await readFile(join(pylonRecipeDir, "claude-managed-settings.json"), "utf8") };
@@ -231,6 +236,9 @@ test("the smoke boot expects each tool's exact pinned version, and whatever the 
     "pi-env version": `pi-env ${recipe.pins.piEnv}\n`,
     "nexus version": execFileSync(process.execPath, [join(pylonRecipeDir, "nexus"), "--version"], { encoding: "utf8" }),
     "nvim version": `NVIM v${recipe.pins.neovim}\n`,
+    "go version": `go version go${recipe.pins.go} linux/amd64\n`,
+    "task version": `${recipe.pins.task}\n`,
+    "pnpm version": `${recipe.pins.pnpm}\n`,
   });
 });
 

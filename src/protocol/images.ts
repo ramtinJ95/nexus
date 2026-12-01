@@ -78,6 +78,11 @@ export interface ImageRecipe {
     ghSha256: string; // of gh_<gh>_linux_amd64.tar.gz, from that release's checksums file
     neovim: string; // "0.12.6". The review-pane Claude Code mod needs 0.10 or later, and bookworm ships 0.7
     neovimSha256: string; // of nvim-linux-x86_64.tar.gz, that release asset's digest on GitHub
+    go?: string; // "1.27.4", Go toolchain (go, gofmt). An image built before the pin has none
+    goSha256?: string; // of go<go>.linux-amd64.tar.gz, from go.dev/dl
+    task?: string; // "3.54.0", go-task runner. An image built before the pin has none
+    taskSha256?: string; // of task_linux_amd64.tar.gz, from that release's task_checksums.txt
+    pnpm?: string; // "12.3.4", pnpm package manager. An image built before the pin has none
   };
 }
 
@@ -104,15 +109,25 @@ export const pinsSchema = z.strictObject({
   ghSha256: z.string().regex(/^[0-9a-f]{64}$/),
   neovim: z.string().regex(/^\d+\.\d+\.\d+$/),
   neovimSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  go: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
+  goSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
+  task: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
+  taskSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
+  pnpm: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
 }) satisfies z.ZodType<ImageRecipe["pins"]>;
 
-/** The pins of a recipe to build: an image built before Herdr Core or Codex was pinned may lack them, a build may not, and no build installs Herdr 0.9.5. */
+/** The pins of a recipe to build: an image built before a tool was pinned may lack it, a build may not, and no build installs Herdr 0.9.5. */
 export const buildPinsSchema = pinsSchema.omit({ herdr: true, herdrSha256: true }).extend({
   herdrCore: z.string().regex(/^\d+\.\d+\.\d+$/),
   herdrCoreSha256: z.string().regex(/^[0-9a-f]{64}$/),
   codex: z.string().regex(/^\d+\.\d+\.\d+$/),
   codexSha256: z.string().regex(/^[0-9a-f]{64}$/),
   codexLinuxX64Sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  go: z.string().regex(/^\d+\.\d+\.\d+$/),
+  goSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  task: z.string().regex(/^\d+\.\d+\.\d+$/),
+  taskSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  pnpm: z.string().regex(/^\d+\.\d+\.\d+$/),
 });
 export type BuildPins = z.infer<typeof buildPinsSchema>;
 
