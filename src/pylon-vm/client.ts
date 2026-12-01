@@ -353,7 +353,7 @@ async function launch(
 		await saveJson(instanceFiles(dir).status, { state: "starting", name, resources: spec.resources });
 		await rm(instanceFiles(dir).socket, { force: true });
 		const env: NodeJS.ProcessEnv = {};
-		for (const key of ["PATH", "HOME", "XDG_CACHE_HOME", "GONDOLIN_DEBUG"])
+		for (const key of ["PATH", "HOME", "XDG_CACHE_HOME", "GONDOLIN_DEBUG", "GONDOLIN_VMM", "GONDOLIN_KRUN_RUNNER", "NEXUS_VMM", "NODE_COMPILE_CACHE"])
 			if (process.env[key]) env[key] = process.env[key];
 		// Gondolin puts the running disk's overlay and its sockets in the temporary directory. The system one is
 		// often a tmpfs, where every byte a pylon writes to its disk would take host memory until the next pause.
@@ -383,8 +383,10 @@ async function launch(
 			);
 		});
 		child.unref();
-		for (let attempt = 0; attempt < 6000; attempt++) {
-			await delay(250, undefined, { signal });
+		const launchDeadline = Date.now() + 1_500_000;
+		for (let pollMs = 10; Date.now() < launchDeadline; pollMs = Math.min(25, pollMs + 5)) {
+			await delay(pollMs, undefined, { signal });
+			if (failure) throw failure;
 			const status = statusSchema.parse(
 				JSON.parse(await readFile(instanceFiles(dir).status, "utf8")),
 			);
@@ -500,20 +502,21 @@ async function dispatch(root: string, action: Action, signal: AbortSignal | unde
 				.sort()
 				.map(async (name) => {
 					const dir = directory(root, action.kind, name);
-					try {
-						return await request(
-							dir,
-							{ action: "inspect", name },
-							AbortSignal.timeout(1500),
-						);
-					} catch {
+					if (existsSync(instanceFiles(dir).socket)) {
 						try {
-							return await offline(dir);
-						} catch (error) {
-							// Destroyed since readdir: it is absent now.
-							if (existsError(error, "ENOENT")) return null;
-							throw error;
-						}
+							return await request(
+								dir,
+								{ action: "inspect", name },
+								AbortSignal.timeout(1500),
+							);
+						} catch {}
+					}
+					try {
+						return await offline(dir);
+					} catch (error) {
+						// Destroyed since readdir: it is absent now.
+						if (existsError(error, "ENOENT")) return null;
+						throw error;
 					}
 				}),
 		);

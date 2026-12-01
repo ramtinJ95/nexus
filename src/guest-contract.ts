@@ -53,7 +53,7 @@ export const startCore = "setsid -f tini -s -- herdr-core serve </dev/null >/dev
  * so the core gets the login environment rather than that of whatever reaches it first, such as a Claude whose
  * session variables would pass to every terminal.
  */
-export const ensureCore = `{ up() ${coreRunning}; up || { ${startCore}; i=${coreStartMs / 100}; while [ $((i-=1)) -gt 0 ] && ! up; do sleep 0.1; done; up; }; }`;
+export const ensureCore = `{ up() ${coreRunning}; up || { ${startCore}; i=${coreStartMs / 20}; while [ $((i-=1)) -gt 0 ] && ! up; do sleep 0.02; done; up; }; }`;
 
 /** A Core terminal's address on its own machine, such as t7. */
 export const terminalPattern = /^t[0-9a-z]{1,12}$/;

@@ -304,13 +304,16 @@ export async function writeFiles(
 ): Promise<void> {
 	if (files.length === 0) return;
 	const staging = `${stagingRoot}/${randomUUID()}`;
-	await checked(vm, `mkdir -p ${q(staging)}; chmod 700 ${q(staging)}`);
-	for (const [i, file] of files.entries())
-		await vm.fs.writeFile(`${staging}/${i}`, file.content, { signal });
+	const made = await direct(vm, ["mkdir", "-p", "-m", "700", staging], 30000);
+	if (made.exitCode !== 0)
+		throw new Error(`Guest command exited ${made.exitCode}: ${made.stderr || made.stdout}`);
+	await Promise.all(files.map((file, i) => vm.fs.writeFile(`${staging}/${i}`, file.content, { signal })));
 	const install = files.map((file, i) =>
 		installFileCommand(file.path, file.owner, file.mode, `${staging}/${i}`),
 	);
-	await checked(vm, [...install, `rm -rf ${q(staging)}`].join(" &&\n"));
+	const installed = await direct(vm, ["/bin/sh", "-c", [...install, `rm -rf ${q(staging)}`].join(" &&\n")], 30000);
+	if (installed.exitCode !== 0)
+		throw new Error(`Guest command exited ${installed.exitCode}: ${installed.stderr || installed.stdout}`);
 }
 export async function serviceRunning(guest: ServiceGuest, name: string): Promise<boolean> {
 	const result = await guest.execute(

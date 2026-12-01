@@ -131,7 +131,8 @@ function guestWith(yaml: string): VM {
       return { exitCode: 0, stderr: JSON.stringify({ state: "exited", exitCode: 0 }) };
     },
     fs: {
-      async readFile() {
+      async readFile(path: string) {
+        if (path.endsWith("/relay-status.json")) return Buffer.from(relayStatus);
         return Buffer.from(yaml);
       },
       async writeFile() {},

@@ -166,3 +166,18 @@ test("a commit read before its project listed a template input is read again for
   const listing: RemoteProject = { ...project, templateInputs: ["package-lock.json"] };
   assert.deepEqual((await fresh.setupInputs(listing, { commit: lockedOnce }))?.inputBlobs, { "package-lock.json": await git("rev-parse", `${lockedOnce}:package-lock.json`) });
 });
+
+test("concurrent reads of the same uncached commit share one git fetch", async () => {
+  const fresh = projectMirror({ githubToken: null });
+  const listing: RemoteProject = { ...project, templateInputs: ["package-lock.json"] };
+  const fetches = await fetchesDuring(async () => {
+    const [a, b, c] = await Promise.all([
+      fresh.setupInputs(listing, { commit: lockedOnce }),
+      fresh.setupInputs(listing, { commit: lockedOnce }),
+      fresh.setupInputs(listing, { commit: lockedOnce }),
+    ]);
+    assert.deepEqual(a, b);
+    assert.deepEqual(b, c);
+  });
+  assert.equal(fetches, 1);
+});

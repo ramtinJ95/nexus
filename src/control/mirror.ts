@@ -23,6 +23,7 @@ const keptCommits = 1024;
  */
 export function projectMirror(options: { githubToken: string | null }): ProjectMirror {
   const kept = new Map<string, SetupInputs>();
+  const inFlight = new Map<string, Promise<SetupInputs | null>>();
   // The paths are in the key, so an edit of a project's templateInputs never gets a read made for the old list.
   const keyOf = (url: string, commit: string, paths: readonly string[]) => `${url} ${commit} ${JSON.stringify(paths)}`;
   const keep = (url: string, paths: readonly string[], inputs: SetupInputs) => {
@@ -43,16 +44,35 @@ export function projectMirror(options: { githubToken: string | null }): ProjectM
         const commit = "commit" in ref ? ref.commit : await tipOf(project.repoUrl, ref.branch, env, bounded);
         if (commit === null) return null;
         const paths = project.templateInputs ?? [];
-        const known = kept.get(keyOf(project.repoUrl, commit, paths));
+        const key = keyOf(project.repoUrl, commit, paths);
+        const known = kept.get(key);
         if (known !== undefined) return keep(project.repoUrl, paths, known);
-        const read = await fetchInputs(project.repoUrl, ref, paths, env, bounded);
-        return read === null ? null : keep(project.repoUrl, paths, read);
+        let pending = inFlight.get(key);
+        if (pending === undefined) {
+          const shared = fetchInputs(project.repoUrl, ref, paths, env, AbortSignal.timeout(readTimeoutMs))
+            .then((read) => read === null ? null : keep(project.repoUrl, paths, read))
+            .finally(() => { if (inFlight.get(key) === shared) inFlight.delete(key); });
+          shared.catch(() => {});
+          inFlight.set(key, pending = shared);
+        }
+        return await raceAbort(pending, bounded);
       } catch (err) {
         if (deadline.aborted) throw new Error(`git did not read ${project.repoUrl} within ${readTimeoutMs / 1000} s`);
         throw err;
       }
     },
   };
+}
+
+/** Settles with `work` or rejects with `signal.reason` as soon as `signal` aborts. */
+function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([work, aborted]).finally(() => signal.removeEventListener("abort", onAbort));
 }
 
 /** Null when the remote has no such branch. */
@@ -83,20 +103,26 @@ async function fetchInputs(url: string, ref: { branch: string } | { commit: stri
       if ("branch" in ref && /couldn't find remote ref/.test(fetched.stderr)) return null;
       throw failed(fetch, fetched);
     }
-    const commit = await ok(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
-    // A `<rev>:<path>` name takes no peel suffix, and the ID comes from the tree, so the blob is never fetched.
-    const objectAt = async (path: string): Promise<string | null> => {
-      const read = ["rev-parse", "-q", "--verify", `FETCH_HEAD:${path}`];
-      const found = await git(read);
-      if (found.code !== 0 && found.code !== 1) throw failed(read, found);
-      return found.code === 0 ? found.stdout.trim() : null;
-    };
-    const setupBlob = await objectAt(".nexus/setup");
+    const allPaths = [".nexus/setup", ...paths];
+    const lsTree = ["--literal-pathspecs", "ls-tree", "-z", "FETCH_HEAD", "--", ...allPaths];
+    // One ls-tree reads every path's tree entry without fetching blobs, in parallel with resolving the commit ID.
+    const [commit, treeResult] = await Promise.all([
+      ok(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]),
+      git(lsTree),
+    ]);
+    if (treeResult.code !== 0) throw failed(lsTree, treeResult);
+    const objects = new Map<string, string>();
+    for (const entry of treeResult.stdout.split("\0")) {
+      if (entry === "") continue;
+      const tab = entry.indexOf("\t");
+      if (tab === -1) continue;
+      const sha = entry.slice(0, tab).split(" ")[2];
+      if (sha !== undefined) objects.set(entry.slice(tab + 1), sha);
+    }
+    const setupBlob = objects.get(".nexus/setup") ?? null;
     if (paths.length === 0) return { commit, setupBlob };
-    const entries: [string, string | null][] = [];
-    for (const path of paths) entries.push([path, await objectAt(path)]);
     // fromEntries defines each key, where assignment would call Object.prototype's setter for a path named __proto__.
-    return { commit, setupBlob, inputBlobs: Object.fromEntries(entries) };
+    return { commit, setupBlob, inputBlobs: Object.fromEntries(paths.map((path) => [path, objects.get(path) ?? null])) };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
