@@ -52,6 +52,7 @@ test("nexus login github runs the GitHub App device flow in a terminal, polls to
       async poll() {
         polls++;
         if (polls === 1) return { kind: "pending" };
+        if (polls === 2) throw new Error("GitHub answered the device sign-in poll with HTTP 502");
         return { kind: "complete", credential: { accessToken: "ghu_cli_1", expiresAt: Date.now() + 60_000, refreshToken: "ghr_cli_1" } };
       },
     },

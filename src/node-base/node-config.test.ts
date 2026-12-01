@@ -10,7 +10,13 @@ const example = (name: string) => JSON.parse(readFileSync(new URL(`../../deploy/
 test("the readers take from a config what its schema parses, so deploy and the services agree on each field", () => {
   const control = { ...example("control"), github: { tokenFile: "/etc/nexus/github-token" } };
   const parsed = parseConfig(JSON.stringify(control));
-  assert.deepEqual(controlFields(control, "control.json"), { db: parsed.db, callers: parsed.callers, harnessCredentials: parsed.harness.credentials, githubTokenFile: parsed.github && "tokenFile" in parsed.github ? parsed.github.tokenFile : undefined });
+  assert.deepEqual(controlFields(control, "control.json"), {
+    db: parsed.db,
+    callers: parsed.callers,
+    harnessCredentials: parsed.harness.credentials,
+    githubTokenFile: parsed.github && "tokenFile" in parsed.github ? parsed.github.tokenFile : undefined,
+    githubAppId: parsed.github && "appId" in parsed.github ? parsed.github.appId : undefined,
+  });
   assert.deepEqual(listenAddress(control, "control.json"), { host: parsed.listen.host, port: parsed.listen.port });
 
   const base = example("probe");
@@ -22,7 +28,7 @@ test("the readers take from a config what its schema parses, so deploy and the s
 
 test("a missing file or field reads as undefined, and a field of another kind throws naming the file and the field", () => {
   for (const missing of [null, undefined, {}, { harness: 5, github: null }]) {
-    assert.deepEqual(controlFields(missing, "control.json"), { db: undefined, callers: undefined, harnessCredentials: undefined, githubTokenFile: undefined });
+    assert.deepEqual(controlFields(missing, "control.json"), { db: undefined, callers: undefined, harnessCredentials: undefined, githubTokenFile: undefined, githubAppId: undefined });
   }
   assert.deepEqual(probeFields({ backend: {} }, "probe.json"), { node: undefined, secretsFile: undefined, gitKeyFile: undefined });
   assert.deepEqual(controlFields({ harness: { credentials: null }, callers: null }, "control.json").harnessCredentials, undefined, "a null field takes the default, as `??` gave it");

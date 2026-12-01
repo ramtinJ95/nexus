@@ -12,6 +12,7 @@ export interface ControlFields {
   callers: readonly string[] | undefined;
   harnessCredentials: string | undefined;
   githubTokenFile: string | undefined;
+  githubAppId: string | undefined;
 }
 
 export interface ProbeFields {
@@ -34,6 +35,16 @@ function field(config: unknown, file: string, path: string, kind: Kind): unknown
 }
 
 const text = (config: unknown, file: string, path: string) => field(config, file, path, "string") as string | undefined;
+function stringOrNumber(config: unknown, file: string, path: string): string | undefined {
+  let value = config;
+  for (const key of path.split(".")) {
+    if (typeof value !== "object" || value === null) return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  throw new Error(`${file}'s ${path} is not a string or number`);
+}
 
 export function controlFields(config: unknown, file: string): ControlFields {
   return {
@@ -41,6 +52,7 @@ export function controlFields(config: unknown, file: string): ControlFields {
     callers: field(config, file, "callers", "strings") as string[] | undefined,
     harnessCredentials: text(config, file, "harness.credentials"),
     githubTokenFile: text(config, file, "github.tokenFile"),
+    githubAppId: stringOrNumber(config, file, "github.appId"),
   };
 }
 

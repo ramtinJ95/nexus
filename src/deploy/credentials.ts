@@ -280,7 +280,7 @@ export const system: Host = {
   fetch: (url, init) => fetch(url, init),
 };
 
-export interface Locations { harness: string; secrets: string; gitKey: string; githubWatch: string | undefined; node: string | undefined }
+export interface Locations { harness: string; secrets: string; gitKey: string; githubWatch: string | undefined; githubApp: boolean; node: string | undefined }
 
 /** Where this machine's credentials are: what control.json and probe.json name, or else the stores' files. */
 export async function locations(host: Pick<Host, "read">): Promise<Locations> {
@@ -291,6 +291,7 @@ export async function locations(host: Pick<Host, "read">): Promise<Locations> {
     secrets: probe.secretsFile ?? stores.claude.file,
     gitKey: probe.gitKeyFile ?? stores.gitKey.file,
     githubWatch: control.githubTokenFile,
+    githubApp: control.githubAppId !== undefined,
     node: probe.node,
   };
 }
@@ -378,7 +379,8 @@ export async function provision(role: "control" | "node", host: Host, answers: A
 
   if (here(stores.githubWatch)) {
     const { file } = stores.githubWatch;
-    if (at.githubWatch !== undefined) say(`Left github.tokenFile ${at.githubWatch} in ${configFiles.control} alone.`);
+    if (at.githubApp) say(`Left GitHub App configuration in ${configFiles.control} alone.`);
+    else if (at.githubWatch !== undefined) say(`Left github.tokenFile ${at.githubWatch} in ${configFiles.control} alone.`);
     else if (github !== undefined && githubToken(github) === undefined) {
       const kept = await host.exists(file);
       const watch = await answers.choose({

@@ -182,7 +182,7 @@ function onePylon() {
       await gate;
       if (failing) throw new Error("the logins of bob@example.com cannot be read: EACCES");
       return { claude: bobClaude, github: { token: bobGithub, identity: bobIdentity }, hosts: [], secrets: [] };
-    }, chatgpt: () => ({}) as never },
+    }, chatgpt: () => ({}) as never, refreshGithubApp: async () => ({ kind: "unchanged" as const }) },
     setups: { frozen: async () => ({ files: [], bundle: null }) },
     probes: new Map([[node, { async putPylonSecret(pylon: PylonId, name: string) {
       if (refusing) throw new Error(`PUT /v1/secrets/${name}/pylons/${pylon}: HTTP 503: its running instance was not updated`);
@@ -540,4 +540,17 @@ test("a GitHub App token within ten minutes of expiry is renewed and pushed to i
   assert.equal((await logins.owned(bob)).github, undefined);
   assert.deepEqual(take(), [`${bobRunning} ${githubSignedOut}`, `${bobStopped} ${githubSignedOut}`].sort(), "bob's pylons hold no live token once broken");
   assert.equal((await logins.owned(alice)).github?.token, "ghu_alice_1", "alice is unaffected");
+
+  // Re-sign bob in, confirm live push, then log bob out: his pylons must immediately clear to githubSignedOut.
+  await logins.setGithubApp(bob, { accessToken: "ghu_bob_3", expiresAt: now + 8 * 60 * 60_000, refreshToken: "ghr_bob_3" }, bobIdentity);
+  owners.githubChanged(bob);
+  await owners.close();
+  assert.deepEqual(take(), [`${bobRunning} ghu_bob_3`, `${bobStopped} ghu_bob_3`].sort());
+  await snapshot();
+  assert.deepEqual(take(), []);
+  await logins.remove(bob, "github");
+  owners.githubChanged(bob);
+  await owners.close();
+  assert.deepEqual(take(), [`${bobRunning} ${githubSignedOut}`, `${bobStopped} ${githubSignedOut}`].sort(), "logging out clears bob's running and stopped pylons immediately");
+  assert.equal((await logins.owned(alice)).github?.token, "ghu_alice_1", "alice is still unaffected");
 });

@@ -39,6 +39,8 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
     help: [
       `  nexus login ${tokenKinds.join("|")} < TOKEN`,
       `    store your own token, read from stdin, for your pylons; ${tokenKinds.map((kind) => `${kind}: ${looks[kind].from}`).join("; ")}`,
+      "  nexus login github",
+      "    on an install with a GitHub App, sign in via browser device flow instead of piping a token",
       "  nexus login chatgpt",
       "    sign in to ChatGPT for your Codex sessions: approve the URL it prints in a browser, then paste the address the browser lands on",
     ],
@@ -63,10 +65,18 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
           throw err;
         }
         io.stderr.write(`Open this URL in a browser and enter the code:\n\n  ${started.verificationUri}\n  Code: ${started.userCode}\n\nWaiting for GitHub approval (before ${started.expiresAt})...\n`);
+        const deadlineMs = Date.parse(started.expiresAt);
         let intervalMs = Math.max(0, started.intervalSeconds * 1000);
         for (;;) {
           if (intervalMs > 0) await delay(intervalMs);
-          const polled = await request(api, loginRoutes.pollGithub, {});
+          let polled;
+          try {
+            polled = await request(api, loginRoutes.pollGithub, {});
+          } catch (err) {
+            const transient = err instanceof CliError && (err.kind === "unreachable" || (err.status !== null && err.status >= 500));
+            if (transient && (!Number.isFinite(deadlineMs) || Date.now() < deadlineMs)) continue;
+            throw err;
+          }
           if (polled.status === "complete") {
             return { json: polled.logins, text: `Signed in to GitHub. Your pylons run on this login, and the control plane keeps it fresh.\n${loginsText(polled.logins)}` };
           }

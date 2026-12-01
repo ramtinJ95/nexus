@@ -177,6 +177,10 @@ function login(f: DoctorFacts): Verdict {
 function githubToken(f: DoctorFacts): Verdict {
   const t = f.github;
   if (t.kind === "none") return ok("control.json names no github.tokenFile, so the PR watch, the review loop and landings are off");
+  if (t.kind !== "unread" && t.source === "app") {
+    if (t.kind === "refused") return fail("GitHub refuses the control plane's GitHub App credentials, so the PR watch and review loop fail. Check github in control.json and github.privateKeyFile, then restart nexus-control");
+    return ok("the control plane's GitHub App installation token is valid and renews automatically");
+  }
   const copy = "This is the control plane's token in github.tokenFile. Each node's GH_TOKEN in /etc/nexus/secrets.env, which the pylons get, is another copy this check does not read";
   const renew = `Install a new token in github.tokenFile and restart nexus-control, as deploy/README.md's Control-plane GitHub PR watch says. ${copy}`;
   if (t.kind === "unread") return warn(`GitHub gave no answer about the control plane's token, with a ${t.error} error, so its expiry is unknown. ${copy}`);

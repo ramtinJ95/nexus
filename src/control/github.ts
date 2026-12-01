@@ -69,7 +69,7 @@ export interface GitHubLanding {
  * What GitHub last said of the client's token: `refused` for a 401, which an expired or revoked token gets, and
  * otherwise when it expires, as GitHub's github-authentication-token-expiration header gives it, null without one.
  */
-export type TokenAnswer = { kind: "refused" } | { kind: "accepted"; expiresAt: string | null };
+export type TokenAnswer = { kind: "refused"; source?: "app" } | { kind: "accepted"; expiresAt: string | null; source?: "app" };
 
 /** How old the token's last answer may be before `token()` asks GitHub again. */
 const tokenAnswerMaxAgeMs = 60 * 60_000;

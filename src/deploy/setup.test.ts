@@ -445,6 +445,9 @@ test("--github-watch names the control plane's token file in the control.json on
   assert.deepEqual(control.callers, ["nMac1CNTRL"], "a caller another run admitted meanwhile stays");
   const named = { ...first, control: { ...(first.control as Record<string, Json>), github: { tokenFile: "/srv/token" } } };
   assert.deepEqual(value(files(run(["--github-watch"], named)), paths.control).github, { tokenFile: "/srv/token" });
+  const appConfig = { appId: "123", clientId: "Iv23liTest", installationId: 42, privateKeyFile: "/etc/nexus/github-app.pem" };
+  const withApp = { ...first, control: { ...(first.control as Record<string, Json>), github: appConfig } };
+  assert.deepEqual(value(files(run(["--github-watch"], withApp)), paths.control).github, appConfig, "--github-watch never mixes tokenFile into an existing GitHub App block");
   assert.match(errors(run(["--node", "rj-firebat", "--github-watch"])).join("\n"), /--github-watch is for the control machine/);
 });
 

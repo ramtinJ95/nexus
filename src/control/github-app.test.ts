@@ -81,7 +81,7 @@ test("installationTokenSource mints scoped tokens, caches until 5 minutes before
   assert.equal(mintCount, 1, "concurrent callers share one mint");
   const mintReq = requests.find((r) => r.url.endsWith("/access_tokens"))!;
   assert.deepEqual(mintReq.body, { permissions: { contents: "read", metadata: "read", pull_requests: "write", checks: "read", statuses: "read" } });
-  assert.deepEqual(await source.status(), { kind: "accepted", expiresAt: null });
+  assert.deepEqual(await source.status(), { kind: "accepted", expiresAt: null, source: "app" });
 
   // Still cached 10 minutes before expiry.
   now += 50 * 60_000;
@@ -95,12 +95,36 @@ test("installationTokenSource mints scoped tokens, caches until 5 minutes before
   assert.equal(mintCount, 2);
 });
 
+test("installationTokenSource keeps returning a still-valid cached token if a pre-expiry refresh fails, and fails once expired", async () => {
+  let now = Date.UTC(2026, 11, 1, 12, 0, 0);
+  let failMint = false;
+  const source = installationTokenSource(
+    { appId: "123", installationId: 42, privateKeyPem },
+    async (input) => {
+      if (String(input).endsWith("/app/installations/42")) {
+        return new Response(JSON.stringify({ permissions: { contents: "write", pull_requests: "write", metadata: "read" } }), { status: 200 });
+      }
+      if (failMint) return new Response("{}", { status: 503 });
+      return new Response(JSON.stringify({ token: "ghs_cached_1", expires_at: new Date(now + 60 * 60_000).toISOString() }), { status: 201 });
+    },
+    () => now,
+  );
+  assert.equal(await source.token(), "ghs_cached_1");
+  failMint = true;
+  // Inside 5-min lead window (4 min left): still returns the valid cached token on refresh failure.
+  now += 56 * 60_000;
+  assert.equal(await source.token(), "ghs_cached_1");
+  // Once expired (1 min past): throws the mint failure.
+  now += 5 * 60_000;
+  await assert.rejects(source.token(), /HTTP 503/);
+});
+
 test("installationTokenSource.status reports refused on 401/403/404", async () => {
   const source = installationTokenSource(
     { appId: "123", installationId: 42, privateKeyPem },
     async (input) => new Response("{}", { status: String(input).endsWith("/access_tokens") ? 401 : 404 }),
   );
-  assert.deepEqual(await source.status(), { kind: "refused" });
+  assert.deepEqual(await source.status(), { kind: "refused", source: "app" });
 });
 
 test("githubDeviceFlow handles start, poll (pending, slow_down, complete, denied, non-expiring), and refresh without client_secret", async () => {
@@ -113,6 +137,7 @@ test("githubDeviceFlow handles start, poll (pending, slow_down, complete, denied
     { status: 200, body: { access_token: "ghu_access_1", expires_in: 28800, refresh_token: "ghr_refresh_1", refresh_token_expires_in: 15897600, token_type: "bearer" } },
     { status: 200, body: { access_token: "ghu_access_2", expires_in: 28800, refresh_token: "ghr_refresh_2", refresh_token_expires_in: 15897600, token_type: "bearer" } },
     { status: 200, body: { error: "bad_refresh_token", error_description: "The refresh token passed is incorrect or expired." } },
+    { status: 403, body: { message: "You have exceeded a secondary rate limit" } },
     { status: 503, body: {} },
     { status: 200, body: { access_token: "ghu_no_refresh", token_type: "bearer" } },
   ];
@@ -160,6 +185,12 @@ test("githubDeviceFlow handles start, poll (pending, slow_down, complete, denied
   await assert.rejects(
     flow.refresh("ghr_refresh_2"),
     (err: unknown) => err instanceof GithubRefreshRefused && err.why === "GitHub refused to refresh it with bad_refresh_token" && !err.message.includes("ghr_refresh_2"),
+  );
+
+  // Secondary rate limit 403 is transient (not GithubRefreshRefused).
+  await assert.rejects(
+    flow.refresh("ghr_refresh_2"),
+    (err: unknown) => err instanceof Error && !(err instanceof GithubRefreshRefused) && /HTTP 403/.test(err.message),
   );
 
   // Transient 503 throws generic Error (not GithubRefreshRefused).

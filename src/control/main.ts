@@ -155,6 +155,9 @@ export function parseConfig(text: string): ControlPlaneConfig {
   if (people === undefined && callers === undefined) throw new Error("invalid control plane config: callers is required without people");
   const devices = [...callers === undefined ? [] : ["callers"], ...deployers === undefined ? [] : ["deployers"]];
   if (people !== undefined && devices.length > 0) throw new Error(`invalid control plane config: people admits callers by tailnet login, so ${devices.join(" and ")} must be absent`);
+  if (people === undefined && result.data.github !== undefined && "appId" in result.data.github) {
+    throw new Error("invalid control plane config: github App configuration requires people (a shared install)");
+  }
   return result.data;
 }
 

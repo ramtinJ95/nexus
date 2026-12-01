@@ -2,8 +2,10 @@
  * GitHub App credentials for a shared install:
  *
  * 1. Installation tokens for the control plane's own GitHub client and template mirror: signed with the App's RSA
- *    private key as a short-lived RS256 JWT and scoped to read access plus pull-request label writes — never
- *    `contents: write`, so the control plane holds no token that can merge or push.
+ *    private key as a short-lived RS256 JWT. Each minted installation token requests only read scopes plus
+ *    pull-request writes for labels (never `contents: write`), so the control plane's API calls cannot push or merge.
+ *    Note that when a single App also serves engineers' user tokens (requiring `contents: write` on the App itself),
+ *    the PEM key itself can mint wider tokens; key-level separation would require a second read-only App.
  * 2. OAuth Device Flow for each engineer (`nexus login github`), plus 8-hour user access token renewal using the
  *    rotating refresh token (no client_secret is required for tokens minted through the Device Flow).
  *
@@ -189,11 +191,18 @@ export function installationTokenSource(
   }
 
   async function current(): Promise<{ token: string; expiresAtMs: number }> {
-    if (cached !== null && cached.expiresAtMs - clock() > installationRefreshLeadMs) return cached;
+    const now = clock();
+    if (cached !== null && cached.expiresAtMs - now > installationRefreshLeadMs) return cached;
     if (inFlight === null) {
       inFlight = mint().finally(() => { inFlight = null; });
     }
-    return inFlight;
+    try {
+      return await inFlight;
+    } catch (err) {
+      // Inside the pre-expiry lead window, keep serving a still-valid cached token rather than failing requests early.
+      if (cached !== null && cached.expiresAtMs > clock()) return cached;
+      throw err;
+    }
   }
 
   return {
@@ -204,10 +213,10 @@ export function installationTokenSource(
       try {
         await current();
         // Installation tokens live 1 hour and renew automatically from the App key, so report no static expiry to doctor.
-        return { kind: "accepted", expiresAt: null };
+        return { kind: "accepted", expiresAt: null, source: "app" };
       } catch (err) {
         const status = (err as { status?: unknown }).status;
-        if (status === 401 || status === 403 || status === 404) return { kind: "refused" };
+        if (status === 401 || status === 403 || status === 404) return { kind: "refused", source: "app" };
         throw err;
       }
     },
@@ -350,7 +359,11 @@ export function githubDeviceFlow(
         signal: AbortSignal.timeout(15_000),
         redirect: "error",
       });
-      if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+      // Only 400/401 HTTP statuses (or explicit permanent OAuth error codes below) indicate a permanently dead grant;
+      // 403/429 can be transient GitHub secondary rate limits and should retry on the next pass.
+      // Note: if a refresh times out after GitHub already rotated the refresh token, the next attempt will receive
+      // `bad_refresh_token` and mark the login broken (inherent to single-use rotating refresh tokens).
+      if (res.status === 400 || res.status === 401) {
         await res.body?.cancel();
         throw new GithubRefreshRefused(`GitHub refused to refresh it with ${res.status}`);
       }
