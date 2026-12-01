@@ -154,6 +154,13 @@ export const actionSchema = z.discriminatedUnion("action", [
 		cwd: cwd.optional(),
 		timeoutMs: waitMs,
 	}),
+	/** Bounded direct sandboxd exec as `user` with timeout watchdog (for fast read-only probe fact reads). */
+	z.strictObject({
+		action: z.literal("direct-exec"),
+		...identity,
+		argv: z.array(z.string()).min(1),
+		timeoutMs: waitMs,
+	}),
 	z.strictObject({
 		action: z.literal("exec-status"),
 		...identity,
@@ -307,6 +314,7 @@ export const actions = {
 	shell: { reply: z.looseObject({ access: z.strictObject({ user: z.string(), port: z.number().int(), identityFile: z.string() }) }), beside: false },
 	destroy: { reply: ignored, beside: false },
 	exec: { reply: execReply, beside: true },
+	"direct-exec": { reply: z.object({ exitCode: z.number().int(), output: z.string(), truncated: z.boolean() }), beside: true },
 	"exec-status": { reply: execReply, beside: true },
 	"exec-kill": { reply: ignored, beside: true },
 	"write-files": { reply: ignored, beside: true },

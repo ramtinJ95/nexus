@@ -437,3 +437,39 @@ test("qcow2VirtualSizeBytes and rootfsOptionsFor skip redundant resize when resu
 	assert.equal(qcow2VirtualSizeBytes(bad), null);
 	assert.deepEqual(rootfsOptionsFor(10, bad), { mode: "cow", size: "10G" }, "unreadable header falls back safely");
 });
+
+test("direct-exec runs as user via timeout+setpriv with bounded 64 KiB output and timeout detection", async () => {
+	const { directAsUser } = await import("./guest.ts");
+	const calls: { argv: string[]; env: Record<string, string> | undefined }[] = [];
+	let mode: "ok" | "big" | "timeout" = "ok";
+	const vm = {
+		async exec(argv: string[], opts?: { env?: Record<string, string>; stdout?: NodeJS.WritableStream; stderr?: NodeJS.WritableStream }) {
+			calls.push({ argv, env: opts?.env });
+			if (mode === "timeout") return { exitCode: 124, stdout: "", stderr: "" };
+			if (mode === "big") {
+				opts?.stdout?.write(Buffer.alloc(70_000, 0x61));
+				opts?.stderr?.write(Buffer.from("err"));
+			} else {
+				opts?.stdout?.write(Buffer.from("hello\n"));
+				opts?.stderr?.write(Buffer.from("warn\n"));
+			}
+			opts?.stdout?.end();
+			opts?.stderr?.end();
+			return { exitCode: 0, stdout: "", stderr: "" };
+		},
+	} as unknown as import("@earendil-works/gondolin").VM;
+
+	const ok = await directAsUser(vm, ["cat", "/proc/net/tcp"], 3000);
+	assert.deepEqual(ok, { exitCode: 0, output: "hello\nwarn\n", truncated: false });
+	assert.deepEqual(calls[0]!.argv, ["timeout", "-k", "1", "3", "setpriv", "--reuid=user", "--regid=user", "--init-groups", "--", "cat", "/proc/net/tcp"]);
+	assert.equal(calls[0]!.env?.HOME, "/home/user");
+	assert.equal(calls[0]!.env?.USER, "user");
+
+	mode = "big";
+	const big = await directAsUser(vm, ["cat", "/dev/zero"], 1500);
+	assert.equal(big.truncated, true);
+	assert.equal(big.output.length, 65536);
+
+	mode = "timeout";
+	await assert.rejects(directAsUser(vm, ["sleep", "10"], 1000), /timed out after 1000 ms/);
+});

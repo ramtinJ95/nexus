@@ -53,32 +53,32 @@ type LauncherOf<H extends SessionHarness> = Takes<H>["resume"] extends false ? n
  * token is the chatgpt login's placeholder, which the host swaps for the real token toward api.openai.com only. With no
  * refresh token and an expiry in 2100, pi never tries a refresh.
  */
-const piChatgptLogin = `
-const fs = require("node:fs");
-const path = require("node:path");
-const dir = path.join(process.env.HOME, ".pi", "agent");
-const file = path.join(dir, "auth.json");
-const access = process.env.${chatgptTokenGrant.name};
-if (!access) {
-  console.log("pi: ${chatgptTokenGrant.name} is not set, so ~/.pi/agent/auth.json is left as it is");
-  process.exit(1);
-}
-let auth = {};
-try {
-  auth = JSON.parse(fs.readFileSync(file, "utf8"));
-} catch (error) {
-  if (error.code !== "ENOENT") auth = null;
-}
-if (auth === null || typeof auth !== "object" || Array.isArray(auth)) {
-  console.log("pi: ~/.pi/agent/auth.json is not a readable JSON object, so it is left as it is");
-  process.exit(1);
-}
-auth.openai = { type: "oauth", access, refresh: "", expires: 4102444800000 };
-fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-fs.writeFileSync(file + ".nexus-tmp", JSON.stringify(auth, null, 2) + "\\n", { mode: 0o600 });
-fs.renameSync(file + ".nexus-tmp", file);
-console.log("pi: signed in to ChatGPT as its openai provider");
-`;
+const piChatgptLogin = [
+  "import json,os,sys",
+  "d=os.path.join(os.environ['HOME'],'.pi','agent')",
+  "f=os.path.join(d,'auth.json')",
+  `a=os.environ.get(${JSON.stringify(chatgptTokenGrant.name)})`,
+  "if not a:",
+  ` print(${JSON.stringify(`pi: ${chatgptTokenGrant.name} is not set, so ~/.pi/agent/auth.json is left as it is`)})`,
+  " sys.exit(1)",
+  "auth={}",
+  "try:",
+  " with open(f,'r',encoding='utf-8') as fh: auth=json.load(fh)",
+  "except FileNotFoundError: pass",
+  "except Exception: auth=None",
+  "if not isinstance(auth,dict):",
+  ` print("pi: ~/.pi/agent/auth.json is not a readable JSON object, so it is left as it is")`,
+  " sys.exit(1)",
+  "auth['openai']={'type':'oauth','access':a,'refresh':'','expires':4102444800000}",
+  "os.makedirs(d,mode=0o700,exist_ok=True)",
+  "os.chmod(d,0o700)",
+  "tmp=f+'.nexus-tmp'",
+  "fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)",
+  "with os.fdopen(fd,'w',encoding='utf-8') as fh: fh.write(json.dumps(auth,indent=2)+'\\n')",
+  "os.chmod(tmp,0o600)",
+  "os.replace(tmp,f)",
+  `print("pi: signed in to ChatGPT as its openai provider")`,
+].join("\n");
 
 /**
  * Claude's SessionStart hook: labels its terminal with the session it runs, as it starts and after a /clear or a
@@ -114,7 +114,7 @@ const table = {
     flags: [],
     sessionFlags: ["--session"],
     sessionLabel: "pi.session_file",
-    login: `node -e ${q(piChatgptLogin)}`,
+    login: `python3 -S -c ${q(piChatgptLogin)}`,
     oneTerminal: false,
   },
   shell: null,
@@ -129,7 +129,10 @@ export const claudeCode: Launcher = table["claude-code"];
  * the same ID instead.
  */
 async function claudeResume(guest: Guest, id: string): Promise<{ args: readonly string[]; hasHistory: boolean }> {
-  const { exitCode, output } = await guest.exec(["sh", "-c", onClaudeTranscript(":", 1), id, claudeProjects], { cwd: home, timeoutMs: callTimeoutMs });
+  const argv = ["sh", "-c", onClaudeTranscript(":", 1), id, claudeProjects];
+  const { exitCode, output } = guest.directExec !== undefined
+    ? await guest.directExec(argv, { timeoutMs: callTimeoutMs })
+    : await guest.exec(argv, { cwd: home, timeoutMs: callTimeoutMs });
   if (exitCode === 0) return { args: ["--resume", id], hasHistory: true };
   if (exitCode === 1) return { args: ["--session-id", id], hasHistory: false };
   throw new Error(`looking for Claude Code transcript ${id} failed with exit ${exitCode}: ${output}`);

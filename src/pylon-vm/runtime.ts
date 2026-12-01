@@ -10,6 +10,7 @@ import { setupExited, type Action, type BootSpec, type SandboxRecord } from "./c
 import {
 	checked,
 	direct,
+	directAsUser,
 	freeReservedSlots,
 	notAnswering,
 	readGuestFile,
@@ -693,6 +694,8 @@ export class SandboxRuntime {
 					),
 					action.timeoutMs,
 				);
+			case "direct-exec":
+				return directAsUser(vm, action.argv, action.timeoutMs);
 			case "exec-status":
 				return this.processes!.status(action.pid, action.timeoutMs);
 			case "exec-kill":
