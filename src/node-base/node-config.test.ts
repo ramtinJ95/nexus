@@ -10,7 +10,7 @@ const example = (name: string) => JSON.parse(readFileSync(new URL(`../../deploy/
 test("the readers take from a config what its schema parses, so deploy and the services agree on each field", () => {
   const control = { ...example("control"), github: { tokenFile: "/etc/nexus/github-token" } };
   const parsed = parseConfig(JSON.stringify(control));
-  assert.deepEqual(controlFields(control, "control.json"), { db: parsed.db, callers: parsed.callers, harnessCredentials: parsed.harness.credentials, githubTokenFile: parsed.github?.tokenFile });
+  assert.deepEqual(controlFields(control, "control.json"), { db: parsed.db, callers: parsed.callers, harnessCredentials: parsed.harness.credentials, githubTokenFile: parsed.github && "tokenFile" in parsed.github ? parsed.github.tokenFile : undefined });
   assert.deepEqual(listenAddress(control, "control.json"), { host: parsed.listen.host, port: parsed.listen.port });
 
   const base = example("probe");

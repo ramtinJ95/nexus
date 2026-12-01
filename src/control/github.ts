@@ -92,13 +92,18 @@ const changedFile = (f: FileEntry): ChangedFile => ({ path: f.filename, previous
  * Each resource has its own ETag: a PR's ETag says nothing about its checks or comments. The cache keeps the resources
  * read most recently, and drops a PR's commit resources once its head moves, since nothing reads them again.
  */
-export function githubClient(token: string, request: typeof fetch = fetch, clock: () => number = Date.now): GitHub & GitHubLanding & { token(): Promise<TokenAnswer> } {
+export function githubClient(
+  token: string | (() => Promise<string>),
+  request: typeof fetch = fetch,
+  clock: () => number = Date.now,
+  tokenStatus?: () => Promise<TokenAnswer>,
+): GitHub & GitHubLanding & { token(): Promise<TokenAnswer> } {
   let answer: { at: number; value: TokenAnswer } | null = null;
   const cache = new Map<string, { etag: string | null; value: unknown; next: string | null }>();
   /** Each open PR's head at its last read, by repository and number. */
   const heads = new Map<string, string>();
   let retryAt = 0;
-  const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+  const baseHeaders = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
   function limited(response: Response) {
     const retryAfter = response.headers.get("retry-after");
     const exhausted = response.headers.get("x-ratelimit-remaining") === "0";
@@ -115,7 +120,8 @@ export function githubClient(token: string, request: typeof fetch = fetch, clock
   /** No request goes out while a rate limit lasts, and none follows a redirect away from GitHub. */
   async function call(path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
     if (clock() < retryAt) throw Object.assign(new Error("GitHub is waiting for its rate limit"), { code: "rate-limited" });
-    const response = await request(`https://api.github.com${path}`, { ...init, headers: { ...headers, ...init.headers }, signal: AbortSignal.timeout(30_000), redirect: "error" });
+    const bearer = typeof token === "string" ? token : await token();
+    const response = await request(`https://api.github.com${path}`, { ...init, headers: { Authorization: `Bearer ${bearer}`, ...baseHeaders, ...init.headers }, signal: AbortSignal.timeout(30_000), redirect: "error" });
     noteToken(response);
     return response;
   }
@@ -173,6 +179,7 @@ export function githubClient(token: string, request: typeof fetch = fetch, clock
   return {
     /** The token's last answer, asking GitHub's rate limit, which costs none of it, when no call had one in the last hour. */
     async token() {
+      if (tokenStatus !== undefined) return tokenStatus();
       if (answer === null || clock() - answer.at >= tokenAnswerMaxAgeMs) {
         try {
           const response = await call("/rate_limit");
@@ -282,7 +289,11 @@ export function githubClient(token: string, request: typeof fetch = fetch, clock
  * The control plane's client, and apart from it the writes a landing makes. A shared install keeps no landing, so
  * nothing the control plane hands its passes or routes can merge or update a branch.
  */
-export function controlGitHub(token: string, people: People): { github: GitHub & { token(): Promise<TokenAnswer> }; landing: GitHubLanding | null } {
-  const { update, merge, ...github } = githubClient(token);
+export function controlGitHub(
+  token: string | (() => Promise<string>),
+  people: People,
+  tokenStatus?: () => Promise<TokenAnswer>,
+): { github: GitHub & { token(): Promise<TokenAnswer> }; landing: GitHubLanding | null } {
+  const { update, merge, ...github } = githubClient(token, fetch, Date.now, tokenStatus);
   return { github, landing: people.shared ? null : { update, merge } };
 }

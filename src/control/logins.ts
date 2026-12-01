@@ -17,6 +17,7 @@ import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
 import { loginKinds, type BrokenLogin, type LoginKind, type Logins, type TokenKind } from "../contract/logins.ts";
 import type { Own, OwnSecret } from "../contract/own.ts";
 import { tokenChecks } from "../deploy/credentials.ts";
+import { githubRefreshLeadMs, GithubRefreshRefused, type GithubOAuthCredential } from "./github-app.ts";
 import { Refusal } from "./refusal.ts";
 
 /**
@@ -24,7 +25,15 @@ import { Refusal } from "./refusal.ts";
  * their last sign-in, and why it broke, if a refresh was refused for good.
  */
 interface ChatgptStored { deviceId: string; credential?: Credential; broken?: BrokenLogin }
-type Stored = Partial<Record<TokenKind, string>> & { chatgpt?: ChatgptStored; gitIdentity?: GitIdentity; hosts?: string[]; secrets?: Record<string, { hosts: string[]; value: string }> };
+/**
+ * A person's GitHub App OAuth login: the expiring 8-hour access token, its rotating refresh token, and why it broke if
+ * GitHub refused a refresh for good.
+ */
+interface GithubAppStored { credential: GithubOAuthCredential; broken?: BrokenLogin }
+type Stored = Partial<Record<TokenKind, string>> & { chatgpt?: ChatgptStored; githubApp?: GithubAppStored; gitIdentity?: GitIdentity; hosts?: string[]; secrets?: Record<string, { hosts: string[]; value: string }> };
+
+/** Result of one scheduled refresh check for a person's GitHub App login. */
+export type GithubRefreshOutcome = { kind: "unchanged" } | { kind: "refreshed" } | { kind: "broken"; why: string };
 
 /** A login as it is set. A GitHub token comes with the name and address of the account GitHub says it belongs to. */
 export type Login = { kind: "claude"; token: string } | { kind: "github"; token: string; identity: GitIdentity };
@@ -35,7 +44,7 @@ export interface OwnedSecret extends OwnSecret { value: string }
  * A person's logins as their pylons get them, and the hosts and secrets they added. A GitHub login stored before it kept
  * an identity counts as missing. `chatgpt` is the access token of a ChatGPT login that is not broken.
  */
-export interface Owned { claude?: string; github?: { token: string; identity: GitIdentity }; chatgpt?: string; hosts: readonly string[]; secrets: readonly OwnedSecret[] }
+export interface Owned { claude?: string; github?: { token: string; identity: GitIdentity }; githubBroken?: true; chatgpt?: string; hosts: readonly string[]; secrets: readonly OwnedSecret[] }
 
 /** How many hosts and secrets one person may add for their own pylons. */
 export const ownCaps = { hosts: 64, secrets: 32 } as const;
@@ -59,6 +68,16 @@ export interface LoginStore {
    * refresh OpenAI refuses for good marks the login broken in the same turn, and a broken login reads as none.
    */
   chatgpt(person: Person): CredentialStore;
+  /**
+   * Stores a GitHub App OAuth credential and git identity inside the person's turn, clearing any static PAT or broken
+   * state. Writes atomically with fsync so a power loss cannot restore a rotated refresh token.
+   */
+  setGithubApp(person: Person, credential: GithubOAuthCredential, identity: GitIdentity): Promise<void>;
+  /**
+   * Refreshes the person's GitHub App login inside their turn when within `leadMs` of expiry. Permanent refusals mark
+   * the login broken atomically; transient errors leave the stored login untouched and rethrow.
+   */
+  refreshGithubApp(person: Person, refresh: (refreshToken: string) => Promise<GithubOAuthCredential>, nowMs?: number, leadMs?: number): Promise<GithubRefreshOutcome>;
   /** For the control plane's own use at a thread's start and handoff. No route, log line or refusal carries what it reads. */
   owned(person: Person): Promise<Owned>;
   /** The hosts and the secrets' names and hosts the person added, never a value. */
@@ -196,21 +215,37 @@ export function loginStore(dir: string, writes: Partial<Writes> = {}): LoginStor
     ({ ...stored, chatgpt: { deviceId: stored.chatgpt?.deviceId ?? randomUUID(), ...change } });
 
   return {
-    set: (person, login) => change(person, (stored) => login.kind === "github"
-      ? { ...stored, github: login.token, gitIdentity: login.identity } : { ...stored, claude: login.token }),
+    set: (person, login) => change(person, (stored) => {
+      if (login.kind === "claude") return { ...stored, claude: login.token };
+      const { githubApp: _, ...rest } = stored;
+      return { ...rest, github: login.token, gitIdentity: login.identity };
+    }),
     remove: (person, kind) => change(person, (stored) => {
       if (kind === "chatgpt") return stored.chatgpt === undefined ? stored : { ...stored, chatgpt: { deviceId: stored.chatgpt.deviceId } };
       const { [kind]: _, ...rest } = stored;
-      if (kind === "github") delete rest.gitIdentity;
+      if (kind === "github") {
+        delete rest.gitIdentity;
+        delete rest.githubApp;
+      }
       return rest;
     }),
     async kinds(person) {
       const stored = await read(person);
-      return Object.fromEntries(loginKinds.map((kind) => [kind, kind === "chatgpt" ? stored.chatgpt?.credential !== undefined : typeof stored[kind] === "string"])) as Record<LoginKind, boolean>;
+      return Object.fromEntries(loginKinds.map((kind) => [
+        kind,
+        kind === "chatgpt"
+          ? stored.chatgpt?.credential !== undefined
+          : kind === "github"
+            ? stored.githubApp !== undefined || typeof stored.github === "string"
+            : typeof stored[kind] === "string",
+      ])) as Record<LoginKind, boolean>;
     },
     async broken(person) {
-      const { chatgpt } = await read(person);
-      return chatgpt?.credential !== undefined && chatgpt.broken !== undefined ? { chatgpt: chatgpt.broken } : {};
+      const { chatgpt, githubApp } = await read(person);
+      return {
+        ...chatgpt?.credential !== undefined && chatgpt.broken !== undefined ? { chatgpt: chatgpt.broken } : {},
+        ...githubApp?.broken !== undefined ? { github: githubApp.broken } : {},
+      };
     },
     chatgptDevice: (person) => turn(person, async (stored) => {
       if (stored.chatgpt !== undefined) return { stored: null, result: stored.chatgpt.deviceId };
@@ -218,6 +253,23 @@ export function loginStore(dir: string, writes: Partial<Writes> = {}): LoginStor
       return { stored: made, result: made.chatgpt!.deviceId };
     }),
     signedIn: (person, exchange) => turn(person, async (stored) => ({ stored: chatgptOf(stored, { credential: await exchange() }), result: undefined })),
+    setGithubApp: (person, credential, identity) => change(person, (stored) => {
+      const { github: _, ...rest } = stored;
+      return { ...rest, githubApp: { credential }, gitIdentity: identity };
+    }),
+    refreshGithubApp: (person, refresh, nowMs = Date.now(), leadMs = githubRefreshLeadMs) => turn<GithubRefreshOutcome>(person, async (stored) => {
+      const current = stored.githubApp;
+      if (current === undefined || current.broken !== undefined) return { stored: null, result: { kind: "unchanged" } };
+      if (current.credential.expiresAt - nowMs > leadMs) return { stored: null, result: { kind: "unchanged" } };
+      try {
+        const next = await refresh(current.credential.refreshToken);
+        return { stored: { ...stored, githubApp: { credential: next } }, result: { kind: "refreshed" } };
+      } catch (err) {
+        if (!(err instanceof GithubRefreshRefused)) throw err;
+        const broken: BrokenLogin = { at: new Date(nowMs).toISOString(), why: err.why };
+        return { stored: { ...stored, githubApp: { credential: current.credential, broken } }, result: { kind: "broken", why: err.why } };
+      }
+    }),
     chatgpt(person) {
       return {
         read: async () => usable((await read(person)).chatgpt),
@@ -240,10 +292,15 @@ export function loginStore(dir: string, writes: Partial<Writes> = {}): LoginStor
       };
     },
     async owned(person) {
-      const { claude, github, gitIdentity, chatgpt, hosts = [], secrets = {} } = await read(person);
+      const { claude, github, githubApp, gitIdentity, chatgpt, hosts = [], secrets = {} } = await read(person);
       const access = usable(chatgpt);
+      const githubToken = githubApp !== undefined
+        ? (githubApp.broken === undefined ? githubApp.credential.accessToken : undefined)
+        : typeof github === "string" ? github : undefined;
       return {
-        ...typeof claude === "string" ? { claude } : {}, ...typeof github === "string" && gitIdentity !== undefined ? { github: { token: github, identity: gitIdentity } } : {},
+        ...typeof claude === "string" ? { claude } : {},
+        ...githubToken !== undefined && gitIdentity !== undefined ? { github: { token: githubToken, identity: gitIdentity } } : {},
+        ...githubApp?.broken !== undefined ? { githubBroken: true as const } : {},
         ...access?.type === "oauth" ? { chatgpt: access.access } : {},
         hosts, secrets: Object.entries(secrets).map(([name, { hosts, value }]) => ({ name, hosts, value })).sort(byName),
       };

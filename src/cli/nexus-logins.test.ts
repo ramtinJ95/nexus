@@ -1,8 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { main } from "./main.ts";
 import { setup } from "../test-support/cli-kit.ts";
+import { loginStore } from "../control/logins.ts";
+import { githubLogins } from "../control/api/login-routes.ts";
+import { GithubRefreshRefused } from "../control/github-app.ts";
+import type { Person } from "../ids.ts";
 
 const token = "sk-ant-oat01-made-up-0000";
 
@@ -29,4 +36,51 @@ test("login refuses a terminal's stdin, an empty one, and a kind it does not kno
   assert.match((await s.nexus(["login", "github"], undefined, "\n")).stderr, /read no token from stdin/);
   assert.match((await s.nexus(["login", "codex"], undefined, token)).stderr, /no login codex: the logins are claude, github/);
   assert.deepEqual(JSON.parse((await s.nexus(["logins", "--json"])).stdout).set, { claude: false, github: false, chatgpt: false });
+});
+
+test("nexus login github runs the GitHub App device flow in a terminal, polls to completion, and nexus logins names a broken GitHub login", async (t) => {
+  const storeDir = await mkdtemp(join(tmpdir(), "nexus-cli-ghapp-"));
+  t.after(() => rm(storeDir, { recursive: true, force: true }));
+  const logins = loginStore(storeDir);
+  let polls = 0;
+  const ghLogins = githubLogins({
+    logins,
+    flow: {
+      async start() {
+        return { deviceCode: "dc_cli", userCode: "WXYZ-9876", verificationUri: "https://github.com/login/device", expiresAtMs: Date.now() + 600_000, intervalSeconds: 0 };
+      },
+      async poll() {
+        polls++;
+        if (polls === 1) return { kind: "pending" };
+        return { kind: "complete", credential: { accessToken: "ghu_cli_1", expiresAt: Date.now() + 60_000, refreshToken: "ghr_cli_1" } };
+      },
+    },
+    githubIdentity: async () => ({ name: "Operator", email: "1+op@users.noreply.github.com" }),
+    changed() {},
+  });
+  t.after(() => ghLogins.close());
+  const s = await setup(t, { logins, githubLogins: ghLogins });
+
+  const stdin = Object.assign(new PassThrough(), { isTTY: true });
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  let out = "";
+  let err = "";
+  stdout.on("data", (c: Buffer) => { out += c.toString(); });
+  stderr.on("data", (c: Buffer) => { err += c.toString(); });
+
+  assert.equal(await main(["login", "github"], { stdin, stdout, stderr, env: s.env() }), 0, err);
+  assert.match(err, /https:\/\/github\.com\/login\/device/);
+  assert.match(err, /Code: WXYZ-9876/);
+  assert.match(out, /Signed in to GitHub\./);
+  assert.match(out, /github\s+set/);
+  assert.ok(!`${out}${err}`.includes("ghu_cli_1") && !`${out}${err}`.includes("ghr_cli_1"));
+
+  // Mark the GitHub login broken via a permanently refused refresh and check `nexus logins` names it.
+  await logins.refreshGithubApp("operator" as Person, async () => {
+    throw new GithubRefreshRefused("GitHub refused to refresh it with bad_refresh_token");
+  }, Date.now());
+  const listed = await s.nexus(["logins"]);
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.match(listed.stdout, /github\s+broken since .+, as GitHub refused to refresh it with bad_refresh_token\. Run nexus login github/);
 });

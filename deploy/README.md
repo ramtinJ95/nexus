@@ -142,7 +142,36 @@ nexus logout github
 
 `nexus login` reads the token from stdin and refuses a terminal, so the token never shows on screen. `nexus logins` says which kinds are set, and no route or command prints a stored token. Each person's tokens are one file in `people/` beside `harness-credentials.json`, `/var/lib/nexus-control/people/` by default, mode 0600 and owned by `nexus-control`. On an install without `people` in `control.json`, the one person is `operator`, whatever device they call from. Only a person may call these routes, never a node, a pylon or the control plane's own machine, and a person reaches only their own file. The daily backup does not copy `people/`, so after a restore each person runs `nexus login` again.
 
-A person's GitHub token is a fine-grained token for the repositories their projects use, with these repository permissions and no others:
+A person's GitHub token is either a GitHub App OAuth login (preferred on a shared install) or a fine-grained personal access token.
+
+#### GitHub App on a shared install
+
+With a GitHub App configured in `/etc/nexus/control.json`, engineers sign in once in a browser and no long-lived personal access token is stored:
+
+```json
+"github": {
+  "appId": "123456",
+  "clientId": "Iv23li...",
+  "installationId": 98765432,
+  "privateKeyFile": "/etc/nexus/github-app.pem"
+}
+```
+
+Put the App's PEM private key at `/etc/nexus/github-app.pem` owned by `root:nexus-control`, mode `0640`. Register the App with:
+
+- **Device flow:** enabled.
+- **Expire user authorization tokens:** enabled (8-hour user tokens with rotating refresh tokens).
+- **Webhook:** disabled.
+- **Repository permissions:** Contents (read and write), Pull requests (read and write), Metadata (read), and optionally Checks (read) and Commit statuses (read) for PR check watch. Do not request Workflows, Administration, Actions, Secrets, Members, or any organisation permissions.
+
+With `github` configured as an App:
+
+- The control plane mints its own 1-hour installation tokens scoped strictly to read access (`contents: read`, `metadata: read`, plus `checks: read` / `statuses: read` when granted) and pull-request label writes (`pull_requests: write`) — never `contents: write`, so the control plane holds no token that can push or merge.
+- Each engineer runs `nexus login github` in a terminal, opens the verification URL in a browser, and enters the one-time code. The control plane stores their rotating refresh token, renews each 8-hour access token within 10 minutes of expiry, and pushes the fresh token live to that person's running pylons. If a refresh is permanently refused, `nexus logins` marks `github` as broken until they run `nexus login github` again.
+
+#### Fine-grained personal access tokens (without a GitHub App)
+
+Without a GitHub App in `control.json`, a person's GitHub token is a fine-grained token for the repositories their projects use, with these repository permissions and no others:
 
 - Contents: read and write.
 - Pull requests: read and write.
@@ -618,7 +647,7 @@ The control role installs `nexus-backup.timer`, which runs `nexus-backup.service
 | `registry.db` | `db` in `control.json`, `/var/lib/nexus-control/registry.db` | SQLite's `VACUUM INTO` from a read-only connection, so the copy is one consistent snapshot of the live database |
 | `harness.sqlite` | `harness.storage`, `/var/lib/nexus-control/harness.sqlite` | the same |
 | `harness-credentials.json` | `harness.credentials`, `/var/lib/nexus-control/harness-credentials.json` | its bytes as they are |
-| `github-token` | `github.tokenFile`, only when it lies outside `/etc/nexus` | its bytes as they are |
+| `github-token` / `github-app-key` | `github.tokenFile` or `github.privateKeyFile`, only when it lies outside `/etc/nexus` | its bytes as they are |
 | `people/<path>` | every file under `people` beside `harness.credentials`, `/var/lib/nexus-control/people`, at any depth: each person's logins, hosts and secrets in `<person>.json` | its bytes as they are, the whole folder at one moment |
 | `setups/<path>` | every file under `setups` beside it, `/var/lib/nexus-control/setups`: each person's synced setup in `<person>.json` and their bundle in `<person>.bundles/<id>.json.gz` | the same |
 | `etc/<path>` | every file under `/etc/nexus`: `control.json`, `control-plane.json`, `probe.json`, `deployer.json` with the deployer's token, `secrets.env`, `github-token`, `git_ed25519`, `git_known_hosts` | its bytes as they are |

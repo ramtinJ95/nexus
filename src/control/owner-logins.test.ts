@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { dir, image, observeNode, testApi } from "../test-support/api-kit.ts";
 import { testObservation } from "../test-support/kit.ts";
 import { loginStore } from "./logins.ts";
-import { chatgptSignedOut, ownerLogins } from "./owner-logins.ts";
+import { chatgptSignedOut, githubSignedOut, ownerLogins } from "./owner-logins.ts";
+import { GithubRefreshRefused, type GithubOAuthCredential } from "./github-app.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
 import { networkOptions } from "../pylon-vm/network.ts";
@@ -453,4 +454,90 @@ test("a logout while a refreshed token is on its way reaches the pylons of an ow
   for (let i = 0; i < 3; i++) await p.snapshot();
   const last = new Map(p.handed().map((put) => put.split(" ") as [string, string]));
   assert.deepEqual(Object.fromEntries(last), { [p.pylons.bobRunning]: chatgptSignedOut, [p.pylons.bobStopped]: chatgptSignedOut });
+});
+
+test("a GitHub App token within ten minutes of expiry is renewed and pushed to its owner's pylons only, and a failed renewal marks it broken and clears the owner's pylons", async (t) => {
+  const baseNow = Date.UTC(2026, 11, 1, 12, 0, 0);
+  let now = baseNow;
+  const node = "n1" as NodeName;
+  const bobRunning = "pylon-bob-run" as PylonId;
+  const bobStopped = "pylon-bob-stop" as PylonId;
+  const aliceRunning = "pylon-alice-run" as PylonId;
+  const row = (pylonId: PylonId, owner: Person) => ({
+    thread: { owner, status: "active" },
+    pylon: { pylonId, boot: { network: { secrets: [ownerGrants.claude, ownerGrants.github, ownerGrants.chatgpt] } } },
+  });
+  const rows = [row(bobRunning, bob), row(bobStopped, bob), row(aliceRunning, alice)];
+  const logins = loginStore(join(dir, randomUUID()));
+  await logins.set(alice, { kind: "claude", token: "sk-ant-oat01-alice-made-up" });
+  await logins.set(bob, { kind: "claude", token: "sk-ant-oat01-bob-made-up" });
+  await logins.setGithubApp(alice, { accessToken: "ghu_alice_1", expiresAt: baseNow + 60 * 60_000, refreshToken: "ghr_alice_1" }, { name: "Alice", email: "1+alice@users.noreply.github.com" });
+  await logins.setGithubApp(bob, { accessToken: "ghu_bob_1", expiresAt: baseNow + 5 * 60_000, refreshToken: "ghr_bob_1" }, bobIdentity);
+
+  const ghPuts: string[] = [];
+  const logged: string[] = [];
+  const refreshCalls: string[] = [];
+  let nextRefresh: (rt: string) => Promise<GithubOAuthCredential> = async (rt) => {
+    refreshCalls.push(rt);
+    return { accessToken: "ghu_bob_2", expiresAt: now + 8 * 60 * 60_000, refreshToken: "ghr_bob_2" };
+  };
+  const owners = ownerLogins({
+    registry: { threads: { pylonsWithThreadsOn: () => rows } } as never,
+    logins,
+    setups: { frozen: async () => ({ files: [], bundle: null }) },
+    probes: new Map([[node, {
+      async putPylonSecret(pylonId: PylonId, name: string, value: string) {
+        if (name === ownerGrants.github.name) ghPuts.push(`${pylonId} ${value}`);
+      },
+      async putBundle() {},
+      async dropPylonSecrets() {},
+    }]]),
+    log: (m) => { logged.push(m); },
+    githubRefresh: (rt) => nextRefresh(rt),
+    now: () => now,
+  });
+  t.after(() => owners.close());
+  const snapshot = async () => {
+    owners.observed(node, {
+      probeBootId: "b1",
+      pylons: [
+        { pylonId: bobRunning, phase: "running", bootedAt: "2027-01-01T00:00:00Z" } as NodeObservation["pylons"][number],
+        { pylonId: bobStopped, phase: "stopped", checkpoint: null, sessions: null } as NodeObservation["pylons"][number],
+        { pylonId: aliceRunning, phase: "running", bootedAt: "2027-01-01T00:00:00Z" } as NodeObservation["pylons"][number],
+      ],
+    });
+    await owners.close();
+  };
+  const take = () => ghPuts.splice(0).sort();
+
+  await snapshot();
+  assert.deepEqual(take(), [`${aliceRunning} ghu_alice_1`, `${bobRunning} ghu_bob_1`, `${bobStopped} ghu_bob_1`].sort());
+  await snapshot();
+  assert.deepEqual(take(), [], "settled after confirming snapshot");
+
+  // Bob's token has 5 min left (within 10 min lead); Alice's has 60 min left.
+  await owners.refreshGithub([alice, bob]);
+  await owners.close();
+  assert.deepEqual(refreshCalls, ["ghr_bob_1"], "only bob's expiring token is renewed");
+  assert.deepEqual(take(), [`${bobRunning} ghu_bob_2`, `${bobStopped} ghu_bob_2`].sort(), "pushed to bob's running and stopped pylons only, never alice's");
+  assert.equal((await logins.owned(bob)).github?.token, "ghu_bob_2");
+  assert.equal((await logins.owned(alice)).github?.token, "ghu_alice_1");
+  assert.ok(!logged.join("\n").includes("ghu_") && !logged.join("\n").includes("ghr_"), "no log line carries a token");
+
+  // Advance close to bob's next expiry: transient 503 retries later without marking broken.
+  now += 7 * 60 * 60_000 + 55 * 60_000;
+  nextRefresh = async () => { throw new Error("GitHub token refresh failed: HTTP 503"); };
+  await owners.refreshGithub([bob]);
+  await owners.close();
+  assert.deepEqual(await logins.broken(bob), {}, "transient failure does not mark login broken");
+  assert.deepEqual(take(), []);
+
+  // Permanent refusal marks bob's GitHub login broken and clears his pylons.
+  nextRefresh = async () => { throw new GithubRefreshRefused("GitHub refused to refresh it with bad_refresh_token"); };
+  await owners.refreshGithub([bob]);
+  await owners.close();
+  assert.equal((await logins.broken(bob)).github?.why, "GitHub refused to refresh it with bad_refresh_token");
+  assert.equal((await logins.owned(bob)).github, undefined);
+  assert.deepEqual(take(), [`${bobRunning} ${githubSignedOut}`, `${bobStopped} ${githubSignedOut}`].sort(), "bob's pylons hold no live token once broken");
+  assert.equal((await logins.owned(alice)).github?.token, "ghu_alice_1", "alice is unaffected");
 });

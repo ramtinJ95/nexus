@@ -9,7 +9,8 @@ import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
 import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
 import { peopleOf } from "../people.ts";
 import { githubIdentity, loginStore, NoGithubIdentity } from "../logins.ts";
-import { chatgptLogins, chatgptRedirect, chatgptSignInMs, type ChatgptSignInFlow } from "./login-routes.ts";
+import { chatgptLogins, chatgptRedirect, chatgptSignInMs, githubLogins, type ChatgptSignInFlow } from "./login-routes.ts";
+import type { GitHubDeviceFlow } from "../github-app.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import type { Person, TailnetNodeId } from "../../ids.ts";
 
@@ -336,4 +337,67 @@ test("two starts at the same moment make one sign-in, and the other person is to
   assert.match((second as PromiseRejectedResult).reason.message, /another person's ChatGPT sign-in is pending on this install until/);
   assert.equal(runs.length, 1, "only one flow holds the port");
   await chatgpt.finish(alice, redirect({ code: "c", state: runs[0]!.state }));
+});
+
+test("GitHub App device flow supports concurrent per-person sign-ins, refuses PAT PUT, stores OAuth credential + git identity, and notifies on sign-in and logout", async (t) => {
+  const store = join(dir, randomUUID());
+  const logins = loginStore(store);
+  const changed: Person[] = [];
+  let seq = 0;
+  const pollState = new Map<string, number>();
+  const flow: Pick<GitHubDeviceFlow, "start" | "poll"> = {
+    async start() {
+      const id = ++seq;
+      pollState.set(`dc_${id}`, 0);
+      return { deviceCode: `dc_${id}`, userCode: `CODE-000${id}`, verificationUri: "https://github.com/login/device", expiresAtMs: Date.now() + 900_000, intervalSeconds: 5 };
+    },
+    async poll(deviceCode) {
+      const n = (pollState.get(deviceCode) ?? 0) + 1;
+      pollState.set(deviceCode, n);
+      if (n === 1) return { kind: "pending" };
+      if (n === 2) return { kind: "slow_down", intervalSeconds: 10 };
+      return { kind: "complete", credential: { accessToken: `ghu_tok_${deviceCode}`, expiresAt: Date.now() + 28800_000, refreshToken: `ghr_ref_${deviceCode}` } };
+    },
+  };
+  const ghLogins = githubLogins({
+    logins,
+    flow,
+    githubIdentity: async (tok) => ({ name: `User ${tok.slice(-1)}`, email: `${tok.slice(-1)}@example.com` }),
+    changed: (p) => { changed.push(p); },
+  });
+  t.after(() => ghLogins.close());
+
+  const s = await shared(t, { logins, githubLogins: ghLogins });
+  // PAT PUT is refused when GitHub App is configured.
+  s.as(tailnet.alice);
+  const refusedPat = await s.call("PUT", "/v1/logins/github", { token: bobToken });
+  assert.equal(refusedPat.status, 400);
+  assert.match(refusedPat.body.error, /uses a GitHub App/);
+
+  // Alice and Bob can both have pending device sign-ins concurrently.
+  const aStart = await s.call("POST", "/v1/logins/github/sign-in", {});
+  assert.equal(aStart.status, 200);
+  assert.equal(aStart.body.userCode, "CODE-0001");
+  s.as(tailnet.bob);
+  const bStart = await s.call("POST", "/v1/logins/github/sign-in", {});
+  assert.equal(bStart.status, 200);
+  assert.equal(bStart.body.userCode, "CODE-0002");
+
+  // Alice polls: pending -> slow_down -> complete.
+  s.as(tailnet.alice);
+  assert.deepEqual((await s.call("PUT", "/v1/logins/github/sign-in", {})).body, { status: "pending", intervalSeconds: 5 });
+  assert.deepEqual((await s.call("PUT", "/v1/logins/github/sign-in", {})).body, { status: "pending", intervalSeconds: 10 });
+  const aDone = await s.call("PUT", "/v1/logins/github/sign-in", {});
+  assert.equal(aDone.status, 200);
+  assert.equal(aDone.body.status, "complete");
+  assert.equal(aDone.body.logins.set.github, true);
+  assert.deepEqual(aDone.body.logins.broken, {});
+  assert.equal((await logins.owned(alice)).github?.token, "ghu_tok_dc_1");
+  assert.deepEqual(changed, [alice]);
+  assert.ok(s.bodies.every((b) => !b.includes("ghu_tok_") && !b.includes("ghr_ref_") && !b.includes("dc_1")), "no API response leaks device codes or tokens");
+
+  // Logout clears githubApp and notifies changed.
+  assert.equal((await s.call("DELETE", "/v1/logins/github")).status, 200);
+  assert.equal((await logins.owned(alice)).github, undefined);
+  assert.deepEqual(changed, [alice, alice]);
 });

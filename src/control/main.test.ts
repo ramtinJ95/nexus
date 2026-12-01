@@ -355,3 +355,20 @@ test("a node that joined and was then added to control.json never joins again, a
   assert.equal(registry.nodes.joinToken(tokenDigest(token))?.usedAt, null);
   assert.equal(registry.nodes.joinedNodes()[0]?.deployKey, tokenDigest("joiner-token"), "the refused join replaced nothing");
 });
+
+test("parseConfig accepts a GitHub App block (coercing numeric appId) and rejects mixed or incomplete github configs", () => {
+  const base = JSON.parse(example);
+  const parsed = parseConfig(JSON.stringify({
+    ...base,
+    github: { appId: 123456, clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "/etc/nexus/github-app.pem" },
+  }));
+  assert.deepEqual(parsed.github, { appId: "123456", clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "/etc/nexus/github-app.pem" });
+  assert.throws(() => parseConfig(JSON.stringify({
+    ...base,
+    github: { tokenFile: "/etc/nexus/github-token", appId: "123456", clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "/etc/nexus/github-app.pem" },
+  })), /invalid control plane config/);
+  assert.throws(() => parseConfig(JSON.stringify({
+    ...base,
+    github: { appId: "123456", clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "relative.pem" },
+  })), /invalid control plane config/);
+});

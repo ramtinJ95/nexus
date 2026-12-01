@@ -1,12 +1,13 @@
 import { createInterface } from "node:readline";
 import { buffer } from "node:stream/consumers";
+import { setTimeout as delay } from "node:timers/promises";
 import { loginKinds, loginRoutes, tokenKinds, type LoginKind, type Logins } from "../../contract/logins.ts";
-import { UsageError } from "../transport.ts";
+import { CliError, UsageError } from "../transport.ts";
 import { request, table, type Command, type Terminal } from "../kit.ts";
 
 const looks: Readonly<Record<LoginKind, { name: string; from: string }>> = {
   claude: { name: "Claude", from: "claude setup-token prints one" },
-  github: { name: "GitHub", from: "a fine-grained token with contents and pull requests, read and write" },
+  github: { name: "GitHub", from: "a fine-grained token with contents and pull requests, read and write (or GitHub App browser sign-in when configured)" },
   chatgpt: { name: "ChatGPT", from: "no token: it prints a URL to approve in a browser, then reads the address the browser lands on" },
 };
 
@@ -50,6 +51,27 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
         if (pasted === null || pasted.trim() === "") throw new UsageError(`nexus login chatgpt read no address. The sign-in stays pending until ${endsAt}, and nexus login chatgpt starts it again`);
         const logins = await request(api, loginRoutes.finishChatgpt, { body: { url: pasted.trim() } });
         return { json: logins, text: `Signed in to ChatGPT. Your Codex sessions run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
+      }
+      if (kind === "github" && io.stdin.isTTY === true) {
+        let started;
+        try {
+          started = await request(api, loginRoutes.startGithub, {});
+        } catch (err) {
+          if (err instanceof CliError && (err.code === "no-github-app" || err.status === 404)) {
+            throw new UsageError(`nexus login ${kind} reads the token from stdin, so a terminal never shows it. Pipe it in, such as: pbpaste | nexus login ${kind}`);
+          }
+          throw err;
+        }
+        io.stderr.write(`Open this URL in a browser and enter the code:\n\n  ${started.verificationUri}\n  Code: ${started.userCode}\n\nWaiting for GitHub approval (before ${started.expiresAt})...\n`);
+        let intervalMs = Math.max(0, started.intervalSeconds * 1000);
+        for (;;) {
+          if (intervalMs > 0) await delay(intervalMs);
+          const polled = await request(api, loginRoutes.pollGithub, {});
+          if (polled.status === "complete") {
+            return { json: polled.logins, text: `Signed in to GitHub. Your pylons run on this login, and the control plane keeps it fresh.\n${loginsText(polled.logins)}` };
+          }
+          intervalMs = Math.max(0, polled.intervalSeconds * 1000);
+        }
       }
       if (io.stdin.isTTY === true) throw new UsageError(`nexus login ${kind} reads the token from stdin, so a terminal never shows it. Pipe it in, such as: pbpaste | nexus login ${kind}`);
       const token = (await buffer(io.stdin)).toString("utf8").trim();
