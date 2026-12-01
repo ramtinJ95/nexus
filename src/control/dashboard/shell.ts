@@ -179,7 +179,9 @@ ${c.pylonAgentsOnly ? html`<input type="hidden" name="worker" value="claude">` :
 <div id="start-claude-fields">
 <label for="start-claude">Prompt</label>
 <textarea id="start-claude" name="claude" required placeholder="What should Claude do?" autofocus></textarea>
-<p class="hint">Runs <code>/poteto-mode</code> with this prompt, as <code>nexus start --claude</code> does.</p>
+${c.pylonAgentsOnly
+  ? html`<p class="hint">Sent directly to Claude Code as its first prompt, as <code>nexus start --claude</code> does.</p>`
+  : html`<p class="hint">Runs <code>/poteto-mode</code> with this prompt, as <code>nexus start --claude</code> does.</p>`}
 <label for="start-model">Model (optional)</label>
 <input id="start-model" name="model" autocomplete="off" placeholder="${defaultClaudeModel}">
 <p class="hint"><code>${defaultClaudeModel}</code> unless you name another.</p>
