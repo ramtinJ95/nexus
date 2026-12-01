@@ -139,7 +139,10 @@ async function claudeResume(guest: Guest, id: string): Promise<{ args: readonly 
 }
 
 async function seedClaude(guest: Guest): Promise<void> {
-  const seeded = await guest.exec(["node", "-e", seedClaudeState, checkoutDir], { cwd: home, timeoutMs: callTimeoutMs });
+  const argv = ["node", "-e", seedClaudeState, checkoutDir];
+  const seeded = guest.directExec !== undefined
+    ? await guest.directExec(argv, { timeoutMs: callTimeoutMs })
+    : await guest.exec(argv, { cwd: home, timeoutMs: callTimeoutMs });
   if (seeded.exitCode !== 0) throw new Error(`seeding Claude state failed: ${seeded.output}`);
 }
 
