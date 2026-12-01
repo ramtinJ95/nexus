@@ -29,8 +29,9 @@ const secrets = nodeSecrets(await readSecretsFile(config.secretsFile));
 const tailscale = tailscaleCli();
 // Read from tailscale rather than configured, so a preview URL always names the node the probe runs on.
 const previewHost = config.previews === undefined ? {} : { previewHost: selfDnsName(await tailscaleStatus(tailscale)) };
+const warmDaemons = process.env.NEXUS_WARM_DAEMONS === undefined ? 1 : Math.max(0, Number.parseInt(process.env.NEXUS_WARM_DAEMONS, 10) || 0);
 function pylonVm({ gitSsh, ...backend }: Extract<ProbeConfig["backend"], { kind: "pylon-vm" }>) {
-  return createPylonVmBackend({ ...backend, secrets, ...previewHost, ...(gitSsh === undefined ? {} : { gitSsh }) });
+  return createPylonVmBackend({ ...backend, secrets, warmDaemons, ...previewHost, ...(gitSsh === undefined ? {} : { gitSsh }) });
 }
 function docker({ artifacts, ...backend }: Extract<ProbeConfig["backend"], { kind: "docker" }>) {
   return createDockerBackend({ ...backend, ...previewHost, ...(artifacts === undefined ? {} : { artifacts }) });

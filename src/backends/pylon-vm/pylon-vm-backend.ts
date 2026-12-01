@@ -27,6 +27,7 @@ import * as templates from "./pylon-vm-templates.ts";
 import { publicUrls } from "../../public-urls.ts";
 import { finishRelaunch, pauseSessions, type RelaunchMark } from "../../probe/guest/session-wake.ts";
 import { run, type RetryStopDeadlines, socketPathLimit, sweepScratch } from "../../pylon-vm/client.ts";
+import { createWarmDaemonPool } from "../../pylon-vm/warm-daemons.ts";
 import { imageLabel, inspectionSchema, settled, setupExitCode, type BootSpec, type Inspection, type SandboxConfig } from "../../pylon-vm/contracts.ts";
 import { bridgePylonHeader } from "../../pylon-vm/host-bridge.ts";
 import { directory, instanceFiles, stateFiles } from "../../pylon-vm/instance-layout.ts";
@@ -72,6 +73,8 @@ export interface PylonVmBackendOptions {
   retryStop?: RetryStopDeadlines;
   /** What ends a retry's read of a stuck guest's sessions, 3 s unless a test sets it. */
   retrySessions?: () => AbortSignal;
+  /** Number of pre-warmed standby controller daemons to keep ready (0 disables; probe defaults to 1). */
+  warmDaemons?: number;
 }
 
 /** How often a backend in use prunes the kept boot logs past their age. */
@@ -172,6 +175,8 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
   if (Buffer.byteLength(longest) >= socketPathLimit) {
     throw new Error(`state root ${stateRoot} is too long: a pylon's control socket would be ${Buffer.byteLength(longest)} bytes, and a Unix socket path must stay under ${socketPathLimit}`);
   }
+  const warmPool = (options.warmDaemons ?? 0) > 0 ? createWarmDaemonPool({ size: options.warmDaemons! }) : undefined;
+  warmPool?.warm();
   let swept: Promise<void> | undefined;
   let prunedAt = -Infinity;
   const sandbox: Sandbox = async (action, signal) => {
@@ -187,7 +192,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       prunedAt = Date.now();
       void pruneKeptLogs(stateFiles(stateRoot).keptLogs, prunedAt).catch((error: unknown) => console.error("kept logs prune failed:", error));
     }
-    return run(stateRoot, action, signal, options.retryStop);
+    return run(stateRoot, action, signal, options.retryStop, warmPool);
   };
   const store = artifactDirectory(options.artifacts, tarCodec);
   const statuses: StatusCache = new Map();
@@ -619,6 +624,10 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         }
       }));
       return failures.flat();
+    },
+
+    close() {
+      warmPool?.close();
     },
   };
 }

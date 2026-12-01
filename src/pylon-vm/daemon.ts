@@ -1,9 +1,11 @@
 import { once } from "node:events";
+import { closeSync, openSync, writeSync } from "node:fs";
 import { chmod, rm } from "node:fs/promises";
 import http from "node:http";
 import { text } from "node:stream/consumers";
+import { z } from "zod";
 import { instanceFiles, scratchDirectory, stateRootOf } from "./instance-layout.ts";
-import { type Action, actions, actionSchema, bootSchema } from "./contracts.ts";
+import { type Action, actions, actionSchema, type BootSpec, bootSchema } from "./contracts.ts";
 import { lifecycleQueue, NotRunning, readIntent, SandboxRuntime } from "./runtime.ts";
 import { publishIdentity, readIdentity } from "./identity.ts";
 import { controllerLogLimit, rotateLog } from "./log-rotation.ts";
@@ -12,11 +14,36 @@ import { agentError, existsError, readRecord } from "./storage.ts";
 import { parse } from "../parse.ts";
 import { BodyTooLarge, readBody } from "../node-base/request-body.ts";
 
-async function main(): Promise<void> {
-	stampLines(process.stdout);
-	stampLines(process.stderr);
-	const dir = process.argv[2];
-	if (!dir) throw new Error("Instance directory required");
+const adoptSchema = z.strictObject({
+	dir: z.string().min(1),
+	tmpdir: z.string().min(1),
+	spec: bootSchema,
+	env: z.record(z.string(), z.string()).default({}),
+});
+
+/** Redirects stdout and stderr to append directly to `logPath` (atomic O_APPEND, compatible with rotateLog). */
+function redirectOutputToLog(logPath: string): void {
+	const logFd = openSync(logPath, "a", 0o600);
+	const writeToLog = ((
+		chunk: string | Uint8Array,
+		encoding?: BufferEncoding | ((error?: Error | null) => void),
+		callback?: (error?: Error | null) => void,
+	) => {
+		const bytes = typeof chunk === "string" ? Buffer.from(chunk, typeof encoding === "string" ? encoding : "utf8") : chunk;
+		const done = typeof encoding === "function" ? encoding : callback;
+		try {
+			writeSync(logFd, bytes);
+			done?.(null);
+		} catch (error) {
+			done?.(error as Error);
+		}
+		return true;
+	}) as typeof process.stdout.write;
+	process.stdout.write = writeToLog;
+	process.stderr.write = writeToLog;
+}
+
+async function runInstance(dir: string, spec: BootSpec): Promise<void> {
 	const record = await readRecord(dir);
 	// The log is opened for appending, so it holds every controller this instance had, and this line tells them apart.
 	console.error(`controller ${process.pid} started for ${record.name}`);
@@ -33,8 +60,6 @@ async function main(): Promise<void> {
 	setInterval(() => {
 		for (const file of [log, serial]) void rotateLog(file, controllerLogLimit).catch((error: unknown) => console.error(error));
 	}, 60_000).unref();
-	// The launching client writes the boot spec, secrets included, to stdin and closes it.
-	const spec = bootSchema.parse(JSON.parse(await text(process.stdin)));
 	const runtime = new SandboxRuntime(dir, record, spec);
 	let prepare = false;
 	try {
@@ -138,6 +163,41 @@ async function main(): Promise<void> {
 		if (!ending || !existsError(error, "ENOENT")) throw error;
 	}
 }
+
+async function main(): Promise<void> {
+	const arg = process.argv[2];
+	if (arg === "--standby") {
+		const idleMs = Math.max(1_000, Number(process.env.NEXUS_DAEMON_STANDBY_IDLE_MS) || 15 * 60_000);
+		const onStandbySignal = () => process.exit(0);
+		process.once("SIGTERM", onStandbySignal);
+		process.once("SIGINT", onStandbySignal);
+		const idleTimer = setTimeout(() => process.exit(0), idleMs);
+		// Signal readiness to the pool on fd 3 and sever fd 3 immediately so no extra pipe stays connected to the probe.
+		writeSync(3, "READY\n");
+		closeSync(3);
+		const raw = await text(process.stdin);
+		clearTimeout(idleTimer);
+		process.off("SIGTERM", onStandbySignal);
+		process.off("SIGINT", onStandbySignal);
+		// Parent closed stdin without adopting (probe shutdown/restart or pool close): exit quietly.
+		if (raw.trim() === "") return;
+		const adopted = adoptSchema.parse(JSON.parse(raw));
+		for (const [key, value] of Object.entries(adopted.env)) process.env[key] = value;
+		process.env.TMPDIR = adopted.tmpdir;
+		redirectOutputToLog(instanceFiles(adopted.dir).log);
+		stampLines(process.stdout);
+		stampLines(process.stderr);
+		await runInstance(adopted.dir, adopted.spec);
+		return;
+	}
+	stampLines(process.stdout);
+	stampLines(process.stderr);
+	if (!arg) throw new Error("Instance directory required");
+	// The launching client writes the boot spec, secrets included, to stdin and closes it.
+	const spec = bootSchema.parse(JSON.parse(await text(process.stdin)));
+	await runInstance(arg, spec);
+}
+
 await main().catch((error: unknown) => {
 	console.error(error);
 	process.exitCode = 1;

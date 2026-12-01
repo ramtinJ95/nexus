@@ -517,7 +517,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       await Promise.allSettled([...jobs.running.keys()]);
       // A spawn that woke a pylon drops its mark, which a restart right after must not read back.
       await nodeShutdown.saved();
-      await Promise.all([closed, previews?.close(), bridge?.close()]);
+      await Promise.all([closed, previews?.close(), bridge?.close(), deps.backend.close?.()]);
       journal.close();
     },
   };
