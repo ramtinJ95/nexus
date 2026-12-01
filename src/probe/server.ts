@@ -29,6 +29,7 @@ import type { ParamsOf } from "../util/route-path.ts";
 import { linkedName, type ServiceName } from "../services-file.ts";
 import type { Whois } from "../protocol/http.ts";
 import { BodyTooLarge, readBody } from "../node-base/request-body.ts";
+import { bearerMatches } from "../node-base/probe-key.ts";
 import { redact } from "./redact.ts";
 import { hostCapacity, readNodeHealth } from "./host.ts";
 import { rawResponse } from "./gateway.ts";
@@ -128,7 +129,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     get: options.previews.get,
   });
   /** What leaves the node in a failure, with every value this probe holds, and what looks like a secret, redacted. */
-  const redacted = (text: string) => redact(text, options.secrets.values());
+  const redacted = (text: string) => redact(text, auth.controlPlaneKey === undefined ? options.secrets.values() : [...options.secrets.values(), auth.controlPlaneKey]);
   const pylons = createPylonStates({ backend, log, redacted, changed: () => void publishSnapshot() });
   const serve = previews ?? noPreviews;
   const cleanup = artifactCleanup(backend.artifacts, log);
@@ -278,7 +279,9 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     if (remoteAddress === undefined || remotePort === undefined) return false;
     const caller = await whois(remoteAddress, remotePort);
     if (caller === null) return false;
-    return role === "control-plane" ? caller === auth.controlPlane : peers.includes(caller);
+    if (role !== "control-plane") return peers.includes(caller);
+    if (caller !== auth.controlPlane) return false;
+    return auth.controlPlaneKey === undefined || bearerMatches(req.headers.authorization, auth.controlPlaneKey);
   }
 
   /**

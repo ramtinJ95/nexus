@@ -25,6 +25,7 @@ import { isImageId } from "../ids.ts";
 import { shellQuote } from "../shell.ts";
 import { tailscaleCli, tailscaleStatus, type TailnetDevice, type TailscaleStatus } from "../tailscale.ts";
 import { localApiWhois } from "../node-base/tailscaled.ts";
+import { newProbeKey, readProbeKey, writeProbeKeyFile } from "../node-base/probe-key.ts";
 import { backupStatusFile, configFiles, deployerFiles, ports, prefix, readReleaseCommit, rootPath, servicePath, stateDirs, unitNames, users } from "../node-base/node-layout.ts";
 import { awaitHealthy } from "./health.ts";
 import { registryVersion, releaseMigrations, schemaStep } from "./plan.ts";
@@ -37,7 +38,9 @@ const exec = promisify(execFile);
 export const paths = {
   control: configFiles.control,
   controlPlane: configFiles.controlPlane,
+  controlProbeKey: configFiles.controlProbeKey,
   probe: configFiles.probe,
+  probeKey: configFiles.probeKey,
   deployer: configFiles.deployer,
   secrets: stores.claude.file,
   gitKey: stores.gitKey.file,
@@ -175,7 +178,7 @@ export function merge(existing: Json, generated: Json, changes: Change[], at = "
   return existing;
 }
 
-export interface Existing { control?: Json; controlPlane?: Json; probe?: Json; deployer?: Json; gitKey: boolean }
+export interface Existing { control?: Json; controlPlane?: Json; probe?: Json; deployer?: Json; gitKey: boolean; probeKey?: boolean }
 
 export interface FileWrite {
   path: string;
@@ -397,6 +400,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       ...existing.control === undefined ? { imageBuildNode: self.name } : {},
       ...shared || naming ? {} : { callers: admitted.map((d) => d.id), deployers: admitted.map((d) => d.id) },
       deployKeys: Object.fromEntries([[self.id, tokenDigest(token)], ...addNodes.map((a) => [a.node.id, a.digest])]),
+      probeKeyFile: paths.controlProbeKey,
       ...flags.dotfiles === undefined ? {} : { dotfiles: { repo: flags.dotfiles, ref: dotfilesRef } },
       ...releaseBranch,
       ...flags.githubWatch && !(isObject(existing.control) && isObject(existing.control.github) && "appId" in existing.control.github) ? { github: { tokenFile: stores.githubWatch.file } } : {},
@@ -426,6 +430,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       ...existing.gitKey ? { gitSsh: { privateKeyFile: paths.gitKey, knownHostsFile: paths.gitKnownHosts } } : {},
     },
     secretsFile: paths.secrets,
+    ...control === undefined || existing.probeKey === true ? { probeKeyFile: paths.probeKey } : {},
     previews: { gatewayPort: ports.gateway },
   }));
 
@@ -569,10 +574,30 @@ async function tailnet(): Promise<Tailnet> {
   return tailnetDevices(await tailscaleStatus(tailscaleCli()));
 }
 
+async function ensureControlProbeKeys(): Promise<void> {
+  const hasControl = await system.exists(paths.controlProbeKey);
+  const hasProbe = await system.exists(paths.probeKey);
+  if (hasControl && hasProbe) return;
+  const key = hasControl
+    ? await readProbeKey(paths.controlProbeKey)
+    : hasProbe
+      ? await readProbeKey(paths.probeKey)
+      : newProbeKey();
+  if (!hasControl) {
+    await writeProbeKeyFile(paths.controlProbeKey, key);
+    console.log(`wrote ${paths.controlProbeKey}`);
+  }
+  if (!hasProbe) {
+    await writeProbeKeyFile(paths.probeKey, key);
+    console.log(`wrote ${paths.probeKey}`);
+  }
+}
+
 async function write(flags: Flags): Promise<number> {
   const errors: string[] = [];
   const existing: Existing = {
     gitKey: await system.exists(paths.gitKey),
+    probeKey: await system.exists(paths.probeKey),
     ...await readJsonFile(paths.control, errors).then((control) => control === undefined ? {} : { control }),
     ...await readJsonFile(paths.controlPlane, errors).then((controlPlane) => controlPlane === undefined ? {} : { controlPlane }),
     ...await readJsonFile(paths.probe, errors).then((probe) => probe === undefined ? {} : { probe }),
@@ -593,6 +618,7 @@ async function write(flags: Flags): Promise<number> {
     }
     if (check.kind === "unchecked") console.log(`--dotfiles ${step.url} is not checked yet: ${check.reason}`);
   }
+  if (flags.node === undefined) await ensureControlProbeKeys();
   for (const f of result.files) if (f.state !== "unchanged") await saveJson(f.path, f.value, { mode: f.mode, mkdir: true });
   console.log(report(result.files));
   return 0;
@@ -666,9 +692,10 @@ async function gather(flags: Flags, manager: PackageManager): Promise<Facts> {
  * Sends the join token and this node's deploy key digest to the control plane control-plane.json names, once tailscaled says
  * the endpoint is that tailnet node. The control plane records this node as its own whois of the caller says.
  */
-export async function joinControlPlane(deployer: Pick<WorkerConfig, "controlUrl" | "controlNodeId" | "token">, token: string, whois: Whois): Promise<string> {
+export async function joinControlPlane(deployer: Pick<WorkerConfig, "controlUrl" | "controlNodeId" | "token">, token: string, whois: Whois, onProbeKey?: (key: string) => Promise<void> | void): Promise<string> {
   try {
-    const joined = await jsonRequest(new URL("v1/join", deployer.controlUrl), "POST", { token, deployKey: tokenDigest(deployer.token) }, null, { id: deployer.controlNodeId, whois }) as { node: string };
+    const joined = await jsonRequest(new URL("v1/join", deployer.controlUrl), "POST", { token, deployKey: tokenDigest(deployer.token) }, null, { id: deployer.controlNodeId, whois }) as { node: string; probeKey?: unknown };
+    if (typeof joined.probeKey === "string") await onProbeKey?.(joined.probeKey);
     return joined.node;
   } catch (err) {
     throw new Error(`the control plane at ${deployer.controlUrl} did not take the join: ${refusal(err) ?? (err as Error).message}`);
@@ -710,7 +737,8 @@ async function registryRefusal(path: string): Promise<string | null> {
 export interface InstallSteps {
   /** Runs a program on this terminal and resolves its exit code. */
   run(program: string, args: readonly string[]): Promise<number>;
-  join(token: string): Promise<void>;
+  /** Joins the control plane; returns true when a new probe key was written and probe config needs a rewrite + restart. */
+  join(token: string): Promise<boolean | void>;
   /** Stops the control plane, which may still admit them, then deletes the stored logins of each --remove-person. */
   forget(logins: readonly string[]): Promise<void>;
   credentials(next: Set<FollowUp>): Promise<void>;
@@ -765,10 +793,14 @@ export async function install(flags: Flags, args: readonly string[], steps: Inst
     await installer("deployer", ...flags.node === undefined ? ["control", "probe"] : ["probe"]);
     // Before the credentials' prompts, so a refused token stops the run before the person answers them.
     if (flags.join !== undefined) {
-      await steps.join(flags.join).catch((err: unknown) => {
+      const wroteProbeKey = await steps.join(flags.join).catch((err: unknown) => {
         console.error(`install: ${(err as Error).message}`);
         throw new Error("the configs are written and the probe runs, but the control plane did not take the join. Mint a new token if it said so, then rerun with it");
       });
+      if (wroteProbeKey === true) {
+        await write([], withoutDotfiles(args));
+        await installer("probe");
+      }
     }
     console.log();
     const next = new Set<FollowUp>();
@@ -797,7 +829,14 @@ function machineSteps(flags: Flags, manager: PackageManager): InstallSteps {
     }),
     async join(token) {
       const deployer = parseWorkerConfig(await readJson(paths.deployer), await readControlPlane(paths.controlPlane));
-      console.log(`joined the control plane as node ${await joinControlPlane(deployer, token, localApiWhois())}. It follows this node's probe from now on`);
+      let wroteProbeKey = false;
+      const name = await joinControlPlane(deployer, token, localApiWhois(), async (key) => {
+        await writeProbeKeyFile(paths.probeKey, key);
+        console.log(`wrote ${paths.probeKey}`);
+        wroteProbeKey = true;
+      });
+      console.log(`joined the control plane as node ${name}. It follows this node's probe from now on`);
+      return wroteProbeKey;
     },
     async credentials(next) {
       const unattended = flags.nonInteractive || !process.stdin.isTTY;

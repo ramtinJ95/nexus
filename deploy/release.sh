@@ -101,11 +101,22 @@ check_control_plane() { PATH=$service_path node "$1/src/deploy/control-plane.ts"
 # checkout at $1, whose control plane would refuse to start on it. The deployer makes the same check itself.
 check_registry() { PATH=$service_path node "$1/src/deploy/setup.ts" registry "$etc/control.json"; }
 
+# Sets root:<group> mode 0640 on a regular probe-key file when present, refusing symlinks.
+ensure_probe_key_perms() {
+  local file=$1 group=$2
+  if [ -L "$file" ]; then fail "$file is a symlink. Refusing to touch it as root"; fi
+  if [ -f "$file" ]; then
+    chown "root:$group" "$file"
+    chmod 0640 "$file"
+  fi
+}
+
 # The control plane's upgrade steps from the checkout at $1, which neither switch its link nor start it. The deployer
 # runs them alone, as `NEXUS_PREPARE=1 install-control.sh`.
 prepare_control() {
   make_state nexus-control /var/lib/nexus-control
   install -d -o root -g root -m 0755 "$etc"
+  ensure_probe_key_perms "$etc/control-probe-key" nexus-control
   check_control_plane "$1"
   install_release "$1"
   install_unit "$1/deploy/nexus-control.service" nexus-control.service
@@ -125,6 +136,7 @@ prepare_probe() {
   # operator, so this replaces any other user's operator rights.
   tailscale set --operator=nexus
   install -d -o root -g root -m 0755 "$etc"
+  ensure_probe_key_perms "$etc/probe-key" nexus
   check_control_plane "$1"
   install_release "$1"
   [ -e "$etc/secrets.env" ] || install -o root -g nexus -m 0640 "$1/deploy/secrets.example.env" "$etc/secrets.env"

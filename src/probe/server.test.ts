@@ -2527,3 +2527,61 @@ test("spawn with initialSession overlaps Claude startup and the follow-up open-s
   assert.equal(terminalRuns, 1);
   assert.equal(terminalLists, 1, "joined open-session reused the in-flight launch without re-listing terminals");
 });
+
+test("when auth.controlPlaneKey is set, control-plane HTTP and stream calls require the matching Bearer key while peer-probe routes stay unaffected", async (t) => {
+  const probeKey = "a".repeat(64);
+  const guest: Guest = {
+    ...fakeGuest(() => ({ exitCode: 0, output: "" })),
+    async stream(argv, log) { return processStream(argv[0]!, argv.slice(1), log); },
+  };
+  const { probe, base, callAs } = await setup(t, { auth: { controlPlane, controlPlaneKey: probeKey, peers: [peer] } }, guest);
+  const authed = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId, probeKey });
+  const unauthed = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId });
+  const wrongKey = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId, probeKey: "b".repeat(64) });
+
+  // Same tailnet node ID without key (e.g. an ordinary local user on the control plane's machine) is refused with 403.
+  callAs(controlPlane);
+  assert.equal((await fetch(`${base}/v1/jobs/x`)).status, 403);
+  assert.equal((await fetch(`${base}/v1/jobs/x`, { headers: { authorization: `Bearer ${"b".repeat(64)}` } })).status, 403);
+  assert.equal((await fetch(`${base}/v1/jobs/x`, { headers: { authorization: `Basic ${probeKey}` } })).status, 403);
+  await assert.rejects(unauthed.job("job-1" as JobId), { code: "forbidden" });
+  await assert.rejects(wrongKey.job("job-1" as JobId), { code: "forbidden" });
+
+  // Matching Bearer key succeeds on HTTP routes.
+  assert.equal(await authed.job("job-1" as JobId), "unknown");
+  const env = envelope(spawnJob, node, Date.now());
+  assert.ok("accepted" in await authed.submit(env));
+  assert.equal((await finished(authed, env.jobId)).state, "succeeded");
+
+  // Stream upgrade requires the matching key too, and rejects unauthenticated or wrong-key callers with 403.
+  await assert.rejects(unauthed.stream(pylonId, ["echo", "hi"]), { code: "forbidden" });
+  await assert.rejects(wrongKey.stream(pylonId, ["echo", "hi"]), { code: "forbidden" });
+  const stream = await authed.stream(pylonId, ["echo", "hi"]);
+  await stream.close();
+  await stream.done;
+
+  // Peer-probe artifact route does not ask for controlPlaneKey.
+  callAs(peer);
+  assert.equal((await fetch(`${base}/v1/artifacts/img-1?sha256=${"0".repeat(64)}`)).status, 404);
+});
+
+test("connectProbe never sends probeKey over HTTP or stream upgrade to a socket whose whois does not match expected", async (t) => {
+  const probeKey = "c".repeat(64);
+  let sawRequest = false;
+  const server = createServer((req, res) => {
+    sawRequest = true;
+    res.writeHead(200).end(req.headers.authorization ?? "");
+  });
+  server.on("upgrade", (_req, socket) => {
+    sawRequest = true;
+    socket.destroy();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const { port } = server.address() as { port: number };
+
+  const client = connectProbe(node, "127.0.0.1", probeNodeId, { port, whois: async () => "nImpostorCNTRL" as TailnetNodeId, probeKey });
+  await assert.rejects(client.job("job-1" as JobId), /expected nPROBE/);
+  await assert.rejects(client.stream(pylonId, ["echo", "hi"]), /expected nPROBE/);
+  assert.equal(sawRequest, false, "no request line or authorization header reached the impostor");
+});

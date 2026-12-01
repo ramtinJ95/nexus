@@ -23,4 +23,7 @@ if ! keeps_release "$prefix/current" "$repo" "${1:-}"; then
   prepare_probe "$repo"
   link_release "$prefix/current"
 fi
-start_unit nexus-probe.service "$prefix/active-release" "$etc/probe.json" "$etc/control-plane.json"
+ensure_probe_key_perms "$etc/probe-key" nexus
+probe_configs=("$etc/probe.json" "$etc/control-plane.json")
+[ -f "$etc/probe-key" ] && probe_configs+=("$etc/probe-key")
+start_unit nexus-probe.service "$prefix/active-release" "${probe_configs[@]}"

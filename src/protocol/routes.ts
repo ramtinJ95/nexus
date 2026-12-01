@@ -61,9 +61,10 @@ export function routeRole(path: string): CallerRole | undefined {
 const authPrefix = (path: string) => path.split("/").slice(0, 3).join("/");
 const roleByPrefix = new Map<string, CallerRole>(Object.values(probeRoutes).map((route) => [authPrefix(route.path), route.role]));
 
-/** `controlPlane` is read from /etc/nexus/control-plane.json on each node, and `peers` from /etc/nexus/probe.json until the control plane puts the list of every other node. */
+/** `controlPlane` is read from /etc/nexus/control-plane.json on each node, `controlPlaneKey` from probe.json's probeKeyFile when set, and `peers` from /etc/nexus/probe.json until the control plane puts the list of every other node. */
 export interface ProbeAuthConfig {
   controlPlane: TailnetNodeId; // rj-firebat
+  controlPlaneKey?: string | undefined;
   peers: readonly TailnetNodeId[]; // every other node
 }
 export const peersSchema = z.array(tailnetNodeIdSchema).max(1_000);

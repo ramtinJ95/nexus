@@ -241,6 +241,7 @@ test("a run that names no person writes the control.json it wrote before people,
     callers: ["nMac1CNTRL"],
     deployers: ["nMac1CNTRL"],
     deployKeys: { nSelf1CNTRL: sha256(token) },
+    probeKeyFile: "/etc/nexus/control-probe-key",
     harness: { storage: "/var/lib/nexus-control/harness.sqlite", credentials: "/var/lib/nexus-control/harness-credentials.json", model: defaultHarnessModel },
   }));
 });
@@ -729,4 +730,34 @@ test("setup.ts registry refuses a registry newer than this checkout's migrations
     code: 1,
     stderr: `install: the registry is at schema version ${migrations.length} and arc schema version ${arcMigrations.length + 1}, newer than the ${applies} this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy\n`,
   }, "a registry ahead in the arc's list alone");
+});
+
+test("control installs wire probeKeyFile on control.json and probe.json; worker installs wire it once probe-key exists", () => {
+  const controlWritten = files(run(["--admit", "Ramtins-MacBook-Pro"]));
+  assert.equal(parseConfig(JSON.stringify(value(controlWritten, paths.control))).probeKeyFile, paths.controlProbeKey);
+  assert.equal(parseProbeConfig(JSON.stringify(value(controlWritten, paths.probe))).probeKeyFile, paths.probeKey);
+
+  const workerBeforeJoin = files(run(["--node", "rj-firebat"], { gitKey: false, probeKey: false }, nodeTailnet));
+  assert.equal(parseProbeConfig(JSON.stringify(value(workerBeforeJoin, paths.probe))).probeKeyFile, undefined);
+
+  const workerAfterJoin = files(run(["--node", "rj-firebat"], { gitKey: false, probeKey: true }, nodeTailnet));
+  assert.equal(parseProbeConfig(JSON.stringify(value(workerAfterJoin, paths.probe))).probeKeyFile, paths.probeKey);
+});
+
+test("install rewrites probe config and reruns the probe installer when join writes a new probe key", async () => {
+  const ran: string[] = [];
+  const { flags } = parseFlags(["install", "--node", "rj-firebat", "--join", "tok123", "--non-interactive"]);
+  const code = await install(flags, ["--node", "rj-firebat", "--join", "tok123", "--non-interactive"], {
+    async run(program, args) { ran.push([program, ...args].join(" ")); return 0; },
+    async join() { ran.push("join"); return true; },
+    async forget() {},
+    async credentials() {},
+    async left() {},
+  });
+  assert.equal(code, 0);
+  const joinIndex = ran.indexOf("join");
+  assert.ok(joinIndex >= 0);
+  const afterJoin = ran.slice(joinIndex + 1);
+  assert.ok(afterJoin.some((line) => line.includes("setup.ts write")), `expected config rewrite after join, got ${afterJoin.join("; ")}`);
+  assert.ok(afterJoin.some((line) => line.endsWith("deploy/install-probe.sh")), `expected probe installer rerun after join, got ${afterJoin.join("; ")}`);
 });

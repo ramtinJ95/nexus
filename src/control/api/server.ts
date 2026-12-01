@@ -111,7 +111,7 @@ export interface ApiOptions {
   /** The git identity GitHub gives for a token, read when a person sets their GitHub login. Tests stand in for GitHub. */
   githubIdentity?: (token: string) => Promise<GitIdentity>;
   /** `POST /v1/join`, the one route a machine that is no node or caller yet may call. Omitted: no machine can join. */
-  joins?: { whois: WhoisNode; configured: ReadonlySet<TailnetNodeId>; joined(node: JoinedNode): void };
+  joins?: { whois: WhoisNode; configured: ReadonlySet<TailnetNodeId>; probeKey?: string | undefined; joined(node: JoinedNode): void };
   /** Names the API answers to in the Host header. Any other name is a DNS rebinding page on an allowed machine. */
   hostnames: Pick<ReadonlySet<string>, "has">;
   harness: ThreadHarness;
@@ -230,7 +230,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     return ["POST", /^\/v1\/join$/, { role: "joiner", why: "a token only root on the control plane's machine mints admits the machine that sends it" }, async (_, r) => {
       const node = joinNode(registry, allowed, joins.configured, { id: r.caller, host: r.host! }, parse(joinRequestSchema, await r.body()));
       joins.joined(node);
-      return ok({ node: node.name, tailnetNodeId: node.tailnetNodeId });
+      return ok({ node: node.name, tailnetNodeId: node.tailnetNodeId, ...(joins.probeKey === undefined ? {} : { probeKey: joins.probeKey }) });
     }];
   }
 
