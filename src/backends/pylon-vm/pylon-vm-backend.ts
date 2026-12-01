@@ -28,6 +28,7 @@ import { publicUrls } from "../../public-urls.ts";
 import { finishRelaunch, pauseSessions, type RelaunchMark } from "../../probe/guest/session-wake.ts";
 import { run, type RetryStopDeadlines, socketPathLimit, sweepScratch } from "../../pylon-vm/client.ts";
 import { createWarmDaemonPool } from "../../pylon-vm/warm-daemons.ts";
+import { createStandbyPool } from "../../pylon-vm/standby-pool.ts";
 import { imageLabel, inspectionSchema, settled, setupExitCode, type BootSpec, type Inspection, type SandboxConfig } from "../../pylon-vm/contracts.ts";
 import { bridgePylonHeader } from "../../pylon-vm/host-bridge.ts";
 import { directory, instanceFiles, stateFiles } from "../../pylon-vm/instance-layout.ts";
@@ -75,6 +76,8 @@ export interface PylonVmBackendOptions {
   retrySessions?: () => AbortSignal;
   /** Number of pre-warmed standby controller daemons to keep ready (0 disables; probe defaults to 1). */
   warmDaemons?: number;
+  /** Maximum number of air-gapped pre-booted QEMU standby template VMs to keep ready (0 disables; probe defaults to 2). */
+  standbyVms?: number;
 }
 
 /** How often a backend in use prunes the kept boot logs past their age. */
@@ -177,6 +180,9 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
   }
   const warmPool = (options.warmDaemons ?? 0) > 0 ? createWarmDaemonPool({ size: options.warmDaemons! }) : undefined;
   warmPool?.warm();
+  const standbyPool = (options.standbyVms ?? 0) > 0
+    ? createStandbyPool({ stateRoot, maxSlots: options.standbyVms!, ...(warmPool === undefined ? {} : { warmDaemons: warmPool }), workspace: workspaceDir })
+    : undefined;
   let swept: Promise<void> | undefined;
   let prunedAt = -Infinity;
   const sandbox: Sandbox = async (action, signal) => {
@@ -306,7 +312,33 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         services: {},
       };
       const spec = await bootSpec(boot, live);
-      const reply = await sandbox({ action: "create", name: instanceName(boot.pylonId), config, ...(disk === undefined ? {} : { disk }), boot: spec, labels: { [imageLabel]: boot.image } }, signal);
+      const name = instanceName(boot.pylonId);
+      const labels = { [imageLabel]: boot.image };
+      // Try claiming a pre-booted air-gapped standby VM for matching HTTPS non-nested template starts.
+      if (
+        standbyPool !== undefined
+        && source.kind === "template"
+        && disk !== undefined
+        && spec.ssh === null
+        && boot.resources.nestedVirtualization !== true
+      ) {
+        const key = {
+          template: source.template,
+          image: boot.image,
+          cpus: boot.resources.cpus,
+          memoryGiB: boot.resources.memoryGiB,
+          diskGiB: boot.resources.diskGiB,
+        };
+        const claimed = await standbyPool.claim(
+          key,
+          disk,
+          assetsOf(boot.image),
+          { name, dir: instanceDir(boot.pylonId), config, boot: spec, labels },
+          signal,
+        );
+        if (claimed !== null) return claimed;
+      }
+      const reply = await sandbox({ action: "create", name, config, ...(disk === undefined ? {} : { disk }), boot: spec, labels }, signal);
       return inspectionSchema.safeParse(reply).data ?? null;
     });
   }
@@ -349,7 +381,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
   function vmState(instance: Inspection): Exclude<BackendVm, { vm: "stopped" }> | { vm: "stopped" } {
     const { status } = instance;
     switch (status.state) {
-      case "starting": case "unavailable": return { vm: "booting" };
+      case "starting": case "standby": case "unavailable": return { vm: "booting" };
       case "running":
         if (status.startupError === undefined) {
           return status.bootedAt === undefined ? { vm: "broken", detail: "the controller reports running with no boot time", cause: "controller" } : { vm: "running", bootedAt: status.bootedAt, ...(status.notAnswering ? { notAnswering: status.notAnswering } : {}) };
@@ -418,6 +450,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       if ((using.get(id) ?? 0) > 0) throw new JobFailure("invalid", `${id} is still needed by a pylon or template that is being created or copied in`);
       dropping.add(id);
       try {
+        await standbyPool?.evictForArtifact(id);
         if (!isImageId(id)) return await store.drop(id, []);
         // Pylons and templates are qcow2 overlays on the image's rootfs. A checkpoint is its stopped pylon's disk.
         const held = await Promise.all((await store.list()).filter(isTemplateId).map((t) => store.manifest(t)));
@@ -626,7 +659,8 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       return failures.flat();
     },
 
-    close() {
+    async close() {
+      await standbyPool?.close();
       warmPool?.close();
     },
   };

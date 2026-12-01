@@ -19,7 +19,7 @@ import {
 	vmGuest,
 	writeFiles,
 } from "./guest.ts";
-import { networkOptions } from "./network.ts";
+import { mutableNetworkOptions, type MutableNetwork, type NetworkBundle } from "./network.ts";
 import { openTerminal } from "./portals.ts";
 import { commandsRoot, GuestProcesses } from "./processes.ts";
 import { startRelay } from "./relay.ts";
@@ -360,6 +360,7 @@ export class SandboxRuntime {
 		| undefined;
 	private state:
 		| "starting"
+		| "standby"
 		| "running"
 		| "stopping"
 		| "stopped"
@@ -378,9 +379,10 @@ export class SandboxRuntime {
 	}
 	private record: SandboxRecord;
 	private spec: BootSpec;
-	private network: ReturnType<typeof networkOptions> | undefined;
+	private network: NetworkBundle | undefined;
+	private mutableNetwork: MutableNetwork | undefined;
 	/** `running` adopts a VM that already runs, its services and its network, instead of booting one, so a test can drive it. */
-	constructor(dir: string, record: SandboxRecord, spec: BootSpec, running?: { vm: VM; settleMs: number; services?: GuestServices; network?: ReturnType<typeof networkOptions> }) {
+	constructor(dir: string, record: SandboxRecord, spec: BootSpec, running?: { vm: VM; settleMs: number; services?: GuestServices; network?: NetworkBundle }) {
 		this.dir = dir;
 		this.record = record;
 		this.spec = spec;
@@ -393,18 +395,38 @@ export class SandboxRuntime {
 			this.state = "running";
 		}
 	}
-	async boot(prepare: boolean): Promise<void> {
+	private inspection() {
+		return {
+			name: this.record.name,
+			createdAt: this.record.createdAt,
+			labels: this.record.labels,
+			workspace: this.record.config.workspace,
+			configPath: servicesFile(this.record.config.workspace),
+			status: this.status(),
+			connected: true,
+			services: this.managed?.names() ?? [],
+		};
+	}
+	async boot(prepare: boolean, standby = false): Promise<void> {
 		const config = this.record.config;
 		const { resources } = this.spec;
-		this.network = networkOptions(this.spec, this.record.name);
-		const { placeholders, secretManager: _, ...network } = this.network;
-		const disk = instanceFiles(this.dir).disk;
+		const mutable = mutableNetworkOptions(this.spec, this.record.name);
+		this.mutableNetwork = mutable;
+		this.network = mutable;
+		const { placeholders, secretManager: _, swap: __, ...network } = mutable;
+		const instanceDisk = instanceFiles(this.dir).disk;
+		let disk = instanceDisk;
 		let checkpoint: VmCheckpoint | undefined;
 		try {
 			await access(disk);
 			checkpoint = VmCheckpoint.load(disk);
 		} catch (error) {
 			if (!existsError(error, "ENOENT")) throw error;
+			if (this.record.baseDisk !== undefined) {
+				disk = this.record.baseDisk;
+				await access(disk);
+				checkpoint = VmCheckpoint.load(disk);
+			}
 		}
 		const resume = checkpoint !== undefined;
 		const vmm = selectVmm({
@@ -449,6 +471,22 @@ export class SandboxRuntime {
 		await loadKvm(vm, resources);
 		// Before the services, whose routes all point at the relay. Overlaps with writing the boot overlay files.
 		const guest = vmGuest(vm);
+		const sshConf = {
+			path: "/etc/ssh/ssh_config.d/nexus.conf",
+			owner: "root" as const,
+			mode: 0o644,
+			content: guestSshConfig,
+		};
+		if (standby) {
+			await Promise.all([
+				startRelay(guest),
+				writeFiles(vm, [sshConf], this.stopping.signal),
+				this.processes.preload(),
+			]);
+			this.state = "standby";
+			await this.persistStatus();
+			return;
+		}
 		// Placeholders are new on every boot, and login shells, which every guest command runs through, read profile.d.
 		// Preload worker.py and read the setup marker in parallel with startRelay and writeFiles.
 		const [, , , markerBytes] = await Promise.all([
@@ -462,18 +500,52 @@ export class SandboxRuntime {
 						.map(([name, placeholder]) => `export ${name}=${q(placeholder)}\n`)
 						.join(""),
 				},
-				{
-					path: "/etc/ssh/ssh_config.d/nexus.conf",
-					owner: "root",
-					mode: 0o644,
-					content: guestSshConfig,
-				},
+				sshConf,
 				...this.spec.files,
 			], this.stopping.signal),
 			this.processes.preload(),
 			resume ? readGuestFile(vm, setupMarker, this.stopping.signal) : Promise.resolve(null),
 		]);
-		await runHooks(this.processes, this.spec.hooks);
+		await this.specialize(vm, guest, resume, prepare, markerBytes);
+	}
+	/**
+	 * Specializes a pre-booted air-gapped standby VM for a newly claimed pylon: atomically swaps in the thread's
+	 * real HTTP allowlist, secrets, and host bridge, writes `/etc/profile.d/nexus-secrets.sh` and overlay files,
+	 * then runs hooks, template setup, resume, and service startup.
+	 */
+	async claim(newDir: string, newRecord: SandboxRecord, newSpec: BootSpec) {
+		if (this.state !== "standby") throw new NotRunning(this.state, "claim");
+		const vm = this.requireVm();
+		const mutable = this.mutableNetwork;
+		if (mutable === undefined) throw new Error("Standby VM is missing mutable network hooks");
+		this.dir = newDir;
+		this.record = newRecord;
+		this.spec = newSpec;
+		this.state = "starting";
+		this.bootedAt = new Date().toISOString();
+		this.written = undefined;
+		await this.persistStatus();
+		const placeholders = mutable.swap(newSpec, newRecord.name);
+		const [, markerBytes] = await Promise.all([
+			writeFiles(vm, [
+				{
+					path: "/etc/profile.d/nexus-secrets.sh",
+					owner: "root",
+					mode: 0o644,
+					content: Object.entries(placeholders)
+						.map(([name, placeholder]) => `export ${name}=${q(placeholder)}\n`)
+						.join(""),
+				},
+				...newSpec.files,
+			], this.stopping.signal),
+			readGuestFile(vm, setupMarker, this.stopping.signal),
+		]);
+		await this.specialize(vm, vmGuest(vm), true, false, markerBytes);
+		return this.inspection();
+	}
+	private async specialize(vm: VM, guest: ReturnType<typeof vmGuest>, resume: boolean, prepare: boolean, markerBytes: Buffer | null): Promise<void> {
+		const config = this.record.config;
+		await runHooks(this.processes!, this.spec.hooks);
 		const marker = markerBytes?.toString("utf8") ?? null;
 		const done = setupOnDisk(marker, this.record);
 		this.setupRecorded = done !== null;
@@ -481,7 +553,7 @@ export class SandboxRuntime {
 		if (done === null) {
 			const setup = config.setup;
 			if (setup.length) {
-				const processes = this.processes;
+				const processes = this.processes!;
 				const exitCode = await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup");
 				if (exitCode !== 0) {
 					this.failures.push({ kind: "setup", message: setupExited(exitCode) });
@@ -498,8 +570,8 @@ export class SandboxRuntime {
 		// the whole setup, which leaves its processes running as resume would start them, so it skips resume.
 		const hooks = resume ? config.resume : [];
 		if (hooks.length) {
-			const pid = await this.processes.launch(chained(hooks), config.workspace);
-			if (await reportResume(this.processes, pid, 10000, console.log))
+			const pid = await this.processes!.launch(chained(hooks), config.workspace);
+			if (await reportResume(this.processes!, pid, 10000, console.log))
 				this.resumePid = pid;
 		}
 		this.managed = new GuestServices(
@@ -630,17 +702,7 @@ export class SandboxRuntime {
 		return this.state === "interrupted";
 	}
 	async handle(action: Action): Promise<unknown> {
-		if (action.action === "inspect")
-			return {
-				name: this.record.name,
-				createdAt: this.record.createdAt,
-				labels: this.record.labels,
-				workspace: this.record.config.workspace,
-				configPath: servicesFile(this.record.config.workspace),
-				status: this.status(),
-				connected: true,
-				services: this.managed?.names() ?? [],
-			};
+		if (action.action === "inspect") return this.inspection();
 		if (action.action === "update-secret") return this.updateSecret(action.secret, action.value);
 		if (action.action === "stop") return this.stop();
 		if (action.action === "destroy") {
@@ -800,6 +862,6 @@ export function setupOnDisk(marker: string | null, record: SandboxRecord): Setup
 	if (ran.instance !== record.name || ran.createdAt !== record.createdAt) return null;
 	return ran.setupError === undefined ? {} : { setupError: ran.setupError };
 }
-export async function readIntent(dir: string): Promise<{ prepare: boolean }> {
-	return z.strictObject({ prepare: z.boolean() }).parse(JSON.parse(await readFile(instanceFiles(dir).intent, "utf8")));
+export async function readIntent(dir: string): Promise<{ prepare: boolean; standby?: true | undefined }> {
+	return z.strictObject({ prepare: z.boolean(), standby: z.literal(true).optional() }).parse(JSON.parse(await readFile(instanceFiles(dir).intent, "utf8")));
 }
