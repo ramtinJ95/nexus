@@ -21,6 +21,7 @@ function bundleText(bundle: NonNullable<SetupStored["bundle"]>): string[] {
     `Plugins and skills, in bundle ${bundle.id} of ${bundle.bytes} bytes gzipped:`,
     ...bundle.plugins.map(plugin),
     ...bundle.skills.map((skill) => `  skill ${skill}`),
+    ...(bundle.codexSkills ?? []).map((skill) => `  codex skill ${skill}`),
     ...bundle.leftOut.length === 0 ? [] : ["Left out of the bundle:", ...bundle.leftOut.map(leftOutLine)],
   ];
 }
@@ -40,9 +41,10 @@ export const setupCommands: Readonly<Record<string, Command>> = {
       "    It reads these files of your home and nothing else, so it never reads a credentials file:",
       ...listHelp,
       "    A secret value in them is replaced by ${NAME}, NAME being one of your own secrets (nexus secret set); any other refuses the upload.",
-      "    It also packs the Claude Code plugins you enabled and the skills in ~/.claude/skills into one bundle, which your pylons enable",
-      "    beside the image's own. It reads ~/.claude/plugins/installed_plugins.json, ~/.claude/settings.json and those plugins' and skills'",
-      "    folders. A file that is not text is left out, and any secret in their files refuses the upload, one of your own secrets too",
+      "    It also packs the Claude Code plugins you enabled, the skills in ~/.claude/skills, and the Codex skills in",
+      "    ~/.codex/skills and ~/.agents/skills into one bundle, which your pylons enable beside the image's own. It reads",
+      "    ~/.claude/plugins/installed_plugins.json, ~/.claude/settings.json and those plugins' and skills' folders. A file",
+      "    that is not text is left out, and any secret in their files refuses the upload, one of your own secrets too",
     ],
     args: [0, 0],
     async run(api, _, __, ___, { io }) {
@@ -65,7 +67,7 @@ export const setupCommands: Readonly<Record<string, Command>> = {
         const largest = [...scrubbed.files].sort((a, b) => b.content.length - a.content.length).slice(0, 3).map((f) => `~/${f.path}`);
         return { json: { problems: [`the sync is ${size} bytes`] }, text: `Nothing was uploaded: the sync is ${size} bytes, over the ${maxSetupBytes} one sync carries. The largest files are ${largest.join(", ")}`, exit: "invalid" };
       }
-      const empty = packed.bundle.plugins.length === 0 && packed.bundle.skills.length === 0;
+      const empty = packed.bundle.plugins.length === 0 && packed.bundle.skills.length === 0 && (packed.bundle.codexSkills?.length ?? 0) === 0;
       const chars = JSON.stringify(packed.bundle).length;
       if (!empty && chars > maxBundleBodyChars) {
         return { json: { problems: [`the bundle is ${chars} characters of JSON`] }, text: `Nothing was uploaded: the bundle is ${chars} characters of JSON, over the ${maxBundleBodyChars} one upload carries`, exit: "invalid" };

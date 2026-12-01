@@ -258,3 +258,41 @@ test("a boot whose owner synced only a bundle keeps the image's records and appl
   assert.deepEqual(parts.map((p) => [p.path, p.mode, p.owner, p.content.length]), ["00", "01", "02", "03"].map((n) => [`/home/user/.nexus/own/bundle/${ref.id}.${n}`, 0o600, "user", 1 << 20]), "3 MiB is 4 MiB of base64");
   assert.equal(Buffer.from(parts.map((p) => p.content).join(""), "base64").length, 3 << 20);
 });
+
+test("on a clean base image without plugin records, a bundle unpacks plugins, Claude skills, Codex skills (to ~/.agents/skills), and custom Claude commands", async (t) => {
+  const files = [{ path: ".claude/commands/review.md", content: "check tests first\n" }];
+  const pylon = await pylonHome(t, files);
+  const withCodex: SetupBundle = canonicalBundle({
+    plugins: [{ id: "hello@alice-tools", version: "1.0.0" }],
+    skills: ["teach"],
+    codexSkills: ["grilling"],
+    files: [
+      { path: "plugins/alice-tools/hello/.claude-plugin/plugin.json", content: '{"name": "hello"}\n' },
+      { path: "skills/teach/SKILL.md", content: "claude teach\n" },
+      { path: "codex-skills/grilling/SKILL.md", content: "codex grilling\n" },
+      { path: "codex-skills/grilling/scripts/run.sh", content: "#!/bin/sh\necho ok\n", executable: true },
+    ],
+  });
+  const gz = gzipSync(JSON.stringify(withCodex));
+  const bRef = { id: bundleIdOf(withCodex), sha256: createHash("sha256").update(gz).digest("hex") };
+  for (const part of bundleParts(bRef.id, gz, pylon.own)) {
+    await mkdir(dirname(part.path), { recursive: true });
+    await writeFile(part.path, part.content, { mode: part.mode });
+  }
+  await mkdir(join(pylon.home, ".agents/skills/grilling"), { recursive: true });
+  await writeFile(join(pylon.home, ".agents/skills/grilling/stale.md"), "stale\n");
+
+  const owner: OwnerSetup = { person: setup.person, files, bundle: bRef };
+  const first = pylon.boot({}, owner);
+  assert.equal(first.code, 0, first.out);
+  assert.equal(await pylon.read(".claude/commands/review.md"), "check tests first\n");
+  assert.equal(await pylon.read(".claude/skills/teach/SKILL.md"), "claude teach\n");
+  assert.equal(await pylon.read(".agents/skills/grilling/SKILL.md"), "codex grilling\n");
+  await assert.rejects(pylon.read(".agents/skills/grilling/stale.md"), /ENOENT/, "bundled codex skill replaces any prior copy");
+  assert.equal((await stat(join(pylon.home, ".agents/skills/grilling/scripts/run.sh"))).mode & 0o777, 0o755);
+  const installed = JSON.parse(await pylon.read(".claude/plugins/installed_plugins.json"));
+  assert.deepEqual(Object.keys(installed.plugins), ["hello@alice-tools"]);
+  const settings = JSON.parse(await pylon.read(".claude/settings.json"));
+  assert.deepEqual(settings.hooks, imageSettings.hooks, "Nexus hooks are preserved");
+  assert.equal(settings.enabledPlugins["hello@alice-tools"], true);
+});

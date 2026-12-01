@@ -11,6 +11,7 @@ export const setupFiles = [
   { path: ".claude/CLAUDE.md", what: "Claude Code's memory for every project" },
   { path: ".claude/settings.json", what: "Claude Code's settings, less the keys setupLeftOut names" },
   { path: ".claude/rules", what: "Claude Code's rules, each .md file under the folder", folder: true },
+  { path: ".claude/commands", what: "Claude Code's custom slash commands, each .md file under the folder", folder: true },
   { path: ".codex/config.toml", what: "Codex's config" },
   { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" },
 ] as const satisfies readonly { path: string; what: string; folder?: true }[];
@@ -19,7 +20,7 @@ export const setupFiles = [
 export const maxSetupFileBytes = 1 << 20;
 export const maxSetupBytes = 1 << 20;
 /** The overlay a running pylon is sent holds at most 64 files, and Nexus's own take a few. */
-export const maxSetupFiles = 32;
+export const maxSetupFiles = 48;
 
 /**
  * The keys of a person's ~/.claude/settings.json that never reach a pylon, and why. The pylon keeps the image's value of
@@ -74,13 +75,15 @@ export const maxBundleBodyChars = 2 * maxBundleBytes;
 /** One file of a bundle: its path inside the bundle, its UTF-8 text, and whether it is executable. */
 export interface BundleFile { path: string; content: string; executable?: true }
 /**
- * The Claude Code plugins and skills of an engineer's own machine, which `nexus setup sync` packs. Canonical: plugins
- * sorted by ID, skills sorted, files sorted by path, each at `plugins/<marketplace>/<name>/<path>` or
- * `skills/<name>/<path>`. A plugin's ID is `<name>@<marketplace>`.
+ * The Claude Code plugins and skills and Codex skills of an engineer's own machine, which `nexus setup sync` packs.
+ * Canonical: plugins sorted by ID, skills and codexSkills sorted (codexSkills omitted when empty), files sorted by
+ * path, each at `plugins/<marketplace>/<name>/<path>`, `skills/<name>/<path>`, or `codex-skills/<name>/<path>`.
+ * A plugin's ID is `<name>@<marketplace>`.
  */
 export interface SetupBundle {
   plugins: readonly { id: string; version: string }[];
   skills: readonly string[];
+  codexSkills?: readonly string[];
   files: readonly BundleFile[];
 }
 /**
@@ -94,7 +97,7 @@ export interface BundleLeftOut { what: string; why: string; path?: string }
  */
 export interface BundlePlugin { id: string; version: string; hooks?: true; needs?: readonly string[] }
 /** What a sync says of the bundle it uploaded, and what is stored of it: never a file's content. */
-export interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: readonly string[]; leftOut: readonly BundleLeftOut[] }
+export interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: readonly string[]; codexSkills?: readonly string[]; leftOut: readonly BundleLeftOut[] }
 
 export const setupRoutes = {
   show: route<SetupStored>()("GET", "/v1/own/setup"),

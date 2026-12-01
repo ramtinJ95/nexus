@@ -20,6 +20,9 @@ async function engineerHome(t: import("node:test").TestContext) {
   await put(".claude/rules/style.md", "short sentences\n");
   await put(".claude/rules/deep/review.md", "review first\n");
   await put(".claude/rules/notes.txt", "not a rule\n");
+  await put(".claude/commands/review.md", "review command\n");
+  await put(".claude/commands/team/deploy.md", "deploy command\n");
+  await put(".claude/commands/scratch.txt", "not a command\n");
   await put(".codex/config.toml", 'model = "gpt-6"\n');
   await put(".codex/AGENTS.md", "codex rules\n");
   for (const path of [".claude/history.jsonl", ".claude/projects/p/s.jsonl", ".codex/history.jsonl", ".claude/settings.local.json"]) await put(path, "{}\n");
@@ -46,6 +49,8 @@ test("the capture reads only the listed files, and never touches a credentials f
   const read = await readSetup(h.home, h.io);
   assert.deepEqual(read, { kind: "read", files: [
     { path: ".claude/CLAUDE.md", content: "alice-wrote-this\n" },
+    { path: ".claude/commands/review.md", content: "review command\n" },
+    { path: ".claude/commands/team/deploy.md", content: "deploy command\n" },
     { path: ".claude/rules/deep/review.md", content: "review first\n" },
     { path: ".claude/rules/style.md", content: "short sentences\n" },
     { path: ".claude/settings.json", content: '{"model": "sonnet"}\n' },
@@ -53,7 +58,7 @@ test("the capture reads only the listed files, and never touches a credentials f
     { path: ".codex/config.toml", content: 'model = "gpt-6"\n' },
   ] });
   const opened = h.calls.filter((call) => call.startsWith("read ")).map((call) => call.slice("read ".length)).sort();
-  assert.deepEqual(opened, [".claude/CLAUDE.md", ".claude/rules/deep/review.md", ".claude/rules/style.md", ".claude/settings.json", ".codex/AGENTS.md", ".codex/config.toml"]);
+  assert.deepEqual(opened, [".claude/CLAUDE.md", ".claude/commands/review.md", ".claude/commands/team/deploy.md", ".claude/rules/deep/review.md", ".claude/rules/style.md", ".claude/settings.json", ".codex/AGENTS.md", ".codex/config.toml"]);
   for (const path of credentials) assert.ok(!h.calls.some((call) => call.endsWith(` ${path}`)), `nothing asked about ${path}`);
 });
 
@@ -164,7 +169,7 @@ test("the bundle holds the enabled plugins and the skills, and leaves out what t
   ]);
   assert.equal(packed.id, bundleIdOf(packed.bundle));
   const opened = calls.filter((c) => c.startsWith("read ") || c.startsWith("list "));
-  assert.ok(opened.every((c) => /^(read|list) \.claude\/(plugins\/installed_plugins\.json|settings\.json|skills|plugins\/cache\/alice-tools\/hello\/|skills\/teach)/.test(c)), opened.join("\n"));
+  assert.ok(opened.every((c) => /^(?:(?:read|list) \.claude\/(plugins\/installed_plugins\.json|settings\.json|skills|plugins\/cache\/alice-tools\/hello\/|skills\/teach)|list \.(?:codex|agents)\/skills$)/.test(c)), opened.join("\n"));
 });
 
 test("the same setup gives the same bundle ID however its folders list their files", async (t) => {
@@ -256,4 +261,37 @@ test("a plugin installed outside ~/.claude/plugins and a bundle over its limit a
   const over = await readBundle(big.home, new Set(), big.io);
   assert.equal(over.kind, "refused");
   assert.match(over.kind === "refused" ? over.problems[0]! : "", /^the bundle is 170\d{5} bytes of files, over the 16777216 a bundle carries\. The largest files are ~\/\.claude\/skills\/teach\/big-/);
+});
+
+test("codex skills are packed from ~/.codex/skills and ~/.agents/skills, skipping .system, deduplicating with ~/.codex/skills first, and enforcing leave-out and secret rules", async (t) => {
+  const { home, io, put } = await engineerHome(t);
+  await put(".codex/skills/.system/skill-installer/SKILL.md", "system\n");
+  await put(".codex/skills/shared/SKILL.md", "from codex\n");
+  await put(".codex/skills/codex-only/SKILL.md", "codex only\n");
+  await put(".codex/skills/codex-only/scripts/run.sh", "#!/bin/sh\necho ok\n");
+  await chmod(join(home, ".codex/skills/codex-only/scripts/run.sh"), 0o755);
+  await put(".agents/skills/shared/SKILL.md", "from agents\n");
+  await put(".agents/skills/agents-only/SKILL.md", "agents only\n");
+  await put(".agents/skills/anki-cards/SKILL.md", "mac only\n");
+  await put(".agents/skills/not-a-skill/README.md", "no SKILL.md\n");
+
+  const packed = await readBundle(home, new Set(), io);
+  assert.equal(packed.kind, "packed", JSON.stringify(packed));
+  if (packed.kind !== "packed") return;
+  assert.deepEqual(packed.bundle.plugins, []);
+  assert.deepEqual(packed.bundle.skills, []);
+  assert.deepEqual(packed.bundle.codexSkills, ["agents-only", "codex-only", "shared"]);
+  assert.deepEqual(packed.bundle.files, [
+    { path: "codex-skills/agents-only/SKILL.md", content: "agents only\n" },
+    { path: "codex-skills/codex-only/SKILL.md", content: "codex only\n" },
+    { path: "codex-skills/codex-only/scripts/run.sh", content: "#!/bin/sh\necho ok\n", executable: true },
+    { path: "codex-skills/shared/SKILL.md", content: "from codex\n" },
+  ]);
+  assert.deepEqual(packed.leftOut, [{ what: "codex skill anki-cards", why: "Mac-only" }]);
+  assert.equal(packed.id, bundleIdOf(packed.bundle));
+
+  await put(".agents/skills/agents-only/notes.md", `export GH=${github}\n`);
+  const refused = await readBundle(home, new Set(), io);
+  assert.equal(refused.kind, "refused");
+  assert.match(refused.kind === "refused" ? refused.problems.join("\n") : "", /~\/\.agents\/skills\/agents-only\/notes\.md: line 1 holds what looks like a token/);
 });

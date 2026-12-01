@@ -165,3 +165,32 @@ test("a bundle the capture would not send is refused by name, and stores nothing
   assert.equal((await s.call("PUT", "/v1/own/setup", { ...sync, bundle: refOf(bundleIdOf(bundle)) })).status, 409, "nothing was stored to name");
   await assert.rejects(readdir(join(s.store, `${encodeURIComponent(alice)}.bundles`)), /ENOENT/);
 });
+
+test("a bundle with codexSkills and custom Claude commands is accepted and validated on upload and sync", async (t) => {
+  const s = await shared(t);
+  const codexBundle = {
+    plugins: [],
+    skills: [],
+    codexSkills: ["grilling"],
+    files: [{ path: "codex-skills/grilling/SKILL.md", content: "grill\n" }],
+  };
+  const put = await s.call("PUT", "/v1/own/setup/bundle", codexBundle);
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  assert.equal(put.body.id, bundleIdOf(codexBundle));
+  const codexRef = { id: put.body.id, plugins: [], skills: [], codexSkills: ["grilling"], leftOut: [] };
+  const synced = await s.call("PUT", "/v1/own/setup", {
+    files: [{ path: ".claude/commands/review.md", content: "review\n" }],
+    leftOut: [],
+    bundle: codexRef,
+  });
+  assert.equal(synced.status, 200, JSON.stringify(synced.body));
+  assert.deepEqual(synced.body.bundle, { ...codexRef, bytes: put.body.bytes });
+
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: { ...codexRef, codexSkills: [] } })).status, 400);
+  const noSkillMd = await s.call("PUT", "/v1/own/setup/bundle", { ...codexBundle, files: [] });
+  assert.equal(noSkillMd.status, 400);
+  assert.match(noSkillMd.body.error, /codex skill grilling has no SKILL\.md/);
+  const leftOutSkill = await s.call("PUT", "/v1/own/setup/bundle", { plugins: [], skills: [], codexSkills: ["anki-cards"], files: [{ path: "codex-skills/anki-cards/SKILL.md", content: "x\n" }] });
+  assert.equal(leftOutSkill.status, 400);
+  assert.match(leftOutSkill.body.error, /skill anki-cards is left out of every pylon: Mac-only/);
+});

@@ -124,13 +124,14 @@ export type BundleRead =
 const textOnly = "it is not UTF-8 text, and a bundle carries text only";
 
 /**
- * Packs the Claude Code plugins and skills of the home at `home` into one bundle. It reads only
+ * Packs the Claude Code plugins and skills and Codex skills of the home at `home` into one bundle. It reads only
  * ~/.claude/plugins/installed_plugins.json's user-scope entries, ~/.claude/settings.json's `enabledPlugins` and
- * `skillOverrides`, each enabled plugin's installPath, which must be under ~/.claude/plugins, and each entry of
- * ~/.claude/skills that holds a SKILL.md. A link is followed to a file inside its plugin's or skill's folder, and one
- * through a credentials file refuses the bundle. The image's leave-out rules apply, and each file that is not text is
- * left out. Every file is put to the secret test with the names of the person's own secrets `secrets`, and any secret
- * refuses the bundle, naming the file and the key. Lists every problem rather than the first.
+ * `skillOverrides`, each enabled plugin's installPath, which must be under ~/.claude/plugins, each entry of
+ * ~/.claude/skills that holds a SKILL.md, and each entry of ~/.codex/skills and ~/.agents/skills that holds a
+ * SKILL.md (~/.codex/skills takes precedence on name collision). A link is followed to a file inside its plugin's or
+ * skill's folder, and one through a credentials file refuses the bundle. The image's leave-out rules apply, and each
+ * file that is not text is left out. Every file is put to the secret test with the names of the person's own secrets
+ * `secrets`, and any secret refuses the bundle, naming the file and the key. Lists every problem rather than the first.
  */
 export async function readBundle(home: string, secrets: ReadonlySet<string>, io: SetupIo = fsIo): Promise<BundleRead> {
   const problems: string[] = [];
@@ -138,6 +139,7 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, io:
   const files: (BundleFile & { source: string })[] = [];
   const plugins: { id: string; version: string }[] = [];
   const skills: string[] = [];
+  const codexSkills: string[] = [];
   const claude = join(home, ".claude");
   const rule = (kind: LeaveOut["kind"], name: string) => leaveOuts.find((r) => r.kind === kind && r.name === name);
 
@@ -287,8 +289,56 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, io:
     skills.push(name);
   }
 
+  const seenCodex = new Set<string>();
+  for (const rootRel of [".codex/skills", ".agents/skills"]) {
+    let codexEntries: string[] = [];
+    try {
+      codexEntries = (await io.readdir(join(home, rootRel))).sort();
+    } catch (err) {
+      if (!missing(err)) throw err;
+    }
+    for (const name of codexEntries) {
+      if (name.startsWith(".") || seenCodex.has(name)) continue;
+      const at = join(home, rootRel, name);
+      const hops = await chain(io, at);
+      const through = hops?.find((hop) => credentialFiles.includes(basename(hop)));
+      if (through !== undefined) {
+        problems.push(`~/${rootRel}/${name} is a link through ${through}, a credentials file, which nexus setup sync never reads`);
+        continue;
+      }
+      let real: string;
+      try {
+        real = await io.realpath(at);
+        if (!(await io.stat(real)).isDirectory() || !(await io.stat(join(real, "SKILL.md"))).isFile()) continue;
+      } catch (err) {
+        if (missing(err)) continue;
+        throw err;
+      }
+      seenCodex.add(name);
+      const what = `codex skill ${name}`;
+      const left = rule("skill", name);
+      if (left !== undefined || !bundleName.test(name)) {
+        leftOut.push({ what, why: left?.why ?? "its name is not a folder's name a pylon can make" });
+        continue;
+      }
+      const before = files.length;
+      await pack(real, real, `codex-skills/${name}`, `${rootRel}/${name}`, what, new Set());
+      if (!files.slice(before).some((f) => f.path === `codex-skills/${name}/SKILL.md`)) {
+        files.splice(before);
+        leftOut.push({ what, why: "its SKILL.md was left out, and Codex loads no skill without one" });
+        continue;
+      }
+      codexSkills.push(name);
+    }
+  }
+
   problems.push(...bundleSecrets(files.map((f) => ({ path: f.source, content: f.content })), secrets));
-  const bundle = canonicalBundle({ plugins, skills, files: files.map(({ source: _, ...file }) => file) });
+  const bundle = canonicalBundle({
+    plugins,
+    skills,
+    ...(codexSkills.length > 0 ? { codexSkills } : {}),
+    files: files.map(({ source: _, ...file }) => file),
+  });
   const large = bundleTooLarge(bundle.files.reduce((sum, f) => sum + Buffer.byteLength(f.content, "utf8"), 0), bundle.files.length);
   if (large !== null) {
     const largest = [...files].sort((a, b) => b.content.length - a.content.length).slice(0, 3).map((f) => `~/${f.source}`);

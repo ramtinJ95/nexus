@@ -8,7 +8,7 @@ This repository is public. Keep every output from the office in a private note, 
 
 | What | State |
 | --- | --- |
-| `multiplayer` | Contains the rehearsal fixes (`#764`), start-time fix (`#766`), and `main` synced through `0090722f` (`#765`, `#767`, `#768`–`#773`: Phase 1 + Phase 2 pylon boot, warm-standby VM pool, overlapped Claude launch, and `directExec` speedups) |
+| `multiplayer` | Contains the rehearsal fixes (`#764`), start-time fix (`#766`), `main` synced through `0090722f` (`#765`, `#767`, `#768`–`#773`), a clean base pylon image (`#776`), and `nexus setup sync` support for Claude slash commands and Codex skills |
 | Slices merged | 36 of 37: `mp-00` to `mp-11` and `mp-13` to `mp-36` |
 | The pilot set | Every slice of it is merged |
 | Building now | Nothing |
@@ -103,8 +103,8 @@ Everything below waits for something the rehearsal machine did not have. The ste
 
 Twelve slices merged after the steps below were first written, and each changes what the office machine does:
 
-- `mp-19` gives each engineer `nexus setup sync`. It copies their Claude Code and Codex config files, without credentials, into every pylon they start afterwards. A pylon keeps the files of its start for life. The engineer's own hooks are left out. The sync prints which keys it left out.
-- `mp-20` makes the same sync carry the Claude Code plugins the engineer enabled and the skills in `~/.claude/skills`, as one bundle of text files of at most 16 MiB and 4096 files. A file that is not text is left out, and the sync prints its path. A plugin's own hooks run in the pylon. A start puts its owner's bundle on the node first, so a node whose probe is older than the control plane refuses the start until it is upgraded.
+- `mp-19` gives each engineer `nexus setup sync`. It copies their Claude Code and Codex config files (including `~/.claude/rules/**/*.md` and `~/.claude/commands/**/*.md`), without credentials, into every pylon they start afterwards. A pylon keeps the files of its start for life. The engineer's own hooks are left out. The sync prints which keys it left out.
+- `mp-20` makes the same sync carry the Claude Code plugins the engineer enabled, the skills in `~/.claude/skills`, and the Codex skills in `~/.codex/skills` and `~/.agents/skills`, as one bundle of text files of at most 16 MiB and 4096 files. The base pylon image on `multiplayer` ships clean (only Nexus's own Claude hooks baked into `~/.claude/settings.json`), so every engineer starts from a blank slate and brings their own plugins, skills, and commands via `nexus setup sync`. A file that is not text is left out, and the sync prints its path. A plugin's own hooks run in the pylon. A start puts its owner's bundle on the node first, so a node whose probe is older than the control plane refuses the start until it is upgraded.
 - `mp-26` holds a review's reviewer and check pylons in the same line as every other start. A review on a full machine waits its turn, ranked by its builder's owner.
 - `mp-23` holds a start that does not fit and boots it when room frees, which may be hours later. It adds a registry migration. A control plane from before it refuses the migrated registry, so going back past it means restoring the registry from before.
 - `mp-29` puts `people` and `setups` into the daily backup, so a backup now holds every engineer's tokens. A restore makes both folders exactly what the backup holds, so a person added since the backup keeps no tokens. A release from before `mp-29` refuses a backup taken after it, until those age out after 7 days.
