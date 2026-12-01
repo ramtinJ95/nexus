@@ -1081,7 +1081,7 @@ test("a prompted Claude launch sent again while the first still runs waits for i
   assert.equal(execs.length, 1, "the second launch ran nothing while the first held the guest");
   release();
   await Promise.all([assert.rejects(first, /seeding Claude state failed: no node in this guest/), assert.rejects(again, /seeding Claude state failed/)]);
-  assert.deepEqual(execs, ["ensureCore", "terminal.get", "terminal.list", "node", "ensureCore", "terminal.get", "terminal.list", "node"], "the first launch ran to its end before the second began");
+  assert.deepEqual(execs, ["terminal.list", "node", "sh", "terminal.list", "node", "sh"], "the first launch ran to its end before the second began");
 });
 
 test("each command kind waits for the reads or its Claude session or nothing, publishes a snapshot or not, and a send is remembered by its request ID", async (t) => {
@@ -2474,4 +2474,56 @@ test("a pause leaves a pylon's values on its probe, and the control plane's drop
   assert.deepEqual([secrets.value("GH_TOKEN", pylonId, true), secrets.value("CLAUDE_CODE_OAUTH_TOKEN", pylonId, true), secrets.value("GH_TOKEN", other, true)],
     [standIn, standIn, "ghp_staysWithItsPylon"], "the pylon's next boot reads stand-ins, and the other pylon keeps its value");
   assert.deepEqual(secrets.values(), ["ghp_staysWithItsPylon"], "the probe holds no value of the dropped pylon");
+});
+
+test("spawn with initialSession overlaps Claude startup and the follow-up open-session command joins the in-flight launch", async (t) => {
+  const session = "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30";
+  const core = fakeCore();
+  const base = fakeGuest((argv) => {
+    const coreReply = core.reply(argv);
+    if (coreReply !== undefined) return coreReply;
+    if (argv[0] === "node") return { exitCode: 0, output: "" };
+    if (argv[0] === "sh" && argv[3] === "claude-submitted") return { exitCode: 0, output: "" };
+    if (argv[0] === "sh" && argv[3] === session) return { exitCode: 1, output: "" };
+    return { exitCode: argv.at(-1) === sessionsFile ? 3 : 0, output: "" };
+  });
+  const launchStarted = Promise.withResolvers<void>();
+  const releaseSubmit = Promise.withResolvers<void>();
+  let terminalRuns = 0;
+  let terminalLists = 0;
+  const guest: Guest = {
+    ...base,
+    async exec(argv, options) {
+      const req = coreRequest(argv);
+      if (req?.method === "terminal.list") terminalLists++;
+      if (req?.method === "terminal.run") terminalRuns++;
+      if (argv[0] === "sh" && argv[3] === "claude-submitted") {
+        launchStarted.resolve();
+        await releaseSubmit.promise;
+      }
+      return base.exec(argv, options);
+    },
+  };
+  const { client } = await setup(t, {}, guest);
+  const initial = await first(client);
+  assert.equal(initial.initialLaunch, true, "probe advertises initialLaunch");
+
+  const initialSession = { harness: "claude-code" as const, title: "worker", resume: session, prompt: "hello", model: "claude-opus-5-5" };
+  const env = envelope({ ...spawnJob, initialSession } as Job, node, Date.now());
+  assert.ok("accepted" in await client.submit(env));
+  assert.equal((await finished(client, env.jobId)).state, "succeeded", "spawn completes without blocking on Claude submission");
+  await launchStarted.promise;
+  assert.equal(terminalRuns, 1, "spawn already started Claude before open-session arrived");
+
+  const joined = client.command(pylonId, { kind: "open-session", ...initialSession });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(terminalRuns, 1, "follow-up open-session does not start a second terminal");
+  releaseSubmit.resolve();
+  const result = await joined;
+  assert.equal(result.kind, "open-session");
+  if (result.kind !== "open-session") assert.fail();
+  assert.equal(result.stalled, undefined);
+  assert.ok(result.terminal.length > 0);
+  assert.equal(terminalRuns, 1);
+  assert.equal(terminalLists, 1, "joined open-session reused the in-flight launch without re-listing terminals");
 });

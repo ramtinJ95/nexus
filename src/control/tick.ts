@@ -5,7 +5,7 @@
  */
 import { envelope, failureMessage, noAttempts, planPylon, type DesiredPhase, type FailedAttempt, type PlanInput, type PlanStep } from "./reconcile.ts";
 import { checkpointId, type CheckpointId, type JobId, type NodeName, type ThreadId } from "../ids.ts";
-import type { Job, JobEnvelope, JobStatus } from "../protocol/jobs.ts";
+import type { InitialSession, Job, JobEnvelope, JobStatus } from "../protocol/jobs.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
@@ -64,6 +64,11 @@ export interface TickContext {
   uncountedFailed(failure: FailedAttempt): void;
   /** Why the pylon's node has no memory to boot it now, or null, read against the observation the tick plans on. */
   noRoom(observation: NodeObservation): string | null;
+  /**
+   * Called right before a fresh `spawn` is submitted to a probe that advertises `initialLaunch`, to fence and return the
+   * thread's initial prompted Claude session, if any.
+   */
+  initialSession?: () => InitialSession | undefined;
 }
 
 export async function tick(pylon: PylonRecord, ctx: TickContext): Promise<PlanStep> {
@@ -129,16 +134,22 @@ export async function tick(pylon: PylonRecord, ctx: TickContext): Promise<PlanSt
     ctx.save(pylon);
   }
   if (step.kind !== "submit") return step;
+  const initialSession = step.job.kind === "spawn" && step.job.relaunch !== false && observation?.initialLaunch === true
+    && !observation.pylons.some((p) => p.pylonId === pylon.pylonId)
+    ? ctx.initialSession?.()
+    : undefined;
+  const job = step.job.kind === "spawn" && initialSession !== undefined ? { ...step.job, initialSession } : step.job;
+  const submitted = job === step.job ? step : { ...step, job };
 
-  const sent = await submitJob(probe, step.job, pylon.node, (env) => {
+  const sent = await submitJob(probe, job, pylon.node, (env) => {
     pylon.submitted = step.uncounted ? { ...env, uncounted: true } : env;
     ctx.save(pylon);
   });
-  if (sent === "accepted") return step;
+  if (sent === "accepted") return submitted;
   pylon.submitted = null;
-  if (sent !== "retry") recordFailure(pylon, ctx, { at: Date.now(), code: "invalid", message: failureMessage(sent.invalid, ""), job: step.job.kind }, step.uncounted === true);
+  if (sent !== "retry") recordFailure(pylon, ctx, { at: Date.now(), code: "invalid", message: failureMessage(sent.invalid, ""), job: job.kind }, step.uncounted === true);
   ctx.save(pylon);
-  return step;
+  return submitted;
 }
 
 /** Delete still reaches the planner, whose rule 3 counts only failed deletes. */

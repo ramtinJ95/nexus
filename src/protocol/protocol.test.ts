@@ -29,8 +29,11 @@ const boot = (source: unknown, repo: unknown) => ({
 const clone = { kind: "clone", url: "https://github.com/acme/app.git", checkout: { branch: "main", commit: "c0ffee" } };
 const live = { previews: [], overlay: [] };
 const spawn = { kind: "spawn", pylonId, boot: boot({ kind: "fresh", preSetup: null }, clone), live, liveHash: "hash-1" };
+const initialSession = { harness: "claude-code", title: "worker", resume: "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30", prompt: "fix it", model: "claude-opus-5-5" };
 const jobs = [
   spawn,
+  { ...spawn, initialSession },
+  { ...spawn, initialSession: { harness: "claude-code", title: "worker", resume: "s-1", prompt: "go" } },
   { kind: "spawn", pylonId, boot: { ...boot({ kind: "fresh", preSetup: "apt-get install -y jq" }, { kind: "empty", branch: "main" }), ...unknown }, live: { ...live, ...unknown }, liveHash: "h", relaunch: false },
   { kind: "spawn", pylonId, boot: boot({ kind: "template", template, ...unknown }, { ...clone, ...unknown }), live, liveHash: "h" },
   { kind: "spawn", pylonId, boot: boot({ kind: "resume", checkpoint: "ckpt-1" }, { kind: "empty", branch: "main" }), live, liveHash: "h" },
@@ -67,6 +70,11 @@ test("a probe refuses an envelope that fails any check of its fields", () => {
       { ...spawn, boot: { ...spawn.boot, repo: { kind: "empty", branch: "" } } }, { ...spawn, live: { previews: [] } }, { ...spawn, live: { previews: {}, overlay: [] } },
       { ...spawn, boot: { ...spawn.boot, network: { allowedHosts: [], secrets: [], defaultBranch: "" } } },
       without(spawn, "liveHash"), { ...spawn, relaunch: true }, { ...spawn, relaunch: null },
+      { ...spawn, initialSession: { ...initialSession, harness: "pi" } },
+      { ...spawn, initialSession: { ...initialSession, title: "" } },
+      { ...spawn, initialSession: { ...initialSession, resume: "bad session!" } },
+      { ...spawn, initialSession: { ...initialSession, prompt: "" } },
+      { ...spawn, initialSession: { ...initialSession, model: "" } },
       { kind: "pause", pylonId, checkpoint: "abc" }, { kind: "pause", checkpoint: "ckpt-1" }, { kind: "delete", pylonId: 1 },
       { kind: "build-image", image: template, recipe: {} }, { kind: "build-image", image, recipe: [] }, { kind: "build-template", template: image, inputs: {} }, { kind: "build-template", template },
       { kind: "fetch-artifact", artifact: pylonId, from: "n", sha256: hex }, { kind: "fetch-artifact", artifact: image, sha256: hex }, { kind: "fetch-artifact", artifact: image, from: "n", sha256: hex.toUpperCase() },

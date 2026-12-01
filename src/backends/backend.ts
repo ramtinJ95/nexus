@@ -64,6 +64,8 @@ export interface VmBackend {
   readonly storage: string | null;
   /** The process each running pylon runs under on the host, or null from a backend that cannot name them. */
   processes(): Promise<readonly { pylonId: PylonId; pid: number }[] | null>;
+  /** Optional cleanup hook called when the probe closes (e.g. closing idle pre-warmed controller daemons). */
+  close?(): Promise<void> | void;
 }
 
 interface BackendPylonBase {
@@ -93,6 +95,11 @@ export type BackendPylon = BackendPylonBase & BackendVm;
 /** Every call runs as `user`. */
 export interface Guest {
   exec(argv: readonly string[], opts: { cwd: string; timeoutMs: number }): Promise<{ exitCode: number | null; output: string; truncated: boolean }>;
+  /**
+   * Optional low-latency direct execution path (e.g. Gondolin's built-in sandboxd RPC as `user` with a bounded sink
+   * and timeout watchdog) bypassing GuestProcesses worker/polling overhead for read-only probe fact reads.
+   */
+  directExec?(argv: readonly string[], opts: { timeoutMs: number }): Promise<{ exitCode: number | null; output: string; truncated: boolean }>;
   /** Starts the process on a raw pipe. Its stream carries stdout only, and its stderr goes to `log`. `signal` aborts a start whose caller has gone. */
   stream(argv: readonly string[], log: (text: string) => void, signal?: AbortSignal): Promise<ByteStream>;
   writeFiles(files: readonly OverlayFile[]): Promise<void>;

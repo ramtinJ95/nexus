@@ -7,6 +7,8 @@ export type Kind = (typeof kinds)[number];
 export const stateFiles = (root: string) => ({
 	kind: (kind: Kind) => join(root, kind),
 	scratch: join(root, "tmp"),
+	/** Pre-booted air-gapped standby VMs waiting to be claimed by matching template starts. Hidden from backend.list(). */
+	standby: join(root, "standby"),
 	/** Where the probe listens for the controllers' forwarded requests. Under the private state root, so only the probe's user reaches it. */
 	hostBridge: join(root, "host-bridge.sock"),
 	/** Nexus's adapter keeps its event journal here. */

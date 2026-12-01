@@ -13,7 +13,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type BackendPylon, type VmBackend } from "../backends/backend.ts";
-import type { ProbeDeps } from "./run.ts";
+import { createInitialLaunches, type ProbeDeps } from "./run.ts";
 import { createJobTable } from "./jobs.ts";
 import { isBundleId, isPortableArtifactId, isPylonId, type JobId, type NodeName, type PylonId, type TailnetNodeId } from "../ids.ts";
 import { maxSecretBytes, secretNamePattern, tokenAlphabet } from "../protocol/secret-grants.ts";
@@ -142,6 +142,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       withdraw: (pylonId, service) => pylons.withdraw(pylonId, service, () => serve.withdraw(pylonId, service)),
     },
     ports: { link: linkPort, unlink: unlinkPort },
+    initialLaunches: createInitialLaunches(backend, () => void publishSnapshot()),
     node,
     fetchPeer: (from, artifact, sha256, signal) => fetchArtifact(peerAddress(from), artifact, sha256, { whois, peers }, signal),
     hold: cleanup.hold,
@@ -209,9 +210,9 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   async function readSnapshot(): Promise<NodeObservation> {
     // Jobs before pylons, so the pylons show the result of every job listed as finished. See NodeObservation.jobs.
     const retained = jobs.retained();
-    const [listed, host] = await Promise.all([backend.list(), hostCapacity(backend.storage, watched)]);
+    const [listed, host, storedArtifacts] = await Promise.all([backend.list(), hostCapacity(backend.storage, watched), backend.artifacts.list()]);
     // A running pylon's disk has moved on from the checkpoint it booted from, so only stopped disks count.
-    const artifacts = [...await backend.artifacts.list(), ...listed.flatMap((p) => p.vm === "stopped" && p.checkpoint !== null ? [p.checkpoint] : [])];
+    const artifacts = [...storedArtifacts, ...listed.flatMap((p) => p.vm === "stopped" && p.checkpoint !== null ? [p.checkpoint] : [])];
     const present = new Set(listed.map((p) => p.pylonId));
     pylons.missing(present);
     nodeShutdown.listed(present);
@@ -233,6 +234,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       ...backend.nestedVirtualization ? { nestedVirtualization: true as const } : {},
       longPrompts: true,
       ownerGrants: true,
+      initialLaunch: true,
       heldSecrets,
     };
   }
@@ -591,7 +593,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       await Promise.allSettled([...jobs.running.keys()]);
       // A spawn that woke a pylon drops its mark, which a restart right after must not read back.
       await nodeShutdown.saved();
-      await Promise.all([closed, previews?.close(), bridge?.close()]);
+      await Promise.all([closed, previews?.close(), bridge?.close(), deps.backend.close?.()]);
       journal.close();
     },
   };

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { attachedTerminals, closeSession, dropFailedSession, interruptClaude, LaunchStalled, openSession, pausedSessionsIn, recordSessions, relaunchSessions, sendToClaude, sessionFacts, type ClaudeSessionLock, type RelaunchOutcome, type SessionRecord } from "./sessions.ts";
 import { claudeTextProblem } from "../../protocol/agent-kinds.ts";
+import type { Guest } from "../../backends/backend.ts";
 import { coreError, coreOk, fakeCore, fakeGuest, launchedProgram, sessionsFileReply, shellWords, slowStart, stillStarting, type ExecReply, type FakeCore, type FakeTerminal } from "../../backends/fake-guest.ts";
 import { shellQuote } from "../../shell.ts";
 import { coreViewer, ensureCore } from "../../guest-contract.ts";
@@ -1101,4 +1102,39 @@ test("a message too long to type goes whole to a file in its session's launch di
   const path = `${claudeLaunchesDir}/${session}/message-${createHash("sha256").update(long).digest("hex").slice(0, 16)}.md`;
   assert.deepEqual(guest.written, [{ path, mode: 0o644, owner: "user", content: long }], "the whole message, as given");
   assert.deepEqual(t.sent, [`This message is ${long.length} characters, too long to type, so it is in ${path}. Read all of it now and act on it as if it were this message.`]);
+});
+
+test("prompted Claude launch and short Core calls use directExec when available, while long Core calls and timeouts stay safe", async () => {
+  const c = fakeCore();
+  const base = pylon(c, { transcripts: [] });
+  const direct: string[][] = [];
+  const full: string[][] = [];
+  let failTimeout = false;
+  const guest: Guest = {
+    ...base,
+    exec(argv, options) {
+      full.push([...argv]);
+      return base.exec(argv, options);
+    },
+    async directExec(argv, options) {
+      direct.push([...argv]);
+      if (failTimeout) throw new Error(`command timed out after ${options.timeoutMs} ms`);
+      return base.exec(argv, { cwd: "/home/user", timeoutMs: options.timeoutMs });
+    },
+  };
+  const terminal = await openSession(guest, { harness: "claude-code", title: "worker", cwd: checkoutDir, resume: session, prompt: "hello" });
+  assert.ok(terminal.length > 0);
+  assert.equal(full.length, 0, "prompted launch ran terminal.list, seedClaude, claudeResume, terminal.run and awaitSubmission via directExec");
+  assert.ok(direct.some((a) => a[0] === "node" && a[2] === seedClaudeState), "seedClaude used directExec");
+  assert.ok(direct.some((a) => a[0] === "sh" && a[3] === "claude-submitted"), "awaitSubmission used directExec");
+  assert.ok(direct.some((a) => a[0] === "sh" && a[3] === "core"), "core() used directExec");
+
+  // Long Core calls (> 60 s) stay on guest.exec (directAsUser caps at 60 s).
+  const { core: callCore } = await import("./core.ts");
+  await callCore(guest, "terminal.list", {}, 75_000);
+  assert.equal(full.length, 1, "Core call over 60 s fell back to guest.exec");
+
+  // A directExec timeout surfaces as the standard Core timeout error.
+  failTimeout = true;
+  await assert.rejects(callCore(guest, "terminal.list", {}, 1_000), /terminal\.list did not finish within 1000 ms/);
 });

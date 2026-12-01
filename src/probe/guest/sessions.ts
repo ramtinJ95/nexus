@@ -115,15 +115,14 @@ function launches(argv: readonly string[], agent: Launcher): boolean {
  * launch finds the first one's terminal instead of starting Claude in another.
  */
 export async function openSession(guest: Guest, session: { harness: SessionHarness; title: string; cwd: string; resume?: string; prompt?: string; model?: string; seeded?: boolean }): Promise<string> {
-  await ensureCoreRuns(guest);
   const agent = launchers[session.harness];
   const labels = labelsOf(session.harness, session.title);
-  if (agent === null) return (await core(guest, "terminal.run", { argv: ["bash", "-l"], cwd: session.cwd, labels, no_parent: true, keep: true })).address;
+  if (agent === null) return (await withCore(guest, () => core(guest, "terminal.run", { argv: ["bash", "-l"], cwd: session.cwd, labels, no_parent: true, keep: true }))).address;
   if (session.prompt !== undefined && agent.hooks !== undefined) return promptedLaunch(guest, agent, session.harness, { ...session, prompt: session.prompt });
-  const running = agent.oneTerminal && session.resume !== undefined ? await startedAlready(guest, agent, session.resume) : null;
+  const running = agent.oneTerminal && session.resume !== undefined ? await withCore(guest, () => startedAlready(guest, agent, session.resume!)) : null;
   if (running !== null) return running;
   const { args } = await launchArgs(guest, agent, session);
-  const { address } = await core(guest, "terminal.run", { argv: launchArgv(agent, args), cwd: session.cwd, labels: agentLabels(agent, session.harness, session.title, args), no_parent: true, keep: true });
+  const { address } = await withCore(guest, () => core(guest, "terminal.run", { argv: launchArgv(agent, args), cwd: session.cwd, labels: agentLabels(agent, session.harness, session.title, args), no_parent: true, keep: true }));
   await awaitReady(guest, agent, session.harness, address);
   return address;
 }
@@ -191,7 +190,7 @@ async function resumeInPlace(guest: Guest, address: string, session: InPlace & S
   }
   // Core answers once the line is typed, before the shell runs it, and its wait does not wait on a shell that is not
   // working, so the terminal is the agent's only once its foreground leaves the shell for the launch.
-  for (const deadline = Date.now() + agentStartTimeoutMs; ; await delay(claudeReadyPollMs)) {
+  for (const deadline = Date.now() + agentStartTimeoutMs; ; await delay(25)) {
     const t = await core(guest, "terminal.get", { terminal: address });
     if (t.state !== "live" || liveTerminal(t) !== null) break;
     if (Date.now() >= deadline) throw new Error(`the shell at ${address} did not run the ${agentKinds[session.harness].label} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
@@ -209,8 +208,10 @@ interface Start {
 
 /** The agent's launch arguments, after its seed. `receipt` runs as the agent takes its first prompt. */
 async function launchArgs(guest: Guest, agent: Launcher, start: Start, receipt?: string): Promise<{ args: string[]; hasHistory: boolean }> {
-  if (!start.seeded) await agent.seed?.(guest);
-  const { args, hasHistory } = start.resume === undefined ? { args: agent.fresh(), hasHistory: false } : await agent.resume(guest, start.resume);
+  const [, { args, hasHistory }] = await Promise.all([
+    start.seeded ? undefined : agent.seed?.(guest),
+    start.resume === undefined ? { args: agent.fresh(), hasHistory: false } : agent.resume(guest, start.resume),
+  ]);
   const model = start.model === undefined || agent.modelFlag === undefined ? [] : [agent.modelFlag, start.model];
   return { args: [...args, ...model, ...agent.flags, ...agent.hooks?.(receipt) ?? []], hasHistory };
 }
@@ -266,7 +267,17 @@ async function promptedLaunch(guest: Guest, agent: Launcher, harness: SessionHar
   if (!claudeSessionId.test(id)) throw new Error(`a prompted Claude launch needs a session ID of letters, digits and dashes, not ${JSON.stringify(id)}`);
   const launchDir = `${claudeLaunchesDir}/${id}`;
   const name = launchName(id);
-  const earlier = await liveNamed(guest, name) ?? (session.resume === undefined ? null : await startedAlready(guest, agent, id));
+  // One terminal.list answers both named and session lookups when resuming; otherwise a single terminal.get suffices.
+  let earlier: string | null;
+  if (session.resume === undefined) {
+    earlier = await withCore(guest, () => liveNamed(guest, name));
+  } else {
+    const { terminals } = await withCore(guest, () => core(guest, "terminal.list", {}));
+    const local = terminals.filter((t) => !t.address.includes("/") && t.state === "live");
+    earlier = local.find((t) => t.name === name && liveTerminal(t) !== null)?.address
+      ?? local.flatMap((t) => liveTerminal(t) ?? []).find((p) => !p.child && runsSession(p, agent, id))?.terminal
+      ?? null;
+  }
   if (earlier !== null) {
     await awaitSubmission(guest, earlier, launchDir, " before the probe lost the launch");
     return earlier;
@@ -313,7 +324,10 @@ async function liveNamed(guest: Guest, name: string): Promise<string | null> {
  * launch went in. Anything else leaves the terminal as it is for the person, since Claude may still be starting.
  */
 async function awaitSubmission(guest: Guest, terminal: string, launchDir: string, note: string): Promise<void> {
-  const submitted = await guest.exec(["sh", "-c", 'i=0; until test -f "$1"; do i=$((i+1)); test "$i" -lt 300 || exit 1; sleep 0.1; done', "claude-submitted", `${launchDir}/submitted`], { cwd: home, timeoutMs: 35_000 }).catch(() => ({ exitCode: null }));
+  const argv = ["sh", "-c", 'i=0; until test -f "$1"; do i=$((i+1)); test "$i" -lt 1500 || exit 1; sleep 0.02; done', "claude-submitted", `${launchDir}/submitted`];
+  const submitted = await (guest.directExec !== undefined
+    ? guest.directExec(argv, { timeoutMs: 35_000 })
+    : guest.exec(argv, { cwd: home, timeoutMs: 35_000 })).catch(() => ({ exitCode: null }));
   if (submitted.exitCode === 0) return;
   const live = await liveTerminalAt(guest, terminal).catch(() => null);
   if (live?.harness === "claude-code" && live.status === "working") return;
@@ -362,7 +376,7 @@ export async function closeSession(guest: Guest, terminal: string, expected?: Se
 }
 
 const claudeReadyMs = 15_000;
-const claudeReadyPollMs = 250;
+const claudeReadyPollMs = 100;
 /** A send waits while a person has an unfinished draft in the terminal, up to Core's `draft_wait`, 60 seconds by default. */
 const sendTimeoutMs = 75_000;
 
@@ -379,12 +393,12 @@ const sendTimeoutMs = 75_000;
  * starting by then, and `moved` when the terminal no longer runs the session by the time it is ready. The caller runs
  * one send per session at a time.
  *
- * The core starts first: a session in no terminal is resumed in one, and a core that crashed left its Claude running
- * for this one to take back, so the send finds it rather than resuming it beside itself.
+ * The core starts if none runs: a session in no terminal is resumed in one, and a core that crashed left its Claude
+ * running for this one to take back, so the send finds it rather than resuming it beside itself.
  */
 export async function sendToClaude(guest: Guest, message: { session: string; text: string; model?: string }, readyWithinMs = claudeReadyMs): Promise<Omit<Extract<CommandResult, { kind: "send-claude" }>, "kind">> {
-  await ensureCoreRuns(guest);
-  const found = await claudeTerminal(guest, message.session);
+  const terminals = await withCore(guest, () => liveTerminals(guest));
+  const found = terminals.find((p) => runsSession(p, claudeCode, message.session)) ?? null;
   const resumed = found === null;
   const terminal = found?.terminal ?? await resumeClaude(guest, await resumeOf(guest, message.session, message.model));
   const closed = () => new Error(`Claude's terminal ${terminal} closed before it could take the message, so nothing was sent`);
@@ -601,9 +615,8 @@ export type ClaudeSessionLock = <T>(claudeSessions: readonly string[], work: () 
 async function relaunch(guest: Guest, file: SessionsFile, records: readonly SessionRecord[]): Promise<readonly RelaunchOutcome[]> {
   let unclaimed: LiveTerminal[];
   try {
-    await ensureCoreRuns(guest);
-    await restored(guest, () => true, coreStartMs);
-    unclaimed = (await liveTerminals(guest)).filter((p) => !p.child);
+    const terminals = await withCore(guest, () => restored(guest, () => true, coreStartMs));
+    unclaimed = terminals.flatMap((t) => t.address.includes("/") ? [] : liveTerminal(t) ?? []).filter((p) => !p.child);
   } catch (err) {
     const outcomes = records.map((record): RelaunchOutcome => ({ record, result: "failed", terminal: null, message: (err as Error).message }));
     await recordOutcomes(guest, file, outcomes);
@@ -664,8 +677,7 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
       outcomes.push({ record: r, result: "failed", terminal: err instanceof LaunchStalled ? err.terminal : null, message: (err as Error).message });
     }
   }
-  await recordOutcomes(guest, file, outcomes);
-  await removeLeftovers(guest);
+  await Promise.all([recordOutcomes(guest, file, outcomes), removeLeftovers(guest)]);
   return outcomes;
 }
 
@@ -676,7 +688,7 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
  * and the lost program's argv, then with its shell and no foreground yet for half a second.
  */
 async function restored(guest: Guest, waitsFor: (t: Terminal) => boolean, withinMs: number): Promise<readonly Terminal[]> {
-  for (const deadline = Date.now() + withinMs; ; await delay(100)) {
+  for (const deadline = Date.now() + withinMs; ; await delay(25)) {
     const { terminals } = await core(guest, "terminal.list", {});
     if (!terminals.some((t) => t.keep && t.foreground === null && waitsFor(t)) || Date.now() >= deadline) return terminals;
   }
@@ -712,7 +724,10 @@ async function recordOutcomes(guest: Guest, file: SessionsFile, outcomes: readon
  * presence. Rejects when the guest cannot be counted, so the caller decides what that means.
  */
 export async function attachedTerminals(guest: Guest, timeoutMs = callTimeoutMs): Promise<number> {
-  const { exitCode, output } = await guest.exec(["pgrep", "-c", "-x", "-f", coreViewer], { cwd: home, timeoutMs });
+  const argv = ["pgrep", "-c", "-x", "-f", coreViewer];
+  const { exitCode, output } = guest.directExec !== undefined
+    ? await guest.directExec(argv, { timeoutMs })
+    : await guest.exec(argv, { cwd: home, timeoutMs });
   // pgrep prints the count, 0 included, and exits 1 when it is 0.
   const count = Number(output.trim());
   if ((exitCode !== 0 && exitCode !== 1) || output.trim() === "" || !Number.isInteger(count)) {
@@ -724,6 +739,17 @@ export async function attachedTerminals(guest: Guest, timeoutMs = callTimeoutMs)
 async function ensureCoreRuns(guest: Guest): Promise<void> {
   const { exitCode, output } = await guest.exec(["sh", "-c", ensureCore], { cwd: home, timeoutMs: coreStartMs + callTimeoutMs });
   if (exitCode !== 0) throw new Error(`Herdr Core did not start within ${coreStartMs / 1000} seconds${output.trim() === "" ? "" : `: ${output.trim().slice(-500)}`}`);
+}
+
+/** Runs `work`, starting Herdr Core and retrying once only when no core runs (or crashed leaving its holder). */
+async function withCore<T>(guest: Guest, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    if (!(err instanceof CoreError && (err.kind === "no_core" || err.kind === "core_lost"))) throw err;
+    await ensureCoreRuns(guest);
+    return work();
+  }
 }
 
 interface LiveTerminal {
@@ -804,7 +830,10 @@ function startedWith(argv: readonly string[], { modelFlag, sessionFlags = [] }: 
 
 /** A missing file means a pylon that has never paused, so there is nothing to relaunch. */
 async function readSessionsFile(guest: Guest, timeoutMs = callTimeoutMs): Promise<SessionsFile | null> {
-  const { exitCode, output } = await guest.exec(["sh", "-c", 'test -e "$0" || exit 3; exec cat -- "$0"', sessionsFile], { cwd: home, timeoutMs });
+  const argv = ["sh", "-c", 'test -e "$0" || exit 3; exec cat -- "$0"', sessionsFile];
+  const { exitCode, output } = guest.directExec !== undefined
+    ? await guest.directExec(argv, { timeoutMs })
+    : await guest.exec(argv, { cwd: home, timeoutMs });
   if (exitCode === 3) return null;
   if (exitCode !== 0) throw new Error(`reading ${sessionsFile} failed with exit ${exitCode}: ${output}`);
   return parseSessionsFile(output);

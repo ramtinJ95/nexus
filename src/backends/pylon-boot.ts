@@ -140,9 +140,12 @@ export const commitMissing = 66;
  */
 export function templateCheckout({ url, checkout }: CloneRepo, dir = checkoutDir): string {
   const [commit, git] = [q(checkout.commit), `git -C ${q(dir)}`];
+  const tracking = q(`refs/remotes/origin/${checkout.branch}^{commit}`);
   return [
     `templateCommit=$(${git} rev-parse HEAD)`,
-    `${git} remote set-url origin ${q(url)} && ${fetchBranch(git, checkout.branch)}`,
+    `${git} remote set-url origin ${q(url)}`,
+    // Skip the network fetch when the template already has this branch's tracking ref at the target commit.
+    `{ test "$(${git} rev-parse --verify --quiet ${tracking})" = ${commit} || ${fetchBranch(git, checkout.branch)}; }`,
     `{ ${git} cat-file -e ${commit}^{commit} 2>/dev/null || fetched=$(${git} fetch --quiet origin ${commit} 2>&1) || { echo "$fetched"; case $fetched in *"not our ref"*|*"unadvertised object"*) echo ${q(`${checkout.commit} is not on ${url}`)}; exit ${commitMissing};; esac; exit 1; }; }`,
     `${git} checkout --quiet -B ${q(checkout.branch)} ${commit} && ${recordBase(dir, "HEAD")}`,
     `checkoutCommit=$(${git} rev-parse HEAD)`,

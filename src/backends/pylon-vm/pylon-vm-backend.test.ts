@@ -722,7 +722,7 @@ test("a pause records the sessions while the guest runs, before it stops the VM,
   const dir = await leftInstance(instances, "pylon-rec", "running");
   await writeFile(join(dir, "controller.log"), "");
   const controller = await fakeController(dir, "pylon-rec", (action) => {
-    if (action.action === "exec") return finished(noCoreExit);
+    if (action.action === "direct-exec" || action.action === "exec") return finished(noCoreExit);
     if (action.action === "stop") {
       controller.state.current = "stopped";
       return { name: "pylon-rec", state: "stopped" };
@@ -730,9 +730,9 @@ test("a pause records the sessions while the guest runs, before it stops the VM,
     return assert.fail(`unexpected ${action.action}`);
   });
   await backend.ensurePaused("pylon-rec" as PylonId, "ckpt-rec-1", signal());
-  assert.deepEqual(controller.actions.map((a) => a.action), ["exec", "stop"]);
-  const listing = ["sh", "-c", coreCall, "core", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "terminal.list", params: {} })].map(q).join(" ");
-  assert.ok(String(controller.actions[0]!.cmd).startsWith(`${asUserIn(listing, "/home/user").slice(0, -1)} `), "the pause lists Core's terminals as user, in its home");
+  assert.deepEqual(controller.actions.map((a) => a.action), ["direct-exec", "stop"]);
+  const listing = ["sh", "-c", coreCall, "core", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "terminal.list", params: {} })];
+  assert.deepEqual((controller.actions[0]!.argv as string[]).slice(0, listing.length), listing, "the pause lists Core's terminals via direct-exec");
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /^\d{4}-\d\d-\d\dT[\d:.]+Z sessions: no Herdr Core runs, so the last record stands\n$/);
   assert.deepEqual((await backend.list()).map((p) => [p.vm, p.checkpoint]), [["stopped", "ckpt-rec-1"]]);
 });
@@ -743,6 +743,7 @@ test("a pause keeps what it recorded beside the checkpoint, which the stopped py
   await writeFile(join(dir, "controller.log"), "");
   const controller = await fakeController(dir, "pylon-kept", (action) => {
     if (action.action === "exec") return String(action.cmd).includes("terminal.list") ? oneShell("sh") : finished(3); // no sessions file yet
+    if (action.action === "direct-exec") return JSON.stringify(action.argv).includes("terminal.list") ? { ...oneShell("sh"), truncated: false } : { exitCode: 3, output: "", truncated: false };
     if (action.action === "write-files") return {};
     if (action.action === "stop") {
       controller.state.current = "stopped";
@@ -796,18 +797,18 @@ test("a spawn of a running pylon applies the preview URLs, and finishes a relaun
   const { actions } = await fakeController(dir, "pylon-wake", (action) => {
     if (action.action === "write-files" || action.action === "public-urls") return {};
     // The sessions file is missing: this pylon was paused with nothing open.
-    if (action.action === "exec") return finished(3);
+    if (action.action === "direct-exec") return { exitCode: 3, output: "", truncated: false };
     return assert.fail(`unexpected ${action.action}`);
   });
   const previews = { previews: [{ service: "web", httpsPort: 10100 }], overlay: [] };
   await backend.ensureRunning(bootOf("pylon-wake"), previews, signal());
-  assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "exec"]);
+  assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "direct-exec"]);
   assert.deepEqual(actions[1]!.urls, { web: "https://node.example.ts.net:10100" });
-  assert.match(String(actions[2]!.cmd), /\.nexus\/sessions\.json/);
+  assert.match(String((actions[2]!.argv as string[]).join(" ")), /\.nexus\/sessions\.json/);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-wake-1" }, "the relaunch drops the paused list too");
 
   await backend.ensureRunning(bootOf("pylon-wake"), previews, signal());
-  assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "exec", "write-files", "public-urls"], "the relaunch ran once");
+  assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "direct-exec", "write-files", "public-urls"], "the relaunch ran once");
 });
 
 test("a spawn for reading leaves the relaunch a wake left pending, with the paused list, and the next spawn finishes it", async () => {
@@ -817,7 +818,7 @@ test("a spawn for reading leaves the relaunch a wake left pending, with the paus
   await writeFile(join(dir, "nexus-checkpoint.json"), JSON.stringify({ checkpoint: "ckpt-read-1", relaunch: true, sessions: paused }));
   const { actions } = await fakeController(dir, "pylon-read", (action) => {
     if (action.action === "write-files" || action.action === "public-urls") return {};
-    if (action.action === "exec") return finished(3);
+    if (action.action === "direct-exec") return { exitCode: 3, output: "", truncated: false };
     return assert.fail(`unexpected ${action.action}`);
   });
   await backend.ensureRunning(bootOf("pylon-read"), live, signal(), false);
@@ -825,7 +826,7 @@ test("a spawn for reading leaves the relaunch a wake left pending, with the paus
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-read-1", relaunch: true, sessions: paused });
 
   await backend.ensureRunning(bootOf("pylon-read"), live, signal());
-  assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "write-files", "public-urls", "exec"]);
+  assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "write-files", "public-urls", "direct-exec"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-read-1" });
 });
 
@@ -890,7 +891,7 @@ test("a template boot copies the template's disk in and sets up only the pylon's
   assert.equal(record.config.image, assets);
   assert.equal(record.config.setup.length, 1);
   assert.equal(record.config.retrySetup, true, "a failed checkout is not kept on the disk");
-  assert.match(record.config.setup[0], /git -C .*repo.* remote set-url origin .*Hello-World\.git.* && \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
+  assert.match(record.config.setup[0], /git -C .*repo.* remote set-url origin .*Hello-World\.git.* && \{ test ".*" = .*7fd1a60b.* \|\| \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\}; \} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
   assert.doesNotMatch(record.config.setup[0], / git update-ref/, "update-ref is git's own subcommand");
   assert.deepEqual(JSON.parse(await readFile(join(dir, "intent.json"), "utf8")), { prepare: false });
 });
@@ -1161,7 +1162,7 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
   const saved = [{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "saved shell" }];
   await writeFile(join(dir, "nexus-checkpoint.json"), JSON.stringify({ checkpoint: "ckpt-retry-0", sessions: saved }));
   const controller = await fakeController(dir, id, (action) => {
-    if (action.action === "exec") { execSeen.resolve(); return new Promise(() => {}); }
+    if (action.action === "direct-exec" || action.action === "exec") { execSeen.resolve(); return new Promise(() => {}); }
     assert.equal(action.action, "stop", "a timed-out recording must not continue guest operations");
     controller.state.current = "stopped";
     return { name: id, state: "stopped" };
@@ -1169,7 +1170,7 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
   await backend.ensurePaused(id, "ckpt-retry-1", signal(), true);
   assert.equal(readsBounded, 1, "the stuck session read ended on its own short deadline, not the normal command deadline");
   await backend.ensurePaused(id, "ckpt-retry-1", signal(), true);
-  assert.deepEqual(controller.actions.map((a) => a.action), ["exec", "stop"]);
+  assert.deepEqual(controller.actions.map((a) => a.action), ["direct-exec", "stop"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-retry-1", sessions: saved });
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /sessions: recording failed, so the wake relaunches what the last record holds/);
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /retry: stopped old controller \(booted at 2026-10-22T00:00:00Z\)/);
@@ -1255,6 +1256,10 @@ async function stuckController(t: TestContext, dir: string, id: PylonId, stop: "
       } else if (${JSON.stringify(exec !== undefined)} && action.action === "exec") {
         const exec = ${JSON.stringify(exec ?? null)};
         res.end(JSON.stringify({ ok: true, result: String(action.cmd).replace(/['\\\\]/g, "").includes("terminal.list") ? exec.list : exec.other }));
+      } else if (${JSON.stringify(exec !== undefined)} && action.action === "direct-exec") {
+        const exec = ${JSON.stringify(exec ?? null)};
+        const reply = JSON.stringify(action.argv).includes("terminal.list") ? exec.list : exec.other;
+        res.end(JSON.stringify({ ok: true, result: { exitCode: reply.exitCode, output: reply.output, truncated: false } }));
       } else if (${JSON.stringify(exec !== undefined)} && action.action === "write-files") {
         res.end(JSON.stringify({ ok: true, result: {} }));
       } else if (action.action === "stop") {
@@ -1512,6 +1517,7 @@ test("retry records a responsive guest's sessions opened since its last pause", 
   await writeFile(join(dir, "nexus-checkpoint.json"), JSON.stringify({ checkpoint: "ckpt-retryrec-1", sessions: [] }));
   const controller = await fakeController(dir, id, (action) => {
     if (action.action === "exec") return String(action.cmd).includes("terminal.list") ? oneShell("new shell") : finished(3);
+    if (action.action === "direct-exec") return JSON.stringify(action.argv).includes("terminal.list") ? { ...oneShell("new shell"), truncated: false } : { exitCode: 3, output: "", truncated: false };
     if (action.action === "write-files") return {};
     if (action.action === "stop") {
       controller.state.current = "stopped";
@@ -1543,4 +1549,23 @@ test("a build with GH_TOKEN on a node without its value is secret-missing, namin
   const github = { hosts: ["api.github.com", "github.com"], defaultBranch: "main" };
   await assert.rejects(backend.buildTemplate("tpl-nosecret0000", { ...buildInputs, github }, signal()), { code: "secret-missing", message: "secret GH_TOKEN is not in this node's secret file, and template tpl-nosecret0000 clones its project's private repository with it" });
   assert.equal(existsSync(join(stateRoot, "templates")), false, "no build started");
+});
+
+test("directExec falls back transparently to exec when talking to an older controller without direct-exec", async () => {
+  const { backend, instances } = await backendWith();
+  const id = "pylon-legacy-direct" as PylonId;
+  const dir = await leftInstance(instances, id, "running");
+  const seen: string[] = [];
+  await fakeController(dir, id, (action) => {
+    seen.push(String(action.action));
+    if (action.action === "direct-exec") throw new Error('Invalid option: expected one of "exec"|"stop"');
+    if (action.action === "exec") return finished(0, "legacy-ok\n");
+    return assert.fail(`unexpected ${action.action}`);
+  });
+  const guest = backend.guest(id);
+  const first = await guest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 });
+  const second = await guest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 });
+  assert.deepEqual(first, { exitCode: 0, output: "legacy-ok\n", truncated: false });
+  assert.deepEqual(second, { exitCode: 0, output: "legacy-ok\n", truncated: false });
+  assert.deepEqual(seen, ["direct-exec", "exec", "exec"], "remembers unsupported direct-exec after first fallback");
 });

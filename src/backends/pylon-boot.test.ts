@@ -86,6 +86,23 @@ test("a fresh clone and a template checkout fetch the pylon's branch and commit,
   assert.equal(await git(orphan, "rev-parse", "HEAD"), head);
 });
 
+test("a template checkout skips the network fetch when its tracking ref is already at the target commit", async (t) => {
+  const dir = await tempDir("nexus-template-skip-fetch-", t);
+  const [remote, template] = ["remote.git", "template"].map((name) => join(dir, name)) as [string, string];
+  await run("git", ["init", "--quiet", "--initial-branch=main", remote]);
+  await run("git", ["-C", remote, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "base"]);
+  const head = await git(remote, "rev-parse", "HEAD");
+  await run("git", ["clone", "--quiet", remote, template]);
+  const forbidFetch = join(dir, "forbid-upload-pack");
+  await writeFile(forbidFetch, "#!/bin/sh\necho 'unexpected fetch' >&2\nexit 99\n", { mode: 0o755 });
+  await git(template, "config", "remote.origin.uploadpack", forbidFetch);
+  const cmd = templateCheckout({ kind: "clone", url: remote, checkout: { branch: "main", commit: head } }, template);
+  const { stdout } = await run("sh", ["-c", cmd]);
+  assert.doesNotMatch(stdout, /no fetch of main/, "did not attempt a fetch");
+  assert.equal(await git(template, "rev-parse", "HEAD"), head);
+  assert.equal(await git(template, "rev-parse", "refs/nexus/base"), head);
+});
+
 test("a template checkout warns when setup's packages may be stale and the repository has no resume hook", async (t) => {
   const dir = await tempDir("nexus-template-deps-", t);
   for (const resume of [false, true]) {

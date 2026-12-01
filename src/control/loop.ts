@@ -18,9 +18,12 @@
  * once a job, preview, disk delete, retry, Claude launch, wake for reading, failure to record or unarchive gives it
  * something to settle.
  */
+import { randomUUID } from "node:crypto";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import { desiredPhase, previewHitter, type PreviewHitter, type RegistryWrite } from "./reconcile.ts";
 import { linkedPort } from "../services-file.ts";
+import { inlinePromptChars } from "../protocol/commands.ts";
+import { defaultClaudeModel } from "../protocol/models.ts";
 import { liveHashOf, type GitIdentity } from "../protocol/spawn.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import { tick, type TickContext } from "./tick.ts";
@@ -246,6 +249,16 @@ export function startLoop(options: LoopOptions): Loop {
         sealedBoot: () => registry.threads.sealedBoot(pylonId),
         // A wake for reading is Nexus's own short boot to read usage, which the usage backfill weighs for room itself.
         noRoom: (observation) => { askedRoom = true; return wakeShort(registry, stored, observation, pylon.desired === "reading" || !people.shared ? null : { cap: pylonCapOf(people, thread.owner) }); },
+        initialSession: () => {
+          const current = registry.threads.thread(found.thread);
+          if (current === undefined || current.status !== "active") return undefined;
+          const worker = registry.threads.claudeWorker(current.id);
+          if (worker === undefined || (worker.state !== "pending" && (worker.state !== "starting" || worker.session === null))) return undefined;
+          if (worker.prompt.length > inlinePromptChars && observation(node)?.longPrompts !== true) return undefined;
+          const session = worker.state === "starting" ? worker.session! : randomUUID();
+          if (worker.state === "pending") registry.threads.moveClaudeWorker(current.id, { to: "starting", session });
+          return { harness: "claude-code", title: current.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel };
+        },
         uncountedFailed: (failure) => {
           registry.usage.failUsageRead(thread.id, failure);
           void wake(node);

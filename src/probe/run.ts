@@ -1,12 +1,14 @@
 /** The probe's job runner, with each job kind's hooks, and command runner: they turn protocol jobs and commands into VmBackend and session calls. */
 import { isPortableArtifactId, type NodeName, type PortableArtifactId, type PylonId } from "../ids.ts";
-import { JobFailure, type Job } from "../protocol/jobs.ts";
+import { JobFailure, type InitialSession, type Job } from "../protocol/jobs.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
+import type { SessionHarness } from "../protocol/agent-kinds.ts";
 import type { ArtifactCopy } from "../protocol/artifacts.ts";
 import { type PreviewAssignment } from "../protocol/spawn.ts";
 import type { ServiceName } from "../services-file.ts";
 import { closeSession, dropFailedSession, interruptClaude, LaunchStalled, openSession, sendToClaude } from "./guest/sessions.ts";
-import { type SecretSource, type VmBackend } from "../backends/backend.ts";
+import { claudeSessionLock } from "./guest/session-wake.ts";
+import { type Guest, type SecretSource, type VmBackend } from "../backends/backend.ts";
 import { refuseShortDisk } from "../disk-space.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 import type { PylonStates } from "./pylon-facts.ts";
@@ -18,12 +20,45 @@ export interface PortLinks {
   unlink(pylonId: PylonId, port: number): Promise<string | null>;
 }
 
+/** Tracks prompted Claude launches kicked off by `spawn.initialSession` so the follow-up `open-session` command joins them. */
+export interface InitialLaunches {
+  /** Starts the prompted launch under the Claude session lock without blocking `spawn`. */
+  start(pylonId: PylonId, session: InitialSession): void;
+  /** Claims the in-flight initial launch for `(pylonId, resume)`, if one is running. */
+  claim(pylonId: PylonId, resume: string): Promise<Extract<CommandResult, { kind: "open-session" }>> | undefined;
+}
+
+export function createInitialLaunches(backend: Pick<VmBackend, "guest">, publishSnapshot: () => void): InitialLaunches {
+  const inFlight = new Map<string, { claimed: boolean; promise: Promise<Extract<CommandResult, { kind: "open-session" }>> }>();
+  return {
+    start(pylonId, session) {
+      const key = `${pylonId}:${session.resume}`;
+      if (inFlight.has(key)) return;
+      const entry = { claimed: false, promise: null as unknown as Promise<Extract<CommandResult, { kind: "open-session" }>> };
+      const promise = claudeSessionLock(pylonId)([session.resume], () => openSessionCommand(backend.guest(pylonId), session))
+        .finally(() => { if (inFlight.get(key) === entry) inFlight.delete(key); });
+      entry.promise = promise;
+      inFlight.set(key, entry);
+      void promise.then(() => { if (!entry.claimed) publishSnapshot(); }, () => undefined);
+    },
+    claim(pylonId, resume) {
+      const key = `${pylonId}:${resume}`;
+      const entry = inFlight.get(key);
+      if (entry === undefined) return undefined;
+      entry.claimed = true;
+      inFlight.delete(key);
+      return entry.promise;
+    },
+  };
+}
+
 export interface ProbeDeps {
   node: NodeName;
   backend: VmBackend;
   secrets: SecretSource;
   serve: TailscaleServe;
   ports: PortLinks;
+  initialLaunches?: InitialLaunches;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
   fetchPeer(from: NodeName, artifact: PortableArtifactId, sha256: string, signal: AbortSignal): Promise<ArtifactCopy>;
   /** Keeps a drop request in flight from deleting the artifact, and waits for a delete of it already running. */
@@ -52,6 +87,7 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
         // A pylon that is up already holds its overlay.
         if (deps.backend.storage !== null && ["absent", "stopped"].includes(await deps.backend.state(job.pylonId))) await refuseShortDisk(deps.backend.storage, job.boot.resources.diskGiB);
         await deps.backend.ensureRunning(job.boot, job.live, signal, job.relaunch ?? true);
+        if (job.initialSession !== undefined && !signal.aborted) deps.initialLaunches?.start(job.pylonId, job.initialSession);
         await deps.serve.converge(job.pylonId, job.live.previews, signal);
         return;
       case "pause":
@@ -184,6 +220,20 @@ export interface ClaudeSends {
   outcome(pylonId: PylonId, requestId: string): Promise<Extract<CommandResult, { kind: "send-claude-outcome" }>>;
 }
 
+async function openSessionCommand(
+  guest: Guest,
+  session: { harness: SessionHarness; title: string; resume?: string; prompt?: string; model?: string },
+): Promise<Extract<CommandResult, { kind: "open-session" }>> {
+  const { harness, title, resume, prompt, model } = session;
+  try {
+    return { kind: "open-session", terminal: await openSession(guest, { harness, title, cwd: checkoutDir, ...(model === undefined ? {} : { model }), ...(prompt === undefined ? {} : { prompt }), ...(resume === undefined ? {} : { resume }) }) };
+  } catch (err) {
+    // An unprompted open's caller reads only the terminal, so it would take a stall for a session that started.
+    if (!(err instanceof LaunchStalled) || prompt === undefined) throw err;
+    return { kind: "open-session", terminal: err.terminal, stalled: err.message };
+  }
+}
+
 /** The caller has checked that the pylon runs. Sessions open in the checkout. */
 export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: ProbeDeps, sends: ClaudeSends): Promise<CommandResult> {
   // The probe's own record answers it, so it reaches no guest and works for a pylon whose guest cannot be had.
@@ -192,16 +242,8 @@ export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: 
   switch (command.kind) {
     case "exec":
       return { kind: "exec", ...await guest.exec(command.argv, { cwd: command.cwd, timeoutMs: command.timeoutMs }) };
-    case "open-session": {
-      const { harness, title, resume, prompt, model } = command;
-      try {
-        return { kind: "open-session", terminal: await openSession(guest, { harness, title, cwd: checkoutDir, ...(model === undefined ? {} : { model }), ...(prompt === undefined ? {} : { prompt }), ...(resume === undefined ? {} : { resume }) }) };
-      } catch (err) {
-        // An unprompted open's caller reads only the terminal, so it would take a stall for a session that started.
-        if (!(err instanceof LaunchStalled) || prompt === undefined) throw err;
-        return { kind: "open-session", terminal: err.terminal, stalled: err.message };
-      }
-    }
+    case "open-session":
+      return openSessionCommand(guest, command);
     case "close-session":
       return { kind: "close-session", outcome: await closeSession(guest, command.terminal, command.session) };
     case "drop-failed-session":

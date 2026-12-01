@@ -4,17 +4,17 @@ This page is for the machine that reaches the office machine, where the pilot ru
 
 This repository is public. Keep every output from the office in a private note, and write no machine, person or company name into a file here.
 
-## Where the arc stands on 2026-11-30
+## Where the arc stands on 2026-12-01
 
 | What | State |
 | --- | --- |
-| `multiplayer` | 1e6c1a8d and the fixes of the rehearsal, which contains `main` at 92146ab2 |
+| `multiplayer` | Contains the rehearsal fixes (`#764`), start-time fix (`#766`), and `main` synced through `0090722f` (`#765`, `#767`, `#768`–`#773`: Phase 1 + Phase 2 pylon boot, warm-standby VM pool, overlapped Claude launch, and `directExec` speedups) |
 | Slices merged | 36 of 37: `mp-00` to `mp-11` and `mp-13` to `mp-36` |
 | The pilot set | Every slice of it is merged |
 | Building now | Nothing |
 | Not started | `mp-12`, which waits for the organisation owner |
 | The plan's boxes | 217 of 294 ticked. `ops-2`, `ops-3` and the pilot are at 0 of 23 |
-| Rehearsed | On 2026-11-30, as a real install with VM pylons and one person. Not on the office machine |
+| Rehearsed | On 2026-11-30 and 2026-12-01, as a real install with VM pylons and one person. Not on the office machine |
 
 The code for the pilot is done. Nothing has run on the office machine yet. A rehearsal on 2026-11-30 installed `multiplayer` on a machine like it and ran the checks that one person can run, and the next section has what it showed. Of the 36 merged slices, 17 have an open Live box. The rehearsal ticked none of them, because the plan asks for the office machine or a second person in most.
 
@@ -57,15 +57,17 @@ Before it, every check script of the two-person stack ran against the head of `m
 
 ### How long a pylon takes to start
 
-Each number is from the rehearsal machine, a virtual machine that runs its pylons with KVM inside KVM, with pylons of 2 CPUs and 3 GiB and a setup script that does almost nothing. The office machine runs KVM directly, which should make the same work faster. Nobody has measured it there.
+Each number below is from the rehearsal machine (Fedora Server 44 with KVM inside KVM, 2 CPU / 3 GiB pylons, minimal setup script). The office machine runs KVM directly and has no external dotfiles repository, so starts and wakes there should be faster still.
 
-| Case | Runs | Time until Claude Code's first reply |
+| Case | Before (`2026-11-30`) | After (`main` sync `#768`–`#773`) |
 | --- | --- | --- |
-| A start from a template | 5 | 21.0 to 22.4 s, median 21.4 s |
-| A fresh boot, as every branch but the default one gets | 4 | 22.5 to 29.0 s |
-| A wake of an archived pylon, until a command runs in it | 4 | 17.1 to 17.8 s |
+| A start from a template (warm standby hit) | 21.0 to 22.4 s, median 21.4 s | **11.3 to 11.5 s** to first reply (`running <= 3.5 s`, `worker <= 7.2 s`) |
+| A start from a template (cold standby miss, prior image) | 21.0 to 22.4 s | **14.5 to 15.4 s** to first reply (`running <= 6.7–7.4 s`, `worker <= 10.4–12.0 s`) |
+| A wake of an archived pylon (prior image) | 17.1 to 17.8 s | **10.5 to 10.9 s** (drops another ~2.3 s once the image is built with `images/pylon/rootfs-init.sh` CA caching) |
 
-One start from a template spent its time like this: QEMU starts after 0.6 s, the guest is up after 7.4 s, the boot hooks end after 11.6 s, Claude Code's session is up after about 18 s, and its reply comes at 22.1 s. So about 12 s is the pylon and about 10 s is Claude Code starting and answering.
+On bare-metal KVM with the newly built image (Gondolin `0.14.0` + cached CA trust), a template start with a real repository reached Claude interactive in **6.7 to 7.6 s** (`first-reply` **9.1 to 9.7 s**, including an external dotfiles fetch that a shared install skips) and an archived wake reached interactive in **6.0 s**.
+
+**Standby pool defaults to keep in mind at the office (Step 8):** the probe now keeps up to `NEXUS_STANDBY_VMS=2` air-gapped warm-standby template VMs (20-minute idle TTL, skipped automatically when host `MemAvailable < 2 GiB`, plus `NEXUS_WARM_DAEMONS=1` pre-warmed controller). Standby VMs carry zero secrets or network allowlists until claimed (`mutableNetworkOptions` swaps in the thread's allowlist, secrets, and GitHub guard atomically on claim). When testing memory sizing and the per-person cap in step 8, check whether standby slots should stay at `2`, drop to `1`, or be set to `0` via `NEXUS_STANDBY_VMS` on the probe unit.
 
 The company repository's clone and setup script are the unknown. A template skips both. A fresh boot pays both in full, and by the design of `mp-18` every branch but the default one boots fresh. Step 8 times both on the office machine.
 
@@ -118,7 +120,7 @@ Twelve slices merged after the steps below were first written, and each changes 
 
 Do the steps in this order. Each names the plan box it meets. Where the rehearsal ran a step, the step says what it saw.
 
-Before you leave for the office, check that the pull request with the rehearsal's fixes has merged into `multiplayer`. Without its kernel pin, the image build of step 6 fails.
+Before you leave for the office, confirm `origin/multiplayer` is pulled cleanly (both the rehearsal fixes and the `main` performance sync through `0090722f` are merged). The image built in step 6 will automatically pick up Gondolin `0.14.0`, the `6.18.65-0-virt` kernel pin, and the cached CA trust in `images/pylon/rootfs-init.sh`.
 
 ### 1. Put the software on
 

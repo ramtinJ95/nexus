@@ -9,7 +9,7 @@ import { fakeVm, type WritePhase } from "./fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
-import { loadKvm, readIntent, reportResume, runHooks, SandboxRuntime, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
+import { loadKvm, qcow2VirtualSizeBytes, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
 import { GuestProcesses } from "./processes.ts";
 
 type Status = Awaited<ReturnType<Parameters<typeof reportResume>[0]["status"]>>;
@@ -384,4 +384,104 @@ test("update-secret swaps a granted secret's new value into the running VM's req
 
 	assert.deepEqual(await update("STRIPE_KEY", "sk_live_new"), { held: false }, "a secret the boot did not grant is not held, and not an error");
 	assert.equal(await sent("api.openai.com"), "Bearer second-token");
+});
+
+test("selectVmm defaults to qemu and honors opt-in krun only when compatible", () => {
+	const capable = {
+		nestedVirtualization: false,
+		image: "/images/pylon",
+		platform: "linux" as const,
+		arch: "x64",
+		hasKvm: () => true,
+		hasKrunRunner: () => true,
+		imageHasKrun: () => true,
+	};
+	assert.equal(selectVmm(capable), "qemu", "defaults to qemu without explicit opt-in");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun" }), "krun", "explicit opt-in uses krun when host and image support it");
+	assert.equal(selectVmm({ ...capable, envVmm: "qemu" }), "qemu", "operator override forces qemu");
+	assert.equal(selectVmm({ ...capable, nestedVirtualization: true, envVmm: "krun" }), "qemu", "nested virtualization requires qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", checkpoint: { compatibleVmm: ["qemu", "krun"] } }), "krun");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", checkpoint: { compatibleVmm: ["qemu"] } }), "qemu", "qemu-only checkpoint stays on qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", checkpoint: {} }), "qemu", "legacy checkpoint without compatibleVmm stays on qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", imageHasKrun: () => false }), "qemu", "image without krunKernel falls back to qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", hasKvm: () => false }), "qemu", "Linux host without /dev/kvm falls back to qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", hasKrunRunner: () => false }), "qemu", "missing or unusable krun runner falls back to qemu");
+	assert.equal(selectVmm({ ...capable, envVmm: "krun", platform: "darwin", arch: "arm64", hasKvm: () => false }), "krun", "macOS uses HVF instead of /dev/kvm");
+});
+
+test("sandboxOptionsFor omits QEMU-only flags for krun and enables quiet fast boot for qemu", () => {
+	assert.deepEqual(sandboxOptionsFor("krun", "/images/pylon", "linux", "x64"), {
+		vmm: "krun",
+		imagePath: "/images/pylon",
+		debug: ["protocol"],
+	});
+	assert.deepEqual(sandboxOptionsFor("qemu", "/images/pylon", "linux", "x64"), {
+		vmm: "qemu",
+		accel: "kvm",
+		append: "console=ttyS0 quiet loglevel=3 rcupdate.rcu_expedited=1 no_timer_check tsc=reliable initcall_blacklist=cmos_init initramfs_async=1",
+		imagePath: "/images/pylon",
+		debug: ["protocol"],
+	});
+	assert.deepEqual(sandboxOptionsFor("qemu", undefined, "darwin", "arm64"), {
+		vmm: "qemu",
+		accel: "hvf",
+		append: "console=ttyAMA0 quiet loglevel=3 rcupdate.rcu_expedited=1 initramfs_async=1",
+		debug: ["protocol"],
+	});
+});
+
+test("qcow2VirtualSizeBytes and rootfsOptionsFor skip redundant resize when resumed disk already meets diskGiB", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "qcow2-size-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const disk = join(dir, "disk.qcow2");
+	const header = Buffer.alloc(64);
+	header.write("QFI\xfb", 0, "latin1");
+	header.writeBigUInt64BE(10n * (1n << 30n), 24);
+	await writeFile(disk, header);
+	assert.equal(qcow2VirtualSizeBytes(disk), 10n * (1n << 30n));
+	assert.deepEqual(rootfsOptionsFor(10, disk), { mode: "cow" }, "already 10 GiB skips resize");
+	assert.deepEqual(rootfsOptionsFor(8, disk), { mode: "cow" }, "larger disk skips resize");
+	assert.deepEqual(rootfsOptionsFor(12, disk), { mode: "cow", size: "12G" }, "growing disk keeps size");
+	assert.deepEqual(rootfsOptionsFor(10, undefined), { mode: "cow", size: "10G" }, "fresh boot keeps size");
+
+	const bad = join(dir, "not-qcow2");
+	await writeFile(bad, Buffer.alloc(64));
+	assert.equal(qcow2VirtualSizeBytes(bad), null);
+	assert.deepEqual(rootfsOptionsFor(10, bad), { mode: "cow", size: "10G" }, "unreadable header falls back safely");
+});
+
+test("direct-exec runs as user via timeout+setpriv with bounded 64 KiB output and timeout detection", async () => {
+	const { directAsUser } = await import("./guest.ts");
+	const calls: { argv: string[]; env: Record<string, string> | undefined }[] = [];
+	let mode: "ok" | "big" | "timeout" = "ok";
+	const vm = {
+		async exec(argv: string[], opts?: { env?: Record<string, string>; stdout?: NodeJS.WritableStream; stderr?: NodeJS.WritableStream }) {
+			calls.push({ argv, env: opts?.env });
+			if (mode === "timeout") return { exitCode: 124, stdout: "", stderr: "" };
+			if (mode === "big") {
+				opts?.stdout?.write(Buffer.alloc(70_000, 0x61));
+				opts?.stderr?.write(Buffer.from("err"));
+			} else {
+				opts?.stdout?.write(Buffer.from("hello\n"));
+				opts?.stderr?.write(Buffer.from("warn\n"));
+			}
+			opts?.stdout?.end();
+			opts?.stderr?.end();
+			return { exitCode: 0, stdout: "", stderr: "" };
+		},
+	} as unknown as import("@earendil-works/gondolin").VM;
+
+	const ok = await directAsUser(vm, ["cat", "/proc/net/tcp"], 3000);
+	assert.deepEqual(ok, { exitCode: 0, output: "hello\nwarn\n", truncated: false });
+	assert.deepEqual(calls[0]!.argv, ["timeout", "-k", "1", "3", "setpriv", "--reuid=user", "--regid=user", "--init-groups", "--", "cat", "/proc/net/tcp"]);
+	assert.equal(calls[0]!.env?.HOME, "/home/user");
+	assert.equal(calls[0]!.env?.USER, "user");
+
+	mode = "big";
+	const big = await directAsUser(vm, ["cat", "/dev/zero"], 1500);
+	assert.equal(big.truncated, true);
+	assert.equal(big.output.length, 65536);
+
+	mode = "timeout";
+	await assert.rejects(directAsUser(vm, ["sleep", "10"], 1000), /timed out after 1000 ms/);
 });

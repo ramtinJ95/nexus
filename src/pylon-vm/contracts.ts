@@ -156,6 +156,13 @@ export const actionSchema = z.discriminatedUnion("action", [
 		cwd: cwd.optional(),
 		timeoutMs: waitMs,
 	}),
+	/** Bounded direct sandboxd exec as `user` with timeout watchdog (for fast read-only probe fact reads). */
+	z.strictObject({
+		action: z.literal("direct-exec"),
+		...identity,
+		argv: z.array(z.string()).min(1),
+		timeoutMs: waitMs,
+	}),
 	z.strictObject({
 		action: z.literal("exec-status"),
 		...identity,
@@ -216,6 +223,17 @@ export const actionSchema = z.discriminatedUnion("action", [
 		secret: bootSchema.shape.secrets.keyType,
 		value: z.string().min(1),
 	}),
+	/** Atomically specializes a warm-standby VM for a newly created pylon instance. */
+	z.strictObject({
+		action: z.literal("claim"),
+		...identity,
+		newName: nameSchema,
+		fromDir: z.string().min(1),
+		dir: z.string().min(1),
+		config: configSchema,
+		boot: bootSchema,
+		labels,
+	}),
 ]);
 export type Action = z.infer<typeof actionSchema>;
 export const recordSchema = z.strictObject({
@@ -224,6 +242,10 @@ export const recordSchema = z.strictObject({
 	config: configSchema,
 	createdAt: z.string(),
 	labels,
+	/** Scratch directory basename under `<stateRoot>/tmp/`, set when claimed from a standby slot so sweepScratch tracks ownership. */
+	scratch: z.string().regex(/^[0-9a-f]{12}$/).optional(),
+	/** Backing checkpoint disk path inside the standby scratch dir, which never moves across standby->instance rename. */
+	baseDisk: z.string().startsWith("/").optional(),
 });
 export type SandboxRecord = z.infer<typeof recordSchema>;
 /**
@@ -240,6 +262,7 @@ export const statusSchema = z.strictObject({
 	name: nameSchema,
 	state: z.enum([
 		"starting",
+		"standby",
 		"running",
 		"stopping",
 		"stopped",
@@ -309,6 +332,7 @@ export const actions = {
 	shell: { reply: z.looseObject({ access: z.strictObject({ user: z.string(), port: z.number().int(), identityFile: z.string() }) }), beside: false },
 	destroy: { reply: ignored, beside: false },
 	exec: { reply: execReply, beside: true },
+	"direct-exec": { reply: z.object({ exitCode: z.number().int(), output: z.string(), truncated: z.boolean() }), beside: true },
 	"exec-status": { reply: execReply, beside: true },
 	"exec-kill": { reply: ignored, beside: true },
 	"write-files": { reply: ignored, beside: true },
@@ -317,6 +341,7 @@ export const actions = {
 	"public-urls": { reply: ignored, beside: false },
 	preview: { reply: z.object({ service: z.string() }), beside: false },
 	unpreview: { reply: z.object({ refused: z.string().nullable() }), beside: false },
+	claim: { reply: inspectionSchema, beside: false },
 	logs: { reply: z.looseObject({ output: z.string() }), beside: true },
 	"update-secret": { reply: ignored, beside: true },
 } as const satisfies Record<Action["action"], { reply: z.ZodType; beside: boolean }>;
