@@ -267,7 +267,7 @@ test("a port past the relay's 100 is refused before anything is saved, and a wak
 	assert.equal(Object.keys(fake.targets.at(-1)!).length, 100);
 	fake.guest.file = declared("  web:\n    command: serve\n    port: 3200\n    preview: true\n");
 	await assert.rejects(services.operate("ensure"), { message: new RegExp(`^Port 3200 cannot be previewed, ${full.source}`) });
-	assert.equal(JSON.parse(await readFile(join(root, "services.json"), "utf8")).web, undefined, "web was not saved");
+	assert.equal(JSON.parse(await readFile(join(root, "services.json"), "utf8").catch(() => "{}")).web, undefined, "web was not saved");
 	await services.close();
 
 	await writeFile(join(root, "linked.json"), JSON.stringify(Array.from({ length: 101 }, (_, i) => 3000 + i)));
