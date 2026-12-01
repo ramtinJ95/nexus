@@ -721,7 +721,10 @@ async function recordOutcomes(guest: Guest, file: SessionsFile, outcomes: readon
  * presence. Rejects when the guest cannot be counted, so the caller decides what that means.
  */
 export async function attachedTerminals(guest: Guest, timeoutMs = callTimeoutMs): Promise<number> {
-  const { exitCode, output } = await guest.exec(["pgrep", "-c", "-x", "-f", coreViewer], { cwd: home, timeoutMs });
+  const argv = ["pgrep", "-c", "-x", "-f", coreViewer];
+  const { exitCode, output } = guest.directExec !== undefined
+    ? await guest.directExec(argv, { timeoutMs })
+    : await guest.exec(argv, { cwd: home, timeoutMs });
   // pgrep prints the count, 0 included, and exits 1 when it is 0.
   const count = Number(output.trim());
   if ((exitCode !== 0 && exitCode !== 1) || output.trim() === "" || !Number.isInteger(count)) {
@@ -824,7 +827,10 @@ function startedWith(argv: readonly string[], { modelFlag, sessionFlags = [] }: 
 
 /** A missing file means a pylon that has never paused, so there is nothing to relaunch. */
 async function readSessionsFile(guest: Guest, timeoutMs = callTimeoutMs): Promise<SessionsFile | null> {
-  const { exitCode, output } = await guest.exec(["sh", "-c", 'test -e "$0" || exit 3; exec cat -- "$0"', sessionsFile], { cwd: home, timeoutMs });
+  const argv = ["sh", "-c", 'test -e "$0" || exit 3; exec cat -- "$0"', sessionsFile];
+  const { exitCode, output } = guest.directExec !== undefined
+    ? await guest.directExec(argv, { timeoutMs })
+    : await guest.exec(argv, { cwd: home, timeoutMs });
   if (exitCode === 3) return null;
   if (exitCode !== 0) throw new Error(`reading ${sessionsFile} failed with exit ${exitCode}: ${output}`);
   return parseSessionsFile(output);

@@ -92,6 +92,11 @@ export type BackendPylon = BackendPylonBase & BackendVm;
 /** Every call runs as `user`. */
 export interface Guest {
   exec(argv: readonly string[], opts: { cwd: string; timeoutMs: number }): Promise<{ exitCode: number | null; output: string; truncated: boolean }>;
+  /**
+   * Optional low-latency direct execution path (e.g. Gondolin's built-in sandboxd RPC as `user` with a bounded sink
+   * and timeout watchdog) bypassing GuestProcesses worker/polling overhead for read-only probe fact reads.
+   */
+  directExec?(argv: readonly string[], opts: { timeoutMs: number }): Promise<{ exitCode: number | null; output: string; truncated: boolean }>;
   /** Starts the process on a raw pipe. Its stream carries stdout only, and its stderr goes to `log`. `signal` aborts a start whose caller has gone. */
   stream(argv: readonly string[], log: (text: string) => void, signal?: AbortSignal): Promise<ByteStream>;
   writeFiles(files: readonly OverlayFile[]): Promise<void>;

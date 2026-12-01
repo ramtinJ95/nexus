@@ -42,7 +42,10 @@ export interface FakeVm {
 
 /** The shell command a guest.ts watchdog runs, or undefined for a direct exec. */
 export function watched(argv: readonly string[]): string | undefined {
-	return argv[0] === "python3" && argv[1] === "-c" && argv[2]!.startsWith("import json,os,signal,subprocess,sys,time") ? argv[3] : undefined;
+	const offset = argv[0] === "python3" && argv[1] === "-S" ? 1 : 0;
+	return argv[0] === "python3" && argv[1 + offset] === "-c" && argv[2 + offset]?.startsWith("import json,os,")
+		? argv[3 + offset]
+		: undefined;
 }
 /** Gondolin's error for a read of a file the guest does not have (sandbox/server.js, sandboxd/main.zig). */
 export const fileNotFound = (path: string) => new Error(`failed to read guest file '${path}': file_read_failed: FileNotFound`);
