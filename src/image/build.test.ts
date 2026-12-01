@@ -26,7 +26,7 @@ const pins: BuildPins = {
   herdrCoreSha256: "9".repeat(64),
   piEnv: "1.4.0",
   piEnvSha256: "c".repeat(64),
-  gondolin: "0.13.0",
+  gondolin: "0.14.0",
   alpineKernel: "6.18.58-0-virt",
   dotfilesCommon: "placeholder",
   gh: "2.103.2",
