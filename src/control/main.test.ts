@@ -378,3 +378,24 @@ test("parseConfig accepts a GitHub App block on a shared install (coercing numer
     github: { appId: "123456", clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "relative.pem" },
   })), /invalid control plane config/);
 });
+
+test("control.json probeKeyFile distributes the probe key to joining nodes and refuses world-readable key files", async (t) => {
+  const dir = await tempDir("nexus-control-probe-key-");
+  const keyPath = join(dir, "control-probe-key");
+  const key = "d".repeat(64);
+  await writeFile(keyPath, `${key}\n`, { mode: 0o600 });
+
+  const plane = await controlPlaneOf(t, { ...today, probeKeyFile: keyPath });
+  const registry = testRegistry(t, plane.db);
+  const { token } = mintJoinToken(registry);
+  plane.hosts.set("nJoinerCNTRL", "infra-2.example.ts.net");
+  plane.as("nJoinerCNTRL");
+  const deployer = { controlUrl: `http://127.0.0.1:${plane.port}/`, controlNodeId: "nControlPlaneCNTRL", token: "joiner-token" };
+  let received: string | undefined;
+  assert.equal(await joinControlPlane(deployer, token, async () => "nControlPlaneCNTRL" as TailnetNodeId, (k) => { received = k; }), "infra-2");
+  assert.equal(received, key);
+
+  const leaky = join(dir, "world-readable-key");
+  await writeFile(leaky, `${key}\n`, { mode: 0o644 });
+  await assert.rejects(controlPlaneOf(t, { ...today, probeKeyFile: leaky }), /mode 644.*chmod o-rwx/);
+});

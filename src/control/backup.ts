@@ -68,11 +68,13 @@ export async function sources(config: ControlPlaneConfig, etc: string): Promise<
     .map((entry) => join(entry.parentPath, entry.name))
     .sort();
   const githubFile = config.github === undefined ? undefined : "tokenFile" in config.github ? { name: "github-token", path: config.github.tokenFile } : { name: "github-app-key", path: config.github.privateKeyFile };
+  const probeKeyFile = config.probeKeyFile === undefined ? undefined : { name: "control-probe-key", path: config.probeKeyFile };
   return [
     { name: "registry.db", path: config.db, kind: "sqlite" },
     { name: "harness.sqlite", path: config.harness.storage, kind: "sqlite" },
     { name: "harness-credentials.json", path: config.harness.credentials, kind: "file" },
     ...githubFile !== undefined && relative(etc, githubFile.path).startsWith("..") ? [{ name: githubFile.name, path: githubFile.path, kind: "file" as const }] : [],
+    ...probeKeyFile !== undefined && relative(etc, probeKeyFile.path).startsWith("..") ? [{ name: probeKeyFile.name, path: probeKeyFile.path, kind: "file" as const }] : [],
     ...files.map((path) => ({ name: join("etc", relative(etc, path)), path, kind: "file" as const })),
   ];
 }

@@ -102,10 +102,10 @@ const dropTimeoutMs = 120_000;
 const commandTimeoutMs = 90_000;
 
 /** `whois` is the local tailscaled's, or a test's fake. `port` exists so tests can run a probe on a free loopback port. */
-export function connectProbe(node: NodeName, tailnetHost: string, expected: TailnetNodeId, options: { whois: Whois; port?: number; streamTimeoutMs?: number }): ProbeClient {
-  // Plain HTTP, because WireGuard already encrypts the link. The identity check is whois on the socket we got.
+export function connectProbe(node: NodeName, tailnetHost: string, expected: TailnetNodeId, options: { whois: Whois; port?: number; streamTimeoutMs?: number; probeKey?: string | undefined }): ProbeClient {
+  // Plain HTTP, because WireGuard already encrypts the link. The identity check is whois on the socket we got, plus the shared probeKey when configured.
   const port = options.port ?? probePort;
-  const { whois } = options;
+  const { whois, probeKey } = options;
   const agent = new Agent({ keepAlive: false });
   const streamTimeoutMs = options.streamTimeoutMs ?? streamAnswerMs;
   /** Why the last snapshot was refused, until one at or above the contract arrives. */
@@ -124,8 +124,9 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
       req.on("timeout", () => req.destroy(new Error(`no answer within ${timeoutMs} ms`)));
       req.on("error", (err) => reject(signal?.aborted || isProbeError(err) ? err : probeError("unreachable", `${node}: ${err.message}`)));
       if (body !== null) req.setHeader("content-type", contentType);
+      if (probeKey !== undefined) req.setHeader("authorization", `Bearer ${probeKey}`);
       for (const [name, value] of Object.entries(headers)) req.setHeader(name, value);
-      // A body can be a secret, so not even the request line goes out until whois names the connected peer.
+      // A body or probeKey is a secret, so not even the request line goes out until whois names the connected peer.
       req.once("socket", (socket) => {
         verifyExpected(socket, "connection").then(() => req.end(body ?? undefined), (err: Error) => req.destroy(err));
       });
@@ -252,17 +253,16 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
       const { method, upgrade } = probeRoutes.stream;
       const path = streamPath(pylonId, argv);
       return new Promise((resolve, reject) => {
-        const req = request({ host: tailnetHost, port, method, path, agent, timeout: streamTimeoutMs, headers: { connection: "upgrade", upgrade } });
+        const headers: Record<string, string> = { connection: "upgrade", upgrade, ...(probeKey === undefined ? {} : { authorization: `Bearer ${probeKey}` }) };
+        const req = request({ host: tailnetHost, port, method, path, agent, timeout: streamTimeoutMs, headers });
         let sent = false;
         req.once("finish", () => { sent = true; });
         req.on("upgrade", (_res, socket, head) => {
           // Node hands over an upgraded socket without its error handler. A reset ends the stream as lost.
           socket.on("error", () => undefined);
-          verifyExpected(socket, "stream").then(() => {
-            // pi-env pings every 5 s, but a terminal can be silent for hours.
-            socket.setTimeout(0);
-            resolve(clientByteStream(socket, head));
-          }, (err: Error) => { socket.destroy(); reject(err); });
+          // pi-env pings every 5 s, but a terminal can be silent for hours.
+          socket.setTimeout(0);
+          resolve(clientByteStream(socket, head));
         });
         req.on("response", (res) => {
           text(res).then((body) => reject(res.statusCode === 504 ? probeError("unreachable", `${node}: ${body}`) : statusError(method, path, res.statusCode ?? 0, body, "not-running")), reject);
@@ -272,7 +272,10 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
           ? probeError("unreachable", `${node}: its probe took a stream request for pylon ${pylonId} and did not answer within ${streamTimeoutMs / 1000} s, so the probe itself may be stuck`)
           : new Error(`no answer within ${streamTimeoutMs} ms`)));
         req.on("error", (err) => reject(isProbeError(err) ? err : probeError("unreachable", `${node}: ${err.message}`)));
-        req.end();
+        // Verify the connected peer via whois before flushing the upgrade headers (which may carry probeKey).
+        req.once("socket", (socket) => {
+          verifyExpected(socket, "stream").then(() => req.end(), (err: Error) => req.destroy(err));
+        });
       });
     },
     async manifest(artifact) {

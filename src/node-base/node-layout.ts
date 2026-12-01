@@ -19,7 +19,9 @@ export const stateDirs = { probe: "/var/lib/nexus", control: "/var/lib/nexus-con
 export const configFiles = {
   control: join(etc, "control.json"),
   controlPlane: join(etc, "control-plane.json"),
+  controlProbeKey: join(etc, "control-probe-key"),
   probe: join(etc, "probe.json"),
+  probeKey: join(etc, "probe-key"),
   deployer: join(etc, "deployer.json"),
   secrets: join(etc, "secrets.env"),
   githubToken: join(etc, "github-token"),

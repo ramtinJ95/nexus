@@ -26,9 +26,12 @@ if ! keeps_release "$prefix/control-current" "$repo" "${1:-}"; then
   link_release "$prefix/control-current"
 fi
 
+ensure_probe_key_perms "$etc/control-probe-key" nexus-control
+control_configs=("$etc/control.json")
+[ -f "$etc/control-probe-key" ] && control_configs+=("$etc/control-probe-key")
 # A credentials file that is not JSON also leaves the unit stopped, and says why on stderr.
 if PATH=$service_path node "$repo/src/deploy/setup.ts" signed-in "$etc/control.json"; then
-  start_unit nexus-control.service "$prefix/control-active-release" "$etc/control.json"
+  start_unit nexus-control.service "$prefix/control-active-release" "${control_configs[@]}"
 else
   echo "nexus-control.service is installed and waits for the harness's ChatGPT login"
 fi

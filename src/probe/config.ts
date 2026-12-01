@@ -43,6 +43,8 @@ const configSchema = z.strictObject({
     z.strictObject({ kind: z.literal("docker"), images: z.record(z.custom<ImageId>(isImageId, "must be an image ID, such as img-000000000000"), z.string()), labels: z.record(z.string(), z.string()).default({}), artifacts: absolutePath.optional() }),
   ]),
   secretsFile: absolutePath,
+  /** Shared secret file (mode 0640, root:nexus) that the control plane sends as a Bearer token on every probe request. */
+  probeKeyFile: absolutePath.optional(),
   /** In the probe's state directory, so the next boot's probe reads what the node's shutdown paused. */
   shutdownFile: absolutePath.default(join(stateDirs.probe, "shutdown.json")),
   deployerWakeFile: absolutePath.default(deployerWakeFile),
@@ -57,9 +59,9 @@ const configSchema = z.strictObject({
 
 export type ProbeConfig = z.infer<typeof configSchema>;
 
-/** The callers the probe trusts: the control plane control-plane.json names, and probe.json's peers. */
-export function probeAuth(config: ProbeConfig, control: ControlPlane): ProbeAuthConfig {
-  return { controlPlane: control.tailnetNodeId as TailnetNodeId, peers: config.auth.peers };
+/** The callers the probe trusts: the control plane control-plane.json names (plus its shared key when configured), and probe.json's peers. */
+export function probeAuth(config: ProbeConfig, control: ControlPlane, controlPlaneKey?: string): ProbeAuthConfig {
+  return { controlPlane: control.tailnetNodeId as TailnetNodeId, ...(controlPlaneKey === undefined ? {} : { controlPlaneKey }), peers: config.auth.peers };
 }
 
 export function parseProbeConfig(text: string): ProbeConfig {

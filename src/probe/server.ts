@@ -29,6 +29,7 @@ import type { ParamsOf } from "../util/route-path.ts";
 import { linkedName, type ServiceName } from "../services-file.ts";
 import type { Whois } from "../protocol/http.ts";
 import { BodyTooLarge, readBody } from "../node-base/request-body.ts";
+import { bearerMatches } from "../node-base/probe-key.ts";
 import { redact } from "./redact.ts";
 import { hostCapacity, readNodeHealth } from "./host.ts";
 import { rawResponse } from "./gateway.ts";
@@ -128,7 +129,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     get: options.previews.get,
   });
   /** What leaves the node in a failure, with every value this probe holds, and what looks like a secret, redacted. */
-  const redacted = (text: string) => redact(text, options.secrets.values());
+  const redacted = (text: string) => redact(text, auth.controlPlaneKey === undefined ? options.secrets.values() : [...options.secrets.values(), auth.controlPlaneKey]);
   const pylons = createPylonStates({ backend, log, redacted, changed: () => void publishSnapshot() });
   const serve = previews ?? noPreviews;
   const cleanup = artifactCleanup(backend.artifacts, log);
@@ -273,12 +274,14 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     for (const event of queued) if (event.type !== "snapshot") write(event);
   }
 
-  async function authorized(req: IncomingMessage, role: CallerRole): Promise<boolean> {
+  async function authorized(req: IncomingMessage, role: CallerRole): Promise<"ok" | "node" | "key"> {
     const { remoteAddress, remotePort } = req.socket;
-    if (remoteAddress === undefined || remotePort === undefined) return false;
+    if (remoteAddress === undefined || remotePort === undefined) return "node";
     const caller = await whois(remoteAddress, remotePort);
-    if (caller === null) return false;
-    return role === "control-plane" ? caller === auth.controlPlane : peers.includes(caller);
+    if (caller === null) return "node";
+    if (role !== "control-plane") return peers.includes(caller) ? "ok" : "node";
+    if (caller !== auth.controlPlane) return "node";
+    return auth.controlPlaneKey === undefined || bearerMatches(req.headers.authorization, auth.controlPlaneKey) ? "ok" : "key";
   }
 
   /**
@@ -288,7 +291,9 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   async function routeOf(req: IncomingMessage, path: string, upgrade?: string): Promise<Routed> {
     const role = routeRole(path);
     if (role === undefined) return { status: 404, reason: upgrade === undefined ? `no route ${path}` : `no upgrade route ${path}` };
-    if (!await authorized(req, role)) return { status: 403, reason: "caller is not the tailnet node this route allows" };
+    const authResult = await authorized(req, role);
+    if (authResult === "node") return { status: 403, reason: "caller is not the tailnet node this route allows" };
+    if (authResult === "key") return { status: 403, reason: "caller did not present the probe key this route requires" };
     const noRoute = { status: 404, reason: upgrade === undefined ? `no route ${req.method} ${path}` : `no upgrade route ${path} for ${upgrade}` };
     const at = tablePaths.find(({ pattern }) => pattern.test(path));
     if (at === undefined) return noRoute;

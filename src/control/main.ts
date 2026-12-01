@@ -20,6 +20,7 @@ import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
 import { gitUrl } from "./project.ts";
 import { ingest } from "./reconcile.ts";
 import { linuxTailscaledSocket, localApiWhois, localApiWhoisCaller, localApiWhoisNode, localApiCertificate, localApiStatus } from "../node-base/tailscaled.ts";
+import { readProbeKey } from "../node-base/probe-key.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { chatgptToken, harnessModels, loginState, openCredentials, requireModel } from "./harness/credentials.ts";
@@ -113,6 +114,8 @@ const configSchema = z.strictObject({
   /** Each person of a shared install by tailnet login, as admin or engineer. Absent, the install is solo. */
   people: peopleSchema.optional(),
   deployKeys: z.record(tailnetNodeIdSchema, z.string().regex(digestPattern)).optional(),
+  /** Shared secret file (mode 0640, root:nexus-control) sent as a Bearer token on every call to each node's probe. */
+  probeKeyFile: absolutePath.optional(),
   /** The branch `nexus deploy main` resolves, which each node's deployer.json must name too. */
   releaseBranch: z.string().regex(releaseBranchPattern).default(defaultReleaseBranch),
   /** The common dotfiles layer every new pylon pulls on boot. Absent, pylons keep the image's baked layer. */
@@ -209,6 +212,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
       appFlow ??= githubDeviceFlow(config.github.clientId);
     }
   }
+  const probeKey = config.probeKeyFile === undefined ? undefined : await readProbeKey(config.probeKeyFile);
   const tailscaled = config.tailscaledSocket ?? linuxTailscaledSocket;
   const whois = localApiWhois(tailscaled);
   const registry = openRegistry(config.db);
@@ -220,7 +224,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const log = (message: string) => console.error(message);
   /** Every health read, the node page's, the API's and a judgment's, goes through the client, so each is recorded here. */
   const connect = (node: NodeAddress) => {
-    const client = recordingHealth(probe?.(node) ?? connectProbe(node.name, node.tailnetHost, node.tailnetNodeId, { whois }),
+    const client = recordingHealth(probe?.(node) ?? connectProbe(node.name, node.tailnetHost, node.tailnetNodeId, { whois, ...(probeKey === undefined ? {} : { probeKey }) }),
       (h) => registry.nodeMetrics.recordHealthSample(node.name, sampleOf(h, Date.now(), (p) => registry.threads.pylon(p)?.thread ?? null)), log);
     probeMap.set(node.name, client);
     return client;
@@ -271,6 +275,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     model: config.harness.model,
     locator: registryLocator({ registry, probes: probeMap, woken: loop.woken, waitMs: jobDeadlineMs.spawn }),
     tailscaled,
+    ...(config.probeKeyFile === undefined ? {} : { probeKeyFile: config.probeKeyFile }),
     threads: conversations.filter(({ thread }) => thread.status !== "deleted").map(({ thread, id }) => ({ threadId: thread.id, conversationId: id, agentTurnRunning: thread.agentTurnRunning })),
     deleted: conversations.filter(({ thread }) => thread.status === "deleted").map(({ id }) => id),
     onAborted: (id) => registry.threads.recordAborted(String(id)),
@@ -381,6 +386,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     joins: {
       whois: localApiWhoisNode(tailscaled),
       configured: new Set(config.nodes.map((n) => n.tailnetNodeId)),
+      ...(probeKey === undefined ? {} : { probeKey }),
       joined(node) {
         if (!probeMap.has(node.name)) loop.follow(connect(node));
         void peers.all();

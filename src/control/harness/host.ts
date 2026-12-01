@@ -39,6 +39,8 @@ export interface HarnessHostOptions {
   locator: PylonLocator;
   /** The control plane's tailscaled LocalAPI socket, which each bridge uses to verify the probe it reached. */
   tailscaled: string;
+  /** Shared probe key file path, passed by path to each bridge process so it reads the key directly. */
+  probeKeyFile?: string | undefined;
   /** Every thread in the registry with its `Thread.conversationId`, except deleted ones, and its recorded agentTurnRunning. */
   threads: readonly { threadId: string; conversationId: ConversationId; agentTurnRunning: boolean }[];
   /**
@@ -139,7 +141,7 @@ export function judgmentsOnly(host: HarnessHost): HarnessHost {
 export async function openHarnessHost(options: HarnessHostOptions): Promise<HarnessHost> {
   const { log } = options;
   const activity = trackActivity({ onParked: (id, parked) => options.onParked?.(id, parked), onChange: options.onActivity, onReply: (id, at) => options.onReply?.(id, at) });
-  const envs = pylonEnvs(options.locator, { tailscaled: options.tailscaled, log });
+  const envs = pylonEnvs(options.locator, { tailscaled: options.tailscaled, ...(options.probeKeyFile === undefined ? {} : { probeKeyFile: options.probeKeyFile }), log });
   const registry = createRegistry();
   registry.install(CodingTools);
   registry.install(turnSnapshots(() => harness, async (pylon, turn) => {
