@@ -62,6 +62,11 @@ export interface NodeObservation {
    * refuses either.
    */
   longPrompts?: true;
+  /**
+   * True from a probe that accepts `initialSession` on a `spawn` job and kicks off the prompted Claude launch as soon as
+   * the VM is running, overlapping it with snapshot publication and the control plane's follow-up `open-session` command.
+   */
+  initialLaunch?: true;
   /** The heldSecrets this probe takes from the control plane. */
   heldSecrets: readonly string[];
 }
@@ -255,6 +260,7 @@ const observationSchema = z.looseObject({
   grants: unchecked<NodeObservation["grants"]>(),
   nestedVirtualization: unchecked<true>(),
   longPrompts: unchecked<true>(),
+  initialLaunch: unchecked<true>(),
   heldSecrets: unchecked<readonly string[]>(),
 }) satisfies z.ZodType<NodeObservation>;
 

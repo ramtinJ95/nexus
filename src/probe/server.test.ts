@@ -2369,3 +2369,55 @@ test("a mark goes, from the snapshots and the record, once a spawn of its pylon 
   fake.pylons.set(pylonC, down(pylonC, "ckpt-c-shutdown-1"));
   assert.deepEqual(await marked(), [pylonB], "a pylon listed again has no mark");
 });
+
+test("spawn with initialSession overlaps Claude startup and the follow-up open-session command joins the in-flight launch", async (t) => {
+  const session = "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30";
+  const core = fakeCore();
+  const base = fakeGuest((argv) => {
+    const coreReply = core.reply(argv);
+    if (coreReply !== undefined) return coreReply;
+    if (argv[0] === "node") return { exitCode: 0, output: "" };
+    if (argv[0] === "sh" && argv[3] === "claude-submitted") return { exitCode: 0, output: "" };
+    if (argv[0] === "sh" && argv[3] === session) return { exitCode: 1, output: "" };
+    return { exitCode: argv.at(-1) === sessionsFile ? 3 : 0, output: "" };
+  });
+  const launchStarted = Promise.withResolvers<void>();
+  const releaseSubmit = Promise.withResolvers<void>();
+  let terminalRuns = 0;
+  let terminalLists = 0;
+  const guest: Guest = {
+    ...base,
+    async exec(argv, options) {
+      const req = coreRequest(argv);
+      if (req?.method === "terminal.list") terminalLists++;
+      if (req?.method === "terminal.run") terminalRuns++;
+      if (argv[0] === "sh" && argv[3] === "claude-submitted") {
+        launchStarted.resolve();
+        await releaseSubmit.promise;
+      }
+      return base.exec(argv, options);
+    },
+  };
+  const { client } = await setup(t, {}, guest);
+  const initial = await first(client);
+  assert.equal(initial.initialLaunch, true, "probe advertises initialLaunch");
+
+  const initialSession = { harness: "claude-code" as const, title: "worker", resume: session, prompt: "hello", model: "claude-opus-5-5" };
+  const env = envelope({ ...spawnJob, initialSession } as Job, node, Date.now());
+  assert.ok("accepted" in await client.submit(env));
+  assert.equal((await finished(client, env.jobId)).state, "succeeded", "spawn completes without blocking on Claude submission");
+  await launchStarted.promise;
+  assert.equal(terminalRuns, 1, "spawn already started Claude before open-session arrived");
+
+  const joined = client.command(pylonId, { kind: "open-session", ...initialSession });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(terminalRuns, 1, "follow-up open-session does not start a second terminal");
+  releaseSubmit.resolve();
+  const result = await joined;
+  assert.equal(result.kind, "open-session");
+  if (result.kind !== "open-session") assert.fail();
+  assert.equal(result.stalled, undefined);
+  assert.ok(result.terminal.length > 0);
+  assert.equal(terminalRuns, 1);
+  assert.equal(terminalLists, 1, "joined open-session reused the in-flight launch without re-listing terminals");
+});
