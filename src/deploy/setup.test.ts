@@ -748,6 +748,11 @@ test("control installs wire probeKeyFile on control.json and probe.json; worker 
   assert.equal("probeKeyFile" in value(keptOldControl, paths.control), false);
   assert.equal("probeKeyFile" in value(keptOldControl, paths.probe), false);
 
+  // Mixed-release control machine (probe new, control old) must not enforce probeKeyFile on probe before control can send it.
+  const mixedControlOld = files(run(["--admit", "Ramtins-MacBook-Pro"], { gitKey: false, probeKeySupported: { control: false, probe: true } }));
+  assert.equal("probeKeyFile" in value(mixedControlOld, paths.control), false);
+  assert.equal("probeKeyFile" in value(mixedControlOld, paths.probe), false);
+
   const keptOldWorker = files(run(["--node", "rj-firebat"], { gitKey: false, probeKey: true, probeKeySupported: { control: false, probe: false } }, nodeTailnet));
   assert.equal("probeKeyFile" in value(keptOldWorker, paths.probe), false);
 });

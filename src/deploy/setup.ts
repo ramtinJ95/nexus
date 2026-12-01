@@ -432,7 +432,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       ...existing.gitKey ? { gitSsh: { privateKeyFile: paths.gitKey, knownHostsFile: paths.gitKnownHosts } } : {},
     },
     secretsFile: paths.secrets,
-    ...probeSupportsProbeKey && (control === undefined || existing.probeKey === true) ? { probeKeyFile: paths.probeKey } : {},
+    ...probeSupportsProbeKey && (control !== undefined ? existing.probeKey === true : controlSupportsProbeKey) ? { probeKeyFile: paths.probeKey } : {},
     previews: { gatewayPort: ports.gateway },
   }));
 
@@ -639,7 +639,12 @@ async function write(flags: Flags): Promise<number> {
     }
     if (check.kind === "unchecked") console.log(`--dotfiles ${step.url} is not checked yet: ${check.reason}`);
   }
-  if (flags.node === undefined && (probeKeySupported.control || probeKeySupported.probe)) await ensureControlProbeKeys();
+  if (flags.node === undefined) {
+    if (probeKeySupported.control && probeKeySupported.probe) await ensureControlProbeKeys();
+    else console.log("kept release predates probeKeyFile; deploy a newer release (or rerun with --upgrade) and rerun to enable the control-to-probe key");
+  } else if (existing.probeKey === true && !probeKeySupported.probe) {
+    console.log("kept probe release predates probeKeyFile; deploy a newer release (or rerun with --upgrade) and rerun to enable the control-to-probe key");
+  }
   for (const f of result.files) if (f.state !== "unchanged") await saveJson(f.path, f.value, { mode: f.mode, mkdir: true });
   console.log(report(result.files));
   return 0;
@@ -816,8 +821,12 @@ export async function install(flags: Flags, args: readonly string[], steps: Inst
     // Before the credentials' prompts, so a refused token stops the run before the person answers them.
     if (flags.join !== undefined) {
       const wroteProbeKey = await steps.join(flags.join).catch((err: unknown) => {
-        console.error(`install: ${(err as Error).message}`);
-        throw new Error("the configs are written and the probe runs, but the control plane did not take the join. Mint a new token if it said so, then rerun with it");
+        const message = (err as Error).message;
+        console.error(`install: ${message}`);
+        if (message.includes("did not take the join:")) {
+          throw new Error("the configs are written and the probe runs, but the control plane did not take the join. Mint a new token if it said so, then rerun with it");
+        }
+        throw new Error(`the join succeeded, but finishing probe-key setup failed: ${message}`);
       });
       if (wroteProbeKey === true) {
         await write([], withoutDotfiles(args));

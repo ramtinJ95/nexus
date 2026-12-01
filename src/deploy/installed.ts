@@ -77,6 +77,7 @@ export async function installedProblems(prefix: string, etc: string, readDesired
     problems.push({ what: `${named(at("deployer"), error)}.`, fix: correct(at("deployer")) });
   }
 
+  const probeKeys = new Map<Role, { path: string; value: string }>();
   for (const parser of releaseParsers) {
     const dir = releases.get(roleLinks[parser.role]);
     if (!roles.includes(parser.role) || dir === undefined) continue;
@@ -93,11 +94,19 @@ export async function installedProblems(prefix: string, etc: string, readDesired
     if (typeof parsed === "object" && parsed !== null && "probeKeyFile" in parsed && typeof (parsed as { probeKeyFile?: unknown }).probeKeyFile === "string") {
       const keyPath = (parsed as { probeKeyFile: string }).probeKeyFile;
       try {
-        await readProbeKey(keyPath);
+        probeKeys.set(parser.role, { path: keyPath, value: await readProbeKey(keyPath) });
       } catch (error) {
         problems.push({ what: `${named(keyPath, error)}.`, fix: correct(keyPath) });
       }
     }
+  }
+  const controlKey = probeKeys.get("control");
+  const probeKey = probeKeys.get("probe");
+  if (controlKey !== undefined && probeKey !== undefined && controlKey.value !== probeKey.value) {
+    problems.push({
+      what: `${controlKey.path} and ${probeKey.path} hold different probe keys, so this machine's probe will refuse its control plane.`,
+      fix: `Copy ${controlKey.path} to ${probeKey.path} (root:nexus, mode 0640) and restart nexus-probe`,
+    });
   }
 
   if (worker === undefined || releases.size === 0) return problems;
