@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import { type BackendPylon, type VmBackend } from "../backends/backend.ts";
 import { createInitialLaunches, type ProbeDeps } from "./run.ts";
 import { createJobTable } from "./jobs.ts";
-import { isBundleId, isPortableArtifactId, isPylonId, type JobId, type NodeName, type PylonId, type TailnetNodeId } from "../ids.ts";
+import { isBundleId, isPortableArtifactId, isPylonId, isTemplateId, type JobId, type NodeName, type PylonId, type TailnetNodeId } from "../ids.ts";
 import { maxSecretBytes, secretNamePattern, tokenAlphabet } from "../protocol/secret-grants.ts";
 import { jobDeadlineMs, JobFailure, type Job } from "../protocol/jobs.ts";
 import { encodeProbeEvent, heldSecrets, type NodeObservation, type ProbeEvent } from "../protocol/observations.ts";
@@ -382,17 +382,19 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     },
     async putPylonSecret(req, res, { name, pylon }) {
       if (!secretNamePattern.test(name)) return send(res, 400, `${JSON.stringify(name)} is not a secret name`);
-      if (!isPylonId(pylon)) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon ID`);
+      const isTemplate = isTemplateId(pylon);
+      if (!isPylonId(pylon) && !isTemplate) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon ID`);
       const value = await secretValue(req, res);
       if (value === null) return;
       options.secrets.holdFor(pylon, name, value);
+      if (isTemplate) return void res.writeHead(204).end();
       // The pylon's next boot reads the held value, but a running one keeps what it had, so the control plane hands it again.
       const [failed] = await applySecret(name, pylon);
       if (failed !== undefined) return send(res, 503, redacted(`${pylon} holds the new ${name}, but its running instance was not updated: ${failed.reason}`));
       res.writeHead(204).end();
     },
     async dropPylonSecrets(_req, res, { pylon }) {
-      if (!isPylonId(pylon)) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon ID`);
+      if (!isPylonId(pylon) && !isTemplateId(pylon)) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon ID`);
       options.secrets.forget(pylon);
       log(`forgot every value held for ${pylon}, at the control plane's request`);
       res.writeHead(204).end();

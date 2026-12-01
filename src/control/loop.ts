@@ -75,6 +75,8 @@ export interface LoopOptions {
   reconnectMs?: number;
   /** How long a Claude launch that lost its probe connection waits for the probe to come back. Default 3 minutes. */
   claudeLaunchRetryMs?: number;
+  /** Mints a short-lived read-only GitHub App installation token for cloning private repositories during template builds. */
+  githubAppToken?: (() => Promise<string>) | undefined;
   log?: (message: string) => void;
 }
 
@@ -195,7 +197,7 @@ export function startLoop(options: LoopOptions): Loop {
     registry.threads.pruneSessions();
     for (const template of registry.images.buildingTemplates(node)) {
       try {
-        await tickTemplateBuild(template, { probe: link.probe, observation: observation(node), registry, log });
+        await tickTemplateBuild(template, { probe: link.probe, observation: observation(node), registry, githubAppToken: options.githubAppToken, log });
       } catch (err) {
         log(`${template.id}: template build tick failed: ${(err as Error).message}`);
       }

@@ -237,3 +237,44 @@ test("a build with GH_TOKEN on a node without the value drops its record, so the
   assert.deepEqual(setupFailed.stored().map((r) => r.state), ["failed"], "a failed setup with the grant keeps its failure");
   assert.equal(chooseTemplate(remote, key, { branch: "main", commit }, setupFailed.stored(), node, [], Date.now(), true).kind, "fresh");
 });
+
+test("tickTemplateBuild hands a fresh GitHub App token to the probe before submitting and forgets it when done", async (t) => {
+  const withToken: BuildingTemplate = { ...building, inputs: { ...building.inputs, repo: { ...building.inputs.repo, url: "https://github.com/acme/private.git" }, github: { hosts: ["github.com"], defaultBranch: "main" } } };
+  const s = setup(t);
+  const handed: Array<[string, string, string]> = [];
+  const dropped: string[] = [];
+  let failMint = true;
+  const probe = {
+    ...s.fake.probe,
+    putPylonSecret: async (id: string, name: string, value: string) => { handed.push([id, name, value]); },
+    dropPylonSecrets: async (id: string) => { dropped.push(id); },
+  };
+  const githubAppToken = async () => {
+    if (failMint) throw new Error("temporary 503");
+    return "ghs_app_readonly_123";
+  };
+  const tick = async (artifacts: ImageId[] | readonly (ImageId | typeof withToken.id)[]) => {
+    const observation = testObservation(node, { probeBootId: "boot-1", artifacts: [...artifacts] });
+    for (const record of s.registry.images.buildingTemplates(node)) {
+      await tickTemplateBuild(record, { probe, observation, registry: s.registry, githubAppToken, log: (line) => s.logged.push(line) });
+    }
+  };
+  s.registry.images.saveTemplate(withToken);
+
+  // Transient mint failure retries on the next pass without submitting or failing the record.
+  await tick([image]);
+  assert.equal(s.fake.sent.length, 0);
+  assert.equal(handed.length, 0);
+  assert.equal(s.stored()[0]?.state, "building");
+
+  // Once mint succeeds, token is handed before submit and forgotten when template becomes ready.
+  failMint = false;
+  await tick([image]);
+  assert.deepEqual(handed, [[withToken.id, "GH_TOKEN", "ghs_app_readonly_123"]]);
+  assert.equal(s.fake.sent.length, 1);
+
+  s.fake.succeed(s.fake.sent[0]!.jobId);
+  await tick([image, withToken.id]);
+  assert.equal(s.stored()[0]?.state, "ready");
+  assert.deepEqual(dropped, [withToken.id]);
+});

@@ -253,6 +253,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const peers = services.start(peerHandoff({ registry, probes: probeMap, log }));
   const loop = services.start(startLoop({
     registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people,
+    githubAppToken: appInstallation !== null ? () => appInstallation!.token() : undefined,
     onSnapshot(node, observation) {
       handoff?.observed(observation);
       owners?.observed(node, observation);
@@ -308,6 +309,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const threads = services.start(threadServices({
     registry, harness, mirror, dotfiles: config.dotfiles, gitIdentity: config.gitIdentity, wake, gate, log,
     queue: github !== null, planning: { replies: agents.replies }, people, owners: owners ?? undefined,
+    githubApp: appInstallation !== null,
   }));
   const { startThread, queue, pipeline, planning } = threads.api;
   const deployment = { self: config.self.tailnetNodeId, deployers: new Set(config.deployers ?? []), keys: config.deployKeys ?? {} };

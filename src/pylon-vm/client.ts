@@ -423,21 +423,35 @@ async function launch(
 			);
 		});
 		child.unref();
+		const waitControllerExit = async () => {
+			const retireDeadline = Date.now() + 10_000;
+			while (Date.now() < retireDeadline && (await controllerAlive(dir))) {
+				await delay(25, undefined, { signal });
+			}
+		};
 		const launchDeadline = Date.now() + 1_500_000;
 		for (let pollMs = 10; Date.now() < launchDeadline; pollMs = Math.min(25, pollMs + 5)) {
 			await delay(pollMs, undefined, { signal });
-			if (failure) throw failure;
+			if (failure) {
+				await waitControllerExit();
+				throw failure;
+			}
 			const status = statusSchema.parse(
 				JSON.parse(await readFile(instanceFiles(dir).status, "utf8")),
 			);
-			if (status.state === "prepared") return offline(dir);
-			if (status.state === "failed" || failure)
+			if (status.state === "prepared") {
+				await waitControllerExit();
+				return offline(dir);
+			}
+			if (status.state === "failed" || failure) {
+				await waitControllerExit();
 				throw (
 					failure ??
 					new Error(
 						"Sandbox start failed. Read controller logs before retrying start",
 					)
 				);
+			}
 			const inspection = await liveness(dir, name, signal);
 			if (inspection !== absent) return inspection;
 		}

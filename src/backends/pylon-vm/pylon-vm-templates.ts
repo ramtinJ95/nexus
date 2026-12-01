@@ -8,6 +8,7 @@
 import { constants } from "node:fs";
 import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { refuseShortDisk } from "../../disk-space.ts";
 import { JobFailure } from "../../protocol/jobs.ts";
 import type { ArtifactDirectory } from "../../image/artifacts.ts";
@@ -30,7 +31,17 @@ interface TemplatePrepare {
 export async function buildTemplate(stateRoot: string, sandbox: Sandbox, store: ArtifactDirectory, prepare: TemplatePrepare, signal: AbortSignal): Promise<void> {
   const name = prepare.manifest.id;
   const dir = directory(stateRoot, "templates", name);
-  const destroy = () => sandbox({ action: "destroy", kind: "templates", name, confirm: name });
+  const destroy = async () => {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      try {
+        return await sandbox({ action: "destroy", kind: "templates", name, confirm: name }, signal);
+      } catch (err) {
+        if (signal.aborted || Date.now() >= deadline || !(err instanceof Error) || !/still starting or unavailable/.test(err.message)) throw err;
+        await delay(100, undefined, { signal });
+      }
+    }
+  };
   let failure: unknown = null;
   for (let attempts = 0; ; attempts++) {
     if (await store.manifest(name) !== null) {

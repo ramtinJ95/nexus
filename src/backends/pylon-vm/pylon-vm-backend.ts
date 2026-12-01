@@ -94,7 +94,7 @@ export const githubGuardOf = (boot: Pick<BootInputs, "network">): Pick<BootSpec,
  */
 export function templateGithub(template: TemplateId, { github }: Pick<TemplateBuildInputs, "github">, secrets: SecretSource): Pick<BootSpec, "secrets" | "githubGuard"> {
   if (github === undefined) return { secrets: {} };
-  const value = secrets.value(githubTokenGrant.name);
+  const value = secrets.value(githubTokenGrant.name, template);
   if (value === undefined) throw new JobFailure("secret-missing", `secret ${githubTokenGrant.name} is not in this node's secret file, and template ${template} clones its project's private repository with it`);
   return { secrets: { [githubTokenGrant.name]: { hosts: [...github.hosts], value } }, githubGuard: { defaultBranch: github.defaultBranch, readOnly: true } };
 }

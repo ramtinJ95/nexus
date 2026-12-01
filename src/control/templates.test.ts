@@ -207,3 +207,20 @@ test("setupHashOf: on a shared install the GH_TOKEN grant's name and hosts join 
   assert.equal(setupHashOf(without, inputs, true), setupHashOf(without, inputs), "a shared project without the grant keeps the solo key");
   assert.notEqual(setupHashOf({ ...privateRepo, secrets: [...without.secrets, { ...github, hosts: ["api.github.com", "github.com"] }] }, inputs, true), shared, "the grant's hosts are in the key");
 });
+
+test("chooseTemplate & setupHashOf: on a shared install with a GitHub App, HTTPS github.com repos automatically get a read-only GH_TOKEN grant", () => {
+  const noSecret = { ...privateRepo, secrets: [] };
+  const explicitOnly = { ...privateRepo, secrets: [github] };
+  const choice = chooseTemplate(noSecret, key, checkout, [], node, [], now, true, true);
+  assert.ok(choice.kind === "build");
+  assert.deepEqual(choice.inputs.github, { hosts: ["github.com"], defaultBranch: "trunk" });
+  assert.equal(setupHashOf(noSecret, inputs, true, true), setupHashOf(explicitOnly, inputs, true, false), "synthesized grant hashes identically to an explicit github.com grant");
+  assert.notEqual(setupHashOf(noSecret, inputs, true, true), setupHashOf(noSecret, inputs, true, false), "enabling GitHub App rebuilds a template that previously lacked a grant");
+
+  const nonGithub = { ...noSecret, repoUrl: "https://gitlab.example.com/acme/web.git" };
+  const other = chooseTemplate(nonGithub, key, checkout, [], node, [], now, true, true);
+  assert.ok(other.kind === "build" && !("github" in other.inputs), "non-GitHub repos do not receive a GitHub App token");
+
+  const soloChoice = chooseTemplate(noSecret, key, checkout, [], node, [], now, false, true);
+  assert.ok(soloChoice.kind === "build" && !("github" in soloChoice.inputs), "solo installs keep no synthesized grant");
+});

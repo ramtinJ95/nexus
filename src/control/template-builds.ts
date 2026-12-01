@@ -9,6 +9,7 @@ import { jobOutcome, submitJob } from "./tick.ts";
 import { retryable, type JobErrorCode } from "../protocol/jobs.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { ProbeClient } from "../protocol/client.ts";
+import { githubTokenGrant } from "../protocol/secret-grants.ts";
 import type { BuildingTemplate } from "./templates.ts";
 import type { Registry } from "./registry.ts";
 
@@ -17,6 +18,8 @@ export interface BuildContext {
   /** The node's latest observation, or null while its probe is unreachable. */
   observation: NodeObservation | null;
   registry: Pick<Registry, "images">;
+  /** Mints a short-lived read-only GitHub App installation token for cloning private repositories during template builds. */
+  githubAppToken?: (() => Promise<string>) | undefined;
   log(message: string): void;
 }
 
@@ -33,12 +36,28 @@ export interface BuildContext {
  *   the probe finds before any VM boots, so a start after an admin stores the value builds.
  */
 export async function tickTemplateBuild(record: BuildingTemplate, ctx: BuildContext): Promise<void> {
-  const { probe, observation, registry } = ctx;
+  const { probe, observation, registry, githubAppToken, log } = ctx;
   if (observation === null) return;
+  const usesAppToken = record.inputs.github !== undefined && githubAppToken !== undefined;
+  const forget = () => {
+    if (usesAppToken) void probe.dropPylonSecrets(record.id).catch(() => undefined);
+  };
   if (record.submitted === null) {
+    if (usesAppToken) {
+      try {
+        const token = await githubAppToken();
+        await probe.putPylonSecret(record.id, githubTokenGrant.name, token);
+      } catch (err) {
+        log(`${record.id}: handing GitHub App token to ${record.on} for template build failed (will retry): ${(err as Error).message}`);
+        return;
+      }
+    }
     const sent = await submitJob(probe, { kind: "build-template", template: record.id, inputs: record.inputs }, record.on, (submitted) => registry.images.saveTemplate({ ...record, submitted }));
     if (sent === "accepted") return;
-    if (sent !== "retry") return failed(record, "invalid", failureMessage(sent.invalid, ""), ctx);
+    if (sent !== "retry") {
+      forget();
+      return failed(record, "invalid", failureMessage(sent.invalid, ""), ctx);
+    }
     registry.images.saveTemplate({ ...record, submitted: null });
     return;
   }
@@ -52,9 +71,14 @@ export async function tickTemplateBuild(record: BuildingTemplate, ctx: BuildCont
   switch (status.state) {
     case "running": return;
     case "succeeded":
-      if (observation.artifacts.includes(record.id)) registry.images.saveTemplate({ id: record.id, key: record.key, state: "ready", builtOn: record.on, builtAt: Date.now(), commit: record.inputs.repo.commit, ...record.defaultHead === true ? { defaultHead: true } : {} });
+      if (observation.artifacts.includes(record.id)) {
+        forget();
+        registry.images.saveTemplate({ id: record.id, key: record.key, state: "ready", builtOn: record.on, builtAt: Date.now(), commit: record.inputs.repo.commit, ...record.defaultHead === true ? { defaultHead: true } : {} });
+      }
       return;
-    case "failed": return failed(record, status.code, failureMessage(status.message, status.logTail), ctx);
+    case "failed":
+      forget();
+      return failed(record, status.code, failureMessage(status.message, status.logTail), ctx);
   }
 }
 

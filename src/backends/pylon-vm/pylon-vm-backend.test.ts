@@ -1534,14 +1534,22 @@ test("retry records a responsive guest's sessions opened since its last pause", 
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /sessions: recorded 1 for the wake/);
 });
 
-test("a shared install's build gets the node's GH_TOKEN for the grant's hosts behind a guard that only reads, and any other build gets no secret", () => {
+test("a shared install's build gets the template's held GH_TOKEN or the node's fallback behind a guard that only reads, and any other build gets no secret", () => {
   const github = { hosts: ["api.github.com", "github.com"], defaultBranch: "trunk" };
-  const secrets = { value: (name: string, pylonId?: PylonId) => name === "GH_TOKEN" && pylonId === undefined ? "ghp_node_read_only" : "other", names: () => ["GH_TOKEN", "ANTHROPIC_API_KEY"] };
-  assert.deepEqual(templateGithub("tpl-private00000", { github }, secrets), {
+  const nodeOnly = { value: (name: string) => name === "GH_TOKEN" ? "ghp_node_read_only" : "other", names: () => ["GH_TOKEN", "ANTHROPIC_API_KEY"] };
+  assert.deepEqual(templateGithub("tpl-private00000", { github }, nodeOnly), {
     secrets: { GH_TOKEN: { hosts: ["api.github.com", "github.com"], value: "ghp_node_read_only" } },
     githubGuard: { defaultBranch: "trunk", readOnly: true },
   });
-  assert.deepEqual(templateGithub("tpl-public000000", {}, secrets), { secrets: {} });
+  const withAppToken = {
+    value: (name: string, id?: PylonId | TemplateId) => name === "GH_TOKEN" && id === "tpl-app000000000" ? "ghs_app_readonly" : name === "GH_TOKEN" ? "ghp_node_read_only" : undefined,
+    names: () => ["GH_TOKEN"],
+  };
+  assert.deepEqual(templateGithub("tpl-app000000000", { github }, withAppToken), {
+    secrets: { GH_TOKEN: { hosts: ["api.github.com", "github.com"], value: "ghs_app_readonly" } },
+    githubGuard: { defaultBranch: "trunk", readOnly: true },
+  });
+  assert.deepEqual(templateGithub("tpl-public000000", {}, nodeOnly), { secrets: {} });
 });
 
 test("a build with GH_TOKEN on a node without its value is secret-missing, naming the secret, and boots nothing", async () => {

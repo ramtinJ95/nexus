@@ -151,4 +151,4 @@ export interface ArtifactStore {
  * `value` with a pylon gives that pylon's own value when it has one, and the node's otherwise. With `owned`, for a grant
  * whose value is the pylon owner's, it never gives the node's.
  */
-export interface SecretSource { value(name: string, pylonId?: PylonId, owned?: boolean): string | undefined; names(): readonly string[] }
+export interface SecretSource { value(name: string, pylonId?: PylonId | TemplateId, owned?: boolean): string | undefined; names(): readonly string[] }

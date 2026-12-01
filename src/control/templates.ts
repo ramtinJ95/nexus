@@ -36,9 +36,24 @@ export interface ProjectMirror {
   setupInputs(project: RemoteProject, ref: { branch: string } | { commit: string }, signal?: AbortSignal): Promise<SetupInputs | null>;
 }
 
+/** True when the project clones from GitHub over HTTPS, so a shared install's GitHub App can supply a read-only clone token. */
+function isGithubHttps(project: Project): boolean {
+  if (!("repoUrl" in project) || project.repoUrl === null) return false;
+  try {
+    const url = new URL(project.repoUrl);
+    return url.protocol === "https:" && url.hostname.toLowerCase() === "github.com";
+  } catch {
+    return false;
+  }
+}
+
 /** The project's GH_TOKEN grant, which a shared install's template build clones with. A solo install's build gets none. */
-const buildGrant = (project: Project, shared: boolean): SecretGrant | undefined =>
-  shared ? project.secrets.find((grant) => grant.name === githubTokenGrant.name) : undefined;
+const buildGrant = (project: Project, shared: boolean, githubApp: boolean): SecretGrant | undefined => {
+  if (!shared) return undefined;
+  const explicit = project.secrets.find((grant) => grant.name === githubTokenGrant.name);
+  if (explicit !== undefined) return explicit;
+  return githubApp && isGithubHttps(project) ? { name: githubTokenGrant.name, hosts: ["github.com"] } : undefined;
+};
 
 /**
  * sha256 of setupBlob, project.preSetup and effectiveAllowedHosts(project), since the hosts setup can reach change what
@@ -47,9 +62,9 @@ const buildGrant = (project: Project, shared: boolean): SecretGrant | undefined 
  * keys its templates were built under. The build's grant joins it by name and hosts, so a build that failed to clone
  * without it is tried again once the project grants it, and a solo install keeps its keys.
  */
-export function setupHashOf(project: Project, inputs: SetupInputs, shared = false): string {
+export function setupHashOf(project: Project, inputs: SetupInputs, shared = false, githubApp = false): string {
   const blobs = inputs.inputBlobs === undefined || Object.keys(inputs.inputBlobs).length === 0 ? {} : { inputBlobs: inputs.inputBlobs };
-  const grant = buildGrant(project, shared);
+  const grant = buildGrant(project, shared, githubApp);
   return canonicalSha256({
     setupBlob: inputs.setupBlob, preSetup: project.preSetup, allowedHosts: effectiveAllowedHosts(project), diskGiB: project.resources.diskGiB, ...blobs,
     ...grant === undefined ? {} : { buildGrant: { name: grant.name, hosts: grant.hosts } },
@@ -94,7 +109,7 @@ export type ThreadSetup =
  *   clones with the project's GH_TOKEN grant, if any, as `key` was hashed with `shared` too.
  * reuse and wait return the ID of the record they found.
  */
-export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkout: Checkout, templates: readonly TemplateRecord[], targetNode: NodeName, held: readonly ArtifactId[], now: number, shared = false): TemplateChoice {
+export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkout: Checkout, templates: readonly TemplateRecord[], targetNode: NodeName, held: readonly ArtifactId[], now: number, shared = false, githubApp = false): TemplateChoice {
   const records = templates.filter((t) => t.key.project === key.project && t.key.image === key.image && t.key.setupHash === key.setupHash);
   const reusable = records
     .filter((t): t is ReadyTemplate => t.state === "ready" && t.builtOn === targetNode && held.includes(t.id) && now - t.builtAt < templateMaxAgeMs)
@@ -104,7 +119,7 @@ export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkou
   if (building !== undefined) return { kind: "wait", template: building.id };
   const failed = records.find((t): t is Extract<TemplateRecord, { state: "failed" }> => t.state === "failed" && t.on === targetNode);
   if (failed !== undefined) return { kind: "fresh", reason: `the build of template ${failed.id} failed on ${failed.on}: ${failed.logTail}` };
-  const grant = buildGrant(project, shared);
+  const grant = buildGrant(project, shared, githubApp);
   return {
     kind: "build",
     template: templateIdOf(key, targetNode, now),

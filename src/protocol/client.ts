@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { asSent, named, parseJson, unchecked } from "../parse.ts";
 import type { ArtifactManifest, BundleManifest } from "./images.ts";
-import type { JobId, NodeName, PortableArtifactId, PylonId, TailnetNodeId } from "../ids.ts";
+import type { JobId, NodeName, PortableArtifactId, PylonId, TailnetNodeId, TemplateId } from "../ids.ts";
 import { jobStatusSchema, parseSubmitReply, type JobEnvelope, type JobStatus, type SubmitReply } from "./jobs.ts";
 import { OlderProbe, parseProbeEvent, type DiskFact, type ProbeEvent } from "./observations.ts";
 import { parseCommandResult, type CommandResult, type PylonCommand } from "./commands.ts";
@@ -42,10 +42,10 @@ export interface ProbeClient {
   manifest(artifact: PortableArtifactId): Promise<ArtifactManifest | null>;
   /** PUT /v1/secrets/{name}: the current value of one of heldSecrets. The probe holds it in memory and applies it to its running pylons. */
   putSecret(name: string, value: string): Promise<void>;
-  /** PUT /v1/secrets/{name}/pylons/{pylon}: one pylon's own value of a secret, which it reads before the node's. The probe holds it in memory and applies it to that pylon alone. */
-  putPylonSecret(pylonId: PylonId, name: string, value: string): Promise<void>;
-  /** POST /v1/secrets/forget/{pylon}: the probe forgets every value it holds for the pylon. */
-  dropPylonSecrets(pylonId: PylonId): Promise<void>;
+  /** PUT /v1/secrets/{name}/pylons/{pylon}: one pylon's (or template build's) own value of a secret, which it reads before the node's. The probe holds it in memory and applies it to that pylon alone. */
+  putPylonSecret(pylonId: PylonId | TemplateId, name: string, value: string): Promise<void>;
+  /** POST /v1/secrets/forget/{pylon}: the probe forgets every value it holds for the pylon or template build. */
+  dropPylonSecrets(pylonId: PylonId | TemplateId): Promise<void>;
   /**
    * PUT /v1/bundles/{bundle}: a person's bundle, its gzipped archive and its manifest, which the node keeps in its
    * artifact store. Holding it already is a no-op. A probe older than the route rejects with an HTTP 404.

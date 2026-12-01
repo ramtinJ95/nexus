@@ -110,8 +110,8 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
  * `owners` gives a shared install's starts their owner's logins and git identity, and must be given with a shared
  * `people`. A solo install boots with the project's grants, the node's values and the configured git identity.
  */
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; owners?: OwnerLogins | undefined }) {
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, owners } = options;
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; owners?: OwnerLogins | undefined; githubApp?: boolean | undefined }) {
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, owners, githubApp = false } = options;
   if (people.shared && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
 
   /** A branch the start names and the remote does not have refuses the start, since the pylon's checkout of it would fail. */
@@ -147,7 +147,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       return { fresh: `the control plane could not read .nexus/setup at ${defaultBranch}, the only branch a template is built from on a shared install: ${(err as Error).message}` };
     }
     if (head === null) return { fresh: `the remote has no branch ${defaultBranch}, the only branch a template is built from on a shared install` };
-    if (setupHashOf(read.project, head) !== setupHashOf(read.project, read.inputs)) return { fresh: `its setup differs from ${defaultBranch}'s, and on a shared install a template is built only from ${defaultBranch}` };
+    if (setupHashOf(read.project, head, people.shared, githubApp) !== setupHashOf(read.project, read.inputs, people.shared, githubApp)) return { fresh: `its setup differs from ${defaultBranch}'s, and on a shared install a template is built only from ${defaultBranch}` };
     return { ...read, build: { branch: defaultBranch, commit: head.commit } };
   }
 
@@ -163,9 +163,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     });
     if ("fresh" in read) return fresh(read.fresh);
     const { project: remote, inputs } = read;
-    const key = { project: remote.id, image, setupHash: setupHashOf(remote, inputs, people.shared) };
+    const key = { project: remote.id, image, setupHash: setupHashOf(remote, inputs, people.shared, githubApp) };
     const templates = registry.images.templates(remote.id).filter((t) => !people.shared || t.state === "failed" || t.defaultHead === true);
-    const choice = chooseTemplate(remote, key, read.build ?? { branch, commit: inputs.commit }, templates, node, registry.nodes.node(node)?.observation?.artifacts ?? [], now, people.shared);
+    const choice = chooseTemplate(remote, key, read.build ?? { branch, commit: inputs.commit }, templates, node, registry.nodes.node(node)?.observation?.artifacts ?? [], now, people.shared, githubApp);
     switch (choice.kind) {
       case "reuse": return {
         setup: { how: "template", template: choice.template, builtAt: choice.builtAt, commit: inputs.commit },

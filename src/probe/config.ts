@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { SecretSource } from "../backends/backend.ts";
 import { parseJson } from "../parse.ts";
 import type { ControlPlane } from "../deploy/control-plane.ts";
-import { type ImageId, isImageId, type PylonId, type TailnetNodeId } from "../ids.ts";
+import { type ImageId, isImageId, type PylonId, type TailnetNodeId, type TemplateId } from "../ids.ts";
 import { nodeNameSchema, tailnetNodeIdSchema } from "../protocol/fields.ts";
 import { heldSecrets } from "../protocol/observations.ts";
 import { probePort, type ProbeAuthConfig } from "../protocol/routes.ts";
@@ -81,9 +81,9 @@ export async function readProbeConfig(path: string): Promise<ProbeConfig> {
  */
 export interface NodeSecrets extends SecretSource {
   hold(name: string, value: string): void;
-  holdFor(pylonId: PylonId, name: string, value: string): void;
+  holdFor(pylonId: PylonId | TemplateId, name: string, value: string): void;
   /** Drops every value held for `pylonId`, whose next boot reads the stand-in. */
-  forget(pylonId: PylonId): void;
+  forget(pylonId: PylonId | TemplateId): void;
   /** Every value it holds, the pylons' own too, which is what a failure that leaves the node is redacted of. */
   values(): readonly string[];
 }
@@ -98,7 +98,7 @@ const notHandedOver = "nexus-held-secret-not-handed-over-yet";
 /** `names` lists a held secret only once it is handed over, so the control plane holds a boot that needs it until then. */
 export function nodeSecrets(file: SecretSource): NodeSecrets {
   const held = new Map<string, string>();
-  const pylons = new Map<PylonId, Map<string, string>>();
+  const pylons = new Map<PylonId | TemplateId, Map<string, string>>();
   const nodeValue = (name: string) => heldSecrets.includes(name) ? held.get(name) ?? notHandedOver : file.value(name);
   const names = () => [...file.names(), ...held.keys()];
   return {
