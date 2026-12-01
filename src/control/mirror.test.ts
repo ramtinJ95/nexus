@@ -5,7 +5,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
-import { projectMirror } from "./mirror.ts";
+import { parseSmartHttpRefs, projectMirror } from "./mirror.ts";
 import { setupHashOf } from "./templates.ts";
 import type { RemoteProject } from "./project.ts";
 import type { NodeName, ProjectId } from "../ids.ts";
@@ -180,4 +180,38 @@ test("concurrent reads of the same uncached commit share one git fetch", async (
     assert.deepEqual(b, c);
   });
   assert.equal(fetches, 1);
+});
+
+test("parseSmartHttpRefs extracts exact branch tips, handles UTF-8 byte lengths, and rejects non-smart payloads", () => {
+  const pkt = (line: string) => {
+    const bytes = Buffer.from(line, "utf8");
+    return Buffer.concat([Buffer.from((bytes.length + 4).toString(16).padStart(4, "0"), "ascii"), bytes]);
+  };
+  const flush = Buffer.from("0000", "ascii");
+  const shaA = "a".repeat(40);
+  const shaB = "b".repeat(40);
+  const shaUtf = "c".repeat(40);
+  const body = Buffer.concat([
+    pkt("# service=git-upload-pack\n"),
+    flush,
+    pkt(`${shaA} HEAD\0multi_ack thin-pack side-band\n`),
+    pkt(`${shaA} refs/heads/main\n`),
+    pkt(`${shaB} refs/heads/nested/refs/heads/solo\n`),
+    pkt(`${shaUtf} refs/heads/café\n`),
+    flush,
+  ]);
+  assert.equal(parseSmartHttpRefs(body, "refs/heads/main"), shaA);
+  assert.equal(parseSmartHttpRefs(body, "refs/heads/café"), shaUtf);
+  assert.equal(parseSmartHttpRefs(body, "refs/heads/solo"), null, "matches exact ref name only");
+  assert.equal(parseSmartHttpRefs(body, "refs/heads/missing"), null);
+
+  const emptyRepo = Buffer.concat([
+    pkt("# service=git-upload-pack\n"),
+    flush,
+    pkt(`${"0".repeat(40)} capabilities^{}\0agent=git/2.47\n`),
+    flush,
+  ]);
+  assert.equal(parseSmartHttpRefs(emptyRepo, "refs/heads/main"), null);
+  assert.equal(parseSmartHttpRefs(Buffer.from("<html>not git</html>"), "refs/heads/main"), undefined);
+  assert.equal(parseSmartHttpRefs(Buffer.from("001e# service=git-upload-pack"), "refs/heads/main"), undefined, "truncated pkt-line falls back");
 });
