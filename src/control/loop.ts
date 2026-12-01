@@ -18,9 +18,12 @@
  * once a job, preview, disk delete, retry, Claude launch, wake for reading, failure to record or unarchive gives it
  * something to settle.
  */
+import { randomUUID } from "node:crypto";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import { desiredPhase, type RegistryWrite } from "./reconcile.ts";
 import { linkedPort } from "../services-file.ts";
+import { inlinePromptChars } from "../protocol/commands.ts";
+import { defaultClaudeModel } from "../protocol/models.ts";
 import { liveHashOf, type GitIdentity } from "../protocol/spawn.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import { tick, type TickContext } from "./tick.ts";
@@ -237,6 +240,16 @@ export function startLoop(options: LoopOptions): Loop {
         desired: () => { const now = registry.threads.thread(found.thread); return now === undefined ? pylon.desired : desiredPhase(now, registry.now()); },
         sealedBoot: () => registry.threads.sealedBoot(pylonId),
         noRoom: (observation) => wakeShort(registry, stored, observation),
+        initialSession: () => {
+          const current = registry.threads.thread(found.thread);
+          if (current === undefined || current.status !== "active") return undefined;
+          const worker = registry.threads.claudeWorker(current.id);
+          if (worker === undefined || (worker.state !== "pending" && (worker.state !== "starting" || worker.session === null))) return undefined;
+          if (worker.prompt.length > inlinePromptChars && observation(node)?.longPrompts !== true) return undefined;
+          const session = worker.state === "starting" ? worker.session! : randomUUID();
+          if (worker.state === "pending") registry.threads.moveClaudeWorker(current.id, { to: "starting", session });
+          return { harness: "claude-code", title: current.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel };
+        },
         uncountedFailed: (failure) => {
           registry.usage.failUsageRead(thread.id, failure);
           void wake(node);

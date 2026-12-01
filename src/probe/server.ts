@@ -13,7 +13,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type BackendPylon, type VmBackend } from "../backends/backend.ts";
-import type { ProbeDeps } from "./run.ts";
+import { createInitialLaunches, type ProbeDeps } from "./run.ts";
 import { createJobTable } from "./jobs.ts";
 import { isPortableArtifactId, type JobId, type NodeName, type PylonId, type TailnetNodeId } from "../ids.ts";
 import { jobDeadlineMs, JobFailure, type Job } from "../protocol/jobs.ts";
@@ -140,6 +140,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       withdraw: (pylonId, service) => pylons.withdraw(pylonId, service, () => serve.withdraw(pylonId, service)),
     },
     ports: { link: linkPort, unlink: unlinkPort },
+    initialLaunches: createInitialLaunches(backend, () => void publishSnapshot()),
     node,
     fetchPeer: (from, artifact, sha256, signal) => fetchArtifact(peerAddress(from), artifact, sha256, { whois, peers }, signal),
   };
@@ -230,6 +231,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       grants: { secrets: options.secrets.names(), gitSsh: backend.gitSsh },
       ...backend.nestedVirtualization ? { nestedVirtualization: true as const } : {},
       longPrompts: true,
+      initialLaunch: true,
       heldSecrets,
     };
   }
