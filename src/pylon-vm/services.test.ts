@@ -165,12 +165,21 @@ test("a status asked while the relay has not confirmed a preview waits for it, a
 	fake.relay.held = true;
 	const attaching = services.attach(3000);
 	while (fake.relayMaps.length === 0) await delay(10);
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 	const began = Date.now();
-	assert.deepEqual(await services.operate("status"), [{
+	let status: unknown;
+	void services.operate("status").then((facts) => { status = facts; });
+	for (const hang = performance.now() + 60_000; status === undefined;) {
+		assert.ok(performance.now() < hang, "60 s of real time only ends a hang");
+		t.mock.timers.tick(100);
+		await new Promise((resolve) => setImmediate(resolve));
+	}
+	assert.deepEqual(status, [{
 		...fact,
 		unrouted: "the relay did not confirm its relay port 127.0.0.1:700 within 5 s. Read /var/lib/pi-sandbox/relay.log in the pylon",
 	}], "never an unrouted preview while the relay may still confirm it");
 	assert.ok(Date.now() - began >= 4500, "the status waited out the relay");
+	t.mock.timers.reset();
 	await attaching;
 	fake.relay.apply();
 	assert.deepEqual(await services.operate("status"), [fact], "a late confirmation routes it");

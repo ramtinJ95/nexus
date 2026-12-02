@@ -63,9 +63,9 @@ test("a fresh clone and a template checkout fetch the pylon's branch and commit,
   await git(work, "commit", "--quiet", "--allow-empty", "-m", "head");
   await git(work, "push", "--quiet", "origin", "HEAD:main");
   const head = await git(work, "rev-parse", "HEAD");
-  // As the media branch that filled the disk: 32 MiB of random bytes that compress to nothing.
+  // As the media branch that filled the disk. Its size does not matter here, only that neither checkout fetches it.
   await git(work, "checkout", "--quiet", "--orphan", "pr-assets");
-  await run("sh", ["-c", `head -c 33554432 /dev/urandom > ${join(work, "assets.bin")}`]);
+  await run("sh", ["-c", `head -c 4096 /dev/urandom > ${join(work, "assets.bin")}`]);
   await git(work, "add", "assets.bin");
   await git(work, "commit", "--quiet", "-m", "assets");
   await git(work, "push", "--quiet", "origin", "HEAD:pr-assets");

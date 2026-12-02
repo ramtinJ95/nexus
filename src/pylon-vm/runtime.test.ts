@@ -318,6 +318,14 @@ test("a stop under a command's kill write that holds the file slot closes the VM
 const reading = (vm: Parameters<typeof execute>[0], count: number, timeoutMs = 10000) =>
 	Array.from({ length: count }, (_, i) => execute(vm, `head -c 65537 /tmp/${i}`, "/", timeoutMs));
 
+/** Waits, in real time, until `count` reads have reached the guest, so each one's deadline is set before a mocked clock moves. */
+async function reached(fake: { commands: string[] }, count: number) {
+	for (const hang = performance.now() + 60_000; fake.commands.filter((cmd) => cmd.startsWith("head -c")).length < count;) {
+		assert.ok(performance.now() < hang, "60 s of real time only ends a hang");
+		await new Promise((resolve) => setImmediate(resolve));
+	}
+}
+
 test("reads queued behind a file write take at most 48 of the guest's 64 command slots, and the rest wait for one", async (t) => {
 	const { fake, runtime } = await runningOnAFakeVm(t, staged, "answering");
 	const writing = runtime.handle(writeFiles);
@@ -364,7 +372,12 @@ test("a stop refuses the reads still waiting for a command slot, so they never t
 test("a stop checkpoints although reads whose waits ran out still hold command slots the guest never answered", async (t) => {
 	const { dir, fake, runtime } = await runningOnAFakeVm(t, /^$/, "queued", undefined, (cmd) => cmd.startsWith("head -c"));
 	// Each read's wait ends 10 s after its 0 s timeout.
-	const reads = await Promise.allSettled(reading(fake.vm, 64, 0));
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const waiting = reading(fake.vm, 64, 0);
+	await reached(fake, 48);
+	t.mock.timers.tick(10000);
+	const reads = await Promise.allSettled(waiting);
+	t.mock.timers.reset();
 	assert.ok(reads.every((read) => read.status === "rejected"), "the guest answered none of them");
 	assert.equal(((await runtime.stop()) as { state: string }).state, "stopped");
 	assert.deepEqual(fake.refused, [], "the stop's own commands found room");
@@ -375,13 +388,21 @@ test("a stop checkpoints although reads whose waits ran out still hold command s
 test("a guest whose commands got no answer three times in a row reports it is not answering, until a command is answered", async (t) => {
 	const { fake, runtime } = await runningOnAFakeVm(t, /^$/, "queued", undefined, (cmd) => cmd.startsWith("head -c") || cmd.includes("/environ"));
 	const inspect = async () => ((await runtime.handle({ action: "inspect", name: "pylon-a" } as Action)) as { status: { notAnswering?: { since: string; timeouts: number } } }).status;
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 	const started = Date.now();
-	for (const read of await Promise.allSettled(reading(fake.vm, 2, 0))) assert.equal(read.status, "rejected");
+	const two = reading(fake.vm, 2, 0);
+	await reached(fake, 2);
+	t.mock.timers.tick(10000);
+	for (const read of await Promise.allSettled(two)) assert.equal(read.status, "rejected");
 	assert.equal((await inspect()).notAnswering, undefined, "two timeouts are not yet a guest that does not answer");
-	await assert.rejects(reading(fake.vm, 1, 0)[0]!, /got no answer/);
+	const third = assert.rejects(reading(fake.vm, 1, 0)[0]!, /got no answer/);
+	await reached(fake, 3);
+	t.mock.timers.tick(10000);
+	await third;
 	const { notAnswering } = await inspect();
 	assert.ok(notAnswering !== undefined && notAnswering.timeouts === 3, `the status says the guest is not answering: ${JSON.stringify(notAnswering)}`);
 	assert.ok(Math.abs(Date.parse(notAnswering.since) - started) < 1000, "since the first of them started");
+	t.mock.timers.reset();
 	fake.answer();
 	await delay(50);
 	assert.deepEqual((await inspect()).notAnswering, notAnswering, "late answers and the kill's own answer do not clear it");

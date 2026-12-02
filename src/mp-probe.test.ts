@@ -167,6 +167,7 @@ async function verifyCheckout(t: { after(fn: () => Promise<void>): void }) {
   await copyFile(join(repo, ".claude", "skills", "verify-nexus", "scripts", "verify-nexus"), join(scripts, "verify-nexus"));
   await writeFile(join(scripts, "stack.ts"), "setTimeout(() => {}, 60_000);\n");
   await writeFile(join(bin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await writeFile(join(bin, "playwright-cli"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const base = join(root, ".verify", "nexus");
   const env = (run: string) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, NEXUS_VERIFY_RUN: run });
   return {
