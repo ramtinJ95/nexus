@@ -49,13 +49,15 @@ export const setupCommands: Readonly<Record<string, Command>> = {
     async run(api, _, __, ___, { io }) {
       const home = io.env.HOME;
       if (home === undefined || home === "") throw new UsageError("nexus setup sync reads your home folder, and HOME is not set");
-      // Asked first, so a solo install refuses before any file is read.
-      await request(api, setupRoutes.show, {});
-      const own = await request(api, ownRoutes.list, {});
+      // Both asked before any file is read, so a solo install refuses first, and by the setup's refusal, since the
+      // secrets' route refuses one too.
+      const [shown, listed] = await Promise.allSettled([request(api, setupRoutes.show, {}), request(api, ownRoutes.list, {})]);
+      if (shown.status === "rejected") throw shown.reason;
+      if (listed.status === "rejected") throw listed.reason;
+      const own = listed.value;
       const secrets = new Set(own.secrets.map((s) => s.name));
-      const read = await readSetup(home);
+      const [read, packed] = await Promise.all([readSetup(home), readBundle(home, secrets)]);
       const scrubbed = read.kind === "read" ? scrubSetup(read.files, secrets) : read;
-      const packed = await readBundle(home, secrets);
       const problems = [...scrubbed.kind === "refused" ? scrubbed.problems : [], ...packed.kind === "refused" ? packed.problems : []];
       if (scrubbed.kind === "refused" || packed.kind === "refused") {
         return { json: { problems }, text: `Nothing was uploaded:\n${problems.map((p) => `  ${p}\n`).join("")}`.trimEnd(), exit: "invalid" };
