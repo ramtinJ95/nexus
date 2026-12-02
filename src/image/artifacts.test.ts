@@ -25,25 +25,46 @@ async function scratch(t: { after(fn: () => Promise<void>): void }): Promise<str
   return dir;
 }
 
-/** A store holding one template whose archive is a single file, as the Docker double's is. */
+/** A store holding one template whose archive is a single file, as the Docker double's is, and its manifest as an export sends it. */
 async function published(t: { after(fn: () => Promise<void>): void }, content = "saved image bytes") {
   const root = await scratch(t);
   const store = artifactDirectory(join(root, "a"), fileCodec("image.tar"));
-  const manifest = await store.publish(template, async (dir) => { await writeFile(join(dir, "image.tar"), content); return unhashed; }, AbortSignal.timeout(60_000));
+  await store.publish(template, async (dir) => { await writeFile(join(dir, "image.tar"), content); return unhashed; }, AbortSignal.timeout(60_000));
+  const { manifest, stream } = await store.export(template);
+  stream.destroy();
   return { root, store, manifest };
 }
 
 const leftovers = async (store: ArtifactDirectory) => (await readdir(store.root)).filter((name) => name.includes("partial"));
 
-test("a published template is listed with the sha256 of the archive it exports", async (t) => {
-  const { store, manifest } = await published(t);
+test("a published template is listed with no sha256, and its first export hashes its archive and keeps the sha256 in its manifest", async (t) => {
+  const store = artifactDirectory(join(await scratch(t), "a"), fileCodec("image.tar"));
+  const built = await store.publish(template, async (dir) => { await writeFile(join(dir, "image.tar"), "saved image bytes"); return unhashed; }, AbortSignal.timeout(60_000));
+  assert.deepEqual(built, { ...unhashed, id: template });
   assert.deepEqual(await store.list(), [template]);
-  assert.deepEqual(await store.manifest(template), manifest);
-  assert.equal(manifest.sha256, createHash("sha256").update("saved image bytes").digest("hex"));
-  const exported = await store.export(template);
-  assert.deepEqual(exported.manifest, manifest);
-  assert.equal(await sha256Of(exported.stream), manifest.sha256);
+  assert.deepEqual(await store.manifest(template), built);
+  const sha256 = createHash("sha256").update("saved image bytes").digest("hex");
+  // Two exports at once hash it once, and neither archives the manifest being written.
+  const [exported, again] = await Promise.all([store.export(template), store.export(template)]);
+  assert.deepEqual(exported.manifest, { ...built, sha256 });
+  assert.deepEqual(again.manifest, exported.manifest);
+  assert.equal(await sha256Of(exported.stream), sha256);
+  assert.equal(await sha256Of(again.stream), sha256);
+  assert.deepEqual(await store.manifest(template), { ...built, sha256 });
+  assert.deepEqual(await readdir(store.root), [template], "nothing of the hash is left beside the template");
+  assert.deepEqual((await readdir(store.path(template))).sort(), ["image.tar", "template.json"]);
   await assert.rejects(store.export("tpl-000000000000"), (err) => err instanceof JobFailure && err.code === "artifact-missing");
+});
+
+test("an import over a template this node built and never exported hashes it to compare, and a copy whose manifest names no sha256 is refused", async (t) => {
+  const store = artifactDirectory(join(await scratch(t), "a"), fileCodec("image.tar"));
+  await store.publish(template, async (dir) => { await writeFile(join(dir, "image.tar"), "saved image bytes"); return unhashed; }, AbortSignal.timeout(60_000));
+  const sha256 = createHash("sha256").update("saved image bytes").digest("hex");
+  await assert.rejects(store.import({ ...unhashed, id: template, sha256: "0".repeat(64) }, Readable.from([]), AbortSignal.timeout(60_000)), (err) => err instanceof JobFailure && err.code === "invalid" && err.message.includes(`with sha256 ${sha256}, not`));
+  await store.import({ ...unhashed, id: template, sha256 }, Readable.from([Buffer.from("never read")]), AbortSignal.timeout(60_000));
+  const peer = artifactDirectory(join(await scratch(t), "b"), fileCodec("image.tar"));
+  await assert.rejects(peer.import({ ...unhashed, id: template }, Readable.from([Buffer.from("saved image bytes")]), AbortSignal.timeout(60_000)), (err) => err instanceof JobFailure && err.code === "invalid" && /names no sha256/.test(err.message));
+  assert.deepEqual(await peer.list(), []);
 });
 
 test("a manifest file that is not a manifest fails, even one that says null, and only a missing one is no artifact", async (t) => {

@@ -1,12 +1,11 @@
 /**
  * Project templates for the pylon VM backend. A build is the fork's `prepare` under the template's ID in
- * <stateRoot>/templates (boot the image, run setup, checkpoint the disk, stop), then a publish of that disk
- * into the artifact store, then a destroy of the fork's copy. Each step starts from what is on disk, so a
- * build that stopped anywhere converges on its next run. A template is a qcow2 overlay on its image's rootfs,
- * and a pylon booted from it gets a copy of the disk, so nothing on the node depends on a published template.
+ * <stateRoot>/templates (boot the image, run setup, checkpoint the disk, stop), then a publish of that disk into the
+ * artifact store as a hard link to the build's disk, then a destroy of the fork's name for it. Each step starts from
+ * what is on disk, so a build that stopped anywhere converges on its next run. A template is a qcow2 overlay on its
+ * image's rootfs, and a pylon booted from it gets its own name for the disk, so nothing on the node depends on a
+ * published template.
  */
-import { constants } from "node:fs";
-import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { refuseShortDisk } from "../../disk-space.ts";
 import { JobFailure } from "../../protocol/jobs.ts";
@@ -14,6 +13,7 @@ import type { ArtifactDirectory } from "../../image/artifacts.ts";
 import type { TemplateManifest } from "../../protocol/images.ts";
 import type { ImageId, TemplateId } from "../../ids.ts";
 import { imageLabel, settled, type BootSpec, type Inspection, type SandboxConfig } from "../../pylon-vm/contracts.ts";
+import { linkOrCopy } from "../../pylon-vm/disk-file.ts";
 import { directory, instanceFiles } from "../../pylon-vm/instance-layout.ts";
 import { controllerLogTail, type Sandbox } from "./pylon-guest.ts";
 
@@ -40,7 +40,8 @@ export async function buildTemplate(stateRoot: string, sandbox: Sandbox, store: 
     }
     const found = await settled(async () => (await builds(sandbox)).find((b) => b.name === name) ?? null, ["starting", "unavailable"], signal);
     if (found?.status.state === "prepared") {
-      await store.publish(name, async (into) => { await copyFile(instanceFiles(dir).disk, join(into, diskFile), constants.COPYFILE_FICLONE); return { ...prepare.manifest, builtAt: new Date().toISOString() }; }, signal);
+      // A hard link: the prepared disk is never written again, and the destroy below only unlinks its name in the build.
+      await store.publish(name, async (into) => { await linkOrCopy(instanceFiles(dir).disk, join(into, diskFile)); return { ...prepare.manifest, builtAt: new Date().toISOString() }; }, signal);
       continue;
     }
     if (found !== null) {
