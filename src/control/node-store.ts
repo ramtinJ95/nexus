@@ -31,18 +31,19 @@ function deepFreeze<T>(value: T): T {
 }
 
 /**
- * Each node's observation as last parsed, by the stored text it was parsed from. A node's observation lists every
- * pylon it holds, so it runs to hundreds of kilobytes, and the loop, the locator and each thread read ask for it many
- * times between the saves that change it. Keyed by the text, so a save rolled back with its transaction is never
- * served.
+ * Each node's observation as last parsed or saved, by the stored text it was parsed from or saved as. A node's
+ * observation lists every pylon it holds, so it runs to hundreds of kilobytes, and the loop, the locator and each
+ * thread read ask for it many times between the saves that change it. Keyed by the text, so a save rolled back with
+ * its transaction, or another connection's, is never served.
  */
 const parsed = new WeakMap<Db, Map<string, { text: string; observation: NodeObservation }>>();
+const parsedOf = (db: Db) => parsed.get(db) ?? parsed.set(db, new Map()).get(db)!;
 
 function nodeRow(db: Db, r: Row): NodeRecord {
   const text = r.observation as string | null;
   let observation: NodeObservation | null = null;
   if (text !== null) {
-    const cache = parsed.get(db) ?? parsed.set(db, new Map()).get(db)!;
+    const cache = parsedOf(db);
     const kept = cache.get(r.name as string);
     observation = kept?.text === text ? kept.observation : deepFreeze(JSON.parse(text) as NodeObservation);
     cache.set(r.name as string, { text, observation });
@@ -93,7 +94,11 @@ export function nodeStore(db: Db) {
         const was = before.get(p.pylonId);
         return [p.pylonId, was?.phase === p.phase ? was : { phase: p.phase, since: at }];
       }));
-      sql("UPDATE nodes SET observation = ?, transitions = ? WHERE name = ?").run(JSON.stringify(observation), JSON.stringify(after), observation.node);
+      const text = JSON.stringify(observation);
+      sql("UPDATE nodes SET observation = ?, transitions = ? WHERE name = ?").run(text, JSON.stringify(after), observation.node);
+      // The next read gets the observation saved rather than a parse of its text, once the save commits. The saver
+      // keeps it as its last, and only ever replaces it, so it is frozen for both as a parse would be.
+      db.afterCommit(() => parsedOf(db).set(observation.node, { text, observation: deepFreeze(observation) }));
     },
     transitions,
     saveNodeState(name: NodeName, state: NodeRecord["state"], capacity: NodeObservation["capacity"]) { sql("UPDATE nodes SET state = ?, capacity = ? WHERE name = ?").run(state, JSON.stringify(capacity), name); },
