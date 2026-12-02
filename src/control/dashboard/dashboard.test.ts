@@ -3201,6 +3201,31 @@ test("a page reads as often however many threads closed before it, and reads no 
   assert.deepEqual(await reads(12), await reads(2));
 });
 
+test("the home page reads as many statements for many open threads as for a few", async (t) => {
+  // Four threads need the person in each count, whose cards read their details, and the rest only list.
+  const reads = async (n: number) => {
+    const s = await seeded(t);
+    for (let i = 0; i < n; i++) {
+      const project = (i % 2 === 0 ? "acme" : "beta") as ProjectId;
+      const kind = i < 4 ? 4 + i % 2 : i % 4;
+      const thread = addThread(s.registry, { thread: { title: `Thread ${i}`, project }, ...kind === 1 ? { claudePrompt: "Do it" } : {} });
+      if (kind === 1) claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+      if (kind === 2) s.registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.waiting", session: "s1", message: "Claude needs your permission to use Bash" } });
+      if (kind === 3) s.registry.prWatches.savePrWatch(thread.id, { links: [{ pr: testPr({ repo: "acme/nexus", number: i }), seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
+      if (kind === 4) s.registry.nudges.saveNudge(thread.id, { state: "person", turn: Date.now() });
+      if (kind === 5) s.registry.questions.askQuestion({ kind: "judgment", id: `judgment:${i}`, thread: thread.id, failure: i, text: "The pylon failed.", options: ["Retry", "Leave it failed"], reserved: null, answerer: "person", askedAt: Date.now() });
+    }
+    const executed = (["get", "all", "iterate"] as const).map((name) => t.mock.method(StatementSync.prototype, name));
+    const res = await s.call("GET", "/");
+    const count = executed.reduce((sum, mock) => sum + mock.mock.callCount(), 0);
+    for (const mock of executed) mock.mock.restore();
+    assert.equal(res.status, 200);
+    assert.equal(sidebarOf(res.text).rows.length, n, "the sidebar lists each thread");
+    return count;
+  };
+  assert.equal(await reads(40), await reads(8), "what each listed thread waits on, its worker, pull requests and rows are read for all of them at once");
+});
+
 test("the sidebar's release lines read as the release view does: stale and missing reports pending, and a control line only for the node that reported one", async (t) => {
   const s = await seeded(t);
   const tower = "tower" as NodeName;

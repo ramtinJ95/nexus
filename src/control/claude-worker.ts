@@ -12,7 +12,7 @@ import type { Sender } from "./agent-protocol.ts";
 import { errorStop, storedEntry, transcriptStart, type ClaudeEntry, type TranscriptCursor } from "./claude-transcript.ts";
 import { githubRepo } from "./github.ts";
 import { maxEntries } from "../contract/streams.ts";
-import { json, jsonOrNull, type Db, type Holding } from "./db.ts";
+import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import type { EventKind } from "./events.ts";
 
 export type ClaudeWorkerState = "pending" | "starting" | "started" | "stalled" | "failed";
@@ -133,17 +133,26 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
 
   function claudeWorker(thread: ThreadId): ClaudeWorker | undefined {
     const row = sql("SELECT prompt, state, message, model, session FROM claude_workers WHERE thread = ?").get(thread);
-    if (row === undefined) return undefined;
+    return row === undefined ? undefined : workerRow(row);
+  }
+  /** The Claude worker of each of `threads` that is one, in one read. */
+  const claudeWorkersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeWorker> => new Map(sql(`SELECT thread, prompt, state, message, model, session FROM claude_workers
+    WHERE thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads)).map((row) => [row.thread as ThreadId, workerRow(row)]));
+  function workerRow(row: Row): ClaudeWorker {
     const worker = { prompt: row.prompt as string, model: row.model as string | null, session: row.session as string | null };
     const state = row.state as ClaudeWorkerState;
     return state === "stalled" || state === "failed" ? { ...worker, state, message: row.message as string } : { ...worker, state };
   }
 
   /** An older release kept a thread the person ever wrote to as left alone for good, which now reads as no record. */
-  function claudeResume(thread: ThreadId): ClaudeResume | null {
-    const record = jsonOrNull<ClaudeResume | { state: "left-alone" }>(sql("SELECT resume FROM claude_workers WHERE thread = ?").get(thread)?.resume ?? null);
+  function resumeOf(resume: unknown): ClaudeResume | null {
+    const record = jsonOrNull<ClaudeResume | { state: "left-alone" }>((resume ?? null) as string | null);
     return record?.state === "left-alone" ? null : record;
   }
+  const claudeResume = (thread: ThreadId): ClaudeResume | null => resumeOf(sql("SELECT resume FROM claude_workers WHERE thread = ?").get(thread)?.resume);
+  /** The resume record of each of `threads` that has one, in one read. */
+  const claudeResumes = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeResume> => new Map(sql("SELECT thread, resume FROM claude_workers WHERE resume IS NOT NULL AND thread IN (SELECT value FROM json_each(?))")
+    .all(JSON.stringify(threads)).flatMap((r) => { const resume = resumeOf(r.resume); return resume === null ? [] : [[r.thread as ThreadId, resume] as const]; }));
 
   function claudeTranscript(thread: ThreadId): ClaudeTranscript | undefined {
     const row = sql("SELECT * FROM claude_transcripts WHERE thread = ?").get(thread);
@@ -242,6 +251,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
     },
 
     claudeWorker,
+    claudeWorkersOf,
     /**
      * Moves the worker as claudeMoves allows, and answers false, changing nothing, for a move it does not. A stall or a
      * failure appends its thread.failed event.
@@ -262,6 +272,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       });
     },
     claudeResume,
+    claudeResumes,
     saveClaudeResume(thread: ThreadId, resume: ClaudeResume | null) {
       transaction(() => {
         sql("UPDATE claude_workers SET resume = ? WHERE thread = ?").run(resume === null ? null : JSON.stringify(resume), thread);
@@ -270,12 +281,10 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
     },
     /** The threads with a resume record, which a later pass may still change or clear. */
     /** The holds of the resumes of `threads` that wait (resumeHold). */
-    resumeHolds: (threads: readonly ThreadId[]) => new Map(sql("SELECT thread, resume FROM claude_workers WHERE resume IS NOT NULL AND thread IN (SELECT value FROM json_each(?))").all(JSON.stringify(threads))
-      .flatMap((r) => {
-        const record = jsonOrNull<ClaudeResume | { state: "left-alone" }>(r.resume as string);
-        const hold = record === null || record.state === "left-alone" ? null : resumeHold(record);
-        return hold === null ? [] : [[r.thread as ThreadId, hold] as const];
-      })),
+    resumeHolds: (threads: readonly ThreadId[]) => new Map([...claudeResumes(threads)].flatMap(([thread, resume]) => {
+      const hold = resumeHold(resume);
+      return hold === null ? [] : [[thread, hold] as const];
+    })),
     resumedThreads: (): ThreadId[] => sql("SELECT thread FROM claude_workers WHERE resume IS NOT NULL AND json_extract(resume, '$.state') != 'left-alone' ORDER BY thread").all().map((r) => r.thread as ThreadId),
     /** The snapshot ID of the latest session.turn-started of any session on a Claude worker thread. */
     latestClaudeTurn(thread: ThreadId): string | null {

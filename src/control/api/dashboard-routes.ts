@@ -15,7 +15,7 @@
  * the diffs are read by the client from the JSON API, because each read reaches into the pylon and counts as a
  * human's visit, so they are read when asked for rather than with every poll.
  */
-import type { ItemId, NodeName, ProjectId, TailnetNodeId, ThreadId } from "../../ids.ts";
+import type { ItemId, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../../ids.ts";
 import type { ThreadDetail, ThreadRow } from "../wire.ts";
 import type { Thread } from "../thread-store.ts";
 import type { AgentView, QueuedThread } from "../../contract/threads.ts";
@@ -41,6 +41,7 @@ import { itemThreads, itemView, threadStage } from "../pipeline.ts";
 import { promptSenders } from "../inbox.ts";
 import { claudeItems, conversationItems, type Item } from "../dashboard/items.ts";
 import { threadRole } from "../work-model.ts";
+import { readOnce } from "../read-once.ts";
 import { landsOnItsOwn } from "../project.ts";
 import { healthPage } from "../dashboard/health-page.ts";
 import type { DoctorReport } from "../doctor-model.ts";
@@ -75,43 +76,52 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     return kit.conversation(t).catch((err: unknown) => err as Error);
   }
 
-  /** `now` is when the request came, read before any await, so the render tells time as of then. */
+  /**
+   * `now` is when the request came, read before any await, so the render tells time as of then. A render reads each
+   * record once however many parts show it (read-once.ts), and the rows of the threads it lists in one read.
+   */
   const context = ({ caller, roles, identity }: RequestCaller, now = Date.now()): Context => {
-    // The sidebar and the home table show the same threads.
-    const rows = new Map<ThreadId, ThreadRow>();
     let reviews: readonly Review[] | undefined;
     let prs: ReadonlyMap<ThreadId, number[]> | undefined;
     // The closed threads a page shows are few, so a render reads the rest of them only as counts.
     const threads = registry.threads.threads({ status: openStatuses, archivedSince: now - deployedForMs });
+    const reads = readOnce(registry, threads);
+    // The sidebar and the home table show the same threads, so their rows are read together once one is asked for.
+    let listed: ReadonlyMap<ThreadId, ThreadRow> | undefined;
+    const rows = new Map<ThreadId, ThreadRow>();
+    const stages = new Map<ThreadId, ReturnType<Context["stage"]>>();
+    const stage = (id: ThreadId) => stages.get(id) ?? stages.set(id, threadStage(reads, id, now)).get(id)!;
     // registry.threads() is in the order registry.threads(project) is, so each project's keeps its order.
     const byProject: ReadonlyMap<string, readonly Thread[]> = Map.groupBy(threads.filter((t) => isOpenStatus(t.status)), (t) => t.project);
     const closed = registry.threads.closedCounts();
     const records = registry.pipeline.items();
-    const started = itemThreads(registry, records);
+    const started = itemThreads(reads, records);
     const pipeline = new Map(records.map((record) => [record.id, { record, thread: started.get(record.id)! }]));
-    const items = records.filter((i) => started.get(i.id) === null).map((i) => itemView(registry, i, now));
-    const queued: ReadonlyMap<string, readonly QueuedThread[]> = Map.groupBy(registry.queue.queuedThreads().filter((q) => q.status === "queued").map((q) => queuedView(registry, q)), (q) => q.project);
+    const items = records.filter((i) => started.get(i.id) === null).map((i) => itemView(reads, i, now));
+    const queued: ReadonlyMap<string, readonly QueuedThread[]> = Map.groupBy(registry.queue.queuedThreads().filter((q) => q.status === "queued").map((q) => queuedView(reads, q)), (q) => q.project);
     const queuedIn = (project: string) => queued.get(project) ?? [];
+    const shown = new Set(threads.map((t) => t.id));
     return {
       now, caller, shared: kit.shared, viewer: kit.shared ? kit.personAs({ roles, identity }) : null, deploys, landRefusal: kit.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(roles, landing) === null ? null : "not a deployer",
       answerRefusal: (question) => kit.answerRefusalOf({ roles, identity }, question),
       owns: (id) => kit.owns(id, { roles, identity }),
       projects: registry.projects.projects(), nodes: registry.nodes.nodes(), image: registry.images.currentImage(),
-      health: { states: registry.health.healthStates(), changes: registry.health.healthChanges() },
+      health: registry.health.healthView(),
       threads, threadsIn: (project) => byProject.get(project) ?? [], queuedIn, pipeline, items,
       closedIn: (project) => closed.get(project as ProjectId) ?? { archived: 0, deleted: 0 },
       // An archive of any age whose pull request is open may have one no review will start for.
-      needs: needsOf({ registry, now, threads: [...threads, ...registry.prWatches.withOpenPr().filter((id) => !threads.some((t) => t.id === id)).flatMap((id) => {
-        const t = registry.threads.thread(id);
+      needs: needsOf({ registry: reads, now, threads: [...threads, ...registry.prWatches.withOpenPr().filter((id) => !shown.has(id)).flatMap((id) => {
+        const t = reads.threads.thread(id);
         return t?.status === "archived" ? [t] : [];
-      })], items, queuedIn }, detail),
+      })], items, queuedIn, stage }, kit.viewsOf(reads).detail),
       reviews: () => reviews ??= registry.reviews.reviews(),
-      row: (t) => rows.get(t.id) ?? rows.set(t.id, kit.row(t)).get(t.id)!,
+      row: (t) => (listed ??= new Map(kit.rows(threads).map((row) => [row.id, row]))).get(t.id) ?? rows.get(t.id) ?? rows.set(t.id, kit.row(t)).get(t.id)!,
       find: (t) => findText(t, (prs ??= registry.prWatches.prNumbers()).get(t.id)),
-      thread: (id) => registry.threads.thread(id),
-      title: (id) => registry.threads.thread(id)?.title ?? registry.queue.queuedThread(id)?.title ?? id,
-      stage: (id) => threadStage(registry, id, now),
-      review: (id) => registry.reviews.review(id),
+      thread: reads.threads.thread,
+      title: (id) => reads.threads.thread(id)?.title ?? reads.queue.queuedThread(id)?.title ?? id,
+      stage,
+      review: reads.reviews.review,
+      role: (t) => threadRole(reads, t),
     };
   };
 
@@ -122,7 +132,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     return started === undefined ? undefined : itemView(registry, started.record, c.now);
   };
   const homePage = (c: Context, dialogs: Parameters<typeof home>[2], peek: Peek | null = null, card: string | null = null) =>
-    ok(home(c, { offline: offline(), role: (t) => threadRole(registry, t) }, dialogs, peek, card));
+    ok(home(c, { offline: offline(), role: c.role }, dialogs, peek, card));
 
   /** A conversation's items. Only a Claude worker's transcript reads the thread's questions and who typed its prompts. */
   const itemsOf = (thread: ThreadId): ItemsOf => (view) =>
@@ -145,10 +155,9 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
       name, health, sample: registry.nodeMetrics.latestHealthSample(name),
       release: releaseView(registry, c.nodes.find((n) => n.name === control)?.tailnetNodeId, c.now),
       nodes: c.nodes.map((node) => ({ node, reading: reading(node.name), pylons: nodePylons(registry, node), cleanups: registry.questions.nodeQuestions(node.name) })),
-      pylonThreads: new Map(registry.threads.pylonsOn(name).map((p) => {
-        const t = registry.threads.thread(p.thread);
-        return [p.pylonId, { thread: p.thread, builder: t !== undefined && threadRole(registry, t) === "builder" }];
-      })),
+      // Only the pylons the node's probe lists have a row, so the node's past pylons are not read.
+      pylonThreads: new Map(health instanceof Error || health.pylons === null ? [] : registry.threads.pylonsWithThreadsAmong(name, health.pylons.map((p) => p.pylonId as PylonId))
+        .map(({ pylon, thread }) => [pylon.pylonId, { thread: thread.id, builder: c.role(thread) === "builder" }])),
     };
     return clusterPage(c, view);
   };

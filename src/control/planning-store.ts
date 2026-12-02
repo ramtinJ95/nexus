@@ -22,6 +22,8 @@ export function planningStore(db: Db) {
   const records = db.hold(holding).records<PlanningRecord>("planning_threads");
   return {
     planning: (thread: ThreadId): PlanningRecord | null => records.get(thread),
+    /** The planning record of each of `threads` that is a planning thread, in one read. */
+    planningOf: (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, PlanningRecord> => records.many(threads),
     planningThreads: (): PlanningRecord[] => sql("SELECT record FROM planning_threads ORDER BY rowid").all().map((r) => json<PlanningRecord>(r.record)),
     savePlanning(record: PlanningRecord) {
       records.save(record.thread, record);

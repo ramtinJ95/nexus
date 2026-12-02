@@ -65,15 +65,15 @@ export function reviewStore(db: Db, core: { setThreadStatus: (id: ThreadId, stat
         }
         return kept;
       },
-      needs(thread: ThreadId): Need[] {
-        const r = reviewOf(thread);
-        return r !== null && waitsOnPerson(r) ? [{ kind: "review", review: r.id, since: heldSince(r) }] : [];
-      },
+      needs: (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, Need[]> => new Map([...reviews.many(threads)]
+        .flatMap(([thread, r]) => waitsOnPerson(r) ? [[thread, [{ kind: "review", review: r.id, since: heldSince(r) }]] as const] : [])),
       awaited: (threads: readonly ThreadId[]) => new Map(sql(`SELECT record FROM reviews WHERE builder IN (SELECT value FROM json_each(?))
         AND json_extract(record, '$.phase.kind') IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads), awaitedKinds).map((r) => json<Review>(r.record))
         .flatMap((r) => { const hold = builderAwaited(r); return hold === null ? [] : [[r.builder, hold] as const]; })),
     },
     review: reviewOf,
+    /** The review of each of the builder threads `builders` that has one, in one read. */
+    reviewsOf: (builders: readonly ThreadId[]): ReadonlyMap<ThreadId, Review> => reviews.many(builders),
     /** Whether `review` is the builder's review as stored, so no other save came since it was read. */
     isCurrentReview,
     reviews: allReviews,
@@ -84,6 +84,9 @@ export function reviewStore(db: Db, core: { setThreadStatus: (id: ThreadId, stat
     landedInTurn: (): Review[] => sql("SELECT record FROM reviews WHERE json_extract(record, '$.phase.inTurn') IS NOT NULL ORDER BY builder").all().map((r) => json<Review>(r.record)),
     /** A thread a review started, whether or not a later review replaced the record that names it. */
     isReviewer: (thread: ThreadId) => sql("SELECT 1 FROM threads WHERE id = ? AND started_by = ? UNION SELECT 1 FROM reviews WHERE reviewer = ?").get(thread, reviewerCaller, thread) !== undefined,
+    /** Those of `threads` that isReviewer names, in one read. */
+    reviewersAmong: (threads: readonly ThreadId[]): ReadonlySet<ThreadId> => new Set(sql(`SELECT id AS thread FROM threads WHERE id IN (SELECT value FROM json_each($ids)) AND started_by = $by
+      UNION SELECT reviewer AS thread FROM reviews WHERE reviewer IN (SELECT value FROM json_each($ids))`).all({ $ids: JSON.stringify(threads), $by: reviewerCaller }).map((r) => r.thread as ThreadId)),
     /** Whether a review ever started for the pull request, including one a later review of its builder replaced. */
     prReviewed: (repo: string, number: number) => sql("SELECT 1 FROM reviewed_prs WHERE repo = ? AND number = ?").get(repo, number) !== undefined,
     /** The rounds every review of the pull request spent, including ones a later review of its builder replaced. */
