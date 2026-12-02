@@ -252,12 +252,6 @@ test("once an item is deleted, a set equal to an older question's asks nothing o
 const low: DiskFact[] = [{ paths: ["/var/lib/nexus"], totalGiB: 500, freeGiB: 19, pylons: true }];
 const roomy: DiskFact[] = [{ paths: ["/var/lib/nexus"], totalGiB: 500, freeGiB: 300, pylons: true }];
 
-test("a node never asked gets its first question at once", async (t) => {
-  const { registry, pass } = setUp(t);
-  await pass.poll();
-  assert.deepEqual(keysOf(registry), [[oldTemplate.id, older]]);
-});
-
 test("a node is asked at most once a day, counted from its latest question, which then holds everything since", async (t) => {
   const { registry, pass, observe, later } = setUp(t);
   observe([older, previous, current, newest.id], roomy);

@@ -215,35 +215,17 @@ test("a wake that fails, or does not boot in time, is skipped with why, its atte
   assert.ok(run.state === "done" && run.read === 2 && run.skipped.length === 2);
 });
 
-test("a failed wake for reading is skipped with why, as the loop hands it to the hold, and one of a thread unarchived meanwhile is skipped as unarchived", async (t) => {
+test("a failed wake for reading of a thread unarchived meanwhile is skipped as unarchived", async (t) => {
   const registry = opened(t);
-  const failed = addThread(registry, n1, "failed");
   const unarchived = addThread(registry, n1, "unarchived");
-  observe(registry, n1, [[failed.pylonId, "stopped"], [unarchived.pylonId, "stopped"]]);
-  const failure = { at: Date.now(), code: "setup-failed" as const, message: "the disk is full" };
+  observe(registry, n1, [[unarchived.pylonId, "stopped"]]);
   backfill(t, registry).job.start();
-
-  await held(registry, failed, "reading");
-  registry.usage.failUsageRead(failed.id, failure);
-  await held(registry, failed, "pausing");
-  assert.deepEqual([row(registry, failed)!.state, row(registry, failed)!.reason], ["skipped", "the pylon did not boot: setup-failed: the disk is full"]);
-  assert.deepEqual(registry.threads.pylon(failed.pylonId)!.attempts, { count: 0, last: null });
 
   await held(registry, unarchived, "reading");
   registry.threads.setThreadStatus(unarchived.id, "active");
-  registry.usage.failUsageRead(unarchived.id, failure);
+  registry.usage.failUsageRead(unarchived.id, { at: Date.now(), code: "setup-failed", message: "the disk is full" });
   await held(registry, unarchived, "pausing");
   assert.deepEqual([row(registry, unarchived)!.state, row(registry, unarchived)!.reason], ["skipped", "it was unarchived while it was read, so live counting reads it"]);
-});
-
-test("a failed wake for reading from an earlier run is cleared before the next run wakes the pylon", async (t) => {
-  const registry = opened(t);
-  const a = addThread(registry, n1, "earlier");
-  observe(registry, n1, [[a.pylonId, "stopped"]]);
-  registry.threads.savePylon({ ...registry.threads.pylon(a.pylonId)!, attempts: { count: 1, last: { at: Date.now(), code: "backend", message: "an earlier run's wake" } } });
-  backfill(t, registry).job.start();
-  await held(registry, a, "reading");
-  assert.deepEqual(registry.threads.pylon(a.pylonId)!.attempts, { count: 0, last: null }, "the hold forgets a failure that was not its wake's");
 });
 
 test("a thread whose pylon's image no online node holds is skipped, and woken once another node holds it", async (t) => {

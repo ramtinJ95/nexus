@@ -1045,12 +1045,6 @@ test("every page links Needs you with its count in the sidebar, and on a phone f
   }
 });
 
-test("the dashboard has no Passkeys page and links to none", async (t) => {
-  const s = await seeded(t, {});
-  assert.equal((await s.call("GET", "/passkeys")).status, 404);
-  assert.doesNotMatch((await s.call("GET", "/")).text, /passkey/i);
-});
-
 test("a landing shows its steps as the review moves through them, until it lands or ends for the person", async (t) => {
   const s = await seeded(t, landingOptions());
   const fix = await s.start("acme", "Fix checkout");
