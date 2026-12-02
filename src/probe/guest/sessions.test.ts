@@ -918,6 +918,22 @@ test("a wake starts its sessions side by side, four at most, and reports them in
   assert.deepEqual(file.failed.map((f) => f.record.title), ["plan"]);
 });
 
+test("records at one address relaunch one at a time, so a session recorded there both running and failed is typed into once, and the other record starts in a new terminal", async () => {
+  const core = fakeCore();
+  const guest = pylon(core);
+  const plan = await openSession(guest, { harness: "pi", title: "plan", cwd: "/home/user", resume: "/home/user/.pi/agent/sessions/s.jsonl" });
+  await recordSessions(guest);
+  // What a resume in place leaves when the read after its launch fails: the record failed in no terminal, and its
+  // agent running at the address, which the next record keeps as a session there.
+  const [record] = lastFile(guest).sessions;
+  await guest.writeFiles([{ path: sessionsFile, mode: 0o644, owner: "user", content: JSON.stringify({ version: 2, recordedAt: "2027-01-01T00:00:00Z", sessions: [record], failed: [{ record, inTerminal: false, message: `${plan} could not be read` }] }) }]);
+  core.restart();
+  const outcomes = await relaunchSessions(guest, unlocked);
+  assert.deepEqual(placed(outcomes), [["plan", "resumed-in-place", plan], ["plan", "relaunched", "t2"]]);
+  assert.match(outcomes[1]!.result === "relaunched" ? outcomes[1]!.notInPlace ?? "" : "", new RegExp(`^${plan}'s shell is running`));
+  assert.equal(core.terminals.find((t) => t.address === plan)!.sent.length, 1, "one launch was typed at the address");
+});
+
 test("a session whose relaunch failed is recorded under its old address until a relaunch brings it back", async () => {
   const records: SessionRecord[] = [
     { terminal: "t91", harness: "pi", title: "plan", cwd: "/home/user", harnessSessionId: "/s.jsonl" },

@@ -659,10 +659,7 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
   const seedsToRun = new Set(records.flatMap((r) => claimed.has(r) ? [] : launchers[r.harness]?.seed ?? []));
   const seeds = new Map<Launcher["seed"], Error | null>(await Promise.all([...seedsToRun].map(async (seed) => [seed, await seed(guest).then(() => null, (err: Error) => err)] as const)));
 
-  // The sessions start side by side, as each waits mostly on its agent's readiness. They share nothing a start of one
-  // could take from another: each record has a terminal address of its own, a live terminal answers for one record at
-  // most (claimed), and a one-terminal session starts from its kept record only.
-  const outcomes = await boundedMap(records, relaunchConcurrency, async (r): Promise<RelaunchOutcome> => {
+  const relaunchOne = async (r: SessionRecord): Promise<RelaunchOutcome> => {
     const live = claimed.get(r);
     const resume = r.harnessSessionId ?? undefined;
     try {
@@ -680,7 +677,16 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
     } catch (err) {
       return { record: r, result: "failed", terminal: err instanceof LaunchStalled ? err.terminal : null, message: (err as Error).message };
     }
+  };
+  // The sessions start side by side, as each waits mostly on its agent's readiness. A live terminal answers for one
+  // record at most (claimed), and a one-terminal session starts from its kept record only. Records at one address go
+  // one at a time, so a start in place there sees what the one before it typed: a session that failed after its launch
+  // went in, and ran on, is recorded both as failed in no terminal and as the session at that address.
+  const done = new Map<SessionRecord, RelaunchOutcome>();
+  await boundedMap([...Map.groupBy(records, (r) => r.terminal).values()], relaunchConcurrency, async (atAddress) => {
+    for (const r of atAddress) done.set(r, await relaunchOne(r));
   });
+  const outcomes = records.map((r) => done.get(r)!);
   await Promise.all([recordOutcomes(guest, file, outcomes), removeLeftovers(guest)]);
   return outcomes;
 }
