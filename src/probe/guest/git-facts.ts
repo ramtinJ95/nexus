@@ -20,10 +20,14 @@ const schema = z.strictObject({
 /**
  * One local read, with no fetch or index refresh. Ref and reply limits fail whole, never report a partial list.
  * The guest timeout bounds the process, not its controller RPC; the probe separately bounds and tracks that wait.
+ * A direct exec starts no login shell or supervisor, and Python without site.py imports only its own modules.
  */
 export async function gitFacts(guest: Guest): Promise<GitFacts> {
   helper ??= readFileSync(new URL("./git-facts.py", import.meta.url), "utf8");
-  const read = await guest.exec(["python3", "-c", helper, String(replyLimitBytes)], { cwd: checkoutDir, timeoutMs: 3000 });
+  const argv = ["python3", "-S", "-c", helper, String(replyLimitBytes), checkoutDir];
+  const read = guest.directExec !== undefined
+    ? await guest.directExec(argv, { timeoutMs: 3000 })
+    : await guest.exec(argv, { cwd: checkoutDir, timeoutMs: 3000 });
   if (read.exitCode !== 0 || read.truncated || Buffer.byteLength(read.output) > replyLimitBytes + 1) throw new Error("checkout git facts could not be read within their limits");
   return parseJson(schema, read.output, "checkout git facts");
 }

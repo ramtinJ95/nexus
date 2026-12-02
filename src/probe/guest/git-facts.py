@@ -18,6 +18,8 @@ os.environ["GIT_NO_LAZY_FETCH"] = "1"
 os.environ["GIT_ALLOW_PROTOCOL"] = ""
 os.environ["GIT_TERMINAL_PROMPT"] = "0"
 reply_limit = int(sys.argv[1])
+# The checkout to read, since a direct exec starts in /.
+os.chdir(sys.argv[2])
 
 
 def git(*args, allowed=(0,), dirty=False, raw=False):
