@@ -19,7 +19,7 @@ import type { ImageId, Person } from "../ids.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { ChangedFile, LabelResult, MergeResult, PrSnapshot } from "./github.ts";
 import type { AutomatedMessage } from "./inbox.ts";
-import { holdRule, personOnly, type Hold, type HoldCode } from "./holds.ts";
+import { holdRule, personOnly, remedyOf, waivedName, type Hold, type HoldCode } from "./holds.ts";
 import { reservedNames } from "../contract/reserved.ts";
 import { carryWaiver, headHolds, holdsAt, landPress, secondReviewRule } from "./policy.ts";
 import { landing } from "./dashboard/cards.ts";
@@ -3673,6 +3673,12 @@ test("the person may waive the reserved cases, the reserved paths and a changed 
     assert.notEqual(holdRule(code).why, "", code);
   }
   assert.match(holdRule("claude-approved").why, /stands in for a harness reviewer's approval/);
+  assert.deepEqual(
+    (["check-changed", "verify-changed", "no-second-reviewer", "reserved:secrets", "reserved-path:auth", "loop"] as HoldCode[]).map(waivedName),
+    ["a change to .nexus/check", "a change to .nexus/verify", "a review without its second reviewer", reservedNames.secrets, reservedNames.auth, "loop"],
+    "what the question to the person says each waived hold is about",
+  );
+  assert.deepEqual((["conflict", "not-checked-live", "check-failed"] as HoldCode[]).map(remedyOf), ["rebase", "quote", null], "what a landing does about the one hold its waiver left");
 });
 
 test("a waived landing whose branch conflicts goes back to the builder to rebase, and the rebased head needs the person's waiver again", async (t) => {
