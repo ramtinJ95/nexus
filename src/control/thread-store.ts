@@ -673,9 +673,12 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
      */
     keptArchives: (): Thread[] => withSessions(sql(`SELECT t.* FROM threads t JOIN thread_archives a ON a.thread = t.id
       WHERE t.status = 'archived' AND (a.usage_settled_at IS NULL OR a.usage_settled_at >= coalesce(?, a.usage_settled_at)) ORDER BY a.archived_at, t.id`).all(backedUpAt())),
-    /** Those of keptArchives no settle has read yet, oldest archive first. */
-    unsettledArchives: (): Thread[] => withSessions(sql(`SELECT t.* FROM threads t JOIN thread_archives a ON a.thread = t.id
-      WHERE t.status = 'archived' AND a.usage_settled_at IS NULL ORDER BY a.archived_at, t.id`).all()),
+    /**
+     * Those of keptArchives no settle has read yet, oldest archive first. The cross join reads only the unsettled
+     * archives, where a plan of SQLite's choosing may read every archived thread instead.
+     */
+    unsettledArchives: (): Thread[] => withSessions(sql(`SELECT t.* FROM thread_archives a CROSS JOIN threads t ON t.id = a.thread
+      WHERE t.status = 'archived' AND a.usage_settled_at IS NULL ORDER BY a.archived_at, a.thread`).all()),
     /**
      * Those of `pylons` whose thread is archived and that have not failed, oldest thread first. The cross joins look
      * up each of the few pylons named, where a plan of SQLite's choosing may read every archived thread instead.
@@ -960,7 +963,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     jobSubmittedOn: (node: NodeName): boolean => sql("SELECT 1 FROM pylons WHERE node = ? AND submitted IS NOT NULL LIMIT 1").get(node) !== undefined,
     /** The node's pylons whose submitted job is a spawn, reading only those, however many pylons the node ever had. */
     pylonsSpawningOn: (node: NodeName): StoredPylon[] =>
-      sql("SELECT * FROM pylons WHERE node = ? AND json_extract(submitted, '$.job.kind') = 'spawn' ORDER BY id").all(node).map(pylonRow),
+      sql("SELECT * FROM pylons WHERE node = ? AND submitted IS NOT NULL AND json_extract(submitted, '$.job.kind') = 'spawn' ORDER BY id").all(node).map(pylonRow),
     /** The node's pylons, each with its thread as thread() reads it, in a few reads however many there are. */
     pylonsWithThreadsOn(node: NodeName): { pylon: StoredPylon; thread: Thread }[] {
       const threads = new Map(withSessions(sql("SELECT t.* FROM threads t JOIN pylons p ON p.thread = t.id WHERE p.node = ?").all(node)).map((t) => [t.id, t]));
