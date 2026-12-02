@@ -35,7 +35,7 @@ test("the probe sizes each artifact in its directory, deletes those it is sent u
     list: async () => [], state: async () => "absent", updateSecret: async () => [],
     gitSsh: false, nestedVirtualization: false, eventJournal: null, hostBridge: null, storage: null, processes: async () => null,
     artifacts: {
-      list: () => store.list(), has: fail, manifest: async () => null, export: fail, import: fail,
+      list: () => store.list(), has: async (id) => (await store.list()).includes(id), manifest: async () => null, export: fail, import: fail,
       bytes: async (id) => existsSync(store.path(id)) ? diskBytes(store.path(id)) : null,
       drop: async (id) => {
         if (id === used) throw new JobFailure("invalid", `${id} is still needed by pylon pylon-th-1`);
