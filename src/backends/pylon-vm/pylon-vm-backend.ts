@@ -183,16 +183,17 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
   const standbyPool = (options.standbyVms ?? 0) > 0
     ? createStandbyPool({ stateRoot, maxSlots: options.standbyVms!, ...(warmPool === undefined ? {} : { warmDaemons: warmPool }), workspace: workspaceDir })
     : undefined;
-  let swept: Promise<void> | undefined;
+  // Started with the backend, so it overlaps the probe's start instead of delaying its first action, and awaited before
+  // every action, so no launch waits on a launch lock the sweep holds. A failed sweep stops no action.
+  const swept = sweepScratch(stateRoot).then(
+    (names) => {
+      if (names.length > 0) console.log(`removed ${names.length} scratch directories no controller owns: ${names.join(", ")}`);
+    },
+    (error: unknown) => console.error("scratch sweep failed:", error),
+  );
   let prunedAt = -Infinity;
   const sandbox: Sandbox = async (action, signal) => {
-    // Before the first action, so no launch waits on a launch lock the sweep holds. A failed sweep stops no action.
-    await (swept ??= sweepScratch(stateRoot).then(
-      (names) => {
-        if (names.length > 0) console.log(`removed ${names.length} scratch directories no controller owns: ${names.join(", ")}`);
-      },
-      (error: unknown) => console.error("scratch sweep failed:", error),
-    ));
+    await swept;
     // On the backend's first action and then at most hourly, so a probe that runs for weeks still drops expired logs.
     if (Date.now() - prunedAt >= keptLogsPruneMs) {
       prunedAt = Date.now();

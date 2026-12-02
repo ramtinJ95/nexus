@@ -1113,14 +1113,20 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
   assert.ok(log.indexOf("stopped old controller") < log.indexOf("started for pylon-retry"));
 });
 
-test("the backend's first action removes an old scratch directory no controller owns", async () => {
-  const { backend, stateRoot } = await backendWith();
+test("the backend removes an old scratch directory no controller owns as it is created, before any action, and a failed sweep stops none", async () => {
+  const stateRoot = join(scratch, `state-${roots++}`);
   const left = join(stateRoot, "tmp", "0123456789ab");
-  await mkdir(left, { recursive: true });
+  await mkdir(left, { recursive: true, mode: 0o700 });
   const hoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
   await utimes(left, hoursAgo, hoursAgo);
+  createPylonVmBackend({ stateRoot, artifacts, secrets: { value: () => undefined, names: () => [] } });
+  await until("the sweep removes the directory", () => !existsSync(left));
+  // A scratch path that is a file fails the sweep's read of it.
+  const broken = join(scratch, `state-${roots++}`);
+  await mkdir(broken, { recursive: true, mode: 0o700 });
+  await writeFile(join(broken, "tmp"), "not a directory");
+  const backend = createPylonVmBackend({ stateRoot: broken, artifacts, secrets: { value: () => undefined, names: () => [] } });
   assert.deepEqual(await backend.list(), []);
-  assert.equal(existsSync(left), false);
 });
 
 test("an ordinary resume reuses a healthy controller and its boot time", async () => {
