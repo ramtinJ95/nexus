@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { gnuTar, until } from "../../test-support/kit.ts";
 import { spawn, spawnSync } from "node:child_process";
-import fs, { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import fs, { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -18,12 +18,15 @@ import type { BackendPylon } from "../backend.ts";
 import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, templateGithub, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
 import { networkOptions } from "../../pylon-vm/network.ts";
 import { asUserIn, bootHooks, commitMissing } from "../pylon-boot.ts";
+import { bundlePartsMissing } from "../owner-setup.ts";
 import { launchers } from "../../probe/guest/launchers.ts";
 import { settled, setupExited, type BootSpec, type Inspection } from "../../pylon-vm/contracts.ts";
 import { groupMembers, identityOf } from "../../pylon-vm/identity.ts";
 import { imageEnv, pylonGuest, type Sandbox } from "./pylon-guest.ts";
 import { saveJson } from "../../node-base/json-file.ts";
-import { retryStopDeadlines } from "../../pylon-vm/client.ts";
+import { retryStopDeadlines, scratchSweepAgeMs } from "../../pylon-vm/client.ts";
+import { stateFiles } from "../../pylon-vm/instance-layout.ts";
+import { rotateLog } from "../../pylon-vm/log-rotation.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../ids.ts";
@@ -115,15 +118,18 @@ const field = (p: BackendPylon | undefined, key: "cause" | "logTail" | "sessions
 
 /**
  * A controller on the instance's control socket, as daemon.ts listens, answering each action from `answer`.
- * It always answers inspect with the instance in `state.current`, booted at `state.bootedAt`, with `state.notAnswering` when set.
+ * It always answers inspect with the instance in `state.current`, booted at `state.bootedAt`, with `state.notAnswering` when set,
+ * and counts the inspects, which `actions` leaves out.
  */
 async function fakeController(dir: string, pylonId: string, answer: (action: Record<string, unknown>) => unknown = () => assert.fail("unexpected action")) {
   const state: { current: string; bootedAt?: string; notAnswering?: { since: string; timeouts: number } } = { current: "running", bootedAt: "2026-10-22T00:00:00Z" };
   const actions: Record<string, unknown>[] = [];
+  let inspects = 0;
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const action = JSON.parse(body) as Record<string, unknown>;
+    if (action.action === "inspect") inspects++;
     try {
       const result = action.action === "inspect"
         ? { name: pylonId, labels: { "nexus.image": image }, status: { name: pylonId, state: state.current, resources: { cpus: 2, memoryGiB: 4 }, ...state.bootedAt === undefined ? {} : { bootedAt: state.bootedAt }, ...state.notAnswering === undefined ? {} : { notAnswering: state.notAnswering } } }
@@ -137,7 +143,7 @@ async function fakeController(dir: string, pylonId: string, answer: (action: Rec
   let closed: Promise<void> | undefined;
   const close = () => closed ??= new Promise<void>((resolve) => server.close(() => resolve()));
   after(close);
-  return { state, actions, close };
+  return { state, actions, inspects: () => inspects, close };
 }
 
 /** The reply to an exec that finished, as the fork's process supervisor gives it. */
@@ -548,6 +554,56 @@ test("a secret update sends each running pylon its own value, and an update for 
   assert.equal(bob.actions.length, 1, "bob's pylon is not touched");
 });
 
+test("an update for one pylon reads that instance alone, with its owner's value, and one absent or with no controller costs no inspect", async () => {
+  const asked: [string | undefined, boolean | undefined][] = [];
+  const secrets = { value: (_name: string, pylonId?: string, owned?: boolean) => (asked.push([pylonId, owned]), "ghp_new"), names: () => ["GH_TOKEN"] };
+  const { backend, instances } = await backendWith({ secrets });
+  const others = await Promise.all(["pylon-other1", "pylon-other2"].map(async (p) => fakeController(await leftInstance(instances, p, "running"), p, () => ({ held: true }))));
+  await leftInstance(instances, "pylon-paused", "stopped");
+  const alice = await fakeController(await leftInstance(instances, "pylon-alice", "running"), "pylon-alice", () => ({ held: true }));
+  for (const pylonId of ["pylon-new", "pylon-paused", "../pylon-alice"]) assert.deepEqual(await backend.updateSecret("GH_TOKEN", pylonId as PylonId, signal()), [], pylonId);
+  assert.deepEqual(asked, [], "no value is read for a pylon with no controller");
+  assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-alice" as PylonId, signal()), []);
+  assert.deepEqual(alice.actions, [{ action: "update-secret", name: "pylon-alice", secret: "GH_TOKEN", value: "ghp_new" }]);
+  assert.deepEqual(asked, [["pylon-alice", true]], "a grant whose value is the owner's never gets the node's");
+  assert.deepEqual(others.map((o) => [o.inspects(), o.actions.length]), [[0, 0], [0, 0]], "no other instance is read or updated");
+  asked.length = 0;
+  await backend.updateSecret("GH_TOKEN", null, signal());
+  assert.deepEqual(asked.sort(), [["pylon-alice", false], ["pylon-other1", false], ["pylon-other2", false]], "a node-wide update reads every running pylon's value as the node's");
+});
+
+test("an update for one pylon reads its value only once its controller answers running, and one whose update fails is reported", async () => {
+  // Read after the inspect, an update that waited on it never sends a value a later update already replaced.
+  const inspectsAtRead: number[] = [];
+  let stopping: Awaited<ReturnType<typeof fakeController>> | undefined;
+  const { backend, instances } = await backendWith({ secrets: { value: () => (inspectsAtRead.push(stopping?.inspects() ?? -1), "ghp_new"), names: () => ["GH_TOKEN"] } });
+  stopping = await fakeController(await leftInstance(instances, "pylon-stopping", "stopping"), "pylon-stopping", () => ({ held: true }));
+  stopping.state.current = "stopping";
+  await fakeController(await leftInstance(instances, "pylon-failing", "running"), "pylon-failing", () => { throw new Error("Sandbox is stopping, so update-secret waits until it runs again"); });
+  assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-stopping" as PylonId, signal()), []);
+  assert.deepEqual([stopping.inspects(), stopping.actions, inspectsAtRead], [1, [], []], "a stopping pylon is inspected, and neither read nor sent a value");
+  stopping.state.current = "running";
+  await backend.updateSecret("GH_TOKEN", "pylon-stopping" as PylonId, signal());
+  assert.deepEqual(inspectsAtRead, [2], "the value is read after the controller answered");
+  assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-failing" as PylonId, signal()), [{ pylonId: "pylon-failing", reason: "Sandbox is stopping, so update-secret waits until it runs again" }]);
+});
+
+test("an update for one pylon whose caller gives up while its controller does not answer reports it at once", async () => {
+  const { backend, instances } = await backendWith({ secrets: { value: () => "ghp_new", names: () => ["GH_TOKEN"] } });
+  const dir = await leftInstance(instances, "pylon-silent", "running");
+  const silent = createServer(() => {});
+  await new Promise<void>((resolve) => silent.listen(join(dir, "control.sock"), resolve));
+  after(() => new Promise<void>((resolve) => {
+    silent.closeAllConnections();
+    silent.close(() => resolve());
+  }));
+  const started = Date.now();
+  const failures = await backend.updateSecret("GH_TOKEN", "pylon-silent" as PylonId, AbortSignal.timeout(50));
+  assert.ok(Date.now() - started < 1000, `the update waited ${Date.now() - started} ms, not the inspect's 1.5 s`);
+  assert.deepEqual(failures.map((f) => f.pylonId), ["pylon-silent"]);
+  assert.match(failures[0]!.reason, /abort/i);
+});
+
 test("a spawn with previews on a node without a preview host fails as invalid and creates nothing", async () => {
   const { backend, instances } = await backendWith();
   await assert.rejects(backend.ensureRunning(bootOf("pylon-nohost"), { previews: [{ service: "web", httpsPort: 10100 }], overlay: [] }, signal()), { code: "invalid", message: /no previewHost/ });
@@ -941,6 +997,98 @@ test("a first boot whose owner's bundle is not in this node's artifact store is 
   assert.equal(existsSync(join(instances, "pylon-bundle")), false);
 });
 
+test("a wake from a disk that recorded its own setup reads none of the owner's bundle, any other wake hands its parts over again, and so does a retry of a wake whose disk lost its copy", async (t) => {
+  const { backend, instances } = await backendWith();
+  const bundle = { id: "bnd-00000000abcf" as const, sha256: "0".repeat(64) };
+  const archive = join(artifacts, bundle.id, "bundle.json.gz");
+  await mkdir(join(artifacts, bundle.id), { recursive: true });
+  await writeFile(archive, "a gzipped bundle");
+  let reads = 0;
+  const original = fs.readFile;
+  t.mock.method(fs, "readFile", (path: unknown, ...rest: unknown[]) => {
+    if (path === archive) reads++;
+    return (original as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
+  });
+  // Stands in for the boot, whose hook runs only in a booted guest: `duringBoot` writes the log once the wake has marked
+  // it, which it does last by reading its rotated copy, so what it writes is this boot's.
+  const hookLine = `own setup: bundle ${bundle.id} of alice@example.com could not be applied: ${bundlePartsMissing}\n`;
+  let duringBoot: { copy: string; write: (log: string) => Promise<void> } | null = null;
+  const originalStat = fs.stat;
+  t.mock.method(fs, "stat", async (path: unknown, ...rest: unknown[]) => {
+    const stats = (originalStat as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
+    await stats.catch(() => {});
+    if (duringBoot !== null && path === duringBoot.copy) {
+      const { write } = duringBoot;
+      duringBoot = null;
+      await write((path as string).slice(0, -".1".length));
+    }
+    return stats;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const woken: [string, number][] = [];
+  for (const [pylonId, setupRecorded] of [["pylon-recorded", true], ["pylon-first-wake", false], ["pylon-settled", undefined]] as const) {
+    const dir = await leftInstance(instances, pylonId, "stopped");
+    await writeFile(join(dir, "status.json"), JSON.stringify({ name: pylonId, state: "stopped", ...setupRecorded === undefined ? {} : { setupRecorded } }));
+    const before = reads;
+    // The assets are a bare manifest, so the boot fails once it reaches Gondolin, after the spec is built.
+    await assert.rejects(backend.ensureRunning(bootOf(pylonId, { ownerSetup: { person: "alice@example.com", files: [], bundle } }), live, AbortSignal.timeout(60_000)));
+    woken.push([pylonId, reads - before]);
+  }
+  assert.deepEqual(woken, [["pylon-recorded", 0], ["pylon-first-wake", 1], ["pylon-settled", 1]]);
+  // A disk whose unpacked copy something inside the pylon removed fails the boot as the hook says, and the same wake
+  // boots once more with the parts. The hook's line from an earlier boot is no reason to, in the log or its rotated copy.
+  // A rotation during the boot copies the log, so its lines are in the copy past the mark and then in the emptied log,
+  // which may grow past the mark again. Here every boot fails at Gondolin.
+  const retried = /wake: the disk holds no unpacked copy of bundle bnd-00000000abcf, so the boot is tried again with its parts/;
+  const rotate = (log: string) => rotateLog(log, { maxBytes: 0, kept: 2 }).then(() => {});
+  const cases = {
+    "pylon-earlier-line": null,
+    "pylon-hook-line": (log: string) => appendFile(log, hookLine),
+    "pylon-rotated-regrown": async (log: string) => {
+      await rotate(log);
+      await appendFile(log, hookLine + "a later line\n".repeat(400));
+    },
+    "pylon-hook-rotated": async (log: string) => {
+      await appendFile(log, hookLine);
+      await rotate(log);
+      await appendFile(log, "a later line\n");
+    },
+  };
+  const outcomes: [string, number, boolean][] = [];
+  for (const [pylonId, write] of Object.entries(cases)) {
+    const dir = await leftInstance(instances, pylonId, "stopped");
+    await writeFile(join(dir, "status.json"), JSON.stringify({ name: pylonId, state: "stopped", setupRecorded: true }));
+    await writeFile(join(dir, "controller.log"), "an earlier boot's line\n".repeat(20) + (write === null ? hookLine : ""));
+    await writeFile(join(dir, "controller.log.1"), hookLine);
+    if (write !== null) duringBoot = { copy: join(dir, "controller.log.1"), write };
+    const before = reads;
+    await assert.rejects(backend.ensureRunning(bootOf(pylonId, { ownerSetup: { person: "alice@example.com", files: [], bundle } }), live, AbortSignal.timeout(60_000)));
+    outcomes.push([pylonId, reads - before, retried.test(await readFile(join(dir, "controller.log"), "utf8"))]);
+  }
+  // A retry's second boot alone reads the parts, and no third boot follows.
+  assert.deepEqual(outcomes, [["pylon-earlier-line", 0, false], ["pylon-hook-line", 1, true], ["pylon-rotated-regrown", 1, true], ["pylon-hook-rotated", 1, true]]);
+});
+
+test("the backend removes an old scratch directory no controller owns as it is created, before any action, and a failed sweep stops none", async () => {
+  const stateRoot = join(scratch, `state-${roots++}`);
+  const left = join(stateFiles(stateRoot).scratch, "0123456789ab");
+  await mkdir(left, { recursive: true, mode: 0o700 });
+  const longAgo = new Date(Date.now() - 2 * scratchSweepAgeMs);
+  await utimes(left, longAgo, longAgo);
+  createPylonVmBackend({ stateRoot, artifacts, secrets: { value: () => undefined, names: () => [] } });
+  await until("the sweep removes the directory", () => !existsSync(left));
+  // A scratch path that is a file fails the sweep's read of it.
+  const broken = join(scratch, `state-${roots++}`);
+  await mkdir(broken, { recursive: true, mode: 0o700 });
+  await writeFile(stateFiles(broken).scratch, "not a directory");
+  const backend = createPylonVmBackend({ stateRoot: broken, artifacts, secrets: { value: () => undefined, names: () => [] } });
+  assert.deepEqual(await backend.list(), []);
+});
+
 test("a template build on an image this node lacks is artifact-missing, and one under 3 GiB is invalid", async () => {
   const { backend, stateRoot } = await backendWith();
   await assert.rejects(backend.buildTemplate("tpl-noimage00000", { ...buildInputs, key: { ...key, image: "img-absent000000" } }, signal()), { code: "artifact-missing", message: /img-absent000000 is not in this node's artifact store/ });
@@ -1182,16 +1330,6 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
   const log = await readFile(join(dir, "controller.log"), "utf8");
   assert.match(log, /controller \d+ started for pylon-retry/);
   assert.ok(log.indexOf("stopped old controller") < log.indexOf("started for pylon-retry"));
-});
-
-test("the backend's first action removes an old scratch directory no controller owns", async () => {
-  const { backend, stateRoot } = await backendWith();
-  const left = join(stateRoot, "tmp", "0123456789ab");
-  await mkdir(left, { recursive: true });
-  const hoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
-  await utimes(left, hoursAgo, hoursAgo);
-  assert.deepEqual(await backend.list(), []);
-  assert.equal(existsSync(left), false);
 });
 
 test("an ordinary resume reuses a healthy controller and its boot time", async () => {

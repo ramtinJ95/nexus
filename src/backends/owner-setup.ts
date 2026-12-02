@@ -31,6 +31,9 @@ import { home, ownSetupDir, pylonGuideFile } from "../../images/pylon/nexus-cont
 /** The line the image's ~/.claude/CLAUDE.md holds. */
 export const guideImport = `@~${pylonGuideFile.slice(home.length)}`;
 
+/** Why the hook fails a boot that was handed none of the bundle's parts on a disk that holds no unpacked copy. A backend that skipped the parts reads it from the boot's log. */
+export const bundlePartsMissing = "this boot was handed none of its parts, and this disk holds no copy unpacked before";
+
 const keptFiles = [".claude/settings.json", ".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json"] as const;
 
 export const needsOwnerSetupKeep = (owner: OwnerSetup): boolean =>
@@ -92,7 +95,7 @@ if (bundle !== null) {
     let unpack = null;
     if (!existsSync(join(dir, "bundle.json"))) {
       const names = partsOf();
-      if (names.length === 0) fail(what, "this boot was handed none of its parts, and this disk holds no copy unpacked before");
+      if (names.length === 0) fail(what, ${JSON.stringify(bundlePartsMissing)});
       const archive = Buffer.from(names.map((name) => readFileSync(join(parts, name), "utf8")).join(""), "base64");
       const sha256 = createHash("sha256").update(archive).digest("hex");
       if (sha256 !== bundle.sha256) fail(what, "its parts hash to " + sha256 + ", not " + bundle.sha256);

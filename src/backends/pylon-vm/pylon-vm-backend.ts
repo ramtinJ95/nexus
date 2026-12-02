@@ -10,7 +10,7 @@
  * the pause that wrote it. A resume boots whatever disk the instance holds.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, readdir, readFile, rm } from "node:fs/promises";
+import { chmod, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { artifactDirectory, manifestFileOf, manifestFiles, tarCodec } from "../../image/artifacts.ts";
@@ -42,6 +42,7 @@ import { alive, readIdentity } from "../../pylon-vm/identity.ts";
 import { existsError, privateDirectory, readRecord } from "../../pylon-vm/storage.ts";
 import { bridgeRequestPath, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
 import { bootHooks, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
+import { bundlePartsMissing } from "../owner-setup.ts";
 
 export interface PylonVmBackendOptions {
   /**
@@ -101,6 +102,37 @@ export function templateGithub(template: TemplateId, { github }: Pick<TemplateBu
 
 /** How often a backend in use prunes the kept boot logs past their age. */
 const keptLogsPruneMs = 60 * 60_000;
+
+/** `file` from `from` bytes to its end, at most the last 64 KiB of that. Nothing when it is missing or shorter. */
+async function readFrom(file: string, from: number): Promise<string> {
+  const handle = await open(file, "r").catch(() => null);
+  if (handle === null) return "";
+  try {
+    const { size } = await handle.stat();
+    const start = Math.max(from, size - 64 * 1024);
+    if (start >= size) return "";
+    const { buffer, bytesRead } = await handle.read({ buffer: Buffer.alloc(size - start), position: start });
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Where a controller's log stands: its size, and the copy its last rotation left. log-rotation.ts copies a full log to
+ * `<log>.1`, a new file each time, and empties the log in place, so the copy's inode tells a rotation that the size may hide.
+ */
+interface LogMark { size: number; copy: number | null }
+const logMark = async (log: string): Promise<LogMark> => ({
+  size: await stat(log).then((s) => s.size, () => 0),
+  copy: await stat(`${log}.1`).then((s) => s.ino, () => null),
+});
+
+/** What the log gained since `mark`: past the mark, or past it in the copy and then the emptied log after a rotation. One rotation at most is followed. */
+async function appendedSince(log: string, mark: LogMark): Promise<string> {
+  const copy = await stat(`${log}.1`).then((s) => s.ino, () => null);
+  return copy === mark.copy ? readFrom(log, mark.size) : await readFrom(`${log}.1`, mark.size) + await readFrom(log, 0);
+}
 
 /** Each controller's limit, so a stuck one cannot hold the update past the control plane's 10 s wait for the probe. */
 const secretUpdateMs = 5_000;
@@ -226,16 +258,17 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
   const standbyPool = (options.standbyVms ?? 0) > 0
     ? createStandbyPool({ stateRoot, maxSlots: options.standbyVms!, ...(warmPool === undefined ? {} : { warmDaemons: warmPool }), workspace: workspaceDir })
     : undefined;
-  let swept: Promise<void> | undefined;
+  // Started with the backend, so it overlaps the probe's start instead of delaying its first action, and awaited before
+  // every action, so no launch waits on a launch lock the sweep holds. A failed sweep stops no action.
+  const swept = sweepScratch(stateRoot).then(
+    (names) => {
+      if (names.length > 0) console.log(`removed ${names.length} scratch directories no controller owns: ${names.join(", ")}`);
+    },
+    (error: unknown) => console.error("scratch sweep failed:", error),
+  );
   let prunedAt = -Infinity;
   const sandbox: Sandbox = async (action, signal) => {
-    // Before the first action, so no launch waits on a launch lock the sweep holds. A failed sweep stops no action.
-    await (swept ??= sweepScratch(stateRoot).then(
-      (names) => {
-        if (names.length > 0) console.log(`removed ${names.length} scratch directories no controller owns: ${names.join(", ")}`);
-      },
-      (error: unknown) => console.error("scratch sweep failed:", error),
-    ));
+    await swept;
     // On the backend's first action and then at most hourly, so a probe that runs for weeks still drops expired logs.
     if (Date.now() - prunedAt >= keptLogsPruneMs) {
       prunedAt = Date.now();
@@ -299,8 +332,12 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     return assets;
   }
 
-  /** Everything a boot applies. Built only when a VM is about to boot, because a running VM ignores boot inputs. `first` is a boot of a new disk. */
-  async function bootSpec(boot: BootInputs, live: LiveSpec, first: boolean): Promise<BootSpec> {
+  /**
+   * Everything a boot applies. Built only when a VM is about to boot, because a running VM ignores boot inputs. `first` is a
+   * boot of a new disk. `unpacked` is a boot from a disk known to hold the owner's bundle unpacked, which is handed none of
+   * its parts: the hook only removes them again.
+   */
+  async function bootSpec(boot: BootInputs, live: LiveSpec, first: boolean, unpacked = false): Promise<BootSpec> {
     if (boot.resources.memoryGiB < minPylonMemoryGiB) {
       throw new JobFailure("invalid", `${boot.pylonId} asks for ${boot.resources.memoryGiB} GiB, but ${minPylonMemoryReason}`);
     }
@@ -316,7 +353,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       allowedHosts: [...boot.network.allowedHosts],
       secrets,
       ssh,
-      files: [...live.overlay, ...await ownerBundleParts(boot, store, first, `this node's artifact store ${options.artifacts}`)],
+      files: [...live.overlay, ...unpacked ? [] : await ownerBundleParts(boot, store, first, `this node's artifact store ${options.artifacts}`)],
       hooks: bootHooks(boot),
       publicUrls: publicUrls(boot.pylonId, live.previews, options.previewHost),
       hostBridge: stateFiles(options.stateRoot).hostBridge,
@@ -528,6 +565,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       let booted: Inspection | null = null;
       let justBooted = false;
       let justCreated = false;
+      let partsSkipped = false;
       for (;;) {
         const instance = booted !== null && !["starting", "unavailable", "stopping"].includes(booted.status.state)
           ? booted
@@ -558,10 +596,27 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
           // if this probe dies first.
           case "stopped": case "interrupted": case "failed": {
             await refuseFixedChanges(bootInputs, instance);
-            const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live, false), readSidecar(pylonId)]);
+            // setupRecorded says the disk this instance last booted from held its own setup marker, which a boot writes
+            // only after every hook, the owner's setup among them, has run, so the disk holds the bundle (fixed for the
+            // pylon's life) unpacked. A checkpoint alone does not say so: a template disk is there from the create, and a
+            // pause of a boot that failed or died before its hooks keeps a disk they never ran on. Only one wake skips them,
+            // so a disk whose copy something inside the pylon removed boots again with its parts, as below.
+            const unpacked = !partsSkipped && bootInputs.ownerSetup?.bundle !== undefined && instance.status.setupRecorded === true;
+            const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live, false, unpacked), readSidecar(pylonId)]);
             const checkpoint = pausing !== undefined && instance.status.state === "stopped" ? pausing : sidecar.checkpoint;
             await writeSidecar(pylonId, { checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
-            const reply = await sandbox({ action: "start", name, boot: spec }, signal);
+            // Only what this boot appended to the log says why it failed: the log keeps the lines of earlier boots.
+            const log = instanceFiles(instanceDir(pylonId)).log;
+            const logFrom = unpacked ? await logMark(log) : null;
+            let reply: unknown;
+            try {
+              reply = await sandbox({ action: "start", name, boot: spec }, signal);
+            } catch (err) {
+              if (logFrom === null || signal.aborted || !(await appendedSince(log, logFrom)).includes(bundlePartsMissing)) throw err;
+              await controllerLog(instanceDir(pylonId))(`wake: the disk holds no unpacked copy of bundle ${bootInputs.ownerSetup!.bundle!.id}, so the boot is tried again with its parts`);
+              partsSkipped = true;
+              continue;
+            }
             booted = inspectionSchema.safeParse(reply).data ?? null;
             justBooted = true;
             continue;
@@ -675,19 +730,38 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     },
 
     async updateSecret(secret, only, signal) {
-      const instances = await sandbox({ action: "list", kind: "instances" });
       const limit = () => signal === undefined ? AbortSignal.timeout(secretUpdateMs) : AbortSignal.any([signal, AbortSignal.timeout(secretUpdateMs)]);
       // A controller whose boot did not grant the secret answers that it does not hold it, which is no failure.
-      const running = instances.filter((instance) => instance.status.state === "running" && (only === null || instance.name === only));
-      const failures = await Promise.all(running.map(async ({ name }) => {
-        const value = options.secrets.value(secret, name as PylonId, only !== null);
-        if (value === undefined) return [];
+      const update = async (name: PylonId, value: string) => {
         try {
           await sandbox({ action: "update-secret", name, secret, value }, limit());
           return [];
         } catch (err) {
-          return [{ pylonId: name as PylonId, reason: (err as Error).message }];
+          return [{ pylonId: name, reason: (err as Error).message }];
         }
+      };
+      if (only !== null) {
+        // One pylon's update reads that instance alone, as list() would: one with no control socket has no controller, so
+        // it is not running, and neither is one whose controller does not answer an inspect within 1.5 s. The value is read
+        // after the inspect, so an update that waited on it never sends a value a later update already replaced.
+        if (!pylonIdSchema.safeParse(only).success || !existsSync(instanceFiles(instanceDir(only)).socket)) return [];
+        const inspectLimit = signal === undefined ? AbortSignal.timeout(1500) : AbortSignal.any([signal, AbortSignal.timeout(1500)]);
+        let instance: Inspection | null;
+        try {
+          instance = await inspect(only, inspectLimit);
+        } catch (err) {
+          // A caller that gave up is told so, as update() tells it.
+          if (signal?.aborted) return [{ pylonId: only, reason: (err as Error).message }];
+          instance = null;
+        }
+        if (instance?.status.state !== "running") return [];
+        const value = options.secrets.value(secret, only, true);
+        return value === undefined ? [] : update(only, value);
+      }
+      const instances = await sandbox({ action: "list", kind: "instances" });
+      const failures = await Promise.all(instances.filter((instance) => instance.status.state === "running").map(async ({ name }) => {
+        const value = options.secrets.value(secret, name as PylonId, false);
+        return value === undefined ? [] : update(name as PylonId, value);
       }));
       return failures.flat();
     },
