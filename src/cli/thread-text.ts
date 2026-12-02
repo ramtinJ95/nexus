@@ -54,12 +54,14 @@ function deathLines(t: ThreadDetail["thread"], resume: ThreadDetail["resume"]): 
   return [`turn died: ${t.turnDied.reason}, ${when(t.turnDied.at)}${then}`];
 }
 
+const isOperatorOwned = (owner: string | undefined) => (owner ?? operator) === operator;
+
 export function detailText({ thread: t, pylon: p, agent, sessions, previews, ports, outputs, prWatch, pullRequests, claudeWorker, resume, noChange, attention, questions, judgments, planning, said }: ThreadDetail): string {
   const observed = p.observedAt === null ? "" : `, observed ${when(Date.parse(p.observedAt))}`;
   return [
     `${t.id}  ${t.title}`,
     `project: ${t.project}`,
-    ...(t.owner ?? operator) === operator ? [] : [`owner: ${t.owner}`],
+    ...isOperatorOwned(t.owner) ? [] : [`owner: ${t.owner}`],
     ...planning ? ["planning: its proposed items become questions you accept or reject"] : [],
     ...t.standingRulesRevision === undefined ? [] : [`standing rules: revision ${t.standingRulesRevision} of the project's, sent with its first message`],
     ...(claudeWorker === undefined ? [] : [`Claude worker: ${claudeWorker.state}, model ${claudeWorker.model ?? "unknown"}`, ...(claudeWorker.message === undefined ? [] : [`failed: ${claudeWorker.message}`])]),
@@ -131,22 +133,22 @@ export function changesText(c: Changes): string {
 }
 
 const waitText = (w: Wait) => `${w.state === "waiting" ? "waits for" : w.state === "landed" ? "landed" : "blocked by"} ${w.thread}: ${w.why}`;
-const queuedRow = (q: QueuedThread) => {
+const queuedRow = (q: QueuedThread, owners: boolean) => {
   const next = q.waits.find((w) => w.state === "blocked") ?? q.waits.find((w) => w.state === "waiting");
-  return [q.id, queuedState(q), next === undefined ? `${q.blocked ? "refused" : "starting"}${q.lastError === null ? "" : `: ${clip(q.lastError, 80)}`}` : waitText(next), q.node, q.project, when(q.createdAt), q.title];
+  return [q.id, queuedState(q), next === undefined ? `${q.blocked ? "refused" : "starting"}${q.lastError === null ? "" : `: ${clip(q.lastError, 80)}`}` : waitText(next), q.node, q.project, when(q.createdAt), ...owners ? [q.owner ?? "-"] : [], q.title];
 };
 
 /** A queued thread a start refused or another thread blocks waits on the person. */
 export const queuedTable = (queued: readonly QueuedThread[], colour: boolean, owners = false) =>
   table(["Queued", "State", "Waits", "Node", "Project", "Queued at", ...owners ? ["Owner"] : [], "Title"],
-    queued.map((q) => owners ? queuedRow(q).toSpliced(6, 0, q.owner ?? "-") : queuedRow(q)), (i) => colour && queued[i]!.blocked ? "failed" : null);
+    queued.map((q) => queuedRow(q, owners)), (i) => colour && queued[i]!.blocked ? "failed" : null);
 
 export function queuedText(q: QueuedThread): string {
   const { cpus, memoryGiB, diskGiB } = q.resources;
   return [
     `${q.id}  ${q.title}`,
     `project: ${q.project}`,
-    ...(q.owner ?? operator) === operator ? [] : [`owner: ${q.owner}`],
+    ...isOperatorOwned(q.owner) ? [] : [`owner: ${q.owner}`],
     `status: ${queuedState(q)}`,
     `node: ${q.node === "auto" ? "auto, the node with the most room once it starts" : q.node}`,
     `worker: ${q.worker === "claude" ? `Claude worker, model ${q.model ?? "unknown"}` : "Nexus agent"}`,
@@ -164,12 +166,11 @@ export function queuedText(q: QueuedThread): string {
 
 const threadTone = (t: ThreadRow): Tone | null => t.attention === "failed" || t.pylon.failed !== null ? "failed" : needsPerson(t.attention) ? "attention" : null;
 
-/** The threads, then the queued ones under their own header, coloured only when `colour`, with an Owner column when `owners`. */
 export function threadsText(threads: readonly ThreadRow[], queued: readonly QueuedThread[], colour: boolean, owners = false): string {
   if (threads.length === 0 && queued.length === 0) return "No threads.";
   const now = Date.now();
   const rows = threads.map((t) => [t.id, t.status, t.attention ?? "-", t.usageLimit !== undefined ? usageLimitText(t.usageLimit, now) : t.working ? "working" : "-",
-    t.pylon.actualState, t.project, t.lastReplyAt === null ? "no reply yet" : when(t.lastReplyAt, now), ...owners ? [t.owner] : [], t.title]);
+    t.pylon.actualState, t.project, t.lastReplyAt === null ? "no reply yet" : when(t.lastReplyAt, now), ...owners ? [t.owner ?? "-"] : [], t.title]);
   return [
     ...threads.length === 0 ? [] : [table(["Thread", "Status", "Attention", "Run", "Pylon", "Project", "Last reply", ...owners ? ["Owner"] : [], "Title"], rows, (i) => colour ? threadTone(threads[i]!) : null)],
     ...queued.length === 0 ? [] : [queuedTable(queued, colour, owners)],

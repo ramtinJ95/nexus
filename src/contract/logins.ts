@@ -8,19 +8,21 @@ export type LoginKind = (typeof loginKinds)[number];
 export const tokenKinds = ["claude", "github"] as const satisfies readonly LoginKind[];
 export type TokenKind = (typeof tokenKinds)[number];
 
+export const loginNames: Readonly<Record<LoginKind, string>> = { claude: "Claude", github: "GitHub", chatgpt: "ChatGPT" };
+export const isLoginKind = (value: string): value is LoginKind => (loginKinds as readonly string[]).includes(value);
+/** Loopback redirect URL prefix OpenAI's Sign in with ChatGPT flow lands on. */
+export const chatgptRedirect = "http://127.0.0.1:1455/auth/callback";
+
 /** Why a login that is set no longer works, and since when. Only a sign-in again ends it. */
 export interface BrokenLogin { at: string; why: string }
 
 /** Which kinds the person has set, and which of those are broken. A route never answers a stored value. */
 export interface Logins { person: string; set: Record<LoginKind, boolean>; broken: Partial<Record<LoginKind, BrokenLogin>> }
 
-/** A ChatGPT sign-in the control plane started for the caller: the URL they approve in a browser, and when it ends. */
 export interface ChatgptSignIn { url: string; endsAt: string }
 
-/** A GitHub App device sign-in the control plane started for the caller: the URL and one-time code to approve. */
 export interface GithubSignIn { userCode: string; verificationUri: string; expiresAt: string; intervalSeconds: number }
 
-/** One poll of a pending GitHub App device sign-in: either still waiting, or complete with the updated login state. */
 export type GithubSignInPoll = { status: "pending"; intervalSeconds: number } | { status: "complete"; logins: Logins };
 
 export const loginRoutes = {

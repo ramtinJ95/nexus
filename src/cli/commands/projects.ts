@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { secretHostPattern, secretNamePattern } from "../../protocol/secret-grants.ts";
 import { CliError, UsageError } from "../transport.ts";
-import { type Command, str, strs, request, resourcesOf, resourceOptions, table } from "../kit.ts";
+import { type Command, listText, str, strs, request, resourcesOf, resourceOptions, table } from "../kit.ts";
 import { defaultSecondReview, projectRoutes, type LoginKind, type Project, type ProjectAnswer, type SecondReview } from "../../contract/projects.ts";
 
 /**
@@ -60,11 +60,9 @@ function rulesFileOf(path: string): string {
   }
 }
 
-const listText = (values: readonly string[]) => values.length === 0 ? "none" : values.join(", ");
 const rulesText = (p: Project) => p.standingRules?.text == null
   ? `No standing rules${p.standingRules == null ? "" : `, cleared at revision ${p.standingRules.revision}`}.`
   : `Standing rules, revision ${p.standingRules.revision}:\n\n${p.standingRules.text}`;
-/** The control plane's note of each grant an owner brings, each on a line of its own after the command's text. */
 const notesText = (p: ProjectAnswer) => (p.ownerGrantNotes ?? []).map((note) => `\n${note}`).join("");
 function projectText(p: ProjectAnswer): string {
   const { cpus, memoryGiB, diskGiB } = p.resources;

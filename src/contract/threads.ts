@@ -41,7 +41,6 @@ export interface QueuedThread {
   project: ProjectId;
   /** Who queued it, and the thread's startedBy once it starts. */
   startedBy: string;
-  /** The person whose thread it becomes. */
   owner: Person;
   /** When it was queued, in Unix milliseconds. */
   createdAt: number;

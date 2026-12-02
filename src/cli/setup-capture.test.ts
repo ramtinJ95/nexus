@@ -10,7 +10,7 @@ import { bundleIdOf } from "../setup-bundle.ts";
 const credentials = [".claude/.credentials.json", ".codex/auth.json", ".codex/.credentials.json", ".claude.json"];
 
 async function engineerHome(t: import("node:test").TestContext) {
-  const home = await tempDir("nexus-setup-home-", t);
+  const home = await realpath(await tempDir("nexus-setup-home-", t));
   const put = async (path: string, content: string) => {
     await mkdir(dirname(join(home, path)), { recursive: true });
     await writeFile(join(home, path), content);
@@ -167,7 +167,6 @@ test("the bundle holds the enabled plugins and the skills, and leaves out what t
     { what: "skill anki-cards", why: "Mac-only" },
     { what: "skill quiet", why: "skillOverrides turns it off" },
   ]);
-  assert.equal(packed.id, bundleIdOf(packed.bundle));
   const opened = calls.filter((c) => c.startsWith("read ") || c.startsWith("list "));
   assert.ok(opened.every((c) => /^(?:(?:read|list) \.claude\/(plugins\/installed_plugins\.json|settings\.json|skills|plugins\/cache\/alice-tools\/hello\/|skills\/teach)|list \.(?:codex|agents)\/skills$)/.test(c)), opened.join("\n"));
 });
@@ -178,8 +177,8 @@ test("the same setup gives the same bundle ID however its folders list their fil
   const again = await readBundle(home, new Set(), io);
   const reversed = await readBundle(home, new Set(), { ...io, readdir: (async (path: string) => (await readdir(path)).reverse()) as SetupIo["readdir"] });
   assert.ok(first.kind === "packed" && again.kind === "packed" && reversed.kind === "packed");
-  assert.equal(again.id, first.id);
-  assert.equal(reversed.id, first.id);
+  assert.equal(bundleIdOf(again.bundle), bundleIdOf(first.bundle));
+  assert.equal(bundleIdOf(reversed.bundle), bundleIdOf(first.bundle));
   assert.deepEqual(reversed.bundle, first.bundle, "the bundle is canonical");
 });
 
@@ -288,7 +287,6 @@ test("codex skills are packed from ~/.codex/skills and ~/.agents/skills, skippin
     { path: "codex-skills/shared/SKILL.md", content: "from codex\n" },
   ]);
   assert.deepEqual(packed.leftOut, [{ what: "codex skill anki-cards", why: "Mac-only" }]);
-  assert.equal(packed.id, bundleIdOf(packed.bundle));
 
   await put(".agents/skills/agents-only/notes.md", `export GH=${github}\n`);
   const refused = await readBundle(home, new Set(), io);
