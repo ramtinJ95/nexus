@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { accessSync, closeSync, constants, createWriteStream, existsSync, openSync, readSync } from "node:fs";
+import { accessSync, constants, createWriteStream, existsSync } from "node:fs";
 import { access, readFile, rename } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
@@ -29,6 +29,7 @@ import { saveJson } from "../node-base/json-file.ts";
 import { serialQueue } from "../single-flight.ts";
 import { existsError } from "./storage.ts";
 import { instanceFiles } from "./instance-layout.ts";
+import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { nexusKvm } from "../../images/pylon/nexus-contract.ts";
 
 /**
@@ -230,25 +231,6 @@ export function selectVmm(input: VmmSelectionInput): VmmBackend {
 	if (platform !== "linux" && platform !== "darwin") return "qemu";
 	if (!(input.hasKrunRunner ?? (() => defaultHasKrunRunner(platform, arch)))()) return "qemu";
 	return "krun";
-}
-
-/**
- * Reads a qcow2 image's virtual disk size from its 32-byte header (magic `QFI\xfb`, big-endian uint64 at byte 24),
- * or null if the file is missing, unreadable, or not a qcow2 image. Avoids spawning `qemu-img info`.
- */
-export function qcow2VirtualSizeBytes(diskPath: string): bigint | null {
-	let fd: number | undefined;
-	try {
-		fd = openSync(diskPath, "r");
-		const header = Buffer.alloc(32);
-		if (readSync(fd, header, 0, 32, 0) < 32) return null;
-		if (header[0] !== 0x51 || header[1] !== 0x46 || header[2] !== 0x49 || header[3] !== 0xfb) return null;
-		return header.readBigUInt64BE(24);
-	} catch {
-		return null;
-	} finally {
-		if (fd !== undefined) closeSync(fd);
-	}
 }
 
 /**

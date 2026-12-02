@@ -52,6 +52,7 @@
     "images/pylon/nexus-turn.ts: reserved-path:image-rebuild",
     "images/pylon/pins.json: reserved-path:image-rebuild",
     "images/pylon/rootfs-init-extra.sh: reserved-path:image-rebuild",
+    "images/pylon/rootfs-init.sh: reserved-path:image-rebuild",
     "package-lock.json: reserved-path:secrets",
     "package.json: reserved-path:secrets",
     "spikes/s2-resume-login.mjs: reserved-path:auth",
@@ -190,6 +191,8 @@
     "src/pylon-vm/controller-log.ts: reserved-path:egress",
     "src/pylon-vm/daemon.ts: reserved-path:auth",
     "src/pylon-vm/daemon.ts: reserved-path:egress",
+    "src/pylon-vm/disk-file.ts: reserved-path:auth",
+    "src/pylon-vm/disk-file.ts: reserved-path:egress",
     "src/pylon-vm/fake-runtime.ts: reserved-path:auth",
     "src/pylon-vm/fake-runtime.ts: reserved-path:egress",
     "src/pylon-vm/fake-vm.ts: reserved-path:auth",
@@ -213,8 +216,12 @@
     "src/pylon-vm/runtime.ts: reserved-path:auth",
     "src/pylon-vm/services.ts: reserved-path:auth",
     "src/pylon-vm/services.ts: reserved-path:egress",
+    "src/pylon-vm/standby-pool.ts: reserved-path:auth",
+    "src/pylon-vm/standby-pool.ts: reserved-path:egress",
     "src/pylon-vm/storage.ts: reserved-path:auth",
-    "src/pylon-vm/storage.ts: reserved-path:egress"
+    "src/pylon-vm/storage.ts: reserved-path:egress",
+    "src/pylon-vm/warm-daemons.ts: reserved-path:auth",
+    "src/pylon-vm/warm-daemons.ts: reserved-path:egress"
   ],
   "pylonVmImporters": [
     "src/backends/docker-backend.ts",

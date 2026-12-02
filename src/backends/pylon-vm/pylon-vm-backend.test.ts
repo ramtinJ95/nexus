@@ -7,7 +7,7 @@ import { after, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { once } from "node:events";
-import { gnuTar, until } from "../../test-support/kit.ts";
+import { until } from "../../test-support/kit.ts";
 import { spawn, spawnSync } from "node:child_process";
 import fs, { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -23,6 +23,7 @@ import { groupMembers, identityOf } from "../../pylon-vm/identity.ts";
 import { imageEnv, pylonGuest, type Sandbox } from "./pylon-guest.ts";
 import { saveJson } from "../../node-base/json-file.ts";
 import { retryStopDeadlines } from "../../pylon-vm/client.ts";
+import { stateFiles } from "../../pylon-vm/instance-layout.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../ids.ts";
@@ -893,7 +894,7 @@ test("a build whose setup failed is setup-failed with its log, publishes nothing
   assert.ok(!(await backend.artifacts.list()).includes("tpl-broken000000"));
 });
 
-test("a prepared build that a crash left unpublished is published without booting, and its copy removed", { skip: !gnuTar && "publishing hashes a GNU tar archive" }, async () => {
+test("a prepared build that a crash left unpublished is published without booting, and its copy removed", async () => {
   const { backend, stateRoot } = await backendWith();
   const dir = await leftBuild(stateRoot, "tpl-prepared0000", { state: "prepared" }, "");
   await writeFile(join(dir, "disk.qcow2"), "prepared disk");
@@ -906,6 +907,28 @@ test("a prepared build that a crash left unpublished is published without bootin
   await backend.buildTemplate("tpl-prepared0000", buildInputs, signal());
 });
 
+test("a template build warms a standby for an HTTPS repository's pylons, so the first start claims one, and not for an SSH repository's", async () => {
+  const sshInputs = { ...buildInputs, repo: { ...buildInputs.repo, url: "git@github.com:octocat/Hello-World.git" } };
+  for (const [template, inputs, warmed] of [["tpl-warmhttps000", buildInputs, true], ["tpl-warmssh00000", sshInputs, false]] as const) {
+    const keyFile = join(scratch, "id_warm");
+    await writeFile(keyFile, "key");
+    const { backend, stateRoot } = await backendWith({ standbyVms: 1, gitSsh: { privateKeyFile: keyFile, knownHostsFile: keyFile } });
+    after(() => backend.close!());
+    // Published already, so the build only sweeps what it left and boots nothing.
+    await publishedTemplate(template, image);
+    await backend.buildTemplate(template, inputs, signal());
+    // The standby itself would boot a VM, which no test here can, and is removed once that fails. The directory its warm
+    // made for standbys stays, so it shows the warm started.
+    const started = () => existsSync(stateFiles(stateRoot).standby);
+    if (warmed) await until("a standby started warming", started, 5_000);
+    else {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(started(), false, template);
+    }
+    await backend.close!();
+  }
+});
+
 test("a template build whose disk would leave the pylons' filesystem short fails as capacity, naming it, and boots nothing", async () => {
   const { backend, stateRoot } = await backendWith();
   const huge = 2 ** 40;
@@ -914,7 +937,7 @@ test("a template build whose disk would leave the pylons' filesystem short fails
   assert.equal(existsSync(join(stateRoot, "templates", "tpl-short0000000")), false);
 });
 
-test("a replay of a template build that published or prepared is never refused for disk, since it boots nothing", { skip: !gnuTar && "publishing hashes a GNU tar archive" }, async () => {
+test("a replay of a template build that published or prepared is never refused for disk, since it boots nothing", async () => {
   const { backend, stateRoot } = await backendWith();
   const short = { ...buildInputs, resources: { cpus: 2, memoryGiB: 4, diskGiB: 2 ** 40 } };
   await publishedTemplate("tpl-published000", image);

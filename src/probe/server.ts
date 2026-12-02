@@ -20,7 +20,7 @@ import { jobDeadlineMs, JobFailure, type Job } from "../protocol/jobs.ts";
 import { encodeProbeEvent, heldSecrets, type NodeObservation, type ProbeEvent } from "../protocol/observations.ts";
 import { parsePylonCommand, type PylonCommand } from "../protocol/commands.ts";
 import { notAnswering, parseStreamRequest, serveByteStream, streamAnswerMs, streamUpgradeResponse, type ByteStream } from "../protocol/streams.ts";
-import { artifactHeaders, fetchArtifact } from "../protocol/artifacts.ts";
+import { artifactResponse, fetchArtifact } from "../protocol/artifacts.ts";
 import { dropRequestSchema, type DropRequest } from "../protocol/cleanup.ts";
 import { peersSchema, probePort, probeRoutes, routeRole, type CallerRole, type GitReadReply, type ProbeAuthConfig, type ProbeRoute } from "../protocol/routes.ts";
 import type { ParamsOf } from "../util/route-path.ts";
@@ -386,16 +386,18 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       const wanted = new URL(req.url ?? "/", "http://probe").searchParams.get("sha256");
       if (wanted === null) return send(res, 400, "name the sha256 the copy must have, as ?sha256=");
       if (!isPortableArtifactId(id) || !await backend.artifacts.has(id)) return send(res, 404, `this node holds no image or template ${id}. A checkpoint never leaves its node`);
-      const held = await backend.artifacts.manifest(id);
-      if (held !== null && held.sha256 !== wanted) {
-        const reason = `this node holds ${id} with sha256 ${held.sha256}, and the fetch asks for ${wanted}`;
+      // The export's manifest, since a template's sha256 is only known once its first export has hashed it.
+      const { manifest, stream } = await backend.artifacts.export(id);
+      if (manifest.sha256 !== wanted) {
+        stream.destroy();
+        const reason = `this node holds ${id} with sha256 ${manifest.sha256}, and the fetch asks for ${wanted}`;
         log(`artifact ${id}: refused a copy: ${reason}`);
         return send(res, 409, reason);
       }
-      const { manifest, stream } = await backend.artifacts.export(id);
-      res.writeHead(200, artifactHeaders(manifest));
+      const { headers, body } = artifactResponse(req.headers, manifest, stream);
+      res.writeHead(200, headers);
       // A failed archive destroys the response, so the peer's copy breaks off instead of ending as if complete.
-      return pipeline(stream, res).catch((err: Error) => log(`artifact ${id}: ${err.message}`));
+      return pipeline(body, res).catch((err: Error) => log(`artifact ${id}: ${err.message}`));
     },
     async artifactUsage(_req, res) {
       return send(res, 200, JSON.stringify(await cleanup.usage()), "application/json");

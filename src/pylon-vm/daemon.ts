@@ -116,9 +116,12 @@ async function runInstance(initialDir: string, spec: BootSpec): Promise<void> {
 				};
 				// Prepare record, intent, and starting status in the hidden staging directory BEFORE renaming it into
 				// instances/, so no concurrent list()/inspect can ever observe standby metadata or a missing image label.
-				await saveJson(instanceFiles(action.fromDir).record, nextRecord);
-				await saveJson(instanceFiles(action.fromDir).intent, { prepare: false });
-				await saveJson(instanceFiles(action.fromDir).status, { name: action.newName, state: "starting", resources: action.boot.resources });
+				// Three files, each written atomically, so they go at once.
+				await Promise.all([
+					saveJson(instanceFiles(action.fromDir).record, nextRecord),
+					saveJson(instanceFiles(action.fromDir).intent, { prepare: false }),
+					saveJson(instanceFiles(action.fromDir).status, { name: action.newName, state: "starting", resources: action.boot.resources }),
+				]);
 				currentDir = action.dir;
 				currentRecord = nextRecord;
 				await rename(action.fromDir, action.dir);

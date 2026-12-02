@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,7 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { mutableNetworkOptions } from "./network.ts";
 import { createStandbyPool } from "./standby-pool.ts";
 import { sweepScratch } from "./client.ts";
-import { directory, instanceFiles, stateFiles } from "./instance-layout.ts";
+import { directory, instanceFiles, stagingDirectory, stateFiles } from "./instance-layout.ts";
+import { qcow2Header, until } from "../test-support/kit.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import type { BootSpec } from "./contracts.ts";
 
@@ -122,3 +125,87 @@ test("sweepScratch preserves the original standby scratch dir recorded on a clai
 	const swept = await sweepScratch(root, Date.now() + 2 * 60 * 60_000);
 	assert.deepEqual(swept, ["999999999999"], "keeps claimed standby scratch owned by live controller, sweeps unowned orphan");
 });
+
+/**
+ * A pool whose standby controllers are fake: each launch listens on the standby's control socket, as daemon.ts does,
+ * and answers a claim once `answerClaims` lets it. `launched` counts the launches, so a test sees each warm start.
+ */
+async function fakePool(t: import("node:test").TestContext, templateGiB: number, diskGiB: number) {
+	const root = await mkdtemp(join(tmpdir(), "nx-sp-"));
+	const servers: http.Server[] = [];
+	t.after(async () => {
+		await pool.close();
+		for (const server of servers) server.close();
+		await rm(root, { recursive: true, force: true });
+	});
+	let launched = 0;
+	let answerClaims!: () => void;
+	const claimsAnswered = new Promise<void>((resolve) => (answerClaims = resolve));
+	const pool = createStandbyPool({
+		stateRoot: root,
+		maxSlots: 2,
+		workspace: "/home/user/workspace",
+		availableMemoryBytes: () => null,
+		async launch(_root, dir, name) {
+			launched++;
+			const server = http.createServer((req, res) => {
+				let body = "";
+				req.on("data", (chunk: Buffer) => (body += chunk));
+				req.on("end", async () => {
+					const action = JSON.parse(body) as { action: string; newName?: string };
+					if (action.action === "claim") await claimsAnswered;
+					const named = action.newName ?? name;
+					res.end(JSON.stringify({ ok: true, result: { name: named, labels: {}, status: { name: named, state: "running" } } }));
+				});
+			});
+			servers.push(server);
+			await new Promise<void>((resolve) => server.listen(instanceFiles(dir).socket, resolve));
+			return null;
+		},
+	});
+	const disk = join(root, "tpl.qcow2");
+	const img = join(root, "img");
+	await mkdir(img, { recursive: true });
+	await qcow2Header(disk, templateGiB, join(img, "rootfs.ext4"));
+	const key = { template: "tpl-0123456789ab", image: "img-0123456789ab", cpus: 2, memoryGiB: 3, diskGiB };
+	const baseDisks = async () => (await readdir(stateFiles(root).scratch)).map((entry) => join(stateFiles(root).scratch, entry, "base.qcow2")).filter(existsSync);
+	return { root, pool, disk, img, key, baseDisks, launches: () => launched, answerClaims };
+}
+
+const target = (root: string, diskGiB: number) => ({
+	name: "pylon-th-1",
+	dir: directory(root, "instances", "pylon-th-1"),
+	config: { version: 1 as const, diskGiB, image: "/img", workspace: "/home/user/workspace", setup: [], retrySetup: false, resume: [], services: {} },
+	boot: airgappedSpec,
+	labels: {},
+});
+
+test("a standby links the template disk it boots from, and a claim replenishes the pool only once the claimed standby answers", async (t) => {
+	const { root, pool, disk, img, key, baseDisks, launches, answerClaims } = await fakePool(t, 10, 10);
+	pool.warm(key, disk, img);
+	await until("the standby is ready", () => pool.stats().ready === 1, 5_000);
+	const [base] = await baseDisks();
+	assert.equal((await stat(base!)).ino, (await stat(disk)).ino, "the standby's base disk is the template's own file");
+
+	const claiming = pool.claim(key, disk, img, target(root, 10));
+	await until("the claim reached the standby", () => existsSync(stagingOf(root)), 5_000);
+	await delay(50);
+	assert.deepEqual([pool.stats(), launches()], [{ ready: 0, warming: 0 }, 1], "nothing boots beside the claim while it specializes");
+	answerClaims();
+	const claimed = await claiming;
+	assert.equal(claimed?.name, "pylon-th-1");
+	assert.equal((await stat(instanceFiles(stagingOf(root)).disk)).ino, (await stat(disk)).ino, "the claimed instance's own disk is the template's file too");
+	await until("the replenishing standby is ready", () => pool.stats().ready === 1, 5_000);
+	assert.equal(launches(), 2);
+});
+
+test("a standby whose pylon disk is larger than the template's copies the template disk, so no resize can reach it", async (t) => {
+	const { pool, disk, img, key, baseDisks } = await fakePool(t, 10, 20);
+	pool.warm(key, disk, img);
+	await until("the standby is ready", () => pool.stats().ready === 1, 5_000);
+	const [base] = await baseDisks();
+	assert.notEqual((await stat(base!)).ino, (await stat(disk)).ino);
+});
+
+/** Where a claim moves the standby while its controller specializes it. The fake never renames it into instances/. */
+const stagingOf = (root: string) => stagingDirectory(root, "instances", "pylon-th-1");
