@@ -35,6 +35,9 @@
     replays?: number;
     // A map to look things up on: no dots travel, and pointing at a card brings out its lines.
     still?: boolean;
+    // The turn of the one line of the step to bring out, while the reader points at its row in
+    // the page's list of calls.
+    emphasis?: number | null;
     // The page's own buttons, before the zoom buttons.
     controls?: Snippet;
   };
@@ -50,6 +53,7 @@
     paused = false,
     replays = 0,
     still = false,
+    emphasis = null,
     controls
   }: Props = $props();
 
@@ -100,7 +104,8 @@
       // A line is drawn the way its dot travels.
       const [start, end] = line.back ? [along.end, along.start] : [along.start, along.end];
       const lit = still ? pointed === line.from || pointed === line.to : line.state === "now";
-      return [{ ...line, d: pathOf(start, end), middle: along.middle, lit }];
+      const dim = emphasis !== null && line.state === "now" && line.order !== emphasis;
+      return [{ ...line, d: pathOf(start, end), middle: along.middle, lit, dim }];
     })
   );
   const travelling = $derived(drawn.filter((line) => line.state === "now").length);
@@ -241,6 +246,7 @@
           class="line"
           class:lit={line.lit}
           class:back={line.back}
+          class:dim={line.dim}
           d={line.d}
           marker-end="url(#{line.lit ? 'arrow-lit' : 'arrow-quiet'})"
         />
@@ -271,7 +277,9 @@
     </svg>
 
     {#each drawn.filter((line) => line.lit) as line (`${line.from} ${line.to} ${line.back}`)}
-      <span class="label" style="left: {line.middle.x}px; top: {line.middle.y}px;">
+      <span class="label" class:dim={line.dim} style="left: {line.middle.x}px; top: {line.middle.y}px;">
+        <!-- The number the page's list of calls gives the line. -->
+        {#if !still}<b>{line.order + 1}</b>{/if}
         {line.label}
       </span>
     {/each}
@@ -411,6 +419,10 @@
     stroke-dasharray: 5 5;
   }
 
+  .line.dim {
+    opacity: 0.3;
+  }
+
   .dot {
     fill: var(--accent);
     stroke: var(--surface);
@@ -434,7 +446,27 @@
     text-align: center;
     white-space: nowrap;
     pointer-events: none;
+    transition: opacity 200ms ease;
     animation: appear-label 400ms 150ms ease both;
+  }
+
+  .label.dim {
+    opacity: 0.35;
+  }
+
+  .label b {
+    display: inline-grid;
+    min-width: 1.45em;
+    height: 1.45em;
+    margin: 0 0.3em 0 -0.45em;
+    place-items: center;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 0.92em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    vertical-align: 0.05em;
   }
 
   .card {

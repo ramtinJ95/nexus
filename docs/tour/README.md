@@ -40,6 +40,7 @@ The build stops, and lists everything at once, when the content and the reposito
 - a step that shows a call the map does not draw, or draws the other way round.
 - a journey on main that names a part only the branch has, and the reverse.
 - a step with no component for the map to show, a caption too long for its card, or an id that cannot be an address.
+- a step whose words run past their lengths (`STEP_LIMITS` in `src/lib/tour/build.ts`).
 
 `npm test` at the repository's root builds the tour's data too (`src/tour.test.ts`), so a change that renames something the tour names fails its own check rather than the publish after it.
 
@@ -50,6 +51,21 @@ The build prints notes for what is not wrong but worth a look, such as a call th
 1. Write `content/journeys/<name>.ts`. Each step needs `calls` or a `focus`, and each call must be an edge in `content/components.ts`.
 2. Add it to `journeys` and to a section in `content/tour.ts`.
 3. Run `npm run dev` and walk through it. `npm run check` runs the layout tests: no two cards touch, and no line runs through a card.
+
+## Write a step
+
+A step is in parts, so that a reader can stop after any of them. `content/journeys/starting-a-thread.ts` is the one to copy.
+
+| Part | Holds |
+| --- | --- |
+| `title` | A few words. |
+| `lead` | One or two sentences: what happens, and why it matters. A reader in a hurry reads only this. |
+| `calls[].does` | One sentence for each call: what it does in this step. The page lists the calls in order, and each carries the number of its line on the map. |
+| `points` | The rules, exceptions and consequences, one each. |
+| `facts` | Two to four numbers worth looking up again, such as a timeout. |
+| `callout` | The one thing to take away, or to watch out for. |
+
+Say a thing once. A step that does not fit its lengths is two steps.
 
 A new component needs a place on the map, `at: [column, row]`. Move it until those tests pass.
 
