@@ -1,9 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { z } from "zod";
 import { readJson } from "../node-base/json-file.ts";
-import { parse } from "../parse.ts";
 import { call, CliError, type Endpoint, type HostPort } from "./transport.ts";
 import { type Io, type Note, type Values, type Versions, str } from "./kit.ts";
 import { version } from "../version.ts";
@@ -32,7 +30,31 @@ export function configFile(env: Io["env"] = process.env): string {
   return existsSync(file) || !existsSync(before) ? file : before;
 }
 
-const configSchema = z.strictObject({ url: z.string().optional(), socks: z.string().optional(), timeout: z.number().optional() });
+interface Config { url?: string; socks?: string; timeout?: number }
+
+/** `value`'s kind as a refusal names it: `null`, `array`, `Infinity` and `NaN` apart from the rest of their type. */
+const kindOf = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value === "number" && !Number.isFinite(value) ? String(value) : typeof value;
+
+/**
+ * The config in `value`, which has no keys but these three. Its refusal names every wrong field, then the keys it does
+ * not know, in the words of the zod schema it replaces, which loaded too much for a CLI that starts on every command.
+ */
+function configOf(value: unknown): Config {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`config: Invalid input: expected object, received ${kindOf(value)}`);
+  const given = value as Record<string, unknown>;
+  const wrong: string[] = [];
+  const field = <T extends "string" | "number">(key: keyof Config, type: T) => {
+    const v = given[key];
+    if (v === undefined || (typeof v === type && (type !== "number" || Number.isFinite(v)))) return v as (T extends "string" ? string : number) | undefined;
+    wrong.push(`config.${key}: Invalid input: expected ${type}, received ${kindOf(v)}`);
+    return undefined;
+  };
+  const config = { url: field("url", "string"), socks: field("socks", "string"), timeout: field("timeout", "number") };
+  const unknown = Object.keys(given).filter((key) => !Object.hasOwn(config, key));
+  if (unknown.length > 0) wrong.push(`config: Unrecognized key${unknown.length === 1 ? "" : "s"}: ${unknown.map((key) => `"${key}"`).join(", ")}`);
+  if (wrong.length > 0) throw new Error(wrong.join("; "));
+  return Object.fromEntries(Object.entries(config).filter(([, v]) => v !== undefined));
+}
 
 export async function readConfig(file: string): Promise<Config> {
   let value: unknown;
@@ -42,13 +64,12 @@ export async function readConfig(file: string): Promise<Config> {
     throw new CliError("invalid", err instanceof SyntaxError ? `${file} is not JSON: ${err.message}` : `cannot read ${file}: ${(err as Error).message}`);
   }
   try {
-    return parse(configSchema, value, "config");
+    return configOf(value);
   } catch (err) {
     throw new CliError("invalid", `${file} is not a CLI config: ${(err as Error).message}`);
   }
 }
 
-type Config = z.infer<typeof configSchema>;
 const fromEnv = (env: Io["env"], name: string) => env[name] || undefined;
 
 export async function settings(v: Values, env: Io["env"]): Promise<Endpoint> {

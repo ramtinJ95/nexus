@@ -8,7 +8,7 @@
 import { Agent, request } from "node:http";
 import { connect, isIP, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
-import { WebSocket } from "ws";
+import type { WebSocket } from "ws";
 import type { RefusalCode } from "../contract/threads.ts";
 import { apiIdleMs, apiKeepAliveMs } from "../contract/route.ts";
 
@@ -209,7 +209,8 @@ export async function follow(endpoint: Endpoint, path: string, onEvent: (data: u
  * error, such as that timeout, is what the WebSocket's `error` event carries.
  */
 export async function upgrade(endpoint: Endpoint, path: string): Promise<WebSocket> {
-  const socket = await open(endpoint);
+  // Only attach and exec open one, so every other command starts without loading ws.
+  const [{ WebSocket }, socket] = await Promise.all([import("ws"), open(endpoint)]);
   const host = endpoint.url.host;
   let failure: Error | null = null;
   socket.on("error", (err) => { failure ??= err; });

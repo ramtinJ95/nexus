@@ -1,13 +1,15 @@
 import { version } from "../version.ts";
 import { configFile } from "./config.ts";
-import { commands, sections } from "./commands/index.ts";
+import { commandNames, sections, type Commands } from "./commands/index.ts";
 import type { Io } from "./kit.ts";
 
-const entries = (names: readonly string[]) => [...new Set(names.map((name) => commands[name]!.help))].flat().join("\n");
+/** The help of the commands named, which `commands` holds loaded. */
+const entries = (commands: Commands, names: readonly string[]) => [...new Set(names.map((name) => commands[name]!.help))].flat().join("\n");
 
-export const usage = (env: Io["env"]) => `nexus ${version}, the Nexus control plane from this machine
+/** `commands` is every command, as allCommands loads them. */
+export const usage = (env: Io["env"], commands: Commands) => `nexus ${version}, the Nexus control plane from this machine
 
-${sections.map((section) => `${section.title}\n${entries(section.names)}\n`).join("\n")}
+${sections.map((section) => `${section.title}\n${entries(commands, section.names)}\n`).join("\n")}
 Help
   nexus --help | -h | help [command]           these lines, or only a command's or a group's, as nexus <command> --help prints them
   nexus --version
@@ -20,14 +22,17 @@ Global flags
   nothing, 30 seconds unless set.
 `;
 
-/** A command's entry, or each entry of a group such as `image`, whose commands are `image build` and the rest. */
-export const usageOf = (name: string) => `${entries(Object.keys(commands).filter((other) => other === name || other.startsWith(`${name} `)))}\n`;
+/** The commands a command's help shows: itself, or each of a group such as `image`, whose commands are `image build` and the rest. */
+export const helpNamesOf = (name: string) => commandNames.filter((other) => other === name || other.startsWith(`${name} `));
+
+/** A command's entry, or each entry of a group, from `commands`, which holds at least those `helpNamesOf` names. */
+export const usageOf = (name: string, commands: Commands) => `${entries(commands, helpNamesOf(name))}\n`;
 
 /** A group's commands without the group's name, such as `build` of `image build`. */
-export const subcommandsOf = (group: string) => Object.keys(commands).flatMap((name) => name.startsWith(`${group} `) ? [name.slice(group.length + 1)] : []);
+export const subcommandsOf = (group: string) => commandNames.flatMap((name) => name.startsWith(`${group} `) ? [name.slice(group.length + 1)] : []);
 
 /** The first word of each two-word command, such as `image` or `project`. */
-export const groups: ReadonlySet<string> = new Set(Object.keys(commands).flatMap((name) => name.includes(" ") ? [name.split(" ")[0]!] : []));
+export const groups: ReadonlySet<string> = new Set(commandNames.flatMap((name) => name.includes(" ") ? [name.split(" ")[0]!] : []));
 
 /** The candidate within a third of `given`'s length in edits, counting a swap of two neighbours as one, if any is. */
 export function nearest(given: string, candidates: Iterable<string>): string | undefined {

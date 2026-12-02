@@ -583,3 +583,42 @@ test("show reads only a refusal coded queued as a queued thread, and passes any 
   await assert.rejects(threadsCommands.show!.run(refusing(blocked), ["th-0123456789ab"], {}, null!, null!) as Promise<unknown>, blocked);
   assert.deepEqual(asked, ["GET /v1/threads/th-0123456789ab"], "a 409 that is not queued asks for no queued thread");
 });
+
+test("send without --watch posts the message and reads nothing first, and with --watch reads the thread it watches from", async () => {
+  const asked: string[] = [];
+  const api: Api = async (method, path) => {
+    asked.push(`${method} ${path}`);
+    if (method === "POST") return { id: "th-0123456789ab" };
+    throw new CliError("not-found", "the watch is not under test here", 404);
+  };
+  const io = { env: {}, stdin: process.stdin, stdout: { write: () => true }, stderr: { write: () => true } } as never;
+  const sent = await threadsCommands.send!.run(api, ["th-0123456789ab", "hello"], { "request-id": "msg:1" }, null!, { io } as never);
+  assert.deepEqual(sent, { json: { id: "th-0123456789ab" }, text: "Sent to th-0123456789ab." });
+  assert.deepEqual(asked, ["POST /v1/threads/th-0123456789ab/messages"], "no GET /v1/threads/th-0123456789ab before the message");
+  asked.length = 0;
+  await assert.rejects(threadsCommands.send!.run(api, ["th-0123456789ab", "hello"], { watch: true }, null!, { io } as never) as Promise<unknown>);
+  assert.deepEqual(asked, ["GET /v1/threads/th-0123456789ab"], "a watch reads the thread before it sends");
+});
+
+test("a command given several thread prefixes reads the threads and the queue once for all of them, and prints in the order given", async () => {
+  const ids = ["th-aaaaaaaaaaa1", "th-bbbbbbbbbbb2", "th-ccccccccccc3"];
+  const asked: string[] = [];
+  let open = 0;
+  let most = 0;
+  const api: Api = async (method, path) => {
+    asked.push(`${method} ${path.split("?")[0]}`);
+    if (path.split("?")[0] === "/v1/threads") return ids.map((id, i) => ({ id, title: id, status: "active", createdAt: i }));
+    if (path.startsWith("/v1/queued")) return [];
+    open++;
+    most = Math.max(most, open);
+    // The first thread answers last, so an order kept by arrival would show.
+    await new Promise((resolve) => setTimeout(resolve, path.includes("aaaa") ? 30 : 5));
+    open--;
+    return { id: path.split("/")[3], status: "archived" };
+  };
+  const archived = await threadsCommands.archive!.run(api, ["th-a", "bbbb", "th-c", ids[0]!], {}, null!, null!) as { text: string };
+  assert.equal(archived.text, ids.map((id) => `Archived ${id}.`).concat(`Archived ${ids[0]}.`).join("\n"));
+  assert.deepEqual(asked.filter((a) => a.startsWith("GET")).sort(), ["GET /v1/queued", "GET /v1/threads"], "one read of each, not one per prefix");
+  assert.equal(asked.filter((a) => a.startsWith("POST")).length, 4);
+  assert.ok(most > 1, "the threads are archived at once rather than one after another");
+});
