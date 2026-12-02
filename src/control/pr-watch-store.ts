@@ -43,6 +43,8 @@ export function prWatchStore(db: Db, appendEvent: (kind: EventKind, thread: Thre
       },
     },
     prWatch: (thread: ThreadId): PrWatchState | null => watches.get(thread),
+    /** The PR watch of each of `threads` that has one, in one read. */
+    prWatchesOf: (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, PrWatchState> => watches.many(threads),
     /** The threads with a pull request the watch last read open. */
     withOpenPr: (): ThreadId[] => sql(`SELECT DISTINCT w.thread FROM pr_watches w, json_each(w.record, '$.links') l WHERE json_extract(l.value, '$.pr.state') = 'open'`)
       .all().map((r) => r.thread as ThreadId),

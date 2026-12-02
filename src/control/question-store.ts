@@ -45,8 +45,9 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
     return changes > 0;
   }
 
-  const needs = (thread: ThreadId): Need[] => sql(`SELECT record FROM questions WHERE thread = ? AND ${openWhere}
-    ORDER BY json_extract(record, '$.askedAt'), rowid`).all(thread).map((r) => { const question = json<ThreadQuestion>(r.record); return { kind: "question", question, since: question.askedAt }; });
+  const needs = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, Need[]> => new Map([...Map.groupBy(sql(`SELECT thread, record FROM questions
+    WHERE thread IN (SELECT value FROM json_each(?)) AND ${openWhere} ORDER BY json_extract(record, '$.askedAt'), rowid`).all(JSON.stringify(threads)), (r) => r.thread as ThreadId)]
+    .map(([thread, rows]) => [thread, rows.map((r): Need => { const question = json<ThreadQuestion>(r.record); return { kind: "question", question, since: question.askedAt }; })]));
   /**
    * An archived thread's failure needs nothing more from the person, and nor does a proposal of a planning thread they
    * put away, whose accept would still add its item. So its open questions of both kinds are withdrawn and kept.
@@ -119,6 +120,10 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
       });
     },
     questions: (thread: ThreadId): ThreadQuestion[] => sql("SELECT record FROM questions WHERE thread = ? ORDER BY json_extract(record, '$.askedAt'), rowid").all(thread).map((r) => json<ThreadQuestion>(r.record)),
+    /** The questions of each of `threads` that has any, in the order questions() gives them, in one read. */
+    questionsOf: (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ThreadQuestion[]> => new Map([...Map.groupBy(sql(`SELECT thread, record FROM questions
+      WHERE thread IN (SELECT value FROM json_each(?)) ORDER BY json_extract(record, '$.askedAt'), rowid`).all(JSON.stringify(threads)), (r) => r.thread as ThreadId)]
+      .map(([thread, rows]) => [thread, rows.map((r) => json<ThreadQuestion>(r.record))])),
     nodeQuestions: (node: NodeName): CleanupQuestion[] => sql("SELECT record FROM questions WHERE node = ? ORDER BY json_extract(record, '$.askedAt'), rowid").all(node).map((r) => json<CleanupQuestion>(r.record)),
     /** Every node's open questions, which wait on the person as a thread's do. */
     openNodeQuestions: (): CleanupQuestion[] => sql(`SELECT record FROM questions WHERE node IS NOT NULL AND ${openWhere} ORDER BY json_extract(record, '$.askedAt'), rowid`).all().map((r) => json<CleanupQuestion>(r.record)),

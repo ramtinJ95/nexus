@@ -9,7 +9,7 @@ import { dialogWaits, freshVm, limitText, parkedText } from "../wording.ts";
 import { Html, html, act, dot, icon, shortcut, unseen, ago, grows, growing, since, type Tone } from "./view.ts";
 import { prose } from "./markdown.ts";
 import { promptLabel, type Item, type ToolItem, type AskItem, type UserItem } from "./items.ts";
-import { shotsView, stepsView } from "./tools.ts";
+import { sameShots, shotsView, stepsView } from "./tools.ts";
 import { isOpenStatus } from "../reconcile.ts";
 
 /**
@@ -131,7 +131,25 @@ export function blocks(items: readonly Item[]): Block[] {
   return out;
 }
 
+/**
+ * Each finished message's markup, by its text's markdown, which prose() keeps by text, so a stream of a long
+ * conversation wraps each message once. A message is kept only while what else it shows stays the same.
+ */
+const said = new WeakMap<Html, { block: UserItem | Extract<Item, { kind: "agent" }>; view: Html }>();
+const sameSaid = (a: UserItem | Extract<Item, { kind: "agent" }>, b: UserItem | Extract<Item, { kind: "agent" }>) => a.kind === b.kind && a.at === b.at && sameShots(a.images, b.images)
+  && (a.kind !== "user" || b.kind !== "user" || (a.from === b.from && a.queued === b.queued));
+
 export function blockView(block: Block, now: number): Html {
+  if ((block.kind !== "user" && block.kind !== "agent") || (block.kind === "agent" && block.streaming)) return viewOf(block, now);
+  const text = prose(block.text);
+  const kept = said.get(text);
+  if (kept !== undefined && sameSaid(kept.block, block)) return kept.view;
+  const view = viewOf(block, now);
+  said.set(text, { block, view });
+  return view;
+}
+
+function viewOf(block: Block, now: number): Html {
   switch (block.kind) {
     case "user": {
       const { from } = block;

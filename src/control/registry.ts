@@ -22,13 +22,14 @@ import { nodeMetricsStore } from "./node-metrics-store.ts";
 import { projectStore } from "./project-store.ts";
 import { imageStore } from "./image-store.ts";
 import { openDb } from "./db.ts";
-import { threadStore } from "./thread-store.ts";
+import { threadStore, type Thread } from "./thread-store.ts";
 import { placementMemory } from "./placement-model.ts";
 import { bundleGate } from "./bundle-gate.ts";
 import { owedReviews } from "./owed-review.ts";
 import { roleOf } from "./agent-protocol.ts";
 import type { Need } from "./attention.ts";
-import type { ThreadId } from "../ids.ts";
+import type { ProjectId, ThreadId } from "../ids.ts";
+import type { Project } from "./project.ts";
 
 export type Registry = ReturnType<typeof openRegistry>;
 
@@ -50,16 +51,24 @@ export function openRegistry(path: string, clock = Date.now, log = (message: str
   });
   /** An open pull request no review will start for, whose builder's project reviews on its own (owed-review.ts). */
   const owing = {
-    needs(id: ThreadId): Need[] {
-      const t = threads.thread(id);
-      if (t === undefined) return [];
-      const role = roleOf(t.startedBy);
-      const owed = owedReviews({
-        status: t.status, serves: role === "reviewer" || role === "check" || role === "verify" || reviews.isReviewer(id), claude: threads.claudeWorker(id) !== undefined,
-        project: projects.project(t.project), prs: prWatches.prWatch(id)?.links.map((l) => l.pr) ?? [], review: reviews.review(id), reviewed: reviews.prReviewed,
-      });
-      const since = t.archivedAt ?? Math.max(t.createdAt, t.lastAgentActivityAt);
-      return owed.flatMap((o) => o.kind === "unmoved" ? [{ kind: "unreviewed" as const, pr: o.pr.number, url: o.pr.url, why: o.why, since }] : []);
+    needs(ids: readonly ThreadId[], loaded: ReadonlyMap<ThreadId, Thread>): ReadonlyMap<ThreadId, Need[]> {
+      // Only a thread with a pull request can owe a review, so the rest read nothing more.
+      const watches = prWatches.prWatchesOf(ids);
+      const watched = [...watches.keys()];
+      if (watched.length === 0) return new Map();
+      const [reviewers, workers, reviewOf, project] = [reviews.reviewersAmong(watched), threads.claudeWorkersOf(watched), reviews.reviewsOf(watched), new Map<ProjectId, Project | undefined>()];
+      return new Map(watched.flatMap((id) => {
+        const t = loaded.get(id) ?? threads.thread(id);
+        if (t === undefined) return [];
+        const role = roleOf(t.startedBy);
+        if (!project.has(t.project)) project.set(t.project, projects.project(t.project));
+        const owed = owedReviews({
+          status: t.status, serves: role === "reviewer" || role === "check" || role === "verify" || reviewers.has(id), claude: workers.has(id),
+          project: project.get(t.project)!, prs: watches.get(id)!.links.map((l) => l.pr), review: reviewOf.get(id) ?? null, reviewed: reviews.prReviewed,
+        });
+        const since = t.archivedAt ?? Math.max(t.createdAt, t.lastAgentActivityAt);
+        return [[id, owed.flatMap((o) => o.kind === "unmoved" ? [{ kind: "unreviewed" as const, pr: o.pr.number, url: o.pr.url, why: o.why, since }] : [])]];
+      }));
     },
   };
   const { participant: queueing, ...queue } = queueStore(kernel, saveStartKey);

@@ -37,12 +37,12 @@ export function nudgeStore(db: Db, updateAttention: (thread: ThreadId) => void) 
   const nudges = db.hold(holding).records<Nudge>("nudges");
   return {
     participant: {
-      needs(thread: ThreadId): Need[] {
-        const nudge = nudges.get(thread);
-        return nudge?.state === "person" ? [{ kind: "nudge", since: nudge.turn }] : [];
-      },
+      needs: (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, Need[]> => new Map([...nudges.many(threads)]
+        .flatMap(([thread, nudge]) => nudge.state === "person" ? [[thread, [{ kind: "nudge", since: nudge.turn }]] as const] : [])),
     },
     nudge: (thread: ThreadId): Nudge | null => nudges.get(thread),
+    /** The nudge record of each of `threads` that has one, in one read. */
+    nudgesOf: (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, Nudge> => nudges.many(threads),
     /** The threads with a nudge record that a later pass may still change or clear: every one but left-alone and an archived no-change. */
     nudgedThreads: (): ThreadId[] => sql("SELECT thread FROM nudges WHERE json_extract(record, '$.state') != 'left-alone' AND NOT (json_extract(record, '$.state') = 'no-change' AND json_extract(record, '$.archived')) ORDER BY thread").all().map((r) => r.thread as ThreadId),
     /** Replaces the builder's nudge record, or with null deletes it. */

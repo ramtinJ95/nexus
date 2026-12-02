@@ -1595,7 +1595,7 @@ test("a running turn shows its tool's output so far, the partial answer, queued 
   assert.match(html, /<button type="submit" class="send send-steer" id="send" name="mode" value="steer"[^>]*>/, "⌘↵ steers the run that works");
 });
 
-test("a thread page's stream sends its conversation, then only the text that grew, and the conversation again when its shape changes", async (t) => {
+test("a thread page's stream sends its conversation, then only the text that grew, and the blocks that changed when its shape changes", async (t) => {
   const s = await seeded(t);
   const fix = await s.start("acme", "Fix checkout");
   const transcript = s.fake.transcript(fix.id);
@@ -1636,9 +1636,16 @@ test("a thread page's stream sends its conversation, then only the text that gre
   transcript.docs["pi.live"] = {};
   s.fake.commit(fix.id);
   const done = await stream.next();
-  assert.deepEqual(conversationOf(`<div id="convo" ${done.convo}<div class="dock"></main>`).rows.slice(1), ["✓ Bash npm run build 1 line › npm run build built", "Built."], "a finished call and a committed answer send the region whole");
-  assert.doesNotMatch(done.convo, /data-grow/);
+  const [drop, blocks] = done.splice;
+  assert.equal(drop, 3, "a finished call and a committed answer replace the blocks that were running, and the line that closes the region");
+  assert.deepEqual(conversationOf(`<div id="convo" ${blocks}<div class="dock"></main>`).rows, ["✓ Bash npm run build 1 line › npm run build built", "Built."]);
+  assert.doesNotMatch(blocks, /data-grow/);
   stream.close();
+  const fresh = s.events(`/threads/${fix.id}/stream`);
+  const whole = (await fresh.next()).convo as string;
+  fresh.close();
+  assert.ok(whole.endsWith(blocks) && blocks.endsWith("</div>\n"), "the blocks and the line that closes the region end it");
+  assert.ok(first.convo.startsWith(whole.slice(0, -blocks.length)), "and the blocks before them are the ones the page holds");
 });
 
 test("each thread state offers only the actions and prompt box that apply", async (t) => {
@@ -2210,6 +2217,29 @@ test("a Claude worker's page stream names one view for one conversation, and ano
   assert.deepEqual(Object.keys(named ?? {}), ["shows"], "a view whose region reads as before gets a frame of its name alone");
   assert.notEqual((named as { shows: string }).shows, first.shows);
   assert.equal(frames({ ...view([reply("A")]), working: true }), null, "and a view named before gets none");
+});
+
+test("a Claude worker's page stream sends only the blocks after the ones a reader holds, and the region whole when those changed", async (t) => {
+  const s = await seeded(t);
+  const thread = await claudeThread(s, []);
+  const reply = (text: string): ClaudeEntry => ({ kind: "reply", at: 1, text });
+  const prompt = (text: string): ClaudeEntry => ({ kind: "prompt", at: 1, text, from: "person" });
+  const view = (entries: ClaudeEntry[], dropped = 0): ClaudeConversation => ({ kind: "claude", session: "s1", entries, dropped, readAt: 1, working: false, usageLimit: null });
+  const frames = liveFrames(thread, null, itemsWith(thread.id));
+  const entries = [prompt("Count the lines"), reply("Forty")];
+  assert.ok("convo" in frames(view(entries))!, "a reader's first frame is the region");
+  const added = frames(view([...entries, prompt("And words?"), reply("Ninety")]));
+  assert.ok(added !== null && "splice" in added, "entries added after the ones the reader holds");
+  const [drop, blocks] = added.splice;
+  assert.equal(drop, 1, "keep each block the reader holds, and replace only the line that closes the region");
+  assert.match(blocks, /And words\?[\s\S]*Ninety/);
+  assert.doesNotMatch(blocks, /Forty/);
+  const replaced = frames(view([...entries, prompt("And words?"), reply("Ninety-one")]));
+  assert.ok(replaced !== null && "splice" in replaced);
+  assert.equal(replaced.splice[0], 2, "a changed last block replaces it");
+  assert.match(replaced.splice[1], /Ninety-one/);
+  assert.ok("convo" in frames(view([prompt("And words?"), reply("Ninety-one")], 2))!, "entries dropped from the start change the first block, and the note before the blocks");
+  assert.ok("convo" in frames(view([prompt("Start over")]))!, "a transcript that starts anew");
 });
 
 test("the page streams of one thread render each view once between them, and the last to leave drops the render", async (t) => {
@@ -3199,6 +3229,31 @@ test("a page reads as often however many threads closed before it, and reads no 
     return counts;
   };
   assert.deepEqual(await reads(12), await reads(2));
+});
+
+test("the home page reads as many statements for many open threads as for a few", async (t) => {
+  // Four threads need the person in each count, whose cards read their details, and the rest only list.
+  const reads = async (n: number) => {
+    const s = await seeded(t);
+    for (let i = 0; i < n; i++) {
+      const project = (i % 2 === 0 ? "acme" : "beta") as ProjectId;
+      const kind = i < 4 ? 4 + i % 2 : i % 4;
+      const thread = addThread(s.registry, { thread: { title: `Thread ${i}`, project }, ...kind === 1 ? { claudePrompt: "Do it" } : {} });
+      if (kind === 1) claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
+      if (kind === 2) s.registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.waiting", session: "s1", message: "Claude needs your permission to use Bash" } });
+      if (kind === 3) s.registry.prWatches.savePrWatch(thread.id, { links: [{ pr: testPr({ repo: "acme/nexus", number: i }), seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
+      if (kind === 4) s.registry.nudges.saveNudge(thread.id, { state: "person", turn: Date.now() });
+      if (kind === 5) s.registry.questions.askQuestion({ kind: "judgment", id: `judgment:${i}`, thread: thread.id, failure: i, text: "The pylon failed.", options: ["Retry", "Leave it failed"], reserved: null, answerer: "person", askedAt: Date.now() });
+    }
+    const executed = (["get", "all", "iterate"] as const).map((name) => t.mock.method(StatementSync.prototype, name));
+    const res = await s.call("GET", "/");
+    const count = executed.reduce((sum, mock) => sum + mock.mock.callCount(), 0);
+    for (const mock of executed) mock.mock.restore();
+    assert.equal(res.status, 200);
+    assert.equal(sidebarOf(res.text).rows.length, n, "the sidebar lists each thread");
+    return count;
+  };
+  assert.equal(await reads(40), await reads(8), "what each listed thread waits on, its worker, pull requests and rows are read for all of them at once");
 });
 
 test("the sidebar's release lines read as the release view does: stale and missing reports pending, and a control line only for the node that reported one", async (t) => {

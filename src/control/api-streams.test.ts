@@ -3,8 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { request } from "node:http";
-import { maxStreams, maxStreamsPerCaller } from "./api/sse.ts";
+import { EventEmitter } from "node:events";
+import type { ServerResponse } from "node:http";
+import { eventStreams, maxStreams, maxStreamsPerCaller } from "./api/sse.ts";
 import { until } from "../test-support/kit.ts";
+import { openRegistry } from "./registry.ts";
 import type { TailnetNodeId } from "../ids.ts";
 import { laptop, phone, streamsAs, testApi, withThread, deployCommit, deployment, reporterHeaders } from "../test-support/api-kit.ts";
 
@@ -163,7 +166,7 @@ test("a stream whose thread is deleted while its watch opens stops that watch", 
   assert.deepEqual(s.calls.filter(([call]) => call === "watch" || call === "unwatch"), [["watch", thread.id], ["unwatch", thread.id]]);
 });
 
-test("an event follower gets each event as an id and its data, then the watermark as a ping, every second, and a plain read gets them as JSON", async (t) => {
+test("an event follower gets each event as an id and its data as it commits, then the watermark as a ping, and a plain read gets them as JSON", async (t) => {
   const s = await testApi(t);
   const first = s.registry.threads.appendEvent("release.changed", null, { state: "pending" });
   const unrelated = s.registry.threads.appendEvent("thread.failed", null, {});
@@ -185,11 +188,70 @@ test("an event follower gets each event as an id and its data, then the watermar
   const ping = (id: string) => `id: ${id}\n: ping\n\n`;
   await until("the first batch arrived", () => chunks.join("").length >= (frame(first) + ping(unrelated.id)).length);
   assert.equal(chunks.join(""), frame(first) + ping(unrelated.id), "the watermark passes the unrelated event the filter left out");
-  await until("a second passed", () => chunks.join("").length > (frame(first) + ping(unrelated.id)).length);
   const second = s.registry.threads.appendEvent("release.changed", null, { state: "installing" });
-  const expected = frame(first) + ping(unrelated.id) + ping(unrelated.id) + frame(second) + ping(second.id);
+  const expected = frame(first) + ping(unrelated.id) + frame(second) + ping(second.id);
   await until("the next event arrived", () => chunks.join("").length >= expected.length);
-  assert.equal(chunks.join("").slice(0, expected.length), expected);
+  assert.equal(chunks.join(""), expected);
+  const skipped = s.registry.threads.appendEvent("thread.failed", null, {});
+  await until("the watermark moved", () => chunks.join("").length >= (expected + ping(skipped.id)).length);
+  assert.equal(chunks.join(""), expected + ping(skipped.id), "an event the filter leaves out moves the watermark past it as it commits");
+});
+
+test("an event follower is handed each event as it commits, not by a later read of the log", async (t) => {
+  const s = await testApi(t);
+  const read = s.registry.threads.eventBatch;
+  let reads = 0;
+  s.registry.threads.eventBatch = (...args) => { reads++; return read(...args); };
+  const stream = s.events("/v1/events?follow=true&since=latest&kind=release.changed");
+  t.after(() => stream.close());
+  assert.equal((await stream.response).statusCode, 200);
+  const opened = reads;
+  const events = [s.registry.threads.appendEvent("release.changed", null, { n: 1 }), s.registry.threads.appendEvent("release.changed", null, { n: 2 })];
+  assert.deepEqual([(await stream.next()).id, (await stream.next()).id], events.map((e) => e.id));
+  assert.equal(reads, opened, "the commits themselves handed the follower its events");
+});
+
+test("an event follower gets the events another connection to the registry commits, in order with this process's own", async (t) => {
+  const s = await testApi(t);
+  const stream = s.events("/v1/events?follow=true&since=latest&kind=release.changed");
+  t.after(() => stream.close());
+  assert.equal((await stream.response).statusCode, 200);
+  const other = openRegistry(s.db);
+  t.after(() => other.close());
+  const theirs = other.threads.appendEvent("release.changed", null, { from: "other" });
+  const ours = s.registry.threads.appendEvent("release.changed", null, { from: "this" });
+  assert.deepEqual([(await stream.next()).id, (await stream.next()).id], [theirs.id, ours.id], "the other connection's event before this process's, which came after it");
+  // Commits before the next batch is handed over go in one batch, so the other connection's lies within it.
+  const within = [s.registry.threads.appendEvent("release.changed", null, { n: 1 }), other.threads.appendEvent("release.changed", null, { n: 2 }), s.registry.threads.appendEvent("release.changed", null, { n: 3 })];
+  assert.deepEqual([(await stream.next()).id, (await stream.next()).id, (await stream.next()).id], within.map((e) => e.id), "and one committed between two of this process's in a batch");
+});
+
+test("an event follower that ends while its client is behind writes nothing when what it sent before drains", () => {
+  const { open, followEvents } = eventStreams(60_000);
+  // A response whose socket is full, so each write leaves the follower behind until the response drains.
+  const writes: string[] = [];
+  let full = true;
+  const res = Object.assign(new EventEmitter(), {
+    closed: false, writableEnded: false,
+    get writableNeedDrain() { return full; },
+    writeHead() { return res; },
+    write(text: string) {
+      assert.equal(res.writableEnded, false, `a write after the end: ${text}`);
+      writes.push(text);
+      return !full;
+    },
+    end() { res.writableEnded = true; },
+    destroy() {},
+  });
+  const event = { id: "1", time: 1, thread: null, project: null, kind: "release.changed" as const, payload: {} };
+  let reads = 0;
+  followEvents(res as unknown as ServerResponse, laptop, { events: [event], watermark: "1" }, () => { reads++; return { events: [{ ...event, id: "2" }], watermark: "2" }; }, () => () => {}, () => true);
+  assert.deepEqual(writes, [`id: 1\ndata: ${JSON.stringify(event)}\n\n`], "the follower stopped behind its client");
+  for (const stream of open) stream.end();
+  full = false;
+  res.emit("drain");
+  assert.equal(reads, 0, "the ended follower read nothing more");
+  assert.equal(writes.length, 1);
 });
 
 test("an event follower open across a deploy drain gets every event in order, and the drain neither ends nor refuses it", async (t) => {
@@ -229,13 +291,15 @@ test("a slow event follower gets every event once and in order, and one that sto
   // A megabyte each, so the paused client's socket fills in a few events and the follower stops partway through a batch.
   const ids = [firstId];
   for (let n = 1; n <= 12; n++) ids.push(s.registry.threads.appendEvent("release.changed", null, { n, pad: "x".repeat(1 << 20) }).id);
-  await sleep(1_500);
+  // Each commit is sent as it comes, so the client's socket is full now, and the pause stays under the stall limit.
+  await sleep(500);
   slow.resume();
   const seen = [firstId];
   while (seen.length < ids.length) seen.push((await slow.next()).id);
   assert.deepEqual(seen, ids, "each event once, in order");
 
-  const stalled = s.events("/v1/events?follow=true");
+  // From the latest event, so only the events below fill its socket and its stall starts once every place is taken.
+  const stalled = s.events("/v1/events?follow=true&since=latest");
   await stalled.response;
   stalled.pause();
   const others = [

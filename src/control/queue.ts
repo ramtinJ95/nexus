@@ -51,9 +51,9 @@ const blocked = (thread: ThreadId, why: string): Wait => ({ thread, state: "bloc
 /**
  * A merge wins over an archive, so a predecessor archived after its pull request merged still landed. So does a
  * builder's declaration that its task needs no change (nudge.ts), which archives it, while it has no pull request.
+ * `t` is the thread's row when the caller read it already.
  */
-export function waitOf(registry: QueueRegistry, id: ThreadId): Wait {
-  const t = registry.threads.thread(id);
+export function waitOf(registry: QueueRegistry, id: ThreadId, t = registry.threads.thread(id)): Wait {
   if (t === undefined) {
     switch (registry.queue.queuedThread(id)?.status) {
       case "queued": return waiting(id, "is queued");

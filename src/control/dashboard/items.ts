@@ -11,7 +11,7 @@ import { partHash } from "../conversation-view.ts";
 import { queuedOf } from "../../contract/streams.ts";
 import { askedIn, askQuestionId, type AskedQuestion, type Question } from "../questions.ts";
 import { clock } from "./elapsed.ts";
-import type { Tone } from "./view.ts";
+import { keep, type Tone } from "./view.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { callOf } from "../../contract/route.ts";
 import { pylonRoutes, type ImageSource } from "../../contract/pylon.ts";
@@ -85,6 +85,9 @@ function checkoutPath(path: string): string | null {
   const relative = posix.normalize(path.startsWith("/") ? path.slice(checkoutDir.length + 1) : path);
   return relative === ".." || relative.startsWith("../") || relative.startsWith("/") ? null : relative;
 }
+/** imagePaths of each text a conversation shows, kept for the texts most recently shown, as every frame reads them again. */
+const pathsIn = (text: string): readonly string[] => keep(pathsKept, 4_000, text, () => imagePaths(text));
+const pathsKept = new Map<string, readonly string[]>();
 /** The argument naming the file a write tool writes, for pi and for Claude Code. */
 const writtenFile: Readonly<Record<string, string>> = { write: "path", Write: "file_path" };
 const writtenImages = (name: string, args: Readonly<Record<string, unknown>>): string[] => {
@@ -103,7 +106,7 @@ export function conversationItems(view: ConversationView, thread: ThreadId): Ite
   const tools = new Map<string, ToolItem>();
   const answer = (message: AssistantMessage, streaming: boolean) => {
     for (const part of message.content) {
-      if (part.type === "text" && part.text !== "") items.push({ kind: "agent", text: part.text, streaming, at: message.timestamp, ...(streaming ? {} : { images: fileShots(thread, imagePaths(part.text)) }) });
+      if (part.type === "text" && part.text !== "") items.push({ kind: "agent", text: part.text, streaming, at: message.timestamp, ...(streaming ? {} : { images: fileShots(thread, pathsIn(part.text)) }) });
       // A streaming call's arguments are not whole yet. Its committed answer shows it.
       if (part.type === "toolCall" && !streaming) {
         const tool: ToolItem = { kind: "tool", call: part, result: { state: "none" }, ms: null, images: fileShots(thread, writtenImages(part.name, part.arguments)) };
@@ -120,7 +123,7 @@ export function conversationItems(view: ConversationView, thread: ThreadId): Ite
       const text = messageText(message.content, () => "");
       items.push({
         kind: "user", text, queued: null, at: message.timestamp, from: nexusKinds[entry.kind] ?? "person",
-        images: [...harnessShots(thread, entry.id, place, message.content), ...fileShots(thread, imagePaths(text))],
+        images: [...harnessShots(thread, entry.id, place, message.content), ...fileShots(thread, pathsIn(text))],
       });
     }
     if (message.role === "assistant") answer(message, false);
@@ -166,8 +169,8 @@ export function claudeItems({ entries, working }: ClaudeConversation, questions:
   let turn: ToolItem[] = [];
   for (const entry of entries) {
     switch (entry.kind) {
-      case "prompt": items.push({ kind: "user", text: entry.text, queued: null, at: entry.at, from: entry.from === "person" ? from(entry.text) : entry.from, images: [...transcriptShots(thread, entry.images), ...fileShots(thread, imagePaths(entry.text))] }); break;
-      case "reply": items.push({ kind: "agent", text: entry.text, streaming: false, at: entry.at, images: fileShots(thread, imagePaths(entry.text)) }); break;
+      case "prompt": items.push({ kind: "user", text: entry.text, queued: null, at: entry.at, from: entry.from === "person" ? from(entry.text) : entry.from, images: [...transcriptShots(thread, entry.images), ...fileShots(thread, pathsIn(entry.text))] }); break;
+      case "reply": items.push({ kind: "agent", text: entry.text, streaming: false, at: entry.at, images: fileShots(thread, pathsIn(entry.text)) }); break;
       case "tool": {
         const asked = askedIn(entry);
         if (asked !== null) {

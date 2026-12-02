@@ -83,6 +83,8 @@ export interface ApiKit extends Access, PylonAccess, ThreadViews, EventStreams {
   startThread(start: Start): Promise<Thread>;
   claude: ClaudeConversations;
   agents: ThreadAgents;
+  /** The thread views as `reads` reads the records, as a render's reads that read each record once (read-once.ts). */
+  viewsOf(reads: Registry): ThreadViews;
   agentOf(t: Thread): ThreadAgents["harness" | "claude"];
   /** Deletes the thread, as its route and retention do. */
   deleteThread(t: Thread): Promise<Thread>;

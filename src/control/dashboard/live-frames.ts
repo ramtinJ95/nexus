@@ -8,34 +8,69 @@ import { agentView, type AgentView } from "../../contract/threads.ts";
 import { Html, html, ago } from "./view.ts";
 import { modelOf, type Item } from "./items.ts";
 import { blocks, blockView } from "./conversation.ts";
-import { growParts } from "./contract.ts";
+import { growParts, unticked } from "./contract.ts";
 
 /**
  * The inside of the conversation region, which the page's stream sends again whenever it changed. `model` is the
  * model the next message goes to, or a Claude worker's.
  */
 export function convo(t: Thread, view: AgentView | Error | null, items: readonly Item[], model: string | null, now: number): Html {
+  const { head, blocks } = convoParts(t, view, items, model, now);
+  return new Html(`${head}${blocks.join("")}${tail}`);
+}
+
+/** What closes the region, after its last block. */
+const tail = "\n";
+
+/**
+ * The region apart: what comes before its blocks, such as the meta line or why it has none, and each block, which is
+ * one element of the region, so the page can tell its blocks apart.
+ */
+function convoParts(t: Thread, view: AgentView | Error | null, items: readonly Item[], model: string | null, now: number): { head: string; blocks: readonly string[] } {
   const claude = view !== null && !(view instanceof Error) && view.kind === "claude" ? view.view : null;
-  return html`
+  const meta = html`
 <p class="convo-meta"><code>${t.id}</code> · started ${ago(t.createdAt, now)}${claude !== null && " · Claude Code"}${model !== null && html` · ${model}`}</p>
-${view === null ? html`<p class="empty">${t.status === "deleted" ? "The thread is deleted, so its conversation is gone." : "This thread has no agent conversation."}</p>`
-  : view instanceof Error ? html`<p class="error">The conversation could not be read: ${view.message}</p>`
-  : claude !== null && items.length === 0 ? html`<p class="empty">${claude.readAt === null ? "Claude's transcript has not been read yet. It is read while the pylon runs." : "Claude has not written a transcript yet."}</p>`
-  : items.length === 0 ? html`<p class="empty">No messages yet.</p>`
-  : html`${claude !== null && claude.dropped > 0 && html`<p class="note">${claude.dropped} older ${claude.dropped === 1 ? "entry is" : "entries are"} not kept.</p>`}${blocks(items).map((block) => blockView(block, now))}`}
 `;
+  const empty = view === null ? html`<p class="empty">${t.status === "deleted" ? "The thread is deleted, so its conversation is gone." : "This thread has no agent conversation."}</p>`
+    : view instanceof Error ? html`<p class="error">The conversation could not be read: ${view.message}</p>`
+    : claude !== null && items.length === 0 ? html`<p class="empty">${claude.readAt === null ? "Claude's transcript has not been read yet. It is read while the pylon runs." : "Claude has not written a transcript yet."}</p>`
+    : items.length === 0 ? html`<p class="empty">No messages yet.</p>`
+    : null;
+  if (empty !== null) return { head: html`${meta}${empty}`.text, blocks: [] };
+  return {
+    head: html`${meta}${claude !== null && claude.dropped > 0 && html`<p class="note">${claude.dropped} older ${claude.dropped === 1 ? "entry is" : "entries are"} not kept.</p>`}`.text,
+    blocks: blocks(items).map((block) => blockView(block, now).text),
+  };
 }
 
 /**
- * One event of a thread page's stream: the conversation region's inside, or the new inside of each part that grew,
- * by its place among the region's `data-grow` elements. Each frame says which view the region then shows, and a
- * frame with only that comes when the view changed and the region did not.
+ * One event of a thread page's stream: the conversation region's inside, the blocks that replace its last ones with the
+ * line that closes it, counting that line among the nodes they replace, or the new inside of each part that grew, by its place among the region's `data-grow` elements. Each frame says which view
+ * the region then shows, and a frame with only that comes when the view changed and the region did not.
  */
-type LiveFrame = { convo: string; shows: string } | { grow: [index: number, inside: string][]; shows: string } | { shows: string };
+type LiveFrame = { convo: string; shows: string } | { splice: [drop: number, last: string]; shows: string } | { grow: [index: number, inside: string][]; shows: string } | { shows: string };
 
 const digest = (text: string) => createHash("sha256").update(text).digest("base64url").slice(0, 22);
 const entryDigests = new WeakMap<readonly unknown[], string>();
 const entriesDigest = (entries: readonly unknown[]) => entryDigests.get(entries) ?? entryDigests.set(entries, digest(JSON.stringify(entries))).get(entries)!;
+
+/**
+ * Each Claude transcript entry's digest of the entries up to it, from the digest of those before it. A watched
+ * transcript's next entries array keeps the entries before as the same objects, so a new array digests only the
+ * entries it added, however long the transcript is. Its first entry's digest stands for the entries before it, also
+ * those dropped since, and the drop count and the length in the key say which of them the array holds.
+ */
+const chained = new WeakMap<object, { from: string; digest: string }>();
+function chainDigest(entries: readonly object[]): string {
+  return entryDigests.get(entries) ?? entryDigests.set(entries, entries.reduce<string>((before, entry, i) => {
+    const link = chained.get(entry);
+    if (link !== undefined && (i === 0 || link.from === before)) return link.digest;
+    const next = digest(`${before}\n${JSON.stringify(entry)}`);
+    chained.set(entry, { from: before, digest: next });
+    return next;
+  }, "")).get(entries)!;
+}
+
 /**
  * Which view a conversation region shows, from what `convo` renders of it, so a poll from a page whose stream shows
  * it can say so without rendering it. A watched Claude transcript keeps one entries array until an entry changes, and
@@ -47,11 +82,11 @@ export function shownKey(read: AgentView, model: string | null): string {
     return digest(JSON.stringify(["harness", entriesDigest(entries), docs["pi.live"] ?? null, docs["pi.inbox"] ?? null, model]));
   }
   const view = read.view;
-  return digest(JSON.stringify([view.session, view.dropped, entriesDigest(view.entries), view.readAt === null, view.working, view.usageLimit, model]));
+  return digest(JSON.stringify([view.session, view.dropped, view.entries.length, chainDigest(view.entries), view.readAt === null, view.working, view.usageLimit, model]));
 }
 
-/** A render of a thread page's conversation region, with its growing parts apart, and the view it shows. */
-interface LiveRender { region: string; shape: string; parts: readonly string[]; shows: string }
+/** A render of a thread page's conversation region, with its growing parts apart, its blocks apart, and the view it shows. */
+interface LiveRender { region: string; shape: string; parts: readonly string[]; head: string; blocks: readonly string[]; shows: string }
 
 export type ItemsOf = (view: AgentView) => readonly Item[];
 
@@ -65,31 +100,51 @@ function liveRender(t: Thread, claudeModel: string | null, items: ItemsOf): (ser
     if (last?.served === served) return last.render;
     const view = agentView(served);
     const model = view.kind === "claude" ? claudeModel : modelOf(view.view);
-    const region = convo(t, view, items(view), model, Date.now()).text;
-    const render = { region, ...growParts(region), shows: shownKey(view, model) };
+    const { head, blocks } = convoParts(t, view, items(view), model, Date.now());
+    const region = `${head}${blocks.join("")}${tail}`;
+    const render = { region, ...growParts(region), head, blocks, shows: shownKey(view, model) };
     last = { served, render };
     return render;
   };
 }
 
+/** How many of `next` are the blocks `before` starts with. */
+function keptOf(before: readonly string[], next: readonly string[]): number {
+  let kept = 0;
+  while (kept < before.length && kept < next.length && before[kept] === next[kept]) kept++;
+  return kept;
+}
+
 /**
  * The frames of one reader of a thread page's stream. The conversation region goes whole whenever anything but
- * its growing parts changed, such as a new entry or a tool call that finished, and otherwise only the parts that
- * grew. Each frame is the change since the one this reader got last, so a reader that fell behind skips ahead.
+ * its growing parts changed, such as a new entry or a tool call that finished, unless only its last blocks did, as
+ * when entries were added after the ones it shows, when only those go. Otherwise only the parts that grew go. Each
+ * frame is the change since the one this reader got last, so a reader that fell behind skips ahead.
  */
 function readerFrames(render: (served: ConversationView | ClaudeConversation) => LiveRender): (served: ConversationView | ClaudeConversation) => LiveFrame | null {
   let shape: string | null = null;
   let parts: readonly string[] = [];
   let shown: string | null = null;
+  // What the reader's region holds before its blocks, as the page compares it, without the times it ticks itself.
+  let head: string | null = null;
+  let blocks: readonly string[] = [];
   return (served) => {
     const next = render(served);
     const grew = next.parts.flatMap((inside, i): [number, string][] => inside === parts[i] ? [] : [[i, inside]]);
     const changed = next.shape !== shape;
+    const before = { head, blocks };
     shape = next.shape;
     parts = next.parts;
+    head = unticked(next.head);
+    blocks = next.blocks;
     const rekeyed = next.shows !== shown;
     shown = next.shows;
-    if (changed) return { convo: next.region, shows: next.shows };
+    if (changed) {
+      // A reset, or entries dropped from the start, changes the head or the first block, so the region goes whole.
+      const kept = keptOf(before.blocks, next.blocks);
+      if (before.head !== head || kept === 0) return { convo: next.region, shows: next.shows };
+      if (kept < before.blocks.length || kept < next.blocks.length) return { splice: [before.blocks.length - kept + 1, `${next.blocks.slice(kept).join("")}${tail}`], shows: next.shows };
+    }
     if (grew.length > 0) return { grow: grew, shows: next.shows };
     return rekeyed ? { shows: next.shows } : null;
   };

@@ -130,7 +130,7 @@ function startedPhase(registry: PipelineRegistry, t: Thread, review: Review | nu
     case "closed": case "cancelled": case undefined: break;
     default: return review!.phase satisfies never;
   }
-  const wait = waitOf(registry, id);
+  const wait = waitOf(registry, id, t);
   if (wait.state === "landed") return phase("landed", wait.why);
   if (!isOpenStatus(t.status)) return phase("archived", `its thread is ${t.status}`);
   const attention = registry.threads.attention(id);
@@ -146,10 +146,9 @@ const heldFor = (n: PersonNeed): ItemPhase => phase("held", n.kind === "disk" ? 
 
 /**
  * A thread's phase, and the step it reached of those every piece of work takes. A thread with anything that waits on
- * the person is held, at the step its work is at.
+ * the person is held, at the step its work is at. `t` is the thread's row when the caller read it already.
  */
-export function threadStage(registry: PipelineRegistry, id: ThreadId, now: number): { phase: ItemPhase; at: Step } {
-  const t = registry.threads.thread(id);
+export function threadStage(registry: PipelineRegistry, id: ThreadId, now: number, t = registry.threads.thread(id)): { phase: ItemPhase; at: Step } {
   if (t === undefined) {
     const queued = queuedPhase(registry, id);
     return { phase: queued, at: phaseStep[queued.kind] ?? "queued" };

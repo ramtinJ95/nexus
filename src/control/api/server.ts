@@ -179,7 +179,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const wakeThread = access.wakeThread;
   const agents: ThreadAgents = threadAgents({ registry, harness, claude, inPylon, whileRunning, wake: wakeThread, planning: options.features.planning });
 
-  const views = threadViews(registry, agents, options);
+  const viewsOf = (reads: Registry) => threadViews(reads, agents, options);
+  const views = viewsOf(registry);
   const { pylonState } = views;
 
   function agentOf(t: Thread): ThreadAgents["harness" | "claude"] {
@@ -210,7 +211,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
 
   const draining = () => isDraining(registry.releases.drain(), registry.now());
   const { gate } = options;
-  const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, harness, startThread, claude, agents, agentOf, deleteThread, draining, gate };
+  const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, harness, startThread, claude, agents, viewsOf, agentOf, deleteThread, draining, gate };
 
   const routes: readonly RouteEntry[] = [
     ["GET", /^\/v1\/health$/, anyAllowed, () => ok(health())],
