@@ -1,7 +1,7 @@
 /**
  * The reconcile loop. It follows every node's observe stream, folds each event into the registry, and ticks
- * every pylon on a node after each event and at each poll, every 5 seconds. Each pass first moves the node's template builds along
- * (template-builds.ts).
+ * every pylon on a node after each event and at each poll, every 5 seconds. Each pass then moves the node's template builds along
+ * (template-builds.ts), after its pylons, so a start's spawn never waits behind a build.
  *
  * Each node has one pass at a time. A pass that is asked for while one runs is coalesced into a single
  * pass after it, so no two ticks of the same pylon overlap and a slow probe holds up only its own node.
@@ -186,13 +186,6 @@ export function startLoop(options: LoopOptions): Loop {
 
   async function pass(node: NodeName, link: Link) {
     registry.threads.pruneSessions();
-    for (const template of registry.images.buildingTemplates(node)) {
-      try {
-        await tickTemplateBuild(template, { probe: link.probe, observation: observation(node), registry, log });
-      } catch (err) {
-        log(`${template.id}: template build tick failed: ${(err as Error).message}`);
-      }
-    }
     for (const thread of freeHeldRoom(registry, node)) log(`${thread}: its review no longer holds its pylon up, since ${node} needs the room`);
     const seen = observation(node);
     const present = [...seen?.pylons.map((p) => p.pylonId) ?? [], ...seen?.previewRoutes.map((r) => r.pylonId) ?? []];
@@ -264,6 +257,14 @@ export function startLoop(options: LoopOptions): Loop {
         if (pylon.desired === "deleted" && step.kind === "done") registry.threads.releasePreviews(pylon.pylonId);
       } catch (err) {
         log(`${pylon.pylonId}: tick failed: ${(err as Error).message}`);
+      }
+    }
+    // After the pylons, so a start's spawn never waits behind a build for the node's room.
+    for (const template of registry.images.buildingTemplates(node)) {
+      try {
+        await tickTemplateBuild(template, { probe: link.probe, observation: observation(node), registry, log });
+      } catch (err) {
+        log(`${template.id}: template build tick failed: ${(err as Error).message}`);
       }
     }
   }
