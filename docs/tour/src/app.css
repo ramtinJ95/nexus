@@ -1,0 +1,243 @@
+/* The tour's own look. It shares nothing with the dashboard that the control plane serves. */
+
+:root {
+  color-scheme: light;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --bg: #f6f5f1;
+  --surface: #ffffff;
+  --raised: #faf9f6;
+  --ink: #1c1d21;
+  --ink-2: #565963;
+  --ink-3: #6f727c;
+  --line: #e3e0d8;
+  --line-strong: #c9c5b9;
+  --accent: #2b5fd9;
+  --accent-ink: #1f49ab;
+  --accent-wash: #e8eeff;
+  --on-accent: #ffffff;
+  --stage: #f0eee8;
+  --stage-dot: #d9d5ca;
+  --shadow: 0 1px 2px rgba(28, 29, 33, 0.06), 0 2px 8px rgba(28, 29, 33, 0.05);
+
+  --client: #7340b8;
+  --client-wash: #f1e9fb;
+  --service: #2b5fd9;
+  --service-wash: #e8eeff;
+  --loop: #0b7a75;
+  --loop-wash: #dff5f3;
+  --store: #8f5b00;
+  --store-wash: #fbf0d9;
+  --agent: #b02d6c;
+  --agent-wash: #fde8f1;
+  --vm: #26793b;
+  --vm-wash: #e3f4e7;
+  --external: #565963;
+  --external-wash: #ecebe6;
+
+  --good: #26793b;
+  --good-wash: #e3f4e7;
+  --warn: #8f5b00;
+  --warn-wash: #fbf0d9;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --surface: #171a20;
+    --raised: #1c2027;
+    --ink: #e9ebef;
+    --ink-2: #a9aebb;
+    --ink-3: #8b91a0;
+    --line: #272b34;
+    --line-strong: #3a404c;
+    --accent: #7ea6ff;
+    --accent-ink: #a9c3ff;
+    --accent-wash: #1b2740;
+    --on-accent: #0f1115;
+    --stage: #0b0d11;
+    --stage-dot: #1f232b;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.35);
+
+    --client: #b99af5;
+    --client-wash: #2a2140;
+    --service: #7ea6ff;
+    --service-wash: #1b2740;
+    --loop: #4fd1c5;
+    --loop-wash: #12302e;
+    --store: #f0b84a;
+    --store-wash: #33280f;
+    --agent: #f687b3;
+    --agent-wash: #3a1a2a;
+    --vm: #68d391;
+    --vm-wash: #16301e;
+    --external: #a9aebb;
+    --external-wash: #22252c;
+
+    --good: #68d391;
+    --good-wash: #16301e;
+    --warn: #f0b84a;
+    --warn-wash: #33280f;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font: 15px/1.55 var(--sans);
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+a {
+  color: var(--accent-ink);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+code,
+kbd {
+  font-family: var(--mono);
+  font-size: 0.88em;
+}
+
+code {
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  overflow-wrap: anywhere;
+}
+
+kbd {
+  padding: 0 0.4em;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* What the tour's markdown becomes. */
+.prose {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8em;
+}
+
+.prose strong {
+  font-weight: 650;
+}
+
+.muted {
+  color: var(--ink-2);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button:hover {
+  border-color: var(--ink-3);
+}
+
+.button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.button.primary:hover {
+  filter: brightness(1.08);
+}
+
+.button[aria-disabled="true"] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
