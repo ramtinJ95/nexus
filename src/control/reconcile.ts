@@ -66,8 +66,8 @@ export interface ArchiveFacts {
   usageUnread?: string;
 }
 
-/** Amp's numbers. */
-export const idlePolicy = { agentIdleMs: 5 * 60_000, humanIdleMs: 20 * 60_000 } as const;
+/** Idle pause thresholds: 5 minutes after agent activity, 10 minutes after human activity. */
+export const idlePolicy = { agentIdleMs: 5 * 60_000, humanIdleMs: 10 * 60_000 } as const;
 /** How long an archived thread keeps its pylon's disk at least. */
 export const archivedDiskMs = 24 * 60 * 60_000;
 /** An archive's usage not read this long after its archive, a day past its disk's 24 hours, will not be read on its own. */
