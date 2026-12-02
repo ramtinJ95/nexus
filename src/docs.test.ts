@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { cliDoc, declaration, generated, generatedDocs, marker } from "../scripts/docs-gen.ts";
 import { allCommands } from "./cli/commands/index.ts";
 import { minControlVersion } from "./cli/config.ts";
@@ -12,8 +12,9 @@ import { version } from "./version.ts";
 const commands = await allCommands();
 
 const root = resolve(import.meta.dirname, "..");
+// The tour in docs/tour is its own package, and the packages it installs are not our docs.
 const docs = readdirSync(join(root, "docs"), { recursive: true, encoding: "utf8" })
-  .filter((path) => path.endsWith(".md"))
+  .filter((path) => path.endsWith(".md") && !path.split(sep).includes("node_modules"))
   .map((path) => join(root, "docs", path));
 const linking = [...docs, join(root, "README.md"), join(root, "deploy/README.md")];
 const changelogFile = join(root, "docs/changelog.md");
