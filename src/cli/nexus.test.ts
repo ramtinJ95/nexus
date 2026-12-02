@@ -5,13 +5,16 @@
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, type Socket } from "node:net";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { Thread } from "../control/thread-store.ts";
 import { titleOf } from "../thread-title.ts";
 import type { TailnetNodeId } from "../ids.ts";
@@ -20,9 +23,12 @@ import { deadPort, tempDir } from "../test-support/kit.ts";
 import { call, CliError, follow } from "./transport.ts";
 import { apiIdleMs } from "../contract/route.ts";
 import { whenRunning, type Api } from "./kit.ts";
-import { commandGroups, commands, sections } from "./commands/index.ts";
+import { allCommands, commandModules, commandNames, sections } from "./commands/index.ts";
 import { version } from "../version.ts";
+import { sessionHarnessSchema } from "../protocol/agent-kinds.ts";
 import { cli, node, phone, apiName, project, withHealth, listening, socksProxy, setup, versioned, bare } from "../test-support/cli-kit.ts";
+
+const commands = await allCommands();
 
 /**
  * A control plane whose pylon runs from the second read of its checkout, which `files` waits for without riding
@@ -105,6 +111,37 @@ test("the CLI runs a thread's life through the SOCKS proxy, and --json prints th
   assert.ok(s.proxy.connects.length > 0 && s.proxy.connects.every((c) => c === `${apiName}:${s.api.port}`), "the proxy resolved the API's name");
 });
 
+test("the command manifest names each module's commands as it exports them, once each, and help lists every one", async () => {
+  for (const [module, { names, load }] of Object.entries(commandModules)) assert.deepEqual(Object.keys(await load()).sort(), [...names].sort(), module);
+  const listed = Object.values(commandModules).flatMap((m) => m.names);
+  assert.equal(new Set(listed).size, listed.length, "no two modules share a name");
+  assert.deepEqual([...commandNames].sort(), listed.sort(), "nexus --help lists every command");
+  assert.deepEqual(Object.keys(commands), commandNames);
+  assert.ok(commands["session open"]!.help[0]!.includes(`--harness ${sessionHarnessSchema.options.join("|")}]`), "session open's help names each harness the API takes");
+});
+
+test("nexus --version and a command load no other command's module, and none loads zod, ws or the contract's parsers", async () => {
+  const loads = async (args: readonly string[]) => {
+    const script = `
+      import { registerHooks } from "node:module";
+      const loaded = [];
+      registerHooks({ load(url, context, next) { loaded.push(url); return next(url, context); } });
+      const { main } = await import(${JSON.stringify(join(import.meta.dirname, "main.ts"))});
+      await main(${JSON.stringify(args)}, { ...process, stdout: { write() { return true; } }, stderr: { write() { return true; } }, env: { HOME: ${JSON.stringify(tmpdir())}, NEXUS_URL: "http://127.0.0.1:1", NEXUS_SOCKS: "none" } });
+      console.log(JSON.stringify(loaded));
+    `;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script]);
+    return (JSON.parse(stdout) as string[]).map((url) => url.startsWith("file:") ? relative(import.meta.dirname, fileURLToPath(url)) : url);
+  };
+  const heavy = (loaded: readonly string[]) => loaded.filter((file) => /node_modules\/(zod|ws)\/|threads-parse|projects-parse|^commands\/(?!index)/.test(file));
+  assert.deepEqual(heavy(await loads(["--version"])), [], "--version");
+  const send = await loads(["send", "--help"]);
+  assert.deepEqual(send.filter((file) => file.startsWith("commands/")).sort(), ["commands/index.ts", "commands/threads.ts", "commands/watch.ts"], "send loads its own module and what it imports");
+  assert.ok((await loads(["start", "--help"])).some((file) => file === "commands/start.ts"));
+  assert.deepEqual(send.filter((file) => /node_modules\/(zod|ws)\//.test(file)), [], "send loads neither zod nor ws");
+  assert.ok((await loads(["--help"])).filter((file) => file.startsWith("commands/")).length > 10, "--help loads every module");
+});
+
 test("each command's help names every flag it takes", () => {
   for (const [name, command] of Object.entries(commands)) {
     const unnamed = Object.keys(command.options ?? {}).filter((flag) => !command.help.join("\n").includes(`--${flag}`));
@@ -133,7 +170,6 @@ test("--help or -h after a command prints its lines of nexus --help and exits 0 
   const s = await setup(t);
   const all = new Set((await s.nexus(["--help"])).stdout.split("\n"));
   const names = Object.keys(commands);
-  assert.equal(names.length, commandGroups.reduce((n, group) => n + Object.keys(group).length, 0), "no two command groups share a name");
   for (const name of names) {
     for (const flag of ["--help", "-h"]) {
       const res = await s.nexus([...name.split(" "), flag]);

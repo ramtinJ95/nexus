@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { githubGuardHook, guardName, pushedRefs, refusal, type GuardRequest } from "./github-guard.ts";
 import { bootSchema, type BootSpec } from "./contracts.ts";
 import { networkOptions } from "./network.ts";
@@ -16,13 +18,15 @@ const pushes = JSON.parse(readFileSync(join(import.meta.dirname, "github-guard.p
 const repo = "acme/scratch";
 const pr = "PR_kwDOAAAAAc5aaaaa";
 
-type Recorded = GuardRequest & { expect: "pass" | { refuse: RegExp } };
+/** `bytes` is what `body` reads. */
+type Recorded = GuardRequest & { bytes: Buffer; expect: "pass" | { refuse: RegExp } };
 const pass = "pass" as const;
 const refuse = (reason: RegExp) => ({ refuse: reason });
 
 function req(method: string, url: string, expect: Recorded["expect"], body: string | Buffer = "", headers: Record<string, string> = {}): Recorded {
-	return { method, url: new URL(url), headers: new Headers({ authorization: "Bearer GONDOLIN_PLACEHOLDER", ...headers }), body: Buffer.from(body), expect };
+	return withBody({ method, url: new URL(url), headers: new Headers({ authorization: "Bearer GONDOLIN_PLACEHOLDER", ...headers }), expect }, Buffer.from(body));
 }
+const withBody = <R extends Omit<Recorded, "body" | "bytes">>(request: R, bytes: Buffer) => ({ ...request, bytes, body: async () => bytes });
 const api = (method: string, path: string, expect: Recorded["expect"], body?: unknown, headers?: Record<string, string>) =>
 	req(method, `https://api.github.com${path}`, expect, body === undefined ? "" : typeof body === "string" ? body : JSON.stringify(body), headers);
 const gql = (query: string, expect: Recorded["expect"], variables?: unknown, extra: Record<string, unknown> = {}) => api("POST", "/graphql", expect, { query, variables, ...extra });
@@ -193,9 +197,9 @@ const reads: [string, Recorded[]][] = [
 
 for (const [group, rows] of [["probe", probes], ["not probed", unprobed], ["shape", shapes], ["read", reads]] as const) {
 	for (const [name, requests] of rows) {
-		test(`${group}: ${name}`, () => {
+		test(`${group}: ${name}`, async () => {
 			for (const request of requests) {
-				const got = refusal(request, { defaultBranch: "main" });
+				const got = await refusal(request, { defaultBranch: "main" });
 				const where = `${request.method} ${request.url.href.slice(0, 120)}`;
 				if (request.expect === "pass") assert.equal(got, null, `${where} passes`);
 				else assert.match(got ?? "passed", request.expect.refuse, `${where} is refused`);
@@ -207,41 +211,124 @@ for (const [group, rows] of [["probe", probes], ["not probed", unprobed], ["shap
 test("a download's redirect hop is decided by the host it lands on", async () => {
 	const hook = githubGuardHook({ defaultBranch: "main" }, () => {});
 	for (const host of ["release-assets.githubusercontent.com", "raw.githubusercontent.com"]) assert.equal(await hook(new Request(`https://${host}/x`)), undefined, `${host} is not the guard's`);
-	const codeload = await hook(new Request("https://codeload.github.com/cli/cli/tar.gz/refs/tags/v2.60.0"));
-	assert.ok(codeload instanceof Request, "codeload.github.com takes reads");
+	assert.equal(await hook(new Request("https://codeload.github.com/cli/cli/tar.gz/refs/tags/v2.60.0")), undefined, "codeload.github.com takes reads, sent on as they came");
+	assert.equal(((await hook(new Request("https://codeload.github.com/cli/cli", { method: "POST", body: "x" }))) as Response).status, 403, "and is the guard's, so a write is refused");
 });
 
-test("the default branch is the project's: a push to main passes where the project's branch is trunk", () => {
+test("the default branch is the project's: a push to main passes where the project's branch is trunk", async () => {
 	const toMain = push("update the default branch", pass);
-	assert.equal(refusal(toMain, { defaultBranch: "trunk" }), null);
-	assert.match(refusal(toMain, { defaultBranch: "MAIN" }) ?? "passed", /default branch MAIN/);
+	assert.equal(await refusal(toMain, { defaultBranch: "trunk" }), null);
+	assert.match(await refusal(toMain, { defaultBranch: "MAIN" }) ?? "passed", /default branch MAIN/);
 });
 
-test("a default branch whose name is not ASCII is read from the push as git writes it, in UTF-8", () => {
+test("a default branch whose name is not ASCII is read from the push as git writes it, in UTF-8", async () => {
 	const line = (ref: string) => {
 		const text = `${"0".repeat(40)} ${"1".repeat(40)} ${ref}\0 report-status\n`;
 		return `${(Buffer.byteLength(text) + 4).toString(16).padStart(4, "0")}${text}`;
 	};
 	const body = Buffer.from(`${line("refs/heads/dévelop")}0000`, "utf8");
 	assert.deepEqual(pushedRefs(body), [{ ref: "refs/heads/dévelop", deletes: false }]);
-	assert.match(refusal({ ...push("new branch", pass), body }, { defaultBranch: "dévelop" }) ?? "passed", /default branch dévelop/);
-	assert.match(refusal({ ...push("new branch", pass), body }, { defaultBranch: "de\u0301velop" }) ?? "passed", /default branch/, "in either Unicode form");
+	assert.match(await refusal(withBody(push("new branch", pass), body), { defaultBranch: "dévelop" }) ?? "passed", /default branch dévelop/);
+	assert.match(await refusal(withBody(push("new branch", pass), body), { defaultBranch: "de\u0301velop" }) ?? "passed", /default branch/, "in either Unicode form");
 	const notUtf8 = Buffer.concat([Buffer.from(`${"0".repeat(40)} ${"1".repeat(40)} refs/heads/`), Buffer.from([0xff]), Buffer.from("\0 report-status\n")]);
 	assert.equal(pushedRefs(Buffer.concat([Buffer.from((notUtf8.length + 4).toString(16).padStart(4, "0")), notUtf8, Buffer.from("0000")])), null, "a ref name that is not UTF-8 is not read");
 });
 
-test("a pylon whose boot holds no default branch refuses every push and says to start a new thread", () => {
-	assert.match(refusal(push("new branch", pass), { defaultBranch: null }) ?? "passed", /Start a new thread/);
-	assert.equal(refusal(lsRefs("git-upload-pack"), { defaultBranch: null }), null);
+/** A push's recorded commands, then a pack of `packBytes` that compresses well, as `encoding` sends it. */
+function bigPush(fixture: string, packBytes: number, compress: (b: Buffer) => Buffer, encoding: string, expect: Recorded["expect"]) {
+	const raw = Buffer.concat([Buffer.from(pushes[fixture]!, "base64"), Buffer.from("PACK"), Buffer.alloc(packBytes, "pack ")]);
+	return req("POST", `https://github.com/${repo}/git-receive-pack`, expect, compress(raw), { "content-encoding": encoding });
+}
+
+test("a compressed push is inflated only up to its flush packet, so a pack of any size is never inflated", async () => {
+	for (const [encoding, compress] of [["gzip", gzipSync], ["x-gzip", gzipSync], ["deflate", deflateSync], ["br", brotliCompressSync]] as const) {
+		const passed = bigPush("new branch", 10 << 20, compress, encoding, pass);
+		assert.equal(await refusal(passed, { defaultBranch: "main" }), null, `${encoding}: a 10 MiB pack after a branch`);
+		assert.match(await refusal(bigPush("update the default branch", 10 << 20, compress, encoding, pass), { defaultBranch: "main" }) ?? "passed", /push to the default branch main/, encoding);
+		assert.match(await refusal(bigPush("delete a branch", 10 << 20, compress, encoding, pass), { defaultBranch: "main" }) ?? "passed", /deletes refs\/heads\/feature/, encoding);
+		// Brotli may hold a meta-block's output back until the block is whole, so only zlib's encodings show this.
+		if (encoding === "br") continue;
+		const cut = withBody(passed, passed.bytes.subarray(0, passed.bytes.length >> 1));
+		assert.equal(await refusal(cut, { defaultBranch: "main" }), null, `${encoding}: a body cut inside its pack is decided by its commands, which come whole before it`);
+	}
+	// 200 MiB inflated, three times the 64 MiB that inflating the whole body was capped at.
+	const huge = bigPush("new branch", 200 << 20, (b) => gzipSync(b, { level: 1 }), "gzip", pass);
+	const started = performance.now();
+	assert.equal(await refusal(huge, { defaultBranch: "main" }), null);
+	assert.ok(performance.now() - started < 1_000, `read in ${performance.now() - started} ms, without inflating the pack`);
 });
 
-test("the decision is by host and request, never by the credential the request carries", () => {
+test("a compressed push whose commands cannot be read is refused: cut short, malformed, past the command limit, or not the encoding it names", async () => {
+	const commands = Buffer.from(pushes["new branch"]!, "base64");
+	const refused = async (bytes: Buffer, encoding: string) => assert.match(await refusal(req("POST", `https://github.com/${repo}/git-receive-pack`, pass, bytes, { "content-encoding": encoding }), { defaultBranch: "main" }) ?? "passed", /command list cannot be read/, encoding);
+	await refused(gzipSync(commands.subarray(0, 60)), "gzip");
+	await refused(gzipSync(Buffer.concat([Buffer.from("zzzz"), Buffer.alloc(1 << 20)])), "gzip");
+	const notUtf8 = Buffer.concat([Buffer.from(`${"0".repeat(40)} ${"1".repeat(40)} refs/heads/`), Buffer.from([0xff]), Buffer.from("\0 report-status\n")]);
+	await refused(deflateSync(Buffer.concat([Buffer.from((notUtf8.length + 4).toString(16).padStart(4, "0")), notUtf8, Buffer.from("0000")])), "deflate");
+	const shallow = Buffer.from(`0035shallow ${"a".repeat(40)}\n`);
+	await refused(gzipSync(Buffer.concat(Array(Math.ceil((5 << 20) / shallow.length)).fill(shallow))), "gzip");
+	await refused(gzipSync(commands).subarray(0, 10), "gzip");
+	await refused(commands, "gzip");
+	await refused(gzipSync(commands), "br");
+	await refused(Buffer.alloc(0), "gzip");
+});
+
+test("the hook reads no body to pass a read or a fetch, and sends either on as it came unless it asks to Expect", async () => {
+	const hook = githubGuardHook({ defaultBranch: "main" }, () => {});
+	for (const request of [
+		new Request(`https://api.github.com/repos/${repo}`),
+		new Request(`https://github.com/${repo}/info/refs?service=git-upload-pack`),
+		new Request(`https://github.com/${repo}/releases/download/v1/tool.tar.gz`, { method: "HEAD" }),
+		new Request(`https://github.com/${repo}.git/git-upload-pack`, { method: "POST", body: "0032want 0000000000000000000000000000000000000000\n00000009done\n" }),
+	]) {
+		assert.equal(await hook(request), undefined, `${request.method} ${request.url}`);
+		assert.equal(request.bodyUsed, false);
+	}
+	const expecting = new Request(`https://github.com/${repo}/git-upload-pack`, { method: "POST", headers: { expect: "100-continue" }, body: "0000" });
+	const sent = await hook(expecting);
+	assert.ok(sent instanceof Request);
+	assert.equal(sent.headers.get("expect"), null);
+	assert.equal(await sent.text(), "0000");
+	const pushed = await hook(new Request(`https://github.com/${repo}/git-receive-pack`, { method: "POST", body: gzipSync(Buffer.from(pushes["new branch"]!, "base64")), headers: { "content-encoding": "gzip" } }));
+	assert.ok(pushed instanceof Request, "a push, whose body the guard read, is rebuilt from it");
+	assert.deepEqual(Buffer.from(await pushed.arrayBuffer()), gzipSync(Buffer.from(pushes["new branch"]!, "base64")), "still compressed, as it came");
+	const refused = await hook(new Request(`https://github.com/${repo}/git-upload-pack`, { method: "POST", headers: { "x-http-method-override": "DELETE" }, body: "0000" }));
+	assert.equal((refused as Response).status, 403);
+});
+
+test("GraphQL's parser loads with the first GraphQL request, not with the guard", async () => {
+	const script = `
+		import { registerHooks } from "node:module";
+		const loaded = [];
+		registerHooks({ load(url, context, next) { if (url.includes("/node_modules/graphql/")) loaded.push(url); return next(url, context); } });
+		const { refusal } = await import(${JSON.stringify(join(import.meta.dirname, "github-guard.ts"))});
+		const guard = { defaultBranch: "main" };
+		const body = (text) => async () => Buffer.from(text);
+		const atStart = loaded.length;
+		await refusal({ method: "GET", url: new URL("https://api.github.com/user"), headers: new Headers(), body: body("") }, guard);
+		const afterRead = loaded.length;
+		const merge = await refusal({ method: "POST", url: new URL("https://api.github.com/graphql"), headers: new Headers(), body: body(JSON.stringify({ query: "mutation { mergePullRequest(input: {}) { clientMutationId } }" })) }, guard);
+		console.log(JSON.stringify({ atStart, afterRead, afterGraphql: loaded.length, merge }));
+	`;
+	const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script]);
+	const seen = JSON.parse(stdout) as { atStart: number; afterRead: number; afterGraphql: number; merge: string };
+	assert.deepEqual([seen.atStart, seen.afterRead], [0, 0], "importing the guard and passing a read load none of it");
+	assert.ok(seen.afterGraphql > 0, "a GraphQL request loads it");
+	assert.match(seen.merge, /mergePullRequest is not on the allow-list/);
+});
+
+test("a pylon whose boot holds no default branch refuses every push and says to start a new thread", async () => {
+	assert.match(await refusal(push("new branch", pass), { defaultBranch: null }) ?? "passed", /Start a new thread/);
+	assert.equal(await refusal(lsRefs("git-upload-pack"), { defaultBranch: null }), null);
+});
+
+test("the decision is by host and request, never by the credential the request carries", async () => {
 	const approve = api("POST", reviews, pass, { event: "APPROVE" });
 	const comment = api("POST", reviews, pass, { event: "COMMENT" });
 	for (const authorization of ["Bearer GH_TOKEN_PLACEHOLDER", "token ALICE_OWN_GITHUB_PLACEHOLDER", "Basic eC1hY2Nlc3MtdG9rZW46eA==", ""]) {
 		const headers = authorization === "" ? new Headers() : new Headers({ authorization });
-		assert.match(refusal({ ...approve, headers }, { defaultBranch: "main" }) ?? "passed", /APPROVE/);
-		assert.equal(refusal({ ...comment, headers }, { defaultBranch: "main" }), null);
+		assert.match(await refusal({ ...approve, headers }, { defaultBranch: "main" }) ?? "passed", /APPROVE/);
+		assert.equal(await refusal({ ...comment, headers }, { defaultBranch: "main" }), null);
 	}
 });
 
@@ -316,24 +403,24 @@ test("a boot without the guard sends GitHub requests as before, and the guard le
 
 const build = { defaultBranch: "main", readOnly: true } as const;
 /** What a template build may send, read from the request alone: a read, a clone or fetch, or GraphQL with no mutation. */
-function onlyReads(request: GuardRequest): boolean {
+function onlyReads(request: Recorded): boolean {
 	const method = request.method.toUpperCase();
 	if (method === "GET" || method === "HEAD") return true;
 	if (method !== "POST") return false;
 	if (request.url.hostname === "github.com") return /\/git-upload-pack$/.test(request.url.pathname);
 	if (request.url.pathname !== "/graphql") return false;
-	const query = (JSON.parse(request.body.toString("utf8")) as { query?: unknown }).query;
+	const query = (JSON.parse(request.bytes.toString("utf8")) as { query?: unknown }).query;
 	return typeof query === "string" && !/\b(?:mutation|subscription)\b/.test(query);
 }
 
-test("a template build's guard passes every recorded request that only reads and the owner's guard passes, and refuses the rest", () => {
+test("a template build's guard passes every recorded request that only reads and the owner's guard passes, and refuses the rest", async () => {
 	let passed = 0;
 	for (const [, requests] of [...probes, ...unprobed, ...shapes, ...reads]) {
 		for (const request of requests) {
 			if (/\/info\/lfs(?:\/|$)/i.test(request.url.pathname)) continue;
 			const where = `${request.method} ${request.url.href.slice(0, 120)}`;
-			const owner = refusal(request, { defaultBranch: "main" });
-			const got = refusal(request, build);
+			const owner = await refusal(request, { defaultBranch: "main" });
+			const got = await refusal(request, build);
 			if (owner === null && onlyReads(request)) {
 				assert.equal(got, null, `${where} passes`);
 				passed++;
@@ -343,24 +430,24 @@ test("a template build's guard passes every recorded request that only reads and
 	assert.ok(passed > 20, "the table holds reads of every kind");
 });
 
-test("a template build's guard refuses each write an owner's guard passes, and names the build", () => {
+test("a template build's guard refuses each write an owner's guard passes, and names the build", async () => {
 	for (const request of [push("new branch", pass), api("POST", `/repos/${repo}/issues/1/comments`, pass, { body: "x" }), gql("mutation CommentCreate($input: AddCommentInput!) { addComment(input: $input) { clientMutationId } }", pass, { input: { subjectId: pr, body: "x" } })]) {
-		assert.equal(refusal(request, { defaultBranch: "main" }), null);
-		assert.match(refusal(request, build) ?? "passed", /template build only reads GitHub|not on the allow-list/);
+		assert.equal(await refusal(request, { defaultBranch: "main" }), null);
+		assert.match(await refusal(request, build) ?? "passed", /template build only reads GitHub|not on the allow-list/);
 	}
 });
 
-test("a template build's guard passes a Git LFS batch that downloads and refuses one that uploads, and every other LFS request", () => {
+test("a template build's guard passes a Git LFS batch that downloads and refuses one that uploads, and every other LFS request", async () => {
 	const batch = (operation: string, path = `/${repo}.git/info/lfs/objects/batch`) =>
 		gh("POST", path, pass, JSON.stringify({ operation, transfers: ["basic"], objects: [{ oid: "a".repeat(64), size: 1 }] }), { "content-type": "application/vnd.git-lfs+json" });
-	assert.equal(refusal(batch("download"), build), null);
-	assert.equal(refusal(batch("download", `/${repo}/info/lfs/objects/batch`), build), null, "with or without .git");
-	assert.match(refusal(batch("upload"), build) ?? "passed", /Git LFS upload, and a template build only downloads/);
-	assert.match(refusal({ ...batch("download"), body: Buffer.from('{"operation":"download","operation":"upload"}') }, build) ?? "passed", /operation twice/);
-	assert.match(refusal({ ...batch("download"), body: gzipSync(JSON.stringify({ operation: "upload" })), headers: new Headers({ "content-encoding": "gzip" }) }, build) ?? "passed", /Git LFS upload/);
-	assert.match(refusal(gh("POST", `/${repo}.git/info/lfs/locks`, pass, "{}"), build) ?? "passed", /only the batch request of a download/);
-	assert.match(refusal(gh("POST", `/${repo}.git/info/lfs/locks/verify`, pass, "{}"), build) ?? "passed", /only the batch request of a download/);
-	assert.match(refusal(batch("download"), { defaultBranch: "main" }) ?? "passed", /^Git LFS, which the guard does not pass/, "an owner's guard still refuses it");
+	assert.equal(await refusal(batch("download"), build), null);
+	assert.equal(await refusal(batch("download", `/${repo}/info/lfs/objects/batch`), build), null, "with or without .git");
+	assert.match(await refusal(batch("upload"), build) ?? "passed", /Git LFS upload, and a template build only downloads/);
+	assert.match(await refusal(withBody(batch("download"), Buffer.from('{"operation":"download","operation":"upload"}')), build) ?? "passed", /operation twice/);
+	assert.match(await refusal(withBody({ ...batch("download"), headers: new Headers({ "content-encoding": "gzip" }) }, gzipSync(JSON.stringify({ operation: "upload" }))), build) ?? "passed", /Git LFS upload/);
+	assert.match(await refusal(gh("POST", `/${repo}.git/info/lfs/locks`, pass, "{}"), build) ?? "passed", /only the batch request of a download/);
+	assert.match(await refusal(gh("POST", `/${repo}.git/info/lfs/locks/verify`, pass, "{}"), build) ?? "passed", /only the batch request of a download/);
+	assert.match(await refusal(batch("download"), { defaultBranch: "main" }) ?? "passed", /^Git LFS, which the guard does not pass/, "an owner's guard still refuses it");
 });
 
 test("the boot spec refuses a guard field it does not know, so no flag it drops can turn the guard off", () => {

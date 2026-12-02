@@ -71,9 +71,8 @@ export const nodesCommands: Readonly<Record<string, Command>> = {
     args: [0, 0],
     options: { project: { type: "string" } },
     async run(api, _args, values) {
-      const nodes = await request(api, nodeRoutes.list, {});
       const project = str(values, "project");
-      const placement = project === undefined ? null : await request(api, nodeRoutes.placement, { project });
+      const [nodes, placement] = await Promise.all([request(api, nodeRoutes.list, {}), project === undefined ? null : request(api, nodeRoutes.placement, { project })]);
       return {
         json: placement === null ? nodes : { nodes, placement },
         text: nodes.length === 0 ? "No nodes." : table(["Node", "State", "Observed", "Capacity"], nodes.map((n) => [
