@@ -235,8 +235,12 @@ function send(socket: Duplex, type: number, payload: Uint8Array): Promise<void> 
       return;
     }
     socket.cork();
-    socket.write(header);
-    socket.write(payload, sent);
-    socket.uncork();
+    try {
+      // Each write reports its own failure, so the header's rejects the send even when the payload's goes unreported.
+      socket.write(header, (err) => { if (err) reject(err); });
+      socket.write(payload, sent);
+    } finally {
+      socket.uncork();
+    }
   });
 }

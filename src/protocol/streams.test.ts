@@ -70,3 +70,15 @@ test("the probe's side sends output and the exit code in frames, and reads stdin
   assert.equal(back.toString(), "out");
   assert.deepEqual(end, { kind: "exited", code: 3 });
 });
+
+test("a write or close on a socket already destroyed rejects, and the socket emits no error", async () => {
+  const socket = new PassThrough();
+  const errors: Error[] = [];
+  socket.on("error", (err) => errors.push(err));
+  const stream = clientByteStream(socket, Buffer.alloc(0));
+  socket.destroy();
+  await assert.rejects(stream.write(Buffer.from("keys")), { code: "ERR_STREAM_DESTROYED" });
+  await assert.rejects(stream.close(), { code: "ERR_STREAM_DESTROYED" });
+  assert.deepEqual(await stream.done, { kind: "lost" });
+  assert.deepEqual(errors, []);
+});

@@ -459,8 +459,11 @@ async function pushCommands(request: GuardRequest): Promise<Pushed[] | null> {
 	const body = await request.body();
 	const read = commandReader();
 	let inflated = 0;
+	let settled = false;
 	return await new Promise((resolve) => {
 		const settle = (refs: Pushed[] | null) => {
+			if (settled) return;
+			settled = true;
 			inflater.destroy();
 			resolve(refs);
 		};
