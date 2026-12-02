@@ -1,7 +1,7 @@
 /** The dashboard's Health link, which counts the problems not seen, and the Health page. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { request } from "node:http";
+import { callText } from "../test-support/kit.ts";
 import type { DoctorReport } from "./doctor-model.ts";
 import { laptop, testApi } from "../test-support/api-kit.ts";
 
@@ -16,16 +16,7 @@ const latest: DoctorReport = {
 test("the sidebar counts the problems the person has not seen, which opening the Health page clears, and only a new or worse problem brings back", async (t) => {
   let pass: DoctorReport | null = null;
   const s = await testApi(t, { allowed: new Set([laptop]), probes: new Map(), health: () => pass });
-  const page = (path: string) => new Promise<{ status: number; text: string }>((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port: s.port, path, agent: false, headers: { host: `127.0.0.1:${s.port}` } }, (res) => {
-      let text = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk: string) => { text += chunk; });
-      res.on("end", () => resolve({ status: res.statusCode!, text }));
-    });
-    req.on("error", reject);
-    req.end();
-  });
+  const page = (path: string) => callText({ host: "127.0.0.1", port: s.port, method: "GET", path });
   const count = async () => /id="health-link"[^>]*>.*?<span class="side-count">(\d*)<\/span>/.exec((await page("/")).text)?.[1];
   const through = async () => /data-health-through="(\d+)"/.exec((await page("/health")).text)?.[1];
   assert.equal(await count(), "", "the link is there, with no count, before any problem");

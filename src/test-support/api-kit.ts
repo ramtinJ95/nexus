@@ -274,11 +274,16 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   };
 }
 
-export async function withThread(t: import("node:test").TestContext, options: { gitIdentity?: { name: string; email: string }; deployment?: DeploymentOptions; reviews?: ReviewLoop; project?: typeof project; dotfiles?: typeof dotfiles | null; streamStallMs?: number; attachTiming?: AttachTiming; closeWaitMs?: number; clock?: () => number } = {}) {
-  const s = await testApi(t, options);
-  assert.equal((await s.call("POST", "/v1/projects", options.project ?? project)).status, 201);
+/** Adds the project and the kit's image, and makes that image the current one. */
+export async function seedApi(s: Pick<Awaited<ReturnType<typeof testApi>>, "call" | "registry">, added: unknown = project): Promise<void> {
+  assert.equal((await s.call("POST", "/v1/projects", added)).status, 201);
   assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
   s.registry.images.setCurrentImage(image.id as ImageId);
+}
+
+export async function withThread(t: import("node:test").TestContext, options: { gitIdentity?: { name: string; email: string }; deployment?: DeploymentOptions; reviews?: ReviewLoop; project?: typeof project; dotfiles?: typeof dotfiles | null; streamStallMs?: number; attachTiming?: AttachTiming; closeWaitMs?: number; clock?: () => number } = {}) {
+  const s = await testApi(t, options);
+  await seedApi(s, options.project ?? project);
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Fix checkout" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
   return { ...s, thread: started.body as Thread };
@@ -297,9 +302,7 @@ export function observeNode(s: Awaited<ReturnType<typeof testApi>>, name: string
 
 export async function withImage(t: import("node:test").TestContext) {
   const s = await testApi(t);
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   return s;
 }
 
@@ -414,9 +417,7 @@ export const sent = (outcome: "sent" | "queued", resumed = false): CommandResult
 
 export async function withQueue(t: import("node:test").TestContext) {
   const s = await testApi(t, { queue: true });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   const first = await s.call("POST", "/v1/threads", { project: "acme", title: "First" });
   assert.equal(first.status, 201, JSON.stringify(first.body));
   return { ...s, first: first.body as Thread };

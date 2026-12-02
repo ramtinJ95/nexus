@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { cp, mkdtemp, mkdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { deadPort } from "../test-support/kit.ts";
+import { deadPort, tempDir } from "../test-support/kit.ts";
 import { command, ReleaseInstaller } from "./install.ts";
 import { parseWorkerConfig } from "./control-plane.ts";
 import { prepareTries, retryBaseMs } from "./plan.ts";
@@ -15,8 +14,7 @@ const supervisorLacks = ["flock", "timeout", "node"].filter((tool) => !["/usr/lo
 
 test("with a release branch, a worker from before the setting is not promoted, and without one it still is", async (t) => {
   const { promoteWorker } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-promote-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-promote-", t);
   const older = "b".repeat(40);
   const readsOnly = "c".repeat(40);
   await mkdir(join(dir, "deployer"), { recursive: true });
@@ -63,8 +61,7 @@ test("wait outcome trusts the view's health from every role, whatever the caller
 
 test("the bootstrap that install-deployer.sh copies loads without the repo's node_modules", async (t) => {
   const repo = new URL("../../", import.meta.url).pathname;
-  const dir = await mkdtemp(join(tmpdir(), "nexus-bootstrap-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-bootstrap-", t);
   const script = await readFile(join(repo, "deploy/install-deployer.sh"), "utf8");
   const [, list, skip] = script.match(/^for source in (.+); do\n {2}\[\[ "\$source" = (\S+) \]\] \|\| install /m) ?? assert.fail("the copy loop comes from the script");
   const copied = (await command("bash", ["-c", `for source in ${list}; do [[ "$source" = ${skip} ]] || echo "$source"; done`], repo)).split("\n");
@@ -84,8 +81,7 @@ test("the supervisor rejects a worker that crashes, fails to load or hangs, and 
   const { controlCallFailedExit } = await import("./worker.ts");
   const script = (await readFile(new URL("../../deploy/supervise-deployer.sh", import.meta.url), "utf8")).replace("900s", "${deadline:-900s}");
   const supervise = async (promoted: string) => {
-    const dir = await mkdtemp(join(tmpdir(), "nexus-supervisor-"));
-    t.after(() => rm(dir, { recursive: true, force: true }));
+    const dir = await tempDir("nexus-supervisor-", t);
     const marker = join(dir, "ran");
     for (const [name, code] of [["deployer/bootstrap", "'bootstrap'"], ["releases/promoted", promoted]] as const) {
       await mkdir(join(dir, name, "src/deploy"), { recursive: true });
@@ -110,8 +106,7 @@ test("a poll whose call to the control plane fails or is refused exits with the 
   const { createServer } = await import("node:http");
   const { once } = await import("node:events");
   const { reconcileRoles, controlApi, exitCode, controlCallFailedExit } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-exit-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-exit-", t);
   for (const path of ["etc", "units", "deployer", `releases/${commit}`]) await mkdir(join(dir, path), { recursive: true });
   await writeFile(join(dir, `releases/${commit}/release-commit`), commit);
   await symlink(`releases/${commit}`, join(dir, "current"));
@@ -140,8 +135,7 @@ test("a report says which worker sent it, and goes again without that to a contr
   const { once } = await import("node:events");
   const { reconcileRole, controlApi } = await import("./worker.ts");
   const { reportSchema } = await import("../contract/release-parse.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-worker-report-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-worker-report-", t);
   for (const path of ["etc", "units", "deployer", `releases/${commit}`]) await mkdir(join(dir, path), { recursive: true });
   await writeFile(join(dir, `releases/${commit}/release-commit`), commit);
   await symlink(`releases/${commit}`, join(dir, "current"));
@@ -175,8 +169,7 @@ test("a report says which worker sent it, and goes again without that to a contr
 
 test("a worker loaded through deployer-current names the release it was promoted from, and the bootstrap names itself", async (t) => {
   const repo = new URL("../../", import.meta.url).pathname;
-  const dir = await mkdtemp(join(tmpdir(), "nexus-worker-name-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-worker-name-", t);
   for (const copy of [`releases/${commit}`, "deployer/bootstrap"]) {
     for (const source of ["src/deploy", "src/node-base", "src/protocol"]) await cp(join(repo, source), join(dir, copy, source), { recursive: true });
     await writeFile(join(dir, copy, "package.json"), '{"type":"module"}\n');
@@ -193,8 +186,7 @@ test("a worker loaded through deployer-current names the release it was promoted
 });
 
 test("activation failure rolls back through fake service executables in a temporary prefix", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-service-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-service-", t);
   await symlink("old", join(dir, "control-current"));
   const service = join(dir, "service.sh");
   await writeFile(service, 'set -eu\nprintf "%s\\n" "$1" >> calls\n[ "$1" != healthy ] || [ "$(readlink control-current)" = old ]\n');
@@ -213,8 +205,7 @@ test("a failed deploy that migrated the registry stays on its release with a bac
   const { createServer } = await import("node:http");
   const { once } = await import("node:events");
   const { reconcileRole } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-migration-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-migration-", t);
   const old = "b".repeat(40);
   for (const path of ["etc", "units", "deployer", `releases/${old}`]) await mkdir(join(dir, path), { recursive: true });
   await writeFile(join(dir, `releases/${old}/release-commit`), old);
@@ -294,8 +285,7 @@ test("a failed deploy that migrated the registry stays on its release with a bac
 
 test("a rolled-back install stays quarantined by its journal after its report is cleared, without draining control", async (t) => {
   const { reconcileRole } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-journal-quarantine-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-journal-quarantine-", t);
   const old = "b".repeat(40);
   for (const path of ["etc", "units", "deployer", `releases/${old}`]) await mkdir(join(dir, path), { recursive: true });
   await writeFile(join(dir, `releases/${old}/release-commit`), old);
@@ -342,8 +332,7 @@ test("a poll leaves its report as JSON private to its owner, with no temporary f
   const { once } = await import("node:events");
   const { readdir, stat } = await import("node:fs/promises");
   const { reconcileRole } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-report-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-report-", t);
   for (const path of ["etc", "units", "deployer", `releases/${commit}`]) await mkdir(join(dir, path), { recursive: true });
   await writeFile(join(dir, `releases/${commit}/release-commit`), commit);
   await symlink(`releases/${commit}`, join(dir, "current"));
@@ -376,8 +365,7 @@ for (const readiness of ["stale", "unhealthy", "unreachable"] as const) test(`pr
   const { createServer } = await import("node:http");
   const { once } = await import("node:events");
   const { reconcileRole } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-probe-poll-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-probe-poll-", t);
   const old = "b".repeat(40);
   for (const path of ["etc", "units", "deployer", `releases/${old}`, `releases/${commit}`]) await mkdir(join(dir, path), { recursive: true });
   for (const hash of [old, commit]) await writeFile(join(dir, `releases/${hash}/release-commit`), hash);
@@ -440,8 +428,7 @@ for (const readiness of ["stale", "unhealthy", "unreachable"] as const) test(`pr
 async function bothRoles(t: TestContext, linked: string) {
   const { createServer } = await import("node:http");
   const { once } = await import("node:events");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-both-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-both-", t);
   for (const path of ["etc", "units", "deployer", `releases/${linked}`]) await mkdir(join(dir, path), { recursive: true });
   await writeFile(join(dir, `releases/${linked}/release-commit`), linked);
   const running: Record<string, string> = {};
@@ -536,8 +523,7 @@ test("busy turns outlast the old timeout across polls without quarantine, then a
   const { createServer } = await import("node:http");
   const { once } = await import("node:events");
   const { reconcileRole } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-poll-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-poll-", t);
   const old = "b".repeat(40);
   for (const path of ["etc", "units", "deployer", `releases/${old}`]) await mkdir(join(dir, path), { recursive: true });
   await writeFile(join(dir, `releases/${old}/release-commit`), old);
@@ -665,8 +651,7 @@ test("a failure before the link switch is tried again after a doubling wait and 
 test("the node's registry reads give the registry's version and a release's migrations, and null only for what does not exist yet", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
   const { nodeRegistry } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-registry-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-registry-", t);
   for (const path of ["home", "releases/new/src/control", "releases/old/src/deploy", "releases/broken/src/control"]) await mkdir(join(dir, path), { recursive: true });
   await writeFile(join(dir, "control.json"), JSON.stringify({ db: "registry.db" }));
   const registry = nodeRegistry({ config: join(dir, "control.json"), home: join(dir, "home"), prefix: dir, status: join(dir, "status.json") });
@@ -690,8 +675,7 @@ test("the node's registry reads give the registry's version and a release's migr
 
 test("a backup before a migration counts only a successful run that began after it was asked for, and gives up within its budget", async (t) => {
   const { nodeRegistry } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-backup-run-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-backup-run-", t);
   const status = join(dir, "status.json");
   const paths = { config: join(dir, "control.json"), home: dir, prefix: dir, status };
   const write = (ranAt: Date, succeeded = true) => writeFile(status, JSON.stringify({ ranAt: ranAt.toISOString(), succeeded, newest: { name: `backup-${ranAt.getTime()}`, verified: succeeded, createdAt: ranAt.toISOString() } }));
@@ -723,8 +707,7 @@ test("a backup before a migration counts only a successful run that began after 
 
 test("a target whose schema.ts fails to load fails its try with that error before the link switch, rather than reading as a release from before schema.ts", async (t) => {
   const { reconcileRole, nodeRegistry } = await import("./worker.ts");
-  const dir = await mkdtemp(join(tmpdir(), "nexus-broken-schema-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-broken-schema-", t);
   const old = "b".repeat(40);
   for (const path of ["etc", "units", "deployer", "home", `releases/${old}`]) await mkdir(join(dir, path), { recursive: true });
   await writeFile(join(dir, `releases/${old}/release-commit`), old);

@@ -9,7 +9,7 @@ import type { QueuedThread } from "../contract/threads.ts";
 import type { Thread } from "./thread-store.ts";
 import type { ThreadDetail, ThreadRow } from "./wire.ts";
 import { pylonIdOf, type ImageId, type ProjectId, type ThreadId } from "../ids.ts";
-import { node, project, image, observeNode, testApi, withImage, withQueue } from "../test-support/api-kit.ts";
+import { node, project, observeNode, testApi, withImage, withQueue, seedApi } from "../test-support/api-kit.ts";
 import { seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 
 const rules = "- Run npm test before you push.\n- Keep commits small.";
@@ -79,9 +79,7 @@ test("the prompt Claude's hook gets for a worker's launch is Nexus's, rules and 
   const { hookReport } = await import("../../images/pylon/nexus-heartbeat.ts");
   let now = 1_800_000_000_000;
   const s = await testApi(t, { clock: () => now });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   await setRules(s, "- Keep commits small.  \n- Never push.\n\n```sh\nnpm test\n```");
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Launch", claude: "Reply with exactly LAUNCH-OK and nothing else. Do not read any file.  \nSecond line\twith a tab and trailing spaces   \n\n  indented line, unicode: café — 日本" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
@@ -238,9 +236,7 @@ test("a queued thread gets the rules as they are when it starts, not when it was
 
 test("a pipeline item's thread gets the rules with its brief, and a planning thread's first message carries none", async (t) => {
   const s = await testApi(t, { pipeline: true });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: true } })).status, 200);
   await setRules(s, rules);
 
@@ -282,9 +278,7 @@ test("the review loop's reviewers and check and live-check threads get no standi
 
 test("which starts carry standing rules: a person's builder and queued starts do, planning and the review loop's starts do not", async (t) => {
   const s = await testApi(t, { queue: true, planning: true });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   await setRules(s, rules);
   const builder = (await s.call("POST", "/v1/threads", { project: "acme", title: "Builder" })).body as Thread;
   observeNode(s, node, { total: 64, committed: 0 }, { nestedVirtualization: true });

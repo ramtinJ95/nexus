@@ -4,20 +4,18 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { promisify } from "node:util";
-import { chmod, copyFile, mkdtemp, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, copyFile, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { arcMigrations, migrations } from "../control/schema.ts";
 import { checkoutMerged, command, NotSwitched, ReleaseInstaller, type InstallBoundary } from "./install.ts";
-import { snapshot } from "../test-support/kit.ts";
+import { snapshot, tempDir } from "../test-support/kit.ts";
 import { answerLocalHealth } from "./health.ts";
 
 const commit = "a".repeat(40);
 async function directory(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-deploy-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-deploy-", t);
   return dir;
 }
 async function fixture(t: TestContext) {

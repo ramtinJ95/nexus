@@ -6,7 +6,7 @@ import type { ThreadDetail } from "./wire.ts";
 import type { Question } from "./questions.ts";
 import type { ReviewLoop } from "./review.ts";
 import type { ImageId, TailnetNodeId } from "../ids.ts";
-import { node, laptop, phone, project, image, claudeSession, testApi, withThread, deployment, withClaude } from "../test-support/api-kit.ts";
+import { node, laptop, phone, project, image, claudeSession, testApi, withThread, deployment, withClaude, seedApi } from "../test-support/api-kit.ts";
 
 test("a person answers a question, a deployer question needs a deployer, and no node or pylon answers one", async (t) => {
   const s = await withThread(t, { deployment });
@@ -46,9 +46,7 @@ test("a person answers a question, a deployer question needs a deployer, and no 
 
 test("without deployment options the control node is unknown, so no one answers a question or starts or messages a thread", async (t) => {
   const s = await testApi(t, { deployment: null });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   const thread = await s.startThread({ request: { project: "acme", title: "Fix checkout" }, caller: laptop, owner: operator, role: "builder" });
   for (const answerer of ["person", "deployer"] as const) {
     s.registry.questions.askQuestion({ kind: "judgment", id: `qn-${answerer}`, thread: thread.id, text: "Go?", options: ["Yes", "No"], reserved: null, answerer, askedAt: 1, failure: 0 });

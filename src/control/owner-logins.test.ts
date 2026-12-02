@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { dir, image, observeNode, testApi } from "../test-support/api-kit.ts";
+import { dir, image, observeNode, testApi, seedApi } from "../test-support/api-kit.ts";
 import { testObservation } from "../test-support/kit.ts";
 import { loginStore } from "./logins.ts";
 import { chatgptSignedOut, githubSignedOut, ownerLogins } from "./owner-logins.ts";
@@ -37,9 +37,7 @@ async function shared(t: Parameters<typeof testApi>[0]) {
   let caller: WhoisAnswer = tailnet.alice;
   const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }), logins: loginStore(join(dir, randomUUID())) });
   const as = (a: WhoisAnswer) => { caller = a; };
-  assert.equal((await s.call("POST", "/v1/projects", mono)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s, mono);
   return { ...s, as };
 }
 
@@ -140,9 +138,7 @@ test("a probe that restarted is handed each owner's values again, for that owner
 
 test("a solo install boots with the project's grants, the node's values and the configured git identity", async (t) => {
   const s = await testApi(t);
-  assert.equal((await s.call("POST", "/v1/projects", { ...mono, gitIdentity: { name: "Project", email: "project@example.com" } })).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s, { ...mono, gitIdentity: { name: "Project", email: "project@example.com" } });
   const started = await s.call("POST", "/v1/threads", { project: "mono", claude: "work" });
   assert.equal(started.status, 201);
   const { boot } = s.registry.threads.pylon(started.body.pylonId)!;

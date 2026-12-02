@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { dir, image, testApi } from "../test-support/api-kit.ts";
+import { dir, testApi, seedApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
 import { loginStore } from "./logins.ts";
@@ -43,9 +43,7 @@ async function controlPlane(t: Parameters<typeof testApi>[0], people: People, fr
   s.holdPylonSecrets(async (pylon, name, value) => { probe.holdFor(pylon, name, value); });
   s.dropPylonSecrets(async (pylon) => { s.droppedSecrets.push(pylon); probe.forget(pylon); });
   if (from === undefined) {
-    assert.equal((await s.call("POST", "/v1/projects", mono)).status, 201);
-    assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-    s.registry.images.setCurrentImage(image.id as ImageId);
+    await seedApi(s, mono);
   }
   const archived = archiveOwnersLeft(s.registry, people, (line) => { s.logged.push(line); });
   /** Hands the node's snapshot to owner logins with each pylon in `phase`, and waits for what it does with it. */
@@ -179,9 +177,7 @@ test("bob added again owns his threads again, and his wake boots on the tokens h
 
 test("an install without people archives nothing, and the operator's threads never count as left", async (t) => {
   const s = await testApi(t);
-  assert.equal((await s.call("POST", "/v1/projects", mono)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s, mono);
   const started = (await s.call("POST", "/v1/threads", { project: "mono", claude: "the operator's work" })).body;
   assert.deepEqual(archiveOwnersLeft(s.registry, solo, () => assert.fail("nothing is logged")), []);
   assert.equal(s.registry.threads.thread(started.id)!.status, "active");

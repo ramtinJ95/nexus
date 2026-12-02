@@ -9,7 +9,7 @@ import { planningPrefix } from "./agent-protocol.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Thread } from "./thread-store.ts";
 import type { ImageId, PylonId, TailnetNodeId } from "../ids.ts";
-import { node, laptop, phone, project, image, testApi, withImage, deployment, withQueue } from "../test-support/api-kit.ts";
+import { node, laptop, phone, project, image, testApi, withImage, deployment, withQueue, seedApi } from "../test-support/api-kit.ts";
 import type { ProposalQuestion } from "./questions.ts";
 
 test("an item is added to a project the pipeline runs for, becomes a queued thread behind the items it is after, and only a person adds, approves or cancels one", async (t) => {
@@ -161,9 +161,7 @@ test("a queued start repeated under its request ID answers the same queued threa
 
 test("a planning thread's proposals become cards only a person answers, an accepted one becomes the person's item and queued thread, and the next message tells the thread", async (t) => {
   const s = await testApi(t, { pipeline: true, deployment });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: true } })).status, 200);
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Plan", planning: true, claude: "Plan it" })).status, 400, "a Claude worker cannot plan");
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Plan", planning: true, after: ["th-000000000000"] })).status, 400, "a planning thread starts now");

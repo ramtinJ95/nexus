@@ -1,8 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { main } from "./main.ts";
 import { setup } from "../test-support/cli-kit.ts";
@@ -10,6 +7,7 @@ import { loginStore, NoGithubIdentity } from "../control/logins.ts";
 import { githubLogins } from "../control/login-flows.ts";
 import { GithubRefreshRefused } from "../control/github-app.ts";
 import type { Person } from "../ids.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 const token = "sk-ant-oat01-made-up-0000";
 
@@ -39,8 +37,7 @@ test("login refuses a terminal's stdin, an empty one, and a kind it does not kno
 });
 
 test("nexus login github runs the GitHub App device flow in a terminal, polls to completion, and nexus logins names a broken GitHub login", async (t) => {
-  const storeDir = await mkdtemp(join(tmpdir(), "nexus-cli-ghapp-"));
-  t.after(() => rm(storeDir, { recursive: true, force: true }));
+  const storeDir = await tempDir("nexus-cli-ghapp-", t);
   const logins = loginStore(storeDir);
   let polls = 0;
   const ghLogins = githubLogins({
@@ -87,8 +84,7 @@ test("nexus login github runs the GitHub App device flow in a terminal, polls to
 });
 
 test("nexus login github surfaces a terminal 502 identity failure immediately without retrying into no-pending-sign-in", async (t) => {
-  const storeDir = await mkdtemp(join(tmpdir(), "nexus-cli-ghapp-idfail-"));
-  t.after(() => rm(storeDir, { recursive: true, force: true }));
+  const storeDir = await tempDir("nexus-cli-ghapp-idfail-", t);
   const logins = loginStore(storeDir);
   const ghLogins = githubLogins({
     logins,

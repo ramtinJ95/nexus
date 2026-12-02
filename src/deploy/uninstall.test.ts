@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { backupRoot } from "../control/backup.ts";
 import { etc, ports, prefix, stateDirs, unitDir, unitNames, users } from "../node-base/node-layout.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 const repo = resolve(import.meta.dirname, "../..");
 const gateway = `http://127.0.0.1:${ports.gateway}`;
@@ -16,8 +16,7 @@ const gateway = `http://127.0.0.1:${ports.gateway}`;
  * state in a file under `state` and logs each change it makes to `log`.
  */
 async function machine(t: TestContext, { controllers = [] as number[], booting = [] as number[], hiddenFor = 0, stopWait = 180, lateEntry = false } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-uninstall-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-uninstall-", t);
   const root = join(dir, "root");
   const state = join(dir, "state");
   const shims = join(dir, "bin");

@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { image, node, sharedProject, testApi } from "../test-support/api-kit.ts";
+import { node, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
 import { networkOptions } from "../pylon-vm/network.ts";
@@ -25,9 +25,7 @@ const aliceMcp = "alice-mcp-made-up-0000";
 async function shared(t: Parameters<typeof testApi>[0]) {
   let caller: WhoisAnswer = tailnet.alice;
   const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }) });
-  assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s, sharedProject);
   const start = async (who: WhoisAnswer) => {
     caller = who;
     const started = await s.call("POST", "/v1/threads", { project: "acme", title: `${who.UserProfile!.DisplayName}'s work`, claude: "work on it" });

@@ -1,14 +1,12 @@
 /** A start and a wake on a node whose pylons' filesystem is about to run out. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { BackendPylon, VmBackend } from "../backends/backend.ts";
 import type { ImageId, LiveHash, NodeName, PylonId } from "../ids.ts";
 import type { Job } from "../protocol/jobs.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import { runJob, type ProbeDeps } from "./run.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 const image = "img-000000000000" as ImageId;
 const pylonId = "pylon-disk" as PylonId;
@@ -23,8 +21,7 @@ const boot = (diskGiB: number): BootInputs => ({
 const spawn = (diskGiB: number): Job => ({ kind: "spawn", pylonId, boot: boot(diskGiB), live: { previews: [], overlay: [] }, liveHash: "h" as LiveHash });
 
 async function deps(t: import("node:test").TestContext, vm: BackendPylon["vm"] | "absent", storage: boolean) {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-run-disk-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-run-disk-", t);
   const calls: string[] = [];
   const backend = {
     storage: storage ? dir : null,

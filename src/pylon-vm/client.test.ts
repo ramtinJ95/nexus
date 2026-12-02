@@ -15,6 +15,7 @@ import { directory, scratchDirectory } from "./instance-layout.ts";
 import { identityOf, publishIdentity } from "./identity.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import { privateDirectory } from "./storage.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 type Inspection = { connected: boolean; status: { state: string } };
 
@@ -26,8 +27,7 @@ type Inspection = { connected: boolean; status: { state: string } };
  * real controller removes its controller.pid.
  */
 async function controller(t: TestContext) {
-	const root = await mkdtemp(join(tmpdir(), "nxc-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nxc-", t);
 	const name = "pylon-t1";
 	const dir = directory(root, "instances", name);
 	await privateDirectory(dir);
@@ -167,8 +167,7 @@ test("the start sweep keeps a directory whose controller.pid it cannot read or w
 });
 
 test("the start sweep works on many instances side by side, and sweeps both directories of one that owns a claimed standby's too", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nxc-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nxc-", t);
 	const at = new Date(Date.now() - 2 * 60 * 60_000);
 	const old = async (path: string) => {
 		await privateDirectory(path);
@@ -199,8 +198,7 @@ test("the start sweep works on many instances side by side, and sweeps both dire
 const spec = { resources: { cpus: 1, memoryGiB: 1 }, allowedHosts: [], secrets: {}, ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null };
 
 test("a launch lock that an interrupted sweep or launch left without an owner is taken by the next sweep and the next launch", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nxc-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nxc-", t);
 	const interrupted = async (instance: string, age: number) => {
 		const dir = directory(root, "instances", instance);
 		await privateDirectory(dir);
@@ -266,8 +264,7 @@ function holders(t: TestContext, { full = false } = {}): () => number {
 
 for (const disk of ["free", "full"] as const)
 	test(`sweeps that race over the same instances never hold a launch lock at once, never fail to take or release one, and leave none behind, on a ${disk} disk`, async (t) => {
-		const root = await mkdtemp(join(tmpdir(), "nxc-"));
-		t.after(() => rm(root, { recursive: true, force: true }));
+		const root = await tempDir("nxc-", t);
 		const errors = t.mock.method(console, "error", () => {});
 		const most = holders(t, { full: disk === "full" });
 		const dirs = await Promise.all(Array.from({ length: 20 }, async (_, i) => {
@@ -283,8 +280,7 @@ for (const disk of ["free", "full"] as const)
 	});
 
 test("a launch that ends on a full disk still releases its lock, so the next launch is not refused by the probe that is still running", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nxc-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nxc-", t);
 	const dir = directory(root, "instances", "pylon-full");
 	await privateDirectory(dir);
 	await saveJson(join(dir, "record.json"), { version: 1, name: "pylon-full", config: {}, createdAt: new Date().toISOString(), labels: {} });
@@ -309,8 +305,7 @@ test("a launch that ends on a full disk still releases its lock, so the next lau
 });
 
 test("a launch that recovers the lock of a launch that died releases it onto the dead launch's reserved directory, and leaves no directory beside the lock", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nxc-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nxc-", t);
 	const dir = directory(root, "instances", "pylon-orphaned");
 	await privateDirectory(dir);
 	await saveJson(join(dir, "record.json"), { version: 1, name: "pylon-orphaned", config: {}, createdAt: new Date().toISOString(), labels: {} });
@@ -328,8 +323,7 @@ test("a launch that recovers the lock of a launch that died releases it onto the
 
 /** An instance whose launch fails at its first write after it holds the lock, so no controller is spawned. */
 async function unlaunchable(t: TestContext, name: string) {
-	const root = await mkdtemp(join(tmpdir(), "nxc-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nxc-", t);
 	const dir = directory(root, "instances", name);
 	await privateDirectory(dir);
 	await saveJson(join(dir, "record.json"), { version: 1, name, config: {}, createdAt: new Date().toISOString(), labels: {} });
@@ -542,8 +536,7 @@ test("launches that race to recover a dead launch's lock and its dead recoverer 
 });
 
 test("the start sweep removes the old directories that killed takes left beside each launch lock, while it holds the lock, scratch directory or not", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nxc-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nxc-", t);
 	const leaky = async (name: string) => {
 		const dir = directory(root, "instances", name);
 		await privateDirectory(dir);
@@ -639,8 +632,7 @@ test("a recovery never leaves the lock an empty directory that another launch co
 
 for (const debug of ["exec", undefined])
 	test(`a controller the probe starts gets GONDOLIN_DEBUG only when the probe has it, ${debug === undefined ? "unset" : `set to ${debug}`}`, async (t) => {
-		const root = await mkdtemp(join(tmpdir(), "nxc-"));
-		t.after(() => rm(root, { recursive: true, force: true }));
+		const root = await tempDir("nxc-", t);
 		const dir = directory(root, "instances", "pylon-debug");
 		await privateDirectory(dir);
 		await saveJson(join(dir, "record.json"), { version: 1, name: "pylon-debug", config: {}, createdAt: new Date().toISOString(), labels: {} });

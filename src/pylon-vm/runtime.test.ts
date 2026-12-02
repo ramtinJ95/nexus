@@ -1,9 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bootSchema, type Action, type BootSpec, type SandboxRecord } from "./contracts.ts";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeVm, type WritePhase } from "./fake-vm.ts";
 import { execute } from "./guest.ts";
@@ -12,6 +11,7 @@ import { hookFailsBoot } from "../guest-contract.ts";
 import { holdsResume, hooksThenSetup, loadKvm, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { GuestProcesses } from "./processes.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 type Status = Awaited<ReturnType<Parameters<typeof reportResume>[0]["status"]>>;
 
@@ -70,8 +70,7 @@ test("setup reruns unless the disk holds this instance's own finished setup", ()
 });
 
 test("an intent reads back as the client wrote it, and any other shape is refused", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "nexus-intent-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nexus-intent-", t);
 	const intentOf = async (intent: object) => {
 		await writeFile(join(dir, "intent.json"), JSON.stringify(intent));
 		return readIntent(dir);
@@ -84,8 +83,7 @@ test("an intent reads back as the client wrote it, and any other shape is refuse
 });
 
 test("an intent written before setup was recorded on the disk is refused", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "nexus-intent-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nexus-intent-", t);
 	for (const intent of [{ prepare: false, fresh: false }, { prepare: false, fresh: false, setupError: "Setup exited 1" }, { prepare: false, fresh: true }]) {
 		await writeFile(join(dir, "intent.json"), JSON.stringify(intent));
 		await assert.rejects(readIntent(dir), `${JSON.stringify(intent)} was accepted`);
@@ -226,8 +224,7 @@ test("the serial console keeps the guest's console and QEMU's own lines, and dro
 
 /** A running instance on a fake VM whose file writes to paths `holds` names hold in `phase`. */
 async function runningOnAFakeVm(t: { after(fn: () => Promise<void>): void }, holds: RegExp, phase: WritePhase, fails?: (cmd: string) => boolean, hangs?: (cmd: string) => boolean) {
-	const dir = await mkdtemp(join(tmpdir(), "runtime-stop-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("runtime-stop-", t);
 	const fake = fakeVm((path) => (holds.test(path) ? phase : undefined), fails, hangs);
 	const record = { name: "pylon-a", createdAt: "2027-01-01T00:00:00.000Z", config: { diskGiB: 8, workspace: "/workspace" } } as SandboxRecord;
 	const spec = { resources: { cpus: 2, memoryGiB: 4 } } as BootSpec;
@@ -507,8 +504,7 @@ test("sandboxOptionsFor omits QEMU-only flags for krun and enables quiet fast bo
 });
 
 test("qcow2VirtualSizeBytes and rootfsOptionsFor skip redundant resize when resumed disk already meets diskGiB", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "qcow2-size-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("qcow2-size-", t);
 	const disk = join(dir, "disk.qcow2");
 	const header = Buffer.alloc(64);
 	header.write("QFI\xfb", 0, "latin1");

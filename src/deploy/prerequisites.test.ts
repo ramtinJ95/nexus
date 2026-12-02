@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { ports } from "../node-base/node-layout.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 
@@ -374,8 +374,7 @@ main --admit macbook`);
 });
 
 test("only root on a machine with a control plane mints a join token, from the control plane's release", async (t) => {
-  const prefix = await mkdtemp(join(tmpdir(), "nexus-mint-"));
-  t.after(() => rm(prefix, { recursive: true, force: true }));
+  const prefix = await tempDir("nexus-mint-", t);
   const mint = (m: Machine, more = "") => bash(`. "$1/deploy/install.sh"; ${stubs(m)} prefix=${prefix}
 node() { echo "node \${*//"$prefix"/<prefix>}" >&2; }
 main --join-token ${more}`);
@@ -477,8 +476,7 @@ main --check`);
 });
 
 test("--check runs src/deploy/installed.ts on the prefix and config directory, and says how to see why when it fails", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-check-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-check-", t);
   await mkdir(join(dir, "opt/deployer/roles"), { recursive: true });
   await writeFile(join(dir, "opt/deployer/roles/probe"), "");
   await mkdir(join(dir, "etc"));
@@ -503,8 +501,7 @@ main --check`);
 });
 
 test("every listener on a port is named, so a foreign one beside Nexus's own is a miss", async (t) => {
-  const proc = await mkdtemp(join(tmpdir(), "nexus-proc-"));
-  t.after(() => rm(proc, { recursive: true, force: true }));
+  const proc = await tempDir("nexus-proc-", t);
   await mkdir(join(proc, "11"));
   await writeFile(join(proc, "11/cgroup"), "0::/system.slice/nexus-control.service\n");
   await mkdir(join(proc, "22"));

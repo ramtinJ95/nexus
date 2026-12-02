@@ -1,11 +1,11 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import fs, { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parseLoadavg, parseMeminfo, parseResident, parseStat, readNodeHealth } from "./host.ts";
 import type { NodeName, PylonId } from "../ids.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 const fixtures = new URL("../fixtures/host/", import.meta.url).pathname;
 const node = "rj-firebat" as NodeName;
@@ -24,8 +24,7 @@ test("each host source parses from its file: /proc/loadavg, /proc/meminfo, a pro
 });
 
 test("node health reads hwmon's sensors over the thermal zones, and each pylon's process tree over the sample", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "nexus-host-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir("nexus-host-", t);
   await cp(join(fixtures, "hwmon"), root, { recursive: true });
   // The sample takes 2 s, though it asked for 1, and the controller and QEMU use 2 CPU-seconds in it. The helper exits.
   let clock = 0;
@@ -89,8 +88,7 @@ test("a sensor its driver keeps busy, or one it cannot read, is left out and the
 });
 
 test("a pylon's process that exits mid-read, or whose files refuse, is not counted, and the rest of the tree is", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "nexus-host-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir("nexus-host-", t);
   await cp(join(fixtures, "hwmon"), root, { recursive: true });
   failReads(t, root, { "proc/4122/status": "ESRCH", "proc/4200/stat": "EACCES" });
   let clock = 0;
@@ -106,8 +104,7 @@ test("a pylon's process that exits mid-read, or whose files refuse, is not count
 });
 
 test("a pylon whose controller cannot be read at the end of the sample is not listed, though its children can be", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "nexus-host-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir("nexus-host-", t);
   await cp(join(fixtures, "hwmon"), root, { recursive: true });
   failReads(t, root, { "proc/4100/status": "ESRCH" });
   let clock = 0;
