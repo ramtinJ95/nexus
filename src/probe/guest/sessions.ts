@@ -23,6 +23,7 @@ import type { CommandResult, InterruptClaudeOutcome } from "../../protocol/comma
 import { inlinePromptChars, messageFile, messagePointer, promptFile, promptPointer } from "../../protocol/commands.ts";
 import { nonEmpty, parseJson } from "../../parse.ts";
 import { shellQuote } from "../../shell.ts";
+import { boundedMap } from "../../bounded-map.ts";
 import { claudeCode, launchers, type Launcher } from "./launchers.ts";
 import { agentKinds, claudeSessionId, sessionHarnessSchema, type SessionHarness } from "../../protocol/agent-kinds.ts";
 import { callTimeoutMs, coreStartMs, coreViewer, ensureCore } from "../../guest-contract.ts";
@@ -172,9 +173,15 @@ async function resumeInPlace(guest: Guest, address: string, session: InPlace & S
   const agent = launchers[session.harness];
   const read = () => core(guest, "terminal.get", { terminal: address }).then((t) => notInPlace(t, session),
     (err: unknown) => err instanceof CoreError && err.kind === "not_found" ? `${address} is gone` : `${address} could not be read: ${(err as Error).message}`);
+  if (agent === null) return { refused: "a shell is no agent" };
+  // The launch's arguments are made while the first read runs, and dropped, failure and all, if it refuses. Making them
+  // types nothing: it reads the agent's history and, for a caller that has not, seeds the agent, as the start in a new
+  // terminal a refusal leads to does anyway.
+  const launch = launchArgs(guest, agent, { ...session, resume: session.harnessSessionId ?? undefined });
+  launch.catch(() => undefined);
   const before = await read();
-  if (agent === null || before !== null) return { refused: before ?? "a shell is no agent" };
-  const { args } = await launchArgs(guest, agent, { ...session, resume: session.harnessSessionId! });
+  if (before !== null) return { refused: before };
+  const { args } = await launch;
   const refused = await read();
   if (refused !== null) return { refused };
   const line = `exec ${launchArgv(agent, args).map(shellQuote).join(" ")}`;
@@ -649,37 +656,37 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
     ? records.filter((other) => other.harness === r.harness && other.harnessSessionId === r.harnessSessionId) : [r];
   const kept = (r: SessionRecord) => r === (recordsOf(r).find((other) => claimed.has(other)) ?? recordsOf(r)[0]);
   // One seed before the starts serves them all. A seed that fails fails only the sessions of its agent.
-  const seeds = new Map<Launcher["seed"], Error | null>();
-  for (const r of records) {
-    const seed = launchers[r.harness]?.seed;
-    if (seed !== undefined && !claimed.has(r) && !seeds.has(seed)) seeds.set(seed, await seed(guest).then(() => null, (err: Error) => err));
-  }
+  const seedsToRun = new Set(records.flatMap((r) => claimed.has(r) ? [] : launchers[r.harness]?.seed ?? []));
+  const seeds = new Map<Launcher["seed"], Error | null>(await Promise.all([...seedsToRun].map(async (seed) => [seed, await seed(guest).then(() => null, (err: Error) => err)] as const)));
 
-  const outcomes: RelaunchOutcome[] = [];
-  for (const r of records) {
+  // The sessions start side by side, as each waits mostly on its agent's readiness. They share nothing a start of one
+  // could take from another: each record has a terminal address of its own, a live terminal answers for one record at
+  // most (claimed), and a one-terminal session starts from its kept record only.
+  const outcomes = await boundedMap(records, relaunchConcurrency, async (r): Promise<RelaunchOutcome> => {
     const live = claimed.get(r);
     const resume = r.harnessSessionId ?? undefined;
     try {
       if (!kept(r)) {
         if (live) await closeSession(guest, live.terminal);
-        outcomes.push({ record: r, result: "dropped", terminal: live?.terminal ?? null });
-      } else if (live) {
-        outcomes.push({ record: r, result: "present", terminal: live.terminal });
-      } else {
-        const unseeded = seeds.get(launchers[r.harness]?.seed);
-        if (unseeded) throw unseeded;
-        const start = { harness: r.harness, title: r.title, cwd: r.cwd, seeded: true, ...(r.model === undefined ? {} : { model: r.model }), ...(resume === undefined ? {} : { resume }) };
-        const inPlace = launchers[r.harness] === null ? null : await resumeInPlace(guest, r.terminal, { ...start, harnessSessionId: r.harnessSessionId });
-        if (inPlace !== null && "terminal" in inPlace) outcomes.push({ record: r, result: "resumed-in-place", terminal: inPlace.terminal });
-        else outcomes.push({ record: r, result: "relaunched", terminal: await openSession(guest, start), notInPlace: inPlace?.refused ?? null });
+        return { record: r, result: "dropped", terminal: live?.terminal ?? null };
       }
+      if (live) return { record: r, result: "present", terminal: live.terminal };
+      const unseeded = seeds.get(launchers[r.harness]?.seed);
+      if (unseeded) throw unseeded;
+      const start = { harness: r.harness, title: r.title, cwd: r.cwd, seeded: true, ...(r.model === undefined ? {} : { model: r.model }), ...(resume === undefined ? {} : { resume }) };
+      const inPlace = launchers[r.harness] === null ? null : await resumeInPlace(guest, r.terminal, { ...start, harnessSessionId: r.harnessSessionId });
+      if (inPlace !== null && "terminal" in inPlace) return { record: r, result: "resumed-in-place", terminal: inPlace.terminal };
+      return { record: r, result: "relaunched", terminal: await openSession(guest, start), notInPlace: inPlace?.refused ?? null };
     } catch (err) {
-      outcomes.push({ record: r, result: "failed", terminal: err instanceof LaunchStalled ? err.terminal : null, message: (err as Error).message });
+      return { record: r, result: "failed", terminal: err instanceof LaunchStalled ? err.terminal : null, message: (err as Error).message };
     }
-  }
+  });
   await Promise.all([recordOutcomes(guest, file, outcomes), removeLeftovers(guest)]);
   return outcomes;
 }
+
+/** How many sessions a wake starts at once. Each holds one Core call at a time, far below what the guest runs at once. */
+const relaunchConcurrency = 4;
 
 /**
  * The live terminals once the core gave each kept one `waitsFor` accepts whose program it lost a shell, or after
@@ -702,11 +709,8 @@ async function restored(guest: Guest, waitsFor: (t: Terminal) => boolean, within
  */
 async function removeLeftovers(guest: Guest): Promise<void> {
   const all = await core(guest, "terminal.list", { all: true }).catch(() => ({ terminals: [] }));
-  for (const t of all.terminals) {
-    if (t.labels[harnessLabel] === undefined || t.address.includes("/")) continue;
-    if (t.state === "finished") await core(guest, "terminal.rm", { terminal: t.address }).catch(() => undefined);
-    else if (liveTerminal(t) === null) await remove(guest, t.address).catch(() => undefined);
-  }
+  const leftovers = all.terminals.filter((t) => t.labels[harnessLabel] !== undefined && !t.address.includes("/") && (t.state === "finished" || liveTerminal(t) === null));
+  await boundedMap(leftovers, relaunchConcurrency, (t) => (t.state === "finished" ? core(guest, "terminal.rm", { terminal: t.address }) : remove(guest, t.address)).then(() => undefined, () => undefined));
 }
 
 /** Each record now names the terminal it is in, so a failure is recorded once, at the terminal it left. */
