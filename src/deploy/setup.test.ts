@@ -14,7 +14,6 @@ import { parseConfig } from "../control/main.ts";
 import { loginStore } from "../control/logins.ts";
 import { peopleOf } from "../control/people.ts";
 import type { Person } from "../ids.ts";
-import { defaultHarnessModel } from "../protocol/models.ts";
 import { parseProbeConfig } from "../probe/config.ts";
 import { parseControlPlane } from "./control-plane.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";

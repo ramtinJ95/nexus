@@ -14,7 +14,7 @@ import type { PortRange, Thread } from "./thread-store.ts";
 import { addThread, seedRegistry, claudeWorkerAt, observeNode } from "../test-support/registry-kit.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskMs, desiredPhase, envelope, ingest as realIngest } from "./reconcile.ts";
-import type { CheckpointId, ImageId, JobId, LiveHash, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { CheckpointId, ImageId, JobId, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import { peopleOf } from "./people.ts";
 import type { Job, JobEnvelope, JobErrorCode, JobStatus, SubmitReply } from "../protocol/jobs.ts";
 import type {
@@ -1257,7 +1257,10 @@ test("a spawn that fails does not mark its pylon booted, and one that succeeds d
   await until("the failure is folded in", () => registry.threads.pylon(thread.pylonId)!.attempts.count === 1);
   assert.equal(registry.threads.pylon(thread.pylonId)!.bootedAt, undefined);
   assert.equal(registry.threads.thread(thread.id)!.awaitingFirstBoot, true);
+  // The retry waits out the first backoff, 5 s after the failure.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 5_000 });
   await until("the spawn is retried", () => fake.running().length === 1, 30_000);
+  t.mock.timers.reset();
   fake.finish(fake.running()[0]!);
   await until("the boot is folded in", () => registry.threads.pylon(thread.pylonId)!.bootedAt !== undefined);
   assert.equal(registry.threads.thread(thread.id)!.awaitingFirstBoot, undefined);

@@ -69,7 +69,7 @@ test("a new session in the worker's terminal after /clear replies when its turn 
 });
 
 test("a Claude run by hand after a failed launch replies when its turn ends", async (t) => {
-  const { report, row, registry, thread } = await claudeThread(t, "claude exited");
+  const { report, row } = await claudeThread(t, "claude exited");
   report("session.turn-started", "by-hand");
   report("session.turn-ended", "by-hand");
   assert.notEqual((await row()).lastReplyAt, null);

@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 import { link, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { answerDelivered, answerExits, maxAsksBytes, type AskAnswer } from "./nexus-contract.ts";
+import { answerExits, maxAsksBytes, type AskAnswer } from "./nexus-contract.ts";
 import { startTime } from "./nexus-heartbeat.ts";
 
 /** An ask whose hook waits, as `nexus-claude-hook asks` prints it: the call and its input as Claude gave it. */

@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { coreCall } from "../probe/guest/core.ts";
-import { deadPort, freePort } from "../test-support/kit.ts";
+import { deadPort, freePort, tempDir } from "../test-support/kit.ts";
 import { checkoutDir, home, servicesFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 import { bootHooks, diskSetup, resumeCommands } from "./pylon-boot.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
@@ -153,8 +153,7 @@ test("before a spawn reaches a container, its services, links and preview origin
 
 test("a container's services file is read by its stamp, a missing one declares no services, and one the container cannot read or a failed step fails with the exit code and the output", async (t) => {
   const docker = await fakeDocker(t);
-  const dir = await mkdtemp(join(tmpdir(), "nexus-docker-services-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-docker-services-", t);
   const guest = dockerServiceGuest(pylon);
   t.after(() => guest.close());
   const services = new GuestServices(guest, dir, servicesFile, checkoutDir, "user", {});
@@ -401,8 +400,7 @@ test("a checkpoint's sessions label is parsed, and one that does not parse is re
 
 test("the artifact store drops a bundle a start put, with no docker rmi, and still refuses an image", async (t) => {
   const docker = await fakeDocker(t);
-  const dir = await mkdtemp(join(tmpdir(), "nexus-docker-artifacts-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-docker-artifacts-", t);
   const backend = createDockerBackend({ images, labels: { "nexus.test": "drop" }, artifacts: dir });
   const archive = gzipSync(JSON.stringify({ files: [] }));
   const id = "bnd-0123456789ab" as BundleId;

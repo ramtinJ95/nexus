@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { StatementSync } from "node:sqlite";
-import { request } from "node:http";
 import { itemThread, type PipelineItem } from "../pipeline.ts";
 import type { QueuedThread } from "../../contract/threads.ts";
 import type { Thread } from "../thread-store.ts";
@@ -19,7 +18,7 @@ import type { ReviewLoop } from "../review.ts";
 import type { HoldsQuestion } from "../questions.ts";
 import type { Judgment } from "../judgment-store.ts";
 import type { AgentCall } from "../agent-usage.ts";
-import { requestIds, type ImageId, type ItemId, type JobId, type NodeName, type ProjectId, type PylonId, type TailnetNodeId, type ThreadId } from "../../ids.ts";
+import { requestIds, type ImageId, type ItemId, type NodeName, type ProjectId, type PylonId, type TailnetNodeId, type ThreadId } from "../../ids.ts";
 import type { ServiceFact } from "../../protocol/observations.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
 import { recordingHealth, sampleOf } from "../node-metrics.ts";
@@ -27,7 +26,7 @@ import { defaultProjectResources } from "../project.ts";
 import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
 import { parseRecord, transcriptStart, type ClaudeConversation, type ClaudeEntry } from "../claude-transcript.ts";
-import { runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
+import { callText, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
 import { claudeItems, conversationItems, imagePaths } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
 import type { PromptSenders } from "../inbox.ts";
@@ -51,28 +50,10 @@ const project = (id: string) => ({
 const image = testImage();
 const capacity = testCapacity();
 
-interface Reply { status: number; headers: Record<string, string | string[] | undefined>; text: string }
-
 async function setup(t: TestContext, options: TestApiOptions = {}) {
   const api = await testApi(t, { pipeline: true, planning: false, allowed: new Set([laptop]), probes: new Map(), ...options });
   const { registry, fake, startThread } = api;
-  function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
-    return new Promise((resolve, reject) => {
-      const req = request({
-        // The API runs on this event loop, so a pooled socket idle past its keep-alive timeout can be reused before
-        // either side's timer runs, and the server then resets it. A connection per call has nothing to reuse.
-        host: "127.0.0.1", port: api.port, method, path, agent: false,
-        headers: { host: `127.0.0.1:${api.port}`, ...(method === "GET" ? {} : { "content-type": "application/json" }), ...headers },
-      }, (res) => {
-        let text = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk: string) => { text += chunk; });
-        res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, text }));
-      });
-      req.on("error", reject);
-      req.end(body === undefined ? undefined : JSON.stringify(body));
-    });
-  }
+  const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => callText({ host: "127.0.0.1", port: api.port, method, path, body, headers });
   async function start(projectId: string, title: string): Promise<Thread> {
     const res = await call("POST", "/v1/threads", { project: projectId, title });
     assert.equal(res.status, 201, res.text);
@@ -1062,12 +1043,6 @@ test("every page links Needs you with its count in the sidebar, and on a phone f
     assert.match(page, /<a class="icon-btn phone-only" href="\/#needs-you" aria-label="Needs you"/, path);
     assert.doesNotMatch(/<title>([^<]*)<\/title>/.exec(page)![1]!, /\d|Needs/, path);
   }
-});
-
-test("the dashboard has no Passkeys page and links to none", async (t) => {
-  const s = await seeded(t, {});
-  assert.equal((await s.call("GET", "/passkeys")).status, 404);
-  assert.doesNotMatch((await s.call("GET", "/")).text, /passkey/i);
 });
 
 test("a landing shows its steps as the review moves through them, until it lands or ends for the person", async (t) => {
@@ -2065,7 +2040,7 @@ test("the new-project form adds the project nexus project add would, and the API
   assert.deepEqual(JSON.parse(added.text), { ...project("acme"), resources: { cpus: 2, memoryGiB: 3, diskGiB: 10 } }, "the same project as the CLI's defaults");
   assert.equal(sidebarOf((await s.call("GET", "/")).text).text, "acme main", "the sidebar lists it with its branch");
 
-  const refusal = (res: Reply) => [res.status, (JSON.parse(res.text) as { error: string }).error];
+  const refusal = (res: { status: number; text: string }) => [res.status, (JSON.parse(res.text) as { error: string }).error];
   assert.deepEqual(refusal(await add("acme", node)), [409, "project acme exists"]);
   assert.deepEqual(refusal(await add("beta", "nowhere")), [400, "no node nowhere"]);
 

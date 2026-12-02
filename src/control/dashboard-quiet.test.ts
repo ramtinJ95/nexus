@@ -1,9 +1,8 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { request } from "node:http";
 import type { Thread } from "./thread-store.ts";
 import type { ImageId, NodeName, TailnetNodeId } from "../ids.ts";
-import { runningPylon, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
+import { callText, runningPylon, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 import { testApi } from "../test-support/api-kit.ts";
 
 const node = "rj-firebat" as NodeName;
@@ -17,21 +16,7 @@ async function seeded(t: TestContext) {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const api = await testApi(t, { pipeline: true, planning: false, allowed: new Set([laptop]), probes: new Map() });
   const { registry } = api;
-  function call(method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
-    return new Promise((resolve, reject) => {
-      const req = request({
-        host: "127.0.0.1", port: api.port, method, path, agent: false,
-        headers: { host: `127.0.0.1:${api.port}`, ...(method === "GET" ? {} : { "content-type": "application/json" }) },
-      }, (res) => {
-        let text = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk: string) => { text += chunk; });
-        res.on("end", () => resolve({ status: res.statusCode!, text }));
-      });
-      req.on("error", reject);
-      req.end(body === undefined ? undefined : JSON.stringify(body));
-    });
-  }
+  const call = (method: string, path: string, body?: unknown) => callText({ host: "127.0.0.1", port: api.port, method, path, body });
   const project = {
     id: "acme", repoUrl: "git@example.com:acme.git", defaultBranch: "main", defaultNode: node,
     resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,

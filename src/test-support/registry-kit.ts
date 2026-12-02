@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { testObservation } from "./kit.ts";
 import { newPylonRecord, type PylonRecord } from "../control/tick.ts";
-import { newThreadId, pylonIdOf, type LiveHash, type NodeName, type ProjectId, type PylonId, type TailnetNodeId, type ThreadId } from "../ids.ts";
+import { newThreadId, pylonIdOf, type LiveHash, type NodeName, type ProjectId, type TailnetNodeId, type ThreadId } from "../ids.ts";
 import type { RemoteProject } from "../control/project.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { WatchedPr } from "../control/pr-watch-store.ts";

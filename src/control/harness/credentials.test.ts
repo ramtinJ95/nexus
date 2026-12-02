@@ -1,14 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
 import { chatgptToken, harnessModels, openCredentials, requireModel } from "./credentials.ts";
+import { tempDir } from "../../test-support/kit.ts";
 
 async function credentialsPath(t: import("node:test").TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-credentials-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-credentials-", t);
   return join(dir, "harness-credentials.json");
 }
 

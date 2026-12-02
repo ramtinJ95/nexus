@@ -3,7 +3,6 @@
  * registry and the conversation record of it. The brief it started from, its turns, what it was asked, its pull
  * requests, each review round with its findings, its landing and deploy, and its archive.
  */
-import type { ThreadDetail } from "../wire.ts";
 import { isOpen } from "../questions.ts";
 import { isOpenStatus, keptPastDay } from "../reconcile.ts";
 import { blocks, findingsOf, reviewerApproved, type Review, type Round, type Verdict } from "../review-model.ts";

@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attachPathOf, attachTo, deployment, image, laptop, node, project, sharedProject, testApi } from "../test-support/api-kit.ts";
+import { attachPathOf, attachTo, deployment, laptop, node, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { addThread, observeNode } from "../test-support/registry-kit.ts";
 import { parseWhois, type TailnetCaller } from "../node-base/tailscaled.ts";
 import { operator, peopleOf } from "./people.ts";
-import type { ImageId, Person, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { Person, TailnetNodeId, ThreadId } from "../ids.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const bob = tailnet.bob.UserProfile!.LoginName as Person;
@@ -20,9 +20,7 @@ const carol = answer({ ...tailnet.bob, Node: { ...tailnet.bob.Node, StableID: "n
 async function shared(t: Parameters<typeof testApi>[0], options: Parameters<typeof testApi>[1] = {}) {
   let caller: TailnetCaller = answer(tailnet.alice);
   const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller, ...options });
-  await s.call("POST", "/v1/projects", sharedProject);
-  await s.call("POST", "/v1/images", image);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s, sharedProject);
   return { ...s, as(c: TailnetCaller) { caller = c; } };
 }
 
@@ -188,9 +186,7 @@ test("on a shared install an item becomes the thread of the person who approves 
 
 test("without people the operator owns every thread and a device on the allowlist starts it as before", async (t) => {
   const s = await testApi(t);
-  await s.call("POST", "/v1/projects", project);
-  await s.call("POST", "/v1/images", image);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   const r = await s.call("POST", "/v1/threads", { project: "acme", claude: "x" });
   assert.equal(r.status, 201);
   assert.equal(r.body.owner, operator);

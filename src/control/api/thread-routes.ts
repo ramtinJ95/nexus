@@ -22,7 +22,7 @@ const keepsAwake: OwnerPolicy = { role: "owner", action: "record activity on a t
 const keptStatuses = Object.keys({ active: true, idle: true, archived: true } satisfies Record<Exclude<ThreadStatus, "deleted">, true>) as ThreadStatus[];
 
 export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
-  const { lookup, thread, guard, wakeThread, rows, shown, open, registry, harness, startThread, agents, agentOf, deleteThread, starter, personAs, actsOn } = kit;
+  const { lookup, thread, guard, wakeThread, rows, shown, registry, harness, startThread, agents, agentOf, deleteThread, starter, personAs, actsOn } = kit;
 
   /**
    * The threads as the caller has seen them: with their own mark where they do not own the thread. A caller who is no

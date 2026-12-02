@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { coreHome, tempDir, unixSockets } from "../test-support/kit.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
-import { asUserIn, bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
+import { bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
 import { launchers } from "../probe/guest/launchers.ts";
 import { chatgptTokenGrant, ownerGrants, type SecretGrant } from "../protocol/secret-grants.ts";
 import { bundleParts } from "./owner-setup.ts";
@@ -63,9 +63,9 @@ test("a fresh clone and a template checkout fetch the pylon's branch and commit,
   await git(work, "commit", "--quiet", "--allow-empty", "-m", "head");
   await git(work, "push", "--quiet", "origin", "HEAD:main");
   const head = await git(work, "rev-parse", "HEAD");
-  // As the media branch that filled the disk: 32 MiB of random bytes that compress to nothing.
+  // As the media branch that filled the disk. Its size does not matter here, only that neither checkout fetches it.
   await git(work, "checkout", "--quiet", "--orphan", "pr-assets");
-  await run("sh", ["-c", `head -c 33554432 /dev/urandom > ${join(work, "assets.bin")}`]);
+  await run("sh", ["-c", `head -c 4096 /dev/urandom > ${join(work, "assets.bin")}`]);
   await git(work, "add", "assets.bin");
   await git(work, "commit", "--quiet", "-m", "assets");
   await git(work, "push", "--quiet", "origin", "HEAD:pr-assets");
@@ -311,7 +311,9 @@ test("the steps after the dotfiles pull are one hook that runs each in order, lo
   assert.equal(hooks.length, 2, "the dotfiles pull, then one hook for the rest");
   // The grant is there, and its placeholder is not, so both logins fail.
   // `errexit` as a login profile may set it.
-  const runAfter = (errexit = false) => run("bash", ["-c", `runuser() { bash ${errexit ? "-ec" : "-c"} "$4"; }; ${hooks[1]!}`], { env: { ...process.env, HOME: userHome, PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
+  // git writes its global config under XDG_CONFIG_HOME when a config is already there, so HOME alone would let the
+  // hook's git identity step overwrite the name and email of whoever runs the tests.
+  const runAfter = (errexit = false) => run("bash", ["-c", `runuser() { bash ${errexit ? "-ec" : "-c"} "$4"; }; ${hooks[1]!}`], { env: { ...process.env, HOME: userHome, XDG_CONFIG_HOME: join(userHome, ".config"), PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
     .then(({ stdout }) => ({ code: 0, lines: stdout.trim().split("\n") }), (err: { code: number; stdout: string }) => ({ code: err.code, lines: err.stdout.trim().split("\n") }));
 
   const failed = await runAfter();

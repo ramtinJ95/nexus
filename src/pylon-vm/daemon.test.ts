@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import http from "node:http";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -14,14 +13,14 @@ import { saveJson } from "../node-base/json-file.ts";
 import { publishIdentity, readIdentity } from "./identity.ts";
 import { directory, scratchDirectory } from "./instance-layout.ts";
 import { existsError, privateDirectory } from "./storage.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 const name = "pylon-t1";
 const spec = { resources: { cpus: 1, memoryGiB: 1 }, allowedHosts: [], secrets: {}, ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null };
 
 /** The real daemon.ts over an instance directory, with fake-runtime.ts in place of the VM, and its scratch directory made as a launch makes it. */
 async function launched(t: TestContext, instance = name, holdChmod = false) {
-	const root = await mkdtemp(join(tmpdir(), "nxd-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nxd-", t);
 	const dir = directory(root, "instances", instance);
 	await privateDirectory(dir);
 	await saveJson(join(dir, "record.json"), { version: 1, name: instance, config: {}, createdAt: new Date().toISOString(), labels: {} });

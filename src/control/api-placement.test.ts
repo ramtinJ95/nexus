@@ -10,7 +10,7 @@ import type { TemplateRecord } from "./templates.ts";
 import { stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 import type { NodeName, TailnetNodeId } from "../ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
-import { node, project, image, observeNode, testApi, withImage } from "../test-support/api-kit.ts";
+import { node, project, image, observeNode, testApi, withImage, seedApi } from "../test-support/api-kit.ts";
 import { refusedRetryMs } from "./queue.ts";
 
 test("--node auto boots the pylon on the node with the most memory left after it, and the thread records why", async (t) => {
@@ -250,9 +250,7 @@ test("a start that names a branch the remote does not have is refused before it 
 
 test("a pipeline item whose branch the remote does not have is held for the person, and the queue reads it again only after a wait or when the person starts it", async (t) => {
   const s = await testApi(t, { pipeline: true });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: true } })).status, 200);
   s.remoteReads(async (_, ref) => "branch" in ref && ref.branch === "feat/gone" ? null : { commit: "1".repeat(40), setupBlob: null });
   const item = (await s.call("POST", "/v1/items", { project: "acme", title: "Gone", message: "Build it.", branch: "feat/gone" })).body as { id: string };

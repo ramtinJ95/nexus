@@ -13,7 +13,7 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { judgmentsOnly, openHarnessHost, type HarnessHost, type HarnessHostOptions } from "./harness/host.ts";
 import { harnessModels } from "./harness/credentials.ts";
 import { peopleOf, type People } from "./people.ts";
-import { image, project, sharedProject, testApi } from "../test-support/api-kit.ts";
+import { project, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois, type TailnetCaller } from "../node-base/tailscaled.ts";
 import { tempDir } from "../test-support/kit.ts";
@@ -23,7 +23,7 @@ import { arcMigrations } from "./schema.ts";
 import { DatabaseSync } from "node:sqlite";
 import { chatgptTokenGrant, ownerGrants } from "../protocol/secret-grants.ts";
 import { heldSecrets } from "../protocol/observations.ts";
-import type { ImageId, Person, PylonId, ThreadId } from "../ids.ts";
+import type { Person, PylonId, ThreadId } from "../ids.ts";
 import { reviewLoop } from "./review.ts";
 import { reviewerCaller } from "./agent-protocol.ts";
 import { heard } from "./agent-conversation.ts";
@@ -84,9 +84,7 @@ async function recordedHarness(t: Parameters<typeof testApi>[0] & { after(fn: ()
 async function install(t: Parameters<typeof testApi>[0], host: HarnessHost, people: People) {
   let caller = answer(tailnet.alice);
   const s = await testApi(t, { ...people.shared ? { people, allowed: new Set(), whois: async () => caller } : {}, harness: people.shared ? judgmentsOnly(host) : host, queue: true, pipeline: true });
-  await s.call("POST", "/v1/projects", people.shared ? sharedProject : project);
-  await s.call("POST", "/v1/images", image);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s, people.shared ? sharedProject : project);
   return { ...s, as(c: TailnetCaller) { caller = c; } };
 }
 

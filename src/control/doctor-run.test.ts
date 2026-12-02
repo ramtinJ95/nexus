@@ -10,7 +10,7 @@ import { ModelsError, type Models } from "@earendil-works/pi-ai/models";
 import { harnessModels, loginState, openCredentials } from "./harness/credentials.ts";
 import { readBackupStatus, writeBackupStatus } from "./backup-status.ts";
 import { changesKeptMs, checkEveryMs, healthPasses, runDoctor, servedCertificate } from "./doctor-run.ts";
-import { healthView, type Check, type DoctorReport, type Status } from "./doctor-model.ts";
+import { healthView, type Check, type Status } from "./doctor-model.ts";
 import { addThread, observeNode, seedRegistry, testRegistry } from "../test-support/registry-kit.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
 

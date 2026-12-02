@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { addThread, claudeWorkerAt, observeNode, seedRegistry, testPr, testPylon, testRegistry, testReview, testThread, type PylonOptions } from "../test-support/registry-kit.ts";
 import { stoppedPylon, tempDir } from "../test-support/kit.ts";
-import { image, withThread } from "../test-support/api-kit.ts";
+import { withThread } from "../test-support/api-kit.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { retentionPass } from "./retention-pass.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";

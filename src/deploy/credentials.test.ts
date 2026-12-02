@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { access, appendFile, chmod, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, appendFile, chmod, mkdir, readFile, rename, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
@@ -9,7 +8,7 @@ import { parseConfig } from "../control/main.ts";
 import { harnessModels, openCredentials, requireModel } from "../control/harness/credentials.ts";
 import { harnessSignedIn, heldNames, provision, rotate, scripted, stores, system, type Answers, type FollowUp, type Host } from "./credentials.ts";
 import { heldSecrets } from "../protocol/observations.ts";
-import { snapshot } from "../test-support/kit.ts";
+import { snapshot, tempDir } from "../test-support/kit.ts";
 
 const exec = promisify(execFile);
 const repo = resolve(import.meta.dirname, "../..");
@@ -29,8 +28,7 @@ const accepted = () => new Response(JSON.stringify({ login: "octo-person", id: 1
 
 /** A machine after the role installers ran, under a temporary directory: control.json and probe.json, and secrets.env from the example. */
 async function machine(t: TestContext, role: "control" | "node", scan = githubScan, github: (init: RequestInit) => Promise<Response> = async () => accepted()) {
-  const root = await mkdtemp(join(tmpdir(), "nexus-credentials-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir("nexus-credentials-", t);
   const at = (path: string) => join(root, path);
   const put = async (path: string, text: string, mode: number) => {
     await mkdir(dirname(at(path)), { recursive: true });
@@ -258,8 +256,7 @@ test("a run that fails partway still says what the writes it made need", async (
 });
 
 test("root never follows a symlink when it sets a credential's owner and mode", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-credentials-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-credentials-", t);
   await writeFile(join(dir, "target"), "root's file\n", { mode: 0o600 });
   await symlink(join(dir, "target"), join(dir, "harness-credentials.json"));
   await assert.rejects(system.own(join(dir, "harness-credentials.json"), stores.harness), { code: "ELOOP" });

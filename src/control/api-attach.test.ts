@@ -220,26 +220,6 @@ test("a closing API drops an upgrade whose whois never returns after its wait", 
   assert.equal(await stalled, "dropped", "the upgrade's socket was dropped, not answered");
 });
 
-test("a terminal takes a place among the streams, and among its caller's share of them", async (t) => {
-  const s = await withThread(t, { attachTiming: fastAttach });
-  const [mine, theirs] = [await streamsAs(s, [laptop], `/v1/threads/${s.thread.id}/events`), await streamsAs(s, [phone], `/v1/threads/${s.thread.id}/events`)];
-  t.after(() => { for (const stream of mine) stream.close(); });
-  const refusal = async () => {
-    const extra = await attachTo(s.port, attachPathOf(s.thread.id));
-    assert.ok("status" in extra && extra.status === 503, JSON.stringify(extra));
-    return extra.body.error;
-  };
-  assert.equal(await refusal(), `${maxStreams} streams are open, the most this control plane serves at once`);
-  for (const stream of theirs) stream.close();
-  await until("the phone's streams gave their places back", () => s.fake.watching(s.thread.id) === maxStreamsPerCaller);
-  assert.equal(await refusal(), `${maxStreamsPerCaller} streams of ${laptop} are open, the most one caller holds at once`);
-  s.callAs(phone);
-  const a = await attachTo(s.port, attachPathOf(s.thread.id));
-  assert.ok("ws" in a, "another caller's terminal opens");
-  a.ws.close();
-  await a.closed;
-});
-
 test("an upgrade the API serves no WebSocket for is handled as an ordinary request", async (t) => {
   const s = await withThread(t);
   const upgrade = { connection: "upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
@@ -248,7 +228,7 @@ test("an upgrade the API serves no WebSocket for is handled as an ordinary reque
   assert.deepEqual(other, { status: 426, body: { error: "the attach route answers only a WebSocket upgrade", code: null, retryable: false } });
 });
 
-test("a GET of the attach route that does not upgrade answers the refusal the upgrade gets, which a browser's WebSocket cannot read", async (t) => {
+test("a terminal takes a place among the streams and among its caller's share of them, and a GET of the attach route that does not upgrade answers the refusal the upgrade gets, which a browser's WebSocket cannot read", async (t) => {
   const s = await withThread(t, { attachTiming: fastAttach });
   const [mine, theirs] = [await streamsAs(s, [laptop], `/v1/threads/${s.thread.id}/events`), await streamsAs(s, [phone], `/v1/threads/${s.thread.id}/events`)];
   t.after(() => { for (const stream of mine) stream.close(); });
@@ -261,6 +241,12 @@ test("a GET of the attach route that does not upgrade answers the refusal the up
   for (const stream of theirs) stream.close();
   await until("the phone's streams gave their places back", () => s.fake.watching(s.thread.id) === maxStreamsPerCaller);
   await refusedAlike(`${maxStreamsPerCaller} streams of ${laptop} are open, the most one caller holds at once`);
+  s.callAs(phone);
+  const other = await attachTo(s.port, attachPathOf(s.thread.id));
+  assert.ok("ws" in other, "another caller's terminal opens");
+  other.ws.close();
+  await other.closed;
+  s.callAs(laptop);
   mine.pop()!.close();
   await until("a closed stream frees its place", async () => (await s.call("GET", attachPathOf(s.thread.id))).status === 426);
   assert.equal((await s.call("GET", `/v1/threads/${s.thread.id}/attach?cols=0&rows=30`)).status, 400, "a bad query is refused as the upgrade refuses it");

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { installedProblems, type ReadDesired } from "./installed.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const commitA = "a".repeat(40), commitB = "b".repeat(40);
@@ -11,8 +11,7 @@ const releaseA = "aaaaaaaaaaaa", releaseB = "bbbbbbbbbbbb";
 
 /** An installed control plane and probe: both role links and deployer-current on release A, which runs this checkout's parsers. */
 async function machine(t: TestContext) {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-installed-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-installed-", t);
   const prefix = join(dir, "opt"), etc = join(dir, "etc");
   for (const [name, commit] of [[releaseA, commitA], [releaseB, commitB]] as const) {
     const release = join(prefix, "releases", name);

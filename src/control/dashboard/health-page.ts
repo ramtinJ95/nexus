@@ -1,5 +1,5 @@
 /** Renders the Health page: the latest pass of `nexus doctor`'s checks, each problem open, and the changes kept. */
-import { checkKey, healthView, worst, type Check, type DoctorReport } from "../doctor-model.ts";
+import { checkKey, healthView, worst, type DoctorReport } from "../doctor-model.ts";
 import { Html, html, dot, localAt, menu, state } from "./view.ts";
 import type { Context } from "./context.ts";
 import { layout, statusTone as tone } from "./shell.ts";

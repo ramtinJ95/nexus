@@ -7,8 +7,8 @@ import { turnGate } from "./drain.ts";
 import type { Thread } from "./thread-store.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { releaseOutcome, reportStates, type ReleaseReport } from "../protocol/deploy.ts";
-import type { ImageId, TailnetNodeId } from "../ids.ts";
-import { node, laptop, project, image, testApi, withThread, deployCommit, deployment, reporterHeaders } from "../test-support/api-kit.ts";
+import type { TailnetNodeId } from "../ids.ts";
+import { node, laptop, testApi, withThread, deployCommit, deployment, reporterHeaders, seedApi } from "../test-support/api-kit.ts";
 
 test("deploy defaults off, main resolves, and release records the authenticated caller", async (t) => {
   const off = await testApi(t);
@@ -63,9 +63,7 @@ test("anyone allowed reads the usage backfill and its dry run, only a deployer s
     deployment,
     usageBackfill: (registry) => usageBackfill({ registry, counter: { readWhole: () => assert.fail("nothing is read") }, wake: () => {}, intervalMs: 3_600_000, log: () => {} }),
   });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   const thread = (await s.call("POST", "/v1/threads", { project: "acme", title: "Old work" })).body as Thread;
   assert.equal((await s.call("POST", `/v1/threads/${thread.id}/archive`)).status, 200);
   assert.deepEqual(await s.call("GET", "/v1/usage/backfill"), {

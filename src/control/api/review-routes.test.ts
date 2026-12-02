@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { image, sharedProject, testApi } from "../../test-support/api-kit.ts";
+import { sharedProject, testApi, seedApi } from "../../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
 import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
-import type { ImageId, ThreadId } from "../../ids.ts";
+import type { ThreadId } from "../../ids.ts";
 import type { Question } from "../questions.ts";
 import type { ReviewLoop } from "../review.ts";
 import { peopleOf } from "../people.ts";
@@ -23,9 +23,7 @@ async function shared(t: Parameters<typeof testApi>[0]) {
   } as never as ReviewLoop;
   let caller = as(tailnet.alice);
   const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller, reviews });
-  await s.call("POST", "/v1/projects", sharedProject);
-  await s.call("POST", "/v1/images", image);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s, sharedProject);
   const alice = (await s.call("POST", "/v1/threads", { project: "acme", claude: "alice's" })).body.id as ThreadId;
   caller = as(tailnet.bob);
   const bob = (await s.call("POST", "/v1/threads", { project: "acme", claude: "bob's" })).body.id as ThreadId;

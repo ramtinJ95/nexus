@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { checkExistingControlPlane, parseControlPlane, parseWorkerConfig, readControlPlane, setControlPlane } from "./control-plane.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 const exec = promisify(execFile);
 const firebat = "nFirebat1CNTRL";
@@ -15,8 +15,7 @@ const token = "a".repeat(64);
 const firebatPlane = { tailnetNodeId: firebat, url: "http://100.64.0.2:7470/" };
 
 async function etc(t: TestContext, control?: unknown): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-control-plane-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-control-plane-", t);
   if (control !== undefined) await writeFile(join(dir, "control-plane.json"), JSON.stringify(control), { mode: 0o644 });
   return dir;
 }

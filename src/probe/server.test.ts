@@ -165,8 +165,7 @@ test("callers that are not the configured node get 403", async (t) => {
 });
 
 test("the probe trusts the control plane control-plane.json names, and no other", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-control-plane-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-control-plane-", t);
   const moved = "nMOVED" as TailnetNodeId;
   const controlPlaneFile = join(dir, "control-plane.json");
   await writeFile(controlPlaneFile, JSON.stringify({ tailnetNodeId: moved, url: "http://100.64.0.9:7470/" }));
@@ -679,8 +678,7 @@ test("a broken pylon's log tail and a failed job's log leave the node with the v
 });
 
 test("node health is the control plane's to read, read-only, with the backend's storage and its pylons' processes", { skip: process.platform !== "linux" && "node health reads Linux's /proc" }, async (t) => {
-  const storage = await mkdtemp(join(tmpdir(), "nexus-storage-"));
-  t.after(() => rm(storage, { recursive: true, force: true }));
+  const storage = await tempDir("nexus-storage-", t);
   const backend: VmBackend = { ...fakeBackend().backend, storage, processes: async () => [{ pylonId, pid: process.pid }] };
   const { base, client, callAs } = await setup(t, { backend });
   const health = await client.health();
@@ -698,8 +696,7 @@ test("node health is the control plane's to read, read-only, with the backend's 
 });
 
 test("the snapshot's capacity and node health report each filesystem Nexus writes to once, the pylons' first, and leave out a path that is absent", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "nexus-watched-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir("nexus-watched-", t);
   const [storage, artifacts] = [join(root, "pylons"), join(root, "artifacts")];
   await Promise.all([mkdir(storage), mkdir(artifacts)]);
   const { client } = await setup(t, { backend: { ...fakeBackend().backend, storage }, watched: [artifacts, join(root, "absent")] });
@@ -2248,8 +2245,7 @@ test("stalled controller RPCs cannot hold healthy pylon facts or pile up behind 
 });
 
 async function shutdownFile(t: import("node:test").TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-shutdown-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-shutdown-", t);
   return join(dir, "shutdown.json");
 }
 const recordIn = async (file: string): Promise<unknown> => JSON.parse(await readFile(file, "utf8"));
