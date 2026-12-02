@@ -330,4 +330,17 @@ export const migrations: readonly string[] = [
    UPDATE claude_workers SET turn_beat_at = coalesce((SELECT o.at FROM session_order o WHERE o.thread = claude_workers.thread AND o.session = claude_workers.turn_session), turn_at),
      turn_ended_at = CASE WHEN (SELECT o.kind FROM session_order o WHERE o.thread = claude_workers.thread AND o.session = claude_workers.turn_session) IN ('session.turn-started', 'session.heartbeat') OR coalesce(died_at, -1) >= turn_at THEN NULL ELSE turn_at END
      WHERE turn_at IS NOT NULL;`,
+  // Indexes for the lookups each loop pass, ingest and dashboard read make by a column other than a table's key, which
+  // otherwise scan the whole table. Applied again, each exists already.
+  `CREATE INDEX IF NOT EXISTS questions_thread ON questions (thread) WHERE thread IS NOT NULL;
+   CREATE INDEX IF NOT EXISTS questions_node ON questions (node) WHERE node IS NOT NULL;
+   CREATE INDEX IF NOT EXISTS pylons_node_id ON pylons (node, id);
+   CREATE INDEX IF NOT EXISTS pylons_node_submitted ON pylons (node, id) WHERE submitted IS NOT NULL;
+   CREATE INDEX IF NOT EXISTS threads_status_project ON threads (status, project, created_at, id);
+   CREATE INDEX IF NOT EXISTS threads_project_status ON threads (project, status, created_at, id);
+   CREATE INDEX IF NOT EXISTS judgments_thread ON judgments (thread, failure);
+   CREATE INDEX IF NOT EXISTS claude_workers_starting ON claude_workers (thread) WHERE state = 'starting';
+   CREATE INDEX IF NOT EXISTS nodes_tailnet_node_id ON nodes (tailnet_node_id);
+   CREATE INDEX IF NOT EXISTS templates_project ON templates (project, id);
+   CREATE INDEX IF NOT EXISTS thread_archives_unsettled ON thread_archives (archived_at, thread) WHERE usage_settled_at IS NULL;`,
 ];

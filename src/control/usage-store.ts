@@ -108,8 +108,9 @@ export function usageStore(db: Db, threads: {
   /** The pylon held to be read whole: a settle's, which goes first, or the running run's. */
   function usageHold(): UsageHold | null {
     if (settle !== null) return { by: "settle", thread: settle.thread, phase: settle.phase, since: settle.since };
-    const run = usageBackfill();
-    return run.state === "running" && run.current !== null ? { by: "run", ...run.current } : null;
+    // The run's one row alone, without the sums of its threads, as every step of the backfill asks.
+    const run = sql("SELECT thread, phase, since FROM usage_backfill WHERE state = 'running' AND thread IS NOT NULL").get();
+    return run === undefined ? null : { by: "run", thread: run.thread as ThreadId, phase: run.phase as UsageHold["phase"], since: run.since as number };
   }
 
   /**
@@ -208,6 +209,8 @@ export function usageStore(db: Db, threads: {
       };
     },
     usageBackfill,
+    /** Whether a run of the backfill is going, without the sums usageBackfill adds up. */
+    usageBackfillRunning: (): boolean => sql("SELECT 1 FROM usage_backfill WHERE state = 'running'").get() !== undefined,
     /** Every thread a run of the backfill listed, oldest thread first. */
     usageBackfillThreads,
     /**

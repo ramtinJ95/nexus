@@ -630,6 +630,21 @@ test("a pylon stuck up for reading holds the settles back only for the pause's t
   assert.ok(logs.some((m) => m.includes(`${stuck.pylonId} has been up for reading`)), "the pylon it stopped waiting for is logged");
 });
 
+test("an archived pylon another online node lists up holds no settle back while its own node shows it stopped or is offline", async (t) => {
+  for (const own of ["stopped", "offline"] as const) {
+    const registry = opened(t);
+    const moved = addThread(registry, n1, `moved, its node ${own}`);
+    const next = addThread(registry, n2, "next", "archived", false);
+    observe(registry, n1, [[moved.pylonId, "stopped"]]);
+    if (own === "offline") registry.nodes.markOffline(n1);
+    observe(registry, n2, [[moved.pylonId, "running"], [next.pylonId, "stopped"]]);
+    const { job, woken } = backfill(t, registry);
+    await settling(registry, next, "reading");
+    assert.deepEqual(woken, [n2], `its own node ${own}`);
+    await job.close();
+  }
+});
+
 test("a step that weighs several archives that wait for room reads their node's pylons once, not once for each archive", async (t) => {
   // One read of a node's room takes every pylon the node ever had, 100 ms on rj-firebat on 2026-11-15, and a step runs every 2 s.
   const registry = opened(t);
