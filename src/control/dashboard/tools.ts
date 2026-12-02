@@ -154,6 +154,24 @@ ${task !== undefined && html`<p class="t-task">Background task ${task.status}: $
 </details>`;
 }
 
+export const sameShots = (a: readonly Shot[] = [], b: readonly Shot[] = []) => a.length === b.length && a.every((shot, i) => shot.src === b[i]!.src && shot.label === b[i]!.label && shot.caption === b[i]!.caption);
+const sameRow = (a: ToolItem, b: ToolItem) => a.call.id === b.call.id && a.call.name === b.call.name && a.ms === b.ms && a.task === b.task && sameShots(a.images, b.images)
+  && (a.result.state === "done" && b.result.state === "done" ? a.result.output === b.result.output && a.result.isError === b.result.isError : a.result.state === b.result.state);
+/**
+ * Each finished call's row, by its arguments, which its transcript entry or message keeps for as long as the
+ * conversation does, so a stream of a long conversation renders each finished row once rather than on every frame. A
+ * row is kept only while what else it shows, its result, its time, its task and its images, stays the same.
+ */
+const rows = new WeakMap<object, { tool: ToolItem; row: Html }>();
+function toolRow(tool: ToolItem): Html {
+  if (tool.result.state === "running") return toolView(tool);
+  const kept = rows.get(tool.call.arguments);
+  if (kept !== undefined && sameRow(kept.tool, tool)) return kept.row;
+  const row = toolView(tool);
+  rows.set(tool.call.arguments, { tool, row });
+  return row;
+}
+
 /** How many actions a fold names before it counts the tools of the rest. */
 const phrasesShown = 3;
 
@@ -190,11 +208,22 @@ const foldOver = 5;
  * which is when the reader needs to see it.
  */
 export function stepsView(tools: readonly ToolItem[]): Html {
-  if (tools.length === 1) return html`<div class="tools">${toolView(tools[0]!)}</div>`;
+  // A run whose rows are all kept is the run it was, so it is kept too, by its first call's arguments.
+  const rows = tools.map(toolRow);
+  const kept = steps.get(tools[0]!.call.arguments);
+  if (kept !== undefined && kept.rows.length === rows.length && kept.rows.every((row, i) => row === rows[i])) return kept.steps;
+  const view = stepsOf(tools, rows);
+  steps.set(tools[0]!.call.arguments, { rows, steps: view });
+  return view;
+}
+const steps = new WeakMap<object, { rows: readonly Html[]; steps: Html }>();
+
+function stepsOf(tools: readonly ToolItem[], rows: readonly Html[]): Html {
+  if (tools.length === 1) return html`<div class="tools">${rows[0]}</div>`;
   const bad = tools.filter(failed).length;
   const running = tools.filter((t) => t.result.state === "running").length;
   return html`<details class="steps${bad > 0 && " has-bad"}" id="steps-${tools[0]!.call.id}"${(tools.length <= foldOver || bad > 0 || running > 0) && " open"}>
 <summary><span class="s-names">${stepsSummary(tools)}</span>${bad > 0 && html`<span class="s-bad">${bad} failed</span>`}${running > 0 && html`<span class="s-run"><span class="spin" aria-hidden="true"></span>${running} running</span>`}<span class="s-count">${tools.length} calls</span><span class="chev" aria-hidden="true">›</span></summary>
-<div class="tools">${tools.map(toolView)}</div>
+<div class="tools">${rows}</div>
 </details>`;
 }

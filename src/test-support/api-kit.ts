@@ -78,7 +78,8 @@ export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features"
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
   const { deployment, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, ...apiOptions } = options;
-  const registry = openRegistry(join(dir, `${randomUUID()}.db`), clock);
+  const db = join(dir, `${randomUUID()}.db`);
+  const registry = openRegistry(db, clock);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
@@ -183,7 +184,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     });
   }
   return {
-    registry, images, queue, plans, call, raw, woken, logged, joined, hosts, calls, commands, streams, reads, fake, startThread,
+    db, registry, images, queue, plans, call, raw, woken, logged, joined, hosts, calls, commands, streams, reads, fake, startThread,
     get api() { return api; }, get port() { return api.port; }, get httpsPort() { return api.httpsPort; }, close: () => api.close(),
     /** How many times the API asked whois: for every request, unless the test set a `callerTtlMs`. */
     requests: () => requests,

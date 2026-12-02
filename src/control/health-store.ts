@@ -41,6 +41,11 @@ export function healthStore(db: Db, appendEvent: AppendEvent, log: (message: str
     healthStates: (): HealthChange[] => latest(changes()),
     /** Newest first. */
     healthChanges: (): HealthChange[] => changes().reverse(),
+    /** healthStates and healthChanges together, from one read of the changes, as a page shows both. */
+    healthView(): { states: HealthChange[]; changes: HealthChange[] } {
+      const all = changes();
+      return { states: latest(all), changes: all.toReversed() };
+    },
     /**
      * Records each change, with the event the dashboard alerts on, and drops every change from before `keepSince`, in
      * ms, but one that set a problem still open and the newest. A problem that only got better keeps its seen mark, so

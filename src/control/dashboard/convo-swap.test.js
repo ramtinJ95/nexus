@@ -10,6 +10,7 @@ class FakeNode extends EventTarget {
   get nodeType() { return this.localName === "#text" ? 3 : this.localName === "#comment" ? 8 : this.localName === null ? 11 : 1; }
   get id() { return this.attributes.get("id") ?? ""; }
   get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
+  get lastChild() { return this.childNodes.at(-1) ?? null; }
   get isConnected() { return this.parentNode === null ? this === root : this.parentNode.isConnected; }
   get textContent() { return this.nodeType === 3 ? this.text : this.childNodes.filter((c) => c.nodeType !== 8).map((c) => c.textContent).join(""); }
   set textContent(text) {
@@ -119,6 +120,7 @@ Object.assign(globalThis, {
   EventSource: Object.assign(class extends EventTarget {
     readyState = 1;
     constructor(url) { super(); this.url = url; sources.push(this); }
+    close() { this.readyState = 2; }
   }, { OPEN: 1, CLOSED: 2 }),
   document: {
     visibilityState: "visible",
@@ -197,4 +199,46 @@ test("a reader up the conversation is told in words that more arrived, and not f
   assert.equal(jump.textContent, "New below, jump to latest", "the button says so in words, not by colour alone");
   jump.dispatchEvent(new Event("click"));
   assert.equal(jump.textContent, "Jump to latest", "following again resets the words");
+});
+
+test("a splice frame replaces the last blocks the server sent and the line that closes the region, and keeps the rest", () => {
+  end.toEnd();
+  send({ convo: `<p class="convo-meta">started</p><div class="msg">first reply</div><div class="tools">running</div>\n`, shows: "k11" });
+  const [meta, reply, running] = convo.childNodes;
+  send({ splice: [2, `<div class="tools">done</div><div class="msg">second reply</div>\n`], shows: "k12" });
+  assert.deepEqual(convo.childNodes.slice(0, 2), [meta, reply], "the blocks before the dropped ones are the same elements");
+  assert.equal(running.isConnected, false, "the dropped block is gone");
+  assert.deepEqual(convo.childNodes.map((n) => n.textContent), ["started", "first reply", "done", "second reply", "\n"], "the new blocks come before the closing line");
+
+  send({ splice: [1, `<div class="msg">third reply</div>\n`], shows: "k13" });
+  const blocks = [...convo.childNodes];
+  assert.equal(blocks.at(-2).textContent, "third reply", "a splice that drops only the closing line appends");
+  send({ convo: `<p class="convo-meta">started</p><div class="msg">first reply</div><div class="tools">done</div><div class="msg">second reply</div><div class="msg">third reply</div>\n`, shows: "k14" });
+  assert.deepEqual(convo.childNodes, blocks, "a whole region equal to the spliced one changes no block");
+});
+
+test("a whole frame that matches the region before a splice replaces what the splice added, as a stream opened again sends", () => {
+  const before = `<div class="msg">first reply</div>\n`;
+  send({ convo: before, shows: "k17" });
+  send({ splice: [1, `<div class="msg">queued</div>\n`], shows: "k18" });
+  assert.deepEqual(convo.childNodes.map((n) => n.textContent), ["first reply", "queued", "\n"]);
+  send({ convo: before, shows: "k17" });
+  assert.deepEqual(convo.childNodes.map((n) => n.textContent), ["first reply", "\n"], "the queued message the server no longer shows is gone");
+});
+
+test("a splice frame the region does not match, or that drops nothing, opens the stream again, which sends the region whole", () => {
+  send({ convo: `<div class="msg">first reply</div>`, shows: "k15" });
+  const before = [...convo.childNodes];
+  const source = sources.at(-1);
+  send({ splice: [2, `<div class="msg">next</div>\n`], shows: "k16" });
+  assert.deepEqual(convo.childNodes, before, "a region with fewer nodes than the frame drops is left as it is");
+  assert.equal(source.readyState, EventSource.CLOSED, "the stream is closed");
+  assert.notEqual(sources.at(-1), source, "and another opened");
+  assert.equal(sources.at(-1).url, source.url);
+
+  const reopened = sources.at(-1);
+  send({ splice: [0, `<div class="msg">next</div>\n`], shows: "k19" });
+  assert.deepEqual(convo.childNodes, before, "a splice that drops nothing, not even the closing line, is left out too");
+  assert.equal(reopened.readyState, EventSource.CLOSED);
+  assert.notEqual(sources.at(-1), reopened);
 });

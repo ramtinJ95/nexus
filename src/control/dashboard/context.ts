@@ -65,6 +65,8 @@ export interface Context {
   stage(id: ThreadId): { phase: ItemPhase; at: Step };
   /** The review of the builder thread `id`. */
   review(id: ThreadId): Review | null;
+  /** What the thread is to the work, work-model.ts `threadRole`. */
+  role(thread: Thread): Role;
 }
 
 export interface HomeView { offline: ReadonlySet<NodeName>; role(thread: Thread): Role }
