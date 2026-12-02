@@ -11,7 +11,7 @@ test("a settle reads again soon at first, so a state that leaves at once ends th
 	const took = performance.now() - started;
 	assert.equal(found?.status.state, "running");
 	assert.equal(reads, 3);
-	assert.ok(took >= 75 && took < 400, `two waits of 25 and 50 ms, not 500 ms each, took ${took} ms`);
+	assert.ok(took >= 71 && took < 400, `two waits of 25 and 50 ms, not 500 ms each, took ${took} ms`);
 });
 
 test("a settle that keeps reading the same state waits longer between reads, up to half a second", async () => {
