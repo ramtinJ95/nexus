@@ -570,13 +570,19 @@ test("an update for one pylon reads that instance alone, with its owner's value,
   assert.deepEqual(asked.sort(), [["pylon-alice", false], ["pylon-other1", false], ["pylon-other2", false]], "a node-wide update reads every running pylon's value as the node's");
 });
 
-test("an update for one pylon whose controller is not running sends nothing, and one whose update fails is reported", async () => {
-  const { backend, instances } = await backendWith({ secrets: { value: () => "ghp_new", names: () => ["GH_TOKEN"] } });
-  const stopping = await fakeController(await leftInstance(instances, "pylon-stopping", "stopping"), "pylon-stopping");
+test("an update for one pylon reads its value only once its controller answers running, and one whose update fails is reported", async () => {
+  // Read after the inspect, an update that waited on it never sends a value a later update already replaced.
+  const inspectsAtRead: number[] = [];
+  let stopping: Awaited<ReturnType<typeof fakeController>> | undefined;
+  const { backend, instances } = await backendWith({ secrets: { value: () => (inspectsAtRead.push(stopping?.inspects() ?? -1), "ghp_new"), names: () => ["GH_TOKEN"] } });
+  stopping = await fakeController(await leftInstance(instances, "pylon-stopping", "stopping"), "pylon-stopping", () => ({ held: true }));
   stopping.state.current = "stopping";
   await fakeController(await leftInstance(instances, "pylon-failing", "running"), "pylon-failing", () => { throw new Error("Sandbox is stopping, so update-secret waits until it runs again"); });
   assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-stopping" as PylonId, signal()), []);
-  assert.deepEqual([stopping.inspects(), stopping.actions], [1, []]);
+  assert.deepEqual([stopping.inspects(), stopping.actions, inspectsAtRead], [1, [], []], "a stopping pylon is inspected, and neither read nor sent a value");
+  stopping.state.current = "running";
+  await backend.updateSecret("GH_TOKEN", "pylon-stopping" as PylonId, signal());
+  assert.deepEqual(inspectsAtRead, [2], "the value is read after the controller answered");
   assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-failing" as PylonId, signal()), [{ pylonId: "pylon-failing", reason: "Sandbox is stopping, so update-secret waits until it runs again" }]);
 });
 
@@ -1002,7 +1008,7 @@ test("a wake from a disk that recorded its own setup reads none of the owner's b
   assert.deepEqual(woken, [["pylon-recorded", 0], ["pylon-first-wake", 1], ["pylon-settled", 1]]);
 });
 
-test("the backend sweeps the scratch directories no controller owns as it is created, before any action, and a failed sweep stops none", async () => {
+test("the backend removes an old scratch directory no controller owns as it is created, before any action, and a failed sweep stops none", async () => {
   const stateRoot = join(scratch, `state-${roots++}`);
   const left = join(stateFiles(stateRoot).scratch, "0123456789ab");
   await mkdir(left, { recursive: true, mode: 0o700 });
@@ -1259,16 +1265,6 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
   const log = await readFile(join(dir, "controller.log"), "utf8");
   assert.match(log, /controller \d+ started for pylon-retry/);
   assert.ok(log.indexOf("stopped old controller") < log.indexOf("started for pylon-retry"));
-});
-
-test("the backend's first action removes an old scratch directory no controller owns", async () => {
-  const { backend, stateRoot } = await backendWith();
-  const left = join(stateRoot, "tmp", "0123456789ab");
-  await mkdir(left, { recursive: true });
-  const hoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
-  await utimes(left, hoursAgo, hoursAgo);
-  assert.deepEqual(await backend.list(), []);
-  assert.equal(existsSync(left), false);
 });
 
 test("an ordinary resume reuses a healthy controller and its boot time", async () => {

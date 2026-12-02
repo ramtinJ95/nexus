@@ -697,12 +697,13 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       };
       if (only !== null) {
         // One pylon's update reads that instance alone, as list() would: one with no control socket has no controller, so
-        // it is not running, and neither is one whose controller does not answer an inspect within 1.5 s.
+        // it is not running, and neither is one whose controller does not answer an inspect within 1.5 s. The value is read
+        // after the inspect, so an update that waited on it never sends a value a later update already replaced.
         if (!pylonIdSchema.safeParse(only).success || !existsSync(instanceFiles(instanceDir(only)).socket)) return [];
-        const value = options.secrets.value(secret, only, true);
-        if (value === undefined) return [];
         const instance = await inspect(only, AbortSignal.timeout(1500)).catch(() => null);
-        return instance?.status.state === "running" ? update(only, value) : [];
+        if (instance?.status.state !== "running") return [];
+        const value = options.secrets.value(secret, only, true);
+        return value === undefined ? [] : update(only, value);
       }
       const instances = await sandbox({ action: "list", kind: "instances" });
       const failures = await Promise.all(instances.filter((instance) => instance.status.state === "running").map(async ({ name }) => {
