@@ -26,6 +26,7 @@ import { imageEnv, pylonGuest, type Sandbox } from "./pylon-guest.ts";
 import { saveJson } from "../../node-base/json-file.ts";
 import { retryStopDeadlines, scratchSweepAgeMs } from "../../pylon-vm/client.ts";
 import { stateFiles } from "../../pylon-vm/instance-layout.ts";
+import { rotateLog } from "../../pylon-vm/log-rotation.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../ids.ts";
@@ -1008,16 +1009,18 @@ test("a wake from a disk that recorded its own setup reads none of the owner's b
     if (path === archive) reads++;
     return (original as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
   });
-  // Stands in for the hook, which runs only in a booted guest: the log gains its line once the wake has measured the
-  // log, so the line is this boot's.
+  // Stands in for the boot, whose hook runs only in a booted guest: `duringBoot` writes the log once the wake has marked
+  // it, which it does last by reading its rotated copy, so what it writes is this boot's.
   const hookLine = `own setup: bundle ${bundle.id} of alice@example.com could not be applied: ${bundlePartsMissing}\n`;
-  let failsHook: string | null = null;
+  let duringBoot: { copy: string; write: (log: string) => Promise<void> } | null = null;
   const originalStat = fs.stat;
   t.mock.method(fs, "stat", async (path: unknown, ...rest: unknown[]) => {
-    const stats = await (originalStat as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
-    if (path === failsHook) {
-      failsHook = null;
-      await appendFile(path as string, hookLine);
+    const stats = (originalStat as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
+    await stats.catch(() => {});
+    if (duringBoot !== null && path === duringBoot.copy) {
+      const { write } = duringBoot;
+      duringBoot = null;
+      await write((path as string).slice(0, -".1".length));
     }
     return stats;
   });
@@ -1037,25 +1040,37 @@ test("a wake from a disk that recorded its own setup reads none of the owner's b
   }
   assert.deepEqual(woken, [["pylon-recorded", 0], ["pylon-first-wake", 1], ["pylon-settled", 1]]);
   // A disk whose unpacked copy something inside the pylon removed fails the boot as the hook says, and the same wake
-  // boots once more with the parts. The hook's line from an earlier boot is no reason to. Here every boot fails at Gondolin.
+  // boots once more with the parts. The hook's line from an earlier boot is no reason to, in the log or its rotated copy.
+  // A rotation during the boot copies the log, so its lines are in the copy past the mark and then in the emptied log,
+  // which may grow past the mark again. Here every boot fails at Gondolin.
   const retried = /wake: the disk holds no unpacked copy of bundle bnd-00000000abcf, so the boot is tried again with its parts/;
-  for (const [pylonId, now] of [["pylon-earlier-line", false], ["pylon-removed-copy", true]] as const) {
+  const rotate = (log: string) => rotateLog(log, { maxBytes: 0, kept: 2 }).then(() => {});
+  const cases = {
+    "pylon-earlier-line": null,
+    "pylon-hook-line": (log: string) => appendFile(log, hookLine),
+    "pylon-rotated-regrown": async (log: string) => {
+      await rotate(log);
+      await appendFile(log, hookLine + "a later line\n".repeat(400));
+    },
+    "pylon-hook-rotated": async (log: string) => {
+      await appendFile(log, hookLine);
+      await rotate(log);
+      await appendFile(log, "a later line\n");
+    },
+  };
+  const outcomes: [string, number, boolean][] = [];
+  for (const [pylonId, write] of Object.entries(cases)) {
     const dir = await leftInstance(instances, pylonId, "stopped");
     await writeFile(join(dir, "status.json"), JSON.stringify({ name: pylonId, state: "stopped", setupRecorded: true }));
-    // The log an earlier boot wrote, holding the hook's line only where that boot failed as this one may.
-    await writeFile(join(dir, "controller.log"), now ? "an earlier boot's line\n" : hookLine);
-    if (now) failsHook = join(dir, "controller.log");
+    await writeFile(join(dir, "controller.log"), "an earlier boot's line\n".repeat(20) + (write === null ? hookLine : ""));
+    await writeFile(join(dir, "controller.log.1"), hookLine);
+    if (write !== null) duringBoot = { copy: join(dir, "controller.log.1"), write };
     const before = reads;
     await assert.rejects(backend.ensureRunning(bootOf(pylonId, { ownerSetup: { person: "alice@example.com", files: [], bundle } }), live, AbortSignal.timeout(60_000)));
-    const log = await readFile(join(dir, "controller.log"), "utf8");
-    if (now) {
-      assert.equal(reads - before, 1, "the second boot alone reads the parts, and no third boot follows");
-      assert.match(log, retried);
-    } else {
-      assert.equal(reads - before, 0, "a line an earlier boot left is not this boot's failure");
-      assert.doesNotMatch(log, retried);
-    }
+    outcomes.push([pylonId, reads - before, retried.test(await readFile(join(dir, "controller.log"), "utf8"))]);
   }
+  // A retry's second boot alone reads the parts, and no third boot follows.
+  assert.deepEqual(outcomes, [["pylon-earlier-line", 0, false], ["pylon-hook-line", 1, true], ["pylon-rotated-regrown", 1, true], ["pylon-hook-rotated", 1, true]]);
 });
 
 test("the backend removes an old scratch directory no controller owns as it is created, before any action, and a failed sweep stops none", async () => {

@@ -103,21 +103,35 @@ export function templateGithub(template: TemplateId, { github }: Pick<TemplateBu
 /** How often a backend in use prunes the kept boot logs past their age. */
 const keptLogsPruneMs = 60 * 60_000;
 
-/**
- * What a log gained past `from` bytes, at most its last 64 KiB. A log rotated since is read from its start, so the
- * lines rotated away are not read.
- */
-async function appendedSince(file: string, from: number): Promise<string> {
+/** `file` from `from` bytes to its end, at most the last 64 KiB of that. Nothing when it is missing or shorter. */
+async function readFrom(file: string, from: number): Promise<string> {
   const handle = await open(file, "r").catch(() => null);
   if (handle === null) return "";
   try {
     const { size } = await handle.stat();
-    const start = Math.max(size < from ? 0 : from, size - 64 * 1024);
+    const start = Math.max(from, size - 64 * 1024);
+    if (start >= size) return "";
     const { buffer, bytesRead } = await handle.read({ buffer: Buffer.alloc(size - start), position: start });
     return buffer.subarray(0, bytesRead).toString("utf8");
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * Where a controller's log stands: its size, and the copy its last rotation left. log-rotation.ts copies a full log to
+ * `<log>.1`, a new file each time, and empties the log in place, so the copy's inode tells a rotation that the size may hide.
+ */
+interface LogMark { size: number; copy: number | null }
+const logMark = async (log: string): Promise<LogMark> => ({
+  size: await stat(log).then((s) => s.size, () => 0),
+  copy: await stat(`${log}.1`).then((s) => s.ino, () => null),
+});
+
+/** What the log gained since `mark`: past the mark, or past it in the copy and then the emptied log after a rotation. One rotation at most is followed. */
+async function appendedSince(log: string, mark: LogMark): Promise<string> {
+  const copy = await stat(`${log}.1`).then((s) => s.ino, () => null);
+  return copy === mark.copy ? readFrom(log, mark.size) : await readFrom(`${log}.1`, mark.size) + await readFrom(log, 0);
 }
 
 /** Each controller's limit, so a stuck one cannot hold the update past the control plane's 10 s wait for the probe. */
@@ -593,12 +607,12 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
             await writeSidecar(pylonId, { checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
             // Only what this boot appended to the log says why it failed: the log keeps the lines of earlier boots.
             const log = instanceFiles(instanceDir(pylonId)).log;
-            const logFrom = unpacked ? await stat(log).then((s) => s.size, () => 0) : 0;
+            const logFrom = unpacked ? await logMark(log) : null;
             let reply: unknown;
             try {
               reply = await sandbox({ action: "start", name, boot: spec }, signal);
             } catch (err) {
-              if (!unpacked || signal.aborted || !(await appendedSince(log, logFrom)).includes(bundlePartsMissing)) throw err;
+              if (logFrom === null || signal.aborted || !(await appendedSince(log, logFrom)).includes(bundlePartsMissing)) throw err;
               await controllerLog(instanceDir(pylonId))(`wake: the disk holds no unpacked copy of bundle ${bootInputs.ownerSetup!.bundle!.id}, so the boot is tried again with its parts`);
               partsSkipped = true;
               continue;
