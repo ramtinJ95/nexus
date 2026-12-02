@@ -490,3 +490,30 @@ test("a transport's peer check names who answered as a ProbeError, and passes on
   const dead = await deadPort(t);
   await assert.rejects(check(async () => "nPeer" as TailnetNodeId, connect(dead, "127.0.0.1").on("error", () => undefined)), { code: "unreachable", message: "the connection closed before whois" });
 });
+
+test("a call whose kept connection the probe closed before answering goes again on a new one, unless it is a POST that went out", async (t) => {
+  // A probe that answers the first request on each connection and drops the connection at its second, as one that
+  // closed it idle just as the client reused it.
+  const connections: number[] = [];
+  const server = createServer((req, res) => {
+    const socket = req.socket as typeof req.socket & { served?: number };
+    socket.served = (socket.served ?? 0) + 1;
+    if (socket.served > 1) return void socket.destroy();
+    connections.push(socket.remotePort!);
+    if (req.url === "/v1/deployer/wake") return void res.writeHead(204).end();
+    res.writeHead(404).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  let asked = 0;
+  const expected = "nPROBE" as TailnetNodeId;
+  const client = connectProbe("node" as NodeName, "127.0.0.1", expected, { port: (server.address() as AddressInfo).port, whois: async () => { asked++; return expected; } });
+  assert.equal(await client.job("x" as never), "unknown");
+  assert.equal(await client.job("x" as never), "unknown", "the GET went again on a new connection");
+  assert.equal(connections.length, 2);
+  await assert.rejects(client.wakeDeployer(), (err: unknown) => (err as ProbeError).code === "unreachable", "a POST that went out may have run, so it is not sent again");
+  await client.wakeDeployer();
+  assert.equal(connections.length, 3);
+  assert.equal(asked, 3, "whois once for each new connection");
+});

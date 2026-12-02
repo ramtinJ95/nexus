@@ -8,7 +8,7 @@ import type { StoredPylon, Thread } from "./thread-store.ts";
 import type { Room } from "./placement-model.ts";
 import { runningPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
-import { freeHeldRoom, placeAuto, placeNear, placementReport, wakeShort, weighNodes } from "./placement.ts";
+import { elsewhere, freeHeldRoom, placeAuto, placeNear, placementReport, wakeShort, weighNodes } from "./placement.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
 import { alice, bob, image as testImage, observeNode, sharedProject, testApi, withImage } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";
@@ -524,4 +524,56 @@ test("a start with its owner's logins and an SSH repo is refused on every node, 
   assert.equal(placeAuto(withKey, ssh).node, "node-a", "a solo install's start keeps SSH");
   const owned = { ...ssh, network: { allowedHosts: [], secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"], owner: true as const }] } };
   assert.throws(() => placeAuto(withKey, owned), { message: "no node can run this pylon: node-a cannot boot it: git on a shared install goes over HTTPS only, and the project's repoUrl git@github.com:acme/mono.git is SSH, so an admin adds the project again with its https:// URL" });
+});
+
+/** The fake registry, counting each read of a node's pylons by what it reads. */
+function countingRegistry(nodes: FakeNode[]) {
+  const registry = fakeRegistry(nodes);
+  const reads = { withThreads: 0, withStatus: 0, held: 0, among: 0 };
+  const threads = registry.threads;
+  return {
+    reads,
+    registry: {
+      ...registry,
+      placement: { ...registry.placement, inLine: () => [] },
+      threads: {
+        pylonsWithThreadsOn: (name: NodeName) => { reads.withThreads++; return threads.pylonsWithThreadsOn(name); },
+        pylonsWithStatusOn: (name: NodeName) => { reads.withStatus++; return threads.pylonsWithStatusOn(name); },
+        pylonsWithHeldThreadsOn: (name: NodeName) => { reads.held++; return threads.pylonsWithHeldThreadsOn(name); },
+        pylonsWithThreadsAmong: (name: NodeName) => { reads.among++; return threads.pylonsWithThreadsAmong(name); },
+        pylonsSpawningOn: () => [],
+        bootHold: () => undefined,
+      },
+    },
+  };
+}
+
+test("weighing a node short of memory reads its pylons once, and says how short it is as the placement report does", () => {
+  const nodes: FakeNode[] = ["a", "b", "c", "d"].map((name, i) => ({ name, total: 32, committed: 20, free: 3 + i, pylons: [{ id: `${name}1`, memoryGiB: 4, residentGiB: 2 }] }));
+  const { registry, reads } = countingRegistry(nodes);
+  const { nearest, weighed } = weighNodes(registry, need(6));
+  assert.ok(weighed.every((w) => "refused" in w), JSON.stringify(weighed));
+  assert.deepEqual(reads, { withThreads: 4, withStatus: 0, held: 4, among: 0 }, "each node's pylons once, with no second weighing for its shortfall");
+  const report = placementReport(fakeRegistry(nodes), need(6));
+  assert.deepEqual(nearest, report.nearest);
+  assert.equal(nearest!.missingGiB, 6 - report.nodes.find((n) => n.node === nearest!.node)!.memory!.maxMemoryGiB);
+});
+
+test("a pass's waiting pylons read what runs on the other nodes once while nothing moves, and are held for the same reasons", () => {
+  const nodes: FakeNode[] = ["a", "b", "c", "d"].map((name) => ({ name, total: 16, committed: 14, pylons: [{ id: `${name}1`, memoryGiB: 4, residentGiB: 4 }] }));
+  const waiting = Array.from({ length: 10 }, (_, i) => ({ pylonId: `pylon-wait-${i}`, node: "a", submitted: null, failed: null, retrying: false, boot: { resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } } }) as unknown as StoredPylon);
+  const cap = { person: "alice" as Person, pylons: 2 };
+  const each = countingRegistry(nodes);
+  const o = each.registry.nodes.nodes()[0]!.observation!;
+  const alone = waiting.map((p) => wakeShort(each.registry, p, o, { cap }));
+  const shared = countingRegistry(nodes);
+  const others = elsewhere(shared.registry, "a" as NodeName);
+  const together = waiting.map((p) => wakeShort(shared.registry, p, o, { cap }, others));
+  assert.deepEqual(together, alone);
+  assert.ok(alone.every((hold) => hold?.for === "memory"), JSON.stringify(alone));
+  assert.equal(each.reads.among, 10 * (1 + 3 + 3), "on its own, each reads its node, then each other node for what runs and what waits");
+  assert.equal(shared.reads.among, 10 * (1 + 3) + 3, "sharing a pass, what runs elsewhere is read once, and what waits, which an archive changes, each time");
+  others.forget();
+  wakeShort(shared.registry, waiting[0]!, o, { cap }, others);
+  assert.equal(shared.reads.among, 10 * (1 + 3) + 3 + 1 + 3 + 3, "once forgotten, what runs elsewhere is read again");
 });

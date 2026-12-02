@@ -209,6 +209,9 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     setups,
     // GitHub's account for a token, as GET /user names it, without asking GitHub.
     githubIdentity: async (token) => ({ name: `Owner of ${token.slice(0, 8)}`, email: `${token.length}+${token.slice(0, 8).toLowerCase()}@users.noreply.github.com` }),
+    // callAs switches who calls on a connection already open, which no real machine can, so whois is asked for every
+    // request unless a test keeps its answers, and `requests` counts each.
+    callerTtlMs: 0,
     ...apiOptions,
   });
   let api = await startApi(optionsAt(0));
@@ -237,7 +240,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   return {
     registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, bundles, putBundle(put: typeof putBundle) { putBundle = put; }, db, droppedSecrets, dropPylonSecrets(drop: typeof dropPylonSecrets) { dropPylonSecrets = drop; }, holdPylonSecrets(hold: typeof heldPylonSecret) { heldPylonSecret = hold; }, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
     get api() { return api; }, get port() { return api.port; }, get httpsPort() { return api.httpsPort; }, close: () => api.close(),
-    /** How many requests the API has admitted. */
+    /** How many times the API asked whois: for every request, unless the test set a `callerTtlMs`. */
     requests: () => requests,
     callAs(id: TailnetNodeId | null) { caller = id; },
     /** The whole answer the fake whois holds for the current caller. */

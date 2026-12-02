@@ -40,9 +40,9 @@ export function cleanupPass({ registry, probes, people, setups, log, now = Date.
       current: registry.images.currentImage(),
       previous: registry.images.previousImage(),
       operated: registry.images.imageOperation()?.image ?? null,
-      boots: registry.threads.pylonsWithThreadsOn(node).flatMap(({ pylon, thread }) => {
+      boots: registry.threads.pylonsWithStatusOn(node).flatMap(({ pylon, status }) => {
         const listed = record?.observation?.pylons.some((p) => p.pylonId === pylon.pylonId) ?? false;
-        const starting = !listed && isOpenStatus(thread.status);
+        const starting = !listed && isOpenStatus(status);
         if (!listed && !starting) return [];
         return [{ pylon: pylon.pylonId, image: pylon.boot.image, template: starting && pylon.firstBoot.kind === "template" ? pylon.firstBoot.template : null }];
       }),
@@ -104,13 +104,17 @@ export function cleanupPass({ registry, probes, people, setups, log, now = Date.
   }
 
   const currentBundles = async (persons: Iterable<Person>) => new Set((await Promise.all([...persons].map(async (p) => (await setups.stored(p)).bundle?.id))).filter((id) => id !== undefined));
+  /** The people's current bundles, read once a pass for every node and batch, or null outside a pass. */
+  let current: Promise<ReadonlySet<BundleId>> | null = null;
   const namedBundles = () => new Set<BundleId>(registry.nodes.nodes().flatMap(({ name }) => registry.threads.pylonsWithStatusOn(name)
     .flatMap(({ pylon, status }) => status === "deleted" || pylon.boot.ownerSetup?.bundle === undefined ? [] : [pylon.boot.ownerSetup.bundle.id])));
 
   /**
    * Drops the node's bundles that nothing keeps, a batch at a time. Each batch is chosen and sent under the node's
-   * bundle gate, so no start puts a bundle while a drop reads current/named bundles or runs, and a start that put one
-   * holds the gate until its pylon names it. A node whose gate a start holds or waits for is tried again next pass.
+   * bundle gate, so no start puts a bundle while a drop reads named bundles or runs, and a start that put one holds the
+   * gate until its pylon names it. A node whose gate a start holds or waits for is tried again next pass. The people's
+   * current bundles are read once a pass, as the first batch to need them asks: a bundle a start put is kept by its
+   * pylon naming it, which each batch reads afresh, so current ones only spare a later start the upload.
    */
   async function dropBundles(node: NodeName) {
     const probe = probes.get(node);
@@ -120,9 +124,10 @@ export function cleanupPass({ registry, probes, people, setups, log, now = Date.
       const release = registry.bundles.drop(node);
       if (release === null) return;
       try {
-        const current = await currentBundles(people.roles.keys());
+        current ??= currentBundles(people.roles.keys());
+        const kept = await current;
         if (heldOn(node) === null) return;
-        const drop = bundleDrops(listed.slice(at, at + maxDrops), { named: namedBundles(), current });
+        const drop = bundleDrops(listed.slice(at, at + maxDrops), { named: namedBundles(), current: kept });
         if (drop.length === 0) continue;
         const { outcomes } = await probe.dropArtifacts(drop);
         const told = drop.flatMap((id) => {
@@ -137,19 +142,28 @@ export function cleanupPass({ registry, probes, people, setups, log, now = Date.
     }
   }
 
+  /** One node's cleanup. Each step catches its own failure, so a node's error ends neither its next step nor another node's. */
+  async function passOn(name: NodeName) {
+    try {
+      for (const q of registry.questions.nodeQuestions(name)) await deleteArtifacts(name, q);
+      await ask(name);
+    } catch (err) {
+      log(`${name}: cleanup: ${(err as Error).message}`);
+    }
+    try {
+      await dropBundles(name);
+    } catch (err) {
+      log(`${name}: dropping bundles nothing names: ${(err as Error).message}`);
+    }
+  }
+
+  /** Every node at once, so a slow probe holds up only its own node's cleanup. */
   async function pass() {
-    for (const { name } of registry.nodes.nodes()) {
-      try {
-        for (const q of registry.questions.nodeQuestions(name)) await deleteArtifacts(name, q);
-        await ask(name);
-      } catch (err) {
-        log(`${name}: cleanup: ${(err as Error).message}`);
-      }
-      try {
-        await dropBundles(name);
-      } catch (err) {
-        log(`${name}: dropping bundles nothing names: ${(err as Error).message}`);
-      }
+    current = null;
+    try {
+      await Promise.allSettled(registry.nodes.nodes().map(({ name }) => passOn(name)));
+    } finally {
+      current = null;
     }
   }
   const passes = singleFlight(pass);

@@ -1272,3 +1272,47 @@ test("an archived builder's open pull request that no review will start for stop
   assert.deepEqual(f.registry.threads.needs(f.id), [], "the watch reads an archived thread's open pull request, and sees it merged");
   assert.equal(f.registry.threads.attention(f.id), null);
 });
+
+test("a pass reads a few threads at once, and two threads that pushed one branch share its read", async (t) => {
+  const f = fixture();
+  for (let i = 2; i <= 24; i++) f.add(`th-${i}`, false, `origin/feature-${i}`);
+  f.add("th-25", false, "origin/feature-2");
+  let reading = 0;
+  let most = 0;
+  const finds: string[] = [];
+  const github = {
+    async find(_repo: string, branch: string, state = "open") {
+      finds.push(`${branch}:${state}`);
+      most = Math.max(most, ++reading);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      reading--;
+      return [];
+    },
+    async poll(): Promise<PrSnapshot> { throw new Error("no pull request is open"); },
+  };
+  const watcher = prWatcher({ ...f.options, github });
+  t.after(() => watcher.close());
+  await watcher.poll();
+  assert.ok(most > 1 && most <= 6, `${most} threads were read at once`);
+  assert.equal(finds.length, 24, "one find for each branch, the shared one too");
+  assert.deepEqual(new Set(finds).size, finds.length);
+  assert.ok(finds.includes("feature-2:open"));
+});
+
+test("two threads that link one PR in the same pass are told of it one at a time", async (t) => {
+  const f = fixture();
+  f.add("th-2");
+  let hearing = 0;
+  let most = 0;
+  const heard: string[] = [];
+  const watcher = prWatcher({ ...f.options, linked: async (thread, pr) => {
+    most = Math.max(most, ++hearing);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    heard.push(`${thread.id}#${pr.number}`);
+    hearing--;
+  } });
+  t.after(() => watcher.close());
+  await watcher.poll();
+  assert.deepEqual(heard.sort(), ["th-1#1", "th-2#1"]);
+  assert.equal(most, 1, "the review loop checks for a review of the PR before it starts one, so the second waits for the first");
+});
