@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { constants, copyFile, mkdir, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { imageLabel, type BootSpec, type Inspection, type SandboxConfig } from "./contracts.ts";
 import { launchInDir, sendToDir } from "./client.ts";
+import { shareDisk } from "./disk-file.ts";
 import { alive, readIdentity } from "./identity.ts";
 import { instanceFiles, scratchDirectory, stagingDirectory, stateFiles } from "./instance-layout.ts";
 import { existsError, privateDirectory } from "./storage.ts";
@@ -41,6 +42,8 @@ export interface StandbyPoolOptions {
 	workspace: string;
 	/** Optional override for host available memory (tests). */
 	availableMemoryBytes?: () => number | null;
+	/** Optional override for booting a standby controller (tests). */
+	launch?: typeof launchInDir;
 }
 
 export interface StandbyPool {
@@ -127,6 +130,7 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 		warmDaemons,
 		workspace,
 		availableMemoryBytes = defaultAvailableMemoryBytes,
+		launch = launchInDir,
 	} = options;
 	const standbyRoot = stateFiles(stateRoot).standby;
 	const ready: ReadySlot[] = [];
@@ -222,11 +226,11 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 					scratch: basename(scratchDir),
 					baseDisk,
 				});
-				// Reflink the template disk inside scratchDir (which never moves when standbyDir is renamed to instanceDir)
+				// Link the template disk inside scratchDir (which never moves when standbyDir is renamed to instanceDir)
 				// so `qemu-img rebase` during the claimed pylon's first checkpoint/stop always finds its backing file.
-				await copyFile(diskPath, baseDisk, constants.COPYFILE_FICLONE);
+				await shareDisk(diskPath, baseDisk, key.diskGiB, imageAssets);
 				await saveJson(instanceFiles(dir).intent, { prepare: false, standby: true });
-				await launchInDir(stateRoot, dir, name, airgappedBootSpec(key), abort.signal, warmDaemons);
+				await launch(stateRoot, dir, name, airgappedBootSpec(key), abort.signal, warmDaemons);
 				if (closed || abort.signal.aborted) {
 					await stopAndRemoveDir(dir, name);
 					return;
@@ -263,19 +267,8 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 		void done.catch(() => {});
 	};
 
-	const claim: StandbyPool["claim"] = async (key, diskPath, imageAssets, target, signal) => {
-		if (closed || maxSlots <= 0) return null;
-		await ensureSwept();
-		const ks = keyString(key);
-		const idx = ready.findIndex((s) => s.keyStr === ks);
-		if (idx === -1) {
-			warm(key, diskPath, imageAssets);
-			return null;
-		}
-		const slot = ready.splice(idx, 1)[0]!;
-		clearTimeout(slot.ttlTimer);
-		// Replenish asynchronously right away so the next start also hits a warm slot.
-		warm(key, diskPath, imageAssets);
+	/** Hands a ready slot's controller to `target`, or null when the slot is gone and the caller boots cold. */
+	const specialize = async (slot: ReadySlot, target: StandbyTarget, signal: AbortSignal | undefined): Promise<Inspection | null> => {
 		if (existsSync(target.dir)) {
 			await stopAndRemoveDir(slot.dir, slot.name);
 			return null;
@@ -287,8 +280,8 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 			// Move into a hidden `.creating` staging directory first so list() never observes the instance until the
 			// controller has rewritten record.json/status.json and atomically renamed it into instances/<pylonId>.
 			await rename(slot.dir, staging);
-			// Give the claimed instance its own template disk reflink in case it crashes before its first completed stop.
-			await copyFile(join(slot.scratchDir, "base.qcow2"), instanceFiles(staging).disk, constants.COPYFILE_FICLONE).catch(() => {});
+			// Give the claimed instance its own link to the template disk in case it crashes before its first completed stop.
+			await shareDisk(join(slot.scratchDir, "base.qcow2"), instanceFiles(staging).disk, slot.key.diskGiB, slot.imageAssets).catch(() => {});
 		} catch (err) {
 			await stopAndRemoveDir(slot.dir, slot.name);
 			await rm(staging, { recursive: true, force: true }).catch(() => {});
@@ -324,6 +317,25 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 				return null;
 			}
 			throw err;
+		}
+	};
+
+	const claim: StandbyPool["claim"] = async (key, diskPath, imageAssets, target, signal) => {
+		if (closed || maxSlots <= 0) return null;
+		await ensureSwept();
+		const ks = keyString(key);
+		const idx = ready.findIndex((s) => s.keyStr === ks);
+		if (idx === -1) {
+			warm(key, diskPath, imageAssets);
+			return null;
+		}
+		const slot = ready.splice(idx, 1)[0]!;
+		clearTimeout(slot.ttlTimer);
+		try {
+			return await specialize(slot, target, signal);
+		} finally {
+			// Only once the claim is answered, so booting the next standby does not take CPU and disk from this one's specialization.
+			warm(key, diskPath, imageAssets);
 		}
 	};
 

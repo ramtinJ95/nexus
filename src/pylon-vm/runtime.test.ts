@@ -9,7 +9,8 @@ import { fakeVm, type WritePhase } from "./fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
-import { holdsResume, hooksThenSetup, loadKvm, qcow2VirtualSizeBytes, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
+import { holdsResume, hooksThenSetup, loadKvm, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
+import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { GuestProcesses } from "./processes.ts";
 
 type Status = Awaited<ReturnType<Parameters<typeof reportResume>[0]["status"]>>;

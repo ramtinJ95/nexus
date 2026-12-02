@@ -2,8 +2,6 @@ import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync } from "node:fs";
 import {
 	appendFile,
-	constants,
-	copyFile,
 	mkdir,
 	mkdtemp,
 	readdir,
@@ -18,6 +16,7 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { shareDisk } from "./disk-file.ts";
 import {
 	type Action,
 	type ActionInput,
@@ -505,9 +504,8 @@ async function create(
 			createdAt: new Date().toISOString(),
 			labels: action.labels,
 		});
-		// A reflink where the filesystem has them, so a large template disk costs no copy.
-		if (disk)
-			await copyFile(disk, instanceFiles(staging).disk, constants.COPYFILE_FICLONE);
+		// A hard link, or a reflink where none can be made, so a large template disk costs no copy.
+		if (disk) await shareDisk(disk, instanceFiles(staging).disk, action.config.diskGiB, action.config.image);
 		await saveJson(instanceFiles(staging).intent, { prepare: kind === "templates" });
 		await rename(staging, dir);
 	} catch (error) {

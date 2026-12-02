@@ -4,7 +4,8 @@
  */
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import fs, { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { createServer, request } from "node:http";
 import { connect, createServer as createTcpServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -190,4 +191,33 @@ export async function coreHome(t: Pick<TestContext, "after">): Promise<{ home: s
     },
     close,
   };
+}
+
+/**
+ * A file that starts with a qcow2 header of `gib` GiB of virtual size, naming `backing` as its backing file when given,
+ * which is all shareDisk reads.
+ */
+export async function qcow2Header(path: string, gib: number, backing?: string): Promise<void> {
+  const header = Buffer.alloc(64);
+  header.write("QFI\xfb", 0, "latin1");
+  header.writeBigUInt64BE(BigInt(gib) << 30n, 24);
+  if (backing === undefined) return writeFile(path, header);
+  header.writeBigUInt64BE(64n, 8);
+  header.writeUInt32BE(Buffer.byteLength(backing), 16);
+  await writeFile(path, Buffer.concat([header, Buffer.from(backing)]));
+}
+
+/** Makes every hard link fail with `code` while `work` runs, as linking across two filesystems does. */
+export async function linksFail<T>(code: string, work: () => Promise<T>): Promise<T> {
+  const original = fs.link;
+  fs.link = async () => {
+    throw Object.assign(new Error(`${code}: link refused`), { code });
+  };
+  syncBuiltinESMExports();
+  try {
+    return await work();
+  } finally {
+    fs.link = original;
+    syncBuiltinESMExports();
+  }
 }
