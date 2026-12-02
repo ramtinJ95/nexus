@@ -217,6 +217,15 @@ test("a splice frame replaces the last blocks the server sent and the line that 
   assert.deepEqual(convo.childNodes, blocks, "a whole region equal to the spliced one changes no block");
 });
 
+test("a whole frame that matches the region before a splice replaces what the splice added, as a stream opened again sends", () => {
+  const before = `<div class="msg">first reply</div>\n`;
+  send({ convo: before, shows: "k17" });
+  send({ splice: [1, `<div class="msg">queued</div>\n`], shows: "k18" });
+  assert.deepEqual(convo.childNodes.map((n) => n.textContent), ["first reply", "queued", "\n"]);
+  send({ convo: before, shows: "k17" });
+  assert.deepEqual(convo.childNodes.map((n) => n.textContent), ["first reply", "\n"], "the queued message the server no longer shows is gone");
+});
+
 test("a splice frame the region does not match opens the stream again, which sends the region whole", () => {
   send({ convo: `<div class="msg">first reply</div>`, shows: "k15" });
   const before = [...convo.childNodes];

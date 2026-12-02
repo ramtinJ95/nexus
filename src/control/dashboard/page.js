@@ -106,17 +106,17 @@ function patchBlocks(region, fresh) {
 /**
  * A splice frame's blocks, with the line that closes the region, in place of the last `drop` of the region's nodes,
  * that line among them. A stream's first frame is the region whole and a poll leaves a streamed region alone, so the
- * region is as the stream's frames left it. False when it holds fewer nodes than the frame drops all the same.
+ * region is as the stream's frames left it.
  */
 function spliceBlocks(region, [drop, blocks]) {
   const came = [...parsed(blocks).childNodes];
-  if (region.childNodes.length < drop) return false;
   servedBlocks.splice(-drop, drop, ...came.map(blockKey));
   while (drop--) region.lastChild.remove();
   region.append(...came);
+  // So a whole frame that matches what the region held before the splice still replaces it.
+  served.set(region.id, servedBlocks.join(""));
   // More than the closing line came.
   if (came.length > 1) arrived();
-  return true;
 }
 /**
  * A grow frame's parts written into what the server last sent for their blocks, so the next full frame, which sends
@@ -267,10 +267,9 @@ export function follow(url) {
       // Parsed and serialized as the poll's regions are, so an unchanged region compares equal.
       swap([[convo, serialized(frame.convo)]]);
     } else if (frame.splice !== undefined) {
-      let spliced;
-      patching([convo], () => spliced = spliceBlocks(convo, frame.splice));
-      // A region the frames did not leave as they say, as one a swap replaced, comes whole from a stream opened again.
-      if (!spliced) return source.close(), follow(url);
+      // A region with fewer blocks than the frame drops is not as the frames left it, so it comes whole from a stream opened again.
+      if (servedBlocks.length < frame.splice[0]) return source.close(), follow(url);
+      patching([convo], () => spliceBlocks(convo, frame.splice));
     } else if (frame.grow !== undefined) {
       const slots = convo.querySelectorAll(grow.slots);
       const restoreScroll = anchor();
