@@ -163,7 +163,7 @@ test("a stream whose thread is deleted while its watch opens stops that watch", 
   assert.deepEqual(s.calls.filter(([call]) => call === "watch" || call === "unwatch"), [["watch", thread.id], ["unwatch", thread.id]]);
 });
 
-test("an event follower gets each event as an id and its data, then the watermark as a ping, every second, and a plain read gets them as JSON", async (t) => {
+test("an event follower gets each event as an id and its data as it commits, then the watermark as a ping, and a plain read gets them as JSON", async (t) => {
   const s = await testApi(t);
   const first = s.registry.threads.appendEvent("release.changed", null, { state: "pending" });
   const unrelated = s.registry.threads.appendEvent("thread.failed", null, {});
@@ -185,11 +185,27 @@ test("an event follower gets each event as an id and its data, then the watermar
   const ping = (id: string) => `id: ${id}\n: ping\n\n`;
   await until("the first batch arrived", () => chunks.join("").length >= (frame(first) + ping(unrelated.id)).length);
   assert.equal(chunks.join(""), frame(first) + ping(unrelated.id), "the watermark passes the unrelated event the filter left out");
-  await until("a second passed", () => chunks.join("").length > (frame(first) + ping(unrelated.id)).length);
   const second = s.registry.threads.appendEvent("release.changed", null, { state: "installing" });
-  const expected = frame(first) + ping(unrelated.id) + ping(unrelated.id) + frame(second) + ping(second.id);
+  const expected = frame(first) + ping(unrelated.id) + frame(second) + ping(second.id);
   await until("the next event arrived", () => chunks.join("").length >= expected.length);
-  assert.equal(chunks.join("").slice(0, expected.length), expected);
+  assert.equal(chunks.join(""), expected);
+  const skipped = s.registry.threads.appendEvent("thread.failed", null, {});
+  await until("the watermark moved", () => chunks.join("").length >= (expected + ping(skipped.id)).length);
+  assert.equal(chunks.join(""), expected + ping(skipped.id), "an event the filter leaves out moves the watermark past it as it commits");
+});
+
+test("an event follower is handed each event as it commits, not by a later read of the log", async (t) => {
+  const s = await testApi(t);
+  const read = s.registry.threads.eventBatch;
+  let reads = 0;
+  s.registry.threads.eventBatch = (...args) => { reads++; return read(...args); };
+  const stream = s.events("/v1/events?follow=true&since=latest&kind=release.changed");
+  t.after(() => stream.close());
+  assert.equal((await stream.response).statusCode, 200);
+  const opened = reads;
+  const events = [s.registry.threads.appendEvent("release.changed", null, { n: 1 }), s.registry.threads.appendEvent("release.changed", null, { n: 2 })];
+  assert.deepEqual([(await stream.next()).id, (await stream.next()).id], events.map((e) => e.id));
+  assert.equal(reads, opened, "the commits themselves handed the follower its events");
 });
 
 test("an event follower open across a deploy drain gets every event in order, and the drain neither ends nor refuses it", async (t) => {
@@ -229,13 +245,15 @@ test("a slow event follower gets every event once and in order, and one that sto
   // A megabyte each, so the paused client's socket fills in a few events and the follower stops partway through a batch.
   const ids = [firstId];
   for (let n = 1; n <= 12; n++) ids.push(s.registry.threads.appendEvent("release.changed", null, { n, pad: "x".repeat(1 << 20) }).id);
-  await sleep(1_500);
+  // Each commit is sent as it comes, so the client's socket is full now, and the pause stays under the stall limit.
+  await sleep(500);
   slow.resume();
   const seen = [firstId];
   while (seen.length < ids.length) seen.push((await slow.next()).id);
   assert.deepEqual(seen, ids, "each event once, in order");
 
-  const stalled = s.events("/v1/events?follow=true");
+  // From the latest event, so only the events below fill its socket and its stall starts once every place is taken.
+  const stalled = s.events("/v1/events?follow=true&since=latest");
   await stalled.response;
   stalled.pause();
   const others = [

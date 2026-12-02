@@ -3,6 +3,7 @@ import type { Frames, Watch } from "../conversation-view.ts";
 import type { Registry } from "../registry.ts";
 import type { Thread } from "../thread-store.ts";
 import type { TailnetNodeId, ThreadId } from "../../ids.ts";
+import type { NexusEvent } from "../events.ts";
 import { HttpError } from "../http-error.ts";
 import { apiPingMs } from "../../contract/route.ts";
 
@@ -128,28 +129,44 @@ export function eventStreams(streamStallMs: number) {
   }
 
   /**
-   * Sends each event of `first`, then of each later read, as its ID and its data, then the ID of the newest event read
-   * as a ping, every second. A client that reads slowly gets the rest of a batch on the first tick after it caught up,
-   * from the last event it was sent.
+   * Sends each event of `first`, then each later one that `matches` as `follow` hands it the events the registry
+   * commits, as its ID and its data, and after each batch the ID of the newest event committed as a ping, so a client
+   * that connects again from it scans none it passed. A quiet stream is pinged every apiPingMs. A client that reads
+   * slowly gets the rest from the log once it caught up, with `read` from the last event it was sent.
    */
-  function followEvents(res: ServerResponse, caller: TailnetNodeId, first: EventBatch, read: (since: string) => EventBatch) {
-    const sse = eventStream(res, caller, null, "too many streams");
-    let since: string;
-    const flush = (batch = read(since)) => {
-      for (const event of batch.events) {
+  function followEvents(res: ServerResponse, caller: TailnetNodeId, first: EventBatch, read: (since: string) => EventBatch,
+    follow: (onEvents: (events: readonly NexusEvent[]) => void) => () => void, matches: (event: NexusEvent) => boolean) {
+    let stop = () => {};
+    const sse = eventStream(res, caller, null, "too many streams", () => stop());
+    let since = "0";
+    /** Whether the client stopped reading partway, so what commits meanwhile is read from the log once it drains. */
+    let behind = false;
+    const send = (events: readonly NexusEvent[], watermark: string) => {
+      for (const event of events) {
         sse.send(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
         since = event.id;
-        if (res.writableNeedDrain) return;
+        if (res.writableNeedDrain) return void (behind = true);
       }
-      since = batch.watermark;
+      since = watermark;
       sse.send(`id: ${since}\n: ping\n\n`);
     };
-    sse.begin(1000, () => {
-      if (res.writableNeedDrain) return;
-      try { flush(); }
-      catch { res.destroy(); }
-    }, () => {});
-    flush(first);
+    const catchUp = () => {
+      behind = false;
+      let batch: EventBatch;
+      try { batch = read(since); } catch { return void res.destroy(); }
+      // A read that found nothing new says nothing.
+      if (batch.events.length > 0 || batch.watermark !== since) send(batch.events, batch.watermark);
+    };
+    sse.begin(apiPingMs, () => { if (!behind && !res.writableNeedDrain) sse.send(`id: ${since}\n: ping\n\n`); }, catchUp);
+    send(first.events, first.watermark);
+    if (sse.ended) return;
+    stop = follow((events) => {
+      if (sse.ended || behind) return;
+      const fresh = events.filter((e) => Number(e.id) > Number(since));
+      if (fresh.length > 0) send(fresh.filter(matches), fresh.at(-1)!.id);
+    });
+    // The events committed since `first` was read, before the follow began.
+    if (!behind) catchUp();
   }
 
   return { open, noRoom, stream, followEvents };
