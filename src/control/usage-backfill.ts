@@ -14,6 +14,7 @@
  */
 import type { NodeName, PylonId, ThreadId } from "../ids.ts";
 import { desiredPhase } from "./reconcile.ts";
+import { ownerLeftBackfillReason } from "./people.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
 import { singleFlight } from "../single-flight.ts";
 import { observedPylon } from "./observed.ts";
@@ -70,7 +71,7 @@ export function usageBackfill(options: {
   const imageHeld = (p: StoredPylon) => registry.nodes.nodes().some((n) => n.state === "online" && n.observation?.artifacts.includes(p.boot.image) === true);
 
   /** A wake would boot the pylon of a person no longer in people, on whatever values its probe still holds, so none comes. */
-  const ownerLeftUnread = (t: Thread) => `its owner ${t.owner} left control.json's people, and no wake boots their pylon`;
+  const ownerLeftUnread = (t: Thread) => ownerLeftBackfillReason(t.owner);
 
   function unreadable(t: Thread): string | null {
     if (t.status === "deleted") return "it was deleted, and its pylon with it";

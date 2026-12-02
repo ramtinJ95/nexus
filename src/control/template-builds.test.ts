@@ -229,17 +229,17 @@ test("a build with GH_TOKEN on a node without the value drops its record, so the
   const s = await run(withToken, "secret-missing", missing);
   assert.deepEqual(s.stored(), []);
   assert.match(s.logged.join("\n"), /the template build on rj-firebat failed with secret-missing, so the next thread of its setup builds it again: secret GH_TOKEN is not in this node's secret file/);
-  assert.equal(chooseTemplate(remote, key, { branch: "main", commit }, s.stored(), node, [], Date.now(), true).kind, "build", "the start after an admin stores the value builds");
+  assert.equal(chooseTemplate(remote, key, { branch: "main", commit }, s.stored(), node, [], Date.now(), "shared").kind, "build", "the start after an admin stores the value builds");
 
   const ssh = await run(building, "secret-missing", "acme.git over SSH, and this node has no git SSH key");
   assert.deepEqual(ssh.stored().map((r) => r.state), ["failed"], "a build without the grant keeps its failure");
   const setupFailed = await run(withToken, "setup-failed", "Setup exited 1");
   assert.deepEqual(setupFailed.stored().map((r) => r.state), ["failed"], "a failed setup with the grant keeps its failure");
-  assert.equal(chooseTemplate(remote, key, { branch: "main", commit }, setupFailed.stored(), node, [], Date.now(), true).kind, "fresh");
+  assert.equal(chooseTemplate(remote, key, { branch: "main", commit }, setupFailed.stored(), node, [], Date.now(), "shared").kind, "fresh");
 });
 
 test("tickTemplateBuild hands a fresh GitHub App token to the probe before submitting and forgets it when done", async (t) => {
-  const withToken: BuildingTemplate = { ...building, inputs: { ...building.inputs, repo: { ...building.inputs.repo, url: "https://github.com/acme/private.git" }, github: { hosts: ["github.com"], defaultBranch: "main" } } };
+  const withToken: BuildingTemplate = { ...building, githubApp: true, inputs: { ...building.inputs, repo: { ...building.inputs.repo, url: "https://github.com/acme/private.git" }, github: { hosts: ["github.com"], defaultBranch: "main" } } };
   const s = setup(t);
   const handed: Array<[string, string, string]> = [];
   const dropped: string[] = [];

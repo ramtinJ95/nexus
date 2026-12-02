@@ -15,12 +15,11 @@ import { isDeepStrictEqual } from "node:util";
 import { retryable } from "../protocol/jobs.ts";
 import { heldSecrets, logTailBounds } from "../protocol/observations.ts";
 import { isBundleId, type ArtifactId, type CheckpointId, type JobId, type LiveHash, type NodeName, type Person, type PylonId } from "../ids.ts";
-import type { People } from "./people.ts";
 import type { Job, JobEnvelope, JobErrorCode, JobStatus } from "../protocol/jobs.ts";
 import type {
   TerminalStatus, NodeObservation, PausedSession, ProbeEvent, PylonObservation, RunningFacts, SessionFact,
 } from "../protocol/observations.ts";
-import { requiredArtifacts, type BootInputs, type LiveSpec, type PylonSource } from "../protocol/spawn.ts";
+import { nodeGrants, requiredArtifacts, type BootInputs, type LiveSpec, type PylonSource } from "../protocol/spawn.ts";
 import { harnessNamed, type SessionHarness } from "../protocol/agent-kinds.ts";
 
 export type ThreadStatus = "active" | "idle" | "archived" | "deleted";
@@ -276,7 +275,7 @@ const planRules: readonly Rule[] = [
   // and one that has not been handed it yet, as after a restart, would boot a pylon whose first requests are refused.
   // An owner's grant of the same name is handed for its one pylon, never to the node, so it holds no boot.
   (i) => {
-    const missing = i.boot.network.secrets.find((s) => s.owner !== true && heldSecrets.includes(s.name) && !i.nodeSecrets.has(s.name));
+    const missing = nodeGrants(i.boot).find((s) => heldSecrets.includes(s.name) && !i.nodeSecrets.has(s.name));
     return missing === undefined ? null : held("held-secret", secretNotHandedOver(i.node, missing.name));
   },
   // 7e. A boot or a wake never commits more memory than its node has. It waits, with no attempt counted, until a pause or a delete frees it.
@@ -391,6 +390,12 @@ export type SessionRow = { id: string; harness: SessionHarness; harnessSessionId
   | { state: "paused"; terminal: string | null; status: null; message: null }
   | { state: "failed"; terminal: string | null; status: null; message: string });
 
+/** Whether a preview hit by `login` on a pylon counts as human activity on its thread. */
+export type PreviewHitter = (pylonId: PylonId, login: string | null) => boolean;
+/** A solo install's operator owns every thread, so every hit counts. A shared install counts its thread's owner's hits alone. */
+export const previewHitter = (people: { shared: boolean }, ownerOf: (pylonId: PylonId) => Person | undefined): PreviewHitter =>
+  people.shared ? (pylonId, login) => login !== null && login === ownerOf(pylonId) : () => true;
+
 /**
  * `node` is the probe the event came from. `known` maps each registry pylon on that node the pass would tick to the
  * last observation ingested for it, or "absent". A deleted or archived thread's pylon that the node neither lists nor
@@ -426,12 +431,6 @@ export type SessionRow = { id: string; harness: SessionHarness; harnessSessionId
  *   human activity says someone works on the thread. A marked pylon in `unlisted` counts again, so a control plane
  *   that stopped between ingesting the mark and the spawn still wakes it once it starts.
  */
-/** Whether a preview hit by `login` on a pylon counts as human activity on its thread. */
-export type PreviewHitter = (pylonId: PylonId, login: string | null) => boolean;
-/** A solo install's operator owns every thread, so every hit counts. A shared install counts its thread's owner's hits alone. */
-export const previewHitter = (people: People, ownerOf: (pylonId: PylonId) => Person | undefined): PreviewHitter =>
-  people.shared ? (pylonId, login) => login !== null && login === ownerOf(pylonId) : () => true;
-
 export function ingest(event: ProbeEvent, node: NodeName, known: ReadonlyMap<PylonId, PylonObservation | "absent">, now: number, unlisted: ReadonlySet<PylonId> = new Set(), counts: PreviewHitter = () => true): readonly RegistryWrite[] {
   const observed = (pylon: PylonObservation): RegistryWrite[] => {
     const previous = known.get(pylon.pylonId);

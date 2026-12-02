@@ -47,13 +47,13 @@ export function usageStore(db: Db, threads: {
    * Each breakdown's grouping, and its order: biggest first, or newest day first. A report over threads reads the
    * calls, and any other the sums per day, which stay few however many calls there are.
    */
-  const groupings: Readonly<Record<Breakdown, { key: string; order: string }>> = {
-    owner: { key: "owner", order: "total DESC, key" },
+  const groupings: Readonly<Record<Breakdown, { key: string; threadKey?: string; order: string }>> = {
+    owner: { key: "owner", threadKey: "(SELECT owner FROM threads WHERE id = thread)", order: "total DESC, key" },
     model: { key: "model", order: "total DESC, key" },
     project: { key: "project", order: "total DESC, key" },
     kind: { key: "agent", order: "total DESC, key" },
     role: { key: "role", order: "total DESC, key" },
-    day: { key: "day", order: "key DESC" },
+    day: { key: "day", threadKey: "date(at / 1000, 'unixepoch')", order: "key DESC" },
   };
   const day = (at: number) => new Date(at).toISOString().slice(0, 10);
   const totalsOf = (r: Row): UsageTotals => {
@@ -197,14 +197,13 @@ export function usageStore(db: Db, threads: {
     /** `since` is a UTC day's start, or null for all. */
     usageReport(filter: { since: number | null; project?: ProjectId | null; thread?: ThreadId | null; by?: readonly Breakdown[] }): UsageReport {
       const params = { $since: filter.since === null ? null : day(filter.since), $project: filter.project ?? null, $thread: filter.thread ?? null };
-      const [from, calls, dayOf] = params.$thread === null ? ["usage_days", "coalesce(sum(calls), 0)", "day"] : ["usage_records", "count(*)", "date(at / 1000, 'unixepoch')"];
-      // A call's own record names its thread, whose owner never changes.
-      const ownerOf = params.$thread === null ? "owner" : "(SELECT owner FROM threads WHERE id = thread)";
-      const where = `WHERE ($since IS NULL OR ${dayOf} >= $since) AND ($project IS NULL OR project = $project)${params.$thread === null ? " AND $thread IS NULL" : " AND thread = $thread"}`;
+      const perThread = params.$thread !== null;
+      const [from, calls, dayOf] = perThread ? ["usage_records", "count(*)", groupings.day.threadKey!] : ["usage_days", "coalesce(sum(calls), 0)", groupings.day.key];
+      const where = `WHERE ($since IS NULL OR ${dayOf} >= $since) AND ($project IS NULL OR project = $project)${perThread ? " AND thread = $thread" : " AND $thread IS NULL"}`;
       const by: UsageReport["by"] = {};
       for (const breakdown of filter.by ?? []) {
-        const { key, order } = groupings[breakdown];
-        by[breakdown] = sql(`SELECT ${key === "day" ? dayOf : key === "owner" ? ownerOf : key} AS key, ${sums(calls)} FROM ${from} ${where} GROUP BY 1 ORDER BY ${order}`)
+        const { key, threadKey, order } = groupings[breakdown];
+        by[breakdown] = sql(`SELECT ${perThread ? threadKey ?? key : key} AS key, ${sums(calls)} FROM ${from} ${where} GROUP BY 1 ORDER BY ${order}`)
           .all(params).map((r) => ({ key: r.key as string, ...totalsOf(r) }));
       }
       return {

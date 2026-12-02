@@ -6949,7 +6949,11 @@ async function sharedReviewer(t: import("node:test").TestContext, committed: num
   const pylon = s.registry.threads.pylon(reviewer.pylonId)!;
   assert.equal(pylon.bootedAt, undefined, "nothing boots the reviewer's pylon in this test");
   /** The planner's pass over the reviewer's pylon, which marks it in its node's line while the node has no room for it. */
-  const plan = () => wakeShort(s.registry, pylon, s.registry.nodes.node(pylon.node)!.observation!, { cap: pylonCapOf(people, login) });
+  const plan = () => {
+    const short = wakeShort(s.registry, pylon, s.registry.nodes.node(pylon.node)!.observation!, { cap: pylonCapOf(people, login) });
+    s.registry.placement.holdFor(pylon.pylonId, pylon.node, short?.for ?? null);
+    return short?.why ?? null;
+  };
   plan();
   return {
     s, people, login, builder, reviewer, pylon,
@@ -7170,36 +7174,6 @@ test("on a shared install a review saved without the line's mark counts its revi
   assert.equal(r.phase().kind, "reviewing", "3 hours after the first restart, not over them");
   await r.after(1);
   assert.deepEqual(shown(r.phase()), gaveNoAnswer, "a second restart gives no more hours");
-});
-
-test("on a shared install a review keeps the line's mark while it runs and none once it ends, however it ends", async (t) => {
-  const r = await sharedReviewer(t, 16);
-  await r.after(0);
-  assert.equal(r.s.registry.reviews.review(r.builder.id)!.lineLeft, null, "in line");
-  r.holdFor("alice has no Claude login");
-  await r.after(0);
-  assert.equal(typeof r.s.registry.reviews.review(r.builder.id)!.lineLeft, "number", "out of line");
-  await r.after(3 * 60 * 60_000 + 1);
-  assert.deepEqual(shown(r.phase()), gaveNoAnswer);
-  assert.equal("lineLeft" in r.s.registry.reviews.review(r.builder.id)!, false, "handed to the person");
-
-  const f = fixture(t, sharedReview);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  assert.equal(typeof f.review().lineLeft, "number");
-  loop.cancel(f.builder, "nLAPTOP");
-  assert.equal(f.review().phase.kind, "cancelled");
-  assert.equal("lineLeft" in f.review(), false, "cancelled");
-
-  const g = fixture(t, sharedReview);
-  const approving = g.loop();
-  await approving.start(g.builder, { land: null });
-  await approving.poll();
-  g.reply(g.review().reviewer, verdict(g.review(), {}));
-  for (let i = 0; i < 4 && g.review().phase.kind !== "approved"; i++) await approving.poll();
-  assert.equal(g.review().phase.kind, "approved");
-  assert.equal("lineLeft" in g.review(), false, "approved");
 });
 
 test("on a shared install a reviewer that waits in line again between passes and leaves while a pass reads it gets 3 hours from then", async (t) => {

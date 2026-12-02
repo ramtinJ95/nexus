@@ -24,6 +24,7 @@ import { imageStore } from "./image-store.ts";
 import { openDb } from "./db.ts";
 import { threadStore } from "./thread-store.ts";
 import { placementMemory } from "./placement-model.ts";
+import { bundleGate } from "./bundle-gate.ts";
 import { owedReviews } from "./owed-review.ts";
 import { roleOf } from "./agent-protocol.ts";
 import type { Need } from "./attention.ts";
@@ -78,6 +79,7 @@ export function openRegistry(path: string, clock = Date.now, log = (message: str
     queue,
     usage,
     placement,
+    bundles: bundleGate(),
     planning: planningStore(kernel),
     judgments: judgmentStore(kernel),
     releases: releaseStore(kernel, appendEvent),

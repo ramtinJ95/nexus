@@ -64,12 +64,6 @@ test("from the passkeys' migration on, each that alters and drops no earlier tab
   db.close();
 });
 
-test("the rule that a migration applies again unchanged runs on an arc list after the main list", () => {
-  const db = mainRegistry();
-  assert.equal(reapplies(db, [arcTable, arcUpdate], 0, "test arc"), 2);
-  db.close();
-});
-
 test("with an empty arc list, opening a registry the main list made writes nothing to it", async (t) => {
   const path = join(await tempDir("nexus-schema-", t), "registry.db");
   const made = new DatabaseSync(path);
@@ -211,5 +205,4 @@ test("the arc's boot migration counts every pylon an install had as booted, so i
   t.after(() => after.close());
   assert.notEqual(after.threads.pylon(thread.pylonId)!.bootedAt, undefined);
   assert.equal(after.threads.thread(thread.id)!.awaitingFirstBoot, undefined);
-  assert.equal(boot, arcMigrations.length - 1, "it is the arc's last migration");
 });

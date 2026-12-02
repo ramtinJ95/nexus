@@ -25,7 +25,7 @@ import type { Thread } from "./thread-store.ts";
 import type { Start, StartRequest } from "./start-request.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 
-type GateRegistry = Pick<Registry, "nodes" | "projects" | "threads"> & { placement: Pick<Registry["placement"], "inLine" | "heldForCap"> };
+type GateRegistry = Pick<Registry, "nodes" | "projects" | "threads"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
 /** Nexus's live check runs dockerd, the verify-nexus stack and its Docker pylon in it, and has passed only at 4 CPUs and 8 GiB (nexus#388). */
 const verifySize = { cpus: 4, memoryGiB: 8 };

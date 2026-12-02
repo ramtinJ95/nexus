@@ -362,7 +362,7 @@ test("a node whose bundles a start holds is skipped, and its bundles drop on the
   const { registry, pass, dropped, observe, synced } = setUp(t);
   synced.set(alice, b2);
   observe([...artifacts, b1]);
-  const release = await registry.placement.holdBundles(testNode);
+  const release = await registry.bundles.hold(testNode);
   await pass.poll();
   assert.deepEqual(bundlesDropped(dropped), [], "the start has not saved its pylon yet");
   release();
@@ -378,7 +378,7 @@ test("a start during a drop puts its bundle only once the drop returns, and the 
   onDrop(async () => {
     onDrop(() => {});
     synced.set(alice, b1);
-    start = registry.placement.holdBundles(testNode).then((release) => { order.push("the start puts its bundle"); return release; });
+    start = registry.bundles.hold(testNode).then((release) => { order.push("the start puts its bundle"); return release; });
     synced.set(alice, b2);
     await new Promise((resolve) => setImmediate(resolve));
     order.push("the drop returns");

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { fullCommit } from "../protocol/deploy.ts";
 import { inlinePromptChars, maxOpenPromptChars, maxPromptChars as maxPersonPromptChars } from "../protocol/commands.ts";
 import type { HarnessHost } from "./harness/host.ts";
-import { chooseTemplate, setupHashOf, type ProjectMirror, type SetupInputs, type ThreadSetup } from "./templates.ts";
+import { chooseTemplate, setupHashOf, templateAuth, type ProjectMirror, type SetupInputs, type ThreadSetup } from "./templates.ts";
 import { bootSecrets, effectiveAllowedHosts, gitIdentityOf, hasRemote, withHttpsHosts, type OwnerReach, type Project, type RemoteProject } from "./project.ts";
 import type { PylonOverlay } from "./overlay.ts";
 import { liveHashOf, minPylonMemoryGiB, minPylonMemoryReason, type BootInputs, type Checkout, type RepoInit } from "../protocol/spawn.ts";
@@ -20,7 +20,7 @@ import { pylonAgentsOnly, solo, type People } from "./people.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
 import type { FrozenSetup } from "./setups.ts";
 
-type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement">;
+type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles">;
 
 /** A start's request ID with a hash of what it asks for, so a repeat of the ID with another body is told apart. */
 export const startKey = (requestId: string, fields: unknown): StartKey => ({ requestId, body: createHash("sha256").update(JSON.stringify(fields)).digest("hex") });
@@ -61,7 +61,7 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
  * Claude prompt must fit the pylon's open-session prompt, its project's standing rules included. On a shared install a
  * thread with a conversation must run a pylon agent, since the harness would run it on the install's one model login.
  */
-export function checkStart(registry: ThreadsRegistry, start: Pick<Start, "request" | "role">, people: People): Project {
+export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People): Project {
   const { request } = start;
   if (people.shared && request.claude === undefined && hasConversation(start.role)) throw pylonAgentsOnly(harnessStarts[start.role]);
   const claudePrompt = claudePromptOf(start, people.shared);
@@ -113,6 +113,7 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
 export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; owners?: OwnerLogins | undefined; githubApp?: boolean | undefined }) {
   const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, owners, githubApp = false } = options;
   if (people.shared && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
+  const auth = templateAuth(people.shared, githubApp);
 
   /** A branch the start names and the remote does not have refuses the start, since the pylon's checkout of it would fail. */
   async function readSetup(project: Project, request: StartRequest, branch: string): Promise<SetupRead> {
@@ -147,7 +148,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       return { fresh: `the control plane could not read .nexus/setup at ${defaultBranch}, the only branch a template is built from on a shared install: ${(err as Error).message}` };
     }
     if (head === null) return { fresh: `the remote has no branch ${defaultBranch}, the only branch a template is built from on a shared install` };
-    if (setupHashOf(read.project, head, people.shared, githubApp) !== setupHashOf(read.project, read.inputs, people.shared, githubApp)) return { fresh: `its setup differs from ${defaultBranch}'s, and on a shared install a template is built only from ${defaultBranch}` };
+    if (setupHashOf(read.project, head, auth) !== setupHashOf(read.project, read.inputs, auth)) return { fresh: `its setup differs from ${defaultBranch}'s, and on a shared install a template is built only from ${defaultBranch}` };
     return { ...read, build: { branch: defaultBranch, commit: head.commit } };
   }
 
@@ -163,9 +164,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     });
     if ("fresh" in read) return fresh(read.fresh);
     const { project: remote, inputs } = read;
-    const key = { project: remote.id, image, setupHash: setupHashOf(remote, inputs, people.shared, githubApp) };
+    const key = { project: remote.id, image, setupHash: setupHashOf(remote, inputs, auth) };
     const templates = registry.images.templates(remote.id).filter((t) => !people.shared || t.state === "failed" || t.defaultHead === true);
-    const choice = chooseTemplate(remote, key, read.build ?? { branch, commit: inputs.commit }, templates, node, registry.nodes.node(node)?.observation?.artifacts ?? [], now, people.shared, githubApp);
+    const choice = chooseTemplate(remote, key, read.build ?? { branch, commit: inputs.commit }, templates, node, registry.nodes.node(node)?.observation?.artifacts ?? [], now, auth);
     switch (choice.kind) {
       case "reuse": return {
         setup: { how: "template", template: choice.template, builtAt: choice.builtAt, commit: inputs.commit },
@@ -173,7 +174,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         repo: { kind: "clone", url: remote.repoUrl, checkout: { branch, commit: inputs.commit } },
       };
       case "build":
-        registry.images.saveTemplate({ id: choice.template, key, state: "building", on: choice.on, inputs: choice.inputs, submitted: null, ...people.shared ? { defaultHead: true as const } : {} });
+        registry.images.saveTemplate({ id: choice.template, key, state: "building", on: choice.on, inputs: choice.inputs, submitted: null, ...people.shared ? { defaultHead: true as const } : {}, ...choice.githubApp ? { githubApp: true as const } : {} });
         return fresh(`no template of this setup is on ${node} yet`, choice.template);
       case "wait": return fresh(`template ${choice.template} of this setup is still building on ${node}`, choice.template);
       case "fresh": return fresh(choice.reason);
@@ -233,7 +234,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       // start refused later leaves the bundle on the node, where it is only content another start may use. The cleanup
       // drops no bundle on the node from the put until the pylon's row names it.
       if (ownerLogins?.setup.bundle != null) {
-        releaseBundles = await registry.placement.holdBundles(node);
+        releaseBundles = await registry.bundles.hold(node);
         await owners!.putBundle(node, owner, ownerLogins.setup.bundle);
       }
       // A template's disk is its project's size, and a pylon's disk size is fixed once it exists.

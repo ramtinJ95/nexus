@@ -20,7 +20,7 @@ import type { ConversationId, HarnessHost } from "./harness/host.ts";
 import type { ThreadSetup } from "./templates.ts";
 import { liveHashOf } from "../protocol/spawn.ts";
 import type { BundleId, NodeName, Person, ThreadId } from "../ids.ts";
-import type { OwnerLogins } from "./owner-logins.ts";
+import type { BundleDelivery } from "./setups.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
 import type { NodeHealth, ProbeClient } from "../protocol/client.ts";
 import { isOpenStatus, openStatuses, retryRefusal } from "./reconcile.ts";
@@ -115,7 +115,7 @@ type Move = { to: NodeName; weighed: Weighed[] } | { refused: string };
  * The owner's bundle a pylon boots with, which a move must bring to the new node: with its archive when the control
  * plane holds it, which it does while the owner's setup names it. Null for a pylon with no bundle.
  */
-type Carried = { id: BundleId; person: Person; held: Awaited<ReturnType<OwnerLogins["heldBundle"]>> } | null;
+type Carried = { id: BundleId; person: Person; held: Awaited<ReturnType<BundleDelivery["heldBundle"]>> } | null;
 
 const iso = (at: number) => new Date(at).toISOString();
 const reported = <T>(value: T | null, text: (v: T) => string) => value === null ? "not reported" : text(value);
@@ -189,7 +189,7 @@ export function judgmentPass(options: {
   probes: ReadonlyMap<NodeName, Pick<ProbeClient, "health">>;
   wake(node: NodeName): void;
   /** On a shared install, what puts the owner's bundle on the node a pylon moves to. */
-  owners?: Pick<OwnerLogins, "heldBundle" | "putBundle"> | null;
+  owners?: BundleDelivery | null;
   log?: (message: string) => void;
   now?: () => number;
 }) {

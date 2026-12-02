@@ -38,9 +38,9 @@ export interface BuildContext {
 export async function tickTemplateBuild(record: BuildingTemplate, ctx: BuildContext): Promise<void> {
   const { probe, observation, registry, githubAppToken, log } = ctx;
   if (observation === null) return;
-  const usesAppToken = record.inputs.github !== undefined && githubAppToken !== undefined;
+  const usesAppToken = record.githubApp === true && githubAppToken !== undefined;
   const forget = () => {
-    if (usesAppToken) void probe.dropPylonSecrets(record.id).catch(() => undefined);
+    if (usesAppToken) void probe.dropPylonSecrets(record.id).catch((err: unknown) => log(`${record.id}: dropping GitHub App token on ${record.on} failed: ${(err as Error).message}`));
   };
   if (record.submitted === null) {
     if (usesAppToken) {

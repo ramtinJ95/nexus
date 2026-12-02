@@ -23,7 +23,7 @@ import type { NodeStore } from "./node-store.ts";
 import type { Placement } from "./placement-model.ts";
 import { upgradeAttempts, upgradeSubmitted } from "./record-upgrade.ts";
 import { removalOf, type Removal, type RetainedThread, type RetentionClock } from "./retention.ts";
-import { operator, type People } from "./people.ts";
+import { ownerLeft, ownerLeftText, solo, type People } from "./people.ts";
 
 /** A thread's own row, without what its sessions and the usage backfill say. */
 export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt"> {
@@ -46,17 +46,7 @@ export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnR
   standingRulesRevision?: number;
 }
 
-/**
- * Whether `owner` left a shared install: a login that `people` no longer names. The operator, who owns the threads from
- * before `people`, never left, and on a solo install nobody did.
- */
-export const ownerLeft = (people: People, owner: Person): boolean => people.shared && owner !== operator && !people.roles.has(owner);
-/** Why a thread whose owner left stays archived, which `nexus show` and every refusal to reopen or act on it say. */
-export const ownerLeftText = (owner: Person) =>
-  `its owner ${owner} is no longer in control.json's people, so it stays archived and its pylon stays stopped. It opens again once an admin adds ${owner} back with sudo deploy/install.sh --person ${owner}=engineer and they unarchive it`;
-
 export interface Thread extends StoredThread, ActivityFacts, ArchiveFacts, ClaudeStop {
-  /** Its owner left `people`, as ownerLeft decides. */
   ownerLeft?: true;
   sessionWaiting?: boolean;
   /** What the most recently waiting session's report said, when it said anything. */
@@ -210,7 +200,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   const { node } = nodes;
   let participants: readonly ThreadParticipant[] = [];
   /** Who may own an open thread, which the control plane sets once at start from control.json's people. */
-  let people: People = { shared: false };
+  let people: People = solo;
   const reconcile = (thread: ThreadId) => { for (const p of participants) p.reconcile?.(thread); };
   const { addWorker, claudeStops: stopsCut, workerFailed, launching, turnStarted, turnBeat, turnEnded, sessionEnded, pylonStopped, rewindTranscript, ...claude } = claudeWorkerStore(db, {
     reconcile, updateAttention, appendEvent,
@@ -813,9 +803,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
           .run(thread.id, thread.title, thread.project, thread.status, thread.conversationId, thread.startedBy, thread.owner, thread.createdAt,
           thread.agentTurnRunning ? 1 : 0, thread.lastAgentActivityAt, thread.lastHumanActivityAt, thread.placement === undefined ? null : JSON.stringify(thread.placement),
           thread.setup === undefined ? null : JSON.stringify(thread.setup), thread.standingRules === undefined ? null : JSON.stringify(thread.standingRules));
-        sql(`INSERT INTO pylons (id, thread, node, boot, first_boot, live, live_hash, pauses, submitted, attempts, failed, retrying)
-          VALUES ($id, $thread, $node, $boot, $firstBoot, $live, $liveHash, $pauses, $submitted, $attempts, $failed, $retrying)`).run(pylonParams(pylon));
-        if (pylon.bootedAt !== undefined) sql("UPDATE pylons SET booted_at = ? WHERE id = ?").run(pylon.bootedAt, pylon.pylonId);
+        sql(`INSERT INTO pylons (id, thread, node, boot, first_boot, live, live_hash, pauses, submitted, attempts, failed, retrying, booted_at)
+          VALUES ($id, $thread, $node, $boot, $firstBoot, $live, $liveHash, $pauses, $submitted, $attempts, $failed, $retrying, $bootedAt)`).run({ ...pylonParams(pylon), $bootedAt: pylon.bootedAt ?? null });
         if (claude !== undefined) addWorker(thread.id, claude.prompt, claude.model ?? defaultClaudeModel);
         if (key !== undefined) saveStartKey(key, thread.id);
       });
