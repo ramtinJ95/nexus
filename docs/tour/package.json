@@ -1,0 +1,31 @@
+{
+  "name": "nexus-tour",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "prepare": "svelte-kit sync",
+    "svelte-check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "check": "npm run svelte-check && npm test"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-static": "4.0.1",
+    "@sveltejs/kit": "3.4.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "@types/node": "26.6.5",
+    "svelte": "5.59.2",
+    "svelte-check": "4.7.9",
+    "typescript": "6.0.3",
+    "vite": "8.4.1"
+  },
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  }
+}
