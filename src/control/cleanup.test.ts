@@ -424,3 +424,49 @@ test("more bundles than one request may name go to the probe in batches", async 
   assert.deepEqual(bundlesDropped(dropped).map((ids) => ids.length), [1_000, 1]);
 });
 
+
+test("the people's setups are read once a pass, however many batches of bundles it drops", async (t) => {
+  const { registry, dropped, observe } = setUp(t);
+  const many = Array.from({ length: 2_001 }, (_, i) => `bnd-${i.toString(16).padStart(12, "0")}` as BundleId);
+  observe([...artifacts, ...many]);
+  let reads = 0;
+  const probe = { artifactUsage: async () => ({ artifacts: [] }), dropArtifacts: async (ids: readonly PortableArtifactId[]) => { dropped.push([...ids]); return { outcomes: {} }; } };
+  const people = { shared: true as const, roles: new Map([[alice, "engineer" as const], [bob, "engineer" as const]]), pylonCaps: new Map() };
+  const setups = { stored: async () => { reads++; return { bundle: null }; } };
+  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), people, setups, log: () => undefined, now: () => now });
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped).map((ids) => ids.length), [1_000, 1_000, 1]);
+  assert.equal(reads, 2, "each person's setup once, not once a batch");
+  await pass.poll();
+  assert.equal(reads, 4, "a later pass reads them again");
+});
+
+test("each node's cleanup runs beside the others', so a probe that does not answer holds up only its own node", async (t) => {
+  const registry = seedRegistry(testRegistry(t), { nodes: [testNode, "infra-testbench" as NodeName] });
+  for (const id of [older, previous, current]) { registry.images.saveImage(testImage({ id }), null); registry.images.setCurrentImage(id); }
+  for (const node of [testNode, "infra-testbench" as NodeName]) observeNode(registry, { node, artifacts: [older, previous, current] });
+  // The first node a pass reaches, so a pass that took one node at a time would never reach the other.
+  const stalled = "infra-testbench" as NodeName;
+  const stuck = Promise.withResolvers<void>();
+  const asked: NodeName[] = [];
+  const probe = (node: NodeName) => ({
+    artifactUsage: async () => {
+      asked.push(node);
+      if (node === stalled) await stuck.promise;
+      return { artifacts: [older, previous, current].map((id) => ({ id, bytes: 1024 ** 3 })) };
+    },
+    dropArtifacts: async () => ({ outcomes: {} }),
+  });
+  const pass = cleanupPass({
+    registry, probes: new Map([testNode, "infra-testbench" as NodeName].map((n) => [n, probe(n)])), people: { shared: false, roles: new Map(), pylonCaps: new Map() } as never,
+    setups: { stored: async () => ({ bundle: null }) }, log: () => undefined, now: () => now,
+  });
+  const running = pass.poll();
+  for (let i = 0; i < 50 && registry.questions.nodeQuestions(testNode).length === 0; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(registry.questions.nodeQuestions(testNode).length, 1, "rj-firebat was asked while infra-testbench's probe stalls");
+  assert.deepEqual(asked.sort(), ["infra-testbench", testNode].sort());
+  stuck.resolve();
+  await running;
+  assert.equal(asked.length, 2);
+  assert.equal(registry.questions.nodeQuestions(stalled).length, 1);
+});
