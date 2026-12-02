@@ -196,13 +196,6 @@ export function startLoop(options: LoopOptions): Loop {
 
   async function pass(node: NodeName, link: Link) {
     registry.threads.pruneSessions();
-    for (const template of registry.images.buildingTemplates(node)) {
-      try {
-        await tickTemplateBuild(template, { probe: link.probe, observation: observation(node), registry, githubAppToken: options.githubAppToken, log });
-      } catch (err) {
-        log(`${template.id}: template build tick failed: ${(err as Error).message}`);
-      }
-    }
     for (const thread of freeHeldRoom(registry, node)) log(`${thread}: its review no longer holds its pylon up, since ${node} needs the room`);
     const seen = observation(node);
     const present = [...seen?.pylons.map((p) => p.pylonId) ?? [], ...seen?.previewRoutes.map((r) => r.pylonId) ?? []];
@@ -281,6 +274,14 @@ export function startLoop(options: LoopOptions): Loop {
         if (pylon.desired === "deleted" && step.kind === "done") registry.threads.releasePreviews(pylon.pylonId);
       } catch (err) {
         log(`${pylon.pylonId}: tick failed: ${(err as Error).message}`);
+      }
+    }
+    // After the pylons, so a start's spawn waits neither on a build's GitHub token nor behind a build for the node's room.
+    for (const template of registry.images.buildingTemplates(node)) {
+      try {
+        await tickTemplateBuild(template, { probe: link.probe, observation: observation(node), registry, githubAppToken: options.githubAppToken, log });
+      } catch (err) {
+        log(`${template.id}: template build tick failed: ${(err as Error).message}`);
       }
     }
   }

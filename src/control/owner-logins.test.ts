@@ -167,6 +167,11 @@ test("a shared install starts no pylon on a node whose probe would fall back to 
 /** How many values one handoff puts: one for each owner grant. */
 const perHandoff = Object.keys(ownerGrants).length;
 
+/** A registry of `rows`, each a pylon with its thread, as the handoffs read the pylons on a node. */
+const threadsOf = (rows: readonly { pylon: unknown; thread: { status: string; owner: Person } }[]) =>
+  ({ threads: { pylonsWithThreadsOn: () => rows, pylonsWithStatusOn: () => rows.map(({ pylon, thread }) => ({ pylon, status: thread.status })) } }) as never;
+const noSetups = { frozen: async () => ({ files: [], bundle: null }), bundleArchive: async () => null };
+
 /** ownerLogins over one pylon of bob's on one node, whose login reads wait for `gate` while it is set. */
 function onePylon() {
   const node = "n1" as NodeName;
@@ -177,13 +182,13 @@ function onePylon() {
   let failing = false;
   let refusing = false;
   const owners = ownerLogins({
-    registry: { threads: { pylonsWithThreadsOn: () => [{ pylon: { pylonId, boot: { network: { secrets: Object.values(ownerGrants) } } }, thread: { status: "active", owner: bob } }] } } as never,
+    registry: threadsOf([{ pylon: { pylonId, boot: { network: { secrets: Object.values(ownerGrants) } } }, thread: { status: "active", owner: bob } }]),
     logins: { async owned() {
       await gate;
       if (failing) throw new Error("the logins of bob@example.com cannot be read: EACCES");
       return { claude: bobClaude, github: { token: bobGithub, identity: bobIdentity }, hosts: [], secrets: [] };
     }, chatgpt: () => ({}) as never, refreshGithubApp: async () => ({ kind: "unchanged" as const }) },
-    setups: { frozen: async () => ({ files: [], bundle: null }) },
+    setups: noSetups,
     probes: new Map([[node, { async putPylonSecret(pylon: PylonId, name: string) {
       if (refusing) throw new Error(`PUT /v1/secrets/${name}/pylons/${pylon}: HTTP 503: its running instance was not updated`);
       puts.push(`${pylon} ${name}`);
@@ -319,7 +324,7 @@ async function threePeoplesPylons(t: import("node:test").TestContext) {
   let gate: Promise<void> | null = null;
   const logged: string[] = [];
   const owners = ownerLogins({
-    registry: { threads: { pylonsWithThreadsOn: () => rows } } as never, logins, setups: { frozen: async () => ({ files: [], bundle: null }) },
+    registry: threadsOf(rows), logins, setups: noSetups,
     probes: new Map([[node, { async putPylonSecret(pylonId: PylonId, name: string, value: string) {
       if (refusing.has(pylonId)) throw new Error(`PUT /v1/secrets/${name}/pylons/${pylonId}: HTTP 503`);
       if (name === ownerGrants.chatgpt.name) await gate;
@@ -482,9 +487,9 @@ test("a GitHub App token within ten minutes of expiry is renewed and pushed to i
     return { accessToken: "ghu_bob_2", expiresAt: now + 8 * 60 * 60_000, refreshToken: "ghr_bob_2" };
   };
   const owners = ownerLogins({
-    registry: { threads: { pylonsWithThreadsOn: () => rows } } as never,
+    registry: threadsOf(rows),
     logins,
-    setups: { frozen: async () => ({ files: [], bundle: null }) },
+    setups: noSetups,
     probes: new Map([[node, {
       async putPylonSecret(pylonId: PylonId, name: string, value: string) {
         if (name === ownerGrants.github.name) ghPuts.push(`${pylonId} ${value}`);
@@ -553,4 +558,88 @@ test("a GitHub App token within ten minutes of expiry is renewed and pushed to i
   await owners.close();
   assert.deepEqual(take(), [`${bobRunning} ${githubSignedOut}`, `${bobStopped} ${githubSignedOut}`].sort(), "logging out clears bob's running and stopped pylons immediately");
   assert.equal((await logins.owned(alice)).github?.token, "ghu_alice_1", "alice is still unaffected");
+});
+
+/** Settles after `ms`, as a probe or a token endpoint answers after a round trip. */
+const roundTrip = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+test("a node's pylons are handed eight at a time, each one's values side by side, reading each owner's store once a pass, and a node with nothing to hand reads no thread", async (t) => {
+  const node = "n1" as NodeName;
+  const granted = { network: { secrets: Object.values(ownerGrants) } };
+  const rows = [
+    ...Array.from({ length: 20 }, (_, i) => ({ pylon: { pylonId: `pylon-th-${String(i).padStart(12, "0")}` as PylonId, boot: granted }, thread: { status: "active", owner: i % 2 === 0 ? alice : bob } })),
+    { pylon: { pylonId: "pylon-th-deleted000001" as PylonId, boot: granted }, thread: { status: "deleted", owner: alice } },
+  ];
+  let heavyReads = 0;
+  const registry = { threads: { pylonsWithThreadsOn: () => { heavyReads++; return rows; }, pylonsWithStatusOn: () => rows.map(({ pylon, thread }) => ({ pylon, status: thread.status })) } } as never;
+  const reads = new Map<Person, number>();
+  const pylonsInFlight = new Map<PylonId, number>();
+  let mostPylons = 0;
+  let mostPerPylon = 0;
+  const owners = ownerLogins({
+    registry,
+    logins: {
+      async owned(owner) {
+        reads.set(owner, (reads.get(owner) ?? 0) + 1);
+        return { claude: `sk-ant-oat01-${owner}`, github: { token: `ghp_${owner}`, identity: bobIdentity }, chatgpt: `chatgpt-${owner}`, hosts: [], secrets: [] };
+      },
+      chatgpt: () => ({}) as never, refreshGithubApp: async () => ({ kind: "unchanged" as const }),
+    },
+    setups: noSetups,
+    probes: new Map([[node, {
+      async putPylonSecret(pylonId: PylonId) {
+        pylonsInFlight.set(pylonId, (pylonsInFlight.get(pylonId) ?? 0) + 1);
+        mostPylons = Math.max(mostPylons, pylonsInFlight.size);
+        mostPerPylon = Math.max(mostPerPylon, pylonsInFlight.get(pylonId)!);
+        await roundTrip(5);
+        const left = pylonsInFlight.get(pylonId)! - 1;
+        if (left === 0) pylonsInFlight.delete(pylonId);
+        else pylonsInFlight.set(pylonId, left);
+      },
+      async putBundle() {}, async dropPylonSecrets() {},
+    }]]),
+    log: assert.fail,
+  });
+  t.after(() => owners.close());
+  const snapshot = async () => {
+    owners.observed(node, { probeBootId: "b1", pylons: rows.slice(0, 20).map(({ pylon }) => ({ pylonId: pylon.pylonId, phase: "running", bootedAt: "2027-01-01T00:00:00Z" }) as NodeObservation["pylons"][number]) });
+    await owners.close();
+  };
+  await snapshot();
+  assert.equal(mostPylons, 8, "eight pylons at a time");
+  assert.equal(mostPerPylon, Object.values(ownerGrants).length, "a pylon's values go side by side");
+  assert.deepEqual(Object.fromEntries(reads), { [alice]: 1, [bob]: 1 }, "each owner's store is read once for their ten pylons");
+  await snapshot();
+  assert.equal(heavyReads, 2, "the second snapshot settles every handoff");
+  await snapshot();
+  assert.equal(heavyReads, 2, "every pylon is settled, or deleted, so the threads are not read");
+});
+
+test("a refresh of everyone's logins refreshes ChatGPT and GitHub side by side, eight people at a time each", async (t) => {
+  const everyone = Array.from({ length: 20 }, (_, i) => `person-${i}@example.com` as Person);
+  const inFlight = { chatgpt: 0, github: 0 };
+  const most = { chatgpt: 0, github: 0, both: 0 };
+  const call = async (kind: "chatgpt" | "github") => {
+    inFlight[kind]++;
+    most[kind] = Math.max(most[kind], inFlight[kind]);
+    most.both = Math.max(most.both, inFlight.chatgpt + inFlight.github);
+    await roundTrip(5);
+    inFlight[kind]--;
+  };
+  const owners = ownerLogins({
+    registry: threadsOf([]),
+    logins: {
+      owned: async () => ({ chatgpt: "same", hosts: [], secrets: [] }),
+      chatgpt: () => ({}) as never,
+      async refreshGithubApp() { await call("github"); return { kind: "unchanged" as const }; },
+    },
+    setups: noSetups,
+    probes: new Map(),
+    log: assert.fail,
+    access: async () => { await call("chatgpt"); return "same"; },
+    githubRefresh: () => Promise.reject(new Error("unused")),
+  });
+  t.after(() => owners.close());
+  await owners.refreshAll(everyone);
+  assert.deepEqual(most, { chatgpt: 8, github: 8, both: 16 });
 });
