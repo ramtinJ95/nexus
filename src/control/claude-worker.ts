@@ -106,6 +106,8 @@ type ClaudeMessageSender = Sender | "person" | "unknown";
 export interface ClaudeSent { session: string; outcome: "sent" | "queued"; resumed: boolean }
 
 const deleted = { deletedWithThread: true } as const;
+/** A worker whose latest turn neither ended nor died, as SQL over claude_workers' columns. A stop of its pylon kills that turn. */
+export const turnUnended = "turn_at IS NOT NULL AND coalesce(turn_ended_at, -1) < turn_at AND coalesce(died_at, -1) < turn_at";
 export const holding = {
   tables: { claude_workers: { purge: "thread = $thread" }, claude_transcripts: deleted, claude_entries: deleted, claude_messages: deleted, claude_senders: deleted },
 } as const satisfies Holding;
@@ -225,8 +227,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
      * its last report. Kept, as a boot soon after may not be far enough past the turn's start to show the cut.
      */
     pylonStopped(thread: ThreadId) {
-      sql(`UPDATE claude_workers SET died_at = coalesce(turn_beat_at, turn_at) WHERE thread = ? AND turn_at IS NOT NULL
-        AND coalesce(turn_ended_at, -1) < turn_at AND coalesce(died_at, -1) < turn_at`).run(thread);
+      sql(`UPDATE claude_workers SET died_at = coalesce(turn_beat_at, turn_at) WHERE thread = ? AND ${turnUnended}`).run(thread);
     },
     /** `session` ended at `at`, by the pylon's clock, during a turn of its, which dies with it if it is the latest turn. */
     sessionEnded(thread: ThreadId, session: string, at: number) {

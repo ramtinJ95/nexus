@@ -18,7 +18,7 @@ import type { SessionHarness } from "../protocol/agent-kinds.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
 import type { ThreadSetup } from "./templates.ts";
 import type { PylonRecord } from "./tick.ts";
-import { claudeWorkerStore, clockSkewMs, type ClaudeStop, type ClaudeWorker } from "./claude-worker.ts";
+import { claudeWorkerStore, clockSkewMs, turnUnended, type ClaudeStop, type ClaudeWorker } from "./claude-worker.ts";
 import type { NodeStore } from "./node-store.ts";
 import type { Placement } from "./placement-model.ts";
 import { upgradeAttempts, upgradeSubmitted } from "./record-upgrade.ts";
@@ -1084,10 +1084,14 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       transaction(() => {
         if (observation !== null) nodes.saveObservation(observation, clock());
         for (const write of writes) apply(write);
-        // A stopped pylon runs no turn, and its sessions ended without the hook that says so.
-        for (const p of observation?.pylons ?? []) {
-          const thread = p.phase === "stopped" ? threadOfPylon(p.pylonId) : undefined;
-          if (thread === undefined) continue;
+        // A stopped pylon runs no turn, and its sessions ended without the hook that says so. Every event lists each
+        // stopped pylon of the node, so one query finds those whose thread still records a turn or a dialog's lease.
+        const stopped = (observation?.pylons ?? []).flatMap((p) => p.phase === "stopped" ? [p.pylonId] : []);
+        const unsettled = stopped.length === 0 ? [] : sql(`SELECT p.thread FROM pylons p WHERE p.id IN (SELECT value FROM json_each(?))
+          AND (EXISTS (SELECT 1 FROM claude_workers WHERE thread = p.thread AND ${turnUnended})
+            OR EXISTS (SELECT 1 FROM session_activity a WHERE a.thread = p.thread AND (a.state = 'session.turn-started' OR (a.state = 'session.waiting' AND a.started_at IS NOT NULL))))`)
+          .all(JSON.stringify(stopped)).map((r) => r.thread as ThreadId);
+        for (const thread of unsettled) {
           pylonStopped(thread);
           if (sql("DELETE FROM session_activity WHERE thread = ? AND state = 'session.turn-started' RETURNING thread").all(thread).length > 0) updateAttention(thread);
           // A dialog that waited under such a turn keeps waiting, without the turn's lease, also once the pylon runs again.
