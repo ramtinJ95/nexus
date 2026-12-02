@@ -106,13 +106,34 @@ async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () =>
 	}
 }
 
-/** Each boot hook in order, as root from /. One that exits hookFailsBoot fails the boot with its last line. Any other non-zero exit is logged and does not. */
-export async function runHooks(processes: GuestProcesses, hooks: readonly string[], limitMs = hookSeconds * 1000 + commandEndGraceMs): Promise<void> {
-	for (const [i, hook] of hooks.entries()) {
+/**
+ * Each boot hook from `from` up to `to` in order, as root from /. One that exits hookFailsBoot fails the boot with its
+ * last line. Any other non-zero exit is logged and does not.
+ */
+export async function runHooks(processes: GuestProcesses, hooks: readonly string[], limitMs = hookSeconds * 1000 + commandEndGraceMs, from = 0, to = hooks.length): Promise<void> {
+	for (let i = from; i < to; i++) {
+		const hook = hooks[i]!;
 		const { exitCode, lastLine } = await runToEnd(processes, () => processes.launch(hook, "/", true, hookSeconds), limitMs, `Boot hook ${i + 1} of ${hooks.length}`);
 		if (exitCode === hookFailsBoot) throw new Error(lastLine || `Boot hook ${i + 1} of ${hooks.length} failed the boot`);
 		if (exitCode !== 0) console.error(`Boot hook exited ${exitCode}`);
 	}
+}
+
+/**
+ * The boot hooks, then `setup`. With `beside`, setup starts once every hook but the last has ended, and runs beside the
+ * last. A hook that fails the boot rejects at once, without waiting for setup, whose follow the boot's stop ends.
+ */
+export async function hooksThenSetup(processes: GuestProcesses, hooks: readonly string[], setup: () => Promise<void>, beside: boolean, limitMs?: number): Promise<void> {
+	if (!beside || hooks.length === 0) {
+		await runHooks(processes, hooks, limitMs);
+		await setup();
+		return;
+	}
+	await runHooks(processes, hooks, limitMs, 0, hooks.length - 1);
+	const running = setup();
+	running.catch(() => {});
+	await runHooks(processes, hooks, limitMs, hooks.length - 1);
+	await running;
 }
 
 /**
@@ -318,6 +339,17 @@ const guestUser = "user";
  */
 const repoRoot = (workspace: string) => posix.join(workspace, "repo");
 const servicesFile = (workspace: string) => posix.join(repoRoot(workspace), ".nexus/services.yaml");
+/**
+ * Whether the repo holds .nexus/resume, which is all a boot's resume commands run (src/backends/pylon-boot.ts), over
+ * the file RPC, which starts no guest process. One that cannot be read counts as there, so its resume runs and reports.
+ */
+export async function holdsResume(vm: VM, workspace: string, signal: AbortSignal): Promise<boolean> {
+	try {
+		return (await readGuestFile(vm, posix.join(repoRoot(workspace), ".nexus/resume"), signal)) !== null;
+	} catch {
+		return true;
+	}
+}
 /**
  * Gondolin's root disk. A running VM writes to a temporary overlay that no boot ever reuses, since a boot resumes the
  * last checkpoint, so a guest flush keeps nothing safer until a stop, and each one waits on an fdatasync on the node.
@@ -553,31 +585,37 @@ export class SandboxRuntime {
 	}
 	private async specialize(vm: VM, guest: ReturnType<typeof vmGuest>, resume: boolean, prepare: boolean, markerBytes: Buffer | null): Promise<void> {
 		const config = this.record.config;
-		await runHooks(this.processes!, this.spec.hooks);
+		const processes = this.processes!;
 		const marker = markerBytes?.toString("utf8") ?? null;
 		const done = setupOnDisk(marker, this.record);
 		this.setupRecorded = done !== null;
 		this.failures = done?.setupError ? [{ kind: "setup", message: done.setupError }] : [];
-		if (done === null) {
-			const setup = config.setup;
-			if (setup.length) {
-				const processes = this.processes!;
-				const { exitCode } = await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup");
-				if (exitCode !== 0) {
-					this.failures.push({ kind: "setup", message: setupExited(exitCode) });
-					if (prepare) throw new Error(this.setupError);
-				}
+		const setup = done === null ? config.setup : [];
+		const runSetup = async () => {
+			if (!setup.length) return;
+			const { exitCode } = await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup");
+			if (exitCode !== 0) {
+				this.failures.push({ kind: "setup", message: setupExited(exitCode) });
+				if (prepare) throw new Error(this.setupError);
 			}
-			if (this.setupError === undefined || !config.retrySetup) await this.recordSetup(vm);
-		}
+		};
+		// A setup safe to rerun is a template boot's checkout, which fetches over the host's git proxy and reads nothing
+		// the last boot hook writes: the owner's setup, the agents' logins, the git identity and the core's start
+		// (src/backends/pylon-boot.ts). Any other setup may read what every hook wrote.
+		await hooksThenSetup(processes, this.spec.hooks, runSetup, setup.length > 0 && config.retrySetup);
+		if (done === null && (this.setupError === undefined || !config.retrySetup)) await this.recordSetup(vm);
 		if (prepare) {
 			await this.stop(true);
 			return;
 		}
 		// Every boot from a disk runs resume, a template's first boot after its setup too. A boot from no disk ran
-		// the whole setup, which leaves its processes running as resume would start them, so it skips resume.
+		// the whole setup, which leaves its processes running as resume would start them, so it skips resume. A repo
+		// without .nexus/resume has nothing to resume, so no guest command starts for it. It is read after the hooks and
+		// setup, either of which may make it, as a dotfiles install that a symlinked resume points into.
 		const hooks = resume ? config.resume : [];
-		if (hooks.length) {
+		if (hooks.length && !(await holdsResume(vm, config.workspace, this.stopping.signal))) {
+			console.log("resume: none, as the repo has no .nexus/resume");
+		} else if (hooks.length) {
 			const pid = await this.processes!.launch(chained(hooks), config.workspace);
 			if (await reportResume(this.processes!, pid, 10000, console.log))
 				this.resumePid = pid;

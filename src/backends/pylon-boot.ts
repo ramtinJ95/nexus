@@ -4,7 +4,7 @@
  * controller (src/pylon-vm/runtime.ts), which runs each as root, and the Docker double runs them in its container.
  */
 import { shellQuote as q } from "../shell.ts";
-import { asUser, coreStartMs, ensureCore } from "../guest-contract.ts";
+import { asUser, coreStartMs, ensureCore, hookFailsBoot } from "../guest-contract.ts";
 import { JobFailure } from "../protocol/jobs.ts";
 import type { PylonId } from "../ids.ts";
 import type { BootInputs, CloneRepo, OverlayFile, RepoInit } from "../protocol/spawn.ts";
@@ -47,13 +47,26 @@ function dotfilesPull(dotfiles: BootInputs["dotfiles"]): string {
 }
 
 /** Starts Herdr Core, which every session runs in, once the login environment it hands its terminals is settled. One `herdr-core:` line. */
-const coreStart = asUserIn(`if ${ensureCore}; then echo 'herdr-core: running'; else echo 'herdr-core: did not start within ${coreStartMs / 1000} s'; fi`, home);
+const coreStart = `if ${ensureCore}; then echo 'herdr-core: running'; else echo 'herdr-core: did not start within ${coreStartMs / 1000} s'; fi`;
+
+/**
+ * Steps that run one after another in one login shell as user, each in a subshell of its own. A step that exits
+ * hookFailsBoot ends the hook at once with that exit, after the line that says why, as a hook of its own would fail the
+ * boot. Any other failure is one line and the next step runs, also under a login profile that sets errexit, and the
+ * hook exits with the last such failure's code.
+ */
+function inOrder(steps: readonly { what: string; script: string }[]): string {
+  return asUserIn(["set +e", "rc=0", ...steps.map(({ what, script }) =>
+    `(${script}\n); s=$?; if test $s -eq ${hookFailsBoot}; then exit $s; elif test $s -ne 0; then echo ${q(`${what}: exited`)} "$s"; rc=$s; fi`), "exit $rc"].join("\n"), home);
+}
 
 /**
  * Every boot's hooks, in order. A copy of the image's own settings and plugin records is kept before the dotfiles pull,
  * when the owner synced a settings.json or a bundle, and the owner's setup follows the pull, so theirs wins over the
- * layer's. The
- * agents' logins follow both, whose files may replace theirs, and the core starts last, so its terminals get what they set.
+ * layer's. The agents' logins follow both, whose files may replace theirs, then the git identity, and the core starts
+ * last, so its terminals get what they set. Those steps after the pull are one hook, the last, which spares the boot a
+ * guest command and a login shell for each, and none of which a template boot's checkout reads, so the controller runs
+ * that checkout beside it (src/pylon-vm/runtime.ts).
  */
 export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network" | "ownerSetup">): string[] {
   const granted = (harness: SessionHarness) =>
@@ -63,13 +76,15 @@ export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "n
   return [
     ...owner !== undefined && needsOwnerSetupKeep(owner) ? [asUserIn(ownerSetupKeep(), home)] : [],
     dotfilesPull(boot.dotfiles),
-    ...owner === undefined ? [] : [asUserIn(ownerSetupHook(owner, ownSecrets), home)],
-    ...sessionHarnessSchema.options.flatMap((harness) => {
-      const login = launchers[harness]?.login;
-      return login !== undefined && granted(harness) ? [asUserIn(login, home)] : [];
-    }),
-    ...boot.gitIdentity === undefined ? [] : [asUserIn(`git config --global user.name ${q(boot.gitIdentity.name)} && git config --global user.email ${q(boot.gitIdentity.email)}`, home)],
-    coreStart,
+    inOrder([
+      ...owner === undefined ? [] : [{ what: "own setup", script: ownerSetupHook(owner, ownSecrets) }],
+      ...sessionHarnessSchema.options.flatMap((harness) => {
+        const login = launchers[harness]?.login;
+        return login !== undefined && granted(harness) ? [{ what: `${harness} login`, script: login }] : [];
+      }),
+      ...boot.gitIdentity === undefined ? [] : [{ what: "git identity", script: `git config --global user.name ${q(boot.gitIdentity.name)} && git config --global user.email ${q(boot.gitIdentity.email)}` }],
+      { what: "herdr-core", script: coreStart },
+    ]),
   ];
 }
 

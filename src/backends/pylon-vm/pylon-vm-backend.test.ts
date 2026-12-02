@@ -17,7 +17,7 @@ import { PassThrough, Readable } from "node:stream";
 import type { BackendPylon } from "../backend.ts";
 import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, templateGithub, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
 import { networkOptions } from "../../pylon-vm/network.ts";
-import { asUserIn, bootHooks, commitMissing } from "../pylon-boot.ts";
+import { bootHooks, commitMissing } from "../pylon-boot.ts";
 import { bundlePartsMissing } from "../owner-setup.ts";
 import { launchers } from "../../probe/guest/launchers.ts";
 import { settled, setupExited, type BootSpec, type Inspection } from "../../pylon-vm/contracts.ts";
@@ -273,19 +273,20 @@ test("a boot reads its pylon's own value before the node's, and keeps it out of 
 test("a boot granted the ChatGPT token signs pi and then Codex in after the dotfiles pull, as user, and only such a boot", () => {
   const gitIdentity = { name: "Example Person", email: "person@example.com" };
   const granted = bootHooks(bootOf("pylon-pi", { gitIdentity, network: { allowedHosts: ["api.openai.com"], secrets: [chatgptTokenGrant] } }));
-  const signIn = asUserIn(launchers.pi!.login!, "/home/user");
-  const codex = asUserIn(launchers.codex!.login!, "/home/user");
-  assert.equal(granted.length, 5);
+  // The steps after the pull are one hook, which runs them in this order.
+  const after = (hooks: readonly string[]) => hooks[1]!.slice("'runuser' '-l' 'user' '-c' '".length, -1).replaceAll("'\\''", "'");
+  const order = (hooks: readonly string[], parts: readonly string[]) => parts.map((part) => after(hooks).indexOf(part));
+  assert.equal(granted.length, 2);
   assert.match(granted[0]!, /dotfiles: pulled/);
-  assert.equal(granted[1], signIn, "after the pull, whose install may replace ~/.pi/agent files");
-  assert.equal(granted[2], codex, "and Codex's, whose ~/.codex/config.toml the pull may replace too");
-  assert.match(granted[3]!, /git config --global user\.name/);
-  assert.match(granted[4]!, /herdr-core serve/, "the core starts last");
+  const [signIn, codex, git, core] = order(granted, [launchers.pi!.login!, launchers.codex!.login!, "git config --global user.name", "herdr-core serve"]);
+  assert.ok(signIn! > -1, "pi signs in after the pull, whose install may replace ~/.pi/agent files");
+  assert.ok(codex! > signIn!, "then Codex, whose ~/.codex/config.toml the pull may replace too");
+  assert.ok(git! > codex! && core! > git!, "the core starts last");
   const ungranted = bootHooks(bootOf("pylon-pi", { gitIdentity }));
-  assert.equal(ungranted.length, 3, "a boot without the grant runs the hooks it always ran");
+  assert.equal(ungranted.length, 2, "a boot without the grant runs the hooks it always ran");
   assert.match(ungranted[0]!, /dotfiles: pulled/);
-  assert.match(ungranted[1]!, /git config --global user\.name/);
-  assert.match(ungranted[2]!, /herdr-core serve/);
+  assert.deepEqual(order(ungranted, [launchers.pi!.login!, launchers.codex!.login!]), [-1, -1]);
+  assert.ok(order(ungranted, ["herdr-core serve"])[0]! > order(ungranted, ["git config --global user.name"])[0]!);
 });
 
 test("pi's ChatGPT sign-in merges the placeholder into auth.json, keeping every other provider, and leaves a file it cannot read alone", async () => {

@@ -77,6 +77,19 @@ test("info prints the pylon.json the overlay wrote", async () => {
   assert.deepEqual(await call({ op: "info" }), { status: 200, reply: JSON.parse(pylonJson) });
 });
 
+test("info reads pylon.json by a direct exec where the guest has one", async () => {
+  const direct: (readonly string[])[] = [];
+  const { call } = setup({
+    exec: async () => { throw new Error("info started a guest command through the supervisor"); },
+    async directExec(argv) {
+      direct.push(argv);
+      return { exitCode: 0, output: pylonJson, truncated: false };
+    },
+  });
+  assert.deepEqual(await call({ op: "info" }), { status: 200, reply: JSON.parse(pylonJson) });
+  assert.deepEqual(direct, [["cat", pylonInfoFile]]);
+});
+
 test("info refuses a pylon.json that names another pylon than the one the bridge named", async () => {
   const other = pylonJson.replace(pylonId, "pylon-other");
   const { call } = setup({ exec: async () => ({ exitCode: 0, output: other, truncated: false }) });

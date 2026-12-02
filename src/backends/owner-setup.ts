@@ -40,7 +40,7 @@ export const needsOwnerSetupKeep = (owner: OwnerSetup): boolean =>
   owner.bundle !== undefined || owner.files.some((f) => f.path === ".claude/settings.json");
 
 const script = `
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -58,7 +58,18 @@ const fill = (path, text) => text.replace(secretRef, (whole, name) => {
   if (value === undefined || !tokenRe.test(value)) fail("~/" + path, "this boot has no placeholder for its secret " + name);
   return value;
 });
+/** Whether \`to\` already holds \`text\` with \`mode\`, as a wake finds what the boot before wrote. */
+const holds = (to, text, mode) => {
+  try {
+    const at = lstatSync(to);
+    return at.isFile() && (at.mode & 0o7777) === mode && readFileSync(to, "utf8") === text;
+  } catch (err) {
+    if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
+    throw err;
+  }
+};
 const write = (to, text, mode = 0o644) => {
+  if (holds(to, text, mode)) return;
   mkdirSync(dirname(to), { recursive: true });
   writeFileSync(to + ".nexus-own", text);
   chmodSync(to + ".nexus-own", mode);
@@ -80,6 +91,22 @@ const kept = (path) => {
 const without = (record, drop) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => !drop(key)));
 const canonical = (v) => typeof v !== "object" || v === null ? v : Array.isArray(v) ? v.map(canonical) : Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])]));
 const pluginParts = (id) => { const at = id.lastIndexOf("@"); return { name: id.slice(0, at), market: id.slice(at + 1) }; };
+/**
+ * Whether the tree at \`to\` is a copy of the one at \`from\`: the same names, and files of the same mode and bytes. A
+ * missing \`from\` throws, as the copy would.
+ */
+const copied = (from, to) => {
+  const source = statSync(from);
+  let target;
+  try { target = lstatSync(to); } catch (err) { if (err.code === "ENOENT") return false; throw err; }
+  if (source.isDirectory()) {
+    if (!target.isDirectory()) return false;
+    const names = readdirSync(from).sort();
+    const theirs = readdirSync(to).sort();
+    return names.length === theirs.length && names.every((name, i) => name === theirs[i] && copied(join(from, name), join(to, name)));
+  }
+  return target.isFile() && target.mode === source.mode && target.size === source.size && readFileSync(from).equals(readFileSync(to));
+};
 
 /** settings.json as the image has it, with the bundle's plugins in place of the image's of their marketplaces. */
 let settings = null;
@@ -144,6 +171,7 @@ if (bundle !== null) {
     for (const [srcDir, dstDir, list] of [["skills", ".claude/skills", unpack.skills], ["codex-skills", ".agents/skills", unpack.codexSkills ?? []]]) {
       for (const skill of list) {
         const to = join(home, dstDir, skill);
+        if (copied(join(dir, srcDir, skill), to)) continue;
         rmSync(to, { recursive: true, force: true });
         mkdirSync(dirname(to), { recursive: true });
         cpSync(join(dir, srcDir, skill), to, { recursive: true });

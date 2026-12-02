@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { JobFailure } from "../protocol/jobs.ts";
 import type { PylonId } from "../ids.ts";
-import { readRoutes, startPreviews } from "./serve.ts";
+import { readRoutes, servedMaxAgeMs, startPreviews } from "./serve.ts";
 import { fakeTailscale, nodeHost, viaGateway } from "./fake-tailscale.ts";
 
 const a = "pylon-a" as PylonId;
@@ -18,16 +18,21 @@ async function setup(t: import("node:test").TestContext, initial?: (gatewayOrigi
   const routesFile = join(dir, "routes.json");
   // The fake's first serve config names the gateway origin, which is known once the gateway listens.
   let tailscale: ReturnType<typeof fakeTailscale> | undefined;
+  let statusReads = 0;
   const warm = viaGateway(() => serve.origin);
   const serve = await startPreviews({
     port: 0, origin: () => ({ unavailable: "unused" }), onHit: () => {},
-    cli: (args, signal) => tailscale!.cli(args, signal), routesFile, get: warm.get,
+    cli: (args, signal) => {
+      if (args.join(" ") === "serve status --json") statusReads++;
+      return tailscale!.cli(args, signal);
+    },
+    routesFile, get: warm.get,
   });
   t.after(() => serve.close());
   tailscale = fakeTailscale(initial && await initial(serve.origin));
   const gateway = { origin: serve.origin, routes: () => new Map(serve.routes().map(({ httpsPort, ...route }) => [httpsPort, route])) };
   const signal = AbortSignal.timeout(60_000);
-  return { gateway, tailscale, warm, serve, signal, routesFile };
+  return { gateway, tailscale, warm, serve, signal, routesFile, statusReads: () => statusReads };
 }
 
 test("converge publishes exactly the assigned ports, warms each through the gateway, and a repeat changes nothing", async (t) => {
@@ -127,6 +132,60 @@ test("a converge that failed partway converges on retry", async (t) => {
   await serve.converge(a, previews, signal);
   assert.deepEqual(tailscale.entries(), { 10000: gateway.origin, 10001: gateway.origin });
   assert.deepEqual([...gateway.routes()].sort(), [[10000, { pylonId: a, service: "web" }], [10001, { pylonId: a, service: "api" }]]);
+});
+
+test("urls answers from the status a converge read, a failed converge leaves it to read again, and a change made outside shows within servedMaxAgeMs", async (t) => {
+  const { gateway, tailscale, serve, signal, statusReads } = await setup(t);
+  const url = (port: number) => `https://${nodeHost}:${port}/`;
+  await serve.converge(a, [{ service: "web", httpsPort: 10000 }], signal);
+  const reads = statusReads();
+  for (let i = 0; i < 3; i++) assert.deepEqual(await serve.urls(signal), new Map([[10000, url(10000)]]));
+  assert.equal(statusReads(), reads, "no call reads the status the converge read");
+
+  tailscale.failOnce(`serve --bg --https=10001 ${gateway.origin}`);
+  await assert.rejects(serve.converge(a, [{ service: "web", httpsPort: 10000 }, { service: "api", httpsPort: 10001 }], signal), /injected failure/);
+  assert.deepEqual(await serve.urls(signal), new Map([[10000, url(10000)]]));
+  assert.equal(statusReads(), reads + 2, "the failed converge's own read, then urls reads the status again");
+  await serve.urls(signal);
+  assert.equal(statusReads(), reads + 2, "and keeps it");
+
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  await tailscale.cli(["serve", "--https=10000", "off"]);
+  assert.deepEqual(await serve.urls(signal), new Map([[10000, url(10000)]]), "a change made outside the probe is not seen at once");
+  t.mock.timers.tick(servedMaxAgeMs);
+  assert.deepEqual(await serve.urls(signal), new Map(), "but is once the read is servedMaxAgeMs old");
+  assert.equal(statusReads(), reads + 3);
+});
+
+test("a status urls read while a converge changed the serve config is not kept", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "nexus-serve-overlap-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const tailscale = fakeTailscale();
+  let gate: Promise<void> | null = null;
+  let statusReads = 0;
+  const serve = await startPreviews({
+    port: 0, origin: () => ({ unavailable: "unused" }), onHit: () => {},
+    cli: async (args, signal) => {
+      if (args.join(" ") === "serve status --json") statusReads++;
+      // A status read made while the gate is up answers with the config as it was, after the gate falls.
+      const answer = await tailscale.cli(args, signal);
+      if (gate !== null && args.join(" ") === "serve status --json") await gate;
+      return answer;
+    },
+    routesFile: join(dir, "routes.json"), get: viaGateway(() => serve.origin).get,
+  });
+  t.after(() => serve.close());
+  const signal = AbortSignal.timeout(60_000);
+  let open!: () => void;
+  gate = new Promise((resolve) => { open = resolve; });
+  const stale = serve.urls(signal);
+  gate = null;
+  await serve.converge(a, [{ service: "web", httpsPort: 10000 }], signal);
+  open();
+  assert.deepEqual(await stale, new Map(), "the read began before the converge");
+  const reads = statusReads;
+  assert.deepEqual([...(await serve.urls(signal)).keys()], [10000], "the converge's own read is what urls keeps");
+  assert.equal(statusReads, reads);
 });
 
 test("every converge writes the route table, a missing file reads as empty, and a malformed one is refused", async (t) => {

@@ -2006,7 +2006,7 @@ test("probe git observations derive pushed-branch outputs and bound reads across
   let readable = true;
   const facts: GitFacts = { head: "a".repeat(40), branch: "agent-deploys", dirty: true, branches: [{ name: "agent-deploys", head: "a".repeat(40), pushedAs: "origin/agent-deploys" }] };
   const guest = fakeGuest((argv) => {
-    if (argv[0] === "python3" && argv[2]?.includes("for-each-ref")) {
+    if (argv[0] === "python3" && argv[3]?.includes("for-each-ref")) {
       reads++;
       return readable ? { exitCode: 0, output: JSON.stringify(facts) } : { exitCode: null, output: "" };
     }
@@ -2070,7 +2070,7 @@ test("a branch pushed just after a git read reaches the snapshots only once that
   const before: GitFacts = { head: "a".repeat(40), branch: "feat/x", dirty: false, branches: [{ name: "feat/x", head: "a".repeat(40), pushedAs: null }] };
   let facts = before;
   const guest = fakeGuest((argv) => {
-    if (argv[0] === "python3" && argv[2]?.includes("for-each-ref")) return { exitCode: 0, output: JSON.stringify(facts) };
+    if (argv[0] === "python3" && argv[3]?.includes("for-each-ref")) return { exitCode: 0, output: JSON.stringify(facts) };
     if (coreRequest(argv) !== null) return coreOk({ terminals: [] });
     if (argv.at(-1) === sessionsFile) return { exitCode: 3, output: "" };
     if (argv[2]?.includes(outputsDir)) return { exitCode: 0, output: "" };
@@ -2099,7 +2099,7 @@ test("a git read again is answered once a snapshot that read it is published, th
   const before: GitFacts = { head: "a".repeat(40), branch: "feat/x", dirty: false, branches: [{ name: "feat/x", head: "a".repeat(40), pushedAs: null }] };
   let facts = before;
   const guest = fakeGuest((argv) => {
-    if (argv[0] === "python3" && argv[2]?.includes("for-each-ref")) return { exitCode: 0, output: JSON.stringify(facts) };
+    if (argv[0] === "python3" && argv[3]?.includes("for-each-ref")) return { exitCode: 0, output: JSON.stringify(facts) };
     if (coreRequest(argv) !== null) return coreOk({ terminals: [] });
     if (argv.at(-1) === sessionsFile) return { exitCode: 3, output: "" };
     if (argv[2]?.includes(outputsDir)) return { exitCode: 0, output: "" };

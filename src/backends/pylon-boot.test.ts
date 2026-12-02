@@ -8,6 +8,7 @@ import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { coreHome, tempDir, unixSockets } from "../test-support/kit.ts";
+import { hookFailsBoot } from "../guest-contract.ts";
 import { asUserIn, bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
 import { launchers } from "../probe/guest/launchers.ts";
 import { chatgptTokenGrant, ownerGrants, type SecretGrant } from "../protocol/secret-grants.ts";
@@ -272,16 +273,60 @@ test("a checkout cloned with a build's GH_TOKEN placeholder keeps none, and a py
   assert.equal(await boot(`git -C ${template} commit --quiet --allow-empty -m work && git -C ${template} push --quiet origin HEAD:feature`), 0, "and pushes");
 });
 
+/** The script a hook runs as user, as the guest's command supervisor reads it out of `runuser -l user -c`. */
+function userScript(hook: string): string {
+  const prefix = "'runuser' '-l' 'user' '-c' '";
+  assert.ok(hook.startsWith(prefix) && hook.endsWith("'"), hook);
+  return hook.slice(prefix.length, -1).replaceAll("'\\''", "'");
+}
+
 test("pi signs in on the install's ChatGPT grant alone, and Codex on it or on an owner's, and a boot without the grant signs in neither", () => {
-  const logins = { pi: asUserIn(launchers.pi!.login!, home), codex: asUserIn(launchers.codex!.login!, home) };
+  const logins = { pi: launchers.pi!.login!, codex: launchers.codex!.login! };
   const signedIn = (secrets: readonly SecretGrant[]) => {
-    const hooks = bootHooks({ network: { allowedHosts: [], secrets } });
-    return Object.entries(logins).flatMap(([kind, login]) => hooks.includes(login) ? [kind] : []);
+    const after = userScript(bootHooks({ network: { allowedHosts: [], secrets } }).at(-1)!);
+    return Object.entries(logins).flatMap(([kind, login]) => after.includes(login) ? [kind] : []);
   };
   const solo = bootHooks({ network: { allowedHosts: [], secrets: [chatgptTokenGrant] } });
   const none = bootHooks({ network: { allowedHosts: [], secrets: [] } });
-  assert.deepEqual(solo, [none[0], logins.pi, logins.codex, ...none.slice(1)], "a one-person boot granted the token adds pi's login after the dotfiles pull, then Codex's");
+  assert.deepEqual([solo.length, solo[0]], [2, none[0]], "a boot's logins are in the hook after the dotfiles pull");
+  const after = userScript(solo[1]!);
+  assert.ok(after.indexOf(logins.pi) < after.indexOf(logins.codex) && after.indexOf(logins.codex) < after.indexOf("herdr-core: running"), "pi's login, then Codex's, then the core's start");
   assert.deepEqual(signedIn([chatgptTokenGrant]), ["pi", "codex"]);
   assert.deepEqual(signedIn([ownerGrants.chatgpt]), ["codex"]);
   assert.deepEqual(signedIn([]), []);
+});
+
+test("the steps after the dotfiles pull are one hook that runs each in order, logs a step that failed and runs the next, and ends at once at one that fails the boot", async (t) => {
+  // No core runs, and the one it starts fails at once, so the core's step waits it out, here with no sleep, and says so.
+  const userHome = await tempDir("nexus-pylon-boot-after-", t);
+  const bin = join(userHome, "bin");
+  await mkdir(bin);
+  for (const command of ["setsid", "sleep"]) await writeFile(join(bin, command), `#!/bin/sh\nexit ${command === "setsid" ? 1 : 0}\n`, { mode: 0o755 });
+  const person = "alice@example.com";
+  const hooks = bootHooks({
+    network: { allowedHosts: [], secrets: [chatgptTokenGrant] },
+    gitIdentity: { name: "Alice", email: "alice@example.com" },
+    ownerSetup: { person, files: [{ path: ".claude/CLAUDE.md", content: "mine\n" }] },
+  }).map((hook) => hook.replaceAll(home, userHome));
+  assert.equal(hooks.length, 2, "the dotfiles pull, then one hook for the rest");
+  // The grant is there, and its placeholder is not, so both logins fail.
+  // `errexit` as a login profile may set it.
+  const runAfter = (errexit = false) => run("bash", ["-c", `runuser() { bash ${errexit ? "-ec" : "-c"} "$4"; }; ${hooks[1]!}`], { env: { ...process.env, HOME: userHome, PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
+    .then(({ stdout }) => ({ code: 0, lines: stdout.trim().split("\n") }), (err: { code: number; stdout: string }) => ({ code: err.code, lines: err.stdout.trim().split("\n") }));
+
+  const failed = await runAfter();
+  assert.deepEqual(failed, { code: hookFailsBoot, lines: [`own setup: ~/.claude/CLAUDE.md of ${person} could not be applied: the overlay did not stage it (ENOENT)`] }, "the owner's setup fails the boot, and nothing after it runs");
+
+  await mkdir(join(userHome, ".nexus/own/files/.claude"), { recursive: true });
+  await writeFile(join(userHome, ".nexus/own/files/.claude/CLAUDE.md"), "mine\n");
+  const passed = await runAfter();
+  assert.equal(passed.code, 1, "the hook exits with the last failed step's code");
+  assert.match(passed.lines[0]!, /^own setup: applied 1 files of alice@example\.com in \d+ ms$/);
+  assert.deepEqual(passed.lines.slice(1), [
+    "pi: NEXUS_CHATGPT_TOKEN is not set, so ~/.pi/agent/auth.json is left as it is", "pi login: exited 1",
+    "codex: NEXUS_CHATGPT_TOKEN is not set, so ~/.codex/config.toml is left as it is", "codex login: exited 1",
+    "herdr-core: did not start within 5 s",
+  ], "a login that failed is logged, and the steps after it run");
+  assert.deepEqual((await runAfter(true)).lines.slice(1), passed.lines.slice(1), "also under a login profile that sets errexit");
+  assert.match(await readFile(join(userHome, ".gitconfig"), "utf8"), /name = Alice\n\temail = alice@example\.com/);
 });
