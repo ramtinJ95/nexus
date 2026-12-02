@@ -7,7 +7,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough, Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -15,6 +15,7 @@ import { promisify } from "node:util";
 import { JobFailure } from "../protocol/jobs.ts";
 import type { ArtifactManifest, BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { readJson } from "../node-base/json-file.ts";
+import { keyedSerialQueue } from "../single-flight.ts";
 import { type BundleId, type ImageId, isBundleId, isImageId, isPortableArtifactId, type PortableArtifactId } from "../ids.ts";
 import { parseArtifactManifest } from "../protocol/artifacts.ts";
 
@@ -77,12 +78,16 @@ export function fileCodec(name: string): ArtifactCodec {
 
 type ManifestOf<I extends PortableArtifactId> = I extends ImageId ? ImageManifest : I extends BundleId ? BundleManifest : TemplateManifest;
 
+export interface ImportOptions { onDuplicate?: "destroy" | "drain" }
+
 export interface ArtifactDirectory {
   readonly root: string;
   path(id: PortableArtifactId): string;
   /** Published artifacts only: a directory that has its manifest. */
   list(): Promise<PortableArtifactId[]>;
   manifest<I extends PortableArtifactId>(id: I): Promise<ManifestOf<I> | null>;
+  /** Raw bytes of a stored bundle archive, or null when absent. */
+  readBundle(id: BundleId): Promise<Buffer | null>;
   /**
    * `fill` writes the artifact's files into an empty directory and returns its manifest, which the directory's hash
    * completes. The directory is then given the manifest and renamed in. A fill that fails leaves nothing.
@@ -90,12 +95,11 @@ export interface ArtifactDirectory {
   publish<I extends PortableArtifactId>(id: I, fill: (dir: string) => Promise<Omit<ManifestOf<I>, "id" | "sha256">>, signal: AbortSignal): Promise<ManifestOf<I>>;
   export(id: PortableArtifactId): Promise<{ manifest: ArtifactManifest; stream: Readable }>;
   /** Holding the artifact already is a no-op, as long as the sha256 agrees. */
-  import(manifest: ArtifactManifest, stream: Readable, signal: AbortSignal): Promise<void>;
+  import(manifest: ArtifactManifest, stream: Readable, signal: AbortSignal, options?: ImportOptions): Promise<void>;
   /** Refuses while anything in `dependents` is named. Absent: no-op. */
   drop(id: PortableArtifactId, dependents: readonly string[]): Promise<void>;
 }
 
-/** `codec` packs the images and templates. A bundle is its archive file alone, whatever the backend. */
 export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactDirectory {
   const checked = (id: PortableArtifactId) => {
     if (!isPortableArtifactId(id)) throw new JobFailure("invalid", `${JSON.stringify(id)} is not an image, template or bundle ID`);
@@ -113,17 +117,8 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
     await rm(archiveOf(id), { force: true });
     await rm(doomedOf(id), { recursive: true, force: true });
   };
-  /**
-   * Each artifact's write in progress, so a publish, an import or a drop of an ID waits for the one before it, since
-   * each sweeps and fills the same partial paths. A start's put of a bundle and a fetch of it are both imports.
-   */
-  const writing = new Map<PortableArtifactId, Promise<unknown>>();
-  function serial<T>(id: PortableArtifactId, work: () => Promise<T>): Promise<T> {
-    const next = (writing.get(id) ?? Promise.resolve()).catch(() => {}).then(work);
-    writing.set(id, next);
-    void next.finally(() => { if (writing.get(id) === next) writing.delete(id); }).catch(() => {});
-    return next;
-  }
+  const writing = keyedSerialQueue<PortableArtifactId>();
+  const serial = <T>(id: PortableArtifactId, work: () => Promise<T>) => writing.run(id, work);
   const writeManifest = (dir: string, manifest: ArtifactManifest) =>
     writeFile(join(dir, manifestFileOf(manifest.id)), `${JSON.stringify(manifest, null, 2)}\n`);
 
@@ -139,6 +134,7 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
     root,
     path,
     manifest,
+    readBundle: (id) => readFile(join(path(id), bundleArchive)).catch((err: NodeJS.ErrnoException) => err.code === "ENOENT" ? null : Promise.reject(err)),
 
     async list() {
       let names: string[];
@@ -172,7 +168,7 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
       return { manifest: held, stream: codecOf(id).pack(path(id), manifestFileOf(id)) };
     },
 
-    import(incoming, stream, signal) {
+    import(incoming, stream, signal, options) {
       // A peer's stream can break off before the pipeline below listens, and would throw out of the probe. The pipeline still sees the error.
       stream.on("error", () => undefined);
       return serial(incoming.id, async () => {
@@ -180,8 +176,7 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
         await sweep(id);
         const held = await manifest(id);
         if (held !== null) {
-          // A bundle's stream is a start's put, whose request must stay open to be answered, and is small enough to read to its end.
-          if (isBundleId(id)) stream.resume();
+          if (options?.onDuplicate === "drain") stream.resume();
           else stream.destroy();
           if (held.sha256 !== incoming.sha256) throw new JobFailure("invalid", `this node holds ${id} with sha256 ${held.sha256}, not ${incoming.sha256}`);
           return;

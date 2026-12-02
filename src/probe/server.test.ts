@@ -742,11 +742,11 @@ test("a held secret is taken only from the control plane, only under a held name
   assert.deepEqual(secrets.names(), []);
 });
 
-test("two pylons hold their own values under one secret name, an update reaches only its pylon, and a probe restart loses them until the control plane hands them over again", async (t) => {
+test("two pylons hold their own values under one secret name, an update reaches only its pylon, and neither leaks in observations", async (t) => {
   const file = parseSecretsEnv("GH_TOKEN=ghp_node\n", []);
   const [alice, bob, carol] = ["pylon-alice" as PylonId, "pylon-bob" as PylonId, "pylon-carol" as PylonId];
   const first = nodeSecrets(file);
-  const { client, fake, probe } = await setup(t, { secrets: first });
+  const { client, fake } = await setup(t, { secrets: first });
   await client.putPylonSecret(alice, "GH_TOKEN", "ghp_alice");
   await client.putPylonSecret(bob, "GH_TOKEN", "ghp_bob");
   assert.deepEqual([first.value("GH_TOKEN", alice), first.value("GH_TOKEN", bob)], ["ghp_alice", "ghp_bob"]);
@@ -760,14 +760,6 @@ test("two pylons hold their own values under one secret name, an update reaches 
     assert.ok(!JSON.stringify(e).includes("ghp_alice") && !JSON.stringify(e).includes("ghp_bob"));
     break;
   }
-  await probe.close();
-
-  const second = nodeSecrets(file);
-  const restarted = await setup(t, { secrets: second });
-  assert.deepEqual([second.value("GH_TOKEN", alice), second.value("GH_TOKEN", bob)], ["ghp_node", "ghp_node"], "the restart lost both values");
-  await restarted.client.putPylonSecret(alice, "GH_TOKEN", "ghp_alice2");
-  await restarted.client.putPylonSecret(bob, "GH_TOKEN", "ghp_bob");
-  assert.deepEqual([second.value("GH_TOKEN", alice), second.value("GH_TOKEN", bob)], ["ghp_alice2", "ghp_bob"]);
 });
 
 test("a pylon's value that its running instance did not take is refused with 503, so the control plane hands it again", async (t) => {

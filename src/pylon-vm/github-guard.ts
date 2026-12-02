@@ -12,6 +12,7 @@
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { Kind, parse, type ArgumentNode, type DocumentNode, type SelectionSetNode, type ValueNode } from "graphql";
 import type { HttpHooks } from "@earendil-works/gondolin";
+import type { BootSpec } from "./contracts.ts";
 
 /** Named in every refusal's body and log line, so a 403 from the guard is never mistaken for GitHub's own. */
 export const guardName = "nexus-github-guard";
@@ -26,7 +27,7 @@ export const guardName = "nexus-github-guard";
  * - `service`: the query names git-upload-pack or git-receive-pack.
  * - `push`: no ref the push updates is the project's default branch, and the push deletes no ref.
  */
-export const allowList: readonly Allowed[] = [
+const allowList: readonly Allowed[] = [
 	{ rest: "GET *", why: "every read: gh pr view, gh pr checks, gh api, and the agent's own curl" },
 	{ rest: "HEAD *", why: "the same reads without a body" },
 	{ rest: "POST /pulls", why: "open a pull request over REST" },
@@ -88,7 +89,7 @@ type Allowed = ({ rest: string } | { graphql: string } | { git: string } | { dow
  * `readOnly`, a template build's, narrows the allow-list to reads: GET, HEAD, a clone or fetch, a Git LFS download and a
  * GraphQL document with no mutation.
  */
-export interface GithubGuard { defaultBranch: string | null; readOnly?: true }
+export type GithubGuard = NonNullable<BootSpec["githubGuard"]>;
 
 export interface GuardRequest { method: string; url: URL; headers: Headers; body: Buffer }
 
@@ -105,18 +106,7 @@ export function refusal(request: GuardRequest, guard: GithubGuard): string | nul
 	if (method === "GET" || method === "HEAD") return null;
 	if (guard.readOnly === true && path !== "/graphql") return `${method} ${path}, and a template build only reads GitHub`;
 	if ([...request.url.searchParams.keys()].length > 0) return "a write with query parameters";
-	const bytes = decodedBody(request);
-	if (bytes === null) return "the body's encoding cannot be read";
-	// Every charset the header names, inside a quoted parameter too, so no reading of it can find another one.
-	const charset = [...(request.headers.get("content-type") ?? "").matchAll(/charset\s*=\s*"?([^";\s]*)/gi)].map((m) => m[1]!.toLowerCase()).find((c) => c !== "utf-8" && c !== "utf8");
-	if (charset !== undefined) return `a body in the charset ${charset}`;
-	let text: string;
-	try {
-		text = utf8.decode(bytes);
-	} catch {
-		return "the body is not UTF-8";
-	}
-	const body = bytes.length === 0 ? undefined : jsonObject(text);
+	const body = readJsonBody(request, true);
 	if (typeof body === "string") return body;
 	if (path === "/graphql") return graphqlRefusal(body, guard.readOnly === true ? noMutations : mutations);
 	const row = rest.find((r) => r.method === method && r.route.test(path));
@@ -125,7 +115,7 @@ export function refusal(request: GuardRequest, guard: GithubGuard): string | nul
 }
 
 /** The hosts the guard decides for. Every other host falls through to the allowlist as before. */
-export const guarded = (host: string) => /(?:^|\.)github\.com\.?$/.test(host);
+const guarded = (host: string) => /(?:^|\.)github\.com\.?$/.test(host);
 
 /**
  * The request hook. A refused request gets a 403 that names the guard and the reason, and one line in the pylon's
@@ -163,13 +153,14 @@ const rest = allowList.flatMap((row) => {
 	const [method, route] = row.rest.split(" ") as [string, string];
 	return route === "*" ? [] : [{ method, route: routeRegExp("/repos/[^/]+/[^/]+", route), check: row.check }];
 });
+const gitRepoPrefix = "/[^/]+/[^/]+?(?:\\.git)?";
 const github = allowList.flatMap((row) => {
 	if (!("git" in row) && !("download" in row)) return [];
 	const [method, route] = ("git" in row ? row.git : row.download).split(" ") as [string, string];
-	return [{ method, route: routeRegExp("git" in row ? "/[^/]+/[^/]+?(?:\\.git)?" : "/[^/]+/[^/]+", route), check: row.check }];
+	return [{ method, route: routeRegExp("git" in row ? gitRepoPrefix : "/[^/]+/[^/]+", route), check: row.check }];
 });
-const gitLfs = /^\/[^/]+\/[^/]+?(?:\.git)?\/info\/lfs(?:\/|$)/;
-const gitLfsBatch = /^\/[^/]+\/[^/]+?(?:\.git)?\/info\/lfs\/objects\/batch$/;
+const gitLfs = new RegExp(`^${gitRepoPrefix}/info/lfs(?:/|$)`);
+const gitLfsBatch = new RegExp(`^${gitRepoPrefix}/info/lfs/objects/batch$`);
 const noMutations: ReadonlyMap<string, Check | undefined> = new Map();
 const mutations: ReadonlyMap<string, Check | undefined> = new Map(allowList.flatMap((row) => ("graphql" in row && row.graphql !== "query" ? [[row.graphql, row.check] as const] : [])));
 
@@ -189,9 +180,20 @@ function normalPath(pathname: string): string | null {
 	return path.replace(/^\/repositories\/\d+(?=\/|$)/, "/repos/~/~");
 }
 
+/** Caps synchronous decompression so a crafted compressed body cannot OOM the host controller. */
+const maxDecodedBodyBytes = 64 * 1024 * 1024;
+const bodyDecoders = new Map<string, (b: Buffer) => Buffer>([
+	["identity", (b) => b],
+	["", (b) => b],
+	["gzip", (b) => gunzipSync(b, { maxOutputLength: maxDecodedBodyBytes })],
+	["x-gzip", (b) => gunzipSync(b, { maxOutputLength: maxDecodedBodyBytes })],
+	["deflate", (b) => inflateSync(b, { maxOutputLength: maxDecodedBodyBytes })],
+	["br", (b) => brotliDecompressSync(b, { maxOutputLength: maxDecodedBodyBytes })],
+]);
+
 function decodedBody(request: GuardRequest): Buffer | null {
 	const encoding = (request.headers.get("content-encoding") ?? "identity").trim().toLowerCase();
-	const decode = ({ identity: (b: Buffer) => b, "": (b: Buffer) => b, gzip: gunzipSync, "x-gzip": gunzipSync, deflate: inflateSync, br: brotliDecompressSync } as Record<string, (b: Buffer) => Buffer>)[encoding];
+	const decode = bodyDecoders.get(encoding);
 	if (decode === undefined) return null;
 	try {
 		return request.body.length === 0 ? request.body : decode(request.body);
@@ -216,6 +218,7 @@ function jsonObject(text: string): Record<string, unknown> | string {
 /** The first key an object of valid JSON `text` holds twice, compared after unescaping, or null. */
 function duplicateKey(text: string): string | null {
 	const objects: (Set<string> | null)[] = [];
+	const colonAfter = /\s*:/y;
 	for (let i = 0; i < text.length; i++) {
 		const c = text[i];
 		if (c === "{") objects.push(new Set());
@@ -225,7 +228,8 @@ function duplicateKey(text: string): string | null {
 			let end = i + 1;
 			while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
 			const keys = objects.at(-1);
-			if (keys != null && /^\s*:/.test(text.slice(end + 1))) {
+			colonAfter.lastIndex = end + 1;
+			if (keys != null && colonAfter.test(text)) {
 				const key = JSON.parse(text.slice(i, end + 1)) as string;
 				if (keys.has(key)) return key;
 				keys.add(key);
@@ -249,7 +253,7 @@ function eventRefusal(check: Check | undefined, event: unknown, what: string): s
 function graphqlRefusal(body: Record<string, unknown> | undefined, allowed: ReadonlyMap<string, Check | undefined>): string | null {
 	if (typeof body?.["query"] !== "string") return "a GraphQL body without a query string";
 	const variables = body["variables"] ?? {};
-	if (variables === null || typeof variables !== "object" || Array.isArray(variables)) return "GraphQL variables that are not an object";
+	if (typeof variables !== "object" || Array.isArray(variables)) return "GraphQL variables that are not an object";
 	let doc: DocumentNode;
 	try {
 		doc = parse(body["query"]);
@@ -273,7 +277,10 @@ function mutationRefusal(doc: DocumentNode, fragments: ReadonlyMap<string, Selec
 		if (op.operation !== "mutation") return `a GraphQL ${op.operation}`;
 		// No prototype, so a variable named constructor or toString is only ever what the request gave or its default.
 		const vars: Record<string, unknown> = Object.assign(Object.create(null), variables);
-		for (const v of op.variableDefinitions ?? []) {
+		const varDefs = op.variableDefinitions ?? [];
+		const dupVar = varDefs.find((v, i) => varDefs.findIndex((w) => w.variable.name.value === v.variable.name.value) !== i);
+		if (dupVar !== undefined) return `the GraphQL document defines the variable ${dupVar.variable.name.value} twice`;
+		for (const v of varDefs) {
 			if (!Object.hasOwn(vars, v.variable.name.value) && v.defaultValue !== undefined) vars[v.variable.name.value] = valueOf(v.defaultValue, Object.create(null));
 		}
 		for (const field of rootFields(op.selectionSet, fragments, new Set())) {
@@ -288,12 +295,14 @@ function mutationRefusal(doc: DocumentNode, fragments: ReadonlyMap<string, Selec
 	return null;
 }
 
-function rootFields(set: SelectionSetNode, fragments: ReadonlyMap<string, SelectionSetNode>, seen: ReadonlySet<string>): { name: string; arguments: readonly ArgumentNode[] }[] {
+function rootFields(set: SelectionSetNode, fragments: ReadonlyMap<string, SelectionSetNode>, seen: Set<string>): { name: string; arguments: readonly ArgumentNode[] }[] {
 	return set.selections.flatMap((s) => {
 		if (s.kind === Kind.FIELD) return [{ name: s.name.value, arguments: s.arguments ?? [] }];
 		if (s.kind === Kind.INLINE_FRAGMENT) return rootFields(s.selectionSet, fragments, seen);
 		const spread = fragments.get(s.name.value);
-		return spread === undefined || seen.has(s.name.value) ? [] : rootFields(spread, fragments, new Set([...seen, s.name.value]));
+		if (spread === undefined || seen.has(s.name.value)) return [];
+		seen.add(s.name.value);
+		return rootFields(spread, fragments, seen);
 	});
 }
 
@@ -340,16 +349,27 @@ function githubRefusal(method: string, path: string, request: GuardRequest, guar
 	return deleted === undefined ? null : `a push that deletes ${deleted.ref}`;
 }
 
+function readJsonBody(request: GuardRequest, allowEmpty: true): Record<string, unknown> | undefined | string;
+function readJsonBody(request: GuardRequest, allowEmpty: false): Record<string, unknown> | string;
+function readJsonBody(request: GuardRequest, allowEmpty: boolean): Record<string, unknown> | undefined | string {
+	const bytes = decodedBody(request);
+	if (bytes === null) return "the body's encoding cannot be read";
+	// Every charset the header names, inside a quoted parameter too, so no reading of it can find another one.
+	const charset = [...(request.headers.get("content-type") ?? "").matchAll(/charset\s*=\s*"?([^";\s]*)/gi)].map((m) => m[1]!.toLowerCase()).find((c) => c !== "utf-8" && c !== "utf8");
+	if (charset !== undefined) return `a body in the charset ${charset}`;
+	let text: string;
+	try {
+		text = utf8.decode(bytes);
+	} catch {
+		return "the body is not UTF-8";
+	}
+	return allowEmpty && bytes.length === 0 ? undefined : jsonObject(text);
+}
+
 /** A template build's Git LFS: only the batch request of a download, which names the objects a checkout fetches. */
 function lfsDownloadRefusal(method: string, path: string, request: GuardRequest): string | null {
 	if (method !== "POST" || !gitLfsBatch.test(path)) return `Git LFS ${method} ${path}, and a template build passes only the batch request of a download`;
-	const bytes = decodedBody(request);
-	let body: Record<string, unknown> | string;
-	try {
-		body = bytes === null ? "the body's encoding cannot be read" : jsonObject(utf8.decode(bytes));
-	} catch {
-		body = "the body is not UTF-8";
-	}
+	const body = readJsonBody(request, false);
 	if (typeof body === "string") return body;
 	return body["operation"] === "download" ? null : `a Git LFS ${String(body["operation"])}, and a template build only downloads`;
 }

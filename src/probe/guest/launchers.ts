@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { Guest } from "../../backends/backend.ts";
 import type { agentKinds, SessionHarness } from "../../protocol/agent-kinds.ts";
-import { defaultClaudeModel } from "../../protocol/models.ts";
+import { defaultClaudeModel, defaultHarnessModel } from "../../protocol/models.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import { shellQuote as q } from "../../shell.ts";
 import { callTimeoutMs, onClaudeTranscript } from "../../guest-contract.ts";
@@ -81,13 +81,16 @@ const piChatgptLogin = [
 ].join("\n");
 
 /** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. */
-export const codexModel = "gpt-6-astra";
+export const codexModel = defaultHarnessModel.modelId;
+
+const codexSessionLabel = "codex.session_id";
+const claudeSessionLabel = "claude.session_id";
 
 /**
  * Codex's SessionStart hook, which it runs as a session takes its first prompt: labels its terminal with the session,
  * which `codex resume` takes. Outside a Herdr Core terminal it does nothing.
  */
-const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "codex.session_id=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).session_id))')" >/dev/null 2>&1; exit 0`;
+const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${codexSessionLabel}=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).session_id))')" >/dev/null 2>&1; exit 0`;
 
 /**
  * Writes Nexus's part of ~/.codex/config.toml between marker lines, keeping the rest of the file, and drops the keys and
@@ -174,7 +177,7 @@ for (const line of (text ?? "").split("\n")) {
 }
 const rest = kept.join("\n").trim();
 const head = [begin + ": written at every boot, so an edit inside is lost", 'model = "${codexModel}"', 'model_provider = "nexus-chatgpt"', "check_for_update_on_startup = false", end];
-const tail = [begin, "[model_providers.nexus-chatgpt]", 'name = "ChatGPT via the Nexus edge"', 'base_url = "https://api.openai.com/v1"',
+const tail = [begin, "[model_providers.nexus-chatgpt]", 'name = "ChatGPT via the Nexus edge"', 'base_url = "https://${chatgptTokenGrant.hosts[0]}/v1"',
   'env_key = "${chatgptTokenGrant.name}"', 'wire_api = "responses"', "requires_openai_auth = false", "",
   ${JSON.stringify(`[projects."${checkoutDir}"]`)}, 'trust_level = "trusted"', "",
   "[[hooks.SessionStart]]", "[[hooks.SessionStart.hooks]]", 'type = "command"', "command = '''" + ${JSON.stringify(labelCodexSession)} + "'''", end];
@@ -200,7 +203,7 @@ console.log("codex: its model provider sends ${chatgptTokenGrant.name}, so it ru
  * Claude's SessionStart hook: labels its terminal with the session it runs, as it starts and after a /clear or a
  * /resume, under the label shepherdr uses. Outside a Herdr Core terminal it does nothing.
  */
-export const labelClaudeSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "claude.session_id=$(if command -v jq >/dev/null 2>&1; then jq -r .session_id; else python3 -S -c 'import json,sys;print(json.load(sys.stdin)["session_id"],end="")'; fi)" >/dev/null 2>&1; exit 0`;
+export const labelClaudeSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${claudeSessionLabel}=$(if command -v jq >/dev/null 2>&1; then jq -r .session_id; else python3 -S -c 'import json,sys;print(json.load(sys.stdin)["session_id"],end="")'; fi)" >/dev/null 2>&1; exit 0`;
 
 const claudeHook = (command: string) => [{ hooks: [{ type: "command", command }] }];
 
@@ -215,7 +218,7 @@ const table = {
     flags: ["--permission-mode", "bypassPermissions"],
     modelFlag: "--model",
     sessionFlags: ["--session-id", "--resume"],
-    sessionLabel: "claude.session_id",
+    sessionLabel: claudeSessionLabel,
     hooks: (receipt) => ["--settings", JSON.stringify({ hooks: { SessionStart: claudeHook(labelClaudeSession), ...receipt === undefined ? {} : { UserPromptSubmit: claudeHook(receipt) } } })],
     seed: seedClaude,
     oneTerminal: true,
@@ -241,7 +244,7 @@ const table = {
     fresh: () => [],
     flags: ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"],
     sessionFlags: ["resume"],
-    sessionLabel: "codex.session_id",
+    sessionLabel: codexSessionLabel,
     login: `node -e ${q(codexLogin)}`,
     oneTerminal: true,
   },

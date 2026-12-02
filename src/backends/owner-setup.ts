@@ -22,31 +22,37 @@
  */
 import { shellQuote as q } from "../shell.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
+import { maxSetupFileBytes } from "../contract/setup.ts";
 import type { BundleId } from "../ids.ts";
+import { secretNamePattern, tokenAlphabet } from "../protocol/secret-grants.ts";
 import type { OverlayFile, OwnerSetup } from "../protocol/spawn.ts";
 import { home, ownSetupDir, pylonGuideFile } from "../../images/pylon/nexus-contract.ts";
 
 /** The line the image's ~/.claude/CLAUDE.md holds. */
 export const guideImport = `@~${pylonGuideFile.slice(home.length)}`;
 
-/** The image's own files ownerSetupKeep keeps, by their path under the home. */
 const keptFiles = [".claude/settings.json", ".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json"] as const;
+
+export const needsOwnerSetupKeep = (owner: OwnerSetup): boolean =>
+  owner.bundle !== undefined || owner.files.some((f) => f.path === ".claude/settings.json");
 
 const script = `
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
-const { person, paths, secrets, home, own, guideImport, failsBoot, bundle } = JSON.parse(process.argv[1]);
+const { person, paths, secrets, home, own, guideImport, failsBoot, bundle, secretRefSource, tokenAlphabetSource } = JSON.parse(process.argv[1]);
+const secretRef = new RegExp(secretRefSource, "g");
+const tokenRe = new RegExp(tokenAlphabetSource);
 let started = Date.now();
 const fail = (what, why) => {
   console.log("own setup: " + what + " of " + person + " could not be applied: " + why);
   process.exit(failsBoot);
 };
-const fill = (path, text) => text.replace(/\\$\\{([A-Z_][A-Z0-9_]*)\\}/g, (whole, name) => {
+const fill = (path, text) => text.replace(secretRef, (whole, name) => {
   if (!secrets.includes(name)) return whole;
   const value = process.env[name];
-  if (value === undefined || !/^[A-Za-z0-9._~+\\/=-]+$/.test(value)) fail("~/" + path, "this boot has no placeholder for its secret " + name);
+  if (value === undefined || !tokenRe.test(value)) fail("~/" + path, "this boot has no placeholder for its secret " + name);
   return value;
 });
 const write = (to, text, mode = 0o644) => {
@@ -70,6 +76,7 @@ const kept = (path) => {
 };
 const without = (record, drop) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => !drop(key)));
 const canonical = (v) => typeof v !== "object" || v === null ? v : Array.isArray(v) ? v.map(canonical) : Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])]));
+const pluginParts = (id) => { const at = id.lastIndexOf("@"); return { name: id.slice(0, at), market: id.slice(at + 1) }; };
 
 /** settings.json as the image has it, with the bundle's plugins in place of the image's of their marketplaces. */
 let settings = null;
@@ -82,6 +89,7 @@ if (bundle !== null) {
       .filter((name) => name.startsWith(bundle.id + ".") && /^[0-9]+$/.test(name.slice(bundle.id.length + 1)))
       .sort((a, b) => Number(a.slice(bundle.id.length + 1)) - Number(b.slice(bundle.id.length + 1)));
     let unpacked = null;
+    let unpack = null;
     if (!existsSync(join(dir, "bundle.json"))) {
       const names = partsOf();
       if (names.length === 0) fail(what, "this boot was handed none of its parts, and this disk holds no copy unpacked before");
@@ -97,22 +105,27 @@ if (bundle !== null) {
         if (file.path.split("/").some((part) => part === "" || part === "." || part === "..")) fail(what, file.path + " is no path inside it");
         write(join(dir, file.path), file.content, file.executable === true ? 0o755 : 0o644);
       }
-      const markets = [...new Set(value.plugins.map((p) => p.id.slice(p.id.lastIndexOf("@") + 1)))];
+      const markets = [...new Set(value.plugins.map((p) => pluginParts(p.id).market))];
       for (const market of markets) {
-        const plugins = value.plugins.filter((p) => p.id.endsWith("@" + market)).map((p) => p.id.slice(0, p.id.lastIndexOf("@")));
+        const plugins = value.plugins.filter((p) => pluginParts(p.id).market === market).map((p) => pluginParts(p.id).name);
         write(join(dir, "plugins", market, ".claude-plugin", "marketplace.json"), json({ name: market, owner: { name: person }, plugins: plugins.map((name) => ({ name, source: "./" + name })) }));
       }
-      write(join(dir, "bundle.json"), json({ id, plugins: value.plugins, skills: value.skills, codexSkills: value.codexSkills ?? [], files: value.files.length, unpackedAt: new Date().toISOString() }));
+      unpack = { id, plugins: value.plugins, skills: value.skills, codexSkills: value.codexSkills ?? [], files: value.files.length, unpackedAt: new Date().toISOString() };
+      write(join(dir, "bundle.json"), json(unpack));
       unpacked = value.files.length;
+    } else {
+      unpack = object(what, readFileSync(join(dir, "bundle.json"), "utf8"), "its bundle.json");
     }
     for (const name of partsOf()) rmSync(join(parts, name), { force: true });
-    const unpack = object(what, readFileSync(join(dir, "bundle.json"), "utf8"), "its bundle.json");
-    const markets = [...new Set(unpack.plugins.map((p) => p.id.slice(p.id.lastIndexOf("@") + 1)))];
-    const bundled = (id) => markets.includes(id.slice(id.lastIndexOf("@") + 1));
+    const markets = [...new Set(unpack.plugins.map((p) => pluginParts(p.id).market))];
+    const bundled = (id) => markets.includes(pluginParts(id).market);
     const at = (market) => join(dir, "plugins", market);
     if (unpack.plugins.length > 0) {
       const installed = kept(".claude/plugins/installed_plugins.json");
-      const plugins = Object.fromEntries(unpack.plugins.map((p) => [p.id, [{ scope: "user", installPath: join(at(p.id.slice(p.id.lastIndexOf("@") + 1)), p.id.slice(0, p.id.lastIndexOf("@"))), version: p.version, installedAt: unpack.unpackedAt, lastUpdated: unpack.unpackedAt }]]));
+      const plugins = Object.fromEntries(unpack.plugins.map((p) => {
+        const { name, market } = pluginParts(p.id);
+        return [p.id, [{ scope: "user", installPath: join(at(market), name), version: p.version, installedAt: unpack.unpackedAt, lastUpdated: unpack.unpackedAt }]];
+      }));
       write(join(home, ".claude/plugins/installed_plugins.json"), json({ ...installed, version: 2, plugins: { ...without(installed.plugins, bundled), ...plugins } }));
       const known = kept(".claude/plugins/known_marketplaces.json");
       const ours = Object.fromEntries(markets.map((market) => [market, { source: { source: "directory", path: at(market) }, installLocation: at(market), lastUpdated: unpack.unpackedAt }]));
@@ -125,17 +138,13 @@ if (bundle !== null) {
       };
       if (!paths.includes(".claude/settings.json")) write(join(home, ".claude/settings.json"), json(settings));
     }
-    for (const skill of unpack.skills) {
-      const to = join(home, ".claude/skills", skill);
-      rmSync(to, { recursive: true, force: true });
-      mkdirSync(dirname(to), { recursive: true });
-      cpSync(join(dir, "skills", skill), to, { recursive: true });
-    }
-    for (const skill of unpack.codexSkills ?? []) {
-      const to = join(home, ".agents/skills", skill);
-      rmSync(to, { recursive: true, force: true });
-      mkdirSync(dirname(to), { recursive: true });
-      cpSync(join(dir, "codex-skills", skill), to, { recursive: true });
+    for (const [srcDir, dstDir, list] of [["skills", ".claude/skills", unpack.skills], ["codex-skills", ".agents/skills", unpack.codexSkills ?? []]]) {
+      for (const skill of list) {
+        const to = join(home, dstDir, skill);
+        rmSync(to, { recursive: true, force: true });
+        mkdirSync(dirname(to), { recursive: true });
+        cpSync(join(dir, srcDir, skill), to, { recursive: true });
+      }
     }
     console.log(unpacked === null
       ? "own setup: applied bundle " + bundle.id + " of " + person + " in " + (Date.now() - started) + " ms"
@@ -176,18 +185,30 @@ if (paths.length > 0) console.log("own setup: applied " + paths.length + " files
  */
 export function ownerSetupKeep(dirs = { home, own: ownSetupDir }): string {
   const [kept, partial] = [`${dirs.own}/image`, `${dirs.own}/image.partial`];
-  const copies = keptFiles.map((path) => `{ cat ${q(`${dirs.home}/${path}`)} 2>/dev/null || echo '{}'; } > ${q(`${partial}/${path.split("/").at(-1)}`)}`);
+  const copies = keptFiles.map((path) => {
+    const src = q(`${dirs.home}/${path}`);
+    const dst = q(`${partial}/${path.split("/").at(-1)}`);
+    return `{ if [ -e ${src} ]; then cat ${src}; else echo '{}'; fi; } > ${dst}`;
+  });
   return `test -d ${q(kept)} || { rm -rf ${q(partial)} && mkdir -p ${q(partial)} && ${copies.join(" && ")} && mv ${q(partial)} ${q(kept)} && echo "own setup: kept the image's Claude Code settings and plugin records"; }`;
 }
 
 /** The hook's command for `setup`, whose `${NAME}` references may name the owner's own secrets `secrets`. Tests run it in folders of their own. */
 export function ownerSetupHook(setup: OwnerSetup, secrets: readonly string[], dirs = { home, own: ownSetupDir }): string {
-  const spec = { person: setup.person, paths: setup.files.map((f) => f.path), secrets, ...dirs, guideImport, failsBoot: hookFailsBoot, bundle: setup.bundle ?? null };
+  const secretRefSource = `\\$\\{(${secretNamePattern.source.replace(/^\^|\$$/g, "")})\\}`;
+  const spec = {
+    person: setup.person,
+    paths: setup.files.map((f) => f.path),
+    secrets,
+    ...dirs,
+    guideImport,
+    failsBoot: hookFailsBoot,
+    bundle: setup.bundle ?? null,
+    secretRefSource,
+    tokenAlphabetSource: tokenAlphabet.source,
+  };
   return `node --input-type=module -e ${q(script)} ${q(JSON.stringify(spec))}`;
 }
-
-/** A part's text, base64, which a pylon's controller writes as one boot file of at most 1 MiB. */
-const partChars = 1 << 20;
 
 /**
  * The gzipped bundle `archive` as the files a boot writes for the hook, the owner's alone, before the hooks run. They
@@ -195,7 +216,7 @@ const partChars = 1 << 20;
  */
 export function bundleParts(id: BundleId, archive: Buffer, own = ownSetupDir): OverlayFile[] {
   const text = archive.toString("base64");
-  return Array.from({ length: Math.ceil(text.length / partChars) }, (_, i) => ({
-    path: `${own}/bundle/${id}.${String(i).padStart(2, "0")}` as `/${string}`, mode: 0o600 as const, owner: "user" as const, content: text.slice(i * partChars, (i + 1) * partChars),
+  return Array.from({ length: Math.ceil(text.length / maxSetupFileBytes) }, (_, i) => ({
+    path: `${own}/bundle/${id}.${String(i).padStart(2, "0")}` as `/${string}`, mode: 0o600 as const, owner: "user" as const, content: text.slice(i * maxSetupFileBytes, (i + 1) * maxSetupFileBytes),
   }));
 }

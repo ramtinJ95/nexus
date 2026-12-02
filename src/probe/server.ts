@@ -16,7 +16,7 @@ import { type BackendPylon, type VmBackend } from "../backends/backend.ts";
 import { createInitialLaunches, type ProbeDeps } from "./run.ts";
 import { createJobTable } from "./jobs.ts";
 import { isBundleId, isPortableArtifactId, isPylonId, isTemplateId, type JobId, type NodeName, type PylonId, type TailnetNodeId } from "../ids.ts";
-import { maxSecretBytes, secretNamePattern, tokenAlphabet } from "../protocol/secret-grants.ts";
+import { maxSecretBytes, secretNamePattern, secretValueFault } from "../protocol/secret-grants.ts";
 import { jobDeadlineMs, JobFailure, type Job } from "../protocol/jobs.ts";
 import { encodeProbeEvent, heldSecrets, type NodeObservation, type ProbeEvent } from "../protocol/observations.ts";
 import { parsePylonCommand, type PylonCommand } from "../protocol/commands.ts";
@@ -133,8 +133,6 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   const pylons = createPylonStates({ backend, log, redacted, changed: () => void publishSnapshot() });
   const serve = previews ?? noPreviews;
   const cleanup = artifactCleanup(backend.artifacts, log);
-  /** Each drop request's fence, which handle opens as the request arrives and closes once its handler ends. */
-  const dropsArrived = new WeakMap<IncomingMessage, ReturnType<typeof cleanup.arrived>>();
   const deps: ProbeDeps = {
     backend,
     secrets: options.secrets,
@@ -325,19 +323,19 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       send(res, 400, `a secret value is at most ${maxSecretBytes} bytes`);
       return null;
     }
-    if (tokenAlphabet.test(value)) return value;
-    send(res, 400, "a secret value is a token: letters, digits and -._~+/ with optional = padding");
+    const fault = secretValueFault(value);
+    if (fault === null) return value;
+    send(res, 400, fault);
     return null;
   }
 
-  /** The pylons the update did not reach, each logged. */
   async function applySecret(name: string, only: PylonId | null): Promise<readonly { pylonId: PylonId; reason: string }[]> {
     const failed = await backend.updateSecret(name, only);
     for (const { pylonId, reason } of failed) log(`${pylonId}: ${name} was not updated: ${reason}`);
     return failed;
   }
 
-  const handlers: { [K in HttpRouteName]: (req: IncomingMessage, res: ServerResponse, params: ParamsOf<(typeof probeRoutes)[K]["path"]>) => Promise<unknown> | void } = {
+  const handlers: { [K in HttpRouteName]: (req: IncomingMessage, res: ServerResponse, params: ParamsOf<(typeof probeRoutes)[K]["path"]>, drop: ReturnType<typeof cleanup.arrived> | null) => Promise<unknown> | void } = {
     async submit(req, res, { jobId }) {
       const reply = jobs.submit(jobId as JobId, await readBody(req));
       return send(res, reply.status, reply.body, "application/json");
@@ -388,7 +386,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     async putPylonSecret(req, res, { name, pylon }) {
       if (!secretNamePattern.test(name)) return send(res, 400, `${JSON.stringify(name)} is not a secret name`);
       const isTemplate = isTemplateId(pylon);
-      if (!isPylonId(pylon) && !isTemplate) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon ID`);
+      if (!isPylonId(pylon) && !isTemplate) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon or template ID`);
       const value = await secretValue(req, res);
       if (value === null) return;
       options.secrets.holdFor(pylon, name, value);
@@ -399,7 +397,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       res.writeHead(204).end();
     },
     async dropPylonSecrets(_req, res, { pylon }) {
-      if (!isPylonId(pylon) && !isTemplateId(pylon)) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon ID`);
+      if (!isPylonId(pylon) && !isTemplateId(pylon)) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon or template ID`);
       options.secrets.forget(pylon);
       log(`forgot every value held for ${pylon}, at the control plane's request`);
       res.writeHead(204).end();
@@ -463,7 +461,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
         return held.sha256 === manifest.sha256 ? void res.writeHead(204).end() : send(res, 409, `this node holds ${bundle} with sha256 ${held.sha256}, not ${manifest.sha256}`);
       }
       try {
-        await backend.artifacts.import(manifest, req, shutdown.signal);
+        await backend.artifacts.import(manifest, req, shutdown.signal, { onDuplicate: "drain" });
       } catch (err) {
         return send(res, 503, `${bundle} was not kept: ${(err as Error).message}`);
       }
@@ -474,14 +472,14 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     async artifactUsage(_req, res) {
       return send(res, 200, JSON.stringify(await cleanup.usage()), "application/json");
     },
-    async dropArtifacts(req, res) {
+    async dropArtifacts(req, res, _params, drop) {
       let asked: DropRequest;
       try {
         asked = dropRequestSchema.parse(JSON.parse(await readBody(req)));
       } catch (err) {
         return send(res, 400, `a cleanup names the artifacts to delete, as {"drop": [...]}: ${(err as Error).message}`);
       }
-      const outcomes = await dropsArrived.get(req)!.drop(asked.drop);
+      const outcomes = await drop!.drop(asked.drop);
       void publishSnapshot();
       return send(res, 200, JSON.stringify({ outcomes }), "application/json");
     },
@@ -495,13 +493,12 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     if (answerLocalHealth(req, res, () => ({ commit: runningCommit }))) return;
     const path = new URL(req.url ?? "/", "http://probe").pathname;
     const drop = req.method === probeRoutes.dropArtifacts.method && path === probeRoutes.dropArtifacts.path ? cleanup.arrived() : null;
-    if (drop !== null) dropsArrived.set(req, drop);
     try {
       const routed = await routeOf(req, path);
       if ("status" in routed) return send(res, routed.status, routed.reason);
       // routeOf reaches an upgrade route only for an upgrade, and gives each route the parameters its path names.
-      const handler = handlers[routed.name as HttpRouteName] as (req: IncomingMessage, res: ServerResponse, params: Readonly<Record<string, string>>) => Promise<unknown> | void;
-      return await handler(req, res, routed.params);
+      const handler = handlers[routed.name as HttpRouteName] as (req: IncomingMessage, res: ServerResponse, params: Readonly<Record<string, string>>, drop: ReturnType<typeof cleanup.arrived> | null) => Promise<unknown> | void;
+      return await handler(req, res, routed.params, drop);
     } finally {
       drop?.end();
     }
@@ -620,7 +617,7 @@ const tablePaths = [...new Set(Object.values(probeRoutes).map((route) => route.p
   names: (Object.keys(probeRoutes) as RouteName[]).filter((name) => probeRoutes[name].path === path),
 }));
 /** A method no route of a path serves answers 405, with the entry after the reason, at these paths, and 404 at the others. */
-const notAllowed: Partial<Record<RouteName, string>> = { submit: "", putSecret: "", putPylonSecret: "", putPeers: "", wakeDeployer: "", health: ": node health is read-only" };
+const notAllowed: Partial<Record<RouteName, string>> = { submit: "", putSecret: "", putPylonSecret: "", dropPylonSecrets: "", putPeers: "", wakeDeployer: "", putBundle: "", health: ": node health is read-only" };
 
 function send(res: ServerResponse, status: number, body: string, contentType = "text/plain; charset=utf-8") {
   res.writeHead(status, { "content-type": contentType }).end(body);

@@ -19,6 +19,7 @@ import type { ByteStream } from "../protocol/streams.ts";
 import type { BootInputs, LiveSpec, OverlayFile } from "../protocol/spawn.ts";
 import type { ServiceDecl, ServiceName } from "../services-file.ts";
 import type { ArtifactManifest, ImageRecipe, TemplateBuildInputs } from "../protocol/images.ts";
+import type { ImportOptions } from "../image/artifacts.ts";
 import type { HostBridge } from "../host-bridge.ts";
 
 export interface VmBackend {
@@ -138,7 +139,7 @@ export interface ArtifactStore {
   /** The sparse archive a peer's GET /v1/artifacts/{id} streams, and the manifest whose sha256 it hashes to. */
   export(id: PortableArtifactId): Promise<{ manifest: ArtifactManifest; stream: Readable }>;
   /** Stage the whole stream in <id>.partial, verify it against manifest.sha256, then rename it in. A crash leaves only a .partial, which the next import removes. */
-  import(manifest: ArtifactManifest, stream: Readable, signal: AbortSignal): Promise<void>;
+  import(manifest: ArtifactManifest, stream: Readable, signal: AbortSignal, options?: ImportOptions): Promise<void>;
   /** Refuses while a VM, template or checkpoint on this node still depends on it. Checkpoints are not droppable. */
   drop(id: PortableArtifactId): Promise<void>;
   /** The bytes its files take on disk, or null for one this backend holds none of or never drops. */

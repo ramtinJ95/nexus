@@ -3,8 +3,6 @@
  * once, and the resume each boot from a disk runs. The pylon VM backend hands these commands to its instance's
  * controller (src/pylon-vm/runtime.ts), which runs each as root, and the Docker double runs them in its container.
  */
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { shellQuote as q } from "../shell.ts";
 import { asUser, coreStartMs, ensureCore } from "../guest-contract.ts";
 import { JobFailure } from "../protocol/jobs.ts";
@@ -14,8 +12,8 @@ import type { TemplateBuildInputs } from "../protocol/images.ts";
 import { agentKinds, sessionHarnessSchema, type SessionHarness } from "../protocol/agent-kinds.ts";
 import { launchers } from "../probe/guest/launchers.ts";
 import { ownerOnlyNames } from "../protocol/secret-grants.ts";
-import { bundleParts, ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
-import { bundleArchive, type ArtifactDirectory } from "../image/artifacts.ts";
+import { bundleParts, needsOwnerSetupKeep, ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
+import type { ArtifactDirectory } from "../image/artifacts.ts";
 import { bakedDotfilesDir, checkoutDir, dotfilesDir, home, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 
 /** A login shell as `user`, in `cwd`, as one command string. Both backends run boot commands, and the fork its guest commands, as root. */
@@ -58,12 +56,12 @@ const coreStart = asUserIn(`if ${ensureCore}; then echo 'herdr-core: running'; e
  * agents' logins follow both, whose files may replace theirs, and the core starts last, so its terminals get what they set.
  */
 export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network" | "ownerSetup">): string[] {
-  // An owner's ChatGPT grant signs in Codex alone, as pi is off on a shared install.
-  const granted = (harness: SessionHarness) => agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name && (harness !== "pi" || s.owner !== true))) ?? false;
+  const granted = (harness: SessionHarness) =>
+    agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name && (s.owner !== true || agentKinds[harness].shared))) ?? false;
   const ownSecrets = boot.network.secrets.flatMap((grant) => grant.owner === true && !ownerOnlyNames.includes(grant.name) ? [grant.name] : []);
   const owner = boot.ownerSetup;
   return [
-    ...owner !== undefined && (owner.bundle !== undefined || owner.files.some((f) => f.path === ".claude/settings.json")) ? [asUserIn(ownerSetupKeep(), home)] : [],
+    ...owner !== undefined && needsOwnerSetupKeep(owner) ? [asUserIn(ownerSetupKeep(), home)] : [],
     dotfilesPull(boot.dotfiles),
     ...owner === undefined ? [] : [asUserIn(ownerSetupHook(owner, ownSecrets), home)],
     ...sessionHarnessSchema.options.flatMap((harness) => {
@@ -80,10 +78,10 @@ export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "n
  * `where` names. A first boot (`first`) on a node that lacks the bundle fails, naming it. Any other boot on such a node
  * is handed none, and its hook applies the copy the pylon's disk unpacked.
  */
-export async function ownerBundleParts(boot: Pick<BootInputs, "ownerSetup">, store: ArtifactDirectory | null, first: boolean, where: string): Promise<OverlayFile[]> {
+export async function ownerBundleParts(boot: Pick<BootInputs, "ownerSetup">, store: Pick<ArtifactDirectory, "readBundle"> | null, first: boolean, where: string): Promise<OverlayFile[]> {
   const bundle = boot.ownerSetup?.bundle;
   if (bundle === undefined) return [];
-  const archive = store === null ? null : await readFile(join(store.path(bundle.id), bundleArchive)).catch((err: NodeJS.ErrnoException) => err.code === "ENOENT" ? null : Promise.reject(err));
+  const archive = store === null ? null : await store.readBundle(bundle.id);
   if (archive !== null) return bundleParts(bundle.id, archive);
   if (first) throw new JobFailure("artifact-missing", `bundle ${bundle.id} of ${boot.ownerSetup!.person} is not in ${where}`);
   return [];

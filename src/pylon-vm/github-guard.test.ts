@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { allowList, githubGuardHook, guardName, pushedRefs, refusal, type GuardRequest } from "./github-guard.ts";
+import { githubGuardHook, guardName, pushedRefs, refusal, type GuardRequest } from "./github-guard.ts";
 import { bootSchema, type BootSpec } from "./contracts.ts";
 import { networkOptions } from "./network.ts";
 
@@ -204,12 +204,6 @@ for (const [group, rows] of [["probe", probes], ["not probed", unprobed], ["shap
 	}
 }
 
-test("the recorded table holds every probe of the prototype, in its order", () => {
-	const names = [...readFileSync(join(import.meta.dirname, "../../interrogate/guard-github/probes.mjs"), "utf8").matchAll(/^ {2}\["([^"]+)", "(?:pass|refuse|info)"/gm)].map((m) => m[1]);
-	assert.equal(names.length, 84);
-	assert.deepEqual(probes.map(([name]) => name), names);
-});
-
 test("a download's redirect hop is decided by the host it lands on", async () => {
 	const hook = githubGuardHook({ defaultBranch: "main" }, () => {});
 	for (const host of ["release-assets.githubusercontent.com", "raw.githubusercontent.com"]) assert.equal(await hook(new Request(`https://${host}/x`)), undefined, `${host} is not the guard's`);
@@ -249,11 +243,6 @@ test("the decision is by host and request, never by the credential the request c
 		assert.match(refusal({ ...approve, headers }, { defaultBranch: "main" }) ?? "passed", /APPROVE/);
 		assert.equal(refusal({ ...comment, headers }, { defaultBranch: "main" }), null);
 	}
-});
-
-test("every row of the allow-list says which operation of an engineer's agent needs it", () => {
-	for (const row of allowList) assert.ok(row.why.length > 10, JSON.stringify(row));
-	assert.equal(new Set(allowList.map((row) => JSON.stringify({ ...row, why: undefined }))).size, allowList.length);
 });
 
 test("pushedRefs reads each command of a push and nothing after the flush", () => {

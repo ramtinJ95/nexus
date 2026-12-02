@@ -9,12 +9,21 @@ import { codexModel, launchers } from "./launchers.ts";
 
 const run = promisify(execFile);
 
+/** Isolated PATH with a stub `codex` so host installs never interfere with boot login tests. */
+async function stubCodex(home: string, exitCode = 0): Promise<string> {
+  const bin = join(home, "bin");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "codex"), `#!/bin/sh\nexit ${exitCode}\n`, { mode: 0o755 });
+  return `${bin}:${process.env.PATH}`;
+}
+
 test("Codex's boot login writes its provider, trust and session hook between markers, keeps the rest of config.toml, and gives the same file at every boot", async (t) => {
   const home = await tempDir("nexus-codex-login-", t);
+  const path = await stubCodex(home);
   const file = join(home, ".codex", "config.toml");
   await mkdir(join(home, ".codex"));
   await writeFile(file, 'model = "o3"\napproval_policy = "never"\n\n[projects."/home/user/workspace/repo"]\ntrust_level = "untrusted"\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n');
-  const login = () => run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  const login = () => run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
   assert.match((await login()).stdout, /codex: its model provider sends NEXUS_CHATGPT_TOKEN/);
   const once = await readFile(file, "utf8");
   await login();
@@ -59,7 +68,8 @@ test("Codex's boot login reads config.toml as TOML: a commented or quoted table,
     'trust_level = "trusted"',
     "",
   ].join("\n"));
-  await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  const path = await stubCodex(home);
+  await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
   const written = await readFile(file, "utf8");
   assert.ok(!written.includes('"model" = "o3"'), "a quoted key Nexus owns is dropped");
   assert.ok(written.includes(instructions), "a multi-line string is kept whole, with the lines inside it");
@@ -70,13 +80,11 @@ test("Codex's boot login reads config.toml as TOML: a commented or quoted table,
 
 test("Codex's boot login puts config.toml back as it was when Codex refuses the file it wrote", async (t) => {
   const home = await tempDir("nexus-codex-login-", t);
-  const bin = join(home, "bin");
-  await mkdir(bin);
-  await writeFile(join(bin, "codex"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const path = await stubCodex(home, 1);
   await mkdir(join(home, ".codex"));
   const before = 'approval_policy = "never"\n';
   await writeFile(join(home, ".codex", "config.toml"), before);
-  const failed = await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } }).then(() => null, (err: { code: number; stdout: string }) => err);
+  const failed = await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } }).then(() => null, (err: { code: number; stdout: string }) => err);
   assert.equal(failed?.code, 1);
   assert.match(failed!.stdout, /Codex refuses ~\/\.codex\/config\.toml with Nexus's part in it, so the file is left as it was/);
   assert.equal(await readFile(join(home, ".codex", "config.toml"), "utf8"), before);

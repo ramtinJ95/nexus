@@ -8,12 +8,14 @@ import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, appendFile, open, readFile, rename, rm, type FileHandle } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { appendSecret, parseSecretsFile, replaceSecret } from "../node-base/secrets-env.ts";
-import { chatgptTokenGrant } from "../protocol/secret-grants.ts";
+import { chatgptTokenGrant, claudeGrantNames, tokenChecks } from "../protocol/secret-grants.ts";
 import { configFiles, prefix, roleLinks, servicePath, stateDirs, unitNames, users } from "../node-base/node-layout.ts";
 import { controlFields, probeFields } from "../node-base/node-config.ts";
+
+const { claude: token, github: githubToken } = tokenChecks;
 
 const exec = promisify(execFile);
 
@@ -25,27 +27,13 @@ export interface Store {
   mode: number;
 }
 
-/** Each person's own credentials, beside the harness's: a directory with one file for each person, which the control plane writes. */
-export const personStore = (harnessCredentials: string) => join(dirname(harnessCredentials), "people");
-/** Each person's own config files, which `nexus setup sync` uploads, beside their credentials. They hold no credential, so `stores` does not list them. */
-export const personSetups = (harnessCredentials: string) => join(dirname(harnessCredentials), "setups");
-
-const harnessFile = join(stateDirs.control, "harness-credentials.json");
-
-/**
- * Where each kind of credential lives. `person` holds each person's Claude and GitHub tokens, which the control plane
- * writes when the person signs in, so the installer never asks for them. Every other kind serves the whole install.
- * A file here is the default a new install gets. Where an existing config names its own, `locations` reads that.
- */
 export const stores = {
-  harness: { machines: "control", file: harnessFile, owner: `${users.control}:${users.control}`, mode: 0o600 },
-  person: { machines: "control", file: personStore(harnessFile), owner: `${users.control}:${users.control}`, mode: 0o600 },
+  harness: { machines: "control", file: join(stateDirs.control, "harness-credentials.json"), owner: `${users.control}:${users.control}`, mode: 0o600 },
   claude: { machines: "every", file: configFiles.secrets, owner: `root:${users.probe}`, mode: 0o640 },
   githubWatch: { machines: "control", file: configFiles.githubToken, owner: `root:${users.control}`, mode: 0o640 },
   gitKey: { machines: "every", file: configFiles.gitKey, owner: `${users.probe}:${users.probe}`, mode: 0o400 },
 } as const satisfies Record<string, Store>;
 
-export const claudeNames = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
 /**
  * The probe's heldSecrets, which it derives from the agent kinds. Those need zod, and this runs before npm ci, so the
  * names are copied here and credentials.test.ts checks the copy.
@@ -76,11 +64,6 @@ export function githubHostKeys(scan: string): string {
   }
   return lines.map((line) => `${line.trim()}\n`).join("");
 }
-
-const token = (value: string) => /^[\x21-\x7e]+$/.test(value) ? undefined : "a token is one line of printable characters with no spaces";
-const githubToken = (value: string) => /^[A-Za-z0-9_]+$/.test(value) ? undefined : "a GitHub token is letters, digits and underscores";
-/** What is wrong with a person's token of each kind. Neither repeats the value. */
-export const tokenChecks = { claude: token, github: githubToken } as const;
 
 /** What GitHub's `GET /user` says of a token. `expires` is the github-authentication-token-expiration header as GitHub wrote it, null without one. */
 export type GithubAnswer =
@@ -354,7 +337,7 @@ export async function provision(role: "control" | "node", host: Host, answers: A
   };
 
   const secrets = parseSecretsFile(at.secrets, await host.read(at.secrets) ?? "", heldNames);
-  const claudeName = claudeNames.find((name) => secrets.names().includes(name));
+  const claudeName = claudeGrantNames.find((name) => secrets.names().includes(name));
   if (claudeName !== undefined) say(`Left ${claudeName} in ${at.secrets} alone.`);
   else {
     const value = await answers.secret({
@@ -467,7 +450,7 @@ export async function rotate(kind: Rotatable, role: "control" | "node", host: Ho
   const still: string[] = [];
   try {
     if (kind === "claude") {
-      const held = claudeNames.filter((name) => secrets.names().includes(name));
+      const held = claudeGrantNames.filter((name) => secrets.names().includes(name));
       if (held.length === 0) throw new Error(`${at.secrets} holds no Claude token to replace. deploy/install.sh asks for one`);
       const value = await answers.secret({
         key: "NEXUS_CLAUDE_TOKEN",

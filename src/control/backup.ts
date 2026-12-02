@@ -18,7 +18,7 @@ import { z } from "zod";
 import { readConfig, type ControlPlaneConfig } from "./main.ts";
 import { writeBackupStatus, type BackupStatus } from "./backup-status.ts";
 import { backupStatusFile, configFiles, etc, unitNames } from "../node-base/node-layout.ts";
-import { personSetups, personStore } from "../deploy/credentials.ts";
+import { personSetups, personStore } from "../node-base/people-layout.ts";
 
 const exec = promisify(execFile);
 

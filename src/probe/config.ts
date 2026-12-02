@@ -3,7 +3,7 @@
  * (/etc/nexus/secrets.env) and its tailnet name. Both are parsed strictly here, at the boundary, so a typo fails the start
  * instead of surfacing as a refused caller or a missing secret on the first job.
  */
-import { open, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { BlockList, isIPv6 } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -15,6 +15,7 @@ import { nodeNameSchema, tailnetNodeIdSchema } from "../protocol/fields.ts";
 import { heldSecrets } from "../protocol/observations.ts";
 import { probePort, type ProbeAuthConfig } from "../protocol/routes.ts";
 import { deployerWakeFile, stateDirs } from "../node-base/node-layout.ts";
+import { readPrivateFile } from "../node-base/private-file.ts";
 import { parseSecretsFile } from "../node-base/secrets-env.ts";
 
 const absolutePath = z.string().refine(isAbsolute, "must be an absolute path");
@@ -115,16 +116,5 @@ export function nodeSecrets(file: SecretSource): NodeSecrets {
 
 /** Refuses a file that every user on the node can read or write. The probe user reads it through its group. */
 export async function readSecretsFile(path: string): Promise<SecretSource> {
-  // One descriptor for the check and the read, so the file cannot be swapped between them.
-  const file = await open(path, "r");
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile()) throw new Error(`${path} is not a regular file`);
-    if ((stat.mode & 0o007) !== 0) {
-      throw new Error(`${path} has mode ${(stat.mode & 0o777).toString(8)}, so every user on this node can reach it. Run chmod o-rwx ${path}`);
-    }
-    return parseSecretsFile(path, await file.readFile("utf8"), heldSecrets);
-  } finally {
-    await file.close();
-  }
+  return parseSecretsFile(path, await readPrivateFile(path), heldSecrets);
 }

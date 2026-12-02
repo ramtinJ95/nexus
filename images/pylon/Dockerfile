@@ -119,7 +119,6 @@ ARG GO_SHA256
 RUN cd /tmp \
  && curl -fsSLO "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" \
  && echo "${GO_SHA256}  go${GO_VERSION}.linux-amd64.tar.gz" | sha256sum -c - \
- && rm -rf /usr/local/go \
  && tar -xzf "go${GO_VERSION}.linux-amd64.tar.gz" -C /usr/local --no-same-owner \
  && ln -sf /usr/local/go/bin/go /usr/local/bin/go \
  && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
@@ -142,6 +141,7 @@ RUN printf '%s\n' \
   'set -eu' \
   'if docker info >/dev/null 2>&1; then exit 0; fi' \
   'scratch=$(mktemp -d)' \
+  'trap '\''rm -rf "$scratch"'\'' EXIT' \
   'for module in overlay bridge veth; do' \
   '  for path in $(modprobe --show-depends "$module" | awk '\''$1 == "insmod" { print $2 }'\''); do' \
   '    name=$(basename "$path" .ko.gz | tr - _)' \
@@ -150,7 +150,6 @@ RUN printf '%s\n' \
   '    sudo insmod "$scratch/$name.ko"' \
   '  done' \
   'done' \
-  'rm -rf "$scratch"' \
   '[ -e /sys/fs/cgroup/cgroup.controllers ] || sudo mount -t cgroup2 none /sys/fs/cgroup' \
   'log="${NEXUS_DOCKERD_LOG:-/tmp/nexus-dockerd.log}"' \
   'grp="$(id -gn)"' \

@@ -14,7 +14,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { basename, installedLayout, parseAgentSetup, type AgentSetup, type Commit, type Harness, type InstalledAgentSetup } from "./manifest.ts";
+import { basename, installedLayout, needsDotfiles, parseAgentSetup, type AgentSetup, type Commit, type Harness, type InstalledAgentSetup } from "./manifest.ts";
 
 const home = homedir();
 const skillDirs: Record<Harness, string> = { claude: join(home, ".claude", "skills"), pi: join(home, ".agents", "skills") };
@@ -40,16 +40,10 @@ const env = { ...process.env, CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTA
  * A plugin whose marketplace at its commit carries another version fails the check that follows, on the node.
  */
 async function install(setup: AgentSetup): Promise<void> {
-  const needsDotfiles =
-    setup.skills.length > 0 ||
-    setup.pi.extensions.length > 0 ||
-    setup.pi.shepherdrProfiles.length > 0 ||
-    setup.pi.packages.some((p) => p.kind === "local");
-  if (needsDotfiles) {
-    if (setup.dotfiles === undefined) throw new Error("manifest names dotfiles items without a dotfiles repo");
+  if (needsDotfiles(setup)) {
     const dotfiles = await mkdtemp(join(tmpdir(), "agent-setup-dotfiles-"));
     try {
-      await fetchCommit(setup.dotfiles.url, setup.dotfiles.commit, dotfiles);
+      await fetchCommit(setup.dotfiles!.url, setup.dotfiles!.commit, dotfiles);
       for (const skill of setup.skills) {
         for (const harness of skill.for) await copy(join(dotfiles, skill.path), join(skillDirs[harness], basename(skill.path)));
       }
