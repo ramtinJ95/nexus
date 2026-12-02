@@ -166,6 +166,36 @@ test("the start sweep keeps a directory whose controller.pid it cannot read or w
 	assert.deepEqual(logged.sort(), [basename(locked), basename(torn)].sort().map((name) => `scratch sweep kept ${name}:`));
 });
 
+test("the start sweep works on many instances side by side, and sweeps both directories of one that owns a claimed standby's too", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "nxc-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const at = new Date(Date.now() - 2 * 60 * 60_000);
+	const old = async (path: string) => {
+		await privateDirectory(path);
+		await writeFile(join(path, "overlay.qcow2"), "overlay");
+		await utimes(path, at, at);
+		return basename(path);
+	};
+	const swept: string[] = [];
+	const dirs: string[] = [];
+	for (let i = 0; i < 20; i++) {
+		const name = `pylon-m${i}`;
+		const dir = directory(root, "instances", name);
+		dirs.push(dir);
+		await privateDirectory(dir);
+		// Its standby's directory and its own share its launch lock, which the sweep holds for each in turn.
+		const standby = i === 0 ? "a1b2c3d4e5f6" : undefined;
+		await saveJson(join(dir, "record.json"), { version: 1, name, config: {}, createdAt: new Date().toISOString(), labels: {}, ...(standby === undefined ? {} : { scratch: standby }) });
+		swept.push(await old(scratchDirectory(root, dir)));
+		if (standby !== undefined) swept.push(await old(join(root, "tmp", standby)));
+	}
+	swept.push(await old(join(root, "tmp", "f7352d554b6b")));
+	const names = await readdir(join(root, "tmp"));
+	assert.deepEqual(await sweepScratch(root), names.filter((name) => swept.includes(name)), "every old directory, in the order the scratch directory lists them");
+	assert.deepEqual(await readdir(join(root, "tmp")), []);
+	assert.deepEqual(dirs.filter((dir) => existsSync(join(dir, "launch.lock"))), [], "the sweep left no launch lock it held");
+});
+
 const spec = { resources: { cpus: 1, memoryGiB: 1 }, allowedHosts: [], secrets: {}, ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null };
 
 test("a launch lock that an interrupted sweep or launch left without an owner is taken by the next sweep and the next launch", async (t) => {
