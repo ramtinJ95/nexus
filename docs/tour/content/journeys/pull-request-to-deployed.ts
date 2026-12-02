@@ -29,7 +29,7 @@ Nexus does not take the agent's word for it either. The probe reads the checkout
       title: "PR watch links the pull request and keeps reading it",
       body: `PR watch asks GitHub which pull request belongs to the pushed branch, and saves the link. From then on it reads that pull request every two minutes, and at once when a turn of the thread ends.
 
-Failed checks, a merge conflict, and reviews and comments from people with write access go to the agent as one message. That wakes the agent on purpose. Ten wakes in a row for comments alone end the watch, so a loop of comments cannot run forever.`,
+Failed checks, a merge conflict, and reviews and comments from the repository's owner, members and collaborators go to the agent as one message. That wakes the agent on purpose. Ten wakes in a row for comments alone end the watch, so a loop of comments cannot run forever.`,
       calls: [
         { from: "pr-watch", to: "github" },
         { from: "pr-watch", to: "registry", label: "save the link" },
@@ -51,7 +51,7 @@ Failed checks, a merge conflict, and reviews and comments from people with write
       title: "A review starts, with a reviewer on another model",
       body: `A review starts when you ask for one with \`nexus review\`, or on its own if the project says so. The review loop starts the reviewer as a thread of its own, with its own pylon, on the pull request's branch.
 
-The reviewer runs a different model from the builder. A builder on the harness gets a Claude worker as its reviewer, and a Claude worker gets the harness. A project can ask for a second reviewer on large or sensitive changes.`,
+The reviewer runs a different model from the builder. A builder on the harness gets a Claude worker as its reviewer, and a Claude worker gets the harness. Only you can land what a Claude reviewer approved, because code in its pylon could have written its verdict. A project can ask for a second reviewer on large or sensitive changes.`,
       calls: [
         { from: "pr-watch", to: "review-loop" },
         { from: "review-loop", to: "github", label: "the PR and its files" },
@@ -112,9 +112,9 @@ The verdict is the script's exit status as the probe reports it. Nothing that is
       label: "Holds",
       kind: "question",
       title: "What holds a landing, and who may wave it through?",
-      body: `Before anything merges, the loop lists the holds: reasons this change must not land by itself. Some come from what the change touches, such as secrets, login, the egress allowlist, or a migration that deletes data. For those the loop asks you a question, and your answer Land lets it through.
+      body: `Before anything merges, the loop lists the holds: reasons this change must not land by itself. Some come from what the change is: the reviewer names them, such as secrets, login, the egress allowlist, or a migration that deletes data. In Nexus's own repository the changed paths name them too. For those the loop asks you a question, and your answer Land lets it through.
 
-Other holds nobody can wave through: a reviewer on the builder's own model, open findings, a failed check, a merge conflict.`,
+Other holds nobody can wave through: a reviewer on the builder's own model, an approval by a Claude reviewer, open findings, a failed check, a merge conflict.`,
       calls: [
         { from: "review-loop", to: "github", label: "what does it change?" },
         { from: "review-loop", to: "registry", label: "ask the person" },
@@ -131,7 +131,7 @@ Other holds nobody can wave through: a reviewer on the builder's own model, open
       label: "Merge",
       kind: "call",
       title: "The landing takes its turn and merges",
-      body: `One landing deploys at a time. A landing waits while another one merges, deploys or rolls back, and while the release that should run is not healthy on every node. When it takes its turn, it writes down the release that runs now, to have something to roll back to.
+      body: `A pull request into \`main\` of Nexus's own repository also deploys, and those land one at a time. A pull request of any other project is landed once it merges. A landing that deploys waits while another one merges, deploys or rolls back, and while the release that should run is not healthy on every node. When it takes its turn, it writes down the release that runs now, to have something to roll back to.
 
 It checks the whole policy against GitHub once more, then squash-merges. The merge names the approved head's commit, so GitHub refuses it if the branch moved in between.`,
       calls: [
@@ -186,7 +186,7 @@ On the control plane, the loop sees the failed report, sets the release that sho
       label: "Recap",
       kind: "recap",
       title: "Automatic where it is safe, yours where it is not",
-      body: `A change can go from pushed to deployed without you: reviewed by another model, checked in a clean pylon, merged at exactly the approved commit, and installed node by node, with a way back.
+      body: `A Claude worker's change can go from pushed to deployed without you: reviewed by another model, checked in a clean pylon, merged at exactly the approved commit, and installed node by node, with a way back.
 
 It stops and asks you when a rule says it must: when the change touches secrets, login, the network or data, when the rounds run out, and when a deploy fails.`
     }

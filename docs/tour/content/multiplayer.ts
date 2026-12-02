@@ -12,8 +12,8 @@ export const multiplayer: Multiplayer = {
   commitDate: "2026-12-02",
   summary: `Main is an install for one person. Every device you admit is you, every thread is yours, and one set of credentials serves them all.
 
-The \`multiplayer\` branch turns that into a shared install, for a team of about eight engineers on a company tailnet. It answers three questions that main never has to ask: **who is calling**, **whose thread is this**, and **whose credentials does this pylon use**. A list of \`people\` in the control plane's configuration switches it on. Without that list the branch behaves like main.`,
-  status: `A long-lived branch, not merged into main: main is merged into it regularly. By the branch's own handoff notes of 1 December 2026, 36 of its 37 planned slices are merged. It was rehearsed as a real install with VM pylons and one person. It has not yet run on the machine it is meant for, nor with two real people.`,
+The \`multiplayer\` branch turns that into a shared install, for a team of about eight engineers on a company tailnet. It answers three questions that main never has to ask: **who is calling**, **whose thread is this**, and **whose credentials does this pylon use**. A list of \`people\` in the control plane's configuration switches it on. Without that list the people rules are off: a caller is a device again, and one person owns every thread. A few of the branch's defaults still differ from main.`,
+  status: `A long-lived branch, not merged into main: main is merged into it regularly. All 37 planned slices have code on the branch. The last one, GitHub App logins, merged on 1 December 2026, after the branch's handoff notes were written, and has not been tried live. Before that, the branch was rehearsed as a real install with VM pylons and one person. It has not yet run on the machine it is meant for, nor with two real people.`,
   differences: [
     {
       aspect: "Who a caller is",
@@ -43,7 +43,7 @@ The \`multiplayer\` branch turns that into a shared install, for a team of about
       aspect: "Credentials",
       main: "One value for each secret, in a file on the node. A project grants its pylons the ones they need.",
       multiplayer:
-        "One file for each person on the control plane, with their Claude, GitHub and ChatGPT logins. A pylon gets its owner's values and nobody else's, as placeholders that the node swaps at the network edge."
+        "One file for each person on the control plane, with their Claude, GitHub and ChatGPT logins. A pylon gets its owner's logins and nobody else's, as placeholders that the node swaps at the network edge. A project's other secrets still come from the file on the node."
     },
     {
       aspect: "Git and GitHub",
@@ -73,7 +73,7 @@ The \`multiplayer\` branch turns that into a shared install, for a team of about
       aspect: "Capacity",
       main: "No limit for each person. A start that finds no room is refused.",
       multiplayer:
-        "A cap on running pylons for each person, two unless `people` says otherwise. A start that does not fit is accepted and waits in its node's line. Nothing is paused to make room."
+        "A cap on running pylons for each person, two unless `people` says otherwise. A start that does not fit is accepted and waits in its node's line. No pylon in use is paused to make room."
     },
     {
       aspect: "Templates",
@@ -85,7 +85,7 @@ The \`multiplayer\` branch turns that into a shared install, for a team of about
       aspect: "Your own setup in a pylon",
       main: "A dotfiles repository that every pylon pulls, and the setup baked into the image.",
       multiplayer:
-        "A clean base image. `nexus setup sync` uploads an engineer's Claude and Codex config files, without credentials, and a bundle of their plugins and skills."
+        "A clean base image, and the dotfiles repository if the install names one. On top of that, `nexus setup sync` uploads an engineer's Claude and Codex config files, without credentials, and a bundle of their plugins and skills."
     },
     {
       aspect: "Releases",
@@ -96,7 +96,7 @@ The \`multiplayer\` branch turns that into a shared install, for a team of about
       aspect: "Removing someone",
       main: "Does not arise.",
       multiplayer:
-        "Removing a person from `people` deletes their stored logins. At the next start their open threads are archived, and the probes forget their values."
+        "The installer's `--remove-person` takes a person out of `people` and deletes their stored logins. At the next start their open threads are archived, and the probes forget their values."
     }
   ]
 };

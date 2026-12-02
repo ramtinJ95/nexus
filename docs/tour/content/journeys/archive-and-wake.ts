@@ -13,7 +13,7 @@ export const archiveAndWake: Journey = {
       title: "Archiving only changes what should be true",
       body: `\`nexus archive\` sets the thread's status in the registry and wakes the reconcile loop. That is all the request does.
 
-What a pylon should be is never stored. The loop works it out each time it looks. An archived thread's pylon should be paused. An open thread's pylon should run while a turn runs, for 5 minutes after the agent was last active, and for 20 minutes after a person was. After that it should be paused too, and no event has to say so.`,
+What a pylon should be is never stored. The loop works it out each time it looks. An archived thread's pylon should be paused. After 24 hours, once its token usage is read and backed up, it should be deleted, and an unarchive then boots a fresh pylon without the unpushed work. An open thread's pylon should run while a turn runs, for 5 minutes after the agent was last active, and for 20 minutes after a person was. After that it should be paused too, and no event has to say so.`,
       calls: [
         { from: "cli", to: "api", label: "POST …/archive" },
         { from: "api", to: "registry", label: "status: archived" },
@@ -66,7 +66,7 @@ The disk is kept. The memory is not, so every process ends. The pylon's previews
       title: "Nothing sends a wake. Activity changes what should be true",
       body: `A message, an attach, a visit to a preview and a turn of the agent all count as activity. Activity moves a timestamp forward, and the next time the loop looks, the pylon should run again.
 
-Some things do not count, on purpose. \`nexus exec\` is refused unless the pylon runs. A page that only reads does not wake anything, nor do the reads the control plane makes by itself. And an archived thread ignores all of it: only unarchiving wakes it.`,
+Some things do not count, on purpose. \`nexus exec\` is refused unless the pylon runs. Opening a thread's page counts, and so does reading its files. What an open page does by itself does not: its refreshes wake nothing, so a page left open lets the pylon sleep. Nor do the reads the control plane makes by itself. And an archived thread ignores all of it: only unarchiving wakes it for work.`,
       calls: [
         { from: "cli", to: "api", label: "a message · an attach" },
         { from: "browser", to: "previews", label: "a visit" },
@@ -74,7 +74,7 @@ Some things do not count, on purpose. \`nexus exec\` is refused unless the pylon
       ],
       callout: {
         kind: "key-idea",
-        text: "There is no wake command anywhere in Nexus. There is only what should be true, and a loop that makes it true."
+        text: "No job says wake. Even `nexus wake` only records that a person is active. There is only what should be true, and a loop that makes it true."
       },
       code: [
         { path: "src/control/api/pylon-access.ts", symbol: "pylonAccess" },

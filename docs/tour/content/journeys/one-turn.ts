@@ -13,7 +13,7 @@ export const oneTurn: Journey = {
       title: "A client posts the message",
       body: `\`nexus send\` and the dashboard's composer post to the same route, \`/v1/threads/<thread>/messages\`. The body has the text, a request ID that the client made up, and a mode: \`followUp\`, the default, or \`steer\`.
 
-The answer comes at once, with 202. The turn itself has not started yet.`,
+The answer comes at once, with 202. It says only that the message was taken, not that the model has answered.`,
       calls: [
         { from: "cli", to: "api", label: "POST …/messages" },
         { from: "browser", to: "api", label: "the composer" }
@@ -32,7 +32,7 @@ The answer comes at once, with 202. The turn itself has not started yet.`,
       label: "Submit",
       kind: "call",
       title: "The API records it, wakes the pylon, and submits the input",
-      body: `The API records that a person was active and wakes the reconcile loop for the thread's node. If the pylon was paused, it starts to wake now, while the model is still thinking.
+      body: `The API records that a person was active and wakes the reconcile loop for the thread's node. If the pylon was paused, it starts to wake now. The harness waits for it before the run's first model request, because it first saves a snapshot of the checkout.
 
 Then it submits the message to the harness. A conversation that is busy keeps a \`followUp\` until the run ends. A \`steer\` goes in after the tools the agent is running now.`,
       calls: [
@@ -144,7 +144,7 @@ A slow client does not hold the agent up. It gets the latest view once it catche
       title: "The run ends: a reply, an event, and attention",
       body: `When the run ends, the harness records the reply. One transaction moves the thread's last reply forward, adds a turn-ended event to the event log, and works out the thread's attention: the one thing that most needs you, such as a failure, a question, or a reply you have not read.
 
-Reading the reply in any client marks it seen for all of them. That is not activity, so it wakes nothing. With the turn over, the pylon pauses after it has been idle for a while.`,
+The dashboard marks a reply seen while its thread's page is open and focused, and \`nexus seen\` does it from the CLI. The mark is shared by every client and is not activity. Opening the thread's page is activity, and wakes a paused pylon. With the turn over, the pylon pauses after it has been idle for a while.`,
       calls: [
         { from: "harness", to: "registry", label: "the reply · turn ended" },
         { from: "cli", to: "api", label: "attention changed", back: true },
@@ -164,7 +164,7 @@ Reading the reply in any client marks it seen for all of them. That is not activ
       label: "Claude worker",
       kind: "insight",
       title: "A Claude worker runs its loop in the pylon",
-      body: `A thread's agent can be Claude Code in place of the harness. Then the loop runs inside the pylon, on the login made there. A message takes the same route into the API, but the API hands it to the probe, which types it into Claude Code's terminal.
+      body: `A thread's agent can be Claude Code in place of the harness. Then the loop runs inside the pylon, on the node's Claude token. A message takes the same route into the API, but the API hands it to the probe, which types it into Claude Code's terminal.
 
 The conversation is pulled, not pushed. Claude Code's hooks tell the probe when a turn starts and ends. The control plane then reads the session's transcript through the probe, stores it, and streams it to the clients.`,
       calls: [

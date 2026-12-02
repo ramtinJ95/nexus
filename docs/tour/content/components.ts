@@ -66,9 +66,9 @@ export const components: Record<string, Component> = {
     kind: "store",
     group: "control",
     at: [2.15, 2.6],
-    caption: "SQLite · what should be",
+    caption: "SQLite · threads, pylons, nodes",
     summary:
-      "One SQLite file with the threads, pylons, nodes, events, reviews and releases. It holds what each pylon should be and what its probe last observed. The harness keeps its conversations in a second SQLite file of its own.",
+      "One SQLite file with the threads, pylons, nodes, events, reviews and releases. It holds the facts that decide what each pylon should be, such as its thread's status and when the agent and the person were last active, and what its probe last observed. The harness keeps its conversations in a second SQLite file of its own.",
     paths: ["src/control/registry.ts", "src/control/db.ts", "src/control/thread-store.ts"],
     inMultiplayer:
       "A separate list of migrations adds a thread's owner and a seen mark for each person."
@@ -108,7 +108,7 @@ export const components: Record<string, Component> = {
     at: [3.55, 4.3],
     caption: "Reviews · merges · deploys",
     summary:
-      "Takes a pull request from opened to deployed. It starts a reviewer on another model, sends findings to the builder, runs the project's checks in pylons of their own, merges, and sets the release that every node should run. It is off without a GitHub token.",
+      "Takes a pull request from opened to deployed. It starts a reviewer on another model, sends findings to the builder, runs the project's checks in pylons of their own, and merges when a person asked it to land. For Nexus's own repository it then sets the release that every node should run. It is off without a GitHub token.",
     paths: ["src/control/review.ts", "src/control/gate.ts", "src/control/landing.ts"],
     inMultiplayer:
       "Reviews with one Claude worker on the asker's own login, and never merges. Every request to land is refused, and an engineer merges on GitHub."
@@ -120,7 +120,7 @@ export const components: Record<string, Component> = {
     at: [2.6, 4.5],
     caption: "Polls GitHub every 2 minutes",
     summary:
-      "Links a thread's pushed branch to its pull request and keeps reading it. Failed checks, conflicts and comments from people with write access go to the thread's agent as one message. It reads GitHub with the control plane's token, so it never wakes a pylon, and it never merges.",
+      "Links a thread's pushed branch to its pull request and keeps reading it. Failed checks, conflicts and comments from the repository's owner, members and collaborators go to the thread's agent as one message. It reads GitHub with the control plane's token, so reading wakes no pylon. The message it sends does wake the pylon, as agent activity. It never merges.",
     paths: ["src/control/pr-watch.ts", "src/control/pr-watch-model.ts", "src/control/github.ts"]
   },
   people: {
@@ -131,7 +131,7 @@ export const components: Record<string, Component> = {
     caption: "Logins · roles · caps",
     only: "multiplayer",
     summary:
-      "The list of who may use a shared install, read once at startup from `control.json`. It maps a tailnet login to the role admin or engineer and to a cap on running pylons. With no people listed, the branch behaves like main.",
+      "The list of who may use a shared install, read once at startup from `control.json`. It maps a tailnet login to the role admin or engineer and to a cap on running pylons. With no people listed, the people rules are off, and a caller is a device as on main.",
     paths: ["src/control/people.ts", "src/node-base/people-layout.ts"]
   },
   logins: {
@@ -242,7 +242,7 @@ export const components: Record<string, Component> = {
     at: [6.85, 2.75],
     caption: "Worker or hands-on session",
     summary:
-      "Claude Code in one of the pylon's terminals, signed in inside the pylon. You can use it by hand, or it can be the thread's agent: a Claude worker, which runs its own loop in the pylon in place of the harness. Its hooks tell the probe what it is doing.",
+      "Claude Code in one of the pylon's terminals, signed in with the node's Claude token. You can use it by hand, or it can be the thread's agent: a Claude worker, which runs its own loop in the pylon in place of the harness. Its hooks tell the probe what it is doing.",
     paths: [
       "src/control/claude-worker.ts",
       "src/control/claude-conversation.ts",
@@ -280,7 +280,7 @@ export const components: Record<string, Component> = {
     at: [2.4, 5.75],
     caption: "OpenAI · Anthropic",
     summary:
-      "The model providers. The harness calls OpenAI with the install's one login. Anthropic is reached only by Claude Code inside a pylon, with the login made there.",
+      "The model providers. The harness calls OpenAI with the install's one login. Anthropic is reached only by Claude Code inside a pylon, with the node's Claude token, which the pylon holds as a placeholder.",
     paths: ["src/control/harness/credentials.ts"],
     inMultiplayer: "Each engineer's own Claude and ChatGPT subscriptions."
   },
@@ -398,7 +398,9 @@ export const edges: Edge[] = [
     to: "registry",
     label: "turn running · reply",
     transport: "SQLite",
-    code: { path: "src/control/harness/activity.ts", symbol: "trackActivity" }
+    code: { path: "src/control/harness/activity.ts", symbol: "trackActivity" },
+    // A shared install's harness runs no thread, so it has no turn to record.
+    only: "main"
   },
   {
     from: "harness",
@@ -471,14 +473,34 @@ export const edges: Edge[] = [
     to: "registry",
     label: "review · wanted release",
     transport: "SQLite",
-    code: { path: "src/control/landing.ts", symbol: "landing" }
+    code: { path: "src/control/landing.ts", symbol: "landing" },
+    only: "main"
+  },
+  {
+    // A shared install's review ends at approved. It sets no release.
+    from: "review-loop",
+    to: "registry",
+    label: "review",
+    transport: "SQLite",
+    code: { path: "src/control/review.ts", symbol: "reviewLoop" },
+    only: "multiplayer"
   },
   {
     from: "review-loop",
     to: "github",
     label: "read · merge",
     transport: "HTTPS",
-    code: { path: "src/control/github.ts", symbol: "githubClient" }
+    code: { path: "src/control/github.ts", symbol: "githubClient" },
+    only: "main"
+  },
+  {
+    // A shared install never merges.
+    from: "review-loop",
+    to: "github",
+    label: "read",
+    transport: "HTTPS",
+    code: { path: "src/control/github.ts", symbol: "githubClient" },
+    only: "multiplayer"
   },
   {
     from: "review-loop",

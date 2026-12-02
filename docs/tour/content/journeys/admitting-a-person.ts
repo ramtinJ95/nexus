@@ -17,7 +17,7 @@ The list is read once, at startup. Everything else asks it one question: is this
       focus: ["people"],
       callout: {
         kind: "key-idea",
-        text: "The list is the switch. An install with no people behaves like main, so the single-person install keeps working on the branch."
+        text: "The list is the switch. With no people listed, a caller is a device again and one person owns every thread, so the single-person install keeps working on the branch."
       },
       code: [
         { path: "src/control/people.ts", symbol: "peopleSchema" },
@@ -45,7 +45,7 @@ A device with tags belongs to no user, so it has no login. That is how a server 
       title: "The login becomes a role",
       body: `The API looks the login up in the list of people. A caller is a person when their device is neither the control node nor a registered node, and their login is on the list. An admin also holds the role that may deploy.
 
-Anyone else on the tailnet gets nothing, however their device is set up.`,
+Anyone else on the tailnet gets nothing, however their device is set up. The one exception is the control node's own address, which is no person and may only read.`,
       calls: [{ from: "api", to: "people" }],
       code: [
         { path: "src/control/people.ts", symbol: "personOf" },

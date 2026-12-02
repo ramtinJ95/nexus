@@ -38,7 +38,7 @@ Starting a thread takes a person, so a node or a pylon gets a 403. The route als
       ],
       callout: {
         kind: "key-idea",
-        text: "There are no tokens and no logins. The machine is the identity, so any program on an admitted laptop is the person."
+        text: "For a person there are no tokens and no logins. The machine is the identity, so any program on an admitted laptop is the person."
       },
       code: [
         { path: "src/control/api/access.ts", symbol: "apiAccess" },
@@ -75,11 +75,10 @@ Last it decides how the pylon boots. A template is a disk that already has the c
       title: "A conversation, then one transaction",
       body: `The harness creates the conversation first. Then one transaction writes two rows: the thread, with who started it and where it was placed, and its pylon, with everything a boot needs.
 
-What the pylon *should* be is not stored. The reconcile loop works it out each time it looks, from when the agent and the person were last active. So no job is sent here. The API only wakes the loop for that node.`,
+What the pylon *should* be is not stored. The reconcile loop works it out each time it looks, from when the agent and the person were last active. So no job is sent here. The thread starter only wakes the loop for that node.`,
       calls: [
         { from: "threads", to: "harness" },
-        { from: "threads", to: "registry", label: "thread + pylon rows" },
-        { from: "api", to: "reconciler" }
+        { from: "threads", to: "registry", label: "thread + pylon rows" }
       ],
       code: [
         { path: "src/control/thread-store.ts", symbol: "threadStore" },
@@ -91,9 +90,9 @@ What the pylon *should* be is not stored. The reconcile loop works it out each t
       label: "Message",
       kind: "insight",
       title: "The first message goes to the harness before the pylon exists",
-      body: `Still inside the same request, the API hands the message to the harness. The agent loop runs on the control plane, so it can start to think at once. The API answers the CLI with the thread.
+      body: `Still inside the same request, the API hands the message to the harness and answers the CLI with the thread. The agent loop runs on the control plane, so the message is safe there before any pylon exists.
 
-The agent needs the pylon only when it wants to run a tool. That call waits, for up to five minutes, until the registry says the pylon runs.`,
+The harness does not call the model yet. Before a run's first model request it saves a snapshot of the checkout, so it waits until the registry says the pylon runs, for up to five minutes. After that it goes on without the snapshot.`,
       calls: [{ from: "api", to: "harness", label: "submit the brief" }],
       code: [
         { path: "src/control/api/thread-routes.ts", symbol: "threadRoutes" },
@@ -105,9 +104,9 @@ The agent needs the pylon only when it wants to run a tool. That call waits, for
       label: "Job",
       kind: "background",
       title: "The reconcile loop turns the row into a job",
-      body: `The loop passes over a node when it is woken, after every event from the node's probe, and every 5 seconds. For each pylon it goes down a list of rules in order. Is the node offline? Wait. Is a job already in flight? Wait. Does the node lack the image or the template? Fetch it from another node. Otherwise: spawn.
+      body: `The loop passes over a node when it is woken, after every event from the node's probe, and every 5 seconds. For each pylon it goes down a list of rules in order. Is the node offline? Wait. Is a job already in flight? Wait. Does the node lack the image? Fetch it from another node. Otherwise: spawn.
 
-It saves the job to the pylon's row before it sends it, and the job expires after 30 seconds, so a late copy cannot arrive after a newer decision. A job that fails is tried again after 5, 15, 45 and 120 seconds. After five failures the pylon is failed until a person retries it.`,
+It saves the job to the pylon's row before it sends it, and the job expires after 30 seconds, so a late copy cannot arrive after a newer decision. A job that fails is tried again after 5, 15, 45 and 120 seconds. After five failures the pylon is failed until a person retries it. A failure that a retry cannot fix, such as a setup script that failed, fails the pylon at once.`,
       calls: [
         { from: "reconciler", to: "registry", label: "read · save the job" },
         { from: "reconciler", to: "probe", label: "PUT the spawn job" }
@@ -137,9 +136,9 @@ The backend creates a VM named after the pylon. A start from a template copies t
       label: "Boot",
       kind: "call",
       title: "What boots inside the pylon",
-      body: `First the backend writes the project's files and the placeholders for its secrets. One hook pulls your dotfiles. A second signs the agents in, sets the git identity, and starts Herdr Core.
+      body: `First the backend writes three small files that tell the agent about its pylon, and the placeholders for its secrets. One hook pulls your dotfiles. A second signs the agents in, sets the git identity, and starts Herdr Core.
 
-A fresh boot then fetches one branch of the repository and runs \`.nexus/setup\`, which has 20 minutes. A boot from a template only points the remote at the right commit and runs \`.nexus/resume\`. Then the services start, and the pylon is running.`,
+A fresh boot then fetches one branch of the repository and runs \`.nexus/setup\`, which has 20 minutes. A boot from a template only moves the checkout to the right commit, with a fetch when the template lacks it, and runs \`.nexus/resume\`. Then the services start, and the pylon is running.`,
       calls: [
         { from: "backend", to: "workspace", label: "clone · .nexus/setup" },
         { from: "workspace", to: "github", label: "fetch one branch" },
@@ -161,7 +160,7 @@ A fresh boot then fetches one branch of the repository and runs \`.nexus/setup\`
       title: "The control plane learns that the pylon runs",
       body: `The reconcile loop holds one long request open to each probe, and the probe writes an event on it whenever a job ends, and a full snapshot every 60 seconds. The loop stores what the probe observed: the pylon runs.
 
-The boot counts as activity, so the clocks that pause an idle pylon start now. And the agent's first tool call, which has been waiting since the message arrived, goes through.`,
+The boot counts as activity, so the clocks that pause an idle pylon start now. And the agent's first model request, which has waited for the pylon since the message arrived, goes out.`,
       calls: [
         { from: "reconciler", to: "probe", label: "the observe stream", back: true },
         { from: "reconciler", to: "registry", label: "observed: running" },

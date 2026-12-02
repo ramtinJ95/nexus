@@ -56,13 +56,30 @@ There is no shared value to fall back on. The git identity comes from the owner'
       code: [{ path: "src/control/owner-logins.ts", symbol: "ownerLogins" }]
     },
     {
+      id: "the-handover",
+      label: "Handover",
+      kind: "call",
+      title: "The control plane hands the node what this pylon needs",
+      body: `Still within the start, before the pylon exists, the control plane puts the owner's bundle on the node. At the same time it hands the probe the owner's values, one for each secret, for this pylon only.
+
+The probe keeps them in memory, apart from every other pylon's. Tokens that expire are handed over again as they are refreshed. If the start fails, the probe is told to forget them.`,
+      calls: [
+        { from: "setups", to: "probe" },
+        { from: "logins", to: "probe" }
+      ],
+      code: [
+        { path: "src/control/setups.ts", symbol: "bundleDelivery" },
+        { path: "src/protocol/secret-grants.ts", symbol: "ownerGrants" }
+      ]
+    },
+    {
       id: "the-line",
       label: "Line",
       kind: "background",
       title: "A start that does not fit waits in line",
       body: `Each person may run a few pylons at once, two unless the list of people says otherwise. On main a start with no room is refused. Here it is accepted and placed, and the reconcile loop holds its boot.
 
-When room comes free, it goes to the person who runs the fewest pylons, and among one person's waiting pylons to the one that has waited longest. Nothing is paused to make room for anyone.`,
+When room comes free, it goes to the person who runs the fewest pylons, and among one person's waiting pylons to the one that has waited longest. No pylon in use is paused to make room. Only a pylon that a review keeps awake gives its room back early.`,
       calls: [
         { from: "reconciler", to: "people" },
         { from: "reconciler", to: "registry", label: "held: cap or memory" }
@@ -74,23 +91,6 @@ When room comes free, it goes to the person who runs the fewest pylons, and amon
       code: [
         { path: "src/control/placement.ts", symbol: "wakeShort" },
         { path: "src/control/placement.ts", symbol: "placeAuto" }
-      ]
-    },
-    {
-      id: "the-handover",
-      label: "Handover",
-      kind: "call",
-      title: "The control plane hands the node what this pylon needs",
-      body: `Before the pylon exists, the control plane puts the owner's bundle on the node. Then it hands the probe the owner's values, one for each secret, for this pylon only.
-
-The probe keeps them in memory, apart from every other pylon's. Tokens that expire are handed over again as they are refreshed. If the start fails, the probe is told to forget them.`,
-      calls: [
-        { from: "setups", to: "probe" },
-        { from: "logins", to: "probe" }
-      ],
-      code: [
-        { path: "src/control/setups.ts", symbol: "bundleDelivery" },
-        { path: "src/protocol/secret-grants.ts", symbol: "ownerGrants" }
       ]
     },
     {

@@ -32,7 +32,7 @@ A thread is one unit of work. It has one conversation with an agent and one micr
       label: "Control plane",
       kind: "storage",
       title: "One process holds what should be true",
-      body: `The control plane is one process on the main node. Its API is the only door in. Behind the API, the registry is a SQLite file with every thread, every pylon and every node, and with what each pylon *should* be: running, paused or gone.
+      body: `The control plane is one process on the main node. Its API is the only door in. Behind the API, the registry is a SQLite file with every thread, every pylon and every node, and with the facts that decide what each pylon *should* be: running, paused or gone.
 
 The rest of the process is a handful of loops that read the registry and act on it. The thread starter makes threads. The reconcile loop makes the machines match the registry. The harness runs agents. The review loop and the PR watch follow pull requests.`,
       calls: [
@@ -74,7 +74,7 @@ Each VM has a controller process of its own, apart from the probe. So a pylon ke
       title: "A pylon is one microVM for one thread",
       body: `A pylon boots from an image with git, Node, Python, Claude Code and pi already in it. The backend clones the project into the workspace, runs the project's setup script, and starts the services the project declares.
 
-Every session in a pylon is a terminal in Herdr Core: a shell, pi, or Claude Code. That is what you see when you attach, and it is still there after the pylon has been paused and woken.`,
+Every session in a pylon is a terminal in Herdr Core: a shell, pi, or Claude Code. That is what you see when you attach, and a wake brings it back: Claude Code and pi resume their sessions, and a shell starts again.`,
       calls: [
         { from: "backend", to: "workspace" },
         { from: "backend", to: "herdr-core" },
@@ -92,7 +92,7 @@ Every session in a pylon is a terminal in Herdr Core: a shell, pi, or Claude Cod
       title: "The agent thinks in one place and works in another",
       body: `Nexus copies a split from Amp. The harness runs the agent loop on the control plane: it holds the model login, calls the model, and commits each step. The pylon only executes tools. When the model asks to run a command, the call travels through the probe to a daemon in the pylon.
 
-Two things follow. The model login never enters a pylon, where the agent's own code runs. And the conversation does not live in the pylon, so a pylon can be lost or rebuilt without losing it.`,
+Two things follow. The model login's value never enters a pylon, where the agent's own code runs. A pylon that is granted it gets a placeholder, which its node swaps for the token. And the conversation does not live in the pylon, so a pylon can be lost or rebuilt without losing it.`,
       calls: [
         { from: "harness", to: "models" },
         { from: "harness", to: "probe" },
