@@ -55,6 +55,30 @@ test("localApiWhois asks LocalAPI whois for ip:port and returns the stable node 
   await assert.rejects(whoisNode("fd7a:115c:a1e0::7", 80), /response has no Node\.Name/);
 });
 
+test("LocalAPI calls share kept-alive connections to tailscaled's socket, and one tailscaled closed is replaced", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "nexus-whois-"));
+  const socketPath = join(dir, "tailscaled.sock");
+  const opened = new Set<object>();
+  let dropNext = false;
+  const server = createServer((req, res) => {
+    opened.add(req.socket);
+    // As tailscaled restarting would: the connection the client kept goes away just as it is reused.
+    if (dropNext) { dropNext = false; return void req.socket.destroy(); }
+    res.end(JSON.stringify({ Node: { StableID: "nStable7CNTRL" } }));
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(socketPath, resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(dir, { recursive: true });
+  });
+  const whois = localApiWhois(socketPath);
+  for (let i = 0; i < 5; i++) assert.equal(await whois("100.64.0.7", 41641), "nStable7CNTRL");
+  assert.equal(opened.size, 1, "five whois calls, one connection");
+  dropNext = true;
+  assert.equal(await whois("100.64.0.7", 41641), "nStable7CNTRL", "a GET on a dropped connection goes again on a new one");
+  assert.equal(opened.size, 2);
+});
 test("LocalAPI certificates use cert-only access, request renewal, and reject invalid replies", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cert-"));
   t.after(() => rm(dir, { recursive: true }));

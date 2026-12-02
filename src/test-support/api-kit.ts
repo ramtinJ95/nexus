@@ -154,6 +154,9 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     probes,
     previewPorts: { first: 10200, last: 10299 },
     log: (message) => { logged.push(message); },
+    // callAs switches who calls on a connection already open, which no real machine can, so whois is asked for every
+    // request unless a test keeps its answers, and `requests` counts each.
+    callerTtlMs: 0,
     ...apiOptions,
   });
   let api = await startApi(optionsAt(0));
@@ -182,7 +185,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   return {
     registry, images, queue, plans, call, raw, woken, logged, joined, hosts, calls, commands, streams, reads, fake, startThread,
     get api() { return api; }, get port() { return api.port; }, get httpsPort() { return api.httpsPort; }, close: () => api.close(),
-    /** How many requests the API has admitted. */
+    /** How many times the API asked whois: for every request, unless the test set a `callerTtlMs`. */
     requests: () => requests,
     callAs(id: TailnetNodeId | null) { caller = id; },
     nodeHealth(next: typeof health) { health = next; },

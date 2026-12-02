@@ -8,7 +8,7 @@ import { testCapacity, testImage } from "../test-support/kit.ts";
 import type { ReleaseInventory } from "../deploy/release-cleanup.ts";
 import type { DeleteOutcome } from "../protocol/cleanup.ts";
 import type { DiskFact } from "../protocol/observations.ts";
-import type { ImageId, PortableArtifactId, ProjectId, TailnetNodeId, TemplateId } from "../ids.ts";
+import type { ImageId, NodeName, PortableArtifactId, ProjectId, TailnetNodeId, TemplateId } from "../ids.ts";
 import type { TemplateRecord } from "./templates.ts";
 import type { Registry } from "./registry.ts";
 
@@ -306,4 +306,33 @@ test("a low filesystem asks within the day, but not while a question is open", a
   answer(registry, "Keep");
   await pass.poll();
   assert.deepEqual(keysOf(registry).at(-1), [oldTemplate.id, older, "1"], "once it is answered, the still low disk asks again");
+});
+
+test("each node's cleanup runs beside the others', so a probe that does not answer holds up only its own node", async (t) => {
+  const registry = seedRegistry(testRegistry(t), { nodes: [testNode, "infra-testbench" as NodeName] });
+  for (const id of [older, previous, current]) { registry.images.saveImage(testImage({ id }), null); registry.images.setCurrentImage(id); }
+  for (const node of [testNode, "infra-testbench" as NodeName]) observeNode(registry, { node, artifacts: [older, previous, current] });
+  // The first node a pass reaches, so a pass that took one node at a time would never reach the other.
+  const stalled = "infra-testbench" as NodeName;
+  const stuck = Promise.withResolvers<void>();
+  const asked: NodeName[] = [];
+  const probe = (node: NodeName) => ({
+    artifactUsage: async () => {
+      asked.push(node);
+      if (node === stalled) await stuck.promise;
+      return { artifacts: [older, previous, current].map((id) => ({ id, bytes: 1024 ** 3 })) };
+    },
+    dropArtifacts: async () => ({ outcomes: {} }),
+  });
+  const pass = cleanupPass({
+    registry, probes: new Map([testNode, "infra-testbench" as NodeName].map((n) => [n, probe(n)])), log: () => undefined, now: () => now,
+  });
+  const running = pass.poll();
+  for (let i = 0; i < 50 && registry.questions.nodeQuestions(testNode).length === 0; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(registry.questions.nodeQuestions(testNode).length, 1, "rj-firebat was asked while infra-testbench's probe stalls");
+  assert.deepEqual(asked.sort(), ["infra-testbench", testNode].sort());
+  stuck.resolve();
+  await running;
+  assert.equal(asked.length, 2);
+  assert.equal(registry.questions.nodeQuestions(stalled).length, 1);
 });

@@ -10,6 +10,8 @@ import type { TailnetNodeId } from "../ids.ts";
 import { tailnetNodeIdSchema } from "./fields.ts";
 
 export const probePort = 7480;
+/** How long the probe keeps an idle connection open for the control plane's next call. The client lets its own go sooner. */
+export const probeKeepAliveMs = 5_000;
 
 /**
  * Who may call each route. The home tailnet keeps its policy as it is, with no tags and no ACL change,
