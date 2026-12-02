@@ -88,6 +88,16 @@ interface Status { id: number; context: string; state: string; target_url: strin
 interface FileEntry { filename: string; previous_filename?: string; patch?: string }
 const changedFile = (f: FileEntry): ChangedFile => ({ path: f.filename, previous: f.previous_filename ?? null, patch: f.patch ?? "" });
 
+export const githubApiHeaders = (token: string, extra?: Record<string, string>): Record<string, string> => ({
+  Authorization: `Bearer ${token}`,
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+  ...extra,
+});
+
+// A token that cannot write gets 403, or 404 for a repository it may only read through a fine-grained grant.
+export const githubDeniedStatus = (status: number) => status === 401 || status === 403 || status === 404;
+
 /**
  * Each resource has its own ETag: a PR's ETag says nothing about its checks or comments. The cache keeps the resources
  * read most recently, and drops a PR's commit resources once its head moves, since nothing reads them again.
@@ -103,7 +113,6 @@ export function githubClient(
   /** Each open PR's head at its last read, by repository and number. */
   const heads = new Map<string, string>();
   let retryAt = 0;
-  const baseHeaders = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
   function limited(response: Response) {
     const retryAfter = response.headers.get("retry-after");
     const exhausted = response.headers.get("x-ratelimit-remaining") === "0";
@@ -121,8 +130,8 @@ export function githubClient(
   async function call(path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
     if (clock() < retryAt) throw Object.assign(new Error("GitHub is waiting for its rate limit"), { code: "rate-limited" });
     const bearer = typeof token === "string" ? token : await token();
-    const response = await request(`https://api.github.com${path}`, { ...init, headers: { Authorization: `Bearer ${bearer}`, ...baseHeaders, ...init.headers }, signal: AbortSignal.timeout(30_000), redirect: "error" });
-    noteToken(response);
+    const response = await request(`https://api.github.com${path}`, { ...init, headers: githubApiHeaders(bearer, init.headers), signal: AbortSignal.timeout(30_000), redirect: "error" });
+    if (tokenStatus === undefined) noteToken(response);
     return response;
   }
   // A 304 or an error other than 401 may leave the header out, so only a 2xx without it says the token has no expiry.
@@ -164,8 +173,7 @@ export function githubClient(
     if (!response.ok && limited(response)) throw new Error(`GitHub ${what}: HTTP ${response.status}`);
     return { response, reply, message: `GitHub answered ${response.status}${typeof reply.message === "string" ? `: ${reply.message.slice(0, 500)}` : ""}` };
   }
-  // A token that cannot write gets 403, or 404 for a repository it may only read through a fine-grained grant.
-  const denies = (response: Response) => response.status === 401 || response.status === 403 || response.status === 404;
+  const denies = (response: Response) => githubDeniedStatus(response.status);
   async function list<T>(path: string, key?: string): Promise<T[]> {
     const all: T[] = [];
     let next: string | null = `${path}${path.includes("?") ? "&" : "?"}per_page=100`;

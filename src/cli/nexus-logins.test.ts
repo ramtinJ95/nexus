@@ -7,7 +7,7 @@ import { PassThrough } from "node:stream";
 import { main } from "./main.ts";
 import { setup } from "../test-support/cli-kit.ts";
 import { loginStore, NoGithubIdentity } from "../control/logins.ts";
-import { githubLogins } from "../control/api/login-routes.ts";
+import { githubLogins } from "../control/login-flows.ts";
 import { GithubRefreshRefused } from "../control/github-app.ts";
 import type { Person } from "../ids.ts";
 

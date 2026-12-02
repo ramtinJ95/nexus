@@ -12,11 +12,10 @@
  * No error message or log line ever quotes a token, refresh token, device code, or private key.
  */
 import { createPrivateKey, createSign } from "node:crypto";
-import type { TokenAnswer } from "./github.ts";
+import { githubApiHeaders, githubDeniedStatus, type TokenAnswer } from "./github.ts";
 
-export interface GitHubAppConfig {
+interface GitHubAppConfig {
   appId: string;
-  clientId: string;
   installationId: number;
   privateKeyPem: string;
 }
@@ -31,7 +30,7 @@ export interface GithubOAuthCredential {
   refreshExpiresAt?: number;
 }
 
-export interface DeviceFlowStart {
+interface DeviceFlowStart {
   deviceCode: string;
   userCode: string;
   verificationUri: string;
@@ -39,7 +38,7 @@ export interface DeviceFlowStart {
   intervalSeconds: number;
 }
 
-export type DeviceFlowPoll =
+type DeviceFlowPoll =
   | { kind: "pending" }
   | { kind: "slow_down"; intervalSeconds?: number }
   | { kind: "complete"; credential: GithubOAuthCredential }
@@ -50,7 +49,7 @@ export type DeviceFlowPoll =
  * so the installation token can read files, trees, commits and mirror repositories, watch checks and statuses, and
  * apply pull-request labels — never push code or merge a pull request.
  */
-export const installationPermissionCeiling = {
+const installationPermissionCeiling = {
   contents: "read",
   metadata: "read",
   pull_requests: "write",
@@ -58,11 +57,17 @@ export const installationPermissionCeiling = {
   statuses: "read",
 } as const satisfies Record<string, "read" | "write">;
 
+const defaultInstallationPermissions = (): Record<string, "read" | "write"> => ({
+  contents: "read",
+  metadata: "read",
+  pull_requests: "write",
+});
+
 /** How far ahead of expiry an installation token is renewed. GitHub installation tokens live 60 minutes. */
 export const installationRefreshLeadMs = 5 * 60_000;
 
 /** Minimum wait before retrying a failed pre-expiry installation token mint while the cached token is still valid. */
-export const installationRetryBackoffMs = 30_000;
+const installationRetryBackoffMs = 30_000;
 
 /** How far ahead of expiry a person's 8-hour GitHub user token is renewed. */
 export const githubRefreshLeadMs = 10 * 60_000;
@@ -76,12 +81,27 @@ export class GithubRefreshRefused extends Error {
   }
 }
 
+/** Error raised by `InstallationTokenSource.status()` so doctor distinguishes GitHub App failures from PAT failures. */
+export class GithubAppStatusError extends Error {
+  readonly source = "app" as const;
+  readonly code?: string;
+  constructor(err: unknown) {
+    const base = err instanceof Error ? err : new Error(String(err));
+    super(base.message, { cause: base });
+    const code = (base as { code?: unknown }).code;
+    if (typeof code === "string") this.code = code;
+  }
+}
+
 /** Validates at startup that `pem` is a parseable RSA private key, without quoting its contents on failure. */
 export function assertPrivateKeyPem(pem: string): void {
+  let key;
   try {
-    const key = createPrivateKey(pem);
-    if (key.asymmetricKeyType !== "rsa") throw new Error("not an RSA key");
+    key = createPrivateKey(pem);
   } catch {
+    throw new Error("github.privateKeyFile must hold a valid PEM-encoded RSA private key");
+  }
+  if (key.asymmetricKeyType !== "rsa") {
     throw new Error("github.privateKeyFile must hold a valid PEM-encoded RSA private key");
   }
 }
@@ -106,18 +126,17 @@ export function signAppJwt(appId: string, privateKeyPem: string, nowMs: number =
  * installation actually holds, and never escalate above read + pull-request labels (never `contents: write`).
  */
 export function scopeInstallationPermissions(granted: Record<string, string> | null): Record<string, "read" | "write"> {
-  if (granted === null) return { contents: "read", metadata: "read", pull_requests: "write" };
+  if (granted === null) return defaultInstallationPermissions();
   const scoped: Record<string, "read" | "write"> = {};
   for (const [perm, ceiling] of Object.entries(installationPermissionCeiling)) {
     const have = granted[perm];
     if (have !== "read" && have !== "write" && have !== "admin") continue;
     scoped[perm] = ceiling === "write" && (have === "write" || have === "admin") ? "write" : "read";
   }
-  if (Object.keys(scoped).length === 0) return { contents: "read", metadata: "read", pull_requests: "write" };
-  return scoped;
+  return Object.keys(scoped).length === 0 ? defaultInstallationPermissions() : scoped;
 }
 
-export interface InstallationTokenSource {
+interface InstallationTokenSource {
   /** Current installation access token, minting or refreshing it when within `installationRefreshLeadMs` of expiry. */
   token(): Promise<string>;
   /** Status for `nexus doctor`, refreshing if needed without leaking the token value. */
@@ -128,7 +147,7 @@ export interface InstallationTokenSource {
  * Mints and caches scoped installation tokens for the control plane. Concurrent callers share one in-flight mint.
  */
 export function installationTokenSource(
-  config: Pick<GitHubAppConfig, "appId" | "installationId" | "privateKeyPem">,
+  config: GitHubAppConfig,
   request: typeof fetch = fetch,
   clock: () => number = Date.now,
 ): InstallationTokenSource {
@@ -141,11 +160,7 @@ export function installationTokenSource(
     if (scopedPermissions !== null) return scopedPermissions;
     try {
       const res = await request(`https://api.github.com/app/installations/${config.installationId}`, {
-        headers: {
-          Authorization: `Bearer ${jwt}`,
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": "2022-11-28",
-        },
+        headers: githubApiHeaders(jwt),
         signal: AbortSignal.timeout(15_000),
         redirect: "error",
       });
@@ -170,12 +185,7 @@ export function installationTokenSource(
     const permissions = await resolvePermissions(jwt);
     const res = await request(`https://api.github.com/app/installations/${config.installationId}/access_tokens`, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${jwt}`,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "application/json",
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
+      headers: githubApiHeaders(jwt, { "Content-Type": "application/json" }),
       body: JSON.stringify({ permissions }),
       signal: AbortSignal.timeout(15_000),
       redirect: "error",
@@ -207,7 +217,6 @@ export function installationTokenSource(
     try {
       return await inFlight;
     } catch (err) {
-      // Inside the pre-expiry lead window, back off briefly and keep serving a still-valid cached token.
       const failedAt = clock();
       if (cached !== null && cached.expiresAtMs > failedAt) {
         retryAfterMs = failedAt + installationRetryBackoffMs;
@@ -228,8 +237,8 @@ export function installationTokenSource(
         return { kind: "accepted", expiresAt: null, source: "app" };
       } catch (err) {
         const status = (err as { status?: unknown }).status;
-        if (status === 401 || status === 403 || status === 404) return { kind: "refused", source: "app" };
-        throw Object.assign(err instanceof Error ? err : new Error(String(err)), { source: "app" as const });
+        if (typeof status === "number" && githubDeniedStatus(status)) return { kind: "refused", source: "app" };
+        throw new GithubAppStatusError(err);
       }
     },
   };
@@ -246,6 +255,10 @@ const permanentRefreshErrors = new Set([
   "expired_token",
   "unsupported_grant_type",
 ]);
+
+function parseIntervalSeconds(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 1 ? Math.ceil(value) : undefined;
+}
 
 function parseOAuthCredential(body: Record<string, unknown>, nowMs: number): GithubOAuthCredential | null {
   const accessToken = body.access_token;
@@ -280,18 +293,19 @@ export function githubDeviceFlow(
   clock: () => number = Date.now,
 ): GitHubDeviceFlow {
   const headers = { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" };
+  const postForm = (url: string, params: Record<string, string>) =>
+    request(url, {
+      method: "POST",
+      headers,
+      body: new URLSearchParams(params).toString(),
+      signal: AbortSignal.timeout(15_000),
+      redirect: "error",
+    });
 
   return {
     async start() {
       const now = clock();
-      const body = new URLSearchParams({ client_id: clientId }).toString();
-      const res = await request("https://github.com/login/device/code", {
-        method: "POST",
-        headers,
-        body,
-        signal: AbortSignal.timeout(15_000),
-        redirect: "error",
-      });
+      const res = await postForm("https://github.com/login/device/code", { client_id: clientId });
       if (!res.ok) {
         await res.body?.cancel();
         throw new Error(`GitHub refused the device sign-in start with HTTP ${res.status}`);
@@ -305,29 +319,21 @@ export function githubDeviceFlow(
       ) {
         throw new Error("GitHub's device sign-in start returned an incomplete answer");
       }
-      const intervalSeconds = typeof data.interval === "number" && Number.isFinite(data.interval) && data.interval >= 1 ? Math.ceil(data.interval) : 5;
       return {
         deviceCode: data.device_code,
         userCode: data.user_code,
         verificationUri: data.verification_uri,
         expiresAtMs: now + data.expires_in * 1000,
-        intervalSeconds,
+        intervalSeconds: parseIntervalSeconds(data.interval) ?? 5,
       };
     },
 
     async poll(deviceCode) {
       const now = clock();
-      const body = new URLSearchParams({
+      const res = await postForm("https://github.com/login/oauth/access_token", {
         client_id: clientId,
         device_code: deviceCode,
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      }).toString();
-      const res = await request("https://github.com/login/oauth/access_token", {
-        method: "POST",
-        headers,
-        body,
-        signal: AbortSignal.timeout(15_000),
-        redirect: "error",
       });
       if (!res.ok) {
         await res.body?.cancel();
@@ -338,7 +344,7 @@ export function githubDeviceFlow(
       const error = typeof data.error === "string" ? data.error : null;
       if (error === "authorization_pending") return { kind: "pending" };
       if (error === "slow_down") {
-        const intervalSeconds = typeof data.interval === "number" && Number.isFinite(data.interval) && data.interval >= 1 ? Math.ceil(data.interval) : undefined;
+        const intervalSeconds = parseIntervalSeconds(data.interval);
         return intervalSeconds === undefined ? { kind: "slow_down" } : { kind: "slow_down", intervalSeconds };
       }
       if (error === "expired_token") return { kind: "failed", why: "the GitHub sign-in code expired" };
@@ -359,17 +365,10 @@ export function githubDeviceFlow(
 
     async refresh(refreshToken) {
       const now = clock();
-      const body = new URLSearchParams({
+      const res = await postForm("https://github.com/login/oauth/access_token", {
         client_id: clientId,
         grant_type: "refresh_token",
         refresh_token: refreshToken,
-      }).toString();
-      const res = await request("https://github.com/login/oauth/access_token", {
-        method: "POST",
-        headers,
-        body,
-        signal: AbortSignal.timeout(15_000),
-        redirect: "error",
       });
       // Only 400/401 HTTP statuses (or explicit permanent OAuth error codes below) indicate a permanently dead grant;
       // 403/429 can be transient GitHub secondary rate limits and should retry on the next pass.

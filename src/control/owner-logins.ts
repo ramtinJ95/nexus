@@ -15,19 +15,19 @@
  */
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
-import type { BundleId, NodeName, Person, PylonId } from "../ids.ts";
+import type { NodeName, Person, PylonId } from "../ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
-import { isProbeError, ProbeHttpError } from "../protocol/http.ts";
+import { ProbeHttpError } from "../protocol/http.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { ownerGrants } from "../protocol/secret-grants.ts";
 import { ownerBoot, type GitIdentity } from "../protocol/spawn.ts";
-import type { LoginKind } from "../contract/logins.ts";
+import { loginNames, type LoginKind } from "../contract/logins.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import type { Log } from "./log-once.ts";
 import { refusedForGood, type LoginStore, type Owned } from "./logins.ts";
-import { githubRefreshLeadMs, type GithubOAuthCredential } from "./github-app.ts";
+import type { GithubOAuthCredential } from "./github-app.ts";
 import { chatgptToken, harnessModels } from "./harness/credentials.ts";
-import type { FrozenSetup, SetupStore } from "./setups.ts";
+import { bundleDelivery, type BundleDelivery, type FrozenSetup, type SetupStore } from "./setups.ts";
 import type { OwnerReach } from "./project.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
@@ -35,7 +35,6 @@ import type { StoredPylon } from "./thread-store.ts";
 
 type OwnerRegistry = Pick<Registry, "threads">;
 
-const loginNames: Record<LoginKind, string> = { claude: "Claude", github: "GitHub", chatgpt: "ChatGPT" };
 const kinds = Object.keys(ownerGrants) as LoginKind[];
 /**
  * What a pylon holds for its owner's ChatGPT token while they have no login that works, which OpenAI refuses as a key.
@@ -44,16 +43,22 @@ const kinds = Object.keys(ownerGrants) as LoginKind[];
 export const chatgptSignedOut = "nexus-chatgpt-not-signed-in";
 /** What a pylon holds for its owner's GitHub token after their GitHub login breaks or they log out, which GitHub refuses. */
 export const githubSignedOut = "nexus-github-not-signed-in";
-const startLoginValue = (owned: Owned, kind: LoginKind) => kind === "claude" ? owned.claude : kind === "github" ? owned.github?.token : owned.chatgpt ?? chatgptSignedOut;
-const handoffLoginValue = (owned: Owned, kind: LoginKind, clearGithub: boolean) => kind === "claude" ? owned.claude : kind === "github" ? owned.github?.token ?? (owned.githubBroken || clearGithub ? githubSignedOut : undefined) : owned.chatgpt ?? chatgptSignedOut;
 /** What a removed owner's pylon holds in place of each of their values, which no service takes as a token. */
 export const ownerLeftValue = "nexus-owner-left-people";
+
+function loginValue(owned: Owned, kind: LoginKind, fallbackGithubSignedOut: boolean): string | undefined {
+  if (kind === "claude") return owned.claude;
+  if (kind === "github") return owned.github?.token ?? (fallbackGithubSignedOut ? githubSignedOut : undefined);
+  return owned.chatgpt ?? chatgptSignedOut;
+}
+
 const ownerGrantNames = (pylon: Pick<StoredPylon, "boot">) => pylon.boot.network.secrets.flatMap((grant) => grant.owner === true ? [grant.name] : []);
 const kindOf = (name: string) => kinds.find((kind) => ownerGrants[kind].name === name);
 /** The owner's value of the owner grant `name`: a login's token, or their own secret of that name. */
 function valueOf(owned: Owned, name: string, clearGithub = false): string | undefined {
   const kind = kindOf(name);
-  return kind === undefined ? owned.secrets.find((secret) => secret.name === name)?.value : handoffLoginValue(owned, kind, clearGithub);
+  if (kind === undefined) return owned.secrets.find((secret) => secret.name === name)?.value;
+  return loginValue(owned, kind, owned.githubBroken === true || clearGithub);
 }
 const labelOf = (name: string) => {
   const kind = kindOf(name);
@@ -64,18 +69,11 @@ const labelOf = (name: string) => {
  * What a start boots with: the owner's store as read once, what it adds to the pylon, the git identity of their GitHub
  * login, and the config files they synced, which the pylon keeps for life.
  */
-export interface StartLogins { owned: Owned; identity: GitIdentity; reach: OwnerReach; setup: FrozenSetup }
+interface StartLogins { owned: Owned; identity: GitIdentity; reach: OwnerReach; setup: FrozenSetup }
 
-export interface OwnerLogins {
+export interface OwnerLogins extends BundleDelivery {
   /** Refused, naming each login, when the owner lacks one. */
   forStart(owner: Person): Promise<StartLogins>;
-  /**
-   * Puts the owner's bundle on `node`'s probe, which keeps it in the node's artifact store, before the pylon that boots
-   * with it exists. Refused, naming the bundle and the node, when the put fails.
-   */
-  putBundle(node: NodeName, owner: Person, bundle: NonNullable<FrozenSetup["bundle"]>): Promise<void>;
-  /** The bundle `id` with its archive when it is the one the owner's setup names now, which is the only one the control plane keeps, or else null. */
-  heldBundle(owner: Person, id: BundleId): Promise<NonNullable<FrozenSetup["bundle"]> | null>;
   /** Hands `owned`'s logins and own secrets to `pylonId` on `node`'s probe. A failure is logged, and a snapshot hands them again. */
   hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned): Promise<void>;
   observed(node: NodeName, observation: Pick<NodeObservation, "probeBootId" | "pylons">): void;
@@ -87,6 +85,7 @@ export interface OwnerLogins {
   refreshChatgpt(people: readonly Person[]): Promise<void>;
   /** Refreshes the GitHub App login of each of `people` that has one within ten minutes of expiry, and hands a token that changed. */
   refreshGithub(people: readonly Person[]): Promise<void>;
+  refreshAll(people: readonly Person[]): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -107,6 +106,7 @@ export function ownerLogins(options: {
   now?: () => number;
 }): OwnerLogins {
   const { registry, logins, setups, probes, log, access = chatgptAccess, githubRefresh, now: clock = Date.now } = options;
+  const bundles = bundleDelivery({ setups, probes });
   /** Each node's latest snapshot, numbered in the order they arrive, so a handoff is judged only by one that came after it. */
   const latest = new Map<NodeName, { seq: number; observation: Pick<NodeObservation, "probeBootId" | "pylons"> }>();
   let seq = 0;
@@ -241,31 +241,61 @@ export function ownerLogins(options: {
     return f.rerun();
   };
 
+  async function refreshChatgpt(people: readonly Person[]) {
+    for (const person of people) {
+      let before: string | undefined;
+      let after: string | undefined;
+      try {
+        before = (await logins.owned(person)).chatgpt;
+        after = await access(logins.chatgpt(person));
+      } catch (err) {
+        // pi-ai's message can carry the token endpoint's answer, so only its code is logged.
+        const why = refusedForGood(err);
+        if (why === null) {
+          log(`refreshing ${person}'s ChatGPT login failed with ${err instanceof ModelsError ? err.code : "an error"}, and is tried again at the next pass`);
+          continue;
+        }
+        log(`${person}'s ChatGPT login is broken, as ${why}. Their Codex sessions are refused until they run nexus login chatgpt`);
+        chatgptChanged(person);
+        continue;
+      }
+      if (after === before) continue;
+      log(`refreshed ${person}'s ChatGPT login, and hands the new token to their pylons`);
+      chatgptChanged(person);
+    }
+  }
+
+  async function refreshGithub(people: readonly Person[]) {
+    if (githubRefresh === undefined) return;
+    for (const person of people) {
+      let outcome;
+      try {
+        outcome = await logins.refreshGithubApp(person, githubRefresh, clock());
+      } catch (err) {
+        log(`refreshing ${person}'s GitHub login failed (${(err as Error).message}), and is tried again at the next pass`);
+        continue;
+      }
+      if (outcome.kind === "unchanged") continue;
+      if (outcome.kind === "broken") {
+        log(`${person}'s GitHub login is broken, as ${outcome.why}. Their pylons hold no GitHub token until they run nexus login github`);
+        githubChanged(person);
+        continue;
+      }
+      log(`refreshed ${person}'s GitHub login, and hands the new token to their pylons`);
+      githubChanged(person);
+    }
+  }
+
   return {
+    ...bundles,
     async forStart(owner) {
       const owned = await logins.owned(owner);
-      const missing = kinds.filter((kind) => startLoginValue(owned, kind) === undefined);
+      const missing = kinds.filter((kind) => loginValue(owned, kind, false) === undefined);
       if (missing.length > 0) {
         throw new Refusal("conflict", `${owner} has no ${missing.map((kind) => loginNames[kind]).join(" or ")} login, and on a shared install a pylon boots with its owner's own logins and never a shared one. Run ${missing.map((kind) => `nexus login ${kind}`).join(" and ")} first`, "no-login");
       }
       const reach = { hosts: owned.hosts, secrets: owned.secrets.map(({ name, hosts }) => ({ name, hosts, owner: true as const })) };
       return { owned, identity: owned.github!.identity, reach, setup: await setups.frozen(owner) };
-    },
-    async putBundle(node, owner, { id, sha256, archive }) {
-      const probe = probes.get(node);
-      const what = `bundle ${id} of ${owner}, the plugins and skills their pylon boots with,`;
-      if (probe === undefined) throw new Refusal("conflict", `${what} cannot be put on ${node}, which has no probe this control plane follows`);
-      try {
-        await probe.putBundle({ id, sha256, bytes: archive.length, builtAt: new Date().toISOString() }, archive);
-      } catch (err) {
-        if (err instanceof ProbeHttpError && err.status === 404) throw new Refusal("conflict", `${node}'s probe cannot take ${what} so it needs this release of Nexus on its probe`, "probe-too-old");
-        if (isProbeError(err) && err.code === "unreachable") throw new Refusal("unavailable", `${what} could not be put on ${node}, whose probe did not answer: ${err.message}`, "probe-unreachable");
-        throw new Refusal("conflict", `${what} could not be put on ${node}: ${(err as Error).message}`);
-      }
-    },
-    async heldBundle(owner, id) {
-      const { bundle } = await setups.frozen(owner);
-      return bundle?.id === id ? bundle : null;
     },
     async hand(node, pylonId, owner, owned) {
       await hand(node, pylonId, owner, owned, [...kinds.map((kind) => ownerGrants[kind].name), ...owned.secrets.map((secret) => secret.name)]);
@@ -276,48 +306,11 @@ export function ownerLogins(options: {
     },
     chatgptChanged,
     githubChanged,
-    async refreshChatgpt(people) {
-      for (const person of people) {
-        let before: string | undefined;
-        let after: string | undefined;
-        try {
-          before = (await logins.owned(person)).chatgpt;
-          after = await access(logins.chatgpt(person));
-        } catch (err) {
-          // pi-ai's message can carry the token endpoint's answer, so only its code is logged.
-          const why = refusedForGood(err);
-          if (why === null) {
-            log(`refreshing ${person}'s ChatGPT login failed with ${err instanceof ModelsError ? err.code : "an error"}, and is tried again at the next pass`);
-            continue;
-          }
-          log(`${person}'s ChatGPT login is broken, as ${why}. Their Codex sessions are refused until they run nexus login chatgpt`);
-          chatgptChanged(person);
-          continue;
-        }
-        if (after === before) continue;
-        log(`refreshed ${person}'s ChatGPT login, and hands the new token to their pylons`);
-        chatgptChanged(person);
-      }
-    },
-    async refreshGithub(people) {
-      if (githubRefresh === undefined) return;
-      for (const person of people) {
-        let outcome;
-        try {
-          outcome = await logins.refreshGithubApp(person, githubRefresh, clock(), githubRefreshLeadMs);
-        } catch (err) {
-          log(`refreshing ${person}'s GitHub login failed (${(err as Error).message}), and is tried again at the next pass`);
-          continue;
-        }
-        if (outcome.kind === "unchanged") continue;
-        if (outcome.kind === "broken") {
-          log(`${person}'s GitHub login is broken, as ${outcome.why}. Their pylons hold no GitHub token until they run nexus login github`);
-          githubChanged(person);
-          continue;
-        }
-        log(`refreshed ${person}'s GitHub login, and hands the new token to their pylons`);
-        githubChanged(person);
-      }
+    refreshChatgpt,
+    refreshGithub,
+    async refreshAll(people) {
+      await refreshChatgpt(people);
+      await refreshGithub(people);
     },
     close: () => Promise.all([...flights.values()].map((f) => f.settled())).then(() => undefined),
   };

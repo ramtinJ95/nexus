@@ -8,8 +8,6 @@
  * rotated, as harness/credentials.ts does for the harness's own login.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import type { Person } from "../ids.ts";
@@ -17,7 +15,11 @@ import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
 import { loginKinds, type BrokenLogin, type LoginKind, type Logins, type TokenKind } from "../contract/logins.ts";
 import type { Own, OwnSecret } from "../contract/own.ts";
 import { tokenChecks } from "../protocol/secret-grants.ts";
+import { keyedSerialQueue } from "../single-flight.ts";
+import { compare } from "../util/compare.ts";
+import { githubApiHeaders } from "./github.ts";
 import { githubRefreshLeadMs, GithubRefreshRefused, type GithubOAuthCredential } from "./github-app.ts";
+import { defaultAtomicIo, personJsonPath, readPersonJson, writePersonJson, type AtomicWriteIo } from "./person-files.ts";
 import { Refusal } from "./refusal.ts";
 
 /**
@@ -32,21 +34,18 @@ interface ChatgptStored { deviceId: string; credential?: Credential; broken?: Br
 interface GithubAppStored { credential: GithubOAuthCredential; broken?: BrokenLogin }
 type Stored = Partial<Record<TokenKind, string>> & { chatgpt?: ChatgptStored; githubApp?: GithubAppStored; gitIdentity?: GitIdentity; hosts?: string[]; secrets?: Record<string, { hosts: string[]; value: string }> };
 
-/** Result of one scheduled refresh check for a person's GitHub App login. */
-export type GithubRefreshOutcome = { kind: "unchanged" } | { kind: "refreshed" } | { kind: "broken"; why: string };
+type GithubRefreshOutcome = { kind: "unchanged" } | { kind: "refreshed" } | { kind: "broken"; why: string };
 
 /** A login as it is set. A GitHub token comes with the name and address of the account GitHub says it belongs to. */
 export type Login = { kind: "claude"; token: string } | { kind: "github"; token: string; identity: GitIdentity };
 
-/** A secret a person added for their own pylons, with its value. */
-export interface OwnedSecret extends OwnSecret { value: string }
+interface OwnedSecret extends OwnSecret { value: string }
 /**
  * A person's logins as their pylons get them, and the hosts and secrets they added. A GitHub login stored before it kept
  * an identity counts as missing. `chatgpt` is the access token of a ChatGPT login that is not broken.
  */
 export interface Owned { claude?: string; github?: { token: string; identity: GitIdentity }; githubBroken?: true; chatgpt?: string; hosts: readonly string[]; secrets: readonly OwnedSecret[] }
 
-/** How many hosts and secrets one person may add for their own pylons. */
 export const ownCaps = { hosts: 64, secrets: 32 } as const;
 
 export interface LoginStore {
@@ -54,7 +53,6 @@ export interface LoginStore {
   /** Removing a kind that is not set leaves the store as it was. A ChatGPT login keeps its device ID. */
   remove(person: Person, kind: LoginKind): Promise<void>;
   kinds(person: Person): Promise<Record<LoginKind, boolean>>;
-  /** The person's logins that are set and broken. */
   broken(person: Person): Promise<Logins["broken"]>;
   /** The device ID the person's ChatGPT sign-ins send OpenAI, made at their first. */
   chatgptDevice(person: Person): Promise<string>;
@@ -111,8 +109,9 @@ export async function githubIdentity(token: string, request: typeof fetch = fetc
   let response: Response;
   try {
     response = await request("https://api.github.com/user", {
-      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
-      signal: AbortSignal.timeout(15_000), redirect: "error",
+      headers: githubApiHeaders(token),
+      signal: AbortSignal.timeout(15_000),
+      redirect: "error",
     });
   } catch (err) {
     throw new NoGithubIdentity(`GitHub could not be reached to read whose token it is (${(err as Error).name})`, false);
@@ -134,7 +133,7 @@ function tidy({ hosts, secrets, ...rest }: Stored): Stored {
   return { ...rest, ...hosts !== undefined && hosts.length > 0 ? { hosts } : {}, ...secrets !== undefined && Object.keys(secrets).length > 0 ? { secrets } : {} };
 }
 
-const byName = (a: { name: string }, b: { name: string }) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+const byName = (a: { name: string }, b: { name: string }) => compare(a.name, b.name);
 const full = (what: string, cap: number, remove: string) => new Refusal("conflict", `a person adds at most ${cap} ${what}, and you have ${cap}. Remove one first with ${remove}`);
 
 /**
@@ -150,69 +149,31 @@ export function refusedForGood(err: unknown): string | null {
   return status === undefined ? null : `OpenAI refused to refresh it with ${status}`;
 }
 
-/** The writes a change makes, which a test fails partway or records. `sync` flushes a file or a directory to disk. */
-type Writes = { writeFile: typeof writeFile; rename: typeof rename; sync(path: string): Promise<void> };
-
-async function sync(path: string): Promise<void> {
-  const handle = await open(path, "r");
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-}
-
-/** The ChatGPT credential pi-ai reads for its `openai` provider, which a broken login does not offer. */
 const usable = (chatgpt: ChatgptStored | undefined) => chatgpt?.broken === undefined ? chatgpt?.credential : undefined;
+const clearChatgpt = (stored: Stored): Stored => stored.chatgpt === undefined ? stored : { ...stored, chatgpt: { deviceId: stored.chatgpt.deviceId } };
 const openai = "openai";
 
-export function loginStore(dir: string, writes: Partial<Writes> = {}): LoginStore {
-  const io: Writes = { writeFile, rename, sync, ...writes };
-  // A login holds an @ and may hold a slash, so the name is encoded, and no login names a file outside `dir`.
-  const fileOf = (person: Person) => join(dir, `${encodeURIComponent(person)}.json`);
-  /** Each person's turns, one after another, so two at once do not lose one of them, and a refresh never overlaps a sign-in. */
-  const turns = new Map<Person, Promise<unknown>>();
+export function loginStore(dir: string, writes: Partial<AtomicWriteIo> = {}): LoginStore {
+  const io: AtomicWriteIo = { ...defaultAtomicIo, ...writes };
+  const turns = keyedSerialQueue<Person>();
 
-  async function read(person: Person): Promise<Stored> {
-    try {
-      return JSON.parse(await readFile(fileOf(person), "utf8")) as Stored;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
-      throw new Error(`the logins of ${person} cannot be read: ${(err as NodeJS.ErrnoException).code ?? "not JSON"}`);
-    }
-  }
-
-  async function write(person: Person, stored: Stored): Promise<void> {
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    if (Object.keys(stored).length === 0) {
-      await rm(fileOf(person), { force: true });
-      return io.sync(dir);
-    }
-    const partial = `${fileOf(person)}.${randomUUID()}.partial`;
-    try {
-      await io.writeFile(partial, `${JSON.stringify(stored)}\n`, { flag: "wx", mode: 0o600 });
-      await io.sync(partial);
-      await io.rename(partial, fileOf(person));
-    } finally {
-      await rm(partial, { force: true });
-    }
-    await io.sync(dir);
-  }
+  const read = (person: Person) => readPersonJson<Stored>(personJsonPath(dir, person), "the logins", person, () => ({}));
+  const write = (person: Person, stored: Stored) => {
+    const cleaned = tidy(stored);
+    return writePersonJson(dir, person, Object.keys(cleaned).length === 0 ? null : `${JSON.stringify(cleaned)}\n`, { io, fsync: true });
+  };
 
   /** Runs `step` in the person's turn, on what is stored when the turn comes, and writes what it answers unless that is null. */
-  function turn<T>(person: Person, step: (stored: Stored) => Promise<{ stored: Stored | null; result: T }>): Promise<T> {
-    const next = (turns.get(person) ?? Promise.resolve()).catch(() => {}).then(async () => {
+  const turn = <T>(person: Person, step: (stored: Stored) => Promise<{ stored: Stored | null; result: T }>): Promise<T> =>
+    turns.run(person, async () => {
       const { stored, result } = await step(await read(person));
-      if (stored !== null) await write(person, tidy(stored));
+      if (stored !== null) await write(person, stored);
       return result;
     });
-    turns.set(person, next);
-    return next;
-  }
   const change = (person: Person, edit: (stored: Stored) => Stored) => turn(person, async (stored) => ({ stored: edit(stored), result: undefined }));
 
-  const chatgptOf = (stored: Stored, change: Omit<ChatgptStored, "deviceId">): Stored =>
-    ({ ...stored, chatgpt: { deviceId: stored.chatgpt?.deviceId ?? randomUUID(), ...change } });
+  const chatgptOf = (stored: Stored, patch: Omit<ChatgptStored, "deviceId">): Stored =>
+    ({ ...stored, chatgpt: { deviceId: stored.chatgpt?.deviceId ?? randomUUID(), ...patch } });
 
   return {
     set: (person, login) => change(person, (stored) => {
@@ -221,7 +182,7 @@ export function loginStore(dir: string, writes: Partial<Writes> = {}): LoginStor
       return { ...rest, github: login.token, gitIdentity: login.identity };
     }),
     remove: (person, kind) => change(person, (stored) => {
-      if (kind === "chatgpt") return stored.chatgpt === undefined ? stored : { ...stored, chatgpt: { deviceId: stored.chatgpt.deviceId } };
+      if (kind === "chatgpt") return clearChatgpt(stored);
       const { [kind]: _, ...rest } = stored;
       if (kind === "github") {
         delete rest.gitIdentity;
@@ -288,7 +249,7 @@ export function loginStore(dir: string, writes: Partial<Writes> = {}): LoginStor
           if (next === undefined || providerId !== openai) return { stored: null, result: current };
           return { stored: chatgptOf(stored, { credential: next }), result: next };
         }),
-        delete: (providerId) => providerId === openai ? change(person, (stored) => stored.chatgpt === undefined ? stored : { ...stored, chatgpt: { deviceId: stored.chatgpt.deviceId } }) : Promise.resolve(),
+        delete: (providerId) => providerId === openai ? change(person, clearChatgpt) : Promise.resolve(),
       };
     },
     async owned(person) {
