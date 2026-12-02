@@ -8,7 +8,7 @@ import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
 import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
 import { desiredPhase } from "../reconcile.ts";
 import { peopleOf } from "../people.ts";
-import type { ImageId, Person, ThreadId } from "../../ids.ts";
+import type { Person, ThreadId } from "../../ids.ts";
 import type { Thread } from "../thread-store.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;

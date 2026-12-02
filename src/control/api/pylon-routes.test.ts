@@ -9,7 +9,7 @@ import { tailnet } from "../../test-support/people.ts";
 import { parseWhois } from "../../node-base/tailscaled.ts";
 import { peopleOf } from "../people.ts";
 import { loginStore } from "../logins.ts";
-import type { ImageId, Person } from "../../ids.ts";
+import type { Person } from "../../ids.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const people = peopleOf({ [alice]: "admin" });

@@ -9,7 +9,7 @@ import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
 import { networkOptions } from "../pylon-vm/network.ts";
 import type { BootSpec } from "../pylon-vm/contracts.ts";
-import type { ImageId, Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
+import type { Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { peopleOf } from "./people.ts";
 import { effectiveAllowedHosts } from "./project.ts";

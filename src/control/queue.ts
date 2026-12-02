@@ -12,7 +12,7 @@
  */
 import { operator, solo, type People, type Starter } from "./people.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import { newThreadId, requestIds, type ProjectId, type ThreadId } from "../ids.ts";
+import { newThreadId, requestIds, type ThreadId } from "../ids.ts";
 import { singleFlight } from "../single-flight.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";

@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import { duplexPair, PassThrough, Writable } from "node:stream";
 import { WebSocket, WebSocketServer, type ClientOptions } from "ws";

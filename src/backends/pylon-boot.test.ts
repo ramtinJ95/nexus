@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { coreHome, tempDir, unixSockets } from "../test-support/kit.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
-import { asUserIn, bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
+import { bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
 import { launchers } from "../probe/guest/launchers.ts";
 import { chatgptTokenGrant, ownerGrants, type SecretGrant } from "../protocol/secret-grants.ts";
 import { bundleParts } from "./owner-setup.ts";

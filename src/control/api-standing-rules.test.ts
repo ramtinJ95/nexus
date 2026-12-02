@@ -8,7 +8,7 @@ import type { PipelineItem } from "./pipeline.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Thread } from "./thread-store.ts";
 import type { ThreadDetail, ThreadRow } from "./wire.ts";
-import { pylonIdOf, type ImageId, type ProjectId, type ThreadId } from "../ids.ts";
+import { pylonIdOf, type ProjectId, type ThreadId } from "../ids.ts";
 import { node, project, observeNode, testApi, withImage, withQueue, seedApi } from "../test-support/api-kit.ts";
 import { seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 

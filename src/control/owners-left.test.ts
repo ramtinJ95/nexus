@@ -15,7 +15,7 @@ import { ProbeHttpError } from "../protocol/http.ts";
 import { nodeSecrets, type NodeSecrets } from "../probe/config.ts";
 import { ownerLeftValue } from "./owner-logins.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
-import type { ImageId, NodeName, Person, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, Person, PylonId, ThreadId } from "../ids.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const bob = tailnet.bob.UserProfile!.LoginName as Person;

@@ -18,7 +18,6 @@ import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type
 import { JobFailure } from "../../protocol/jobs.ts";
 import { buildImage as buildPylonImage } from "../../image/build.ts";
 import { minPylonMemoryGiB, minPylonMemoryReason, ownerBoot, requiredArtifacts, sshRefusal, type BootInputs, type LiveSpec, type RepoInit } from "../../protocol/spawn.ts";
-import { shellQuote as q } from "../../shell.ts";
 import { type CheckpointId, type ImageId, type TemplateId, isCheckpointId, isImageId, isTemplateId, maxPylonIdLength, type PortableArtifactId, type PylonId } from "../../ids.ts";
 import { pylonIdSchema } from "../../protocol/fields.ts";
 import { pausedSessionsSchema, type PausedSession } from "../../protocol/observations.ts";

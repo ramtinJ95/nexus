@@ -36,7 +36,6 @@ import { startProbe } from "../../probe/server.ts";
 import { nodeSecrets } from "../../probe/config.ts";
 import { coreOk } from "../fake-guest.ts";
 import { coreCall, noCoreExit } from "../../probe/guest/core.ts";
-import { shellQuote as q } from "../../shell.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import type { TemplateBuildInputs, TemplateManifest } from "../../protocol/images.ts";
 

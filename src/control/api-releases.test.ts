@@ -7,8 +7,8 @@ import { turnGate } from "./drain.ts";
 import type { Thread } from "./thread-store.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { releaseOutcome, reportStates, type ReleaseReport } from "../protocol/deploy.ts";
-import type { ImageId, TailnetNodeId } from "../ids.ts";
-import { node, laptop, project, testApi, withThread, deployCommit, deployment, reporterHeaders, seedApi } from "../test-support/api-kit.ts";
+import type { TailnetNodeId } from "../ids.ts";
+import { node, laptop, testApi, withThread, deployCommit, deployment, reporterHeaders, seedApi } from "../test-support/api-kit.ts";
 
 test("deploy defaults off, main resolves, and release records the authenticated caller", async (t) => {
   const off = await testApi(t);

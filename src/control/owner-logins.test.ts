@@ -12,7 +12,7 @@ import { parseWhois } from "../node-base/tailscaled.ts";
 import { networkOptions } from "../pylon-vm/network.ts";
 import { githubGuardOf } from "../backends/pylon-vm/pylon-vm-backend.ts";
 import type { BootSpec } from "../pylon-vm/contracts.ts";
-import type { ImageId, NodeName, Person, PylonId } from "../ids.ts";
+import type { NodeName, Person, PylonId } from "../ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { peopleOf } from "./people.ts";
 import { nodeSecrets } from "../probe/config.ts";

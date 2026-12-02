@@ -18,7 +18,7 @@ import type { ReviewLoop } from "../review.ts";
 import type { HoldsQuestion } from "../questions.ts";
 import type { Judgment } from "../judgment-store.ts";
 import type { AgentCall } from "../agent-usage.ts";
-import { requestIds, type ImageId, type ItemId, type JobId, type NodeName, type ProjectId, type PylonId, type TailnetNodeId, type ThreadId } from "../../ids.ts";
+import { requestIds, type ImageId, type ItemId, type NodeName, type ProjectId, type PylonId, type TailnetNodeId, type ThreadId } from "../../ids.ts";
 import type { ServiceFact } from "../../protocol/observations.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
 import { recordingHealth, sampleOf } from "../node-metrics.ts";

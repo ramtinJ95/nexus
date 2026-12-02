@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attachPathOf, attachTo, deployment, image, laptop, node, project, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
+import { attachPathOf, attachTo, deployment, laptop, node, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { addThread, observeNode } from "../test-support/registry-kit.ts";
 import { parseWhois, type TailnetCaller } from "../node-base/tailscaled.ts";
 import { operator, peopleOf } from "./people.ts";
-import type { ImageId, Person, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { Person, TailnetNodeId, ThreadId } from "../ids.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const bob = tailnet.bob.UserProfile!.LoginName as Person;

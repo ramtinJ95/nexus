@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { errorStop, maxRecordBytes, parseRecord, readTranscript, readTranscriptImage, transcriptStart as start, type ClaudeEntry, type TranscriptCursor } from "./claude-transcript.ts";
 import { usageLimitText } from "../contract/threads.ts";

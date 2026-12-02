@@ -410,7 +410,7 @@ test("whether a node needs a held builder's room back is asked without reading e
   const f = fixture(t);
   f.tick(Date.now() - idlePolicy.agentIdleMs - 3 * 60_000 - f.now);
   f.registry.threads.recordActivity(f.builder, { agent: f.now - 60_000 });
-  const loop = await reviewing(f);
+  await reviewing(f);
   const pylon = f.registry.threads.pylon(f.registry.threads.thread(f.builder)!.pylonId)!;
   const reads: string[] = [];
   const counted = { ...f.registry, threads: { ...f.registry.threads,
@@ -496,7 +496,7 @@ test("a builder's pylon stays up while its reviewer reads a round, so its findin
 
   const ended = fixture(t);
   ended.registry.threads.recordActivity(ended.builder, { agent: ended.now });
-  const endedLoop = await reviewing(ended);
+  await reviewing(ended);
   assert.equal(ended.review().phase.kind, "reviewing");
   assert.equal(ended.registry.threads.thread(ended.builder)!.awaitedUntil, undefined, "a hold that ended by the registry's clock is not shown");
 });
@@ -2660,7 +2660,7 @@ test("a check beside the reviewer starts only where a node has room, and otherwi
 test("a check the pylon cannot run beside the reviewer says so, is not run again after a restart, and goes to the person on the approval", async (t) => {
   const f = fixture(t);
   f.check = { kind: "unrunnable", output: "The repository has no executable .nexus/check at 1." };
-  const loop = await reviewing(f);
+  await reviewing(f);
   assert.equal(checkBeside(f.review()), `, .nexus/check could not run at ${head1.slice(0, 12)}`);
   assert.deepEqual(f.discarded, f.checkThreads);
   f.forgetChecks();
@@ -2700,7 +2700,7 @@ test("a check beside the reviewer is not started for a pull request GitHub says 
 test("a check that failed beside a request for changes reaches the builder with the findings", async (t) => {
   const f = fixture(t);
   f.check = { kind: "done", passed: false, output: "src/cache.ts(1,1): error TS2322" };
-  const loop = await changesAsked(f);
+  await changesAsked(f);
   const text = f.sent.at(-1)!.message.text;
   assert.match(text, /F1 \(P1\)/);
   assert.match(text, /\.nexus\/check also failed at 1{40} while the reviewer read it\. It needs no answer, but fix it in the same push\. Its output:\nsrc\/cache\.ts\(1,1\): error TS2322/);
@@ -2756,7 +2756,7 @@ test("a head that moves while the reviewer and the check run gets its own round 
 
 test("a restart while the reviewer reads keeps a check that gave its result, and starts again only one that had not", async (t) => {
   const f = fixture(t);
-  const crashed = await reviewing(f);
+  await reviewing(f);
   assert.deepEqual(f.review().rounds[0]!.check, { passed: true, output: "ok" });
   f.forgetChecks();
   const restarted = f.loop();
@@ -2767,7 +2767,7 @@ test("a restart while the reviewer reads keeps a check that gave its result, and
 
   const g = fixture(t);
   g.check = { kind: "running" };
-  const lost = await reviewing(g);
+  await reviewing(g);
   g.forgetChecks();
   const again = g.loop();
   await again.poll();
@@ -3419,7 +3419,7 @@ test("a merge GitHub refuses for a conflict it only now reports goes to the buil
   const f = fixture(t);
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, conflict: null } };
   f.mergeAnswer = () => { conflicting(f); return { kind: "refused", message: "GitHub answered 405: Pull Request is not mergeable" }; };
-  const loop = await approved(f, "nLAPTOP");
+  await approved(f, "nLAPTOP");
   assert.deepEqual(f.merges, [head1]);
   assert.equal(f.review().phase.kind, "fixing");
   assert.match(f.sent.at(-1)!.message.text, /git rebase origin\/main/);
@@ -4070,7 +4070,7 @@ const silent = async (f: ReturnType<typeof fixture>, id: ThreadId) => {
 };
 const holds: { kind: string; hold(f: ReturnType<typeof fixture>): Promise<void>; cause: HoldCause; reasons: string[]; landable: boolean; round: boolean }[] = [
   { kind: "rounds", cause: "rounds", reasons: ["The reviewer still requests changes after 1 rounds, the most this review allows."], landable: false, round: false, async hold(f) {
-    const loop = await changesAsked(f, { land: null, rounds: 1 });
+    await changesAsked(f, { land: null, rounds: 1 });
   } },
   { kind: "gate", cause: "gate", reasons: [`.nexus/check failed at ${head1}, and the builder pushed nothing for it: The test is flaky.`, "The check's output:\n1 test failed"], landable: false, round: true, async hold(f) {
     f.check = { kind: "done", passed: false, output: "1 test failed" };
@@ -4090,7 +4090,7 @@ const holds: { kind: string; hold(f: ReturnType<typeof fixture>): Promise<void>;
     await f.loop().poll();
   } },
   { kind: "agent while reviewing", cause: "agent", reasons: ["The reviewer ended 3 turns in a row without an answer Nexus could read, in round 1."], landable: false, round: false, async hold(f) {
-    const loop = await reviewing(f);
+    await reviewing(f);
     await silent(f, f.review().reviewer);
   } },
   { kind: "agent while fixing a gate finding", cause: "agent", reasons: ["The builder ended 3 turns in a row without an answer Nexus could read, in round 1."], landable: false, round: true, async hold(f) {
@@ -5291,7 +5291,7 @@ test("Leave it waives nothing, and the review holds for the person without askin
 test("a review held for the person before it asked about its holds asks on the next pass, and the land route's waiver answers that question", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = await approved(f, "nLAPTOP");
+  await approved(f, "nLAPTOP");
   assert.equal(f.review().phase.kind, "needs-person");
   f.registry.questions.replaceQuestions(f.builder, "holds-", null);
   assert.deepEqual(holdQuestions(f), [], "as a review held before this change has no question");
@@ -5324,7 +5324,7 @@ test("an answer to a question about holds at a head the review left waives nothi
 test("a review that cannot land, or ended, asks nothing, and a cancel drops its open question", async (t) => {
   const f = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] as SecretGrant[] });
   f.files = dockerfile;
-  const loop = await reviewing(f);
+  await reviewing(f);
   assert.equal(f.review().reviewerKind, "claude");
   assert.deepEqual(openHolds(f), [], "no press lands what a Claude reviewer approves, so there is nothing to ask");
 
@@ -5821,14 +5821,14 @@ test("each pull request a second model caught on 2026-11-04 gets a second review
 
 test("both reviewers get the builder's brief, cut at 8,000 characters, so a change that leaves out what it asked for can be found", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
-  const loop = await reviewing(f);
+  await reviewing(f);
   const first = f.sent.find((s) => s.to === f.review().reviewer)!.message.text;
   assert.match(first, /The brief the builder was given, which says what the change must do\. .*\n<brief>\nfix it\n<\/brief>/);
   assert.match(f.started[1]!.request.claude!, /<brief>\nfix it\n<\/brief>/, "the second reviewer gets the same brief");
 
   const g = fixture(t, { claudeBuilder: false, secrets: claudeToken });
   g.briefs.set(g.builder, "x".repeat(9_000));
-  const gLoop = await reviewing(g);
+  await reviewing(g);
   assert.equal(g.review().brief, "x".repeat(8_000), "a harness builder's first message, cut at 8,000 characters");
   assert.match(g.started[0]!.request.claude!, new RegExp(`<brief>\\n${"x".repeat(8_000)}\\n</brief>`));
 });
@@ -6545,7 +6545,7 @@ test("on a shared install no review's start waits behind another review's gate p
 test("on a shared install a reviewer start refused for a reason other than room goes to the person at once", async (t) => {
   const f = fixture(t, sharedReview);
   f.refuseStart = () => "branch feature does not exist on the remote of project nexus";
-  const loop = await reviewing(f);
+  await reviewing(f);
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`The reviewer thread ${f.review().reviewer} did not start: branch feature does not exist on the remote of project nexus.`] });
 });
 
