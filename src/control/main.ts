@@ -15,7 +15,7 @@ import { peopleOf, peopleSchema } from "./people.ts";
 import { githubIdentity as readGithubIdentity, loginStore } from "./logins.ts";
 import { assertPrivateKeyPem, githubDeviceFlow, installationTokenSource, type GitHubDeviceFlow } from "./github-app.ts";
 import { setupStore } from "./setups.ts";
-import { personSetups, personStore } from "../deploy/credentials.ts";
+import { personSetups, personStore } from "../node-base/people-layout.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
 import { gitUrl } from "./project.ts";
 import { ingest } from "./reconcile.ts";

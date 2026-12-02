@@ -51,6 +51,10 @@ export const agentSetupManifest = "agent-setup/manifest.json";
 
 const harnessOrder: readonly Harness[] = ["claude", "pi"];
 
+/** Whether the manifest names any item copied from the dotfiles repository. */
+export const needsDotfiles = (setup: Pick<AgentSetup, "skills" | "pi">): boolean =>
+  setup.skills.length > 0 || setup.pi.extensions.length > 0 || setup.pi.shepherdrProfiles.length > 0 || setup.pi.packages.some((p) => p.kind === "local");
+
 /** The installed name of a dotfiles path. */
 export function basename(path: DotfilesPath): string {
   return path.slice(path.lastIndexOf("/") + 1);
@@ -109,12 +113,11 @@ export function parseAgentSetup(json: string): AgentSetup {
     return { path: asDotfilesPath(s.path, `${field}.path`), for: harnesses };
   });
   unique(skills.map((s) => basename(s.path)), "skills", "skill name");
-  const needsDotfiles = skills.length > 0 || extensions.length > 0 || shepherdrProfiles.length > 0 || packages.some((p) => p.kind === "local");
   let dotfiles: { url: HttpsUrl; commit: Commit } | undefined;
   if (Object.hasOwn(root, "dotfiles")) {
     const raw = fields(root.dotfiles, "dotfiles", ["url", "commit"]);
     dotfiles = { url: asHttpsUrl(raw.url, "dotfiles.url"), commit: asCommit(raw.commit, "dotfiles.commit") };
-  } else if (needsDotfiles) {
+  } else if (needsDotfiles({ skills, pi: { packages, extensions, shepherdrProfiles } })) {
     throw new Error("manifest: missing dotfiles");
   }
   return {

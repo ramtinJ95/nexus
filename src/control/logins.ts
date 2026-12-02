@@ -16,7 +16,7 @@ import type { Person } from "../ids.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
 import { loginKinds, type BrokenLogin, type LoginKind, type Logins, type TokenKind } from "../contract/logins.ts";
 import type { Own, OwnSecret } from "../contract/own.ts";
-import { tokenChecks } from "../deploy/credentials.ts";
+import { tokenChecks } from "../protocol/secret-grants.ts";
 import { githubRefreshLeadMs, GithubRefreshRefused, type GithubOAuthCredential } from "./github-app.ts";
 import { Refusal } from "./refusal.ts";
 

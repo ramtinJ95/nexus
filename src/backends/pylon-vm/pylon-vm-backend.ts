@@ -89,8 +89,8 @@ export const githubGuardOf = (boot: Pick<BootInputs, "network">): Pick<BootSpec,
   ownerBoot(boot) ? { githubGuard: { defaultBranch: boot.network.defaultBranch ?? null } } : {};
 
 /**
- * A template build's secrets and guard. A shared install's build of a project that grants GH_TOKEN gets the node's value,
- * read before any VM boots, behind a guard that only reads. Every other build gets no secret and no guard.
+ * A template build's secrets and guard. When `github` is set, the build gets the template's handed-over installation
+ * token or the node's GH_TOKEN, read before any VM boots, behind a read-only guard. Every other build gets neither.
  */
 export function templateGithub(template: TemplateId, { github }: Pick<TemplateBuildInputs, "github">, secrets: SecretSource): Pick<BootSpec, "secrets" | "githubGuard"> {
   if (github === undefined) return { secrets: {} };
@@ -462,13 +462,13 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     manifest: (id) => store.manifest(id),
     export: (id) => store.export(id),
     // A template is a disk over its image, so its image is held until the template is published, where drop sees it.
-    async import(manifest, stream, signal) {
-      if (!isTemplateId(manifest.id)) return store.import(manifest, stream, signal);
+    async import(manifest, stream, signal, opts) {
+      if (!isTemplateId(manifest.id)) return store.import(manifest, stream, signal, opts);
       const { image } = (manifest as TemplateManifest).key;
       try {
         await holding([image], async () => {
           assetsOf(image);
-          await store.import(manifest, stream, signal);
+          await store.import(manifest, stream, signal, opts);
         });
       } finally {
         stream.destroy(); // a copy refused before it was read still holds its connection to the peer
@@ -680,7 +680,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       // A controller whose boot did not grant the secret answers that it does not hold it, which is no failure.
       const running = instances.filter((instance) => instance.status.state === "running" && (only === null || instance.name === only));
       const failures = await Promise.all(running.map(async ({ name }) => {
-        const value = options.secrets.value(secret, name as PylonId);
+        const value = options.secrets.value(secret, name as PylonId, only !== null);
         if (value === undefined) return [];
         try {
           await sandbox({ action: "update-secret", name, secret, value }, limit());

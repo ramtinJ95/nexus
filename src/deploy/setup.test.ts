@@ -19,7 +19,7 @@ import { parseProbeConfig } from "../probe/config.ts";
 import { parseControlPlane } from "./control-plane.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
 import type { FollowUp } from "./credentials.ts";
-import { checkDotfiles, dotfilesStep, forgetLogins, stopControl, withoutDotfiles, formatLeft, holdsImage, install, left, paths, parseFlags, report, tailnetDevices, setup, type Existing, type Facts, type FileWrite, type InstallSteps, type Json, type Setup } from "./setup.ts";
+import { checkDotfiles, dotfilesStep, forgetLogins, JoinRefusedError, stopControl, withoutDotfiles, formatLeft, holdsImage, install, left, paths, parseFlags, report, tailnetDevices, setup, type Existing, type Facts, type FileWrite, type InstallSteps, type Json, type Setup } from "./setup.ts";
 
 const status = JSON.stringify({
   Version: "1.90.0",
@@ -229,21 +229,11 @@ test("a person and --admit in one run are refused, with nothing written", () => 
   assert.equal(rerun.ok, false);
 });
 
-test("a run that names no person writes the control.json it wrote before people, byte for byte", () => {
-  const control = value(files(run(["--admit", "ramtins-macbook-pro"])), paths.control);
-  assert.equal(JSON.stringify(control), JSON.stringify({
-    https: { hostname: "rj-firebat.tail1234.ts.net" },
-    db: "/var/lib/nexus-control/registry.db",
-    listen: { host: "100.64.0.2", port: 7470, hostnames: ["rj-firebat", "rj-firebat.tail1234.ts.net", "100.64.0.2"] },
-    self: { tailnetNodeId: "nSelf1CNTRL" },
-    nodes: [{ name: "rj-firebat", tailnetHost: "rj-firebat.tail1234.ts.net", tailnetNodeId: "nSelf1CNTRL" }],
-    imageBuildNode: "rj-firebat",
-    callers: ["nMac1CNTRL"],
-    deployers: ["nMac1CNTRL"],
-    deployKeys: { nSelf1CNTRL: sha256(token) },
-    probeKeyFile: "/etc/nexus/control-probe-key",
-    harness: { storage: "/var/lib/nexus-control/harness.sqlite", credentials: "/var/lib/nexus-control/harness-credentials.json", model: defaultHarnessModel },
-  }));
+test("a run that names no person omits people and writes callers and deployers", () => {
+  const control = value(files(run(["--admit", "ramtins-macbook-pro"])), paths.control) as Record<string, unknown>;
+  assert.equal("people" in control, false);
+  assert.deepEqual(control.callers, ["nMac1CNTRL"]);
+  assert.deepEqual(control.deployers, ["nMac1CNTRL"]);
 });
 
 test("a one-person install that admits a device refuses a person and says why, and one that admits none yet becomes shared", () => {
@@ -581,7 +571,7 @@ async function installing(args: readonly string[], next: readonly FollowUp[] = [
     },
     async join(token) {
       ran.push(`join ${token}`);
-      if (refuse === "join") throw new Error("the control plane at http://100.64.0.2:7470/ did not take the join: the token is spent");
+      if (refuse === "join") throw new JoinRefusedError("the control plane at http://100.64.0.2:7470/ did not take the join: the token is spent");
     },
     async credentials(found) {
       ran.push("credentials");

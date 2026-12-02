@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, open, readdir, readFile, rm, truncate, utimes, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { chmod, mkdir, open, readdir, readFile, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -11,7 +12,7 @@ import { artifactArchive, artifactDirectory, fileCodec, sha256Of, tarCodec, type
 import { JobFailure } from "../protocol/jobs.ts";
 import type { BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import type { BundleId, ImageId, TemplateId } from "../ids.ts";
-import { gnuTar, tempDir, testImage } from "../test-support/kit.ts";
+import { gnuTar, tempDir, testImage, until } from "../test-support/kit.ts";
 
 const template: TemplateId = "tpl-0123456789ab";
 const image: ImageId = "img-0123456789ab";
@@ -76,12 +77,12 @@ test("a fetch of a bundle that a start's put overlaps imports once, with the put
   const fetched = new PassThrough();
   const fetch = store.import(manifest, fetched, AbortSignal.timeout(60_000));
   fetched.write(archive.subarray(0, archive.length >> 1));
-  await new Promise((done) => setTimeout(done, 50));
+  await until("partial archive created", () => stat(`${store.path(manifest.id)}.partial.archive`).then(() => true, () => false), 5_000);
   const putStream = Readable.from([archive]);
-  const put = store.import(manifest, putStream, AbortSignal.timeout(60_000));
-  await new Promise((done) => setTimeout(done, 50));
+  const put = store.import(manifest, putStream, AbortSignal.timeout(60_000), { onDuplicate: "drain" });
   fetched.end(archive.subarray(archive.length >> 1));
   await Promise.all([fetch, put]);
+  if (!putStream.readableEnded) await once(putStream, "end", { signal: AbortSignal.timeout(5_000) });
   assert.deepEqual(await readFile(join(store.path(manifest.id), "bundle.json.gz")), archive);
   assert.equal(putStream.readableEnded, true, "the put's stream is read to its end, so its request can be answered");
   assert.deepEqual(await leftovers(store), []);

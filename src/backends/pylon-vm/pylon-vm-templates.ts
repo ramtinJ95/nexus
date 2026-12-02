@@ -15,6 +15,7 @@ import type { ArtifactDirectory } from "../../image/artifacts.ts";
 import type { TemplateManifest } from "../../protocol/images.ts";
 import type { ImageId, TemplateId } from "../../ids.ts";
 import { imageLabel, settled, type BootSpec, type Inspection, type SandboxConfig } from "../../pylon-vm/contracts.ts";
+import { ControllerUnavailable } from "../../pylon-vm/client.ts";
 import { directory, instanceFiles } from "../../pylon-vm/instance-layout.ts";
 import { controllerLogTail, type Sandbox } from "./pylon-guest.ts";
 
@@ -37,7 +38,7 @@ export async function buildTemplate(stateRoot: string, sandbox: Sandbox, store: 
       try {
         return await sandbox({ action: "destroy", kind: "templates", name, confirm: name }, signal);
       } catch (err) {
-        if (signal.aborted || Date.now() >= deadline || !(err instanceof Error) || !/still starting or unavailable/.test(err.message)) throw err;
+        if (signal.aborted || Date.now() >= deadline || !(err instanceof ControllerUnavailable)) throw err;
         await delay(100, undefined, { signal });
       }
     }

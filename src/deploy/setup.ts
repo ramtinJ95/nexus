@@ -14,7 +14,9 @@ import { randomBytes } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { promisify, isDeepStrictEqual, parseArgs } from "node:util";
-import { claudeNames, harnessSignedIn, locations, personStore, provision, rotatable, rotate, scripted, stores, system, terminal, heldNames, type FollowUp, type Rotatable } from "./credentials.ts";
+import { harnessSignedIn, locations, provision, rotatable, rotate, scripted, stores, system, terminal, heldNames, type FollowUp, type Rotatable } from "./credentials.ts";
+import { claudeGrantNames } from "../protocol/secret-grants.ts";
+import { personFileName, personLoginPattern, personRoles, personStore, type PersonRole } from "../node-base/people-layout.ts";
 import { parseWorkerConfig, readControlPlane, type WorkerConfig } from "./control-plane.ts";
 import { parseSecretsFile } from "../node-base/secrets-env.ts";
 import { DeployHttpError, jsonRequest, urlHost } from "./http.ts";
@@ -73,7 +75,7 @@ export interface Flags {
   admit: readonly string[];
   /** `<login>=<role>[:<cap>]`, each a person a shared install's control.json names in `people`. */
   person: readonly string[];
-  /** Logins to take out of `people`, whose stored logins the write deletes. */
+  /** Logins to take out of `people`, whose stored logins `install` deletes. */
   removePerson: readonly string[];
   addNode: readonly string[];
   peer: readonly string[];
@@ -199,11 +201,6 @@ function file(path: string, mode: number, existing: Json | undefined, generated:
   return { path, mode, value, state: changes.some((c) => c.kind !== "kept") ? "updated" : "unchanged", changes, secrets };
 }
 
-type PersonRole = "admin" | "engineer";
-const personRoles: readonly string[] = ["admin", "engineer"] satisfies PersonRole[];
-/** The tailnet login src/control/people.ts's peopleSchema takes, which this file cannot import. */
-const loginPattern = /^[^@\s]+@[^@\s]+$/;
-
 interface Named { login: string; role: PersonRole; pylonCap?: number }
 
 /** `<login>=<role>[:<cap>]`. The login is everything before the last `=`, and holds the `@` every tailnet login has. */
@@ -211,8 +208,8 @@ function parsePerson(raw: string, errors: string[]): Named | undefined {
   const at = raw.lastIndexOf("=");
   const login = at === -1 ? raw : raw.slice(0, at);
   const [role, cap, ...rest] = at === -1 ? [] : raw.slice(at + 1).split(":");
-  if (!loginPattern.test(login)) errors.push(`--person ${raw}: ${login} is not a tailnet login, such as alice@example.com, which tailscale whois prints for a person's device`);
-  else if (role === undefined || !personRoles.includes(role) || rest.length > 0 || (cap !== undefined && !(/^[1-9]\d*$/.test(cap) && Number.isSafeInteger(Number(cap))))) {
+  if (!personLoginPattern.test(login)) errors.push(`--person ${raw}: ${login} is not a tailnet login, such as alice@example.com, which tailscale whois prints for a person's device`);
+  else if (role === undefined || !(personRoles as readonly string[]).includes(role) || rest.length > 0 || (cap !== undefined && !(/^[1-9]\d*$/.test(cap) && Number.isSafeInteger(Number(cap))))) {
     errors.push(`--person ${raw}: give <tailnet login>=admin or <tailnet login>=engineer, and :<cap> after the role for how many pylons they may run at once, such as ${login}=engineer:3`);
   } else return { login, role: role as PersonRole, ...cap === undefined ? {} : { pylonCap: Number(cap) } };
   return undefined;
@@ -255,7 +252,7 @@ function withPeople(f: FileWrite, people: JsonObject): FileWrite {
 
 /** Deletes the tokens a removed person stored with nexus login, in the file src/control/logins.ts keeps for them. */
 export async function forgetLogins(store: string, login: string): Promise<string> {
-  const path = join(store, `${encodeURIComponent(login)}.json`);
+  const path = join(store, personFileName(login));
   const held = await system.exists(path);
   await rm(path, { force: true });
   return held ? `deleted ${login}'s stored logins, ${path}` : `${login} has no stored logins`;
@@ -347,7 +344,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
   else if (shared && flags.admit.length > 0) errors.push("--admit writes callers and deployers, which a control.json with people refuses. Name the person with --person <tailnet login>=engineer instead");
   const named = flags.person.flatMap((raw) => parsePerson(raw, errors) ?? []);
   for (const login of flags.removePerson) {
-    if (!loginPattern.test(login)) errors.push(`--remove-person ${login}: not a tailnet login, such as alice@example.com, which tailscale whois prints for a person's device`);
+    if (!personLoginPattern.test(login)) errors.push(`--remove-person ${login}: not a tailnet login, such as alice@example.com, which tailscale whois prints for a person's device`);
   }
   for (const login of new Set(named.map((n) => n.login))) {
     if (named.filter((n) => n.login === login).length > 1) errors.push(`--person ${login}: named more than once. Name each person once`);
@@ -402,7 +399,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       ...existing.control === undefined ? { imageBuildNode: self.name } : {},
       ...shared || naming ? {} : { callers: admitted.map((d) => d.id), deployers: admitted.map((d) => d.id) },
       deployKeys: Object.fromEntries([[self.id, tokenDigest(token)], ...addNodes.map((a) => [a.node.id, a.digest])]),
-      ...controlSupportsProbeKey ? { probeKeyFile: paths.controlProbeKey } : {},
+      ...controlSupportsProbeKey && probeSupportsProbeKey ? { probeKeyFile: paths.controlProbeKey } : {},
       ...flags.dotfiles === undefined ? {} : { dotfiles: { repo: flags.dotfiles, ref: dotfilesRef } },
       ...releaseBranch,
       ...flags.githubWatch && !(isObject(existing.control) && isObject(existing.control.github) && "appId" in existing.control.github) ? { github: { tokenFile: stores.githubWatch.file } } : {},
@@ -507,7 +504,7 @@ export function left(facts: Facts): Item[] {
   });
   const missing = [
     ...facts.role === "control" && !facts.signedIn ? ["the harness's login, with ChatGPT or an OpenAI API key, which the control plane needs before it starts"] : [],
-    ...!claudeNames.some((name) => facts.secretNames.includes(name)) ? ["a Claude token, which `claude setup-token` prints wherever Claude Code runs with a browser, or an Anthropic API key"] : [],
+    ...!claudeGrantNames.some((name) => facts.secretNames.includes(name)) ? ["a Claude token, which `claude setup-token` prints wherever Claude Code runs with a browser, or an Anthropic API key"] : [],
     ...!facts.secretNames.includes("GH_TOKEN") ? ["a GitHub token, fine-grained for all repositories with Administration and Contents read and write"] : [],
     ...!facts.gitKey ? ["a git SSH key, which the installer makes here"] : [],
   ];
@@ -714,6 +711,8 @@ async function gather(flags: Flags, manager: PackageManager): Promise<Facts> {
   };
 }
 
+export class JoinRefusedError extends Error {}
+
 /**
  * Sends the join token and this node's deploy key digest to the control plane control-plane.json names, once tailscaled says
  * the endpoint is that tailnet node. The control plane records this node as its own whois of the caller says.
@@ -723,7 +722,7 @@ export async function joinControlPlane(deployer: Pick<WorkerConfig, "controlUrl"
   try {
     joined = await jsonRequest(new URL("v1/join", deployer.controlUrl), "POST", { token, deployKey: tokenDigest(deployer.token) }, null, { id: deployer.controlNodeId, whois }) as { node: string; probeKey?: unknown };
   } catch (err) {
-    throw new Error(`the control plane at ${deployer.controlUrl} did not take the join: ${refusal(err) ?? (err as Error).message}`);
+    throw new JoinRefusedError(`the control plane at ${deployer.controlUrl} did not take the join: ${refusal(err) ?? (err as Error).message}`);
   }
   if (typeof joined.probeKey === "string") await onProbeKey?.(joined.probeKey);
   return joined.node;
@@ -823,7 +822,7 @@ export async function install(flags: Flags, args: readonly string[], steps: Inst
       const wroteProbeKey = await steps.join(flags.join).catch((err: unknown) => {
         const message = (err as Error).message;
         console.error(`install: ${message}`);
-        if (message.includes("did not take the join:")) {
+        if (err instanceof JoinRefusedError) {
           throw new Error("the configs are written and the probe runs, but the control plane did not take the join. Mint a new token if it said so, then rerun with it");
         }
         throw new Error(`the join succeeded, but finishing probe-key setup failed: ${message}`);
@@ -879,7 +878,7 @@ function machineSteps(flags: Flags, manager: PackageManager): InstallSteps {
       const { harnessCredentials } = controlFields(await readJson(paths.control), paths.control);
       if (harnessCredentials === undefined) throw new Error(`${paths.control} has no harness.credentials, beside which each person's stored logins live`);
       for (const login of logins) console.log(await forgetLogins(personStore(harnessCredentials), login));
-      console.log("A removed person's threads stay, and a pylon of theirs that runs keeps the tokens it booted with until it is archived. An admin archives each with nexus archive <thread>. Revoke their tokens at GitHub and Anthropic too, which Nexus cannot do.");
+      console.log("When nexus-control restarts on the new people, it archives their open threads, clears their secrets from any running pylons, stops those pylons, and asks probes to forget their tokens. Revoke their tokens at GitHub, Anthropic, and OpenAI too, which Nexus cannot do.");
     },
     async left() {
       console.log(formatLeft(left(await gather(flags, manager))));
@@ -915,7 +914,7 @@ async function main(args: readonly string[]): Promise<number> {
     if (refusal !== null) console.error(`install: ${refusal}`);
     return refusal === null ? 0 : 1;
   }
-  console.error("usage: node src/deploy/setup.ts install|write|signed-in|registry|healthy|rotate claude|github [--node <control device>] [--join <token>] [--admit <device>]... [--person <login>=<role>[:<cap>]]... [--remove-person <login>]... [--add-node <device>=<digest>]... [--peer <device>]... [--dotfiles <git url>] [--non-interactive] [--upgrade] [--package-manager apt|dnf|other], and write also [--github-watch]");
+  console.error("usage: node src/deploy/setup.ts install|write|signed-in|registry|healthy|rotate claude|github [--node <control device>] [--join <token>] [--admit <device>]... [--person <login>=<role>[:<cap>]]... [--remove-person <login>]... [--add-node <device>=<digest>]... [--peer <device>]... [--dotfiles <git url>] [--release-branch <branch>] [--non-interactive] [--upgrade] [--package-manager apt|dnf|other], and write also [--github-watch]");
   return 1;
 }
 

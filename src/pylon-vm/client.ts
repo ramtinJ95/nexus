@@ -42,6 +42,8 @@ import { baseDaemonEnv, type WarmDaemonPool } from "./warm-daemons.ts";
 
 /** sun_path holds 104 bytes on macOS and 108 on Linux, including the terminating NUL. The shorter rules. */
 export const socketPathLimit = 104;
+
+export class ControllerUnavailable extends Error {}
 function request(
 	dir: string,
 	action: Action,
@@ -357,7 +359,7 @@ async function launch(
 	const running = await liveness(dir, name, signal);
 	if (running !== absent) return running;
 	if (await controllerAlive(dir))
-		throw new Error(
+		throw new ControllerUnavailable(
 			"Sandbox controller is still starting or unavailable. Read controller logs before retrying",
 		);
 	if (Buffer.byteLength(instanceFiles(dir).socket) >= socketPathLimit)
@@ -588,7 +590,7 @@ async function dispatch(root: string, action: Action, signal: AbortSignal | unde
 		if (existsSync(dir)) {
 			await readRecord(dir);
 			if ((await send(dir, action, signal)) === absent && (await controllerAlive(dir)))
-				throw new Error(
+				throw new ControllerUnavailable(
 					"Sandbox controller is still starting or unavailable. Read its logs and wait before destroying it",
 				);
 			await rm(doomed, { recursive: true, force: true });

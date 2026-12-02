@@ -341,8 +341,8 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
   const labelsOf = (info: { Config: { Labels: Record<string, string> | null } }) => info.Config.Labels ?? {};
 
   const store: ArtifactDirectory | null = options.artifacts === undefined ? null : artifactDirectory(options.artifacts, fileCodec(savedImage));
-  function templates(): ArtifactDirectory {
-    if (store === null) throw new JobFailure("invalid", "this Docker backend has no artifact store, so it has no templates");
+  function artifactsStore(): ArtifactDirectory {
+    if (store === null) throw new JobFailure("invalid", "this Docker backend has no artifact store, so it has no templates or bundles");
     return store;
   }
   /** Docker images stand in for Nexus images and are configured per node, so only templates and bundles move and go. */
@@ -360,11 +360,11 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
 
   /** A template that arrived as an archive is loaded on its first boot. */
   async function templateImage(template: TemplateId, image: ImageId, signal: AbortSignal): Promise<string> {
-    const manifest = await templates().manifest(template);
+    const manifest = await artifactsStore().manifest(template);
     if (manifest === null) throw new JobFailure("artifact-missing", `template ${template} is not on this node`);
     if (manifest.key.image !== image) throw new JobFailure("invalid", `template ${template} was built on ${manifest.key.image}, and the pylon boots ${image}`);
     const ref = templateRef(template);
-    if (!await imagePresent(ref, signal)) await docker(["load", "--input", join(templates().path(template), savedImage)], { signal });
+    if (!await imagePresent(ref, signal)) await docker(["load", "--input", join(artifactsStore().path(template), savedImage)], { signal });
     return ref;
   }
 
@@ -382,17 +382,17 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       if (isImageId(id)) return options.images[id] !== undefined && await imagePresent(options.images[id]);
       return store !== null && await store.manifest(id) !== null;
     },
-    manifest: (id) => templates().manifest(stored(id)),
-    export: (id) => templates().export(stored(id)),
-    import(manifest, stream, signal) {
+    manifest: (id) => artifactsStore().manifest(stored(id)),
+    export: (id) => artifactsStore().export(stored(id)),
+    import(manifest, stream, signal, opts) {
       stored(manifest.id);
-      return templates().import(manifest, stream, signal);
+      return artifactsStore().import(manifest, stream, signal, opts);
     },
     bytes: async (id) => store !== null && !isImageId(id) && existsSync(store.path(id)) ? diskBytes(store.path(id)) : null,
     // Pylons booted from the template keep its layers, so nothing on the node depends on its tag.
     async drop(id) {
       const kept = stored(id);
-      await templates().drop(kept, []);
+      await artifactsStore().drop(kept, []);
       if (isTemplateId(kept) && await imagePresent(templateRef(kept))) await docker(["rmi", "--force", templateRef(kept)]);
     },
   };
@@ -515,7 +515,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     },
 
     async buildTemplate(template, inputs, signal) {
-      const store = templates();
+      const store = artifactsStore();
       if (await store.manifest(template) !== null) return;
       const from = await imageRef(inputs.key.image, signal);
       const build = `nexus-build-${template}`;

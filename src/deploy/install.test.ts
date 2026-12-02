@@ -401,6 +401,10 @@ async function startUnit(t: TestContext, answers: string, timeoutMs: number) {
   await writeFile(join(units, "nexus-probe.service"), "[Service]\n");
   await mkdir(shims);
   for (const name of ["systemctl", "journalctl"]) await writeFile(join(shims, name), `#!/bin/sh\necho "${name} $*" >>"${log}"\n`, { mode: 0o755 });
+  if (process.platform !== "linux") {
+    // release.sh runs GNU `mv -T`, which BSD mv on macOS does not support.
+    await writeFile(join(shims, "mv"), '#!/bin/sh\n[ "${1:-}" = "-T" ] && shift\nexec /bin/mv "$@"\n', { mode: 0o755 });
+  }
   const server = createServer((req, res) => { if (!answerLocalHealth(req, res, () => ({ commit: answers }))) res.writeHead(404).end(); });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
