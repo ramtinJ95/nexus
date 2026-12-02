@@ -120,6 +120,18 @@ test("a long line of prose is read in time proportional to its length", () => {
   assert.deepEqual(result, { kind: "refused", problems: ["~/.claude/rules/long.md: line 2 holds what looks like a secret under password. Remove it from the file"] });
 });
 
+test("a large TOML file is read in time proportional to its length, each pair keeping its line and its table", () => {
+  const pairs = Array.from({ length: 40_000 }, (_, i) => `k${i} = "v${i}"`);
+  const toml = `[mcp_servers.docs.http_headers]\n${pairs.join("\n")}\nAuthorization = "Bearer \${MCP_TOKEN}"\nenv = { ${pairs.join(", ")}, DOCS_TOKEN = "opaque-value-0001" }\n`;
+  const started = Date.now();
+  const result = scrubSetup([{ path: ".codex/config.toml", content: toml }], new Set(["MCP_TOKEN"]));
+  const took = Date.now() - started;
+  assert.ok(took < 2_000, `a ${toml.length}-character TOML file took ${took} ms`);
+  assert.deepEqual(result, { kind: "refused", problems: [
+    "~/.codex/config.toml: line 40003, DOCS_TOKEN holds what looks like a secret, and you have no secret DOCS_TOKEN. Add it with nexus secret set DOCS_TOKEN <host>... and sync again, or remove it from the file",
+  ] }, "the header 40,000 lines above still exempts the reference under it");
+});
+
 test("a settings.json that is not a JSON object is refused before upload, and the control plane refuses what the capture would not send", () => {
   assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: "[1]" }], new Set()), { kind: "refused", problems: ["~/.claude/settings.json is not a JSON object"] });
   assert.deepEqual(scrubSetup([{ path: ".claude/settings.json", content: "{" }], new Set()), { kind: "refused", problems: ["~/.claude/settings.json is not JSON"] });

@@ -78,22 +78,72 @@ const headerReference = /^(?:Bearer|Basic|Token) \$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 /** A `[table]` or `[[array]]` header, its key bare, quoted or dotted, with an optional comment after it. */
 const tomlHeader = new RegExp(String.raw`^[ \t]*\[\[?[ \t]*(${tomlKey}(?:[ \t]*\.[ \t]*${tomlKey})*)[ \t]*\]\]?[ \t]*(?:#.*)?$`);
 
-const tomlLeafKey = (keys: string): string => tomlText([...keys.matchAll(new RegExp(tomlKey, "g"))].at(-1)![0]);
+const tomlKeys = new RegExp(tomlKey, "g");
+
+function tomlLeafKey(keys: string): string {
+  let last = "";
+  tomlKeys.lastIndex = 0;
+  for (let match = tomlKeys.exec(keys); match !== null; match = tomlKeys.exec(keys)) last = match[0];
+  return tomlText(last);
+}
+
+const tomlKeyChar = /[A-Za-z0-9_-]/;
+const isBlank = (c: string | undefined) => c === " " || c === "\t";
 
 /**
- * The table a TOML pair at `at` is in, by its last key: the inline table it opens on its line, or else the table of the
- * last header above it. Undefined when that is not certain, a line above that starts with `[` and is no header the
- * pattern reads, or a `{` on its line that opens no inline table it reads, so no exemption carries over from a table before.
+ * Where each pair of a TOML file is, read in one pass forward, since `content.replace` finds pairs in order: the
+ * position of a pair's key must not be before the one asked for last. `line` counts from 1. `parent` is the table the
+ * pair is in, by its last key: the inline table it opens on its line, or else the table of the last header above it.
+ * It is undefined when that is not certain, a line above that starts with `[` and is no header the pattern reads, or a
+ * `{` on its line that opens no inline table it reads, so no exemption carries over from a table before.
  */
-function tomlParent(content: string, at: number): string | undefined {
-  const line = content.slice(content.lastIndexOf("\n", at - 1) + 1, at);
-  const inline = /([A-Za-z0-9_-]+)[ \t]*=[ \t]*\{[^}]*$/.exec(line);
-  if (inline !== null) return inline[1];
-  if (line.includes("{")) return undefined;
-  const above = content.slice(0, at).split("\n").slice(0, -1).reverse().find((l) => /^[ \t]*\[/.test(l));
-  if (above === undefined) return undefined;
-  const keys = tomlHeader.exec(above)?.[1];
-  return keys === undefined ? undefined : tomlLeafKey(keys);
+function tomlCursor(content: string): (at: number) => { line: number; parent: string | undefined } {
+  let line = 1;
+  let lineStart = 0;
+  let lineEnd = content.indexOf("\n");
+  /** The table of the last line above that starts with `[`, undefined when there is none or it is no header the pattern reads. */
+  let header: string | undefined;
+  /** How far into the current line `opened` and `inline` have read. */
+  let read = 0;
+  /** Whether the line so far holds a `{`. */
+  let opened = false;
+  /** The key of the first `key = {` on the line since its last `}`, which is the inline table a pair after it is in. */
+  let inline: string | undefined;
+
+  /** The key of the `key = {` whose `{` is at `brace`, if the text before it on its line is one. */
+  function opener(brace: number): string | undefined {
+    let i = brace;
+    while (i > lineStart && isBlank(content[i - 1])) i--;
+    if (i === lineStart || content[i - 1] !== "=") return undefined;
+    i--;
+    while (i > lineStart && isBlank(content[i - 1])) i--;
+    const end = i;
+    while (i > lineStart && tomlKeyChar.test(content[i - 1]!)) i--;
+    return i < end ? content.slice(i, end) : undefined;
+  }
+
+  return (at) => {
+    while (lineEnd !== -1 && lineEnd < at) {
+      const text = content.slice(lineStart, lineEnd);
+      if (/^[ \t]*\[/.test(text)) {
+        const keys = tomlHeader.exec(text)?.[1];
+        header = keys === undefined ? undefined : tomlLeafKey(keys);
+      }
+      line++;
+      lineStart = read = lineEnd + 1;
+      lineEnd = content.indexOf("\n", lineStart);
+      opened = false;
+      inline = undefined;
+    }
+    for (; read < at; read++) {
+      if (content[read] === "}") inline = undefined;
+      else if (content[read] === "{") {
+        opened = true;
+        inline ??= opener(read);
+      }
+    }
+    return { line, parent: inline ?? (opened ? undefined : header) };
+  };
 }
 
 interface SetupReplaced { path: string; key: string; secret: string }
@@ -132,8 +182,7 @@ const configRead = /(?:\.(?:env|ya?ml|sh|bash|zsh|cfg|ini|conf|properties|txt)|(
 /** A `key: value` or `key = value` in such a file, whose value is a run of any length, a `${NAME}` whole. */
 const configPair = /(["'`]?)(?<![A-Za-z0-9_.-])([A-Za-z_][A-Za-z0-9_.-]*)\1[ \t]*[:=][ \t]*["'`]?([^\s"'`,;]+)/g;
 
-function isTomlExemption(content: string, at: number, beforeLen: number, key: string, value: string): boolean {
-  const parent = tomlParent(content, at + beforeLen);
+function isTomlExemption(parent: string | undefined, key: string, value: string): boolean {
   const envName = secretNamePattern.test(value) && (codexEnvFields.has(key) || parent === "env_http_headers");
   return envName || (parent === "http_headers" && headerReference.test(value));
 }
@@ -162,11 +211,13 @@ function parseJsonObject(content: string): { ok: true; value: Record<string, unk
 }
 
 function walkToml(content: string, visit: (at: string, key: string, value: string) => string): string {
+  const cursor = tomlCursor(content);
   return content.replace(tomlPair, (whole, before: string, keys: string, eq: string, literal: string, at: number) => {
     const key = tomlLeafKey(keys);
     const value = tomlText(literal);
-    if (isTomlExemption(content, at, before.length, key, value)) return whole;
-    const kept = visit(`line ${content.slice(0, at).split("\n").length}, ${key}`, key, value);
+    const { line, parent } = cursor(at + before.length);
+    if (isTomlExemption(parent, key, value)) return whole;
+    const kept = visit(`line ${line}, ${key}`, key, value);
     return kept === value ? whole : `${before}${keys}${eq}"${kept}"`;
   });
 }

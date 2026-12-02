@@ -182,6 +182,38 @@ test("the same setup gives the same bundle ID however its folders list their fil
   assert.deepEqual(reversed.bundle, first.bundle, "the bundle is canonical");
 });
 
+test("the reader reads in parallel, at most 32 calls at once, and answers the same however its calls finish", async (t) => {
+  const { home, io, put } = await pluginHome(t);
+  for (let i = 0; i < 40; i++) await put(`.claude/skills/teach/notes/n${i}.md`, `note ${i}\n`);
+  for (let i = 0; i < 45; i++) await put(`.claude/rules/r${i}.md`, `rule ${i}\n`);
+  await symlink(join(home, ".codex/history.jsonl"), join(home, ".claude/rules/history.md"));
+  await writeFile(join(home, ".claude/rules/binary.md"), Buffer.from([0xff, 0xfe]));
+  await put(`${pluginDir}/a.env`, "API_TOKEN=opaque-private-value-1\n");
+  await put(".claude/skills/teach/notes/z.yaml", "password: opaque-private-value-2\n");
+  const plainSetup = await readSetup(home, io);
+  const plainBundle = await readBundle(home, new Set(), io);
+  assert.equal(plainSetup.kind === "refused" ? plainSetup.problems.length : 0, 3, JSON.stringify(plainSetup));
+  assert.equal(plainBundle.kind === "refused" ? plainBundle.problems.length : 0, 2, JSON.stringify(plainBundle));
+
+  let inFlight = 0;
+  let most = 0;
+  /** Each call of `io`, finished after a random wait, so calls end in an order unlike the one they began in. */
+  const jittered = Object.fromEntries(Object.entries(io).map(([name, call]: [string, (...args: unknown[]) => Promise<unknown>]) => [name, async (...args: unknown[]) => {
+    most = Math.max(most, ++inFlight);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 3));
+      return await call(...args);
+    } finally {
+      inFlight--;
+    }
+  }])) as unknown as SetupIo;
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(await readSetup(home, jittered), plainSetup);
+    assert.deepEqual(await readBundle(home, new Set(), jittered), plainBundle);
+  }
+  assert.ok(most > 1 && most <= 32, `${most} calls were in flight at once`);
+});
+
 test("a secret in a plugin's or skill's file refuses the bundle, naming the file and the key, even one under the name of the person's own secret", async (t) => {
   const { home, io, put } = await pluginHome(t);
   await put(`${pluginDir}/.mcp.json`, JSON.stringify({ mcpServers: { hello: { env: { MCP_TOKEN: "alice-mcp-made-up-0000", DOCS_API_KEY: "docs-made-up-0000" } } } }));
