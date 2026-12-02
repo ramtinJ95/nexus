@@ -19,7 +19,7 @@ import { claudeWorkerAt } from "./registry-kit.ts";
 import type { ReviewLoop } from "../control/review.ts";
 import type { People } from "../control/people.ts";
 import type { LoginStore } from "../control/logins.ts";
-import type { GithubLogins } from "../control/api/login-routes.ts";
+import type { GithubLogins } from "../control/login-flows.ts";
 import { startImageRollout } from "../control/image-rollout.ts";
 import { usageBackfill } from "../control/usage-backfill.ts";
 import { testApi } from "./api-kit.ts";

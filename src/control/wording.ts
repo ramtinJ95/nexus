@@ -4,7 +4,8 @@
  * that enforces it.
  */
 import type { ServerDetail, ThreadDetail, ThreadNeed, ThreadSaid } from "./wire.ts";
-import { ownerLeftText, type Thread } from "./thread-store.ts";
+import { ownerLeftText } from "./people.ts";
+import type { Thread } from "./thread-store.ts";
 import type { BootHold } from "./attention.ts";
 import type { Action } from "./dashboard/contract.ts";
 import { usageLimitText } from "../contract/threads.ts";

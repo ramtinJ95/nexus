@@ -5,15 +5,14 @@
  * here, never on the config.
  */
 import { z } from "zod";
-import type { Person } from "../ids.ts";
+import { operator, type Person } from "../ids.ts";
+import { personLoginPattern, personRoles, type PersonRole } from "../node-base/people-layout.ts";
 import type { TailnetIdentity } from "../node-base/tailscaled.ts";
 import { Refusal } from "./refusal.ts";
 
-export type PersonRole = "admin" | "engineer";
-
-const role = z.enum(["admin", "engineer"]);
+const role = z.enum(personRoles);
 /** How many pylons a person may run at once when `people` gives them no `pylonCap`. Each holds its memory until it pauses. */
-export const defaultPylonCap = 2;
+const defaultPylonCap = 2;
 
 /**
  * Each person's role, or their role and how many pylons they may run at once. A tailnet login always holds an `@`, which
@@ -21,7 +20,7 @@ export const defaultPylonCap = 2;
  */
 export const peopleSchema = z.record(z.string(), z.union([role, z.strictObject({ role, pylonCap: z.int().positive() })], { error: 'must be "admin" or "engineer", or { "role": "admin" or "engineer", "pylonCap": the number of pylons they may run at once, 1 or more }' })).superRefine((people, ctx) => {
   for (const login of Object.keys(people)) {
-    if (!/^[^@\s]+@[^@\s]+$/.test(login)) ctx.addIssue({ code: "custom", path: [login], message: `${login} must be a tailnet login, such as alice@example.com` });
+    if (!personLoginPattern.test(login)) ctx.addIssue({ code: "custom", path: [login], message: `${login} must be a tailnet login, such as alice@example.com` });
   }
   if (!Object.values(people).some((p) => p === "admin" || (typeof p === "object" && p.role === "admin"))) ctx.addIssue({ code: "custom", message: "must name at least one admin, who deploys" });
 });
@@ -57,8 +56,7 @@ export interface Starter { caller: string; owner: Person }
 
 /** What refuses every landing on a shared install, whoever asks for it, since Nexus never merges there. */
 export const landingOff = () => new Refusal("forbidden", "Nexus never merges on a shared install, so it lands no pull request. An engineer merges it on GitHub", "landing-off");
-/** What a person runs in place of the harness on a shared install, which a start's refusal names. */
-export const pylonAgentAdvice = "The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does";
+const pylonAgentAdvice = "The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does";
 /**
  * What refuses a person's work that the control plane's own agent, the harness, would run on the install's one model
  * login, which a shared install keeps for failure judgments: a thread with no pylon agent, a planning thread, a
@@ -66,3 +64,14 @@ export const pylonAgentAdvice = "The one agent a thread can run there is Claude 
  */
 export const pylonAgentsOnly = (what: string, instead = pylonAgentAdvice) =>
   new Refusal("forbidden", `${what}. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. ${instead}`, "pylon-agents-only");
+
+/**
+ * Whether `owner` left a shared install: a login that `people` no longer names. The operator, who owns the threads from
+ * before `people`, never left, and on a solo install nobody did.
+ */
+export const ownerLeft = (people: People, owner: Person): boolean => people.shared && owner !== operator && !people.roles.has(owner);
+/** Why a thread whose owner left stays archived, which `nexus show` and every refusal to reopen or act on it say. */
+export const ownerLeftText = (owner: Person) =>
+  `its owner ${owner} is no longer in control.json's people, so it stays archived and its pylon stays stopped. It opens again once an admin adds ${owner} back with sudo deploy/install.sh --person ${owner}=engineer and they unarchive it`;
+export const ownerLeftBackfillReason = (owner: Person) =>
+  `its owner ${owner} left control.json's people, and no wake boots their pylon`;

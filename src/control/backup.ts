@@ -18,7 +18,8 @@ import { z } from "zod";
 import { readConfig, type ControlPlaneConfig } from "./main.ts";
 import { writeBackupStatus, type BackupStatus } from "./backup-status.ts";
 import { backupStatusFile, configFiles, etc, unitNames } from "../node-base/node-layout.ts";
-import { personSetups, personStore } from "../node-base/people-layout.ts";
+import { personFolders, personSetups, personStore } from "../node-base/people-layout.ts";
+import { partialSuffix } from "./person-files.ts";
 
 const exec = promisify(execFile);
 
@@ -43,7 +44,7 @@ const entrySchema = z.strictObject({
   uid: z.int().min(0),
   gid: z.int().min(0),
 });
-const folderNames = ["people", "setups"] as const;
+const folderNames = [personFolders.people, personFolders.setups] as const;
 const folderSchema = z.strictObject({
   name: z.enum(folderNames),
   path: z.string().min(1),
@@ -79,10 +80,9 @@ export async function sources(config: ControlPlaneConfig, etc: string): Promise<
   ];
 }
 
-/** The folders a backup copies whole: each person's logins, hosts and secrets in `people`, their synced setup and bundles in `setups`. */
-export const folders = (credentials: string): { name: Folder["name"]; path: string }[] => [
-  { name: "people", path: personStore(credentials) },
-  { name: "setups", path: personSetups(credentials) },
+const folders = (credentials: string): { name: Folder["name"]; path: string }[] => [
+  { name: personFolders.people, path: personStore(credentials) },
+  { name: personFolders.setups, path: personSetups(credentials) },
 ];
 
 /** Streamed, since a database grows past the 2 GiB that readFile refuses. */
@@ -172,7 +172,6 @@ export async function backup(options: { config: ControlPlaneConfig; root: string
   return dir;
 }
 
-/** Copies one source, opened at `at`, into the backup `dir`, and returns its manifest entry and the facts of the file it read. */
 async function copySource(dir: string, source: Source, at = source.path): Promise<{ entry: Entry; facts: Stats }> {
   const { file, facts } = await openSource(source.path, at);
   const copy = join(dir, source.name);
@@ -201,7 +200,6 @@ async function copySource(dir: string, source: Source, at = source.path): Promis
   return { entry: { ...source, size: (await stat(copy)).size, sha256: await sha256(copy), mode: facts.mode & 0o7777, uid: facts.uid, gid: facts.gid }, facts };
 }
 
-/** A folder that changed while it was copied. */
 class Changed extends Error {}
 const tries = 3;
 const identity = (facts: Stats) => `${facts.dev}:${facts.ino}:${facts.ctimeMs}:${facts.size}`;
@@ -228,7 +226,7 @@ async function walkFolder(path: string, visit: (rel: string, at: string) => Prom
     for (const entry of found) {
       const name = join(rel, entry.name);
       if (!entry.isDirectory()) {
-        if (!entry.name.endsWith(".partial")) await visit(name, within(held, entry.name));
+        if (!entry.name.endsWith(partialSuffix)) await visit(name, within(held, entry.name));
         continue;
       }
       const sub = await open(within(held, entry.name), directory).catch((err: NodeJS.ErrnoException) => {
@@ -424,8 +422,21 @@ async function discard(path: string) {
   await rmdir(path).catch((err: NodeJS.ErrnoException) => ["ENOENT", "ENOTDIR", "ENOTEMPTY"].includes(err.code!) ? undefined : Promise.reject(err));
 }
 
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Where a folder is staged and set aside beside itself, named so a later restore finds what a crash left. */
-const leftOver = (name: string) => new RegExp(`^\\.${name}\\.(restore|old)-[0-9a-f-]{36}$`);
+const leftOver = (name: string) => new RegExp(`^\\.${escapeRegex(name)}\\.(restore|old)-[0-9a-f-]{36}$`);
+
+async function writeStagedEntry(dir: string, destPath: string, entry: Entry, flags: number | string): Promise<void> {
+  const file = await open(destPath, flags, 0o600);
+  try {
+    await file.writeFile(createReadStream(join(dir, entry.name)));
+    await file.chown(entry.uid, entry.gid);
+    await file.chmod(entry.mode);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
 
 /**
  * Writes the backup's copy of a folder beside it, each file with its recorded mode and owner and each directory with
@@ -447,15 +458,7 @@ async function stageFolder(dir: string, folder: Folder & { dir: NonNullable<Fold
       const rel = relative(folder.path, entry.path);
       for (let up = dirname(rel); up !== "."; up = dirname(up)) dirs.add(up);
       await mkdir(within(held, dirname(rel)), { recursive: true, mode: 0o700 });
-      const file = await open(within(held, rel), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      try {
-        await file.writeFile(createReadStream(join(dir, entry.name)));
-        await file.chown(entry.uid, entry.gid);
-        await file.chmod(entry.mode);
-        await file.sync();
-      } finally {
-        await file.close();
-      }
+      await writeStagedEntry(dir, within(held, rel), entry, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW);
     }
     for (const rel of dirs) {
       const sub = await open(within(held, rel), directory);
@@ -494,7 +497,7 @@ async function swapFolder(path: string, stage: string | null) {
   if (moved) await discard(aside);
 }
 
-export interface Restored {
+interface Restored {
   manifest: Manifest;
   /** The folders a backup taken before backups held them leaves as they are. */
   untouched: string[];
@@ -541,16 +544,8 @@ export async function restore(options: { root: string; name: string; unitState: 
     for (const entry of files) {
       // Opened with wx beside the target and renamed over it, so a link left at the target is replaced, never followed.
       const partial = join(dirname(entry.path), `.${basename(entry.path)}.restore-${randomUUID()}`);
-      const file = await open(partial, "wx", 0o600);
       staged.push({ entry, partial });
-      try {
-        await file.writeFile(createReadStream(join(dir, entry.name)));
-        await file.chown(entry.uid, entry.gid);
-        await file.chmod(entry.mode);
-        await file.sync();
-      } finally {
-        await file.close();
-      }
+      await writeStagedEntry(dir, partial, entry, "wx");
     }
     for (const folder of manifest.folders ?? []) {
       const { dir: facts } = folder;

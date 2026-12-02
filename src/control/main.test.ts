@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -397,5 +397,6 @@ test("control.json probeKeyFile distributes the probe key to joining nodes and r
 
   const leaky = join(dir, "world-readable-key");
   await writeFile(leaky, `${key}\n`, { mode: 0o644 });
+  await chmod(leaky, 0o644);
   await assert.rejects(controlPlaneOf(t, { ...today, probeKeyFile: leaky }), /mode 644.*chmod o-rwx/);
 });
