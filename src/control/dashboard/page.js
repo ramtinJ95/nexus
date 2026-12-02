@@ -108,13 +108,13 @@ function patchBlocks(region, fresh) {
  * that line among them. A stream's first frame is the region whole and a poll leaves a streamed region alone, so the
  * region is as the stream's frames left it.
  */
-function spliceBlocks(region, [drop, blocks]) {
+function spliceBlocks(region, drop, blocks) {
   const came = [...parsed(blocks).childNodes];
   servedBlocks.splice(-drop, drop, ...came.map(blockKey));
   while (drop--) region.lastChild.remove();
   region.append(...came);
-  // So a whole frame that matches what the region held before the splice still replaces it.
-  served.set(region.id, servedBlocks.join(""));
+  // So the next whole frame is compared block by block, and one that matches what the region held before still replaces it.
+  served.delete(region.id);
   // More than the closing line came.
   if (came.length > 1) arrived();
 }
@@ -267,9 +267,11 @@ export function follow(url) {
       // Parsed and serialized as the poll's regions are, so an unchanged region compares equal.
       swap([[convo, serialized(frame.convo)]]);
     } else if (frame.splice !== undefined) {
-      // A region with fewer blocks than the frame drops is not as the frames left it, so it comes whole from a stream opened again.
-      if (servedBlocks.length < frame.splice[0]) return source.close(), follow(url);
-      patching([convo], () => spliceBlocks(convo, frame.splice));
+      // A splice drops at least the closing line. A region with fewer nodes than it drops is not as the frames left it,
+      // so it comes whole from a stream opened again.
+      const [drop, blocks] = frame.splice;
+      if (drop < 1 || convo.childNodes.length < drop) return source.close(), follow(url);
+      patching([convo], () => spliceBlocks(convo, drop, blocks));
     } else if (frame.grow !== undefined) {
       const slots = convo.querySelectorAll(grow.slots);
       const restoreScroll = anchor();

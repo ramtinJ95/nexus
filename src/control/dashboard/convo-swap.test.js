@@ -226,7 +226,7 @@ test("a whole frame that matches the region before a splice replaces what the sp
   assert.deepEqual(convo.childNodes.map((n) => n.textContent), ["first reply", "\n"], "the queued message the server no longer shows is gone");
 });
 
-test("a splice frame the region does not match opens the stream again, which sends the region whole", () => {
+test("a splice frame the region does not match, or that drops nothing, opens the stream again, which sends the region whole", () => {
   send({ convo: `<div class="msg">first reply</div>`, shows: "k15" });
   const before = [...convo.childNodes];
   const source = sources.at(-1);
@@ -235,4 +235,10 @@ test("a splice frame the region does not match opens the stream again, which sen
   assert.equal(source.readyState, EventSource.CLOSED, "the stream is closed");
   assert.notEqual(sources.at(-1), source, "and another opened");
   assert.equal(sources.at(-1).url, source.url);
+
+  const reopened = sources.at(-1);
+  send({ splice: [0, `<div class="msg">next</div>\n`], shows: "k19" });
+  assert.deepEqual(convo.childNodes, before, "a splice that drops nothing, not even the closing line, is left out too");
+  assert.equal(reopened.readyState, EventSource.CLOSED);
+  assert.notEqual(sources.at(-1), reopened);
 });
