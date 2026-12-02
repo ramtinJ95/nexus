@@ -9,8 +9,9 @@
  * does not parse, a receive-pack command list it cannot walk. The prototype in interrogate/guard-github/ showed why a
  * list of forbidden operations is not enough: GitHub has more ways to land a change than such a list holds.
  */
-import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
-import { Kind, parse, type ArgumentNode, type DocumentNode, type SelectionSetNode, type ValueNode } from "graphql";
+import { brotliDecompressSync, createBrotliDecompress, createGunzip, createInflate, gunzipSync, inflateSync } from "node:zlib";
+import type { Transform } from "node:stream";
+import type { ArgumentNode, DocumentNode, SelectionSetNode, ValueNode } from "graphql";
 import type { HttpHooks } from "@earendil-works/gondolin";
 import type { BootSpec } from "./contracts.ts";
 
@@ -91,10 +92,11 @@ type Allowed = ({ rest: string } | { graphql: string } | { git: string } | { dow
  */
 export type GithubGuard = NonNullable<BootSpec["githubGuard"]>;
 
-export interface GuardRequest { method: string; url: URL; headers: Headers; body: Buffer }
+/** `body` reads the request's body, which only a decision that depends on it does. */
+export interface GuardRequest { method: string; url: URL; headers: Headers; body(): Promise<Buffer> }
 
 /** Why the guard refuses the request, or null when it passes. Only for a host `guarded` names. */
-export function refusal(request: GuardRequest, guard: GithubGuard): string | null {
+export async function refusal(request: GuardRequest, guard: GithubGuard): Promise<string | null> {
 	const method = request.method.toUpperCase();
 	if (overrideHeaders.some((name) => request.headers.has(name))) return "a method override header";
 	const path = normalPath(request.url.pathname);
@@ -106,9 +108,9 @@ export function refusal(request: GuardRequest, guard: GithubGuard): string | nul
 	if (method === "GET" || method === "HEAD") return null;
 	if (guard.readOnly === true && path !== "/graphql") return `${method} ${path}, and a template build only reads GitHub`;
 	if ([...request.url.searchParams.keys()].length > 0) return "a write with query parameters";
-	const body = readJsonBody(request, true);
+	const body = await readJsonBody(request, true);
 	if (typeof body === "string") return body;
-	if (path === "/graphql") return graphqlRefusal(body, guard.readOnly === true ? noMutations : mutations);
+	if (path === "/graphql") return await graphqlRefusal(body, guard.readOnly === true ? noMutations : mutations);
 	const row = rest.find((r) => r.method === method && r.route.test(path));
 	if (row === undefined) return `${method} ${path} is not on the allow-list`;
 	return eventRefusal(row.check, body?.["event"], `the review event ${String(body?.["event"])}`);
@@ -119,15 +121,17 @@ const guarded = (host: string) => /(?:^|\.)github\.com\.?$/.test(host);
 
 /**
  * The request hook. A refused request gets a 403 that names the guard and the reason, and one line in the pylon's
- * controller log. A passed one is rebuilt from the body the guard read, without `Expect`, since Gondolin 0.13.0
- * answers 502 to `Expect: 100-continue` and curl adds it to a body over 1 MiB.
+ * controller log. A passed one whose body the decision never read, such as a read or a fetch's pack request, goes on
+ * as it came. One whose body was read is rebuilt from it, and so is one with `Expect`, which is dropped, since
+ * Gondolin 0.13.0 answers 502 to `Expect: 100-continue` and curl adds it to a body over 1 MiB.
  */
 export function githubGuardHook(guard: GithubGuard, log: (line: string) => void = console.error): NonNullable<HttpHooks["onRequest"]> {
 	return async (request) => {
 		const url = new URL(request.url);
 		if (!guarded(url.hostname.toLowerCase())) return undefined;
-		const body = Buffer.from(await request.arrayBuffer());
-		const reason = refusal({ method: request.method, url, headers: request.headers, body }, guard);
+		let read: Promise<Buffer> | undefined;
+		const body = () => (read ??= request.arrayBuffer().then((bytes) => Buffer.from(bytes)));
+		const reason = await refusal({ method: request.method, url, headers: request.headers, body }, guard);
 		if (reason !== null) {
 			log(`${guardName} refused ${request.method} ${url.hostname}${url.pathname}: ${reason}`);
 			return new Response(JSON.stringify({ message: `${guardName} refused this request: ${reason}`, guard: guardName, reason }), {
@@ -135,9 +139,11 @@ export function githubGuardHook(guard: GithubGuard, log: (line: string) => void 
 				headers: { "content-type": "application/json" },
 			});
 		}
+		if (read === undefined && !request.headers.has("expect")) return undefined;
+		const bytes = await body();
 		const headers = new Headers(request.headers);
 		headers.delete("expect");
-		return new Request(request.url, { method: request.method, headers, ...body.length > 0 && !["GET", "HEAD"].includes(request.method.toUpperCase()) ? { body } : {} });
+		return new Request(request.url, { method: request.method, headers, ...bytes.length > 0 && !["GET", "HEAD"].includes(request.method.toUpperCase()) ? { body: bytes } : {} });
 	};
 }
 
@@ -191,12 +197,14 @@ const bodyDecoders = new Map<string, (b: Buffer) => Buffer>([
 	["br", (b) => brotliDecompressSync(b, { maxOutputLength: maxDecodedBodyBytes })],
 ]);
 
-function decodedBody(request: GuardRequest): Buffer | null {
-	const encoding = (request.headers.get("content-encoding") ?? "identity").trim().toLowerCase();
-	const decode = bodyDecoders.get(encoding);
+const encodingOf = (request: GuardRequest) => (request.headers.get("content-encoding") ?? "identity").trim().toLowerCase();
+
+async function decodedBody(request: GuardRequest): Promise<Buffer | null> {
+	const decode = bodyDecoders.get(encodingOf(request));
 	if (decode === undefined) return null;
+	const body = await request.body();
 	try {
-		return request.body.length === 0 ? request.body : decode(request.body);
+		return body.length === 0 ? body : decode(body);
 	} catch {
 		return null;
 	}
@@ -247,23 +255,31 @@ function eventRefusal(check: Check | undefined, event: unknown, what: string): s
 }
 
 /**
+ * GraphQL's parser, loaded by the first GraphQL request rather than by every pylon's controller as it starts. Its AST
+ * kinds are compared as the strings they are, such as "Field", since `Kind` would load the module too.
+ */
+let graphqlLoad: Promise<typeof import("graphql/language")> | undefined;
+const graphqlLanguage = () => (graphqlLoad ??= import("graphql/language"));
+
+/**
  * Every operation in the document, not only the one `operationName` picks, with fragments expanded and each argument
  * resolved against the variables and their defaults. A query passes. A mutation passes when every root field is a row.
  */
-function graphqlRefusal(body: Record<string, unknown> | undefined, allowed: ReadonlyMap<string, Check | undefined>): string | null {
+async function graphqlRefusal(body: Record<string, unknown> | undefined, allowed: ReadonlyMap<string, Check | undefined>): Promise<string | null> {
 	if (typeof body?.["query"] !== "string") return "a GraphQL body without a query string";
 	const variables = body["variables"] ?? {};
 	if (typeof variables !== "object" || Array.isArray(variables)) return "GraphQL variables that are not an object";
+	const { parse } = await graphqlLanguage();
 	let doc: DocumentNode;
 	try {
 		doc = parse(body["query"]);
 	} catch (error) {
 		return `the GraphQL document does not parse: ${(error as Error).message}`;
 	}
-	const names = doc.definitions.flatMap((d) => (d.kind === Kind.FRAGMENT_DEFINITION ? [`fragment ${d.name.value}`] : d.kind === Kind.OPERATION_DEFINITION && d.name !== undefined ? [`operation ${d.name.value}`] : []));
+	const names = doc.definitions.flatMap((d) => (d.kind === "FragmentDefinition" ? [`fragment ${d.name.value}`] : d.kind === "OperationDefinition" && d.name !== undefined ? [`operation ${d.name.value}`] : []));
 	const twice = names.find((name, i) => names.indexOf(name) !== i);
 	if (twice !== undefined) return `the GraphQL document defines the ${twice} twice`;
-	const fragments = new Map(doc.definitions.flatMap((d) => (d.kind === Kind.FRAGMENT_DEFINITION ? [[d.name.value, d.selectionSet] as const] : [])));
+	const fragments = new Map(doc.definitions.flatMap((d) => (d.kind === "FragmentDefinition" ? [[d.name.value, d.selectionSet] as const] : [])));
 	try {
 		return mutationRefusal(doc, fragments, variables as Record<string, unknown>, allowed);
 	} catch (error) {
@@ -273,7 +289,7 @@ function graphqlRefusal(body: Record<string, unknown> | undefined, allowed: Read
 
 function mutationRefusal(doc: DocumentNode, fragments: ReadonlyMap<string, SelectionSetNode>, variables: Record<string, unknown>, allowed: ReadonlyMap<string, Check | undefined>): string | null {
 	for (const op of doc.definitions) {
-		if (op.kind !== Kind.OPERATION_DEFINITION || op.operation === "query") continue;
+		if (op.kind !== "OperationDefinition" || op.operation === "query") continue;
 		if (op.operation !== "mutation") return `a GraphQL ${op.operation}`;
 		// No prototype, so a variable named constructor or toString is only ever what the request gave or its default.
 		const vars: Record<string, unknown> = Object.assign(Object.create(null), variables);
@@ -297,8 +313,8 @@ function mutationRefusal(doc: DocumentNode, fragments: ReadonlyMap<string, Selec
 
 function rootFields(set: SelectionSetNode, fragments: ReadonlyMap<string, SelectionSetNode>, seen: Set<string>): { name: string; arguments: readonly ArgumentNode[] }[] {
 	return set.selections.flatMap((s) => {
-		if (s.kind === Kind.FIELD) return [{ name: s.name.value, arguments: s.arguments ?? [] }];
-		if (s.kind === Kind.INLINE_FRAGMENT) return rootFields(s.selectionSet, fragments, seen);
+		if (s.kind === "Field") return [{ name: s.name.value, arguments: s.arguments ?? [] }];
+		if (s.kind === "InlineFragment") return rootFields(s.selectionSet, fragments, seen);
 		const spread = fragments.get(s.name.value);
 		if (spread === undefined || seen.has(s.name.value)) return [];
 		seen.add(s.name.value);
@@ -315,32 +331,31 @@ function argumentsOf(args: readonly { name: { value: string }; value: ValueNode 
 
 function valueOf(node: ValueNode, vars: Record<string, unknown>): unknown {
 	switch (node.kind) {
-		case Kind.VARIABLE:
+		case "Variable":
 			return Object.hasOwn(vars, node.name.value) ? vars[node.name.value] : undefined;
-		case Kind.OBJECT:
+		case "ObjectValue":
 			return argumentsOf(node.fields, vars);
-		case Kind.LIST:
+		case "ListValue":
 			return node.values.map((v) => valueOf(v, vars));
-		case Kind.NULL:
+		case "NullValue":
 			return null;
-		case Kind.INT:
-		case Kind.FLOAT:
+		case "IntValue":
+		case "FloatValue":
 			return Number(node.value);
 		default:
 			return node.value;
 	}
 }
 
-function githubRefusal(method: string, path: string, request: GuardRequest, guard: GithubGuard): string | null {
-	if (gitLfs.test(path)) return guard.readOnly === true ? lfsDownloadRefusal(method, path, request) : "Git LFS, which the guard does not pass, so a repository's LFS objects neither download nor upload";
+async function githubRefusal(method: string, path: string, request: GuardRequest, guard: GithubGuard): Promise<string | null> {
+	if (gitLfs.test(path)) return guard.readOnly === true ? await lfsDownloadRefusal(method, path, request) : "Git LFS, which the guard does not pass, so a repository's LFS objects neither download nor upload";
 	const row = github.find((r) => r.method === method && r.route.test(path));
 	if (row === undefined) return `${method} ${path} on github.com is not git over HTTPS or a download on the allow-list`;
 	if (row.check === "push" && guard.readOnly === true) return "a push, and a template build only reads GitHub";
 	if (row.check === "service") return /^git-(upload|receive)-pack$/.test(request.url.searchParams.get("service") ?? "") ? null : "a ref list for no git service";
 	if (row.check !== "push") return null;
 	if (guard.defaultBranch === null) return "this pylon booted before Nexus told the guard its project's default branch, so it cannot tell a push to it from another. Start a new thread";
-	const bytes = decodedBody(request);
-	const commands = bytes === null ? null : pushedRefs(bytes);
+	const commands = await pushCommands(request);
 	if (commands === null) return "the push's command list cannot be read";
 	const same = (ref: string) => ref.normalize("NFC").toLowerCase();
 	const branch = same(`refs/heads/${guard.defaultBranch}`);
@@ -349,10 +364,10 @@ function githubRefusal(method: string, path: string, request: GuardRequest, guar
 	return deleted === undefined ? null : `a push that deletes ${deleted.ref}`;
 }
 
-function readJsonBody(request: GuardRequest, allowEmpty: true): Record<string, unknown> | undefined | string;
-function readJsonBody(request: GuardRequest, allowEmpty: false): Record<string, unknown> | string;
-function readJsonBody(request: GuardRequest, allowEmpty: boolean): Record<string, unknown> | undefined | string {
-	const bytes = decodedBody(request);
+function readJsonBody(request: GuardRequest, allowEmpty: true): Promise<Record<string, unknown> | undefined | string>;
+function readJsonBody(request: GuardRequest, allowEmpty: false): Promise<Record<string, unknown> | string>;
+async function readJsonBody(request: GuardRequest, allowEmpty: boolean): Promise<Record<string, unknown> | undefined | string> {
+	const bytes = await decodedBody(request);
 	if (bytes === null) return "the body's encoding cannot be read";
 	// Every charset the header names, inside a quoted parameter too, so no reading of it can find another one.
 	const charset = [...(request.headers.get("content-type") ?? "").matchAll(/charset\s*=\s*"?([^";\s]*)/gi)].map((m) => m[1]!.toLowerCase()).find((c) => c !== "utf-8" && c !== "utf8");
@@ -367,37 +382,97 @@ function readJsonBody(request: GuardRequest, allowEmpty: boolean): Record<string
 }
 
 /** A template build's Git LFS: only the batch request of a download, which names the objects a checkout fetches. */
-function lfsDownloadRefusal(method: string, path: string, request: GuardRequest): string | null {
+async function lfsDownloadRefusal(method: string, path: string, request: GuardRequest): Promise<string | null> {
 	if (method !== "POST" || !gitLfsBatch.test(path)) return `Git LFS ${method} ${path}, and a template build passes only the batch request of a download`;
-	const body = readJsonBody(request, false);
+	const body = await readJsonBody(request, false);
 	if (typeof body === "string") return body;
 	return body["operation"] === "download" ? null : `a Git LFS ${String(body["operation"])}, and a template build only downloads`;
 }
+
+type Pushed = { ref: string; deletes: boolean };
 
 /**
  * The refs a git-receive-pack request updates: its pkt-line commands, `<old> <new> <ref>`, the first one followed by
  * NUL and the capabilities, up to the flush packet before the pack. Shallow lines may come first. A ref name is UTF-8,
  * as git writes it. Null for anything else, a signed push's certificate and a name that is not UTF-8 included.
  */
-export function pushedRefs(body: Buffer): { ref: string; deletes: boolean }[] | null {
-	const refs: { ref: string; deletes: boolean }[] = [];
-	for (let i = 0; i + 4 <= body.length; ) {
-		const head = body.subarray(i, i + 4).toString("latin1");
-		if (!/^[0-9a-f]{4}$/i.test(head)) return null;
-		const length = parseInt(head, 16);
-		if (length === 0) return refs;
-		if (length < 5 || i + length > body.length) return null;
-		let line: string;
-		try {
-			line = utf8.decode(body.subarray(i + 4, i + length)).split("\0")[0]!.replace(/\n$/, "");
-		} catch {
-			return null;
+export function pushedRefs(body: Buffer): Pushed[] | null {
+	return commandReader()(body) ?? null;
+}
+
+/**
+ * Reads a push's commands as their bytes arrive: the refs once the flush packet has come, null for anything
+ * `pushedRefs` refuses, and undefined while it needs more. Only a line not yet whole is kept between calls.
+ */
+function commandReader(): (bytes: Buffer) => Pushed[] | null | undefined {
+	const refs: Pushed[] = [];
+	let pending: Buffer = Buffer.alloc(0);
+	return (bytes) => {
+		const body = pending.length === 0 ? bytes : Buffer.concat([pending, bytes]);
+		let i = 0;
+		while (i + 4 <= body.length) {
+			const head = body.subarray(i, i + 4).toString("latin1");
+			if (!/^[0-9a-f]{4}$/i.test(head)) return null;
+			const length = parseInt(head, 16);
+			if (length === 0) return refs;
+			if (length < 5) return null;
+			if (i + length > body.length) break;
+			let line: string;
+			try {
+				line = utf8.decode(body.subarray(i + 4, i + length)).split("\0")[0]!.replace(/\n$/, "");
+			} catch {
+				return null;
+			}
+			i += length;
+			if (/^shallow [0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(line)) continue;
+			const command = /^([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) (refs\/\S+)$/.exec(line);
+			if (command === null) return null;
+			refs.push({ ref: command[3]!, deletes: /^0+$/.test(command[2]!) });
 		}
-		i += length;
-		if (/^shallow [0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(line)) continue;
-		const command = /^([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) (refs\/\S+)$/.exec(line);
-		if (command === null) return null;
-		refs.push({ ref: command[3]!, deletes: /^0+$/.test(command[2]!) });
-	}
-	return null;
+		pending = body.subarray(i);
+		return undefined;
+	};
+}
+
+/**
+ * The most of a compressed push the guard inflates looking for the flush packet. The commands come before the pack,
+ * and one per ref is about a hundred bytes, so this is tens of thousands of refs. A push whose commands run past it is
+ * refused, as one past `maxDecodedBodyBytes` always was.
+ */
+const maxPushCommandBytes = 4 * 1024 * 1024;
+const pushInflaters = new Map<string, () => Transform>([
+	["gzip", createGunzip],
+	["x-gzip", createGunzip],
+	["deflate", createInflate],
+	["br", createBrotliDecompress],
+]);
+
+/**
+ * The refs a push updates, as `pushedRefs` reads them, from a body in any encoding the guard reads. A compressed one
+ * is inflated only until its flush packet, so the pack after it, which can be many MiB, is never inflated.
+ */
+async function pushCommands(request: GuardRequest): Promise<Pushed[] | null> {
+	const encoding = encodingOf(request);
+	if (encoding === "identity" || encoding === "") return pushedRefs(await request.body());
+	const inflater = pushInflaters.get(encoding)?.();
+	if (inflater === undefined) return null;
+	const body = await request.body();
+	const read = commandReader();
+	let inflated = 0;
+	return await new Promise((resolve) => {
+		const settle = (refs: Pushed[] | null) => {
+			inflater.destroy();
+			resolve(refs);
+		};
+		inflater.on("data", (chunk: Buffer) => {
+			inflated += chunk.length;
+			const refs = read(chunk);
+			if (refs !== undefined) settle(refs);
+			else if (inflated > maxPushCommandBytes) settle(null);
+		});
+		inflater.on("error", () => settle(null));
+		// The body ended before its flush packet.
+		inflater.on("end", () => settle(null));
+		inflater.end(body);
+	});
 }
