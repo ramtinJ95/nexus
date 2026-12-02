@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { connect, createServer as createNetServer, type AddressInfo } from "node:net";
-import type { LiveHash, NodeName, PylonId, TailnetNodeId } from "../ids.ts";
+import { pipeline } from "node:stream/promises";
+import { Readable } from "node:stream";
+import { isBundleId, type LiveHash, type NodeName, type PortableArtifactId, type PylonId, type TailnetNodeId } from "../ids.ts";
+import type { HashedManifest } from "./images.ts";
 import { encodeSubmitReply, parseJobEnvelope, parseSubmitReply } from "./jobs.ts";
 import { brokenCauses, parseProbeEvent, probeContract, type BrokenCause } from "./observations.ts";
 import {
@@ -13,7 +17,7 @@ import {
 } from "./commands.ts";
 import { notAnswering, parseStreamRequest } from "./streams.ts";
 import { probeErrorCodes, ProbeHttpError, verifyPeer, type ProbeError } from "./http.ts";
-import { parseArtifactManifest } from "./artifacts.ts";
+import { artifactHeaders, artifactResponse, fetchArtifact, parseArtifactManifest } from "./artifacts.ts";
 import { connectProbe } from "./client.ts";
 import { deadPort, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 
@@ -516,4 +520,100 @@ test("a call whose kept connection the probe closed before answering goes again 
   await client.wakeDeployer();
   assert.equal(connections.length, 3);
   assert.equal(asked, 3, "whois once for each new connection");
+});
+
+/**
+ * A peer probe's GET /v1/artifacts/{id}, answered through artifactResponse from `archive()`, or, as a probe from before
+ * zstd, with the archive as it is whatever the request asks. `seen` keeps each request's Accept-Encoding and each
+ * response's Content-Encoding and the bytes the wire carried.
+ */
+async function artifactPeer(t: import("node:test").TestContext, archive: () => Readable, legacy = false) {
+  const seen: { accept: string | undefined; encoding: string | undefined; wire: number }[] = [];
+  const server = createServer((req, res) => {
+    const id = decodeURIComponent(new URL(req.url!, "http://peer").pathname.split("/").at(-1)!) as PortableArtifactId;
+    const manifest = (isBundleId(id) ? { id, sha256: hex, bytes: 1, builtAt: "2027-01-01T00:00:00Z" } : { ...templateManifest, id }) as unknown as HashedManifest;
+    const { headers, body } = legacy ? { headers: artifactHeaders(manifest), body: archive() } : artifactResponse(req.headers, manifest, archive());
+    const entry = { accept: req.headers["accept-encoding"], encoding: headers["content-encoding"], wire: 0 };
+    seen.push(entry);
+    res.writeHead(200, headers);
+    body.on("data", (chunk: Buffer) => { entry.wire += chunk.length; });
+    pipeline(body, res).catch(() => undefined);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const peerId = "nPEER" as TailnetNodeId;
+  const fetchFrom = async (artifact: PortableArtifactId) => {
+    const copy = await fetchArtifact({ host: "127.0.0.1", port: (server.address() as AddressInfo).port }, artifact, hex, { whois: async () => peerId, peers: [peerId] }, AbortSignal.timeout(10_000));
+    assert.ok("stream" in copy);
+    return copy;
+  };
+  return { seen, fetchFrom };
+}
+
+const hashedTemplate = { ...templateManifest, id: template } as unknown as HashedManifest;
+const compressible = () => Buffer.from("a sparse disk is mostly zeros and text\n".repeat(64 * 1024));
+
+test("a copy of an image or template goes zstd-compressed between probes that know zstd, and reads back as the archive's own bytes", async (t) => {
+  const archive = compressible();
+  const { seen, fetchFrom } = await artifactPeer(t, () => Readable.from([archive]));
+  const copy = await fetchFrom(template as PortableArtifactId);
+  assert.deepEqual(Buffer.concat(await copy.stream.toArray()), archive);
+  assert.equal(copy.manifest.sha256, hex);
+  assert.deepEqual(seen.map(({ accept, encoding }) => [accept, encoding]), [["zstd", "zstd"]]);
+  assert.ok(seen[0]!.wire < archive.length / 20, `the wire carried ${seen[0]!.wire} bytes of a ${archive.length}-byte archive`);
+});
+
+test("a bundle, gzip already, goes as it is, and is not asked for compressed", async (t) => {
+  const archive = compressible();
+  const { seen, fetchFrom } = await artifactPeer(t, () => Readable.from([archive]));
+  const copy = await fetchFrom("bnd-0123456789ab" as PortableArtifactId);
+  assert.deepEqual(Buffer.concat(await copy.stream.toArray()), archive);
+  assert.deepEqual(seen.map(({ accept, encoding, wire }) => [accept, encoding, wire]), [[undefined, undefined, archive.length]]);
+});
+
+test("a probe from before zstd answers with the archive as it is, which a new probe reads as before, and a request without zstd gets it so", async (t) => {
+  const archive = compressible();
+  const old = await artifactPeer(t, () => Readable.from([archive]), true);
+  assert.deepEqual(Buffer.concat(await (await old.fetchFrom(template as PortableArtifactId)).stream.toArray()), archive);
+  assert.deepEqual(old.seen.map(({ accept, encoding }) => [accept, encoding]), [["zstd", undefined]]);
+  for (const accept of [undefined, "gzip, br", "zstd;q=0"]) {
+    const { headers, body } = artifactResponse(accept === undefined ? {} : { "accept-encoding": accept }, hashedTemplate, Readable.from([archive]));
+    assert.equal(headers["content-encoding"], undefined, String(accept));
+    assert.deepEqual(Buffer.concat(await body.toArray()), archive);
+  }
+});
+
+test("an archive that fails mid-copy breaks the zstd copy off with an error on both sides, and so does a corrupt zstd body", async (t) => {
+  // Bytes zstd cannot shrink, so the headers and a first part reach the fetching probe before the archive fails.
+  const failing = () => {
+    let sent = false;
+    return new Readable({
+      read() {
+        if (sent) return;
+        sent = true;
+        this.push(randomBytes(1 << 20));
+        setTimeout(() => this.destroy(new Error("tar exited 2")), 50);
+      },
+    });
+  };
+  const { headers, body } = artifactResponse({ "accept-encoding": "zstd" }, hashedTemplate, failing());
+  assert.equal(headers["content-encoding"], "zstd");
+  await assert.rejects(body.toArray(), /tar exited 2/, "the sending probe's body fails with the archive's error");
+  const archive = new Readable({ read() {} });
+  artifactResponse({ "accept-encoding": "zstd" }, hashedTemplate, archive).body.destroy();
+  await new Promise((closed) => archive.once("close", closed));
+  assert.equal(archive.destroyed, true, "a body destroyed first, as when the peer goes, destroys the archive, which stops tar");
+  const { fetchFrom } = await artifactPeer(t, failing);
+  const copy = await fetchFrom(template as PortableArtifactId);
+  await assert.rejects(copy.stream.toArray(), "the fetching probe's copy breaks off rather than ending as if complete");
+
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { ...artifactHeaders(hashedTemplate), "content-encoding": "zstd" });
+    res.end(Buffer.from("not zstd at all"));
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const corrupt = await fetchArtifact({ host: "127.0.0.1", port: (server.address() as AddressInfo).port }, template as PortableArtifactId, hex, { whois: async () => "nPEER" as TailnetNodeId, peers: ["nPEER" as TailnetNodeId] }, AbortSignal.timeout(10_000));
+  assert.ok("stream" in corrupt);
+  await assert.rejects(corrupt.stream.toArray());
 });

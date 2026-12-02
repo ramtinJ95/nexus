@@ -110,7 +110,9 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
         await deps.hold(artifact);
         const held = await deps.backend.artifacts.manifest(artifact);
         if (held !== null) {
-          if (held.sha256 !== job.sha256) throw new JobFailure("invalid", `this node holds ${artifact} with sha256 ${held.sha256}, and the job asks for ${job.sha256}`);
+          // A template this node built names no sha256 until an export hashes it, so it is exported for that alone.
+          const sha256 = held.sha256 ?? await deps.backend.artifacts.export(artifact).then(({ manifest, stream }) => { stream.destroy(); return manifest.sha256; });
+          if (sha256 !== job.sha256) throw new JobFailure("invalid", `this node holds ${artifact} with sha256 ${sha256}, and the job asks for ${job.sha256}`);
           return;
         }
         const copy = await deps.fetchPeer(job.from, artifact, job.sha256, signal);

@@ -347,7 +347,10 @@ test("fetch-artifact copies the image and the template to a peer, which verifies
     assert.deepEqual(await manifestOn("b", fixture.image), await manifestOn("a", fixture.image));
     await fixture.checkImageCopy();
   }
-  await succeeded("b", { kind: "fetch-artifact", artifact: built, from: nodes.a, sha256: (await manifestOn("a", built)).sha256 });
+  // A template's build hashes nothing, so its sha256 is what its first export computes.
+  const exported = await fixture.backends.a.artifacts.export(built);
+  exported.stream.destroy();
+  await succeeded("b", { kind: "fetch-artifact", artifact: built, from: nodes.a, sha256: exported.manifest.sha256 });
   assert.ok((await held("b")).includes(built));
   assert.deepEqual(await manifestOn("b", built), await manifestOn("a", built));
 });

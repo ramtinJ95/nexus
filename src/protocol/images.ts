@@ -189,7 +189,11 @@ export interface TemplateManifest {
   key: TemplateKey;
   commit: string; // the checkout setup ran on. A pylon booted from the template checks out its own commit
   builtAt: string;
-  sha256: string; // of the archive peers fetch, artifactArchive in src/image/artifacts.ts
+  /**
+   * Of the archive peers fetch, artifactArchive in src/image/artifacts.ts. A build publishes none: a template boots only
+   * on the node that built it, so hashing its whole disk would only delay its first start. Its first export adds it.
+   */
+  sha256?: string;
 }
 /**
  * bundle.json in a bundle's artifact directory, beside bundle.json.gz, the gzipped SetupBundle a pylon's boot unpacks.
@@ -201,5 +205,6 @@ export interface BundleManifest {
   bytes: number; // of bundle.json.gz
   builtAt: string;
 }
-/** What a peer sends ahead of an artifact's archive. */
 export type ArtifactManifest = ImageManifest | TemplateManifest | BundleManifest;
+/** What a peer sends ahead of an artifact's archive, which always names the sha256 the archive hashes to. */
+export type HashedManifest = ArtifactManifest & { sha256: string };

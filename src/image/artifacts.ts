@@ -1,8 +1,11 @@
 /**
  * Streamed copies between the nodes broke off in S7, so a copy is verified before anything uses it. import
  * stages the whole stream in a file, checks its sha256 against the manifest, and only then unpacks it and
- * renames it in. A crash leaves only <id>.partial, <id>.partial.archive or .<id>.dropping, and only while
- * the ID is not held, so the job's retry runs again and its publish, import or drop removes them.
+ * renames it in. A crash leaves only <id>.partial, <id>.partial.archive, .<id>.dropping or .<id>.hashed, and only
+ * while the ID is not held, so the job's retry runs again and its publish, import or drop removes them.
+ *
+ * A template boots only on the node that built it, so its publish hashes nothing, and its archive is hashed on its
+ * first export, or on an import that must compare it, which then writes the sha256 into its manifest.
  */
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -13,10 +16,10 @@ import { PassThrough, Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { JobFailure } from "../protocol/jobs.ts";
-import type { ArtifactManifest, BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
+import type { ArtifactManifest, BundleManifest, HashedManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { readJson } from "../node-base/json-file.ts";
 import { keyedSerialQueue } from "../single-flight.ts";
-import { type BundleId, type ImageId, isBundleId, isImageId, isPortableArtifactId, type PortableArtifactId } from "../ids.ts";
+import { type BundleId, type ImageId, isBundleId, isImageId, isPortableArtifactId, isTemplateId, type PortableArtifactId } from "../ids.ts";
 import { parseArtifactManifest } from "../protocol/artifacts.ts";
 
 const execFileAsync = promisify(execFile);
@@ -93,8 +96,9 @@ export interface ArtifactDirectory {
    * completes. The directory is then given the manifest and renamed in. A fill that fails leaves nothing.
    */
   publish<I extends PortableArtifactId>(id: I, fill: (dir: string) => Promise<Omit<ManifestOf<I>, "id" | "sha256">>, signal: AbortSignal): Promise<ManifestOf<I>>;
-  export(id: PortableArtifactId): Promise<{ manifest: ArtifactManifest; stream: Readable }>;
-  /** Holding the artifact already is a no-op, as long as the sha256 agrees. */
+  /** The manifest always names the archive's sha256, which a template's first export computes and keeps. */
+  export(id: PortableArtifactId): Promise<{ manifest: HashedManifest; stream: Readable }>;
+  /** Holding the artifact already is a no-op, as long as the sha256 agrees. A manifest that names no sha256 is refused. */
   import(manifest: ArtifactManifest, stream: Readable, signal: AbortSignal, options?: ImportOptions): Promise<void>;
   /** Refuses while anything in `dependents` is named. Absent: no-op. */
   drop(id: PortableArtifactId, dependents: readonly string[]): Promise<void>;
@@ -111,11 +115,14 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
   const partialOf = (id: PortableArtifactId) => `${path(id)}.partial`;
   const archiveOf = (id: PortableArtifactId) => `${partialOf(id)}.archive`;
   const doomedOf = (id: PortableArtifactId) => join(root, `.${checked(id)}.dropping`);
-  /** What a crash in a publish, an import or a drop of `id` left. */
+  // Outside the artifact's directory, which its archive is every file of.
+  const hashedOf = (id: PortableArtifactId) => join(root, `.${checked(id)}.hashed`);
+  /** What a crash in a publish, an import, a drop or a hash of `id` left. */
   const sweep = async (id: PortableArtifactId) => {
     await rm(partialOf(id), { recursive: true, force: true });
     await rm(archiveOf(id), { force: true });
     await rm(doomedOf(id), { recursive: true, force: true });
+    await rm(hashedOf(id), { force: true });
   };
   const writing = keyedSerialQueue<PortableArtifactId>();
   const serial = <T>(id: PortableArtifactId, work: () => Promise<T>) => writing.run(id, work);
@@ -128,6 +135,16 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
     const parsed = parseArtifactManifest(value);
     if (parsed.id !== id) throw new Error(`${path(id)} holds the manifest of ${parsed.id}`);
     return parsed as ManifestOf<I>;
+  }
+
+  /** A held manifest with its sha256: a template's first is hashed here and written aside, then renamed over the old. Only under serial(id). */
+  async function hashedHeld(held: ArtifactManifest): Promise<HashedManifest> {
+    if (held.sha256 !== undefined) return held as HashedManifest;
+    const { id } = held;
+    const hashed = { ...held, sha256: await sha256Of(codecOf(id).pack(path(id), manifestFileOf(id))) };
+    await writeFile(hashedOf(id), `${JSON.stringify(hashed, null, 2)}\n`, { mode: 0o600 });
+    await rename(hashedOf(id), join(path(id), manifestFileOf(id)));
+    return hashed;
   }
 
   return {
@@ -153,7 +170,7 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
       await mkdir(partial, { recursive: true, mode: 0o700 });
       try {
         const unhashed = await fill(partial);
-        const published = { ...unhashed, id, sha256: await sha256Of(codecOf(id).pack(partial, manifestFileOf(id), signal)) } as ManifestOf<typeof id>;
+        const published = (isTemplateId(id) ? { ...unhashed, id } : { ...unhashed, id, sha256: await sha256Of(codecOf(id).pack(partial, manifestFileOf(id), signal)) }) as ManifestOf<typeof id>;
         await writeManifest(partial, published);
         await rename(partial, path(id));
         return published;
@@ -163,9 +180,15 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
     }),
 
     async export(id) {
-      const held = await manifest(id);
+      let held: ArtifactManifest | null = await manifest(id);
+      if (held?.sha256 === undefined) {
+        held = await serial(id, async () => {
+          const unhashed = await manifest(id);
+          return unhashed === null ? null : hashedHeld(unhashed);
+        });
+      }
       if (held === null) throw new JobFailure("artifact-missing", `this node holds no ${id}`);
-      return { manifest: held, stream: codecOf(id).pack(path(id), manifestFileOf(id)) };
+      return { manifest: held as HashedManifest, stream: codecOf(id).pack(path(id), manifestFileOf(id)) };
     },
 
     import(incoming, stream, signal, options) {
@@ -173,11 +196,16 @@ export function artifactDirectory(root: string, codec: ArtifactCodec): ArtifactD
       stream.on("error", () => undefined);
       return serial(incoming.id, async () => {
         const { id } = incoming;
+        if (incoming.sha256 === undefined) {
+          stream.destroy();
+          throw new JobFailure("invalid", `the manifest of ${id} names no sha256, so its copy cannot be verified`);
+        }
         await sweep(id);
-        const held = await manifest(id);
-        if (held !== null) {
+        const unhashed = await manifest(id);
+        if (unhashed !== null) {
           if (options?.onDuplicate === "drain") stream.resume();
           else stream.destroy();
+          const held = await hashedHeld(unhashed);
           if (held.sha256 !== incoming.sha256) throw new JobFailure("invalid", `this node holds ${id} with sha256 ${held.sha256}, not ${incoming.sha256}`);
           return;
         }
