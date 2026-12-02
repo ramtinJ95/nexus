@@ -31,9 +31,9 @@ export function cleanupPass({ registry, probes, log, now = Date.now }: {
       current: registry.images.currentImage(),
       previous: registry.images.previousImage(),
       operated: registry.images.imageOperation()?.image ?? null,
-      boots: registry.threads.pylonsWithThreadsOn(node).flatMap(({ pylon, thread }) => {
+      boots: registry.threads.pylonsWithStatusOn(node).flatMap(({ pylon, status }) => {
         const listed = record?.observation?.pylons.some((p) => p.pylonId === pylon.pylonId) ?? false;
-        const starting = !listed && isOpenStatus(thread.status);
+        const starting = !listed && isOpenStatus(status);
         if (!listed && !starting) return [];
         return [{ pylon: pylon.pylonId, image: pylon.boot.image, template: starting && pylon.firstBoot.kind === "template" ? pylon.firstBoot.template : null }];
       }),
@@ -94,15 +94,19 @@ export function cleanupPass({ registry, probes, log, now = Date.now }: {
     }
   }
 
-  async function pass() {
-    for (const { name } of registry.nodes.nodes()) {
-      try {
-        for (const q of registry.questions.nodeQuestions(name)) await deleteArtifacts(name, q);
-        await ask(name);
-      } catch (err) {
-        log(`${name}: cleanup: ${(err as Error).message}`);
-      }
+  /** One node's cleanup. Each step catches its own failure, so a node's error ends neither its next step nor another node's. */
+  async function passOn(name: NodeName) {
+    try {
+      for (const q of registry.questions.nodeQuestions(name)) await deleteArtifacts(name, q);
+      await ask(name);
+    } catch (err) {
+      log(`${name}: cleanup: ${(err as Error).message}`);
     }
+  }
+
+  /** Every node at once, so a slow probe holds up only its own node's cleanup. */
+  async function pass() {
+    await Promise.allSettled(registry.nodes.nodes().map(({ name }) => passOn(name)));
   }
   const passes = singleFlight(pass);
 

@@ -6,7 +6,7 @@
  */
 import { X509Certificate } from "node:crypto";
 import { createSecureContext } from "node:tls";
-import { request } from "node:http";
+import { Agent, request } from "node:http";
 import { isIPv6, type Socket } from "node:net";
 import { BodyTooLarge, readBody } from "./request-body.ts";
 import type { TailnetNodeId } from "../ids.ts";
@@ -55,23 +55,40 @@ function hostPort(address: string, port: number): string {
   return isIPv6(ip) ? `[${ip}]:${port}` : `${ip}:${port}`;
 }
 
-/** A GET over tailscaled's Unix socket. `what` names the request in its errors: an answer over `limit` characters, or none within `timeoutMs`. */
+/**
+ * The connections every LocalAPI call of the process shares, so a whois per request reuses one rather than opening
+ * tailscaled's socket each time. The agent unrefs an idle connection, so a process with nothing else to do still
+ * exits, and drops one idle for `localApiIdleMs`, since tailscaled keeps an idle connection open for good.
+ */
+const localApiIdleMs = 30_000;
+const localApi = new Agent({ keepAlive: true, maxSockets: 16, timeout: localApiIdleMs });
+
+/**
+ * A GET over tailscaled's Unix socket. `what` names the request in its errors: an answer over `limit` characters, or none
+ * within `timeoutMs`. A GET whose kept connection was reset before any answer, as one tailscaled closed when it
+ * restarted, is sent again, since a GET may run twice: each reset connection leaves the pool, so the tries end.
+ */
 function localApiGet(socketPath: string, path: string, what: string, limit: number, timeoutMs?: number): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
-    // tailscaled refuses LocalAPI requests with any other Host, as a DNS rebinding defence.
-    const req = request({ socketPath, method: "GET", path, headers: { host: "local-tailscaled.sock" } }, (res) => {
-      readBody(res, limit).then((body) => resolve({ status: res.statusCode ?? 0, body }), (err: Error) => {
-        const error = err instanceof BodyTooLarge ? new Error(`tailscaled ${what} response too large`) : err;
-        req.destroy(error);
-        reject(error);
+    const send = () => {
+      let answered = false;
+      // tailscaled refuses LocalAPI requests with any other Host, as a DNS rebinding defence.
+      const req = request({ socketPath, method: "GET", path, agent: localApi, headers: { host: "local-tailscaled.sock" } }, (res) => {
+        answered = true;
+        readBody(res, limit).then((body) => resolve({ status: res.statusCode ?? 0, body }), (err: Error) => {
+          const error = err instanceof BodyTooLarge ? new Error(`tailscaled ${what} response too large`) : err;
+          req.destroy(error);
+          reject(error);
+        });
       });
-    });
-    if (timeoutMs !== undefined) {
-      const deadline = setTimeout(() => req.destroy(new Error(`tailscaled ${what} request timed out`)), timeoutMs);
-      req.on("close", () => clearTimeout(deadline));
-    }
-    req.on("error", reject);
-    req.end();
+      if (timeoutMs !== undefined) {
+        const deadline = setTimeout(() => req.destroy(new Error(`tailscaled ${what} request timed out`)), timeoutMs);
+        req.on("close", () => clearTimeout(deadline));
+      }
+      req.on("error", (err: NodeJS.ErrnoException) => req.reusedSocket && !answered && (err.code === "ECONNRESET" || err.code === "EPIPE") ? send() : reject(err));
+      req.end();
+    };
+    send();
   });
 }
 

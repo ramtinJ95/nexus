@@ -323,3 +323,31 @@ test("a report freezes the clock so a health sample cannot expire between decisi
   assert.equal(report.nodes[0]!.memory!.availableGiB, 1);
   assert.deepEqual(report.nearest, { node: "a", missingGiB: 4 });
 });
+/** The fake registry, counting each read of a node's pylons by what it reads. */
+function countingRegistry(nodes: FakeNode[]) {
+  const registry = fakeRegistry(nodes);
+  const reads = { withThreads: 0, withStatus: 0, held: 0 };
+  const threads = registry.threads;
+  return {
+    reads,
+    registry: {
+      ...registry,
+      threads: {
+        pylonsWithThreadsOn: (name: NodeName) => { reads.withThreads++; return threads.pylonsWithThreadsOn(name); },
+        pylonsWithStatusOn: (name: NodeName) => { reads.withStatus++; return threads.pylonsWithStatusOn(name); },
+        pylonsWithHeldThreadsOn: (name: NodeName) => { reads.held++; return threads.pylonsWithHeldThreadsOn(name); },
+      },
+    },
+  };
+}
+
+test("weighing a node short of memory reads its pylons once, and says how short it is as the placement report does", () => {
+  const nodes: FakeNode[] = ["a", "b", "c", "d"].map((name, i) => ({ name, total: 32, committed: 20, free: 3 + i, pylons: [{ id: `${name}1`, memoryGiB: 4, residentGiB: 2 }] }));
+  const { registry, reads } = countingRegistry(nodes);
+  const { nearest, weighed } = weighNodes(registry, need(6));
+  assert.ok(weighed.every((w) => "refused" in w), JSON.stringify(weighed));
+  assert.deepEqual(reads, { withThreads: 4, withStatus: 0, held: 4 }, "each node's pylons once, with no second weighing for its shortfall");
+  const report = placementReport(fakeRegistry(nodes), need(6));
+  assert.deepEqual(nearest, report.nearest);
+  assert.equal(nearest!.missingGiB, 6 - report.nodes.find((n) => n.node === nearest!.node)!.memory!.maxMemoryGiB);
+});

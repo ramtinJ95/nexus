@@ -134,12 +134,13 @@ export function memoryShort(registry: WeighingRegistry, name: NodeName, need: Ne
   const never = tooSmall(o.capacity, need);
   if (never !== null) return { why: never, frees: false };
   // Apart from the image, secrets and disk weigh asks for first, which a named start may still lack.
-  const { left, pending } = roomLeft(registry, name, o, o.capacity, need.resources);
+  const placed = registry.threads.pylonsWithThreadsOn(name);
+  const { left, pending } = roomLeft(registry, name, o, o.capacity, need.resources, placed);
   const held = heldRoom(registry, name, registry.now());
   pending.memoryGiB -= held;
   left.memoryGiB += held;
-  const tight = memoryTight(registry, name, o, o.capacity, need, left, pending);
-  return tight === null ? null : { why: `${tight}; ${shortfallText({ node: name, missingGiB: need.resources.memoryGiB - nodeMemoryAdmission(registry, node!)!.maxMemoryGiB })}`, frees: true };
+  const tight = memoryTight(registry, name, o, o.capacity, need, left, pending, placed.map(({ pylon }) => pylon));
+  return tight.why === null ? null : { why: `${tight.why}; ${shortfallText({ node: name, missingGiB: need.resources.memoryGiB - tight.maxMemoryGiB })}`, frees: true };
 }
 
 /** Why the node could never hold the pylon's memory, however much frees there, or null. */
@@ -171,8 +172,6 @@ export function wakeShort(registry: WakeRegistry, p: StoredPylon, o: NodeObserva
 /** `short` marks a node that refused the pylon for its room alone. */
 function weigh(registry: WeighingRegistry, node: NodeRecord, need: Need): Weighed | { node: NodeName; refused: string; short: true; missingGiB: number } {
   const refused = (why: string): Weighed => ({ node: node.name, refused: why });
-  const short = (why: string) => ({ node: node.name, refused: why, short: true as const,
-    missingGiB: need.resources.memoryGiB - nodeMemoryAdmission(registry, node)!.maxMemoryGiB });
   const o = node.observation;
   if (node.state !== "online" || o === null) return refused("is offline");
   const { capacity: c } = o;
@@ -189,36 +188,40 @@ function weigh(registry: WeighingRegistry, node: NodeRecord, need: Need): Weighe
   const never = tooSmall(c, need);
   if (never !== null) return refused(never);
   if (disks !== undefined && need.resources.diskGiB + keptFreeGiB(disks.totalGiB) > disks.totalGiB) return refused(`has ${gib(disks.totalGiB)} GiB on the filesystem of its pylons' disks, too little for a ${need.resources.diskGiB} GiB pylon disk and the ${gib(keptFreeGiB(disks.totalGiB))} GiB it keeps free`);
-  const { left, pending } = roomLeft(registry, node.name, o, c, need.resources);
+  const placed = registry.threads.pylonsWithThreadsOn(node.name);
+  const { left, pending } = roomLeft(registry, node.name, o, c, need.resources, placed);
   const held = heldRoom(registry, node.name, registry.now());
   pending.memoryGiB -= held;
   left.memoryGiB += held;
   // Disk frees only as pylons are deleted, not as they pause, so a node short of it is no wait for room, even short of memory too.
   const disk = diskShort(c, left, need.resources);
   if (disk !== null) return refused(disk);
-  const tight = memoryTight(registry, node.name, o, c, need, left, pending);
-  return tight !== null ? short(tight) : { node: node.name, left };
+  const tight = memoryTight(registry, node.name, o, c, need, left, pending, placed.map(({ pylon }) => pylon));
+  return tight.why === null ? { node: node.name, left } : { node: node.name, refused: tight.why, short: true, missingGiB: need.resources.memoryGiB - tight.maxMemoryGiB };
 }
 
 /**
  * Why the node is short of memory for the pylon once `left` and `pending` count it, by its commitments or, with a fresh
- * health read, by its host's free memory, or null. It lowers `left.memoryGiB` to what the free memory leaves.
+ * health read, by its host's free memory, or null, with the most memory a new pylon may have there, as
+ * nodeMemoryAdmission gives it once `pending` has the held room taken off. It lowers `left.memoryGiB` to what the free
+ * memory leaves. `placed` is the node's pylons, which roomLeft read.
  */
-function memoryTight(registry: WeighingRegistry, node: NodeName, o: NodeObservation, c: NodeCapacity, need: Need, left: Room, pending: Room): string | null {
+function memoryTight(registry: WeighingRegistry, node: NodeName, o: NodeObservation, c: NodeCapacity, need: Need, left: Room, pending: Room, placed: readonly StoredPylon[]): { why: string | null; maxMemoryGiB: number } {
+  const free = freeMemory(registry, node, o, c, registry.now(), placed);
+  const { maxMemoryGiB } = memoryBudget(c, free, pending.memoryGiB, 0);
+  const tight = (why: string) => ({ why, maxMemoryGiB });
   const committed = `${gib(c.committedMemoryGiB + pending.memoryGiB)} of ${gib(c.memoryGiB)} GiB of memory committed`;
-  if (c.committedMemoryGiB + pending.memoryGiB > c.memoryGiB) return `is overcommitted, with ${committed}`;
-  if (left.memoryGiB < 0) return `has ${committed}, and the pylon needs ${need.resources.memoryGiB}`;
-  const free = freeMemory(registry, node, o, c, registry.now());
+  if (c.committedMemoryGiB + pending.memoryGiB > c.memoryGiB) return tight(`is overcommitted, with ${committed}`);
+  if (left.memoryGiB < 0) return tight(`has ${committed}, and the pylon needs ${need.resources.memoryGiB}`);
   // With no fresh reading of its free memory, the node is weighed by its commitments alone.
   if (free !== null) {
-    const budget = memoryBudget(c, free, pending.memoryGiB, 0);
-    if (need.resources.memoryGiB > budget.maxMemoryGiB) {
+    if (need.resources.memoryGiB > maxMemoryGiB) {
       const less = [free.untouchedGiB > 0 && `${gib(free.untouchedGiB)} GiB its pylons have yet to touch`, pending.memoryGiB > 0 && `${gib(pending.memoryGiB)} GiB for pylons about to boot there`].filter((s) => s !== false);
-      return `has ${gib(free.availableGiB)} GiB of memory free${less.length > 0 ? `, less ${less.join(" and ")}` : ""}, and the pylon needs ${need.resources.memoryGiB} GiB with ${memoryHeadroomGiB} GiB to spare`;
+      return tight(`has ${gib(free.availableGiB)} GiB of memory free${less.length > 0 ? `, less ${less.join(" and ")}` : ""}, and the pylon needs ${need.resources.memoryGiB} GiB with ${memoryHeadroomGiB} GiB to spare`);
     }
     left.memoryGiB = Math.min(left.memoryGiB, free.availableGiB - free.untouchedGiB - pending.memoryGiB - need.resources.memoryGiB);
   }
-  return null;
+  return { why: null, maxMemoryGiB };
 }
 
 /**

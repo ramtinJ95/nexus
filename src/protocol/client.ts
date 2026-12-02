@@ -16,8 +16,9 @@ import { parseCommandResult, type CommandResult, type PylonCommand } from "./com
 import { clientByteStream, streamAnswerMs, streamPath, type ByteStream } from "./streams.ts";
 import { parseArtifactManifest } from "./artifacts.ts";
 import { artifactUsageSchema, dropReplySchema, type ArtifactUsage, type DropReply, type DropRequest } from "./cleanup.ts";
-import { gitReadReplySchema, probePort, probeRoutes, type ProbeRoute } from "./routes.ts";
+import { gitReadReplySchema, probeKeepAliveMs, probePort, probeRoutes, type ProbeRoute } from "./routes.ts";
 import { routePath } from "../util/route-path.ts";
+import { perSocket } from "../util/per-socket.ts";
 import { isProbeError, probeError, ProbeHttpError, text, verifyPeer, type Whois } from "./http.ts";
 
 /**
@@ -89,21 +90,37 @@ const requestTimeoutMs = 10_000;
 const dropTimeoutMs = 120_000;
 /** A command answers only when it is done: an exec of up to 60 s, or a session open that waits for its agent. */
 const commandTimeoutMs = 90_000;
+/** How long a call's connection waits idle for the next call: a second short of the probe's, so the probe never closes one as it is reused. */
+const pooledMs = probeKeepAliveMs - 1_000;
+
+/** A connection the probe closed while it sat idle, found as a call reused it. */
+const isReset = (err: NodeJS.ErrnoException) => err.code === "ECONNRESET" || err.code === "EPIPE";
 
 /** `whois` is the local tailscaled's, or a test's fake. `port` exists so tests can run a probe on a free loopback port. */
 export function connectProbe(node: NodeName, tailnetHost: string, expected: TailnetNodeId, options: { whois: Whois; port?: number; streamTimeoutMs?: number }): ProbeClient {
   // Plain HTTP, because WireGuard already encrypts the link. The identity check is whois on the socket we got.
   const port = options.port ?? probePort;
   const { whois } = options;
-  const agent = new Agent({ keepAlive: false });
+  // The calls share kept-alive connections, so a pass's calls to a node open one or two rather than one each. The agent
+  // unrefs an idle one, so a process with nothing else to do still exits. observe and stream hold theirs open for
+  // good, so each opens its own.
+  const agent = new Agent({ keepAlive: true, timeout: pooledMs });
+  /** whois of each connection's peer: the node at the other end of a connection never changes while it is open. */
+  const peerOf = perSocket<TailnetNodeId | null>();
   const streamTimeoutMs = options.streamTimeoutMs ?? streamAnswerMs;
   /** Why the last snapshot was refused, until one at or above the contract arrives. */
   let older: string | null = null;
 
-  /** A silent socket for `requestTimeoutMs` fails the call as unreachable. Observe lifts the limit once its stream starts. */
-  function open(method: ProbeRoute["method"], path: string, body: string | null, signal?: AbortSignal, timeoutMs = requestTimeoutMs, contentType = "application/json"): Promise<IncomingMessage> {
+  /**
+   * A silent socket for `timeoutMs` fails the call as unreachable. Observe lifts the limit once its stream starts, on a
+   * connection of its own, as `pooled` false gives it. A call whose kept connection the probe reset before it answered
+   * is sent again on another, unless it is a POST whose request went out: only a GET or a PUT may run twice.
+   */
+  function open(method: ProbeRoute["method"], path: string, body: string | null, { signal, timeoutMs = requestTimeoutMs, contentType = "application/json", pooled = true }: { signal?: AbortSignal; timeoutMs?: number; contentType?: string; pooled?: boolean } = {}): Promise<IncomingMessage> {
     return new Promise((resolve, reject) => {
-      const req = request({ host: tailnetHost, port, method, path, agent, timeout: timeoutMs, ...(signal ? { signal } : {}) }, (res) => {
+      let answered = false;
+      const req = request({ host: tailnetHost, port, method, path, agent: pooled ? agent : false, timeout: timeoutMs, ...(signal ? { signal } : {}) }, (res) => {
+        answered = true;
         if (res.statusCode === 403) {
           res.destroy();
           return reject(statusError(method, path, 403, ""));
@@ -111,7 +128,12 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
         resolve(res);
       });
       req.on("timeout", () => req.destroy(new Error(`no answer within ${timeoutMs} ms`)));
-      req.on("error", (err) => reject(signal?.aborted || isProbeError(err) ? err : probeError("unreachable", `${node}: ${err.message}`)));
+      req.on("error", (err: NodeJS.ErrnoException) => {
+        if (req.reusedSocket && !answered && !signal?.aborted && isReset(err) && (method !== "POST" || !req.writableEnded)) {
+          return resolve(open(method, path, body, { ...signal ? { signal } : {}, timeoutMs, contentType, pooled }));
+        }
+        reject(signal?.aborted || isProbeError(err) ? err : probeError("unreachable", `${node}: ${err.message}`));
+      });
       if (body !== null) req.setHeader("content-type", contentType);
       // A body can be a secret, so not even the request line goes out until whois names the connected peer.
       req.once("socket", (socket) => {
@@ -121,7 +143,7 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
   }
 
   function verifyExpected(socket: Socket, what: "connection" | "stream"): Promise<void> {
-    return verifyPeer(socket, whois, (id) => id === expected, `${node}: the ${what} closed before whois`, (id, at) => `${node}: ${at} is tailnet node ${id ?? "unknown"}, expected ${expected}`);
+    return verifyPeer(socket, (address, port) => peerOf(socket, () => whois(address, port)), (id) => id === expected, `${node}: the ${what} closed before whois`, (id, at) => `${node}: ${at} is tailnet node ${id ?? "unknown"}, expected ${expected}`);
   }
 
   function statusError(method: string, path: string, status: number, body: string, conflict?: "not-running"): ProbeHttpError {
@@ -138,7 +160,7 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
   }
 
   async function call(method: ProbeRoute["method"], path: string, body: string | null = null, timeoutMs = requestTimeoutMs, contentType?: string): Promise<Reply> {
-    const res = await open(method, path, body, undefined, timeoutMs, contentType);
+    const res = await open(method, path, body, { timeoutMs, ...contentType === undefined ? {} : { contentType } });
     try {
       return { method, path, status: res.statusCode ?? 0, body: await text(res) };
     } catch (err) {
@@ -169,7 +191,7 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
     async *observe(signal) {
       const { method } = probeRoutes.observe;
       const path = routePath(probeRoutes.observe);
-      const res = await open(method, path, null, signal);
+      const res = await open(method, path, null, { signal, pooled: false });
       if (res.statusCode !== 200) expectStatus({ method, path, status: res.statusCode ?? 0, body: await text(res) }, 200);
       // The first snapshot arrives with the headers. After that, events can be a minute apart.
       res.socket.setTimeout(0);
@@ -228,7 +250,7 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
       const { method, upgrade } = probeRoutes.stream;
       const path = streamPath(pylonId, argv);
       return new Promise((resolve, reject) => {
-        const req = request({ host: tailnetHost, port, method, path, agent, timeout: streamTimeoutMs, headers: { connection: "upgrade", upgrade } });
+        const req = request({ host: tailnetHost, port, method, path, agent: false, timeout: streamTimeoutMs, headers: { connection: "upgrade", upgrade } });
         let sent = false;
         req.once("finish", () => { sent = true; });
         req.on("upgrade", (_res, socket, head) => {

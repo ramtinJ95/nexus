@@ -5,7 +5,8 @@ import type { Registry } from "./registry.ts";
 import type { StoredThread, Thread } from "./thread-store.ts";
 import type { ThreadId } from "../ids.ts";
 import { wasRead, type PrWatchState, type WatchedPr } from "./pr-watch-store.ts";
-import { scopedFlight } from "../single-flight.ts";
+import { scopedFlight, serialQueue } from "../single-flight.ts";
+import { boundedMap } from "../bounded-map.ts";
 import { senders } from "./agent-protocol.ts";
 import { commentCap, pushedBranches, watchStopped } from "./pr-watch-model.ts";
 import { deliverDurable } from "./durable-message.ts";
@@ -21,6 +22,8 @@ export function summaryOf(body: string): string {
   const line = paragraph.replace(/\s+/g, " ");
   return line.length > 400 ? `${line.slice(0, 399)}…` : line;
 }
+/** How many threads a pass reads at once. Their reads of one pull request or branch are shared, and GitHub's rate limit counts each once. */
+const threadsAtOnce = 6;
 const empty = (): PrWatchState => ({ links: [], commentWakes: 0, pending: null, error: null });
 /** An open PR the watch linked but has not read yet. */
 const unread = (repo: string, number: number): WatchedPr => ({ repo, number, title: "", url: "", state: "open", checks: "none", review: "none", conflict: null });
@@ -45,6 +48,11 @@ export function prWatcher(options: {
   }
   let started = 0;
   let finished = 0;
+  /**
+   * The links `linked` hears of, one at a time, though a pass reads several threads at once: two threads on one branch
+   * link the same PR, and the review loop checks it has no review before it starts one, after awaits of its own.
+   */
+  const linking = serialQueue();
   /** The pull requests a transcript names that merged before the watch linked them, which only a queued thread's wait reads again. */
   const mergedUnlinked = new Set<string>();
   /**
@@ -122,6 +130,19 @@ export function prWatcher(options: {
     };
     const watched = registry.threads.storedThreads({ status: openStatuses });
     const repoOf = (t: StoredThread) => githubRepo(registry.projects.project(t.project)?.repoUrl ?? null);
+    /** Each branch the watched threads of a repository pushed, with the threads that pushed it, read once a pass first asks. */
+    const pushers = new Map<string, ReadonlyMap<string, readonly ThreadId[]>>();
+    function pushedIn(repo: string): ReadonlyMap<string, readonly ThreadId[]> {
+      const known = pushers.get(repo);
+      if (known !== undefined) return known;
+      const branches = new Map<string, ThreadId[]>();
+      for (const other of watched) {
+        if (repoOf(other) !== repo) continue;
+        for (const branch of pushedBranches(registry, other.id)) branches.set(branch, [...branches.get(branch) ?? [], other.id]);
+      }
+      pushers.set(repo, branches);
+      return branches;
+    }
     /**
      * The open pull requests a builder's Claude opened, as its transcript records, that no branch of its checkout led
      * to: one pushed through GitHub's API, or from another clone, leaves the checkout no branch it pushed. A reviewer,
@@ -141,29 +162,32 @@ export function prWatcher(options: {
         const { pr, detail } = await poll(repo, number);
         if (pr.state === "merged") mergedUnlinked.add(key);
         if (pr.state === "closed" || (pr.state === "merged" && !merged)) continue;
-        if (watched.some((other) => other.id !== t.id && repoOf(other) === repo && pushedBranches(registry, other.id).includes(detail.branch))) continue;
+        if ((pushedIn(repo).get(detail.branch) ?? []).some((other) => other !== t.id)) continue;
         if ((await find(repo, detail.branch, pr.state === "open" ? "open" : "all")).includes(number)) numbers.push(number);
       }
       return numbers;
     }
     if (only === null) for (const id of named.keys()) if (!watched.some((t) => t.id === id)) named.delete(id);
     const waitedOn = [...awaited].filter((id) => !watched.some((t) => t.id === id)).flatMap((id) => registry.threads.thread(id) ?? []);
-    for (const t of [...watched, ...waitedOn]) {
-      if (only !== null && !only.has(t.id)) continue;
+    /**
+     * One thread's pull requests, read and delivered. Threads are read a few at a time, so a pass over many waits on
+     * GitHub for a few rounds rather than one per thread. Each settles itself, failing into its own state.
+     */
+    async function watch(t: StoredThread): Promise<void> {
       // A reviewer checks out the builder's branch, so its outputs would link it to the PR it reviews.
       const role = threadRole(registry, t);
-      if (role === "reviewer") continue;
+      if (role === "reviewer") return;
       // Before the state is read, so the watch's own save keeps what it records.
       const settled = !awaited.has(t.id) || await settle(t, role === "builder").then(() => true, () => false);
       // Never include transport errors: a fetch implementation may put authorization headers in them.
       if (!settled) failed(t.id, "PR watch could not read the pull requests a queued thread waits for; it will retry.");
-      if (!isOpenStatus(t.status)) continue;
+      if (!isOpenStatus(t.status)) return;
       const state = registry.prWatches.prWatch(t.id) ?? empty();
       try {
-        if (state.pending) { await deliver(t.id, state); continue; }
-        if (watchStopped(state)) continue;
+        if (state.pending) { await deliver(t.id, state); return; }
+        if (watchStopped(state)) return;
         const repo = githubRepo(registry.projects.project(t.project)?.repoUrl ?? null);
-        if (repo === null) continue;
+        if (repo === null) return;
         const found = await Promise.all(pushedBranches(registry, t.id).map((branch) => find(repo, branch, "open")));
         const pushed = found.flat();
         // A closed link is asked about again, since the pull request may have been reopened.
@@ -204,8 +228,9 @@ export function prWatcher(options: {
           if (events.length) news.push(`#${link.pr.number} ${link.pr.title} — ${link.pr.url}\n${events.join("\n\n")}`);
         }
         // An archive can race any GitHub await. Keep the cursor unchanged until the thread is eligible again.
-        if (!isOpenStatus(registry.threads.thread(t.id)?.status)) continue;
-        for (const pr of fresh) await options.linked?.(registry.threads.thread(t.id)!, pr);
+        if (!isOpenStatus(registry.threads.thread(t.id)?.status)) return;
+        const current = registry.threads.thread(t.id)!;
+        for (const pr of fresh) await linking.run(async () => options.linked?.(current, pr));
         if (settled) state.error = null;
         if (news.length) {
           state.commentWakes = nonComment ? 0 : state.commentWakes + 1;
@@ -217,6 +242,7 @@ export function prWatcher(options: {
         failed(t.id, "PR watch could not read GitHub or deliver its message; it will retry.");
       }
     }
+    await boundedMap([...watched, ...waitedOn].filter((t) => only === null || only.has(t.id)), threadsAtOnce, watch);
     if (pass !== null) finished = pass;
   }
   const ticks = scopedFlight(tick);
