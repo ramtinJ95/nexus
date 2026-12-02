@@ -6,14 +6,14 @@ import type { NodeName, Person, TailnetNodeId, ThreadId } from "../../ids.ts";
 import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
 import type { QueuedRecord } from "../queue-store.ts";
 import type { Registry } from "../registry.ts";
-import { ownerLeft, ownerLeftText, type Thread } from "../thread-store.ts";
+import type { Thread } from "../thread-store.ts";
 import type { ThreadStatus } from "../reconcile.ts";
 import { HttpError } from "../http-error.ts";
 import { answerRefusal, type AnswerRefusal, type Question } from "../questions.ts";
-import { tokenDigest } from "../../protocol/deploy.ts";
+import { bearerDigestMatches } from "../../protocol/deploy.ts";
 import { Refusal } from "../refusal.ts";
 import { noConversation } from "../thread-agent.ts";
-import { landingOff, operator, personOf, solo, type People, type Starter } from "../people.ts";
+import { landingOff, operator, ownerLeft, ownerLeftText, personOf, solo, type People, type Starter } from "../people.ts";
 
 /**
  * Who may call a route: any machine whois names, or the join's whois names, a caller on the allowlist, a person, a
@@ -37,11 +37,12 @@ type RolePolicy = { role: "person" | "deployer" | "control-node"; action: string
  */
 export interface OwnerPolicy { role: "owner"; action: string; admin?: true }
 /** A route that on a shared install only an admin may take. A solo install checks `solo`, the route's policy before people. */
-export interface AdminPolicy { role: "admin"; action: string; solo: RolePolicy }
+interface AdminPolicy { role: "admin"; action: string; solo: RolePolicy }
+export const ownPolicy = (action: string) => ({ role: "person", action }) satisfies Policy;
+export const adminPolicy = (action: string): AdminPolicy => ({ role: "admin", action, solo: { role: "person", action } });
 export const anyAllowed = { role: "allowed" } satisfies Policy;
 
 type AccessRegistry = Pick<Registry, "nodes">;
-/** Who whois names a request's device as, and the roles roleOf gives it. */
 export interface Caller { identity: TailnetIdentity; roles: ReadonlySet<Role> }
 
 /** Whom the control plane trusts beyond its allowlist: the control node, the deployers, and control.json's deploy keys. */
@@ -61,11 +62,11 @@ export function isDeployer(registry: AccessRegistry, deployment: Deployment, cal
   return deployment.deployers.has(caller) && isPerson(registry, deployment, caller);
 }
 function isReporter(registry: AccessRegistry, deployment: Deployment, caller: TailnetNodeId, authorization: string | undefined): boolean {
-  if (!authorization?.startsWith("Bearer ") || authorization.length > 256) return false;
+  if (authorization === undefined || authorization.length > 256) return false;
   const node = registry.nodes.nodeByTailnetId(caller);
   if (node === undefined) return false;
   const key = deployment.keys[caller] ?? node.deployKey;
-  return tokenDigest(authorization.slice(7)) === key;
+  return key != null && bearerDigestMatches(authorization, key);
 }
 
 /** The role a caller must hold before a route says more than that it does not know the caller. */
@@ -185,11 +186,21 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
    */
   const personAs = ({ identity, roles }: Caller): Person | null => !people.shared ? operator : roles.has("person") ? personOf(people, identity)?.person ?? null : null;
 
+  const requirePerson = (caller: Caller, action: string): Person => {
+    const person = personAs(caller);
+    if (person === null) throw new Refusal("forbidden", `only a person in control.json's people may ${action}`);
+    return person;
+  };
+
   /** Who a person's request starts or queues a thread as. On a shared install its owner is the login the person route admitted. */
   function starter(r: Caller & { caller: TailnetNodeId }): Starter {
-    const owner = personAs(r);
-    if (owner === null) throw new Refusal("forbidden", "only a person in control.json's people may start a thread");
-    return { caller: r.caller, owner };
+    return { caller: r.caller, owner: requirePerson(r, "start a thread") };
+  }
+
+  /** Whose thread or queued thread `id` is, or undefined when neither exists. */
+  function threadOwner(id: string): Person | undefined {
+    const found = registry.threads.thread(id as ThreadId) ?? registry.queue.queuedThread(id as ThreadId);
+    return found === undefined ? undefined : found.owner ?? operator;
   }
 
   /**
@@ -198,15 +209,13 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
    */
   function ownerOtherThan(id: string, caller: Caller): Person | null {
     if (!people.shared) return null;
-    const found = registry.threads.thread(id as ThreadId) ?? registry.queue.queuedThread(id as ThreadId);
-    const owner = found === undefined ? null : found.owner ?? operator;
-    return owner === personAs(caller) ? null : owner;
+    const owner = threadOwner(id);
+    return owner === undefined || owner === personAs(caller) ? null : owner;
   }
 
   /** Whether the caller owns thread `id`, as a solo install's one person owns every thread. A read by anyone else wakes nothing. */
   const owns = (id: string, caller: Caller): boolean => ownerOtherThan(id, caller) === null;
 
-  /** Refuses a person who may not take `policy`'s route on thread `id`: anyone but its owner, unless the route admits an admin and the caller is one. */
   function actsOn(id: string, caller: Caller, policy: OwnerPolicy) {
     const owner = ownerOtherThan(id, caller);
     if (owner === null || (policy.admin === true && caller.roles.has("deployer"))) return;
@@ -214,25 +223,30 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
     throw new Refusal("forbidden", `thread ${id} is ${owner}'s, so only ${owner}${policy.admin === true ? " or an admin" : ""} may ${policy.action}`);
   }
 
-  /** Refuses anyone but an admin `policy`'s route on a shared install, where an admin holds what a deployer holds. */
   function administers(caller: Pick<Caller, "roles">, policy: AdminPolicy) {
     if (people.shared && !caller.roles.has("deployer")) throw new Refusal("forbidden", `caller may not ${policy.action}: only an admin may`);
   }
 
-  /** Refuses every landing on a shared install, which never merges, before any role is checked. */
   function refuseLanding() {
     if (people.shared) throw landingOff();
   }
-  /** Refuses a landing a route's body asks for: on a shared install to everyone, and on a solo one to a caller who may not deploy. */
   function lands(r: { roles: ReadonlySet<Role>; caller: TailnetNodeId }) {
     refuseLanding();
-    demand(r.roles, landing, r.caller);
+    demand(r.roles, landing, admittable(r.caller) ? r.caller : null);
+  }
+
+  /** Enforces every check `policy` requires after `admit`: landing, role, thread ownership, and admin status. */
+  function enforce(policy: Policy, r: Caller & { caller: TailnetNodeId }, threadId?: string) {
+    if (policy.lands) refuseLanding();
+    demand(r.roles, policy, admittable(r.caller) ? r.caller : null);
+    if (policy.role === "owner") actsOn(threadId!, r, policy);
+    if (policy.role === "admin") administers(r, policy);
   }
 
   const answerRefusalOf = (caller: Caller, question: Question): AnswerRefusal | null =>
-    answerRefusal(question, { person: caller.roles.has("person"), deployer: caller.roles.has("deployer"), owner: !("thread" in question) || ownerOtherThan(question.thread, caller) === null });
+    answerRefusal(question, { person: caller.roles.has("person"), deployer: caller.roles.has("deployer"), owner: !("thread" in question) || owns(question.thread, caller) });
 
-  return { shared: people.shared, lookup, thread, threadRefusal, guard, current, wakeThread: threadWaker(registry, wake), roleOf, admittable, personAs, starter, owns, actsOn, administers, refuseLanding, lands, answerRefusalOf };
+  return { shared: people.shared, lookup, thread, threadRefusal, guard, current, wakeThread: threadWaker(registry, wake), roleOf, admittable, personAs, requirePerson, starter, threadOwner, owns, actsOn, refuseLanding, lands, enforce, answerRefusalOf };
 }
 export type Access = ReturnType<typeof apiAccess>;
 

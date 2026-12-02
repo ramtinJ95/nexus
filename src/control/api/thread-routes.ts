@@ -1,4 +1,4 @@
-import { operator, type Starter } from "../people.ts";
+import type { Starter } from "../people.ts";
 import type { z } from "zod";
 import { isPipelineRequestId, requestIds, type Person, type ProjectId, type ThreadId } from "../../ids.ts";
 import type { StartKey } from "../start-request.ts";
@@ -82,12 +82,6 @@ export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEnt
   /** Starts in flight by request ID, so a repeat that arrives before the first answers shares it. */
   const starting = new Map<string, { body: string; owner: Person; answer: Promise<Thread | QueuedThread> }>();
 
-  /** Whose thread a start request made, or undefined once retention purged it. */
-  const ownerOf = (id: ThreadId): Person | undefined => {
-    const queued = registry.queue.queuedThread(id);
-    return registry.threads.thread(id)?.owner ?? (queued === undefined ? undefined : queued.owner ?? operator);
-  };
-
   /**
    * A start with a request ID is stored with the thread or queued record it made, so a repeat of the ID answers that
    * thread as it is now and sends an immediate start's first message again, which the harness delivers once. A repeat
@@ -101,7 +95,7 @@ export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEnt
     const key = startKey(requestId, fields);
     const pending = starting.get(requestId);
     const made = registry.threads.startRequest(requestId);
-    const owner = pending?.owner ?? (made === undefined ? undefined : ownerOf(made.thread));
+    const owner = pending?.owner ?? (made === undefined ? undefined : kit.threadOwner(made.thread));
     if (owner !== undefined && owner !== by.owner) {
       throw new Refusal("forbidden", `request ID ${requestId} ${made === undefined ? "is starting a thread" : `started thread ${made.thread}`} of ${owner}'s, so only ${owner} may repeat it. Start a new thread under a new request ID`);
     }

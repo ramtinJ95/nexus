@@ -27,10 +27,9 @@ export type Reply =
   | { status: number; file: Buffer; type: string; cache?: string; stream?: never }
   | { stream(res: ServerResponse): Promise<void> | void; status?: never; file?: never };
 /**
- * `identity` is who owns the caller's device, as whois names it, `roles` what roleOf gives the caller, and `host` its
- * MagicDNS name, which only the join's whois gives.
+ * `identity` is who owns the caller's device, as whois names it, `roles` what roleOf gives the caller, `host` its
+ * MagicDNS name (which only the join's whois gives), and `body` reads up to 1 MiB of JSON or `limit` characters.
  */
-/** `body` reads up to 1 MiB of JSON, or `limit` characters for a route that takes more. */
 interface Request { query: URLSearchParams; body(empty?: unknown, limit?: number): Promise<unknown>; caller: TailnetNodeId; identity: TailnetIdentity; roles: ReadonlySet<Role>; host: string | null }
 export type Route = (match: RegExpExecArray, req: Request) => Reply | Promise<Reply>;
 /** A route any allowed caller or tailnet node changes state with says why it may. */
@@ -64,6 +63,18 @@ export function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
   if (!result.success) throw new HttpError(400, z.prettifyError(result.error));
   return result.data;
+}
+
+/**
+ * Checks that `value` is a plain JSON object containing every `required` key and no key outside `required` + `optional`,
+ * without quoting any key or value in an error (for secret-carrying request bodies).
+ */
+export function isStrictObject(value: unknown, required: readonly string[], optional: readonly string[] = []): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  for (const key of required) if (!Object.hasOwn(value, key)) return false;
+  for (const key of keys) if (!required.includes(key) && !optional.includes(key)) return false;
+  return true;
 }
 
 export interface ApiKit extends Access, PylonAccess, ThreadViews, EventStreams {

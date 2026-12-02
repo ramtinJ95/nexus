@@ -13,7 +13,7 @@ import { prose, inline } from "./markdown.ts";
 import { cleanupCard, judgmentCards, questionCard, landing, nudgeCard, resumeCard } from "./cards.ts";
 import { layout, threadsOf, queuedLook, closedLabel, quietLabel, newProjectButton, foldCap, foldHref, type Shell } from "./shell.ts";
 import { lifeOfThread, roleLine, type Life } from "./lifecycle.ts";
-import { flightLines, flightRows, flightStack, heldLine, inFlight, itemActions, itemBrief, ownCount, ownedBy, ownerAttrs, ownerName, peekKey, peekView } from "./flight.ts";
+import { flightLines, flightRows, flightStack, heldLine, inFlightCounts, itemActions, itemBrief, ownCount, ownLabel, ownedBy, ownerAttrs, ownerName, peekKey, peekView } from "./flight.ts";
 import { lifeTrack } from "./timeline.ts";
 import { findText, found, peekHref, type NoticeAttention } from "./contract.ts";
 
@@ -29,8 +29,7 @@ export function home(c: Context, h: HomeView, dialogs: Pick<Shell, "start" | "ad
   // An item that became a thread is that thread's work, and its card is the thread's.
   const peeked = peek === null ? null : peek.kind === "item" && peek.item.thread !== null ? peek.item.thread : peekKey(peek);
   const carded = peeked !== null && cards.has(peeked);
-  const flying = inFlight(placed);
-  const flyingMine = inFlight(placed, true);
+  const { all: flying, mine: flyingMine } = inFlightCounts(placed);
   const waiting = c.needs.length;
   return layout(c, {
     title: dialogs.start !== undefined ? "Start a thread" : dialogs.addProject === true ? "New project" : "Threads",
@@ -43,7 +42,7 @@ export function home(c: Context, h: HomeView, dialogs: Pick<Shell, "start" | "ad
 <div class="split-peek" id="peek" data-live>${peekView(c, h, carded ? null : peek)}</div>
 <section class="split-flight" id="in-flight" aria-labelledby="flight-h">
 <div class="ov-head flight-head"><h2 id="flight-h">In flight</h2><span class="count" id="flight-n" data-live>${ownCount(flying, flyingMine)}</span>
-${c.mine?.person != null && html`<div class="seg-bar flight-owners" role="radiogroup" aria-label="Whose threads"><label class="seg-tab"><input type="radio" name="flight-owners" value="mine" id="owners-mine" checked>Mine</label><label class="seg-tab"><input type="radio" name="flight-owners" value="all" id="owners-all">Everyone</label></div>
+${c.viewer !== null && html`<div class="seg-bar flight-owners" role="radiogroup" aria-label="Whose threads"><label class="seg-tab"><input type="radio" name="flight-owners" value="mine" id="owners-mine" checked>Mine</label><label class="seg-tab"><input type="radio" name="flight-owners" value="all" id="owners-all">Everyone</label></div>
 `}<div class="seg-bar flight-view" role="radiogroup" aria-label="List the work"><label class="seg-tab"><input type="radio" name="flight-view" value="phase" id="view-phase" checked>By phase</label><label class="seg-tab"><input type="radio" name="flight-view" value="project" id="view-project">By project</label></div></div>
 <div class="flight" id="flight" data-live>${flightStack(placed, peeked)}</div>
 <div class="flight-projects" id="overview" data-live>${overview(c, h)}</div>
@@ -61,16 +60,18 @@ function autoReviewSwitch(c: Context, p: Project): Html {
   const current = p.autoReview?.mode ?? "off";
   const by = p.autoReview == null ? "" : `, set by ${p.autoReview.enabledBy}`;
   return html`<span class="auto-review" role="group" aria-label="Auto review for ${p.id}${by}"><span class="dim">Auto review</span>${autoModes.map(([mode, label]) => {
-  const off = mode !== current && mode !== "off" && c.pylonAgentsOnly;
-  const refused = mode !== current && (mode === "land" || mode === "yolo") && (c.landRefusal === "not a deployer" || c.landRefusal === "landing off");
-  return html`<button type="button" class="btn btn-xs${mode === current ? " btn-primary" : ""}"${act("auto-review")} data-project="${p.id}" data-mode="${mode}" aria-pressed="${mode === current ? "true" : "false"}"${(mode === current || refused || off) && html` disabled`}${(refused || off) && html` title="${off ? "Nexus starts no review on its own on a shared install" : c.landRefusal === "landing off" ? "Nexus never merges on a shared install" : "Landing deploys, so only a deployer may turn it on"}"`}${mode === "yolo" && html` data-confirm="Turn on yolo for project ${p.id}? Nexus then answers each review's holds question with Land for you, waiving every hold the policy lets you waive, reserved paths and data-deleting migrations included, until you switch it off."`}>${label}</button>`;
+  const why = mode === current ? null
+    : mode !== "off" && c.shared ? "Nexus starts no review on its own on a shared install"
+    : (mode === "land" || mode === "yolo") && c.landRefusal === "not a deployer" ? "Landing deploys, so only a deployer may turn it on"
+    : null;
+  return html`<button type="button" class="btn btn-xs${mode === current ? " btn-primary" : ""}"${act("auto-review")} data-project="${p.id}" data-mode="${mode}" aria-pressed="${mode === current ? "true" : "false"}"${(mode === current || why !== null) && html` disabled`}${why !== null && html` title="${why}"`}${mode === "yolo" && html` data-confirm="Turn on yolo for project ${p.id}? Nexus then answers each review's holds question with Land for you, waiving every hold the policy lets you waive, reserved paths and data-deleting migrations included, until you switch it off."`}>${label}</button>`;
 })}</span>`;
 }
 
 /** Threads as a table of what each pylon is asked to be and is. */
 function table(c: Context, offline: ReadonlySet<NodeName>, threads: readonly Thread[]): Html {
   return html`<table class="ov">
-<thead><tr><th>Thread</th>${c.mine !== null && html`<th>Owner</th>`}<th class="wide">Desired</th><th>Observed</th><th class="wide">Node</th><th class="wide">Human</th><th class="wide">Agent</th></tr></thead>
+<thead><tr><th>Thread</th>${c.shared && html`<th>Owner</th>`}<th class="wide">Desired</th><th>Observed</th><th class="wide">Node</th><th class="wide">Human</th><th class="wide">Agent</th></tr></thead>
 <tbody>${threads.map((t) => {
   const r = c.row(t);
   const desired = desiredPhase(t, c.now);
@@ -99,7 +100,7 @@ function overview(c: Context, { offline }: HomeView): Html {
 <div class="ov-head"><h2 id="project-${p.id}">${p.id}</h2><code class="dim">${p.repoUrl ?? "scratch, no remote"}</code>${autoReviewSwitch(c, p)}<a class="btn btn-xs" href="/threads/new?project=${encodeURIComponent(p.id)}" data-start="${p.id}">New thread</a></div>
 ${recent.length > 0 ? table(c, offline, recent) : quiet.length === 0 && html`<p class="empty">No open threads.</p>`}
 ${queued.length > 0 && html`<h3 class="ov-sub">Queued</h3><table class="ov ov-queued">
-<thead><tr><th>Thread</th>${c.mine !== null && html`<th>Owner</th>`}<th>Waits for</th><th class="wide">Node</th></tr></thead>
+<thead><tr><th>Thread</th>${c.shared && html`<th>Owner</th>`}<th>Waits for</th><th class="wide">Node</th></tr></thead>
 <tbody>${queued.map((q) => {
   const [label, tone] = queuedLook(q);
   const owned = ownedBy(c, q.owner);
@@ -122,10 +123,10 @@ ${closed.archived + closed.deleted > 0 && html`<p class="ov-closed" id="closed-$
  * `foldCap` as well, however many newer ones are someone else's, so the Mine switch never hides the fold's every row.
  */
 function quietFold(c: Context, offline: ReadonlySet<NodeName>, project: string, quiet: readonly Thread[]): Html {
-  const person = c.mine?.person ?? null;
+  const person = c.viewer;
   const own = person === null ? quiet : quiet.filter((t) => t.owner === person);
   const listed = new Set([...quiet.slice(0, foldCap), ...own.slice(0, foldCap)]);
-  const label = own === quiet ? quietLabel(quiet) : html`<span class="n-mine">${quietLabel(own)}</span><span class="n-all">${quietLabel(quiet)}</span>`;
+  const label = own === quiet ? quietLabel(quiet) : ownLabel(quietLabel(quiet), quietLabel(own));
   return html`<details class="ov-closed" id="quiet-${project}"${own.length === 0 && " data-theirs"}><summary>${label}</summary>${table(c, offline, quiet.filter((t) => listed.has(t)))}${quiet.length > foldCap && html`<a class="link" href="${foldHref("quiet", project)}">All ${quiet.length} quiet</a>`}</details>`;
 }
 

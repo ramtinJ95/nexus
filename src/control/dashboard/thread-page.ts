@@ -4,7 +4,7 @@
  */
 import { desiredPhase, isOpenStatus } from "../reconcile.ts";
 import { linkedPort } from "../../services-file.ts";
-import { harnessNamed, type SessionHarness } from "../../protocol/agent-kinds.ts";
+import { agentKinds, harnessNamed, type SessionHarness } from "../../protocol/agent-kinds.ts";
 import type { ServerDetail, ThreadDetail } from "../wire.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { Preview, Thread } from "../thread-store.ts";
@@ -90,7 +90,7 @@ ${t.status !== "deleted" && termView(t)}
 <div id="run" data-live>${(open || (t.status === "archived" && run.kind === "parked")) && stateBar(t, run, c.now)}</div>
 <div id="composer" data-live>${composer(d, agent.kind, run, model, read?.kind === "claude" ? read.view : null, c.now)}</div>
 </div>`,
-    inspector: inspector(d, node, c.now, usage, agent.kind === "claude" ? agent.worker.session : null),
+    inspector: inspector(c, d, node, usage, agent.kind === "claude" ? agent.worker.session : null),
   });
 }
 
@@ -210,7 +210,7 @@ const panes = [["changes", "Changes", "changes"], ["previews", "Previews", "glob
  * The inspector's tabs are radios, so the one picked stays picked while the regions under it are swapped, and
  * shows its pane without a script. The Changes pane is filled by client.js, so it is outside every live region.
  */
-function inspector(d: ServerDetail, node: NodeRecord, now: number, usage: UsageTotals, worker: string | null): Html {
+function inspector(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: string | null): Html {
   // The Previews tab counts what its pane lists: the previews and the ports without one.
   const listed = d.previews.length + (d.ports?.filter((l) => l.preview === null).length ?? 0);
   return html`<aside class="inspect" aria-label="Thread details">
@@ -222,11 +222,12 @@ function inspector(d: ServerDetail, node: NodeRecord, now: number, usage: UsageT
 <p class="ch-base dim small" id="changes-base">Since the pylon booted</p>
 <div id="changes-body"><p class="empty">The changes show once the page's script loads.</p></div>
 </section>
-<div class="pane-live" id="inspect" data-live>${inspectorPanes(d, node, now, usage, worker)}</div>
+<div class="pane-live" id="inspect" data-live>${inspectorPanes(c, d, node, usage, worker)}</div>
 </aside>`;
 }
 
-function inspectorPanes(d: ServerDetail, node: NodeRecord, now: number, usage: UsageTotals, worker: string | null): Html {
+function inspectorPanes(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: string | null): Html {
+  const { now } = c;
   const { thread: t, pylon } = d;
   const count = (n: number) => html`<span class="count">${n}</span>`;
   const desired = desiredPhase(t, now);
@@ -291,7 +292,7 @@ ${s.harnessSessionId !== null && html`<code class="dim sid" title="${s.harnessSe
 ${s.state === "failed" && html`<p class="error s-why">It did not come back from the last wake, which the next tries again: ${s.message}</p>`}
 ${t.status === "active" && sessionActions(t.id, s, worker !== null && s.harness === "claude-code" && s.harnessSessionId === worker)}
 </li>`)}</ul>`}
-${t.status === "active" && html`<div class="s-new">${newSessions.map(([harness, label]) => html`<button type="button" class="btn btn-xs"${act("open-session")} data-thread="${t.id}" data-harness="${harness}">${label}</button>`)}</div>
+${t.status === "active" && html`<div class="s-new">${newSessions.filter(([harness]) => !c.shared || agentKinds[harness].shared).map(([harness, label]) => html`<button type="button" class="btn btn-xs"${act("open-session")} data-thread="${t.id}" data-harness="${harness}">${label}</button>`)}</div>
 <p class="dim small">Show in terminal attaches the terminal tab to that session alone. herdr-app shows them all.</p>`}
 <p class="attach-h">Attach from a shell in the pylon</p>
 <div class="attach"><code id="attach-command">${d.attach}</code><button type="button" class="btn btn-xs" data-copy="attach-command">Copy</button></div>

@@ -18,7 +18,6 @@ const checkoutRefusal: Readonly<Record<CheckoutRefusalKind, RefusalKind>> = {
   missing: "missing", outside: "invalid", kind: "invalid", large: "too-large", "no-base": "unprocessable", slow: "timeout", busy: "unavailable", long: "invalid",
 };
 
-/** Who asks for a request in a pylon: the thread's owner, a page by itself, or a reader who does not own the thread. */
 type Asker = "owner" | "page" | "reader";
 const notRunning: Readonly<Record<Asker, (pylonId: PylonId, owner: Person) => Refusal>> = {
   owner: (pylonId) => new Refusal("conflict", `pylon ${pylonId} is not running yet. This request wakes it, so ask again once it runs`, "not-running"),

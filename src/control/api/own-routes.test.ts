@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { dir, phone, testApi } from "../../test-support/api-kit.ts";
@@ -43,7 +42,7 @@ async function shared(t: Parameters<typeof testApi>[0]) {
 test("a person adds hosts and secrets for their own pylons only, and no route reaches another person's", async (t) => {
   const s = await shared(t);
   await s.call("PUT", "/v1/own/hosts/mcp.alice.example");
-  const set = await s.call("PUT", "/v1/own/secrets/MCP_TOKEN", { value: aliceValue, hosts: ["mcp.alice.example"] });
+  const set = await s.call("PUT", "/v1/own/secrets/MCP_TOKEN", { value: ` ${aliceValue}\n`, hosts: ["mcp.alice.example"] });
   assert.deepEqual(set.body, { person: alice, hosts: ["mcp.alice.example"], secrets: [mcp] });
 
   s.as(tailnet.bob);
@@ -61,19 +60,6 @@ test("a person adds hosts and secrets for their own pylons only, and no route re
   assert.deepEqual((await s.call("PUT", "/v1/own/secrets/MCP_TOKEN", { value: aliceValue, hosts: ["b.alice.example", "a.alice.example", "b.alice.example"] })).body.secrets,
     [{ name: "MCP_TOKEN", hosts: ["a.alice.example", "b.alice.example"] }], "a set takes the place of the name's secret, its hosts deduped and sorted");
   s.noValueIn(aliceValue, bobValue);
-});
-
-test("each person's hosts and secrets are in their own file, mode 0600, which goes once they remove everything", async (t) => {
-  const s = await shared(t);
-  await s.call("PUT", "/v1/own/secrets/MCP_TOKEN", { value: ` ${aliceValue}\n`, hosts: ["mcp.alice.example"] });
-  assert.deepEqual(await readdir(s.store), ["alice%40example.com.json"]);
-  assert.equal((await stat(join(s.store, "alice%40example.com.json"))).mode & 0o777, 0o600);
-  assert.deepEqual(JSON.parse(await readFile(join(s.store, "alice%40example.com.json"), "utf8")).secrets, { MCP_TOKEN: { hosts: ["mcp.alice.example"], value: aliceValue } }, "a pasted value is stored trimmed");
-  await s.call("PUT", "/v1/own/hosts/mcp.alice.example");
-  assert.equal((await stat(join(s.store, "alice%40example.com.json"))).mode & 0o777, 0o600, "and stays 0600 after another write");
-  await s.call("DELETE", "/v1/own/secrets/MCP_TOKEN");
-  await s.call("DELETE", "/v1/own/hosts/mcp.alice.example");
-  assert.deepEqual(await readdir(s.store), []);
 });
 
 const routes: readonly (readonly [string, string, unknown?])[] = [

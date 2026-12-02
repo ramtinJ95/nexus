@@ -172,21 +172,21 @@ function startDialog(c: Context, start: Shell["start"]): Html {
 <div id="start-body" data-live>
 ${chosen === undefined ? html`<div class="modal-empty"><p class="empty">No projects yet, so there is no repository to start a thread on.</p>${newProjectButton}</div>` : html`<form id="start" class="form">
 ${image === null && html`<p class="error">No image is current yet, so a new pylon has nothing to boot.</p>`}
-${c.pylonAgentsOnly ? html`<input type="hidden" name="worker" value="claude">` : html`<fieldset class="seg" id="start-worker"><legend>Worker</legend>
+${c.shared ? html`<input type="hidden" name="worker" value="claude">` : html`<fieldset class="seg" id="start-worker"><legend>Worker</legend>
 <label class="seg-opt"><input type="radio" name="worker" value="claude" checked><span class="seg-name">Claude Code</span><span class="seg-repo">for code work</span></label>
 <label class="seg-opt"><input type="radio" name="worker" value="harness"><span class="seg-name">Nexus agent</span><span class="seg-repo">the control plane's own harness</span></label>
 </fieldset>`}
 <div id="start-claude-fields">
 <label for="start-claude">Prompt</label>
 <textarea id="start-claude" name="claude" required placeholder="What should Claude do?" autofocus></textarea>
-${c.pylonAgentsOnly
+${c.shared
   ? html`<p class="hint">Sent directly to Claude Code as its first prompt, as <code>nexus start --claude</code> does.</p>`
   : html`<p class="hint">Runs <code>/poteto-mode</code> with this prompt, as <code>nexus start --claude</code> does.</p>`}
 <label for="start-model">Model (optional)</label>
 <input id="start-model" name="model" autocomplete="off" placeholder="${defaultClaudeModel}">
 <p class="hint"><code>${defaultClaudeModel}</code> unless you name another.</p>
 </div>
-${!c.pylonAgentsOnly && html`<div id="start-harness-fields" hidden>
+${!c.shared && html`<div id="start-harness-fields" hidden>
 <label class="check"><input type="checkbox" id="start-planning" name="planning" value="true" disabled> Planning thread</label>
 <p class="hint">It plans with you and proposes items. Each becomes a card here that you accept into the pipeline or reject, as <code>nexus start --plan</code> does.</p>
 </div>`}
@@ -249,7 +249,7 @@ ${nodeOptions(nodes)}
 <div><label for="project-branch">Branch</label><input id="project-branch" name="defaultBranch" required autocomplete="off" autocapitalize="off" spellcheck="false" value="main"></div>
 </div>
 <label class="check"><input type="checkbox" name="github"> GitHub access</label>
-<p class="hint">Threads clone the repository at this branch, or in a scratch project start an empty repository on it, and boot on this node unless they pick another. With auto, each boots on the node with the most room left among those that hold the image and the project's secrets. A scratch pylon keeps nothing once its thread is deleted, so its agent publishes what is worth keeping. ${c.mine === null ? html`GitHub access sends the node's <code>${githubTokenGrant.name}</code> to ${githubTokenGrant.hosts.join(" and ")}, so agents can create repositories and push.` : ownerGrantNote(githubTokenGrant)} Each pylon gets ${cpus} CPUs, ${memoryGiB} GiB of memory and ${diskGiB} GiB of disk. <code>nexus project add</code> can set those, allowed hosts, logins and other secrets.</p>
+<p class="hint">Threads clone the repository at this branch, or in a scratch project start an empty repository on it, and boot on this node unless they pick another. With auto, each boots on the node with the most room left among those that hold the image and the project's secrets. A scratch pylon keeps nothing once its thread is deleted, so its agent publishes what is worth keeping. ${!c.shared ? html`GitHub access sends the node's <code>${githubTokenGrant.name}</code> to ${githubTokenGrant.hosts.join(" and ")}, so agents can create repositories and push.` : ownerGrantNote(githubTokenGrant)} Each pylon gets ${cpus} CPUs, ${memoryGiB} GiB of memory and ${diskGiB} GiB of disk. <code>nexus project add</code> can set those, allowed hosts, logins and other secrets.</p>
 <p id="project-error" class="error" role="alert" hidden></p>
 <footer><button type="button" class="btn btn-ghost" data-close>Cancel</button><button type="submit" class="btn btn-primary">Add project${shortcut("send")}</button></footer>
 </form>`}

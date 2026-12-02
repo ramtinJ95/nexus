@@ -179,6 +179,7 @@ test("on a shared install an item becomes the thread of the person who approves 
   s.as(answer(tailnet.bob));
   const approved = await s.call("POST", `/v1/items/${added.body.id}/approve`, {});
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  assert.equal(approved.body.addedBy, tailnet.alice.Node.StableID);
   const queued = s.registry.queue.queuedThread(approved.body.thread);
   assert.equal(queued?.owner, bob, "bob approved it, so it runs as his");
   assert.equal(queued?.startedBy, tailnet.bob.Node.StableID);

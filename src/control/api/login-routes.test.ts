@@ -9,7 +9,8 @@ import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
 import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
 import { peopleOf } from "../people.ts";
 import { githubIdentity, loginStore, NoGithubIdentity } from "../logins.ts";
-import { chatgptLogins, chatgptRedirect, chatgptSignInMs, githubLogins, type ChatgptSignInFlow } from "./login-routes.ts";
+import { chatgptRedirect } from "../../contract/logins.ts";
+import { chatgptLogins, chatgptSignInMs, githubLogins, type ChatgptSignInFlow } from "../login-flows.ts";
 import type { GitHubDeviceFlow } from "../github-app.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import type { Person, TailnetNodeId } from "../../ids.ts";
@@ -149,9 +150,9 @@ test("GitHub's GET /user gives the account's name and public address, or its log
   };
   assert.deepEqual(await githubIdentity(bobToken, answering(200, { id: 2, login: "bob", name: "Bob Builder", email: "bob@example.com" })), { name: "Bob Builder", email: "bob@example.com" });
   assert.deepEqual(await githubIdentity(bobToken, answering(200, { id: 2, login: "bob", name: null, email: null })), { name: "bob", email: "2+bob@users.noreply.github.com" });
-  await assert.rejects(githubIdentity(bobToken, answering(401, { message: "Bad credentials" })), (err: NoGithubIdentity) => err.refused && !err.message.includes(bobToken));
-  await assert.rejects(githubIdentity(bobToken, answering(500, {})), (err: NoGithubIdentity) => !err.refused);
-  await assert.rejects(githubIdentity(bobToken, async () => { throw new TypeError(`fetch failed for ${bobToken}`); }), (err: NoGithubIdentity) => !err.refused && !err.message.includes(bobToken));
+  await assert.rejects(githubIdentity(bobToken, answering(401, { message: "Bad credentials" })), (err: unknown) => err instanceof NoGithubIdentity && err.refused && !err.message.includes(bobToken));
+  await assert.rejects(githubIdentity(bobToken, answering(500, {})), (err: unknown) => err instanceof NoGithubIdentity && !err.refused);
+  await assert.rejects(githubIdentity(bobToken, async () => { throw new TypeError(`fetch failed for ${bobToken}`); }), (err: unknown) => err instanceof NoGithubIdentity && !err.refused && !err.message.includes(bobToken));
 });
 
 /**
