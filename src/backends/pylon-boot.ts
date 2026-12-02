@@ -44,22 +44,36 @@ function dotfilesPull(dotfiles: BootInputs["dotfiles"]): string {
 }
 
 /** Starts Herdr Core, which every session runs in, once the login environment it hands its terminals is settled. One `herdr-core:` line. */
-const coreStart = asUserIn(`if ${ensureCore}; then echo 'herdr-core: running'; else echo 'herdr-core: did not start within ${coreStartMs / 1000} s'; fi`, home);
+const coreStart = `if ${ensureCore}; then echo 'herdr-core: running'; else echo 'herdr-core: did not start within ${coreStartMs / 1000} s'; fi`;
 
 /**
- * Every boot's hooks, in order. The agents' logins follow the dotfiles pull, whose install may replace their files, and
- * the core starts last, so its terminals get what they set.
+ * Steps that run one after another in one login shell as user, each in a subshell of its own. A failure is one line
+ * and the next step runs, also under a login profile that sets errexit, and the hook exits with the last such
+ * failure's code.
+ */
+function inOrder(steps: readonly { what: string; script: string }[]): string {
+  return asUserIn(["set +e", "rc=0", ...steps.map(({ what, script }) =>
+    `(${script}\n); s=$?; if test $s -ne 0; then echo ${q(`${what}: exited`)} "$s"; rc=$s; fi`), "exit $rc"].join("\n"), home);
+}
+
+/**
+ * Every boot's hooks, in order. The agents' logins follow the dotfiles pull, whose install may replace their files,
+ * then the git identity, and the core starts last, so its terminals get what they set. Those steps after the pull are
+ * one hook, the last, which spares the boot a guest command and a login shell for each, and none of which a template
+ * boot's checkout reads, so the controller runs that checkout beside it (src/pylon-vm/runtime.ts).
  */
 export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network">): string[] {
   const granted = (harness: SessionHarness) => agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name)) ?? false;
   return [
     dotfilesPull(boot.dotfiles),
-    ...sessionHarnessSchema.options.flatMap((harness) => {
-      const login = launchers[harness]?.login;
-      return login !== undefined && granted(harness) ? [asUserIn(login, home)] : [];
-    }),
-    ...boot.gitIdentity === undefined ? [] : [asUserIn(`git config --global user.name ${q(boot.gitIdentity.name)} && git config --global user.email ${q(boot.gitIdentity.email)}`, home)],
-    coreStart,
+    inOrder([
+      ...sessionHarnessSchema.options.flatMap((harness) => {
+        const login = launchers[harness]?.login;
+        return login !== undefined && granted(harness) ? [{ what: `${harness} login`, script: login }] : [];
+      }),
+      ...boot.gitIdentity === undefined ? [] : [{ what: "git identity", script: `git config --global user.name ${q(boot.gitIdentity.name)} && git config --global user.email ${q(boot.gitIdentity.email)}` }],
+      { what: "herdr-core", script: coreStart },
+    ]),
   ];
 }
 

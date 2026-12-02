@@ -33,14 +33,19 @@ export const fetchGet: HttpsGet = async (url, headers, signal) => {
 
 /** S4's first request hung in TLS for 15 s and a retry passed, so attempts are short and repeated. */
 const warm = { attemptMs: 10_000, budgetMs: 60_000, pauseMs: 500 } as const;
+/**
+ * How long urls() answers from the serve status it last read, which only a converge changes. A change made outside
+ * the probe, such as a `tailscale serve reset` by hand, shows within this.
+ */
+export const servedMaxAgeMs = 60_000;
 
 /** The preview gateway and the serve entries in front of it, over the route table that only they share. */
 export interface Previews extends TailscaleServe {
   readonly origin: PreviewGateway["origin"];
   /** Each https port the gateway routes, with the pylon and service it routes to. */
   routes(): RouteRecord[];
-  /** The URL of each https port whose serve entry is Nexus's. */
-  urls(signal: AbortSignal): Promise<Map<number, string>>;
+  /** The URL of each https port whose serve entry is Nexus's, as the last status read showed it within servedMaxAgeMs. */
+  urls(signal: AbortSignal): Promise<ReadonlyMap<number, string>>;
   close(): Promise<void>;
 }
 
@@ -58,25 +63,41 @@ export async function startPreviews(options: Omit<GatewayOptions, "route"> & {
     ...serve,
     origin: gateway.origin,
     routes: () => routeRecords(routes),
-    async urls(signal) {
-      const served = parseServeStatus(await cli(["serve", "status", "--json"], signal), gateway.origin);
-      return new Map([...served].flatMap(([httpsPort, entry]) => entry.kind === "nexus" ? [[httpsPort, entry.url]] : []));
-    },
     close: () => gateway.close(),
   };
 }
 
-function tailscaleServe(cli: TailscaleCli, origin: PreviewGateway["origin"], routes: Map<number, PreviewRoute>, routesFile: string, get: HttpsGet): TailscaleServe {
+function tailscaleServe(cli: TailscaleCli, origin: PreviewGateway["origin"], routes: Map<number, PreviewRoute>, routesFile: string, get: HttpsGet): TailscaleServe & Pick<Previews, "urls"> {
   const changes = serialQueue();
   /** True once a converge has swept any unmapped entries and no withdraw or failed apply has occurred since. */
   let clean = false;
+  /** Nexus's entries as a status read showed them, which no apply has run since, and when. */
+  let served: { urls: ReadonlyMap<number, string>; at: number } | null = null;
+  /** Bumped as each apply starts and ends, so a status read that overlapped one is never kept. */
+  let applies = 0;
+  let applying = false;
 
   async function status(signal: AbortSignal): Promise<Map<number, Listener>> {
     return parseServeStatus(await cli(["serve", "status", "--json"], signal), origin);
   }
+  const nexusUrls = (listeners: ReadonlyMap<number, Listener>): ReadonlyMap<number, string> =>
+    new Map([...listeners].flatMap(([httpsPort, entry]) => entry.kind === "nexus" ? [[httpsPort, entry.url]] : []));
 
   async function apply(pylonId: PylonId, previews: readonly PreviewAssignment[], signal: AbortSignal): Promise<Map<number, string>> {
     signal.throwIfAborted();
+    applying = true;
+    applies++;
+    served = null;
+    try {
+      return await changeServe(pylonId, previews, signal);
+    } finally {
+      applying = false;
+      applies++;
+    }
+  }
+
+  /** An apply that fails leaves `served` empty, since the serve config may have changed after its last read. */
+  async function changeServe(pylonId: PylonId, previews: readonly PreviewAssignment[], signal: AbortSignal): Promise<Map<number, string>> {
     clean = false;
     const listeners = await status(signal);
     const { add, remove, taken } = planServe(pylonId, previews, listeners, routes);
@@ -100,6 +121,7 @@ function tailscaleServe(cli: TailscaleCli, origin: PreviewGateway["origin"], rou
       if (JSON.stringify(routeRecords(routes)) !== before) await writeRoutes(routesFile, routes);
     }
     const after = add.length + remove.length === 0 ? listeners : await status(signal);
+    served = { urls: nexusUrls(after), at: Date.now() };
     const urls = new Map<number, string>();
     for (const { httpsPort } of previews) {
       const listener = after.get(httpsPort);
@@ -128,6 +150,13 @@ function tailscaleServe(cli: TailscaleCli, origin: PreviewGateway["origin"], rou
   }
 
   return {
+    async urls(signal) {
+      if (served !== null && Date.now() - served.at < servedMaxAgeMs) return served.urls;
+      const [before, overlapped] = [applies, applying];
+      const urls = nexusUrls(await status(signal));
+      if (!overlapped && !applying && applies === before) served = { urls, at: Date.now() };
+      return urls;
+    },
     async converge(pylonId, previews, signal) {
       // A newly booted pylon with no previews needs no tailscale CLI call once stale entries have been swept.
       if (clean && previews.length === 0 && ![...routes.values()].some((r) => r.pylonId === pylonId)) {
