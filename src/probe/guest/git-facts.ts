@@ -24,9 +24,9 @@ const schema = z.strictObject({
  */
 export async function gitFacts(guest: Guest): Promise<GitFacts> {
   helper ??= readFileSync(new URL("./git-facts.py", import.meta.url), "utf8");
-  const argv = ["python3", "-S", "-c", helper, String(replyLimitBytes), checkoutDir];
+  const argv = ["python3", "-S", "-c", helper, String(replyLimitBytes)];
   const read = guest.directExec !== undefined
-    ? await guest.directExec(argv, { timeoutMs: 3000 })
+    ? await guest.directExec([...argv, checkoutDir], { timeoutMs: 3000 })
     : await guest.exec(argv, { cwd: checkoutDir, timeoutMs: 3000 });
   if (read.exitCode !== 0 || read.truncated || Buffer.byteLength(read.output) > replyLimitBytes + 1) throw new Error("checkout git facts could not be read within their limits");
   return parseJson(schema, read.output, "checkout git facts");
