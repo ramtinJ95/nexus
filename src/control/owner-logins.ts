@@ -12,6 +12,9 @@
  * their access token, or `chatgptSignedOut` while they have none or it is broken. The control plane refreshes each
  * person's token with ten minutes left, and a token that changed, or a login that ended, is handed again to every pylon
  * of that owner, running or stopped, until a snapshot shows it in use.
+ *
+ * A pylon's values go to its probe side by side, a node's pylons are handed up to `handLimit` at a time, and each
+ * owner's store is read once for all of their pylons in a pass unless their login changes meanwhile.
  */
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
@@ -33,7 +36,38 @@ import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import type { StoredPylon } from "./thread-store.ts";
 
-type OwnerRegistry = Pick<Registry, "threads">;
+type OwnerRegistry = { threads: Pick<Registry["threads"], "pylonsWithThreadsOn" | "pylonsWithStatusOn"> };
+
+/** How many of a node's pylons a pass hands at once, and how many people's logins a refresh refreshes at once. */
+const handLimit = 8;
+const refreshLimit = 8;
+
+/**
+ * Settles once every one of `puts` has, rejecting with the first failure, so no put of a failed batch lands after its
+ * caller moved on, as to a forget or to a later handoff of newer values.
+ */
+async function allSettled(puts: readonly Promise<void>[]): Promise<void> {
+  const failed = (await Promise.allSettled(puts)).find((outcome) => outcome.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
+}
+
+/** Runs `work` on each of `items`, at most `limit` at a time. A failure settles no other item and goes to the caller once all settled. */
+async function eachBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const failures: unknown[] = [];
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next++]!;
+      try {
+        await work(item);
+      } catch (err) {
+        failures.push(err);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failures.length > 0) throw failures[0];
+}
 
 const kinds = Object.keys(ownerGrants) as LoginKind[];
 /**
@@ -76,6 +110,8 @@ export interface OwnerLogins extends BundleDelivery {
   forStart(owner: Person): Promise<StartLogins>;
   /** Hands `owned`'s logins and own secrets to `pylonId` on `node`'s probe. A failure is logged, and a snapshot hands them again. */
   hand(node: NodeName, pylonId: PylonId, owner: Person, owned: Owned): Promise<void>;
+  /** Asks `node`'s probe to forget what a start handed `pylonId` before the start failed and its pylon was never saved. Never rejects. */
+  forget(node: NodeName, pylonId: PylonId): Promise<void>;
   observed(node: NodeName, observation: Pick<NodeObservation, "probeBootId" | "pylons">): void;
   /** The owner's ChatGPT login changed, so each of their pylons is handed it again, running or stopped, until a snapshot shows it in use. */
   chatgptChanged(owner: Person): void;
@@ -98,7 +134,7 @@ const chatgptAccess = (store: CredentialStore) => {
 export function ownerLogins(options: {
   registry: OwnerRegistry;
   logins: Pick<LoginStore, "owned" | "chatgpt" | "refreshGithubApp">;
-  setups: Pick<SetupStore, "frozen">;
+  setups: Pick<SetupStore, "frozen" | "bundleArchive">;
   probes: ReadonlyMap<NodeName, Pick<ProbeClient, "putPylonSecret" | "dropPylonSecrets" | "putBundle">>;
   log: Log;
   access?: (store: CredentialStore) => Promise<string | undefined>;
@@ -120,6 +156,11 @@ export function ownerLogins(options: {
   const changes = new Map<Person, number>();
   /** Owners whose GitHub login was explicitly changed/removed, so a missing GitHub token overwrites running pylons with `githubSignedOut`. */
   const githubCleared = new Set<Person>();
+  /**
+   * Pylons a pass never hands anything: a deleted thread's, or one that boots with no owner grant, whose owner has not
+   * left people. A boot is fixed for life, a delete is final and who left is fixed while the control plane runs.
+   */
+  const inert = new Set<PylonId>();
 
   /**
    * Whether the value of each owner grant `names` gives reached the probe, and none was missing. Each one the owner has
@@ -131,10 +172,10 @@ export function ownerLogins(options: {
     const clearGithub = githubCleared.has(owner);
     const missing = names.filter((name) => valueOf(owned, name, clearGithub) === undefined);
     try {
-      for (const name of names) {
+      await allSettled(names.flatMap((name) => {
         const value = valueOf(owned, name, clearGithub);
-        if (value !== undefined) await probe.putPylonSecret(pylonId, name, value);
-      }
+        return value === undefined ? [] : [probe.putPylonSecret(pylonId, name, value)];
+      }));
     } catch (err) {
       log(`handing ${owner}'s logins to ${pylonId} on ${node} failed: ${(err as Error).message}`);
       return "failed";
@@ -154,7 +195,7 @@ export function ownerLogins(options: {
     const probe = probes.get(node);
     if (probe === undefined) return false;
     try {
-      for (const name of names) await probe.putPylonSecret(pylonId, name, ownerLeftValue);
+      await allSettled(names.map((name) => probe.putPylonSecret(pylonId, name, ownerLeftValue)));
       await probe.dropPylonSecrets(pylonId);
     } catch (err) {
       if (!(err instanceof ProbeHttpError && err.status === 404)) {
@@ -179,42 +220,62 @@ export function ownerLogins(options: {
     const { seq: now, observation } = at;
     if (state.get(node)?.bootId !== observation.probeBootId) state.set(node, { bootId: observation.probeBootId, settled: new Set(), handed: new Map(), missing: new Map() });
     const { settled, handed, missing } = state.get(node)!;
+    // Read without the threads' sessions first: a node whose every pylon is settled or inert has nothing to hand.
+    if (registry.threads.pylonsWithStatusOn(node).every(({ pylon }) => settled.has(pylon.pylonId) || inert.has(pylon.pylonId))) return;
     const seen = new Map(observation.pylons.map((p) => [p.pylonId, p]));
-    for (const { pylon, thread } of registry.threads.pylonsWithThreadsOn(node)) {
+    // Each owner's store as read at the count of their login changes the read began at, shared by their pylons.
+    const reads = new Map<Person, { change: number; owned: Promise<Owned> }>();
+    const ownedOf = (owner: Person, change: number) => {
+      let read = reads.get(owner);
+      if (read === undefined || read.change !== change) {
+        read = { change, owned: logins.owned(owner) };
+        read.owned.catch(() => {});
+        reads.set(owner, read);
+      }
+      return read.owned;
+    };
+    await eachBounded(registry.threads.pylonsWithThreadsOn(node), handLimit, async ({ pylon, thread }) => {
       const { pylonId } = pylon;
       if (thread.ownerLeft === true) {
         if (!settled.has(pylonId) && await drop(node, pylonId, thread.owner, ownerGrantNames(pylon))) settled.add(pylonId);
-        continue;
+        return;
       }
-      if (thread.status === "deleted" || settled.has(pylonId) || !ownerBoot(pylon.boot)) continue;
+      if (thread.status === "deleted" || !ownerBoot(pylon.boot)) {
+        inert.add(pylonId);
+        return;
+      }
+      if (settled.has(pylonId)) return;
       const observed = seen.get(pylonId);
       const runningBoot = observed?.phase === "running" ? observed.bootedAt : null;
       const pending = handed.get(pylonId);
-      if (pending !== undefined && pending.afterSeq >= now) continue;
+      if (pending !== undefined && pending.afterSeq >= now) return;
       if (pending !== undefined && (observed?.phase === "stopped" || (runningBoot !== null && runningBoot === pending.runningBoot))) {
         settled.add(pylonId);
-        continue;
+        return;
       }
       const change = changes.get(thread.owner) ?? 0;
       let owned: Owned;
       try {
-        owned = await logins.owned(thread.owner);
+        owned = await ownedOf(thread.owner, change);
       } catch (err) {
         log(`${thread.owner}'s logins for ${pylonId} could not be read: ${(err as Error).message}`);
-        continue;
+        return;
       }
+      // A change while the read ran asked for another run, and what was read before it, such as a GitHub login since
+      // logged out, must neither be handed nor undo githubChanged.
+      if ((changes.get(thread.owner) ?? 0) !== change) return;
       if (owned.github !== undefined) githubCleared.delete(thread.owner);
       const names = ownerGrantNames(pylon);
       // A handoff that lacked a login is handed again once the owner stores one, so it still reaches the pylon.
       const clearGithub = githubCleared.has(thread.owner);
       const lacking = names.filter((name) => valueOf(owned, name, clearGithub) === undefined).join();
-      if (missing.get(pylonId) === lacking) continue;
+      if (missing.get(pylonId) === lacking) return;
       const handoff = await hand(node, pylonId, thread.owner, owned, names, missing.has(pylonId));
       // A change while this handoff ran asked for another run, which hands the value now stored, so neither outcome counts.
-      if ((changes.get(thread.owner) ?? 0) !== change) continue;
+      if ((changes.get(thread.owner) ?? 0) !== change) return;
       if (handoff === "missing") missing.set(pylonId, lacking);
       if (handoff === "complete") handed.set(pylonId, { afterSeq: seq, runningBoot });
-    }
+    });
   }
 
   function loginChanged(owner: Person, grantName: string) {
@@ -242,7 +303,7 @@ export function ownerLogins(options: {
   };
 
   async function refreshChatgpt(people: readonly Person[]) {
-    for (const person of people) {
+    await eachBounded(people, refreshLimit, async (person) => {
       let before: string | undefined;
       let after: string | undefined;
       try {
@@ -253,52 +314,62 @@ export function ownerLogins(options: {
         const why = refusedForGood(err);
         if (why === null) {
           log(`refreshing ${person}'s ChatGPT login failed with ${err instanceof ModelsError ? err.code : "an error"}, and is tried again at the next pass`);
-          continue;
+          return;
         }
         log(`${person}'s ChatGPT login is broken, as ${why}. Their Codex sessions are refused until they run nexus login chatgpt`);
         chatgptChanged(person);
-        continue;
+        return;
       }
-      if (after === before) continue;
+      if (after === before) return;
       log(`refreshed ${person}'s ChatGPT login, and hands the new token to their pylons`);
       chatgptChanged(person);
-    }
+    });
   }
 
   async function refreshGithub(people: readonly Person[]) {
     if (githubRefresh === undefined) return;
-    for (const person of people) {
+    await eachBounded(people, refreshLimit, async (person) => {
       let outcome;
       try {
         outcome = await logins.refreshGithubApp(person, githubRefresh, clock());
       } catch (err) {
         log(`refreshing ${person}'s GitHub login failed (${(err as Error).message}), and is tried again at the next pass`);
-        continue;
+        return;
       }
-      if (outcome.kind === "unchanged") continue;
+      if (outcome.kind === "unchanged") return;
       if (outcome.kind === "broken") {
         log(`${person}'s GitHub login is broken, as ${outcome.why}. Their pylons hold no GitHub token until they run nexus login github`);
         githubChanged(person);
-        continue;
+        return;
       }
       log(`refreshed ${person}'s GitHub login, and hands the new token to their pylons`);
       githubChanged(person);
-    }
+    });
   }
 
   return {
     ...bundles,
     async forStart(owner) {
+      // Read beside the logins, while a refusal for a missing login still comes first.
+      const setup = setups.frozen(owner);
+      setup.catch(() => {});
       const owned = await logins.owned(owner);
       const missing = kinds.filter((kind) => loginValue(owned, kind, false) === undefined);
       if (missing.length > 0) {
         throw new Refusal("conflict", `${owner} has no ${missing.map((kind) => loginNames[kind]).join(" or ")} login, and on a shared install a pylon boots with its owner's own logins and never a shared one. Run ${missing.map((kind) => `nexus login ${kind}`).join(" and ")} first`, "no-login");
       }
       const reach = { hosts: owned.hosts, secrets: owned.secrets.map(({ name, hosts }) => ({ name, hosts, owner: true as const })) };
-      return { owned, identity: owned.github!.identity, reach, setup: await setups.frozen(owner) };
+      return { owned, identity: owned.github!.identity, reach, setup: await setup };
     },
     async hand(node, pylonId, owner, owned) {
       await hand(node, pylonId, owner, owned, [...kinds.map((kind) => ownerGrants[kind].name), ...owned.secrets.map((secret) => secret.name)]);
+    },
+    async forget(node, pylonId) {
+      try {
+        await probes.get(node)?.dropPylonSecrets(pylonId);
+      } catch (err) {
+        log(`${node}'s probe could not forget the values handed to ${pylonId}, whose start failed: ${(err as Error).message}`);
+      }
     },
     observed(node, observation) {
       latest.set(node, { seq: ++seq, observation });
@@ -309,8 +380,7 @@ export function ownerLogins(options: {
     refreshChatgpt,
     refreshGithub,
     async refreshAll(people) {
-      await refreshChatgpt(people);
-      await refreshGithub(people);
+      await Promise.all([refreshChatgpt(people), refreshGithub(people)]);
     },
     close: () => Promise.all([...flights.values()].map((f) => f.settled())).then(() => undefined),
   };

@@ -18,7 +18,7 @@ import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
 import { pylonAgentsOnly, solo, type People } from "./people.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
-import type { FrozenSetup } from "./setups.ts";
+import type { FrozenBundle, FrozenSetup } from "./setups.ts";
 
 type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles">;
 
@@ -137,13 +137,13 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
    * another person's pylon boots from is merged code. A thread whose setup differs from the default branch's boots fresh.
    * Templates built before the install was shared are passed by, since their build may have run any branch.
    */
-  async function sharedBuild(project: Project, read: SetupRead, request: StartRequest, branch: string): Promise<SetupRead> {
+  async function sharedBuild(project: Project, read: SetupRead, request: StartRequest, branch: string, headRead: Promise<SetupInputs | null> | null): Promise<SetupRead> {
     if (!people.shared || "fresh" in read) return read;
     const { defaultBranch } = project;
     if (branch === defaultBranch && request.commit === undefined) return { ...read, build: { branch, commit: read.inputs.commit } };
     let head: SetupInputs | null;
     try {
-      head = await mirror.setupInputs(read.project, { branch: defaultBranch });
+      head = await (headRead ?? mirror.setupInputs(read.project, { branch: defaultBranch }));
     } catch (err) {
       return { fresh: `the control plane could not read .nexus/setup at ${defaultBranch}, the only branch a template is built from on a shared install: ${(err as Error).message}` };
     }
@@ -179,6 +179,31 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       case "wait": return fresh(`template ${choice.template} of this setup is still building on ${node}`, choice.template);
       case "fresh": return fresh(choice.reason);
     }
+  }
+
+  /**
+   * The read of the default branch's head that sharedBuild will make for this start, begun beside readSetup's read of
+   * the thread's own ref, or null when sharedBuild needs no such read. Settles even when no one awaits it.
+   */
+  function headReadFor(project: Project, request: StartRequest, branch: string): Promise<SetupInputs | null> | null {
+    if (!people.shared || !hasRemote(project) || (branch === project.defaultBranch && request.commit === undefined)) return null;
+    if (request.commit !== undefined && !fullCommit.test(request.commit)) return null;
+    const read = mirror.setupInputs(project, { branch: project.defaultBranch });
+    read.catch(() => {});
+    return read;
+  }
+
+  /**
+   * Whether `node` holds `bundle` for good: it is online and listed the bundle in its last snapshot, and a pylon there
+   * whose thread is not deleted names it. An offline node's snapshot is stale, and its bundle may have gone meanwhile. The start that saved that pylon put the bundle under the node's bundle gate, which held the
+   * probe against any drop in flight, and a cleanup drops no bundle a pylon names, so no drop sent before or since
+   * removes it. Called under the node's bundle gate.
+   */
+  function bundleHeld(node: NodeName, bundle: FrozenBundle): boolean {
+    const record = registry.nodes.node(node);
+    if (record?.state !== "online" || record.observation?.artifacts.includes(bundle.id) !== true) return false;
+    return registry.threads.pylonsWithStatusOn(node).some(({ pylon, status }) => status !== "deleted"
+      && pylon.boot.ownerSetup?.bundle?.id === bundle.id && pylon.boot.ownerSetup.bundle.sha256 === bundle.sha256);
   }
 
   /** The conversation is created before the registry row, as HarnessHost.startThread requires. */
@@ -229,21 +254,29 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const release = registry.placement.reserve(pylonId, node, resources);
     const releaseProject = registry.projects.reserveStart(project.id);
     let releaseBundles = () => {};
+    // A handoff of the owner's values this start began, which the probe is asked to forget should the start fail.
+    let handoff: Promise<void> | null = null;
+    let saved = false;
     try {
-      // First, so a node that cannot take the owner's bundle refuses the start before its conversation exists. A put of a
-      // start refused later leaves the bundle on the node, where it is only content another start may use. The cleanup
-      // drops no bundle on the node from the put until the pylon's row names it.
-      if (ownerLogins?.setup.bundle != null) {
-        releaseBundles = await registry.bundles.hold(node);
-        await owners!.putBundle(node, owner, ownerLogins.setup.bundle);
-      }
       // A template's disk is its project's size, and a pylon's disk size is fixed once it exists.
       const disk: SetupRead | null = resources.diskGiB === project.resources.diskGiB ? null
         : { fresh: `the start asked for a ${resources.diskGiB} GiB disk, and this project's templates have ${project.resources.diskGiB} GiB` };
+      const bundle = ownerLogins?.setup.bundle ?? null;
+      if (bundle !== null) releaseBundles = await registry.bundles.hold(node);
+      // The bundle put, the reads of the setup and the handoff run side by side, and all of them before the conversation
+      // exists, so a node that cannot take the owner's bundle refuses the start first. A put of a start refused later
+      // leaves the bundle on the node, where it is only content another start may use. The cleanup drops no bundle on the
+      // node from the put until the pylon's row names it. A node that holds the bundle for good is not sent it again.
+      const put = bundle === null || bundleHeld(node, bundle) ? null : owners!.putBundle(node, owner, bundle);
       // Another disk uses no template, but still waits on the read of a branch the start names, since the read is what
       // refuses one the remote does not have.
-      const fetched = disk === null || request.branch !== undefined ? await readSetup(project, request, branch) : null;
-      const read: SetupRead = disk ?? await sharedBuild(project, fetched!, request, branch);
+      const reads = disk === null || request.branch !== undefined;
+      const headRead = disk === null && reads ? headReadFor(project, request, branch) : null;
+      const setupRead = reads ? readSetup(project, request, branch) : null;
+      // Before the pylon's row exists, so no pass of the loop spawns it first. One that fails is handed on the node's next snapshot.
+      if (ownerLogins !== null) handoff = owners!.hand(node, pylonId, owner, ownerLogins.owned);
+      const [fetched] = await Promise.all([setupRead, put, handoff]);
+      const read: SetupRead = disk ?? await sharedBuild(project, fetched!, request, branch, headRead);
 
       const conversationId = request.claude === undefined && hasConversation(role) ? await harness.startThread({ threadId: id, pylonId }) : null;
       const now = registry.now();
@@ -264,9 +297,8 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         live,
         liveHash: liveHashOf(live),
       });
-      // Before the pylon's row exists, so no pass of the loop spawns it first. One that fails is handed on the node's next snapshot.
-      if (ownerLogins !== null) await owners!.hand(node, pylonId, owner, ownerLogins.owned);
       registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model } }, queued: queued !== undefined, key });
+      saved = true;
       wake(node);
       // As the registry reads it back: its pylon has not booted yet.
       return { ...t, awaitingFirstBoot: true };
@@ -275,6 +307,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       release();
       releaseProject();
       releaseBundles();
+      // Once the handoff has settled, so the probe forgets what it sent rather than receive it after, and before the start
+      // settles, so a retry of a queued start, which reuses its pylon ID, never hands values this forget would drop.
+      if (!saved && handoff !== null) await handoff.catch(() => {}).then(() => owners!.forget(node, pylonId));
     }
   };
 }

@@ -14,6 +14,8 @@ import type { ImageId, Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
 import { peopleOf } from "./people.ts";
 import { pylonLive } from "./live.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
+import { testObservation, until } from "../test-support/kit.ts";
+import type { BundleId } from "../ids.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const bob = tailnet.bob.UserProfile!.LoginName as Person;
@@ -168,4 +170,94 @@ test("a start whose bundle put fails lets go of its node's bundles", async (t) =
   const drop = s.registry.bundles.drop(node);
   assert.notEqual(drop, null);
   drop!();
+});
+
+/** The node online, its snapshot as a shared install's test starts with, listing `artifacts` beside the image. */
+function listing(s: Awaited<ReturnType<typeof shared>>, artifacts: readonly string[]) {
+  const observation = testObservation(node, { artifacts: [image.id as ImageId, ...artifacts as BundleId[]], grants: { secrets: ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN"], gitSsh: true } });
+  s.registry.threads.apply({ record: "node", node, state: "online", capacity: observation.capacity });
+  s.registry.threads.ingested(observation, []);
+}
+
+test("a start on a node that lists alice's bundle and runs a pylon naming it sends no second copy and reads no archive, and one after those pylons are deleted puts it again", async (t) => {
+  const s = await shared(t);
+  const id = await syncBundle(s);
+  let archiveReads = 0;
+  const bundleArchive = s.setups.bundleArchive.bind(s.setups);
+  s.setups.bundleArchive = (person, bundle) => { archiveReads++; return bundleArchive(person, bundle); };
+
+  const first = await s.start(tailnet.alice);
+  assert.deepEqual([s.bundles.length, archiveReads], [1, 1]);
+  const second = await s.start(tailnet.alice);
+  assert.equal(s.bundles.length, 2, "the node's last snapshot does not list the bundle yet, so it is put again");
+
+  listing(s, [id]);
+  const third = await s.start(tailnet.alice);
+  assert.deepEqual([s.bundles.length, archiveReads], [2, 2], "the node lists it and a pylon there names it, so nothing is read or sent");
+  assert.deepEqual(s.sent(third.pylonId).boot.ownerSetup?.bundle, s.sent(first.pylonId).boot.ownerSetup?.bundle);
+
+  for (const started of [first, second, third]) s.registry.threads.setThreadStatus(started.id as ThreadId, "deleted");
+  await s.start(tailnet.alice);
+  assert.equal(s.bundles.length, 3, "no pylon names it now, so a drop may have taken it and the start puts it again");
+});
+
+test("a start puts its owner's bundle, reads its setup at both refs and hands its owner's values side by side, before the conversation", async (t) => {
+  const s = await shared(t);
+  await syncBundle(s);
+  const begun = new Set<string>();
+  const gate = Promise.withResolvers<void>();
+  s.putBundle(async (manifest, archive) => { begun.add("put"); await gate.promise; s.bundles.push({ manifest, archive }); });
+  s.remoteReads(async (_project, ref) => { begun.add("branch" in ref ? `read ${ref.branch}` : "read commit"); await gate.promise; return { commit: "a".repeat(40), setupBlob: "b".repeat(40) }; });
+  s.holdPylonSecrets(async () => { begun.add("hand"); await gate.promise; });
+  s.as(tailnet.alice);
+  const started = s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "work on it", branch: "feature" });
+  await until("every step has begun", () => begun.size === 4, 5_000);
+  assert.deepEqual([...begun].sort(), ["hand", "put", "read feature", "read main"]);
+  gate.resolve();
+  const answer = await started;
+  assert.equal(answer.status, 201, JSON.stringify(answer.body));
+  assert.equal(s.bundles.length, 1);
+});
+
+test("a start whose bundle put fails after its handoff began is refused only once the probe forgot the values the handoff sent", async (t) => {
+  const s = await shared(t);
+  await syncBundle(s);
+  const handing = Promise.withResolvers<void>();
+  let refusedPut = false;
+  s.holdPylonSecrets(() => handing.promise);
+  s.putBundle(async () => { refusedPut = true; throw new ProbeHttpError("node-1: PUT /v1/bundles/x: HTTP 503: the disk is full", 503); });
+  s.as(tailnet.alice);
+  let answered = false;
+  const started = s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "work on it" }).then((answer) => { answered = true; return answer; });
+  await until("the put is refused", () => refusedPut, 5_000);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([answered, s.droppedSecrets], [false, []], "the handoff is still in flight, so nothing is forgotten before it lands, and the start waits");
+  handing.resolve();
+  assert.equal((await started).status, 409);
+  assert.deepEqual([...new Set(s.pylonSecrets.map(([pylonId]) => pylonId))], s.droppedSecrets, "the refused start's pylon's values are forgotten before the refusal");
+  assert.equal(s.registry.threads.threads().length, 0);
+});
+
+test("a start whose bundle a sync dropped meanwhile is refused, naming the bundle and saying to start again", async (t) => {
+  const s = await shared(t);
+  const id = await syncBundle(s);
+  s.setups.bundleArchive = async () => null;
+  s.as(tailnet.alice);
+  const refused = await s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "work on it" });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, new RegExp(`^bundle ${id} of ${alice}, .* is no longer kept by Nexus, as ${alice} synced another setup meanwhile. Start again`));
+  assert.equal(s.bundles.length, 0);
+});
+
+test("a start on a node gone offline puts alice's bundle though its last snapshot listed it, since the node may have lost it meanwhile", async (t) => {
+  const s = await shared(t);
+  const id = await syncBundle(s);
+  await s.start(tailnet.alice);
+  listing(s, [id]);
+  await s.start(tailnet.alice);
+  assert.equal(s.bundles.length, 1, "online, listing it, with a pylon naming it: no second copy");
+  s.registry.nodes.markOffline(node);
+  assert.deepEqual(s.registry.nodes.node(node)?.observation?.artifacts.includes(id as BundleId), true, "the offline node keeps its stale snapshot");
+  await s.start(tailnet.alice);
+  assert.equal(s.bundles.length, 2, "the put goes to the probe, which answers for the node as it is now");
 });

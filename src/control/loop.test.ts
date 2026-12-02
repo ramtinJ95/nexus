@@ -294,8 +294,9 @@ function seed(registry: Registry, activity: Partial<Pick<Thread, "agentTurnRunni
   return addThread(registry, { node, boot: { image }, thread: activity, claudePrompt });
 }
 
-function run(t: import("node:test").TestContext, registry: Registry, probe: ProbeClient | readonly ProbeClient[], overrides: { gitIdentity?: { name: string; email: string }; offlineAfterMs?: number; silenceMs?: number; ingest?: Ingest; onSnapshot?: LoopOptions["onSnapshot"]; previewPorts?: PortRange; log?: (line: string) => void; claudeLaunchRetryMs?: number; intervalMs?: number; people?: LoopOptions["people"] } = {}): Loop {
+function run(t: import("node:test").TestContext, registry: Registry, probe: ProbeClient | readonly ProbeClient[], overrides: { gitIdentity?: { name: string; email: string }; offlineAfterMs?: number; silenceMs?: number; ingest?: Ingest; onSnapshot?: LoopOptions["onSnapshot"]; previewPorts?: PortRange; log?: (line: string) => void; claudeLaunchRetryMs?: number; intervalMs?: number; people?: LoopOptions["people"]; githubAppToken?: LoopOptions["githubAppToken"] } = {}): Loop {
   const loop = polled(startLoop({
+    ...(overrides.githubAppToken === undefined ? {} : { githubAppToken: overrides.githubAppToken }),
     ...(overrides.people === undefined ? {} : { people: overrides.people }),
     ...(overrides.claudeLaunchRetryMs === undefined ? {} : { claudeLaunchRetryMs: overrides.claudeLaunchRetryMs }),
     gitIdentity: overrides.gitIdentity,
@@ -786,7 +787,7 @@ test("an old disk resumed after an unarchive before the disk's delete ran drops 
   assert.deepEqual(registry.threads.claudeTranscript(thread.id)?.cursor, cursor);
 });
 
-test("each pass sends the template builds recorded for its node, before its pylons", async (t) => {
+test("each pass sends its pylons' spawns first and then the template builds recorded for its node", async (t) => {
   const registry = openRegistry(tempDb());
   const thread = seed(registry);
   const key = { project: "acme" as ProjectId, image, setupHash: "s" };
@@ -794,10 +795,28 @@ test("each pass sends the template builds recorded for its node, before its pylo
   registry.images.saveTemplate({ id: "tpl-aaaaaaaaaaaa", key, state: "building", on: node, inputs, submitted: null });
   const fake = fakeNode({ autoFinish: false });
   run(t, registry, fake.probe);
-  await until("the pylon's spawn is sent", () => fake.submitted.some((job) => job.kind === "spawn"));
-  assert.deepEqual(fake.submitted.map((job) => job.kind), ["build-template", "spawn"]);
-  assert.deepEqual(fake.submitted[0], { kind: "build-template", template: "tpl-aaaaaaaaaaaa", inputs });
+  await until("the template build is sent", () => fake.submitted.some((job) => job.kind === "build-template"));
+  assert.deepEqual(fake.submitted.map((job) => job.kind), ["spawn", "build-template"]);
+  assert.deepEqual(fake.submitted[1], { kind: "build-template", template: "tpl-aaaaaaaaaaaa", inputs });
   assert.equal(registry.threads.pylon(thread.pylonId)!.submitted?.job.kind, "spawn");
+});
+
+test("a pylon's spawn goes out while a template build on its node still waits on its GitHub App token", async (t) => {
+  const registry = openRegistry(tempDb());
+  const thread = seed(registry);
+  const key = { project: "acme" as ProjectId, image, setupHash: "s" };
+  const inputs = { key, repo: { url: "https://github.com/acme/acme.git", branch: "main", commit: "c".repeat(40) }, preSetup: null, allowedHosts: [], resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } };
+  registry.images.saveTemplate({ id: "tpl-aaaaaaaaaaaa", key, state: "building", on: node, inputs, submitted: null, githubApp: true });
+  const fake = fakeNode({ autoFinish: false });
+  const token = Promise.withResolvers<string>();
+  let asked = 0;
+  const logged: string[] = [];
+  run(t, registry, fake.probe, { githubAppToken: () => { asked++; return token.promise; }, log: (line) => logged.push(line) });
+  await until("the pylon's spawn is sent", () => registry.threads.pylon(thread.pylonId)!.submitted?.job.kind === "spawn");
+  await until("the build asked for its token", () => asked > 0);
+  assert.deepEqual(fake.submitted.map((job) => job.kind), ["spawn"], "the build waits on its token, and the spawn went first");
+  // The pass ends, so the loop can close: the fake probe takes no pylon secret, and the build is tried again.
+  token.reject(new Error("no token in this test"));
 });
 
 test("a job that fails for good gives up with the probe's message and the end of its log", async (t) => {
