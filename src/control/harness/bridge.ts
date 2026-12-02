@@ -37,24 +37,13 @@ if (targetJson === undefined || pylonId === undefined || serveArgs[0] !== "serve
   process.exit(2);
 }
 const target = JSON.parse(targetJson) as BridgeTarget;
-let probeKey: string | undefined;
-if (target.probeKeyFile !== undefined) {
-  try {
-    probeKey = await readProbeKey(target.probeKeyFile);
-  } catch (err) {
-    process.stderr.write(`bridge: ${pylonId} on ${target.node}: ${(err as Error).message}\n`);
-    process.exit(1);
-  }
-}
-const client = connectProbe(target.node, target.host, target.nodeId, { port: target.port, whois: localApiWhois(target.tailscaled), ...(probeKey === undefined ? {} : { probeKey }) });
-
-let stream: ByteStream;
-try {
-  stream = await client.stream(pylonId as PylonId, [...daemon, ...serveArgs]);
-} catch (err) {
+function fail(err: unknown): never {
   process.stderr.write(`bridge: ${pylonId} on ${target.node}: ${(err as Error).message}\n`);
   process.exit(1);
 }
+const probeKey = target.probeKeyFile === undefined ? undefined : await readProbeKey(target.probeKeyFile).catch(fail);
+const client = connectProbe(target.node, target.host, target.nodeId, { port: target.port, whois: localApiWhois(target.tailscaled), ...(probeKey === undefined ? {} : { probeKey }) });
+const stream: ByteStream = await client.stream(pylonId as PylonId, [...daemon, ...serveArgs]).catch(fail);
 
 (async () => {
   for await (const chunk of process.stdin as AsyncIterable<Uint8Array>) await stream.write(chunk);

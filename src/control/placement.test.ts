@@ -71,7 +71,7 @@ function fakeRegistry(nodes: FakeNode[]) {
     placement: {
       releaseHold: (thread: ThreadId) => { released.add(thread); },
       reserved: (name: NodeName): Room[] => { const r = byName.get(name)?.reserved; return r === undefined ? [] : [{ cpus: 0, memoryGiB: r, diskGiB: 0 }]; },
-      heldForCap: () => false,
+      heldFor: () => null,
     },
   };
 }
@@ -190,12 +190,12 @@ test("a wake counts a held builder's memory until its node reports it freed, so 
     thread: { status: "active", agentTurnRunning: false, lastAgentActivityAt: 0, lastHumanActivityAt: 0, awaitedUntil: now + 60_000 } });
   const registry = {
     now: () => now,
-    placement: { reserved: () => [], holdFor: () => {} },
+    placement: { reserved: () => [] },
     threads: { pylonsSpawningOn: () => [], pylonsWithHeldThreadsOn: () => [builder("pylon-held-1"), builder("pylon-held-2")] },
   } as unknown as Parameters<typeof wakeShort>[0];
   const waking = { pylonId: "pylon-wake", node: "small", submitted: null, retrying: false, boot: { resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } } } as unknown as Parameters<typeof wakeShort>[1];
   const observed = (committedMemoryGiB: number) => ({ pylons: [], capacity: { memoryGiB: 16, committedMemoryGiB } }) as unknown as Parameters<typeof wakeShort>[2];
-  assert.equal(wakeShort(registry, waking, observed(16)), "small has 16 of 16 GiB of memory committed, and the pylon needs 4 GiB", "two held builders still hold their 16 GiB");
+  assert.equal(wakeShort(registry, waking, observed(16))?.why, "small has 16 of 16 GiB of memory committed, and the pylon needs 4 GiB", "two held builders still hold their 16 GiB");
   assert.equal(wakeShort(registry, waking, observed(12)), null, "once the node reports one paused, the wake fits");
 });
 
@@ -236,7 +236,11 @@ test("on a shared install a start no node has room for now is made and held, nam
     assert.equal(started.status, 201, JSON.stringify(started.body));
     const pylon = s.registry.threads.pylon((started.body as Thread).pylonId)!;
     assert.equal(pylon.node, "rj-firebat");
-    const why = () => wakeShort(s.registry, pylon, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+    const why = () => {
+      const short = wakeShort(s.registry, pylon, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+      s.registry.placement.holdFor(pylon.pylonId, pylon.node, short?.for ?? null);
+      return short?.why ?? null;
+    };
     const release = s.registry.placement.reserve(pylon.pylonId, pylon.node, pylon.boot.resources);
     const reserving = why();
     release();
@@ -254,7 +258,8 @@ test("on a shared install a start no node has room for now is made and held, nam
 test("on a shared install a person's place goes to their start that waited longest, though no pass has held it yet, and the one behind it names it", async (t) => {
   const login = tailnet.alice.UserProfile!.LoginName as Person;
   const people = peopleOf({ [login]: { role: "admin", pylonCap: 1 } });
-  const s = await testApi(t, { people });
+  let now = Date.now();
+  const s = await testApi(t, { people, clock: () => now });
   s.callAs(alice);
   assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
   assert.equal((await s.call("POST", "/v1/images", testImage)).status, 201);
@@ -266,10 +271,15 @@ test("on a shared install a person's place goes to their start that waited longe
     return started.body as Thread;
   };
   const first = await start("first");
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  now += 1_000;
   const second = await start("second");
   assert.ok(second.createdAt > first.createdAt);
-  const why = (th: Thread) => wakeShort(s.registry, s.registry.threads.pylon(th.pylonId)!, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+  const why = (th: Thread) => {
+    const pylon = s.registry.threads.pylon(th.pylonId)!;
+    const short = wakeShort(s.registry, pylon, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+    s.registry.placement.holdFor(pylon.pylonId, pylon.node, short?.for ?? null);
+    return short?.why ?? null;
+  };
   assert.equal(why(second), `${login} already runs 0 pylons, and may run 1 at once. Its places go first to ${first.id} (${first.title}), which waited longer`);
   assert.equal(why(first), null, "her first start takes her one place");
 });
@@ -278,7 +288,8 @@ test("on a shared install a person's place goes to their start that waited longe
 async function capAcrossNodes(t: import("node:test").TestContext) {
   const login = tailnet.alice.UserProfile!.LoginName as Person;
   const people = peopleOf({ [login]: { role: "admin", pylonCap: 1 } });
-  const s = await testApi(t, { people });
+  let now = Date.now();
+  const s = await testApi(t, { people, clock: () => now });
   s.callAs(alice);
   assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
   assert.equal((await s.call("POST", "/v1/images", testImage)).status, 201);
@@ -293,11 +304,13 @@ async function capAcrossNodes(t: import("node:test").TestContext) {
     return th;
   };
   const older = await start("older", "rj-other");
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  now += 1_000;
   const younger = await start("younger", "rj-firebat");
   const why = (th: Thread) => {
     const pylon = s.registry.threads.pylon(th.pylonId)!;
-    return wakeShort(s.registry, pylon, s.registry.nodes.node(pylon.node)!.observation!, { cap: pylonCapOf(people, login) });
+    const short = wakeShort(s.registry, pylon, s.registry.nodes.node(pylon.node)!.observation!, { cap: pylonCapOf(people, login) });
+    s.registry.placement.holdFor(pylon.pylonId, pylon.node, short?.for ?? null);
+    return short?.why ?? null;
   };
   return { s, login, older, younger, why };
 }
@@ -336,7 +349,12 @@ async function fullReviewNode(t: import("node:test").TestContext) {
     check: (resources = {}) => s.startThread({ request: { project: "acme", title: "Check of feature", near, ifRoom: true, resources: { cpus: 4, ...resources } }, caller: checkCaller, owner: login, role: "check" }),
     live: () => s.startThread({ request: { project: "acme", title: "Live check of feature", near, node: "auto", resources: { cpus: 4, memoryGiB: 8, nestedVirtualization: true } }, caller: verifyCaller, owner: login, role: "verify" }),
   };
-  const why = (th: Thread, owner = login) => wakeShort(s.registry, s.registry.threads.pylon(th.pylonId)!, s.registry.nodes.node(near)!.observation!, { cap: pylonCapOf(people, owner) });
+  const why = (th: Thread, owner = login) => {
+    const pylon = s.registry.threads.pylon(th.pylonId)!;
+    const short = wakeShort(s.registry, pylon, s.registry.nodes.node(near)!.observation!, { cap: pylonCapOf(people, owner) });
+    s.registry.placement.holdFor(pylon.pylonId, pylon.node, short?.for ?? null);
+    return short?.why ?? null;
+  };
   return { s, login, builder, full, review, why };
 }
 
@@ -381,7 +399,11 @@ test("on a shared install a start the host has too little memory free for is hel
   const started = await s.call("POST", "/v1/threads", { project: "acme", claude: "Alice's work", node: "auto" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
   const pylon = s.registry.threads.pylon((started.body as Thread).pylonId)!;
-  const why = () => wakeShort(s.registry, pylon, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+  const why = () => {
+    const short = wakeShort(s.registry, pylon, s.registry.nodes.node("rj-firebat" as NodeName)!.observation!, { cap: pylonCapOf(people, login) });
+    s.registry.placement.holdFor(pylon.pylonId, pylon.node, short?.for ?? null);
+    return short?.why ?? null;
+  };
   assert.equal(why(), "rj-firebat has 2 GiB of memory free, and the pylon needs 4 GiB with 1 GiB to spare, so it waits for memory, 3 GiB short", "its commitments leave room, and its host's free memory does not");
   s.registry.nodeMetrics.recordHealthSample("rj-firebat", { at: Date.now() + 5_000, values: { memAvailable: 6 } });
   assert.equal(why(), null, "it boots once the host has the memory free");

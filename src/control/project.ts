@@ -114,12 +114,9 @@ export const loginHosts: { readonly [K in LoginKind]: readonly string[] } = {
   chatgpt: ["auth.openai.com", "chatgpt.com", "api.openai.com"],
 };
 
-/**
- * The git identity a project's pylons boot with: its own, or else the one the control plane is configured with. A
- * pylon that booted with its owner's logins keeps the owner's identity its start gave it.
- */
-export const gitIdentityOf = (project: Pick<Project, "gitIdentity">, configured: GitIdentity | undefined, boot?: Pick<BootInputs, "network" | "gitIdentity">): GitIdentity | undefined =>
-  boot !== undefined && ownerBoot(boot) ? boot.gitIdentity : project.gitIdentity ?? configured;
+/** The git identity a project's pylons boot with: its own, or else the one the control plane is configured with. */
+export const gitIdentityOf = (project: Pick<Project, "gitIdentity">, configured: GitIdentity | undefined): GitIdentity | undefined =>
+  project.gitIdentity ?? configured;
 
 /**
  * project.allowedHosts, plus the host of an HTTPS repoUrl, plus loginHosts for project.logins, plus every

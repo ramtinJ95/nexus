@@ -91,7 +91,7 @@ export function artifactKept(node: NodeName, facts: NodeFacts, id: ImageId | Tem
  * What keeps a node's bundles. `named`: the bundles the pylons of threads not deleted name, on any node, since a moved
  * pylon copies its bundle from a node that holds it. `current`: each person's current bundle.
  */
-export interface BundleFacts { named: ReadonlySet<BundleId>; current: ReadonlySet<BundleId> }
+interface BundleFacts { named: ReadonlySet<BundleId>; current: ReadonlySet<BundleId> }
 
 /**
  * The bundles a node holds that nothing keeps, which the pass drops without asking anyone: nothing is lost, because a

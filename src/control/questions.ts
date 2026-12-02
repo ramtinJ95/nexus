@@ -91,7 +91,6 @@ export interface Choice { picked: readonly string[]; own?: string; notes?: strin
 
 export type AnswerRefusal = "not a person" | "not a deployer" | "not the owner";
 
-/** Why the caller may not answer the question, or null when it may. */
 /**
  * Why the caller may not answer the question, or null. A question about a thread is its owner's to answer, unless its
  * answer may deploy, which a deployer's is. `owner` says whether the caller owns the question's thread, true for a

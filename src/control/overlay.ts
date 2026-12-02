@@ -72,7 +72,7 @@ export function renderOverlay(overlay: PylonOverlay): readonly OverlayFile[] {
     { path: "/etc/profile.d/nexus.sh", mode: 0o644, owner: "root", content: Object.entries(env).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join("") },
     { path: pylonInfoFile, mode: 0o644, owner: "user", content: JSON.stringify(info, null, 2) + "\n" },
     { path: pylonGuideFile, mode: 0o644, owner: "user", content: pylonGuide(overlay) },
-    ...(overlay.ownerSetup?.files ?? []).map(({ path, content }) => ({ path: `${ownSetupDir}/files/${path}` as const, mode: 0o644 as const, owner: "user" as const, content })),
+    ...(overlay.ownerSetup?.files ?? []).map(({ path, content }) => ({ path: `${ownSetupDir}/files/${path}` as `/${string}`, mode: 0o644 as const, owner: "user" as const, content })),
   ];
 }
 
@@ -86,11 +86,11 @@ function pylonGuide(o: PylonOverlay): string {
   const granted = o.secrets.find((grant) => grant.name === chatgptTokenGrant.name);
   const chatgpt = granted !== undefined && granted.owner !== true;
   const codex = granted?.owner === true;
-  const deviceCode = o.logins.filter((login) => !(chatgpt && login === "chatgpt"));
+  const deviceCode = o.logins.filter((login) => !(granted !== undefined && login === "chatgpt"));
   const logins = [
     ...codex ? ["Codex runs on the ChatGPT login of this pylon's owner, which they sign in to with `nexus login chatgpt`. Its model provider sends `NEXUS_CHATGPT_TOKEN`, a placeholder that is swapped for their token only in requests to api.openai.com, and Nexus rewrites its part of ~/.codex/config.toml on every boot. If Codex answers `401 Incorrect API key provided`, the owner has no ChatGPT login that works, and `nexus logins` says why. pi is off on a shared install, so it is not signed in."] : [],
     ...chatgpt ? ["pi is already signed in to ChatGPT as its `openai` provider, so models such as `openai/gpt-6-astra` work without a login. Nexus rewrites that entry of ~/.pi/agent/auth.json on every boot. pi's `openai-codex` provider is not signed in, and needs no `/login`.", "Codex runs on the same ChatGPT login. Its model provider sends `NEXUS_CHATGPT_TOKEN`, a placeholder that is swapped for the token only in requests to api.openai.com, and Nexus rewrites its part of ~/.codex/config.toml on every boot."] : [],
-    ...deviceCode.length === 0 ? [] : [`This project ${chatgpt ? "also " : ""}allows these logins: ${deviceCode.join(", ")}. Sign in with the device-code flow, which shows a code to enter in a browser on another device. A browser-callback login fails, because its callback listens inside this pylon, where that browser cannot reach it.`],
+    ...deviceCode.length === 0 ? [] : [`This project ${granted !== undefined ? "also " : ""}allows these logins: ${deviceCode.join(", ")}. Sign in with the device-code flow, which shows a code to enter in a browser on another device. A browser-callback login fails, because its callback listens inside this pylon, where that browser cannot reach it.`],
   ].map((paragraph) => `${paragraph}\n`).join("\n") || "This project has no interactive logins.\n";
   const reviewLogin = chatgpt
     ? "The reviewer runs on pi's `openai` provider, which is signed in here. If it stops on a login or model error anyway, say the review was skipped and why, and go on with the work."

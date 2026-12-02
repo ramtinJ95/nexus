@@ -1051,7 +1051,8 @@ for (const startFirst of [false, true]) test(`on a shared install a person's sta
     await until("the wake waits for her cap", () => capped(woken));
   };
   const start = async () => {
-    const made = own(startFirst ? "th-f00000000000" : "th-100000000000", "start", Date.now());
+    const createdAt = startFirst ? Date.now() - 10_000 : registry.threads.bootHold(woken.pylonId)!.since + 1_000;
+    const made = own(startFirst ? "th-f00000000000" : "th-100000000000", "start", createdAt);
     await until("the start waits for her cap", () => capped(made));
     return made;
   };

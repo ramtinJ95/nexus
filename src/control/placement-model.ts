@@ -30,48 +30,7 @@ export function placementMemory(clock: () => number) {
   const reservations = new Map<PylonId, { node: NodeName; resources: Room }>();
   const releasedHolds = new Map<ThreadId, number>();
   const held = new Map<PylonId, { node: NodeName; for: HeldFor }>();
-  const bundleGates = new Map<NodeName, BundleGate>();
-  const gateOf = (node: NodeName): BundleGate => {
-    const gate = bundleGates.get(node) ?? { dropping: null, starts: 0, waiting: 0 };
-    bundleGates.set(node, gate);
-    return gate;
-  };
   return {
-    /**
-     * A start's hold on `node`'s bundles, from just before it puts its owner's bundle until its pylon is saved, so no
-     * drop removes the bundle in between. It waits for a drop in flight, and no other drop starts while it waits.
-     * Returns what releases it, which a start calls however it ends.
-     */
-    async holdBundles(node: NodeName): Promise<() => void> {
-      const gate = gateOf(node);
-      gate.waiting++;
-      try {
-        while (gate.dropping !== null) await gate.dropping.done;
-      } finally {
-        gate.waiting--;
-      }
-      gate.starts++;
-      let held = true;
-      return () => {
-        if (!held) return;
-        held = false;
-        gate.starts--;
-      };
-    },
-    /**
-     * The cleanup pass's hold on `node`'s bundles while one drop request is in flight, or null while a start holds them
-     * or waits for them. Returns what releases it.
-     */
-    dropBundles(node: NodeName): (() => void) | null {
-      const gate = gateOf(node);
-      if (gate.dropping !== null || gate.starts > 0 || gate.waiting > 0) return null;
-      let end = () => {};
-      gate.dropping = { done: new Promise<void>((resolve) => { end = resolve; }) };
-      return () => {
-        gate.dropping = null;
-        end();
-      };
-    },
     /** Returns what releases it, once the pylon's row counts it or the start failed. */
     reserve(pylonId: PylonId, node: NodeName, resources: Room): () => void {
       reservations.set(pylonId, { node, resources });
@@ -93,24 +52,23 @@ export function placementMemory(clock: () => number) {
       if (why === null) held.delete(pylonId);
       else held.set(pylonId, { node, for: why });
     },
-    heldFor: (pylonId: PylonId): HeldFor | null => held.get(pylonId)?.for ?? null,
-    heldForCap: (pylonId: PylonId) => held.get(pylonId)?.for === "cap",
+    heldFor: (pylonId: PylonId, node?: NodeName): HeldFor | null => {
+      const entry = held.get(pylonId);
+      return entry === undefined || (node !== undefined && entry.node !== node) ? null : entry.for;
+    },
     /** The pylons the planner last held in `node`'s line for memory. Some may have booted or stopped wanting to since. */
     inLine: (node: NodeName) => [...held].flatMap(([id, h]) => h.node === node && h.for === "memory" ? [id] : []),
   };
 }
-
-/** A drop in flight on a node, which starts wait for, and the starts that hold it or wait for it. */
-interface BundleGate { dropping: { done: Promise<void> } | null; starts: number; waiting: number }
 
 /**
  * Whether `pylon`'s boot waits in its node's line, for memory or for its owner's cap, and why in the planner's words
  * once its tick has recorded the hold. A pylon the planner gave up on waits in no line, whatever mark it kept.
  */
 export function lineWait(
-  registry: { placement: Pick<ReturnType<typeof placementMemory>, "heldForCap" | "inLine">; threads: { bootHold(pylonId: PylonId): { why: string } | undefined } },
+  registry: { placement: Pick<ReturnType<typeof placementMemory>, "heldFor">; threads: { bootHold(pylonId: PylonId): { why: string } | undefined } },
   pylon: { pylonId: PylonId; node: NodeName; failed: string | null },
 ): { why: string | undefined } | null {
-  const waits = pylon.failed === null && (registry.placement.heldForCap(pylon.pylonId) || registry.placement.inLine(pylon.node).includes(pylon.pylonId));
+  const waits = pylon.failed === null && registry.placement.heldFor(pylon.pylonId, pylon.node) !== null;
   return waits ? { why: registry.threads.bootHold(pylon.pylonId)?.why } : null;
 }

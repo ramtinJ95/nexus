@@ -142,11 +142,11 @@ test("a start whose bundle the node does not take is refused, naming the bundle 
 test("a start waits for a bundle drop in flight on its node, then holds the node's bundles from its put until its pylon is saved", async (t) => {
   const s = await shared(t);
   await syncBundle(s);
-  const drop = s.registry.placement.dropBundles(node)!;
+  const drop = s.registry.bundles.drop(node)!;
   const order: string[] = [];
   s.putBundle(async () => {
     order.push("put");
-    assert.equal(s.registry.placement.dropBundles(node), null, "no drop while the start holds the node");
+    assert.equal(s.registry.bundles.drop(node), null, "no drop while the start holds the node");
   });
   const started = s.start(tailnet.alice).then(() => { order.push("saved"); });
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -155,7 +155,7 @@ test("a start waits for a bundle drop in flight on its node, then holds the node
   drop();
   await started;
   assert.deepEqual(order, ["the drop returns", "put", "saved"]);
-  const next = s.registry.placement.dropBundles(node);
+  const next = s.registry.bundles.drop(node);
   assert.notEqual(next, null, "the saved start let go");
   next!();
 });
@@ -165,7 +165,7 @@ test("a start whose bundle put fails lets go of its node's bundles", async (t) =
   await syncBundle(s);
   s.putBundle(async () => { throw new ProbeHttpError("node-1: PUT /v1/bundles/x: HTTP 503: the disk is full", 503); });
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "work on it" })).status, 409);
-  const drop = s.registry.placement.dropBundles(node);
+  const drop = s.registry.bundles.drop(node);
   assert.notEqual(drop, null);
   drop!();
 });

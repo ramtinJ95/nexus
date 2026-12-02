@@ -59,7 +59,7 @@ import { lineWait } from "./placement-model.ts";
  */
 const ownersReviewer = { claude: true, model: defaultClaudeModel } as const;
 
-type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "inLine" | "heldForCap"> };
+type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
 /** How long a turn's end may run ahead of its transcript before a reply without the block counts as missing it. */
 const replyGraceMs = 60_000;
@@ -551,8 +551,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const project = registry.threads.thread(r.builder)?.project;
     const setting = project === undefined ? undefined : registry.projects.project(project)?.autoReview;
     // Only a review asked to land is landed: one the person started without --land stops at approval, as they asked.
-    // A shared install has no `lands`, so landHolds refuses the answer with landing-off.
-    if (r.land === null || setting?.mode !== "yolo" || lands?.mayLand(setting.enabledBy) === false || !registry.reviews.isCurrentReview(r)) return;
+    if (r.land === null || setting?.mode !== "yolo" || lands === null || !lands.mayLand(setting.enabledBy) || !registry.reviews.isCurrentReview(r)) return;
     const question = askingHolds(registry.questions.questions(r.builder), r.id, r.rounds.at(-1));
     if (question === undefined) return;
     try {
@@ -607,12 +606,6 @@ export function reviewLoop(deps: ReviewDeps) {
   }
 
   /**
-   * Waits on `party`. Once a turn of it ended after the loop's last message without the answer the loop needs, it gets
-   * a reminder saying what is `missing`, or that the block is, and after the last reminder, or hours of silence, the
-   * loop asks the person. A turn that ended because its model failed is no reminder: the same message goes again once
-   * the failure's wait is over, and after the last wait the loop asks the person.
-   */
-  /**
    * Null while the reviewer's pylon waits in its node's line, for memory or for its owner's cap, even while the request
    * to it waits to be delivered, and otherwise when it left, as `r` marks it or as of now if `r` marks it in line. A
    * pylon the planner gave up on waits in no line, whatever mark it kept. The line forms again on the planner's first
@@ -642,6 +635,12 @@ export function reviewLoop(deps: ReviewDeps) {
     const left = lineLeft(r);
     return left === null ? null : Math.max(since, left);
   }
+  /**
+   * Waits on `party`. Once a turn of it ended after the loop's last message without the answer the loop needs, it gets
+   * a reminder saying what is `missing`, or that the block is, and after the last reminder, or hours of silence, the
+   * loop asks the person. A turn that ended because its model failed is no reminder: the same message goes again once
+   * the failure's wait is over, and after the last wait the loop asks the person.
+   */
   function wait(r: Review, phase: Awaiting, party: Party, state: AgentState, missing: string | null): Review {
     const c = conversation(r, party);
     const { since, nudges, failing } = c.talk;

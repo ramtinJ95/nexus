@@ -162,20 +162,24 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
     conversations.set(threadId, conversationId);
     await activity.track(harness, threadId, conversationId, agentTurnRunning, context);
   }
+  const closeAll = async () => {
+    await activity.close();
+    await harness.close(context);
+    envs.close();
+  };
+
   // A task is parked when its stored restart count reaches the limit. Only open's recovery raises that count,
   // so the tasks inspect shows blocked right after open are every parked task until the next open.
-  for (const { record, state } of (await harness.inspect(context)).tasks) {
+  const inspected = await harness.inspect(context);
+  for (const { record, state } of inspected.tasks) {
     if (state.kind === "blocked" && state.reason === "restart_limit") activity.park(record.conversationId, record.id);
   }
   if (options.judgmentsOnly === true) {
     const threadOf = new Map<ConversationId, string>([...options.deleted.map((id) => [id, `a deleted thread's conversation ${id}`] as const), ...options.threads.map((t) => [t.conversationId, t.threadId] as const)]);
-    const { tasks, submissions } = await harness.inspect(context);
     // A task parked by the restart limit runs again only on a retry, which the host refuses.
-    const unfinished = new Set([...tasks.filter((t) => t.state.kind !== "blocked").map((t) => t.record.conversationId), ...submissions.map((s) => s.conversationId)].flatMap((id) => threadOf.has(id) ? [threadOf.get(id)!] : []));
+    const unfinished = new Set([...inspected.tasks.filter((t) => t.state.kind !== "blocked").map((t) => t.record.conversationId), ...inspected.submissions.map((s) => s.conversationId)].flatMap((id) => threadOf.has(id) ? [threadOf.get(id)!] : []));
     if (unfinished.size > 0) {
-      await activity.close();
-      await harness.close(context);
-      envs.close();
+      await closeAll();
       throw new Error(`the harness holds unfinished work of ${[...unfinished].sort().join(", ")}, which a shared install would resume on its one model login. Start the control plane once without people in control.json, run nexus abort on each of those threads, and start it again`);
     }
   }
@@ -285,11 +289,7 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
       await activity.untrack(threadId);
       envs.forget(pylonId);
     },
-    async close() {
-      await activity.close();
-      await harness.close(context);
-      envs.close();
-    },
+    close: closeAll,
   };
   return options.judgmentsOnly === true ? judgmentsOnly(host) : host;
 }

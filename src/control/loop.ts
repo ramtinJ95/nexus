@@ -24,7 +24,7 @@ import { desiredPhase, previewHitter, type PreviewHitter, type RegistryWrite } f
 import { linkedPort } from "../services-file.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import { liveHashOf, type GitIdentity } from "../protocol/spawn.ts";
+import { liveHashOf, ownerBoot, type GitIdentity } from "../protocol/spawn.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import { tick, type TickContext } from "./tick.ts";
 import { type ArtifactId, isImageId, type NodeName, type PylonId } from "../ids.ts";
@@ -34,6 +34,7 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { pylonLive } from "./live.ts";
 import { gitIdentityOf } from "./project.ts";
 import { freeHeldRoom, wakeShort } from "./placement.ts";
+import type { HeldFor } from "./placement-model.ts";
 import { pylonCapOf, solo, type People } from "./people.ts";
 import { claudeLaunch } from "./claude-launch.ts";
 import type { Registry } from "./registry.ts";
@@ -177,8 +178,8 @@ export function startLoop(options: LoopOptions): Loop {
   function withLive(stored: StoredPylon, thread: Thread, link: Link): StoredPylon {
     const nodeObservation = observation(stored.node);
     const observed = nodeObservation?.pylons.find((p) => p.pylonId === stored.pylonId);
-    if (nodeObservation !== null && (observed === undefined || observed.phase === "stopped") && stored.submitted === null) {
-      const gitIdentity = gitIdentityOf(registry.projects.project(thread.project)!, options.gitIdentity, stored.boot);
+    if (nodeObservation !== null && (observed === undefined || observed.phase === "stopped") && stored.submitted === null && !ownerBoot(stored.boot)) {
+      const gitIdentity = gitIdentityOf(registry.projects.project(thread.project)!, options.gitIdentity);
       if (JSON.stringify(gitIdentity) !== JSON.stringify(stored.boot.gitIdentity)) {
         stored = { ...stored, boot: { ...stored.boot, gitIdentity } };
         registry.threads.savePylon(stored);
@@ -232,7 +233,7 @@ export function startLoop(options: LoopOptions): Loop {
         }
       }
       const pylon = { ...stored, desired: desiredPhase(thread, registry.now()) };
-      let askedRoom = false;
+      let heldFor: HeldFor | null = null;
       const ctx: TickContext = {
         probe: link.probe,
         observation: nodeObservation,
@@ -250,7 +251,11 @@ export function startLoop(options: LoopOptions): Loop {
         desired: () => { const now = registry.threads.thread(found.thread); return now === undefined ? pylon.desired : desiredPhase(now, registry.now()); },
         sealedBoot: () => registry.threads.sealedBoot(pylonId),
         // A wake for reading is Nexus's own short boot to read usage, which the usage backfill weighs for room itself.
-        noRoom: (observation) => { askedRoom = true; return wakeShort(registry, stored, observation, pylon.desired === "reading" || !people.shared ? null : { cap: pylonCapOf(people, thread.owner) }); },
+        noRoom: (observation) => {
+          const short = wakeShort(registry, stored, observation, pylon.desired === "reading" || !people.shared ? null : { cap: pylonCapOf(people, thread.owner) });
+          heldFor = short?.for ?? null;
+          return short?.why ?? null;
+        },
         initialSession: () => {
           const current = registry.threads.thread(found.thread);
           if (current === undefined || current.status !== "active") return undefined;
@@ -269,8 +274,7 @@ export function startLoop(options: LoopOptions): Loop {
       try {
         if (launches.step(thread, pylonId, nodeObservation, { probe: link.probe, snapshot: (waitMs) => snapshot(link, () => true, waitMs), wake: () => void wake(node) }) === "skip") continue;
         const step = await tick(pylon, ctx);
-        // A tick that never weighed room, as one held for a secret, leaves the pylon in no line for it.
-        if (!askedRoom) registry.placement.holdFor(pylonId, node, null);
+        registry.placement.holdFor(pylonId, node, heldFor);
         registry.threads.holdBoot(pylonId, thread.id, step.kind === "wait" && "why" in step ? step.why : null);
         if (step.kind === "fail" && stored.failed !== step.reason) log(`${pylon.pylonId}: the planner gave up: ${step.reason}`);
         // Done for a deleted thread means its node neither has the pylon nor routes a port to it, so nothing serves the ports.
