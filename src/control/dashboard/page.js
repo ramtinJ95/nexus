@@ -104,6 +104,21 @@ function patchBlocks(region, fresh) {
   return came.some((node) => node.nodeType === Node.ELEMENT_NODE && !node.classList.contains("convo-meta"));
 }
 /**
+ * A splice frame's blocks, with the line that closes the region, in place of the last `drop` of the region's nodes,
+ * that line among them. A stream's first frame is the region whole and a poll leaves a streamed region alone, so the
+ * region is as the stream's frames left it. False when it holds fewer nodes than the frame drops all the same.
+ */
+function spliceBlocks(region, [drop, blocks]) {
+  const came = [...parsed(blocks).childNodes];
+  if (region.childNodes.length < drop) return false;
+  servedBlocks.splice(-drop, drop, ...came.map(blockKey));
+  while (drop--) region.lastChild.remove();
+  region.append(...came);
+  // More than the closing line came.
+  if (came.length > 1) arrived();
+  return true;
+}
+/**
  * A grow frame's parts written into what the server last sent for their blocks, so the next full frame, which sends
  * them again, finds those blocks unchanged. The n-th part is the n-th the region's comments bound, as on the server.
  */
@@ -174,19 +189,26 @@ export function afterSwap(settle) { settlers.push(settle); }
 export function swap(regions) {
   const changed = regions.map(([el, html]) => [el, html, unticked(html)]).filter(([el, , key]) => el !== null && served.get(el.id) !== key);
   if (changed.length === 0) return;
+  patching(changed.map(([el]) => el), () => {
+    for (const [el, html, key] of changed) {
+      if (el.id === "convo") {
+        if (patchBlocks(el, parsed(html))) arrived();
+      } else if (el.querySelector("[data-keep]") !== null) swapKeeping(el, parsed(html));
+      else el.innerHTML = html;
+      served.set(el.id, key);
+    }
+  });
+}
+
+/** Runs `patch`, which changes the regions `els`, so focus, the folds the reader toggled and their place survive it. */
+function patching(els, patch) {
   const active = pressed !== null && document.activeElement === document.body ? pressed : document.activeElement;
-  const focused = changed.some(([el]) => el.contains(active)) ? focusKey(active) : null;
+  const focused = els.some((el) => el.contains(active)) ? focusKey(active) : null;
   // Two buttons can carry the same attributes, as the phone strip's pylon and outputs do, so focus goes to the same one of them.
   const nth = focused === null ? -1 : [...document.querySelectorAll(focused)].indexOf(active);
-  const kept = keepers.map((keep) => keep(changed.map(([el]) => el)));
+  const kept = keepers.map((keep) => keep(els));
   const restoreScroll = anchor();
-  for (const [el, html, key] of changed) {
-    if (el.id === "convo") {
-      if (patchBlocks(el, parsed(html))) arrived();
-    } else if (el.querySelector("[data-keep]") !== null) swapKeeping(el, parsed(html));
-    else el.innerHTML = html;
-    served.set(el.id, key);
-  }
+  patch();
   for (const restore of kept) restore?.();
   for (const d of document.querySelectorAll("details[id]")) if (toggled.has(d.id)) d.open = toggled.get(d.id);
   if (focused !== null) document.querySelectorAll(focused)[nth]?.focus({ preventScroll: true });
@@ -244,6 +266,11 @@ export function follow(url) {
     if (frame.convo !== undefined) {
       // Parsed and serialized as the poll's regions are, so an unchanged region compares equal.
       swap([[convo, serialized(frame.convo)]]);
+    } else if (frame.splice !== undefined) {
+      let spliced;
+      patching([convo], () => spliced = spliceBlocks(convo, frame.splice));
+      // A region the frames did not leave as they say, as one a swap replaced, comes whole from a stream opened again.
+      if (!spliced) return source.close(), follow(url);
     } else if (frame.grow !== undefined) {
       const slots = convo.querySelectorAll(grow.slots);
       const restoreScroll = anchor();

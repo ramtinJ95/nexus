@@ -1,21 +1,22 @@
 /** Renders an agent's markdown as safe HTML. */
-import { Html, html, type Part } from "./view.ts";
+import { Html, html, keep, type Part } from "./view.ts";
 
 /**
  * A reply or prompt's markdown, with `end` after its last character, where a streaming reply's caret goes. Every poll
  * and stream frame renders the same finished texts again, so their markdown is kept by text, the most recently shown.
+ * A streaming reply only grows, so each of its blocks but the last is done, and is kept the same way, so a chunk
+ * renders only the block it grew.
  */
 export function prose(text: string, end: Part = null): Html {
-  if (end !== null) return markdownView(parseMarkdown(text.split(/\r?\n/)), end);
-  const kept = proseKept.get(text);
-  proseKept.delete(text);
-  const out = kept ?? markdownView(parseMarkdown(text.split(/\r?\n/)), null);
-  proseKept.set(text, out);
-  if (proseKept.size > proseKeeps) proseKept.delete(proseKept.keys().next().value!);
-  return out;
+  if (end === null) return keep(proseKept, proseKeeps, text, () => markdownView(parseMarkdown(text.split(/\r?\n/)), null));
+  const blocks = parseMarkdown(text.split(/\r?\n/));
+  const done = blocks.slice(0, -1).map((block) => keep(blocksKept, blocksKeeps, JSON.stringify(block), () => markdownBlock(block, null)));
+  return html`${done}${blocks.length > 0 && markdownBlock(blocks.at(-1)!, end)}${blocks.length === 0 && end}`;
 }
 const proseKept = new Map<string, Html>();
 const proseKeeps = 2_000;
+const blocksKept = new Map<string, Html>();
+const blocksKeeps = 500;
 
 /** A block of the markdown that replies and prompts are written in. A list's `start` is null for bullets. */
 type Markdown =
