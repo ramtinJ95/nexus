@@ -673,6 +673,16 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
      */
     keptArchives: (): Thread[] => withSessions(sql(`SELECT t.* FROM threads t JOIN thread_archives a ON a.thread = t.id
       WHERE t.status = 'archived' AND (a.usage_settled_at IS NULL OR a.usage_settled_at >= coalesce(?, a.usage_settled_at)) ORDER BY a.archived_at, t.id`).all(backedUpAt())),
+    /** Those of keptArchives no settle has read yet, oldest archive first. */
+    unsettledArchives: (): Thread[] => withSessions(sql(`SELECT t.* FROM threads t JOIN thread_archives a ON a.thread = t.id
+      WHERE t.status = 'archived' AND a.usage_settled_at IS NULL ORDER BY a.archived_at, t.id`).all()),
+    /**
+     * Those of `pylons` whose thread is archived and that have not failed, oldest thread first. The cross joins look
+     * up each of the few pylons named, where a plan of SQLite's choosing may read every archived thread instead.
+     */
+    archivedPylons: (pylons: readonly PylonId[]): StoredPylon[] => pylons.length === 0 ? [] : sql(`SELECT p.* FROM (SELECT DISTINCT value FROM json_each(?)) named
+      CROSS JOIN pylons p ON p.id = named.value CROSS JOIN threads t ON t.id = p.thread WHERE t.status = 'archived' AND p.failed IS NULL ORDER BY t.created_at, t.id`)
+      .all(JSON.stringify(pylons)).map(pylonRow),
     archivedAt: (thread: ThreadId): number | undefined => sql("SELECT archived_at FROM thread_archives WHERE thread = ?").get(thread)?.archived_at as number | undefined,
     /**
      * The settle of the archive at `archive`, or of any with null, read its pylon's usage to the end at `at`, with a null

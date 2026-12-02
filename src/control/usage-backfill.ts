@@ -68,12 +68,26 @@ export function usageBackfill(options: {
   }, () => shutdown.signal.aborted);
 
   const seen = (p: StoredPylon): PylonObservation | "absent" | null => registry.nodes.node(p.node)?.state === "online" ? observedPylon(registry, p) : null;
-  const imageHeld = (p: StoredPylon) => registry.nodes.nodes().some((n) => n.state === "online" && n.observation?.artifacts.includes(p.boot.image) === true);
+
+  /**
+   * What a pass reads once of the nodes and projects, however many archives it weighs: the images online nodes hold,
+   * the memory of the largest project's pylon, and each node's room.
+   */
+  function weighing() {
+    let images: ReadonlySet<string> | undefined;
+    let largest: number | undefined;
+    return {
+      imageHeld: (p: StoredPylon) => (images ??= new Set(registry.nodes.nodes().flatMap((n) => n.state === "online" ? n.observation?.artifacts ?? [] : []))).has(p.boot.image),
+      largest: () => largest ??= Math.max(0, ...registry.projects.projects().map((project) => project.resources.memoryGiB)),
+      rooms: new Map<NodeName, NodeRoom>(),
+    };
+  }
+  type Weighing = ReturnType<typeof weighing>;
 
   /** A wake would boot the pylon of a person no longer in people, on whatever values its probe still holds, so none comes. */
   const ownerLeftUnread = (t: Thread) => ownerLeftBackfillReason(t.owner);
 
-  function unreadable(t: Thread): string | null {
+  function unreadable(t: Thread, pass: Weighing): string | null {
     if (t.status === "deleted") return "it was deleted, and its pylon with it";
     if (t.status !== "archived") return "it is not archived any more, so live counting reads it";
     if (t.ownerLeft === true) return ownerLeftUnread(t);
@@ -83,7 +97,7 @@ export function usageBackfill(options: {
     if (p.failed !== null) return `its pylon failed: ${p.failed}`;
     const o = seen(p);
     if (o === "absent") return `${p.node} holds no disk for its pylon`;
-    if (o !== null && o.phase === "stopped" && !imageHeld(p)) return `no online node holds its image ${p.boot.image}`;
+    if (o !== null && o.phase === "stopped" && !pass.imageHeld(p)) return `no online node holds its image ${p.boot.image}`;
     return null;
   }
 
@@ -91,14 +105,14 @@ export function usageBackfill(options: {
    * Keeps room on the node for the largest project's pylon once this one is up, so a person's next start always fits.
    * Only a stopped or running pylon is woken, since the planner fails a broken one it is asked to run.
    */
-  function blocked(p: StoredPylon, rooms = new Map<NodeName, NodeRoom>()): string | null {
-    let room = rooms.get(p.node);
-    if (room === undefined) rooms.set(p.node, room = roomOn(p.node));
+  function blocked(p: StoredPylon, pass: Weighing): string | null {
+    let room = pass.rooms.get(p.node);
+    if (room === undefined) pass.rooms.set(p.node, room = roomOn(p.node));
     if (room === null) return `${p.node} is offline`;
     if (room.busy) return `${p.node} is busy with a job`;
     const observed = room.o.pylons.find((seen) => seen.pylonId === p.pylonId);
     if (observed !== undefined && observed.phase !== "stopped" && observed.phase !== "running") return `its pylon is ${observed.phase}`;
-    const largest = Math.max(0, ...registry.projects.projects().map((project) => project.resources.memoryGiB));
+    const largest = pass.largest();
     const leftGiB = room.leftGiB() - uncounted(p, observed).memoryGiB;
     if (leftGiB < largest) return `${p.node} would have ${gib(leftGiB)} GiB of memory left with it up, less than the ${largest} GiB of the largest project's pylon`;
     return null;
@@ -121,16 +135,17 @@ export function usageBackfill(options: {
   type NodeRoom = ReturnType<typeof roomOn>;
 
   function next(now: number) {
+    const pass = weighing();
     for (const row of registry.usage.usageBackfillThreads()) {
       if (row.state !== "pending") continue;
       const t = registry.threads.thread(row.thread)!;
-      const why = unreadable(t);
+      const why = unreadable(t, pass);
       if (why !== null) {
         registry.usage.finishUsageBackfillThread(t.id, "skipped", why, now);
         continue;
       }
       const p = registry.threads.pylon(t.pylonId)!;
-      const waiting = blocked(p);
+      const waiting = blocked(p, pass);
       registry.usage.waitUsageBackfill(waiting);
       if (waiting !== null) return;
       // A failure from before the thread was archived would hold the wake in backoff, or give it up as the run's own.
@@ -149,13 +164,15 @@ export function usageBackfill(options: {
   /**
    * An archived pylon up while nothing holds it, as one a restart's lost hold or a released hold left booting, running
    * for reading (no liveHash) or stopping, for up to `pauseMs` from when it was first seen so. Past that it is logged and
-   * waited for no more.
+   * waited for no more. Few pylons are ever up so, so only those online nodes list so are looked up, not every archive.
    */
   function upPylon(now: number): StoredPylon | null {
-    const up = registry.threads.storedThreads({ status: ["archived"] }).flatMap((t) => {
-      const p = registry.threads.pylon(t.pylonId);
-      const o = p === undefined || p.failed !== null ? null : seen(p);
-      return o !== null && o !== "absent" && (o.phase === "booting" || o.phase === "stopping" || (o.phase === "running" && o.liveHash === null)) ? [p!] : [];
+    const isUp = (o: PylonObservation) => o.phase === "booting" || o.phase === "stopping" || (o.phase === "running" && o.liveHash === null);
+    const listed = registry.nodes.nodes().flatMap((n) => n.state === "online" ? n.observation?.pylons.filter(isUp).map((o) => o.pylonId) ?? [] : []);
+    // A pylon may be listed by a node other than its own, as one moved, so it is up only as its own node lists it.
+    const up = registry.threads.archivedPylons(listed).filter((p) => {
+      const o = seen(p);
+      return o !== null && o !== "absent" && isUp(o);
     });
     for (const id of upSince.keys()) {
       if (up.some((p) => p.pylonId === id)) continue;
@@ -182,13 +199,13 @@ export function usageBackfill(options: {
    * `settleRetryMs` after. Each archive that waits records why, which its thread shows.
    */
   function nextSettle(now: number): "held" | "up" | "none" {
-    const archives = registry.threads.keptArchives().filter((t) => t.usageSettledAt === undefined);
+    const archives = registry.threads.unsettledArchives();
     const up = upPylon(now);
     if (up !== null) {
       for (const t of archives) if (t.pylonId !== up.pylonId) registry.usage.waitSettle(t.id, `${up.pylonId} on ${up.node} is up for reading, and one pylon is woken at a time`);
       return "up";
     }
-    const rooms = new Map<NodeName, NodeRoom>();
+    const pass = weighing();
     for (const t of archives) {
       if (t.ownerLeft === true) {
         registry.threads.markUnread(t.id, ownerLeftUnread(t));
@@ -211,7 +228,7 @@ export function usageBackfill(options: {
         if (p.submitted === null && t.usageUnread === undefined) registry.usage.finishUsageHold({ by: "settle", thread: t.id }, null, Date.now());
         continue;
       }
-      if (o.phase === "stopped" && !imageHeld(p)) {
+      if (o.phase === "stopped" && !pass.imageHeld(p)) {
         registry.threads.markUnread(t.id, `no online node holds its image ${p.boot.image}`);
         continue;
       }
@@ -221,7 +238,7 @@ export function usageBackfill(options: {
         registry.usage.waitSettle(t.id, o.phase === "running" ? "its pylon has not paused since its archive yet" : `its pylon is ${o.phase}`);
         continue;
       }
-      const waiting = blocked(p, rooms);
+      const waiting = blocked(p, pass);
       registry.usage.waitSettle(t.id, waiting);
       if (waiting !== null) continue;
       if (p.attempts.last !== null) registry.threads.clearPylonAttempts(p.pylonId);
@@ -288,7 +305,7 @@ export function usageBackfill(options: {
     const now = Date.now();
     const hold = registry.usage.usageHold();
     if (hold !== null) return hold.phase === "reading" ? reading(hold, now) : pausing(hold, now);
-    if (nextSettle(now) !== "none" || registry.usage.usageBackfill().state !== "running") return;
+    if (nextSettle(now) !== "none" || !registry.usage.usageBackfillRunning()) return;
     next(now);
   }
 
