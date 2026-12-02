@@ -17,8 +17,9 @@ test("newProbeKey generates a valid 64-hex key and parseProbeKey rejects short, 
 
 test("bearerMatches checks Bearer prefix and matches in constant time", () => {
   const key = newProbeKey();
+  const wrong = `${key.slice(0, -1)}${key.endsWith("0") ? "1" : "0"}`;
   assert.equal(bearerMatches(`Bearer ${key}`, key), true);
-  assert.equal(bearerMatches(`Bearer ${key.slice(0, -1)}0`, key), false);
+  assert.equal(bearerMatches(`Bearer ${wrong}`, key), false);
   assert.equal(bearerMatches(`Basic ${key}`, key), false);
   assert.equal(bearerMatches(key, key), false);
   assert.equal(bearerMatches(undefined, key), false);

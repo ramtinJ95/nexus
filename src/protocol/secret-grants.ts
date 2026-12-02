@@ -5,6 +5,8 @@
  * the pylon owner's own, which the control plane hands the probe for that one pylon and the node's file never stands in for.
  */
 export interface SecretGrant { name: string; hosts: readonly string[]; owner?: true }
+/** The host a Claude token or Anthropic API key is sent to. */
+export const anthropicApiHost = "api.anthropic.com";
 /** A grant's name, as an environment variable is named. */
 export const secretNamePattern = /^[A-Z_][A-Z0-9_]*$/;
 /** A host a grant sends its secret to: a lower-case hostname of two labels or more. */
@@ -13,6 +15,21 @@ export const secretHostPattern = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9
 export const maxSecretBytes = 16_384;
 /** RFC 6750's b64token, the alphabet bearer tokens are written in, and the only one a probe takes a secret value in. */
 export const tokenAlphabet = /^[A-Za-z0-9\-._~+/]+=*$/;
+
+/** What is wrong with a secret value, or null. Never echoes the value. */
+export function secretValueFault(value: string): string | null {
+  if (value === "") return "secret value must not be empty";
+  if (Buffer.byteLength(value, "utf8") > maxSecretBytes) return `secret value exceeds ${maxSecretBytes} bytes`;
+  if (!tokenAlphabet.test(value)) return "secret value must hold only letters, digits and -._~+/=";
+  return null;
+}
+
+/** What is wrong with a person's token of each kind. Neither repeats the value. */
+export const tokenChecks = {
+  claude: (value: string) => /^[\x21-\x7e]+$/.test(value) ? undefined : "a token is one line of printable characters with no spaces",
+  github: (value: string) => /^[A-Za-z0-9_]+$/.test(value) ? undefined : "a GitHub token is letters, digits and underscores",
+} as const;
+
 /** The grant `gh`, and git through gh's credential helper, need to create GitHub repositories and push to them. */
 export const githubTokenGrant: SecretGrant = { name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] };
 /**
@@ -21,14 +38,16 @@ export const githubTokenGrant: SecretGrant = { name: "GH_TOKEN", hosts: ["api.gi
  * control plane holds, refreshes, and hands to every probe. On a shared install it is the pylon owner's, as `ownerGrants` says.
  */
 export const chatgptTokenGrant: SecretGrant = { name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com"] };
+export const claudeGrantNames = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
+export const claudeGrants: readonly SecretGrant[] = claudeGrantNames.map((name) => ({ name, hosts: [anthropicApiHost] }));
 /**
  * What a pylon of a shared install is granted from its owner's logins, and what a project there can no longer grant.
  * ANTHROPIC_API_KEY is a Claude credential the node's secret file may hold, so a project cannot grant it either. Every
  * such pylon carries the chatgpt grant, so a sign-in after its start still reaches it.
  */
 export const ownerGrants = {
-  claude: { name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"], owner: true },
+  claude: { ...claudeGrants[0]!, owner: true },
   github: { ...githubTokenGrant, owner: true },
   chatgpt: { ...chatgptTokenGrant, owner: true },
 } as const satisfies Record<string, SecretGrant>;
-export const ownerOnlyNames: readonly string[] = [...Object.values(ownerGrants).map((grant) => grant.name), "ANTHROPIC_API_KEY"];
+export const ownerOnlyNames: readonly string[] = [...Object.values(ownerGrants).map((grant) => grant.name), claudeGrants[1]!.name];

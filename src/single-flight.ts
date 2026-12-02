@@ -75,3 +75,16 @@ export function serialQueue() {
     },
   };
 }
+
+/** Per-key serial queues that drop settled entries so long-running processes do not retain idle keys. */
+export function keyedSerialQueue<K>() {
+  const queues = new Map<K, Promise<unknown>>();
+  return {
+    run<T>(key: K, work: () => Promise<T>): Promise<T> {
+      const next = (queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(work);
+      queues.set(key, next);
+      void next.finally(() => { if (queues.get(key) === next) queues.delete(key); }).catch(() => undefined);
+      return next;
+    },
+  };
+}

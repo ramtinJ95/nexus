@@ -2,7 +2,7 @@
  * The wire contract between the deploy worker and the control plane. The bootstrap deployer runs this file without
  * node_modules, from the copy deploy/install-deployer.sh makes, so it imports only builtins.
  */
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 export const fullCommit = /^[0-9a-f]{40}$/;
 export const digestPattern = /^[0-9a-f]{64}$/;
@@ -19,6 +19,16 @@ export const keepsReleaseBranch = true;
 
 /** The deploy key a deployer's token gives: what the control plane keeps and compares a reporter's bearer token against. */
 export const tokenDigest = (token: string): string => createHash("sha256").update(token).digest("hex");
+
+/** Constant-time check that an Authorization header's Bearer token hashes to `expectedDigest` (64 lowercase hex chars). */
+export function bearerDigestMatches(authorization: string | undefined, expectedDigest: string): boolean {
+  if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return false;
+  const token = authorization.slice(7);
+  if (token === "" || !digestPattern.test(expectedDigest)) return false;
+  const actual = createHash("sha256").update(token).digest();
+  const expected = Buffer.from(expectedDigest, "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
 
 export type Role = "control" | "probe";
 export interface DesiredRelease { commit: string; requestedBy: string; requestedAt: number }

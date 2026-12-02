@@ -18,10 +18,8 @@ import type { Whois } from "../protocol/http.ts";
  */
 export type TailnetIdentity = { user: string; tags: readonly [] } | { user: null; tags: readonly string[] };
 
-/** A caller as whois names it: the stable node ID and who owns the device. */
 export type TailnetCaller = { id: TailnetNodeId } & TailnetIdentity;
 
-/** Whois with who owns the device. */
 export type WhoisCaller = (address: string, port: number) => Promise<TailnetCaller | null>;
 
 /** Whois with the node's MagicDNS name, such as infra-testbench.example.ts.net, which tailscaled reports as Node.Name. */
@@ -65,8 +63,7 @@ async function whois(socketPath: string, address: string, port: number): Promise
   }
 }
 
-/** What Nexus keeps of a LocalAPI whois answer. */
-export interface KeptWhois { id: TailnetNodeId; host: string | null; identity: TailnetIdentity }
+interface KeptWhois { id: TailnetNodeId; host: string | null; identity: TailnetIdentity }
 
 /**
  * Node.StableID, Node.Name without its trailing dot, and who owns the device. A device with Node.Tags is tagged, and

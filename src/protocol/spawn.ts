@@ -66,9 +66,11 @@ export interface BootInputs {
  */
 export interface OwnerSetup { person: string; files: readonly { path: string; content: string }[]; bundle?: { id: BundleId; sha256: string } }
 
-/** The image first, because a template or checkpoint is an overlay on it. */
 /** Whether a pylon booted with its owner's logins, which only a start on a shared install gives it. */
 export const ownerBoot = (boot: Pick<BootInputs, "network">) => boot.network.secrets.some((grant) => grant.owner === true);
+
+/** The grants satisfied by the node's own secrets or held secrets, excluding per-pylon owner grants. */
+export const nodeGrants = (boot: Pick<BootInputs, "network">) => boot.network.secrets.filter((grant) => grant.owner !== true);
 
 /** Whether git reaches `url` over SSH: `ssh://`, or git's scp-like `[user@]host:path`, with a colon before any slash. */
 export const sshGitUrl = (url: string) => url.startsWith("ssh://") || /^(?:[^@/:]+@)?[^@/:]+:(?!\/\/)/.test(url);
@@ -87,7 +89,7 @@ export function sshRefusal(boot: Pick<BootInputs, "network" | "repo" | "dotfiles
   return ssh.length === 0 ? null : `git on a shared install goes over HTTPS only, and ${ssh.join("; and ")}`;
 }
 
-/** A boot from the pylon's own disk needs no bundle, as its first boot unpacked it there. */
+/** The image first, because a template or checkpoint is an overlay on it. A boot from the pylon's own disk needs no bundle, as its first boot unpacked it there. */
 export function requiredArtifacts(boot: BootInputs): readonly PortableArtifactId[] {
   const bundle = boot.source.kind !== "resume" && boot.ownerSetup?.bundle !== undefined ? [boot.ownerSetup.bundle.id] : [];
   return [...boot.source.kind === "template" ? [boot.image, boot.source.template] : [boot.image], ...bundle];

@@ -6,7 +6,8 @@
  */
 import { z } from "zod";
 import { reservedPortMessage, reservedPorts } from "./ports.ts";
-import { claudeSessionId, claudeTextProblem, agentKinds, sessionHarnessSchema, type SessionHarness } from "./agent-kinds.ts";
+import { claudeSessionId, claudeTextProblem, agentKinds, maxOpenPromptChars, sessionHarnessSchema, type SessionHarness } from "./agent-kinds.ts";
+export { maxOpenPromptChars };
 import { asSent, nonEmpty, parseJson, unchecked } from "../parse.ts";
 import type { ServiceFact, SessionIdentity } from "./observations.ts";
 
@@ -106,12 +107,6 @@ export const maxPromptChars = 16_384;
  * A message holds no control character but a newline (claudeTextProblem), so JSON escapes each to at most 2, and this fits.
  */
 export const maxMessageChars = 500_000;
-/**
- * The longest prompt an open session starts with. One longer than `inlinePromptChars` goes to the session in a file it
- * is told to read (probe/guest/sessions.ts), so this bounds only what the control plane stores and sends the probe,
- * whose request body takes 1 MiB: even escaped to 6 bytes a character in JSON, this fits.
- */
-export const maxOpenPromptChars = 131_072;
 /**
  * The longest first prompt passed on Claude's command line. It goes there as one argument, inside a Herdr Core request
  * that the guest runs as one shell-quoted argument, and Linux takes at most 131,072 bytes in one argument

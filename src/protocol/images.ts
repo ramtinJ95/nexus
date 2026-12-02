@@ -3,6 +3,7 @@
  * fetch and drop on command.
  */
 import { z } from "zod";
+import { sha256 } from "./fields.ts";
 import type { PylonResources } from "./spawn.ts";
 import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import { compare } from "../util/compare.ts";
@@ -86,48 +87,51 @@ export interface ImageRecipe {
   };
 }
 
+const semver = z.string().regex(/^\d+\.\d+\.\d+$/);
+const hexSha256 = sha256;
+
 /** ImageRecipe.pins wherever pins arrive: pins.json, a build-image job's recipe, POST /v1/images, and an image's manifest. */
 export const pinsSchema = z.strictObject({
   debianDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-  node: z.string().regex(/^\d+\.\d+\.\d+$/),
-  nodeSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  node: semver,
+  nodeSha256: hexSha256,
   claudeCode: z.string().min(1),
   pi: z.string().min(1),
-  codex: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
-  codexSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
-  codexLinuxX64Sha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
+  codex: semver.exactOptional(),
+  codexSha256: hexSha256.exactOptional(),
+  codexLinuxX64Sha256: hexSha256.exactOptional(),
   herdr: z.string().min(1).exactOptional(),
-  herdrSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
-  herdrCore: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
-  herdrCoreSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
+  herdrSha256: hexSha256.exactOptional(),
+  herdrCore: semver.exactOptional(),
+  herdrCoreSha256: hexSha256.exactOptional(),
   piEnv: z.string().min(1),
-  piEnvSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  piEnvSha256: hexSha256,
   gondolin: z.string().min(1),
   alpineKernel: z.string().min(1),
   dotfilesCommon: z.string().min(1),
-  gh: z.string().regex(/^\d+\.\d+\.\d+$/),
-  ghSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  neovim: z.string().regex(/^\d+\.\d+\.\d+$/),
-  neovimSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  go: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
-  goSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
-  task: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
-  taskSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
-  pnpm: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
+  gh: semver,
+  ghSha256: hexSha256,
+  neovim: semver,
+  neovimSha256: hexSha256,
+  go: semver.exactOptional(),
+  goSha256: hexSha256.exactOptional(),
+  task: semver.exactOptional(),
+  taskSha256: hexSha256.exactOptional(),
+  pnpm: semver.exactOptional(),
 }) satisfies z.ZodType<ImageRecipe["pins"]>;
 
 /** The pins of a recipe to build: an image built before a tool was pinned may lack it, a build may not, and no build installs Herdr 0.9.5. */
 export const buildPinsSchema = pinsSchema.omit({ herdr: true, herdrSha256: true }).extend({
-  herdrCore: z.string().regex(/^\d+\.\d+\.\d+$/),
-  herdrCoreSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  codex: z.string().regex(/^\d+\.\d+\.\d+$/),
-  codexSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  codexLinuxX64Sha256: z.string().regex(/^[0-9a-f]{64}$/),
-  go: z.string().regex(/^\d+\.\d+\.\d+$/),
-  goSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  task: z.string().regex(/^\d+\.\d+\.\d+$/),
-  taskSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  pnpm: z.string().regex(/^\d+\.\d+\.\d+$/),
+  herdrCore: semver,
+  herdrCoreSha256: hexSha256,
+  codex: semver,
+  codexSha256: hexSha256,
+  codexLinuxX64Sha256: hexSha256,
+  go: semver,
+  goSha256: hexSha256,
+  task: semver,
+  taskSha256: hexSha256,
+  pnpm: semver,
 });
 export type BuildPins = z.infer<typeof buildPinsSchema>;
 
