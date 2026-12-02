@@ -81,12 +81,12 @@ export async function serveByteStream(socket: Duplex, head: Buffer, stream: Byte
   const output = (async () => {
     let linked = true;
     // Output keeps being read after the link drops, so a process writing to a full pipe can still see its stdin end.
-    for await (const chunk of stream) if (linked) await send(socket, frame(frameType.data, chunk)).catch(() => { linked = false; });
+    for await (const chunk of stream) if (linked) await send(socket, frameType.data, chunk).catch(() => { linked = false; });
     const end = await stream.done;
     if (end.kind === "exited" && linked) {
       const code = Buffer.alloc(4);
       code.writeInt32BE(end.code);
-      await send(socket, frame(frameType.exit, code)).catch(() => undefined);
+      await send(socket, frameType.exit, code).catch(() => undefined);
       socket.end();
     } else {
       socket.destroy();
@@ -136,40 +136,107 @@ export function clientByteStream(socket: Duplex, head: Buffer): ByteStream {
   })();
   return {
     [Symbol.asyncIterator]: () => output[Symbol.asyncIterator]() as AsyncIterator<Uint8Array>,
-    write: (chunk) => send(socket, frame(frameType.data, chunk)),
-    close: () => send(socket, frame(frameType.eof, Buffer.alloc(0))),
+    write: (chunk) => send(socket, frameType.data, chunk),
+    close: () => send(socket, frameType.eof, Buffer.alloc(0)),
     abort: () => socket.destroy(),
     done,
   };
 }
 
+/** One frame as one buffer, for a caller that hands it on as a single chunk. */
 export function frame(type: number, payload: Uint8Array): Buffer {
-  const header = Buffer.alloc(5);
-  header.writeUInt8(type, 0);
-  header.writeUInt32BE(payload.length, 1);
-  return Buffer.concat([header, payload]);
+  const bytes = Buffer.allocUnsafe(5 + payload.length);
+  writeHeader(bytes, type, payload.length);
+  bytes.set(payload, 5);
+  return bytes;
 }
 
+function writeHeader(into: Buffer, type: number, length: number): void {
+  into.writeUInt8(type, 0);
+  into.writeUInt32BE(length, 1);
+}
+
+/**
+ * The frames in `head` and then `source`. Chunks wait in a queue, without being joined, until a whole frame is in
+ * it, so a frame that arrives in many chunks is copied once, not once per chunk.
+ */
 async function* frames(source: AsyncIterable<Buffer>, head: Buffer): AsyncGenerator<{ type: number; payload: Buffer }> {
-  let buffered = head;
+  const queue: Buffer[] = [];
+  /** Where the unread bytes start in `queue[0]`. */
+  let offset = 0;
+  let queued = 0;
+  const add = (chunk: Buffer) => {
+    if (chunk.length === 0) return;
+    queue.push(chunk);
+    queued += chunk.length;
+  };
+  /** The next `n` unread bytes, a view of the first chunk when they lie in it and a copy when they span chunks. */
+  const take = (n: number): Buffer => {
+    if (n === 0) return Buffer.alloc(0);
+    queued -= n;
+    const first = queue[0]!;
+    if (first.length - offset >= n) {
+      const bytes = first.subarray(offset, offset + n);
+      offset += n;
+      if (offset === first.length) {
+        queue.shift();
+        offset = 0;
+      }
+      return bytes;
+    }
+    const bytes = Buffer.allocUnsafe(n);
+    for (let filled = 0; filled < n; ) {
+      const chunk = queue[0]!;
+      const copied = chunk.copy(bytes, filled, offset, Math.min(chunk.length, offset + n - filled));
+      filled += copied;
+      offset += copied;
+      if (offset === chunk.length) {
+        queue.shift();
+        offset = 0;
+      }
+    }
+    return bytes;
+  };
+  /** The unread byte at `at`, which is below `queued`. */
+  const byteAt = (at: number): number => {
+    let i = 0;
+    for (at += offset; at >= queue[i]!.length; i++) at -= queue[i]!.length;
+    return queue[i]![at]!;
+  };
   function* complete() {
-    while (buffered.length >= 5) {
-      const length = buffered.readUInt32BE(1);
+    while (queued >= 5) {
+      const length = (byteAt(1) * 2 ** 24) + (byteAt(2) << 16) + (byteAt(3) << 8) + byteAt(4);
       if (length > maxFrameBytes) throw new Error(`stream frame of ${length} bytes is over ${maxFrameBytes}`);
-      if (buffered.length < 5 + length) return;
-      yield { type: buffered[0]!, payload: buffered.subarray(5, 5 + length) };
-      buffered = buffered.subarray(5 + length);
+      if (queued < 5 + length) return;
+      const type = take(5)[0]!;
+      yield { type, payload: take(length) };
     }
   }
+  add(head);
   yield* complete();
   for await (const chunk of source) {
-    buffered = buffered.length === 0 ? chunk : Buffer.concat([buffered, chunk]);
+    add(chunk);
     yield* complete();
   }
-  if (buffered.length > 0) throw new Error("the stream ended inside a frame");
+  if (queued > 0) throw new Error("the stream ended inside a frame");
 }
 
-/** Resolves once the bytes are handed to the kernel, which is the stream's backpressure. */
-function send(socket: Duplex, bytes: Buffer): Promise<void> {
-  return new Promise((resolve, reject) => { socket.write(bytes, (err) => err ? reject(err) : resolve()); });
+/**
+ * Writes a frame's header and then its payload as it is, in one corked write, so the payload is never copied.
+ * Resolves once the bytes are handed to the kernel, which is the stream's backpressure.
+ */
+function send(socket: Duplex, type: number, payload: Uint8Array): Promise<void> {
+  const header = Buffer.allocUnsafe(5);
+  writeHeader(header, type, payload.length);
+  return new Promise((resolve, reject) => {
+    const sent = (err: Error | null | undefined) => err ? reject(err) : resolve();
+    if (payload.length === 0) {
+      socket.write(header, sent);
+      return;
+    }
+    socket.cork();
+    socket.write(header);
+    socket.write(payload, sent);
+    socket.uncork();
+  });
 }
