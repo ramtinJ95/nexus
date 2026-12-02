@@ -10,8 +10,8 @@ import type { Readable } from "node:stream";
 import { z } from "zod";
 import { pinsSchema, type ArtifactManifest, type BundleManifest, type ImageManifest, type TemplateManifest } from "./images.ts";
 import { asSent, named, nonEmpty, parse } from "../parse.ts";
-import { isBundleId, isImageId, isTemplateId, type BundleId, type NodeName, type PortableArtifactId, type ProjectId, type TailnetNodeId } from "../ids.ts";
-import { imageId, sha256, templateId } from "./fields.ts";
+import { isBundleId, isImageId, isTemplateId, type NodeName, type PortableArtifactId, type ProjectId, type TailnetNodeId } from "../ids.ts";
+import { bundleId, imageId, sha256, templateId } from "./fields.ts";
 import { probeError, ProbeHttpError, text, verifyPeer, type Whois } from "./http.ts";
 import { probeRoutes } from "./routes.ts";
 import { routePath } from "../util/route-path.ts";
@@ -50,7 +50,7 @@ export function fetchArtifact(peer: { host: string; port: number }, artifact: Po
         if (res.statusCode !== 200) return text(res).then((body) => reject(new ProbeHttpError(`${where}: GET ${path}: HTTP ${res.statusCode}: ${body}`, res.statusCode ?? 0)), reject);
         let manifest: ArtifactManifest;
         try {
-          manifest = parseArtifactManifest(JSON.parse(Buffer.from(String(res.headers[manifestHeader]), "base64url").toString("utf8")));
+          manifest = sentManifest(res.headers);
         } catch (err) {
           res.destroy();
           return reject(new Error(`${where}: GET ${path} sent no readable manifest: ${(err as Error).message}`));
@@ -75,7 +75,7 @@ const templateManifestSchema = z.looseObject({
 }) satisfies z.ZodType<TemplateManifest>;
 
 const bundleManifestSchema = z.looseObject({
-  id: z.string().pipe(z.custom<BundleId>(isBundleId, "expected a bundle ID")), sha256, bytes: z.number().int().nonnegative(), builtAt: nonEmpty,
+  id: bundleId, sha256, bytes: z.number().int().nonnegative(), builtAt: nonEmpty,
 }) satisfies z.ZodType<BundleManifest>;
 
 /** A manifest from a peer's header, from an artifact directory, or from the control plane's put of a bundle. */

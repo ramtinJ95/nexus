@@ -1,8 +1,7 @@
 /** Nexus owns where and with what access: the Project record. Secret values live only on nodes. */
 import { z } from "zod";
 import type { NodeName, ProjectId } from "../ids.ts";
-import { chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
-import { anthropicApiHost } from "../protocol/agent-kinds.ts";
+import { anthropicApiHost, chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
 import { ownerBoot, type BootInputs, type GitIdentity, type PylonResources } from "../protocol/spawn.ts";
 
 export interface Project {
