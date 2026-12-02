@@ -357,6 +357,8 @@ export const secretPlaceholderShapes = {
 };
 /** The label naming the image an instance or template build was created from. */
 export const imageLabel = "nexus.image";
+/** The waits between a settle's reads: short at first, as most states leave soon, then every half second. */
+const settlePollMs = [25, 50, 100, 200, 500];
 /**
  * Reads until there is nothing to read or its state leaves `states`. Never cuts a controller short: the deadline only
  * ends the wait.
@@ -366,10 +368,10 @@ export async function settled(
 	states: readonly Inspection["status"]["state"][],
 	signal: AbortSignal,
 ): Promise<Inspection | null> {
-	for (;;) {
+	for (let poll = 0; ; poll++) {
 		signal.throwIfAborted();
 		const found = await read();
 		if (found === null || !states.includes(found.status.state)) return found;
-		await delay(500, undefined, { signal });
+		await delay(settlePollMs[Math.min(poll, settlePollMs.length - 1)]!, undefined, { signal });
 	}
 }

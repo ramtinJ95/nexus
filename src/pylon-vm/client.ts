@@ -37,6 +37,7 @@ import {
 	readRecord,
 } from "./storage.ts";
 import { killGraceMs, reapGroup, signalGroup } from "../process-group.ts";
+import { boundedMap } from "../bounded-map.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import { baseDaemonEnv, type WarmDaemonPool } from "./warm-daemons.ts";
 
@@ -259,17 +260,22 @@ export async function sweepScratch(root: string, now = Date.now()): Promise<stri
 			throw error;
 		}
 	};
-	const owners = new Map<string, string>();
-	for (const kind of kinds)
-		for (const name of await names(stateFiles(root).kind(kind))) {
-			const dir = directory(root, kind, name);
-			owners.set(scratchDirectory(root, dir), dir);
-			// A pylon claimed from a standby VM keeps its original standby scratch dir until its next stop.
-			try {
-				const record = await readRecord(dir);
-				if (record.scratch) owners.set(join(stateFiles(root).scratch, record.scratch), dir);
-			} catch {}
+	const instances = (await Promise.all(kinds.map(async (kind) => (await names(stateFiles(root).kind(kind))).map((name) => directory(root, kind, name))))).flat();
+	const claimedScratch = await boundedMap(instances, sweepConcurrency, async (dir) => {
+		// A pylon claimed from a standby VM keeps its original standby scratch dir until its next stop.
+		try {
+			const record = await readRecord(dir);
+			return record.scratch ? join(stateFiles(root).scratch, record.scratch) : null;
+		} catch {
+			return null;
 		}
+	});
+	const owners = new Map<string, string>();
+	for (const [i, dir] of instances.entries()) {
+		owners.set(scratchDirectory(root, dir), dir);
+		const claimed = claimedScratch[i];
+		if (claimed) owners.set(claimed, dir);
+	}
 	const old = async (path: string) => {
 		const modified = await stat(path).then((s) => s.mtimeMs, (error: unknown) => {
 			if (existsError(error, "ENOENT")) return null;
@@ -323,22 +329,31 @@ export async function sweepScratch(root: string, now = Date.now()): Promise<stri
 			return true;
 		});
 	};
-	const swept: string[] = [];
-	for (const name of await names(stateFiles(root).scratch))
-		try {
-			if (await sweep(name)) swept.push(name);
-		} catch (error) {
-			// One unreadable controller.pid, or a full disk refusing the lock, keeps only that directory.
-			console.error(`scratch sweep kept ${name}:`, error);
-		}
-	for (const owner of owners.values())
+	const scratchNames = await names(stateFiles(root).scratch);
+	// Instances are swept side by side. An instance's directories, its own and a claimed standby's, go one at a time,
+	// since a second take of its lock while the first holds it would find it taken and keep the directory.
+	const byOwner = Map.groupBy(scratchNames, (name) => owners.get(join(stateFiles(root).scratch, name)) ?? name);
+	const removed = new Set<string>();
+	await boundedMap([...byOwner.values()], sweepConcurrency, async (group) => {
+		for (const name of group)
+			try {
+				if (await sweep(name)) removed.add(name);
+			} catch (error) {
+				// One unreadable controller.pid, or a full disk refusing the lock, keeps only that directory.
+				console.error(`scratch sweep kept ${name}:`, error);
+			}
+	});
+	await boundedMap([...new Set(owners.values())], sweepConcurrency, async (owner) => {
 		try {
 			await holding(owner, async () => false);
 		} catch (error) {
 			console.error(`scratch sweep kept what takes left beside the launch lock of ${owner}:`, error);
 		}
-	return swept;
+	});
+	return scratchNames.filter((name) => removed.has(name));
 }
+/** How many instances a sweep works on at once. */
+const sweepConcurrency = 8;
 /**
  * An instance whose controller already runs keeps the spec it booted with. Returns the controller's inspection once it
  * runs, with any startupError its setup or services left.
