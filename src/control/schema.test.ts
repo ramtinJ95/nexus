@@ -206,3 +206,21 @@ test("the arc's boot migration counts every pylon an install had as booted, so i
   assert.notEqual(after.threads.pylon(thread.pylonId)!.bootedAt, undefined);
   assert.equal(after.threads.thread(thread.id)!.awaitingFirstBoot, undefined);
 });
+
+test("the lookups the arc's index migration serves read their indexes, with no sort, rather than whole tables", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db);
+  // As thread-store.ts asks them, whose plans these were made for.
+  const plans = {
+    "SELECT t.* FROM thread_archives a CROSS JOIN threads t ON t.id = a.thread WHERE t.status = 'archived' AND a.usage_settled_at IS NULL ORDER BY a.archived_at, a.thread":
+      ["SCAN a USING INDEX thread_archives_unsettled", "SEARCH t USING INDEX sqlite_autoindex_threads_1 (id=?)"],
+    "SELECT * FROM pylons WHERE node = ? AND submitted IS NOT NULL AND json_extract(submitted, '$.job.kind') = 'spawn' ORDER BY id":
+      ["SEARCH pylons USING INDEX pylons_node_submitted (node=?)"],
+    "SELECT 1 FROM pylons WHERE node = ? AND submitted IS NOT NULL LIMIT 1": ["SEARCH pylons USING INDEX pylons_node_submitted (node=?)"],
+    "SELECT record FROM questions WHERE thread = ?": ["SEARCH questions USING INDEX questions_thread (thread=?)"],
+    "SELECT thread, seen_at FROM seen_marks WHERE person = ?": ["SEARCH seen_marks USING COVERING INDEX seen_marks_person (person=?)"],
+    "SELECT name FROM nodes WHERE tailnet_node_id = ?": ["SEARCH nodes USING INDEX nodes_tailnet_node_id (tailnet_node_id=?)"],
+  };
+  for (const [sql, plan] of Object.entries(plans)) assert.deepEqual(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((p) => p.detail), plan, sql);
+  db.close();
+});

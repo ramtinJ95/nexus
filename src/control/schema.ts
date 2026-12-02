@@ -382,4 +382,18 @@ export const arcMigrations: Migrations = [
   // as of this migration, so its thread keeps today's idle rules.
   `ALTER TABLE pylons ADD COLUMN booted_at INTEGER;
    UPDATE pylons SET booted_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000;`,
+  // Indexes for the lookups each loop pass, ingest and dashboard read make by a column other than a table's key, which
+  // otherwise scan the whole table. Applied again, each exists already.
+  `CREATE INDEX IF NOT EXISTS questions_thread ON questions (thread) WHERE thread IS NOT NULL;
+   CREATE INDEX IF NOT EXISTS questions_node ON questions (node) WHERE node IS NOT NULL;
+   CREATE INDEX IF NOT EXISTS pylons_node_id ON pylons (node, id);
+   CREATE INDEX IF NOT EXISTS pylons_node_submitted ON pylons (node, id) WHERE submitted IS NOT NULL;
+   CREATE INDEX IF NOT EXISTS threads_status_project ON threads (status, project, created_at, id);
+   CREATE INDEX IF NOT EXISTS threads_project_status ON threads (project, status, created_at, id);
+   CREATE INDEX IF NOT EXISTS seen_marks_person ON seen_marks (person, thread, seen_at);
+   CREATE INDEX IF NOT EXISTS judgments_thread ON judgments (thread, failure);
+   CREATE INDEX IF NOT EXISTS claude_workers_starting ON claude_workers (thread) WHERE state = 'starting';
+   CREATE INDEX IF NOT EXISTS nodes_tailnet_node_id ON nodes (tailnet_node_id);
+   CREATE INDEX IF NOT EXISTS templates_project ON templates (project, id);
+   CREATE INDEX IF NOT EXISTS thread_archives_unsettled ON thread_archives (archived_at, thread) WHERE usage_settled_at IS NULL;`,
 ];

@@ -18,7 +18,7 @@ import type { SessionHarness } from "../protocol/agent-kinds.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
 import type { ThreadSetup } from "./templates.ts";
 import type { PylonRecord } from "./tick.ts";
-import { claudeWorkerStore, clockSkewMs, type ClaudeStop, type ClaudeWorker } from "./claude-worker.ts";
+import { claudeWorkerStore, clockSkewMs, turnUnended, type ClaudeStop, type ClaudeWorker } from "./claude-worker.ts";
 import type { NodeStore } from "./node-store.ts";
 import type { Placement } from "./placement-model.ts";
 import { upgradeAttempts, upgradeSubmitted } from "./record-upgrade.ts";
@@ -673,6 +673,19 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
      */
     keptArchives: (): Thread[] => withSessions(sql(`SELECT t.* FROM threads t JOIN thread_archives a ON a.thread = t.id
       WHERE t.status = 'archived' AND (a.usage_settled_at IS NULL OR a.usage_settled_at >= coalesce(?, a.usage_settled_at)) ORDER BY a.archived_at, t.id`).all(backedUpAt())),
+    /**
+     * Those of keptArchives no settle has read yet, oldest archive first. The cross join reads only the unsettled
+     * archives, where a plan of SQLite's choosing may read every archived thread instead.
+     */
+    unsettledArchives: (): Thread[] => withSessions(sql(`SELECT t.* FROM thread_archives a CROSS JOIN threads t ON t.id = a.thread
+      WHERE t.status = 'archived' AND a.usage_settled_at IS NULL ORDER BY a.archived_at, a.thread`).all()),
+    /**
+     * Those of `pylons` whose thread is archived and that have not failed, oldest thread first. The cross joins look
+     * up each of the few pylons named, where a plan of SQLite's choosing may read every archived thread instead.
+     */
+    archivedPylons: (pylons: readonly PylonId[]): StoredPylon[] => pylons.length === 0 ? [] : sql(`SELECT p.* FROM (SELECT DISTINCT value FROM json_each(?)) named
+      CROSS JOIN pylons p ON p.id = named.value CROSS JOIN threads t ON t.id = p.thread WHERE t.status = 'archived' AND p.failed IS NULL ORDER BY t.created_at, t.id`)
+      .all(JSON.stringify(pylons)).map(pylonRow),
     archivedAt: (thread: ThreadId): number | undefined => sql("SELECT archived_at FROM thread_archives WHERE thread = ?").get(thread)?.archived_at as number | undefined,
     /**
      * The settle of the archive at `archive`, or of any with null, read its pylon's usage to the end at `at`, with a null
@@ -950,7 +963,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     jobSubmittedOn: (node: NodeName): boolean => sql("SELECT 1 FROM pylons WHERE node = ? AND submitted IS NOT NULL LIMIT 1").get(node) !== undefined,
     /** The node's pylons whose submitted job is a spawn, reading only those, however many pylons the node ever had. */
     pylonsSpawningOn: (node: NodeName): StoredPylon[] =>
-      sql("SELECT * FROM pylons WHERE node = ? AND json_extract(submitted, '$.job.kind') = 'spawn' ORDER BY id").all(node).map(pylonRow),
+      sql("SELECT * FROM pylons WHERE node = ? AND submitted IS NOT NULL AND json_extract(submitted, '$.job.kind') = 'spawn' ORDER BY id").all(node).map(pylonRow),
     /** The node's pylons, each with its thread as thread() reads it, in a few reads however many there are. */
     pylonsWithThreadsOn(node: NodeName): { pylon: StoredPylon; thread: Thread }[] {
       const threads = new Map(withSessions(sql("SELECT t.* FROM threads t JOIN pylons p ON p.thread = t.id WHERE p.node = ?").all(node)).map((t) => [t.id, t]));
@@ -1084,10 +1097,14 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       transaction(() => {
         if (observation !== null) nodes.saveObservation(observation, clock());
         for (const write of writes) apply(write);
-        // A stopped pylon runs no turn, and its sessions ended without the hook that says so.
-        for (const p of observation?.pylons ?? []) {
-          const thread = p.phase === "stopped" ? threadOfPylon(p.pylonId) : undefined;
-          if (thread === undefined) continue;
+        // A stopped pylon runs no turn, and its sessions ended without the hook that says so. Every event lists each
+        // stopped pylon of the node, so one query finds those whose thread still records a turn or a dialog's lease.
+        const stopped = (observation?.pylons ?? []).flatMap((p) => p.phase === "stopped" ? [p.pylonId] : []);
+        const unsettled = stopped.length === 0 ? [] : sql(`SELECT p.thread FROM pylons p WHERE p.id IN (SELECT value FROM json_each(?))
+          AND (EXISTS (SELECT 1 FROM claude_workers WHERE thread = p.thread AND ${turnUnended})
+            OR EXISTS (SELECT 1 FROM session_activity a WHERE a.thread = p.thread AND (a.state = 'session.turn-started' OR (a.state = 'session.waiting' AND a.started_at IS NOT NULL))))`)
+          .all(JSON.stringify(stopped)).map((r) => r.thread as ThreadId);
+        for (const thread of unsettled) {
           pylonStopped(thread);
           if (sql("DELETE FROM session_activity WHERE thread = ? AND state = 'session.turn-started' RETURNING thread").all(thread).length > 0) updateAttention(thread);
           // A dialog that waited under such a turn keeps waiting, without the turn's lease, also once the pylon runs again.
