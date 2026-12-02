@@ -61,7 +61,8 @@ const fill = (path, text) => text.replace(secretRef, (whole, name) => {
 /** Whether \`to\` already holds \`text\` with \`mode\`, as a wake finds what the boot before wrote. */
 const holds = (to, text, mode) => {
   try {
-    return (statSync(to).mode & 0o7777) === mode && readFileSync(to, "utf8") === text;
+    const at = lstatSync(to);
+    return at.isFile() && (at.mode & 0o7777) === mode && readFileSync(to, "utf8") === text;
   } catch (err) {
     if (err.code === "ENOENT" || err.code === "ENOTDIR") return false;
     throw err;

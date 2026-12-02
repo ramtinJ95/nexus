@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { tempDir } from "../test-support/kit.ts";
@@ -235,6 +235,21 @@ test("a wake leaves the skills and files it would write as they are, and puts ba
   await chmod(join(pylon.home, ".claude/skills/quiz/SKILL.md"), 0o755);
   assert.equal(pylon.boot().code, 0);
   assert.equal((await stat(join(pylon.home, ".claude/skills/quiz/SKILL.md"))).mode & 0o777, 0o644, "a file of other mode is copied again");
+});
+
+test("a wake writes its own file over a link a dotfiles install left to a file of the same text and mode, and leaves the linked file as it is", async (t) => {
+  const pylon = await pylonHome(t);
+  assert.equal(pylon.boot().code, 0);
+  const dotfile = join(pylon.own, "dotfiles-style.md");
+  await writeFile(dotfile, "short sentences\n");
+  await chmod(dotfile, 0o644);
+  const link = join(pylon.home, ".claude/rules/style.md");
+  const again = pylon.boot(undefined, setup, `rm -f '${link}' && ln -s '${dotfile}' '${link}'`);
+  assert.equal(again.code, 0, again.out);
+  assert.ok((await lstat(link)).isFile(), "the synced file is the pylon's own, not a link into the dotfiles");
+  assert.equal(await pylon.read(".claude/rules/style.md"), "short sentences\n");
+  await writeFile(link, "edited on the pylon\n");
+  assert.equal(await readFile(dotfile, "utf8"), "short sentences\n", "the dotfiles' file is not written through the link");
 });
 
 test("a synced settings.json goes over the image's with the bundle's plugins enabled, whatever the dotfiles' install wrote", async (t) => {
