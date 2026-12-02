@@ -11,6 +11,13 @@
   let { data } = $props();
 
   const component = $derived(data.component);
+
+  // From one component to the next the page's column stays, so it starts over at the top.
+  let column = $state<HTMLElement>();
+  $effect(() => {
+    void component.id;
+    if (column) column.scrollTop = 0;
+  });
   const kind = $derived(componentKinds[component.kind]);
   // The map the page shows: the only one that has the component, or main.
   const edition = $derived<Edition>(component.only ?? "main");
@@ -71,7 +78,7 @@
 {/snippet}
 
 <div class="panes">
-  <main>
+  <main bind:this={column}>
     <header>
       <p class="where"><a href={componentsPage()}>Components</a></p>
       <div class="title">

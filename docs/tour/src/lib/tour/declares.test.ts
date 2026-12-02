@@ -33,6 +33,14 @@ test("a file that only imports or calls a name does not declare it", () => {
   assert.equal(declaredOn("a.ts", script, "request"), 0);
 });
 
+test("a comparison, an assignment of a value and a property that holds one are not declarations", () => {
+  assert.equal(declaredOn("a.ts", "const ok = check(x, startProbe === y);", "startProbe"), 0);
+  assert.equal(declaredOn("a.ts", "startProbe = (await load()).probe;", "startProbe"), 0);
+  assert.equal(declaredOn("a.ts", "  startProbe: (deps.x ?? y),", "startProbe"), 0);
+  assert.equal(declaredOn("a.ts", "const a = 1, startProbe = 2;", "startProbe"), 1);
+  assert.equal(declaredOn("a.ts", "  startProbe: async (job: Job): Promise<void> => {", "startProbe"), 1);
+});
+
 test("a name is not found inside a longer one", () => {
   assert.equal(declaredOn("a.ts", "export function runJobs() {}", "runJob"), 0);
 });

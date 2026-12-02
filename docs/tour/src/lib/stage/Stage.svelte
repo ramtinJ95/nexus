@@ -79,6 +79,14 @@
     return cameraOn(boxes, viewport, viewport.width < 560 ? 28 : 56);
   });
   const camera = $derived(own && own.view === view ? own.camera : follows);
+  // The camera glides from one step to the next, but not from the size the build assumed to
+  // the stage's real one when the page loads.
+  let settled = $state(false);
+  $effect(() => {
+    if (width === 0 || settled) return;
+    const frame = requestAnimationFrame(() => (settled = true));
+    return () => cancelAnimationFrame(frame);
+  });
   const moved = $derived(own !== null && own.view === view);
   // From far away a card's words are too small to read, so it shows its name alone, larger.
   const far = $derived(camera.scale < FAR);
@@ -130,6 +138,12 @@
 
   function onpointermove(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointer) return;
+    // The button was let go outside the stage, before the drag had captured the pointer.
+    if (event.pointerType === "mouse" && event.buttons === 0) {
+      drag = null;
+      dragging = false;
+      return;
+    }
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 5) return;
@@ -194,6 +208,7 @@
 >
   <div
     class="world"
+    class:settled
     class:far
     class:pointing={pointed !== null}
     style="transform: translate({number(camera.x)}px, {number(camera.y)}px) scale({number(
@@ -308,7 +323,8 @@
     position: relative;
     width: 100%;
     height: 100%;
-    overflow: hidden;
+    /* Not hidden: focus on a card outside the view would scroll the stage under the camera. */
+    overflow: clip;
     background-color: var(--stage);
     background-image: radial-gradient(var(--stage-dot) 1px, transparent 1px);
     background-size: 22px 22px;
@@ -326,8 +342,11 @@
     left: 0;
     top: 0;
     transform-origin: 0 0;
-    transition: transform 650ms cubic-bezier(0.22, 0.8, 0.24, 1);
     will-change: transform;
+  }
+
+  .world.settled {
+    transition: transform 650ms cubic-bezier(0.22, 0.8, 0.24, 1);
   }
 
   .dragging .world {

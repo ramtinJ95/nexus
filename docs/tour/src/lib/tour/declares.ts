@@ -14,13 +14,13 @@ function scriptPatterns(name: string) {
     new RegExp(`^\\s*${modifiers}(?:class|interface|type|enum|namespace)\\s+${n}\\b`),
     new RegExp(`^\\s*${modifiers}(?:const|let|var)\\s+${n}\\b`),
     // A name among several that one statement declares: `const a = 1, name = 2`.
-    new RegExp(`^\\s*${modifiers}(?:const|let|var)\\s+[^=]*=.*,\\s*${n}\\s*=`),
+    new RegExp(`^\\s*${modifiers}(?:const|let|var)\\s+[^=]*=.*,\\s*${n}\\s*=(?!=)`),
     // A method, with its body or its signature on the line.
     new RegExp(
       `^\\s*(?:(?:public|private|protected|static|override|readonly|async|get|set)\\s+)*${n}\\s*(?:<[^>]*>)?\\([^)]*\\)\\s*(?::[^{;]+)?\\{`
     ),
     // A property that holds a function: `name: (…) =>` or `name: async function`.
-    new RegExp(`^\\s*${n}\\s*[:=]\\s*(?:async\\s+)?(?:\\(|function\\b|[A-Za-z_$][\\w$]*\\s*=>)`)
+    new RegExp(`^\\s*${n}\\s*[:=]\\s*(?:async\\s+)?(?:\\([^()]*\\)\\s*(?::[^=]+)?=>|function\\b|[A-Za-z_$][\\w$]*\\s*=>)`)
   ];
 }
 

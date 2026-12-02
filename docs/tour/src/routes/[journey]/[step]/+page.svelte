@@ -57,11 +57,13 @@
   }
 
   // A step is a page of its own, but the column of words stays: without this the next step
-  // would open as far down as the reader had scrolled the one before.
+  // would open as far down as the reader had scrolled the one before. On a wide screen the
+  // column scrolls, and on a narrow one the window does, with the map at its top.
   let words = $state<HTMLElement>();
   $effect(() => {
     void page.url.pathname;
     if (words) words.scrollTop = 0;
+    window.scrollTo(0, 0);
   });
 
   // Where the steps do not all fit under the map, the row scrolls to the one the reader is on.
