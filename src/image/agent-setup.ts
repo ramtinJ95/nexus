@@ -23,6 +23,7 @@ import { output as execOutput } from "../exec.ts";
 import { loadImageRecipe, pylonRecipeDir } from "./recipe.ts";
 import { imageIdOf, type ImageRecipe } from "../protocol/images.ts";
 import { parseJson } from "../parse.ts";
+import { leaveOutKinds, leaveOuts, pluginMarkers, type LeaveOut, type LeaveOutKind } from "../setup-rules.ts";
 
 /** Git blob IDs by POSIX path inside a plugin's directory, as `git ls-tree` prints them. */
 export type PluginFiles = ReadonlyMap<string, string>;
@@ -92,30 +93,9 @@ export interface MacSetup {
   versions: { claudeCode: string; pi: string };
 }
 
-/** Each kind of capability a leave-out names, and its label in the capture's lines. */
-const leaveOutKinds = { "claude-plugin": "claude plugin", "pi-package": "pi package", skill: "skill", "pi-extension": "pi extension", "shepherdr-profile": "shepherdr profile" } as const;
-type LeaveOutKind = keyof typeof leaveOutKinds;
-/** One deliberate leave-out. The capture prints each with its reason, so nothing disappears silently. */
-export interface LeaveOut { kind: LeaveOutKind; name: string; why: string }
-
-/** The settled leave-outs, the only list of them. --leave-out adds to it for one run. */
-export const leaveOuts: readonly LeaveOut[] = [
-  { kind: "claude-plugin", name: "nexus@claude-mods", why: "recursive inside a pylon" },
-  { kind: "pi-package", name: "npm:@ramtinj95/pi-nexus", why: "recursive inside a pylon" },
-  { kind: "skill", name: "anki-cards", why: "Mac-only" },
-  { kind: "skill", name: "voxcraft-remote", why: "Mac-only" },
-  { kind: "skill", name: "macmini-handoff", why: "Mac-only" },
-  { kind: "skill", name: "herdr", why: "drives Herdr 0.9.5, which a pylon does not run" },
-  { kind: "pi-extension", name: "atuin.ts", why: "needs the atuin binary" },
-  { kind: "pi-extension", name: "herdr-agent-state.ts", why: "reports to Herdr 0.9.5, which a pylon does not run" },
-];
-
 export type Capture =
   | { kind: "captured"; setup: AgentSetup; leftOut: readonly LeaveOut[]; notes: readonly string[] }
   | { kind: "refused"; problems: readonly string[] };
-
-/** Claude Code's own markers in a plugin's cache directory, never in a marketplace. */
-export const pluginMarkers: ReadonlySet<string> = new Set([".in_use", ".orphaned_at"]);
 
 /**
  * Pure. Ships every enabled plugin, pi package, loading pi extension, skill and shepherdr profile that `rules` does

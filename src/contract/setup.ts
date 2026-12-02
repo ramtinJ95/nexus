@@ -72,7 +72,6 @@ export const maxBundleFiles = 4096;
 /** The characters of a bundle's upload, its files' text in JSON, which escapes some characters. */
 export const maxBundleBodyChars = 2 * maxBundleBytes;
 
-/** One file of a bundle: its path inside the bundle, its UTF-8 text, and whether it is executable. */
 export interface BundleFile { path: string; content: string; executable?: true }
 /**
  * The Claude Code plugins and skills and Codex skills of an engineer's own machine, which `nexus setup sync` packs.

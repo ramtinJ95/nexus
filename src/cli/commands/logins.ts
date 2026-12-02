@@ -1,18 +1,14 @@
-import { createInterface } from "node:readline";
-import { buffer } from "node:stream/consumers";
-import { setTimeout as delay } from "node:timers/promises";
-import { loginKinds, loginRoutes, tokenKinds, type LoginKind, type Logins } from "../../contract/logins.ts";
+import { chatgptRedirect, isLoginKind, loginKinds, loginNames, loginRoutes, tokenKinds, type LoginKind, type Logins, type TokenKind } from "../../contract/logins.ts";
 import { CliError, UsageError } from "../transport.ts";
-import { request, table, type Command, type Terminal } from "../kit.ts";
+import { pollUntil, readLine, readPipedSecret, request, table, type Command } from "../kit.ts";
 
-const looks: Readonly<Record<LoginKind, { name: string; from: string }>> = {
-  claude: { name: "Claude", from: "claude setup-token prints one" },
-  github: { name: "GitHub", from: "a fine-grained token with contents and pull requests, read and write (or GitHub App browser sign-in when configured)" },
-  chatgpt: { name: "ChatGPT", from: "no token: it prints a URL to approve in a browser, then reads the address the browser lands on" },
+const tokenFrom: Readonly<Record<TokenKind, string>> = {
+  claude: "claude setup-token prints one",
+  github: "a fine-grained token with contents and pull requests, read and write (or GitHub App browser sign-in when configured)",
 };
 
 function kindOf(arg: string): LoginKind {
-  if ((loginKinds as readonly string[]).includes(arg)) return arg as LoginKind;
+  if (isLoginKind(arg)) return arg;
   throw new UsageError(`no login ${arg}: the logins are ${loginKinds.join(", ")}`);
 }
 
@@ -22,23 +18,11 @@ const stateOf = (l: Logins, kind: LoginKind) => {
 };
 const loginsText = (l: Logins) => `Logins of ${l.person}:\n${table(["Login", "State"], loginKinds.map((kind) => [kind, stateOf(l, kind)]))}`;
 
-/** The first line typed or piped after `prompt`, or null once stdin closes. */
-async function lineAfter(terminal: Terminal, prompt: string): Promise<string | null> {
-  terminal.output.write(prompt);
-  const lines = createInterface({ input: terminal.input, terminal: false });
-  const line = await new Promise<string | null>((resolve) => {
-    lines.once("line", resolve);
-    lines.once("close", () => resolve(null));
-  });
-  lines.close();
-  return line;
-}
-
 export const loginsCommands: Readonly<Record<string, Command>> = {
   login: {
     help: [
       `  nexus login ${tokenKinds.join("|")} < TOKEN`,
-      `    store your own token, read from stdin, for your pylons; ${tokenKinds.map((kind) => `${kind}: ${looks[kind].from}`).join("; ")}`,
+      `    store your own token, read from stdin, for your pylons; ${tokenKinds.map((kind) => `${kind}: ${tokenFrom[kind]}`).join("; ")}`,
       "  nexus login github",
       "    on an install with a GitHub App, sign in via browser device flow instead of piping a token",
       "  nexus login chatgpt",
@@ -49,7 +33,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
       const kind = kindOf(arg!);
       if (kind === "chatgpt") {
         const { url, endsAt } = await request(api, loginRoutes.startChatgpt, {});
-        const pasted = await lineAfter({ input: io.stdin, output: io.stderr }, `Open this URL in a browser and approve:\n\n  ${url}\n\nThe browser then lands on an address that starts with http://127.0.0.1:1455/auth/callback, which fails to load. Copy that whole address and paste it here before ${endsAt}:\n`);
+        const pasted = await readLine({ input: io.stdin, output: io.stderr }, `Open this URL in a browser and approve:\n\n  ${url}\n\nThe browser then lands on an address that starts with ${chatgptRedirect}, which fails to load. Copy that whole address and paste it here before ${endsAt}:\n`);
         if (pasted === null || pasted.trim() === "") throw new UsageError(`nexus login chatgpt read no address. The sign-in stays pending until ${endsAt}, and nexus login chatgpt starts it again`);
         const logins = await request(api, loginRoutes.finishChatgpt, { body: { url: pasted.trim() } });
         return { json: logins, text: `Signed in to ChatGPT. Your Codex sessions run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
@@ -60,34 +44,37 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
           started = await request(api, loginRoutes.startGithub, {});
         } catch (err) {
           if (err instanceof CliError && (err.code === "no-github-app" || err.status === 404)) {
-            throw new UsageError(`nexus login ${kind} reads the token from stdin, so a terminal never shows it. Pipe it in, such as: pbpaste | nexus login ${kind}`);
+            await readPipedSecret(io.stdin, `nexus login ${kind}`, "token");
           }
           throw err;
         }
         io.stderr.write(`Open this URL in a browser and enter the code:\n\n  ${started.verificationUri}\n  Code: ${started.userCode}\n\nWaiting for GitHub approval (before ${started.expiresAt})...\n`);
-        const deadlineMs = Date.parse(started.expiresAt);
+        const parsedDeadline = Date.parse(started.expiresAt);
+        const deadlineMs = Number.isFinite(parsedDeadline) ? Math.max(0, parsedDeadline - Date.now()) : 15 * 60_000;
         let intervalMs = Math.max(0, started.intervalSeconds * 1000);
-        for (;;) {
-          if (intervalMs > 0) await delay(intervalMs);
-          let polled;
-          try {
-            polled = await request(api, loginRoutes.pollGithub, {});
-          } catch (err) {
-            const transient = err instanceof CliError && (err.kind === "unreachable" || err.status === 503);
-            if (transient && (!Number.isFinite(deadlineMs) || Date.now() < deadlineMs)) continue;
-            throw err;
-          }
-          if (polled.status === "complete") {
-            return { json: polled.logins, text: `Signed in to GitHub. Your pylons run on this login, and the control plane keeps it fresh.\n${loginsText(polled.logins)}` };
-          }
+        const logins = await pollUntil({
+          deadlineMs,
+          everyMs: () => intervalMs,
+          delayFirst: true,
+          tolerateUnreachable: true,
+          tolerateStatus: [503],
+          timedOut: () => new CliError("failed", `GitHub sign-in expired at ${started.expiresAt}. Run nexus login github to start again`),
+          shown: {
+            to: io.stderr,
+            state: () => undefined,
+            stopped: () => "Stopped waiting for GitHub sign-in.",
+          },
+        }, async () => {
+          const polled = await request(api, loginRoutes.pollGithub, {});
+          if (polled.status === "complete") return polled.logins;
           intervalMs = Math.max(0, polled.intervalSeconds * 1000);
-        }
+          return undefined;
+        });
+        return { json: logins, text: `Signed in to GitHub. Your pylons run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
       }
-      if (io.stdin.isTTY === true) throw new UsageError(`nexus login ${kind} reads the token from stdin, so a terminal never shows it. Pipe it in, such as: pbpaste | nexus login ${kind}`);
-      const token = (await buffer(io.stdin)).toString("utf8").trim();
-      if (token === "") throw new UsageError(`nexus login ${kind} read no token from stdin`);
+      const token = await readPipedSecret(io.stdin, `nexus login ${kind}`, "token");
       const logins = await request(api, loginRoutes.set, { kind, body: { token } });
-      return { json: logins, text: `Stored your ${looks[kind].name} token.\n${loginsText(logins)}` };
+      return { json: logins, text: `Stored your ${loginNames[kind]} token.\n${loginsText(logins)}` };
     },
   },
   logout: {
@@ -96,7 +83,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
     async run(api, [arg]) {
       const kind = kindOf(arg!);
       const logins = await request(api, loginRoutes.remove, { kind });
-      return { json: logins, text: `Removed your ${looks[kind].name} token, if one was set.\n${loginsText(logins)}` };
+      return { json: logins, text: `Removed your ${loginNames[kind]} token, if one was set.\n${loginsText(logins)}` };
     },
   },
   logins: {

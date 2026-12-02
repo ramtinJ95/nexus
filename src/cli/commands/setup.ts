@@ -1,6 +1,6 @@
 import { ownRoutes } from "../../contract/own.ts";
 import { maxBundleBodyChars, maxSetupBytes, setupFiles, setupRoutes, type BundleLeftOut, type SetupStored } from "../../contract/setup.ts";
-import { bundleSummary } from "../../setup-bundle.ts";
+import { bundleSummary, largestFiles } from "../../setup-bundle.ts";
 import { scrubSetup } from "../../setup-scrub.ts";
 import { readBundle, readSetup } from "../setup-capture.ts";
 import { UsageError } from "../transport.ts";
@@ -10,7 +10,6 @@ const listHelp = setupFiles.map((file) => `      ~/${file.path}${"folder" in fil
 
 const leftOutLine = (l: BundleLeftOut) => `  ${l.path === undefined ? l.what : `${l.path} of ${l.what}`}: ${l.why}`;
 
-/** The bundle's plugins, each saying whether it brings hooks and which left-out files its manifests name, its skills, and what was left out of it. */
 function bundleText(bundle: NonNullable<SetupStored["bundle"]>): string[] {
   const plugin = (p: NonNullable<SetupStored["bundle"]>["plugins"][number]) => [
     `  claude plugin ${p.id} ${p.version}`,
@@ -64,7 +63,7 @@ export const setupCommands: Readonly<Record<string, Command>> = {
       const files = { files: scrubbed.files, leftOut: scrubbed.leftOut };
       const size = Buffer.byteLength(JSON.stringify(files), "utf8");
       if (size > maxSetupBytes) {
-        const largest = [...scrubbed.files].sort((a, b) => b.content.length - a.content.length).slice(0, 3).map((f) => `~/${f.path}`);
+        const largest = largestFiles(scrubbed.files).map((path) => `~/${path}`);
         return { json: { problems: [`the sync is ${size} bytes`] }, text: `Nothing was uploaded: the sync is ${size} bytes, over the ${maxSetupBytes} one sync carries. The largest files are ${largest.join(", ")}`, exit: "invalid" };
       }
       const empty = packed.bundle.plugins.length === 0 && packed.bundle.skills.length === 0 && (packed.bundle.codexSkills?.length ?? 0) === 0;

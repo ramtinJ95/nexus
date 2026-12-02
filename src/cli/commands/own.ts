@@ -1,11 +1,8 @@
-import { buffer } from "node:stream/consumers";
-import { ownRoutes, type Own, type OwnSecret } from "../../contract/own.ts";
-import { UsageError } from "../transport.ts";
-import { request, table, type Command } from "../kit.ts";
+import { maxGrantHosts, ownRoutes, type Own, type OwnSecret } from "../../contract/own.ts";
+import { listText, readPipedSecret, request, table, type Command } from "../kit.ts";
 
-const listed = (items: readonly string[], by: string) => items.length === 0 ? "none" : items.join(by);
 const secretText = (secret: OwnSecret) => `${secret.name} → ${secret.hosts.join(", ")}`;
-const ownText = (own: Own) => `Hosts and secrets of ${own.person}, for their own pylons from each one's start:\nhosts: ${listed(own.hosts, ", ")}\nsecrets: ${listed(own.secrets.map(secretText), "; ")}`;
+const ownText = (own: Own) => `Hosts and secrets of ${own.person}, for their own pylons from each one's start:\nhosts: ${listText(own.hosts, ", ")}\nsecrets: ${listText(own.secrets.map(secretText), "; ")}`;
 
 export const ownCommands: Readonly<Record<string, Command>> = {
   own: {
@@ -34,11 +31,9 @@ export const ownCommands: Readonly<Record<string, Command>> = {
   },
   "secret set": {
     help: ["  nexus secret set <NAME> <host>... < VALUE", "    give your own pylons the secret NAME, read from stdin, which they send only to each <host>, from their next start"],
-    args: [2, 17],
+    args: [2, 1 + maxGrantHosts],
     async run(api, [name, ...hosts], _, __, { io }) {
-      if (io.stdin.isTTY === true) throw new UsageError(`nexus secret set reads the value from stdin, so a terminal never shows it. Pipe it in, such as: pbpaste | nexus secret set ${name} ${hosts.join(" ")}`);
-      const value = (await buffer(io.stdin)).toString("utf8").trim();
-      if (value === "") throw new UsageError("nexus secret set read no value from stdin");
+      const value = await readPipedSecret(io.stdin, "nexus secret set", "value", `nexus secret set ${name} ${hosts.join(" ")}`);
       const own = await request(api, ownRoutes.setSecret, { name: name!, body: { value, hosts } });
       return { json: own, text: `Stored your secret ${name}. Your pylons get it from their next start, and a running one gets a changed value when its node's probe next restarts.\n${ownText(own)}` };
     },
@@ -56,7 +51,7 @@ export const ownCommands: Readonly<Record<string, Command>> = {
     args: [0, 0],
     async run(api) {
       const { people } = await request(api, ownRoutes.people, {});
-      return { json: { people }, text: table(["Person", "Role", "Hosts", "Secrets"], people.map((p) => [p.person, p.role, listed(p.hosts, ", "), listed(p.secrets.map(secretText), "; ")])) };
+      return { json: { people }, text: table(["Person", "Role", "Hosts", "Secrets"], people.map((p) => [p.person, p.role, listText(p.hosts, ", "), listText(p.secrets.map(secretText), "; ")])) };
     },
   },
 };

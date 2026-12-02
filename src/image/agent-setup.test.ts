@@ -7,7 +7,8 @@ import {
   agentSetupManifest, formatAgentSetup, installedLayout, parseAgentSetup, type AgentSetup, type InstalledAgentSetup,
 } from "../../images/pylon/agent-setup/manifest.ts";
 import { claudeHooks, installedPackage, installMismatches, pylonProfile } from "../../images/pylon/agent-setup/install.ts";
-import { captureSummary, httpsRemote, leaveOuts, parseLeaveOut, planAgentSetup, readPiSetup, type Capture, type LeaveOut, type MacSetup, type PluginFiles } from "./agent-setup.ts";
+import { captureSummary, httpsRemote, parseLeaveOut, planAgentSetup, readPiSetup, type Capture, type MacSetup, type PluginFiles } from "./agent-setup.ts";
+import { leaveOuts, type LeaveOut } from "../setup-rules.ts";
 import { pylonRecipeDir } from "./recipe.ts";
 import type { ImageRecipe } from "../protocol/images.ts";
 import { tempDir } from "../test-support/kit.ts";
