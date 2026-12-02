@@ -202,7 +202,7 @@ if (content !== text) {
       execFileSync("codex", ["features", "list"], { stdio: "ignore", timeout: 30000 });
     } catch (error) {
       if (error.code !== "ENOENT") {
-        if (text === null) fs.rmSync(file, { force: true }); else put(text);
+        put(text);
         console.log("codex: Codex refuses ~/.codex/config.toml with Nexus's part in it, so the file is left as it was");
         process.exit(1);
       }
