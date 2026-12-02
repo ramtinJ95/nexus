@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { tempDir } from "../../test-support/kit.ts";
@@ -9,13 +9,14 @@ import { codexModel, launchers } from "./launchers.ts";
 
 const run = promisify(execFile);
 
-/** Isolated PATH with a stub `codex` so host installs never interfere with boot login tests. */
+/** Isolated PATH with a stub `codex`, which counts its runs in `home`/codex-runs, so host installs never interfere with boot login tests. */
 async function stubCodex(home: string, exitCode = 0): Promise<string> {
   const bin = join(home, "bin");
   await mkdir(bin, { recursive: true });
-  await writeFile(join(bin, "codex"), `#!/bin/sh\nexit ${exitCode}\n`, { mode: 0o755 });
+  await writeFile(join(bin, "codex"), `#!/bin/sh\necho "$*" >> ${join(home, "codex-runs")}\nexit ${exitCode}\n`, { mode: 0o755 });
   return `${bin}:${process.env.PATH}`;
 }
+const codexRuns = (home: string) => readFile(join(home, "codex-runs"), "utf8").then((text) => text.split("\n").filter(Boolean).length, () => 0);
 
 test("Codex's boot login writes its provider, trust and session hook between markers, keeps the rest of config.toml, and gives the same file at every boot", async (t) => {
   const home = await tempDir("nexus-codex-login-", t);
@@ -40,6 +41,35 @@ test("Codex's boot login writes its provider, trust and session hook between mar
   assert.equal(count('env_key = "NEXUS_CHATGPT_TOKEN"'), 1);
   assert.equal(count("[[hooks.SessionStart]]"), 1);
   assert.ok(!once.includes("made-up-placeholder"), "the file names the variable, never its value");
+});
+
+test("Codex's boot login has Codex read only a config.toml that changed and holds the person's own TOML", async (t) => {
+  const home = await tempDir("nexus-codex-login-", t);
+  const path = await stubCodex(home);
+  const file = join(home, ".codex", "config.toml");
+  const login = () => run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: path, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  assert.match((await login()).stdout, /codex: its model provider sends NEXUS_CHATGPT_TOKEN/);
+  assert.equal(await codexRuns(home), 0, "a file of Nexus's part alone is not read");
+  await writeFile(file, `${await readFile(file, "utf8")}\n[mcp_servers.docs]\ncommand = "docs-mcp"\n`);
+  await login();
+  assert.equal(await codexRuns(home), 1, "a file with the person's TOML in it is read");
+  const written = await stat(file);
+  assert.match((await login()).stdout, /codex: its model provider sends NEXUS_CHATGPT_TOKEN/);
+  assert.equal(await codexRuns(home), 1, "a wake that finds the file as it would write it reads nothing");
+  assert.deepEqual([(await stat(file)).ino, (await stat(file)).mtimeMs], [written.ino, written.mtimeMs], "and writes nothing");
+});
+
+test("Codex's SessionStart hook labels its terminal with the session it reads on its stdin, and does nothing outside a Herdr Core terminal", async (t) => {
+  const home = await tempDir("nexus-codex-hook-", t);
+  await run("bash", ["-c", launchers.codex!.login!], { env: { ...process.env, HOME: home, PATH: await stubCodex(home), NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  const hook = /^command = '''(.*)'''$/m.exec(await readFile(join(home, ".codex", "config.toml"), "utf8"))![1]!;
+  assert.ok(!hook.includes("node"), "the hook starts no Node");
+  await writeFile(join(home, "bin", "herdr-core"), `#!/bin/sh\necho "$*" > ${join(home, "labelled")}\n`, { mode: 0o755 });
+  const fire = (env: Record<string, string>) => run("bash", ["-c", `echo '{"session_id":"0199-abc","cwd":"/x"}' | { ${hook}; }`], { env: { ...process.env, PATH: `${join(home, "bin")}:${process.env.PATH}`, ...env } });
+  await fire({ HC_TERMINAL_ID: "" });
+  await assert.rejects(readFile(join(home, "labelled")), /ENOENT/);
+  await fire({ HC_TERMINAL_ID: "t7" });
+  assert.equal(await readFile(join(home, "labelled"), "utf8"), "label t7 codex.session_id=0199-abc\n");
 });
 
 test("Codex's boot login leaves config.toml as it is when the pylon has no ChatGPT grant", async (t) => {

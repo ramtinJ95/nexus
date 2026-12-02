@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { tempDir } from "../test-support/kit.ts";
@@ -212,6 +212,29 @@ test("the first boot unpacks the bundle, and every boot's plugin records, settin
   assert.equal(pylon.boot().code, 0, "a wake on a node that holds the bundle is handed its parts again");
   assert.deepEqual(await readdir(join(pylon.own, "bundle")), [ref.id], "and removes them");
   assert.deepEqual(await pylon.records(), before);
+});
+
+test("a wake leaves the skills and files it would write as they are, and puts back a skill changed since, whole", async (t) => {
+  const pylon = await bundleHome(t, [{ path: ".claude/commands/review.md", content: "check tests first\n" }]);
+  assert.equal(pylon.boot().code, 0);
+  const stamp = async (path: string) => { const { ino, mtimeMs, mode } = await stat(join(pylon.home, path)); return { ino, mtimeMs, mode }; };
+  const paths = [".claude/skills/teach/SKILL.md", ".claude/skills/quiz/SKILL.md", ".claude/commands/review.md", ".claude/settings.json", ".claude/plugins/installed_plugins.json"];
+  const before = await Promise.all(paths.map(stamp));
+  const again = pylon.boot();
+  assert.equal(again.code, 0, again.out);
+  assert.deepEqual(await Promise.all(paths.map(stamp)), before, "nothing was written again");
+
+  // As a dotfiles install or the person might between boots.
+  await writeFile(join(pylon.home, ".claude/skills/teach/SKILL.md"), "someone else's teach\n");
+  await writeFile(join(pylon.home, ".claude/skills/quiz/notes.md"), "not the bundle's\n");
+  await writeFile(join(pylon.home, ".claude/commands/review.md"), "edited\n");
+  assert.equal(pylon.boot().code, 0);
+  assert.equal(await pylon.read(".claude/skills/teach/SKILL.md"), "alice's teach\n");
+  await assert.rejects(pylon.read(".claude/skills/quiz/notes.md"), /ENOENT/, "a skill is the bundle's whole, with nothing beside it");
+  assert.equal(await pylon.read(".claude/commands/review.md"), "check tests first\n");
+  await chmod(join(pylon.home, ".claude/skills/quiz/SKILL.md"), 0o755);
+  assert.equal(pylon.boot().code, 0);
+  assert.equal((await stat(join(pylon.home, ".claude/skills/quiz/SKILL.md"))).mode & 0o777, 0o644, "a file of other mode is copied again");
 });
 
 test("a synced settings.json goes over the image's with the bundle's plugins enabled, whatever the dotfiles' install wrote", async (t) => {

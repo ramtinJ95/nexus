@@ -85,18 +85,24 @@ export const codexModel = defaultHarnessModel.modelId;
 
 const codexSessionLabel = "codex.session_id";
 const claudeSessionLabel = "claude.session_id";
+/**
+ * The session ID in the JSON a SessionStart hook reads on its stdin, as a shell substitution: jq where the image has it,
+ * else Python without site.py, either far quicker to start than Node.
+ */
+const hookSessionId = `$(if command -v jq >/dev/null 2>&1; then jq -r .session_id; else python3 -S -c 'import json,sys;print(json.load(sys.stdin)["session_id"],end="")'; fi)`;
 
 /**
  * Codex's SessionStart hook, which it runs as a session takes its first prompt: labels its terminal with the session,
  * which `codex resume` takes. Outside a Herdr Core terminal it does nothing.
  */
-const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${codexSessionLabel}=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0, "utf8")).session_id))')" >/dev/null 2>&1; exit 0`;
+const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${codexSessionLabel}=${hookSessionId}" >/dev/null 2>&1; exit 0`;
 
 /**
  * Writes Nexus's part of ~/.codex/config.toml between marker lines, keeping the rest of the file, and drops the keys and
  * tables of the same names from the rest, which TOML would refuse twice. It reads the file as TOML does, so a line
  * inside a multi-line string or array is never taken for a key or a table, and a table is known by its name however it
- * is quoted or commented. Codex then reads the file, and one it refuses is put back as it was. Codex takes the chatgpt
+ * is quoted or commented. Codex then reads a file that changed and holds the person's own TOML, and one it refuses is
+ * put back as it was. Codex takes the chatgpt
  * login's placeholder as an API key, which the host swaps for the real token toward api.openai.com only, so it never
  * signs in and never refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
  */
@@ -185,15 +191,22 @@ const put = (content) => {
   fs.writeFileSync(file + ".nexus-tmp", content, { mode: 0o600 });
   fs.renameSync(file + ".nexus-tmp", file);
 };
-fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-put([...head, ...rest === "" ? [] : ["", rest], "", ...tail, ""].join("\n"));
-try {
-  execFileSync("codex", ["features", "list"], { stdio: "ignore", timeout: 30000 });
-} catch (error) {
-  if (error.code !== "ENOENT") {
-    if (text === null) fs.rmSync(file, { force: true }); else put(text);
-    console.log("codex: Codex refuses ~/.codex/config.toml with Nexus's part in it, so the file is left as it was");
-    process.exit(1);
+const content = [...head, ...rest === "" ? [] : ["", rest], "", ...tail, ""].join("\n");
+// A file already as this boot would write it was written and read by Codex at an earlier boot, and a file with nothing
+// of the person's holds only Nexus's part, so neither starts Codex, which takes about 100 ms, to read it.
+if (content !== text) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  put(content);
+  if (rest !== "") {
+    try {
+      execFileSync("codex", ["features", "list"], { stdio: "ignore", timeout: 30000 });
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        if (text === null) fs.rmSync(file, { force: true }); else put(text);
+        console.log("codex: Codex refuses ~/.codex/config.toml with Nexus's part in it, so the file is left as it was");
+        process.exit(1);
+      }
+    }
   }
 }
 console.log("codex: its model provider sends ${chatgptTokenGrant.name}, so it runs on the ChatGPT login");
@@ -203,7 +216,7 @@ console.log("codex: its model provider sends ${chatgptTokenGrant.name}, so it ru
  * Claude's SessionStart hook: labels its terminal with the session it runs, as it starts and after a /clear or a
  * /resume, under the label shepherdr uses. Outside a Herdr Core terminal it does nothing.
  */
-export const labelClaudeSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${claudeSessionLabel}=$(if command -v jq >/dev/null 2>&1; then jq -r .session_id; else python3 -S -c 'import json,sys;print(json.load(sys.stdin)["session_id"],end="")'; fi)" >/dev/null 2>&1; exit 0`;
+export const labelClaudeSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${claudeSessionLabel}=${hookSessionId}" >/dev/null 2>&1; exit 0`;
 
 const claudeHook = (command: string) => [{ hooks: [{ type: "command", command }] }];
 
