@@ -50,8 +50,6 @@ export type Edge = {
   only?: Edition;
 };
 
-export type StepKind = "question" | "call" | "background" | "storage" | "insight" | "recap";
-
 export type Callout = { kind: "key-idea" | "good-to-know" | "watch-out"; text: string };
 
 // A call a step shows. It must be an edge of the map, from the caller to the one it calls.
@@ -60,25 +58,39 @@ export type StepCall = {
   to: string;
   // What the map writes on the line in this step, in place of the edge's label.
   label?: string;
+  // Markdown: what the call does in this step, in one sentence. The page lists the step's
+  // calls in order, each under the number its line carries on the map.
+  does: string;
   // The step is about what comes back on the connection: the dot travels from `to` to `from`.
   back?: boolean;
 };
 
+// A number worth remembering, such as { label: "A job expires after", value: "30 s" }.
+export type Fact = { label: string; value: string };
+
+// What a step says is in parts, so that a reader can stop after any of them: the title, the
+// lead, what each call does, and only then the rules and the numbers. build.ts holds each part
+// to a length.
 export type Step = {
   // Stable: it is the step's address, `/<journey>/<step>/`.
   id: string;
   // One or two words under the step's number in the timeline.
   label: string;
-  kind: StepKind;
   title: string;
-  // Markdown. Two short paragraphs.
-  body: string;
-  callout?: Callout;
+  // Markdown, one or two sentences: what happens in this step and why it matters. It is all
+  // that a reader in a hurry reads.
+  lead: string;
   // A step needs calls or a focus, so that the map has a component to show. A recap may have
   // neither, and then shows those of the steps before it.
   calls?: StepCall[];
   // Components the step is about that none of its calls touch.
   focus?: string[];
+  // Markdown, one rule, exception or consequence each.
+  points?: string[];
+  facts?: Fact[];
+  callout?: Callout;
+  // The journey's last step, which looks back over it: the map shows every step's components.
+  recap?: true;
   code?: CodeReference[];
 };
 
@@ -102,8 +114,14 @@ export type Multiplayer = {
   commit: string;
   // The day of that commit, as YYYY-MM-DD.
   commitDate: string;
-  // Markdown.
+  // Markdown, two or three sentences: what main is, and what the branch turns it into.
   summary: string;
-  status: string;
+  // What the branch has to settle that main never asks, each with its answer in a sentence or
+  // two of markdown.
+  questions: { question: string; answer: string }[];
+  // Markdown: what turns the people rules on, and what an install without it is.
+  switchedOn: string;
+  // Markdown, one statement each: how far along the branch is.
+  status: string[];
   differences: Difference[];
 };

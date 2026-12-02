@@ -2,8 +2,8 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import CodeLinks from "#lib/CodeLinks.svelte";
-  import { editions, stepKinds, tintStyle } from "#lib/kinds.ts";
-  import { inline, markdown } from "#lib/markdown.ts";
+  import { editions } from "#lib/kinds.ts";
+  import { inline } from "#lib/markdown.ts";
   import { componentPage, homePage, multiplayerPage, stepPage } from "#lib/pages.ts";
   import { stageLines } from "#lib/stage/lines.ts";
   import Stage from "#lib/stage/Stage.svelte";
@@ -13,6 +13,8 @@
   let paused = $state(false);
   let replays = $state(0);
   let wholeMap = $state(false);
+  // The call whose row the reader points at, which the map then brings out.
+  let pointed = $state<number | null>(null);
 
   const journey = $derived(data.journey);
   const step = $derived(journey.steps[data.stepIndex]!);
@@ -30,7 +32,7 @@
   const map = $derived(data.maps[journey.edition]);
   const lines = $derived(stageLines(journey.steps, step.index));
   const entering = $derived(step.visible.filter((id) => !previous?.visible.includes(id)));
-  const recap = $derived(step.kind === "recap");
+  const recap = $derived(step.recap);
   const framed = $derived(wholeMap || recap ? step.visible : step.active);
   const callouts = {
     "key-idea": { label: "Key idea", tint: "vm" },
@@ -62,6 +64,7 @@
   let words = $state<HTMLElement>();
   $effect(() => {
     void page.url.pathname;
+    pointed = null;
     if (words) words.scrollTop = 0;
     window.scrollTo(0, 0);
   });
@@ -98,53 +101,77 @@
                   {editions.multiplayer}
                 </span>
               {/if}
-              <span class="pill kind" style={tintStyle(stepKinds[step.kind].tint)}>
-                {stepKinds[step.kind].label}
-              </span>
             </p>
             <h1>{step.title}</h1>
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+            <p class="lead">{@html inline(step.lead)}</p>
           </header>
-
-          <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-          <div class="prose">{@html markdown(step.body)}</div>
-
-          {#if step.callout}
-            {@const callout = callouts[step.callout.kind]}
-            <aside style="background: var(--{callout.tint}-wash);">
-              <p>
-                <strong style="color: var(--{callout.tint});">{callout.label}.</strong>
-                <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-                {@html inline(step.callout.text)}
-              </p>
-            </aside>
-          {/if}
 
           {#if step.calls.length > 0}
             <section>
-              <h2>On the map</h2>
-              <ul class="calls">
+              <h2>What happens</h2>
+              <ol class="calls">
                 {#each step.calls as call, index (index)}
-                  <li>
-                    <p class="pair">
-                      <a href={componentPage(call.from)}>{data.components[call.from]?.name}</a>
-                      <span class="arrow" aria-hidden="true">{call.back ? "←" : "→"}</span>
-                      <span class="visually-hidden">{call.back ? "hears back from" : "calls"}</span>
-                      <a href={componentPage(call.to)}>{data.components[call.to]?.name}</a>
-                    </p>
-                    <p class="what">
-                      {call.label}
-                      <span class="muted">
-                        · {call.back ? `comes back over ${call.transport}` : call.transport}
-                      </span>
-                    </p>
+                  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                  <li
+                    class:pointed={pointed === index}
+                    onpointerenter={() => (pointed = index)}
+                    onpointerleave={() => (pointed = null)}
+                  >
+                    <span class="turn" aria-hidden="true">{index + 1}</span>
+                    <div>
+                      <p class="pair">
+                        <a href={componentPage(call.from)}>{data.components[call.from]?.name}</a>
+                        <span class="arrow" aria-hidden="true">{call.back ? "←" : "→"}</span>
+                        <span class="visually-hidden">{call.back ? "hears back from" : "calls"}</span>
+                        <a href={componentPage(call.to)}>{data.components[call.to]?.name}</a>
+                        <span class="via">
+                          {call.back ? `back over ${call.transport}` : call.transport}
+                        </span>
+                      </p>
+                      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+                      <p class="does">{@html inline(call.does)}</p>
+                    </div>
                   </li>
+                {/each}
+              </ol>
+            </section>
+          {/if}
+
+          {#if step.facts.length > 0}
+            <dl class="facts">
+              {#each step.facts as fact (fact.label)}
+                <div>
+                  <dt>{fact.label}</dt>
+                  <dd>{fact.value}</dd>
+                </div>
+              {/each}
+            </dl>
+          {/if}
+
+          {#if step.points.length > 0}
+            <section>
+              <h2>{recap ? "In short" : "The details"}</h2>
+              <ul class="points">
+                {#each step.points as point (point)}
+                  <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+                  <li>{@html inline(point)}</li>
                 {/each}
               </ul>
             </section>
           {/if}
 
+          {#if step.callout}
+            {@const callout = callouts[step.callout.kind]}
+            <aside style="--tint: var(--{callout.tint}); --wash: var(--{callout.tint}-wash);">
+              <strong>{callout.label}</strong>
+              <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+              <p>{@html inline(step.callout.text)}</p>
+            </aside>
+          {/if}
+
           {#if step.code.length > 0}
-            <section>
+            <section class="code">
               <h2>In the code</h2>
               <CodeLinks references={step.code} />
             </section>
@@ -192,6 +219,7 @@
         active={recap ? step.visible : step.active}
         {framed}
         {lines}
+        emphasis={pointed}
         view="{journey.id}/{step.id}/{wholeMap}"
         {paused}
         {replays}
@@ -313,7 +341,7 @@
   article {
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 22px;
     animation: appear 300ms ease both;
   }
 
@@ -329,11 +357,11 @@
     align-items: center;
     gap: 4px 8px;
     color: var(--ink-2);
-    font-size: 13.5px;
+    font-size: 13px;
   }
 
   .where a {
-    color: var(--ink);
+    color: var(--accent-ink);
     font-weight: 600;
     text-decoration: none;
   }
@@ -346,52 +374,90 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .kind {
-    margin-left: auto;
-  }
-
   h1 {
-    font-size: 27px;
+    font-size: 25px;
     letter-spacing: -0.02em;
   }
 
-  .prose {
-    font-size: 15.5px;
+  .lead {
+    margin-top: 2px;
+    font-size: 16.5px;
+    line-height: 1.5;
+    text-wrap: pretty;
   }
 
-  aside {
-    padding: 13px 16px;
-    border-radius: 12px;
+  .lead :global(strong) {
+    font-weight: 650;
   }
 
   section {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding-top: 18px;
-    border-top: 1px solid var(--line);
   }
 
   h2 {
-    font-size: 12.5px;
+    font-size: 11.5px;
     font-weight: 650;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
-    color: var(--ink-2);
+    color: var(--ink-3);
   }
 
+  /* The step's calls, in the order their dots travel. Each carries its line's number. */
   .calls {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--raised);
+  }
+
+  .calls li {
+    display: flex;
+    gap: 11px;
+    padding: 11px 13px;
+    transition: background 150ms ease;
+  }
+
+  .calls li + li {
+    border-top: 1px solid var(--line);
+  }
+
+  .calls li:first-child {
+    border-radius: 11px 11px 0 0;
+  }
+
+  .calls li:last-child {
+    border-radius: 0 0 11px 11px;
+  }
+
+  .calls li.pointed {
+    background: var(--accent-wash);
+  }
+
+  .turn {
+    display: grid;
+    flex: none;
+    width: 21px;
+    height: 21px;
+    margin-top: 1px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
   }
 
   .pair {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    font-weight: 600;
+    align-items: baseline;
+    gap: 0 6px;
+    font-size: 14.5px;
+    font-weight: 650;
   }
 
   .pair a {
@@ -407,8 +473,101 @@
     color: var(--accent);
   }
 
-  .what {
-    font-size: 13.5px;
+  .via {
+    color: var(--ink-3);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .does {
+    margin-top: 2px;
+    color: var(--ink-2);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+  }
+
+  /* Three share a row. Two and four go in pairs. */
+  .facts:has(> :nth-child(3):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .facts div {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 9px 12px 10px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  }
+
+  .facts dt {
+    color: var(--ink-2);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .facts dd {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+  }
+
+  .points {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    font-size: 14.5px;
+    line-height: 1.55;
+  }
+
+  .points li {
+    position: relative;
+    padding-left: 17px;
+    text-wrap: pretty;
+  }
+
+  .points li::before {
+    position: absolute;
+    top: 0.62em;
+    left: 3px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--line-strong);
+    content: "";
+  }
+
+  aside {
+    padding: 11px 15px 12px;
+    border-left: 3px solid var(--tint);
+    border-radius: 4px 10px 10px 4px;
+    background: var(--wash);
+    font-size: 14.5px;
+  }
+
+  aside strong {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--tint);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+
+  .code {
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
   }
 
   .visually-hidden {

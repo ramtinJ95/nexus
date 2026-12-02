@@ -9,15 +9,31 @@ export const archiveAndWake: Journey = {
     {
       id: "what-should-be",
       label: "Wanted",
-      kind: "storage",
-      title: "Archiving only changes what should be true",
-      body: `\`nexus archive\` sets the thread's status in the registry and wakes the reconcile loop. That is all the request does.
-
-What a pylon should be is never stored. The loop works it out each time it looks. An archived thread's pylon should be paused. After 24 hours, once its token usage is read and backed up, it should be deleted, and an unarchive then boots a fresh pylon without the unpushed work. An open thread's pylon should run while a turn runs, for 5 minutes after the agent was last active, and for 20 minutes after a person was. After that it should be paused too, and no event has to say so.`,
+      title: "Archiving only sets what should be true",
+      lead: "`nexus archive` sets the thread's status in the **registry** and wakes the **reconcile loop**. That is all the request does. What the thread's pylon, its microVM, should be is never stored. The loop works it out each time it looks.",
       calls: [
-        { from: "cli", to: "api", label: "POST …/archive" },
-        { from: "api", to: "registry", label: "status: archived" },
-        { from: "api", to: "reconciler" }
+        {
+          from: "cli",
+          to: "api",
+          label: "POST …/archive",
+          does: "Asks the API to archive the thread."
+        },
+        {
+          from: "api",
+          to: "registry",
+          label: "status: archived",
+          does: "Sets the thread's status to archived."
+        },
+        { from: "api", to: "reconciler", does: "Wakes the loop's pass over the pylon's node." }
+      ],
+      points: [
+        "**Archived.** The pylon should be paused. After 24 hours, once its token usage is read and backed up, it should be deleted. An unarchive then boots a fresh pylon, without the unpushed work.",
+        "**Open.** The pylon should run while a turn runs, for 5 minutes after the agent was last active, and for 20 minutes after a person was. After that it should be paused too, and no event has to say so."
+      ],
+      facts: [
+        { label: "Runs on after the agent", value: "5 min" },
+        { label: "Runs on after a person", value: "20 min" },
+        { label: "Deleted once archived for", value: "24 hours" }
       ],
       code: [
         { path: "src/control/reconcile.ts", symbol: "desiredPhase" },
@@ -27,15 +43,23 @@ What a pylon should be is never stored. The loop works it out each time it looks
     {
       id: "the-pause-job",
       label: "Compare",
-      kind: "background",
       title: "The loop compares, and sends a pause",
-      body: `The probe's observations arrive on the stream the loop holds open. The loop writes them to the registry and sets them beside what should be: should be paused, observed running. So it sends a pause job.
-
-The job expires after 30 seconds. A pause that was delayed on the way cannot arrive after a newer decision to wake.`,
+      lead: "The **probe**, the agent on each machine that runs pylons, reports what it observes. The **reconcile loop** sets that beside what should be: should be paused, observed running. So it sends a pause job.",
       calls: [
-        { from: "reconciler", to: "probe", label: "the observe stream", back: true },
-        { from: "reconciler", to: "registry" },
-        { from: "reconciler", to: "probe", label: "PUT the pause job" }
+        {
+          from: "reconciler",
+          to: "probe",
+          label: "the observe stream",
+          back: true,
+          does: "The probe's observations arrive on the stream the loop holds open."
+        },
+        { from: "reconciler", to: "registry", does: "Writes the observations to the registry." },
+        {
+          from: "reconciler",
+          to: "probe",
+          label: "PUT the pause job",
+          does: "Sends the pause job. It expires after 30 seconds, so a delayed pause cannot arrive after a newer decision to wake."
+        }
       ],
       code: [
         { path: "src/control/reconcile.ts", symbol: "planPylon" },
@@ -45,15 +69,23 @@ The job expires after 30 seconds. A pause that was delayed on the way cannot arr
     {
       id: "pausing",
       label: "Pause",
-      kind: "call",
-      title: "The probe records the sessions and stops the VM",
-      body: `While the guest still runs, the probe writes down its sessions: which terminals there are and what runs in each. Then the backend stops the services, closes the terminals, takes a checkpoint of the disk, and stops the VM.
-
-The disk is kept. The memory is not, so every process ends. The pylon's previews stay published, so their addresses keep working.`,
+      title: "Sessions recorded, then the VM stops",
+      lead: "The **probe** writes down the pylon's sessions, then has the **VM backend** pause it. The disk is kept. The memory is not, so every process ends.",
       calls: [
-        { from: "probe", to: "herdr-core", label: "record the sessions" },
-        { from: "probe", to: "backend", label: "make sure it is paused" }
+        {
+          from: "probe",
+          to: "herdr-core",
+          label: "record the sessions",
+          does: "Records the sessions while the guest still runs: which terminals there are and what runs in each."
+        },
+        {
+          from: "probe",
+          to: "backend",
+          label: "make sure it is paused",
+          does: "The backend stops the services, closes the terminals, takes a checkpoint of the disk, and stops the VM."
+        }
       ],
+      points: ["The pylon's previews stay published, so their addresses keep working."],
       code: [
         { path: "src/probe/run.ts", symbol: "runJob" },
         { path: "src/backends/backend.ts", symbol: "VmBackend" }
@@ -62,15 +94,34 @@ The disk is kept. The memory is not, so every process ends. The pylon's previews
     {
       id: "activity",
       label: "Activity",
-      kind: "insight",
-      title: "Nothing sends a wake. Activity changes what should be true",
-      body: `A message, an attach, a visit to a preview and a turn of the agent all count as activity. Activity moves a timestamp forward, and the next time the loop looks, the pylon should run again.
-
-Some things do not count, on purpose. \`nexus exec\` is refused unless the pylon runs. Opening a thread's page counts, and so does reading its files. What an open page does by itself does not: its refreshes wake nothing, so a page left open lets the pylon sleep. Nor do the reads the control plane makes by itself. And an archived thread ignores all of it: only unarchiving wakes it for work.`,
+      title: "Nothing sends a wake",
+      lead: "Activity moves a timestamp forward. The next time the **reconcile loop** looks, the pylon should run again. Some things do not count as activity, on purpose.",
       calls: [
-        { from: "cli", to: "api", label: "a message · an attach" },
-        { from: "browser", to: "previews", label: "a visit" },
-        { from: "api", to: "registry", label: "a person was active" }
+        {
+          from: "cli",
+          to: "api",
+          label: "a message · an attach",
+          does: "A message or an attach comes in through the API. Each counts as activity."
+        },
+        {
+          from: "browser",
+          to: "previews",
+          label: "a visit",
+          does: "A visit to a preview counts as well."
+        },
+        {
+          from: "api",
+          to: "registry",
+          label: "a person was active",
+          does: "Records the activity: a person was active."
+        }
+      ],
+      points: [
+        "A turn of the agent counts as activity too. So do opening a thread's page and reading its files.",
+        "What an open page does by itself does not count. Its refreshes wake nothing, so a page left open lets the pylon sleep.",
+        "The reads the control plane makes by itself do not count.",
+        "`nexus exec` does not count. It is refused unless the pylon runs.",
+        "An archived thread ignores all of it. Only unarchiving wakes it for work."
       ],
       callout: {
         kind: "key-idea",
@@ -84,18 +135,40 @@ Some things do not count, on purpose. \`nexus exec\` is refused unless the pylon
     {
       id: "waking",
       label: "Wake",
-      kind: "call",
-      title: "A spawn from the checkpoint brings everything back",
-      body: `Should run, observed stopped with a checkpoint: the loop sends a spawn job whose source is that checkpoint. The backend boots the VM from it, runs the boot hooks and \`.nexus/resume\`, and starts the services again.
-
-Then the sessions come back. Herdr Core restores each shell in place, at the same address. An agent is resumed in the shell it had, so a terminal you left attached is the same terminal when you return.`,
+      title: "A wake is a spawn from the checkpoint",
+      lead: "The pylon should run, and it is observed stopped with a checkpoint. So the **reconcile loop** sends a spawn job, and the pylon comes back with its disk, its services and its sessions.",
       calls: [
-        { from: "reconciler", to: "probe", label: "PUT the spawn job" },
-        { from: "probe", to: "backend", label: "make sure it runs" },
-        { from: "backend", to: "workspace", label: ".nexus/resume · services" },
-        { from: "backend", to: "herdr-core" },
-        { from: "probe", to: "herdr-core", label: "relaunch the sessions" }
+        {
+          from: "reconciler",
+          to: "probe",
+          label: "PUT the spawn job",
+          does: "Sends a spawn job whose source is that checkpoint."
+        },
+        {
+          from: "probe",
+          to: "backend",
+          label: "make sure it runs",
+          does: "Tells the backend to make sure the pylon runs. The backend boots the VM from the checkpoint."
+        },
+        {
+          from: "backend",
+          to: "herdr-core",
+          does: "The boot hooks run, and Herdr Core, which hosts the pylon's terminals, starts."
+        },
+        {
+          from: "backend",
+          to: "workspace",
+          label: ".nexus/resume · services",
+          does: "Runs `.nexus/resume` and starts the services again."
+        },
+        {
+          from: "probe",
+          to: "herdr-core",
+          label: "relaunch the sessions",
+          does: "Relaunches the sessions. Herdr Core restores each shell in place, at the same address, and an agent is resumed in the shell it had."
+        }
       ],
+      points: ["A terminal you left attached is the same terminal when you return."],
       callout: {
         kind: "good-to-know",
         text: "A session that cannot be restored does not fail the wake. It stays on the list for the next one."
@@ -108,17 +181,43 @@ Then the sessions come back. Herdr Core restores each shell in place, at the sam
     {
       id: "delete",
       label: "Delete",
-      kind: "call",
       title: "Deleting is the same loop, to the end",
-      body: `\`nexus delete\` sets the status, ends the thread's streams and terminals, and wakes the loop. The loop sends a delete job. The probe takes the previews down and tells the backend to remove the VM and its disk.
-
-The loop is done only when the node no longer lists the pylon and no preview leads to it. Pylons are ephemeral: Nexus keeps no copy, so what matters has to be pushed before the delete.`,
+      lead: "`nexus delete` goes through the same **reconcile loop** as an archive. This time the **probe** removes the pylon for good: its previews, its VM and its disk.",
       calls: [
-        { from: "cli", to: "api", label: "DELETE the thread" },
-        { from: "api", to: "registry", label: "status: deleted" },
-        { from: "reconciler", to: "probe", label: "PUT the delete job" },
-        { from: "probe", to: "previews", label: "unpublish" },
-        { from: "probe", to: "backend", label: "make sure it is gone" }
+        {
+          from: "cli",
+          to: "api",
+          label: "DELETE the thread",
+          does: "Asks the API to delete the thread."
+        },
+        {
+          from: "api",
+          to: "registry",
+          label: "status: deleted",
+          does: "Sets the thread's status to deleted. The API then ends the thread's streams and terminals, and wakes the loop."
+        },
+        {
+          from: "reconciler",
+          to: "probe",
+          label: "PUT the delete job",
+          does: "Sends the delete job."
+        },
+        {
+          from: "probe",
+          to: "previews",
+          label: "unpublish",
+          does: "Takes the pylon's previews down."
+        },
+        {
+          from: "probe",
+          to: "backend",
+          label: "make sure it is gone",
+          does: "Tells the backend to remove the VM and its disk."
+        }
+      ],
+      points: [
+        "The loop is done only when the node no longer lists the pylon and no preview leads to it.",
+        "Pylons are ephemeral. Nexus keeps no copy, so what matters has to be pushed before the delete."
       ],
       code: [
         { path: "src/control/reconcile.ts", symbol: "deleteAttempts" },
@@ -128,11 +227,15 @@ The loop is done only when the node no longer lists the pylon and no preview lea
     {
       id: "recap",
       label: "Recap",
-      kind: "recap",
       title: "Wanted, observed, and one loop between them",
-      body: `Archive, wake and delete are the same mechanism as a start. A request or a clock changes what the pylon should be. The probe says what it is. The reconcile loop sends the job that closes the gap, and tries again if the job fails.
-
-That is why a pylon wakes whichever way you come back to it: a message, a terminal, or a preview's address.`
+      lead: "Archive, wake and delete are the same mechanism as a start.",
+      points: [
+        "A request or a clock changes what the pylon should be.",
+        "The probe says what it is.",
+        "The reconcile loop sends the job that closes the gap, and tries again if the job fails.",
+        "So a pylon wakes whichever way you come back to it: a message, a terminal, or a preview's address."
+      ],
+      recap: true
     }
   ]
 };

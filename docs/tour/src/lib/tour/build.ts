@@ -6,11 +6,11 @@ import type {
   ComponentKind,
   Edge,
   Edition,
+  Fact,
   Group,
   Journey,
   Multiplayer,
-  Section,
-  StepKind
+  Section
 } from "./types.ts";
 
 // Puts the tour together from what people wrote (content/) and what the repository has, and
@@ -76,6 +76,7 @@ export type ShownCall = {
   from: string;
   to: string;
   label: string;
+  does: string;
   transport: string;
   back: boolean;
   code: ResolvedCode;
@@ -84,10 +85,12 @@ export type ShownCall = {
 export type TourStep = {
   id: string;
   label: string;
-  kind: StepKind;
   title: string;
-  body: string;
+  lead: string;
+  points: string[];
+  facts: Fact[];
   callout: Callout | null;
+  recap: boolean;
   code: ResolvedCode[];
   index: number;
   calls: ShownCall[];
@@ -121,7 +124,15 @@ export type TourComponent = {
   // The calls each map draws from and to it.
   calls: Record<Edition, { to: ComponentCall[]; from: ComponentCall[] }>;
   // The steps that are about it.
-  appearsIn: { journey: string; journeyTitle: string; step: string; title: string; edition: Edition }[];
+  appearsIn: {
+    journey: string;
+    journeyTitle: string;
+    step: string;
+    // The step's place in its journey, from 1.
+    number: number;
+    title: string;
+    edition: Edition;
+  }[];
 };
 
 export type TourSection = { id: string; title: string; edition: Edition; journeys: string[] };
@@ -142,6 +153,18 @@ const RESERVED_JOURNEY_IDS = ["components", "multiplayer"];
 // What fits under a name on a card of the map.
 export const CAPTION_LENGTH = 36;
 const EDITIONS: Edition[] = ["main", "multiplayer"];
+// What a step's words may run to, in characters of markdown. A step that needs more is two steps.
+export const STEP_LIMITS = {
+  title: 52,
+  lead: 300,
+  does: 150,
+  points: 5,
+  point: 220,
+  facts: 4,
+  factLabel: 26,
+  factValue: 30,
+  callout: 260
+};
 
 const pairOf = (call: { from: string; to: string }) => `${call.from} → ${call.to}`;
 
@@ -291,9 +314,32 @@ export function buildTour(sources: TourSources): Tour {
       if (seenStepIds.has(step.id)) problems.push(`${stepWhere} is there twice`);
       seenStepIds.add(step.id);
 
+      const holds = (what: string, text: string, limit: number) => {
+        if (text.trim() === "") problems.push(`${stepWhere} has an empty ${what}`);
+        else if (text.length > limit)
+          problems.push(`${stepWhere} has a ${what} of ${text.length} characters, and the limit is ${limit}`);
+      };
+      holds("title", step.title, STEP_LIMITS.title);
+      holds("lead", step.lead, STEP_LIMITS.lead);
+      const points = step.points ?? [];
+      const facts = step.facts ?? [];
+      if (points.length > STEP_LIMITS.points)
+        problems.push(`${stepWhere} has ${points.length} points, and the limit is ${STEP_LIMITS.points}`);
+      if (facts.length > STEP_LIMITS.facts)
+        problems.push(`${stepWhere} has ${facts.length} facts, and the limit is ${STEP_LIMITS.facts}`);
+      if (facts.length === 1)
+        problems.push(`${stepWhere} has one fact. A number on its own belongs in a point`);
+      for (const point of points) holds("point", point, STEP_LIMITS.point);
+      for (const fact of facts) {
+        holds("fact's label", fact.label, STEP_LIMITS.factLabel);
+        holds("fact's value", fact.value, STEP_LIMITS.factValue);
+      }
+      if (step.callout) holds("callout", step.callout.text, STEP_LIMITS.callout);
+
       const calls: ShownCall[] = [];
       for (const call of step.calls ?? []) {
         const callWhere = `${stepWhere}, the call ${pairOf(call)}`;
+        holds(`sentence for the call ${pairOf(call)}`, call.does, STEP_LIMITS.does);
         if (!isKnown(call.from, callWhere) || !isKnown(call.to, callWhere)) continue;
         const edge = edgeOf(call.from, call.to, edition);
         if (!edge) {
@@ -309,6 +355,7 @@ export function buildTour(sources: TourSources): Tour {
           from: call.from,
           to: call.to,
           label: call.label ?? edge.label,
+          does: call.does,
           transport: edge.transport,
           back: call.back === true,
           code: resolvedEdges.get(edge)!
@@ -321,9 +368,9 @@ export function buildTour(sources: TourSources): Tour {
       // With none to frame it has no place to look at.
       const namesAComponent = (step.calls?.length ?? 0) + (step.focus?.length ?? 0) > 0;
       namedAComponent ||= namesAComponent;
-      if (step.kind === "recap" ? !namedAComponent : !namesAComponent)
+      if (step.recap ? !namedAComponent : !namesAComponent)
         problems.push(
-          step.kind === "recap"
+          step.recap
             ? `${stepWhere} is a recap, and no step up to it has calls or a focus for the map to show`
             : `${stepWhere} has no calls and no focus, so the map has no component to show for it`
         );
@@ -334,6 +381,7 @@ export function buildTour(sources: TourSources): Tour {
           journey: journey.id,
           journeyTitle: journey.title,
           step: step.id,
+          number: index + 1,
           title: step.title,
           edition
         });
@@ -341,10 +389,12 @@ export function buildTour(sources: TourSources): Tour {
       return {
         id: step.id,
         label: step.label,
-        kind: step.kind,
         title: step.title,
-        body: step.body,
+        lead: step.lead,
+        points,
+        facts,
         callout: step.callout ?? null,
+        recap: step.recap === true,
         code: (step.code ?? []).map((reference) => resolve(reference, edition, stepWhere)),
         index,
         calls,

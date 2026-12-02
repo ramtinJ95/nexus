@@ -9,14 +9,24 @@ export const theMap: Journey = {
     {
       id: "your-devices",
       label: "Your devices",
-      kind: "question",
       title: "What do you hold in your hands?",
-      body: `Nexus runs coding agents in microVMs on your own Linux machines. You drive it from a laptop: the \`nexus\` CLI in a terminal, or the dashboard in a browser. Both show the same threads, because both ask the same API.
-
-A thread is one unit of work. It has one conversation with an agent and one microVM, called a pylon, that holds the repository and the tools. You start a thread, close the laptop, and come back later to steer it.`,
+      lead: "Nexus runs coding agents in microVMs on your own Linux machines. You drive it from a laptop, with the **nexus CLI** in a terminal or the dashboard in a **browser**. What you drive is a *thread*: one unit of work.",
       calls: [
-        { from: "cli", to: "api" },
-        { from: "browser", to: "api" }
+        {
+          from: "cli",
+          to: "api",
+          does: "Sends JSON requests to the API and follows its event streams."
+        },
+        {
+          from: "browser",
+          to: "api",
+          does: "Shows the dashboard, which the control plane serves, with live updates."
+        }
+      ],
+      points: [
+        "A thread has one conversation with an agent and one microVM, called a *pylon*, that holds the repository and the tools.",
+        "The CLI and the dashboard show the same threads, because both ask the same API.",
+        "You start a thread, close the laptop, and come back later to steer it."
       ],
       callout: {
         kind: "good-to-know",
@@ -30,17 +40,33 @@ A thread is one unit of work. It has one conversation with an agent and one micr
     {
       id: "control-plane",
       label: "Control plane",
-      kind: "storage",
       title: "One process holds what should be true",
-      body: `The control plane is one process on the main node. Its API is the only door in. Behind the API, the registry is a SQLite file with every thread, every pylon and every node, and with the facts that decide what each pylon *should* be: running, paused or gone.
-
-The rest of the process is a handful of loops that read the registry and act on it. The thread starter makes threads. The reconcile loop makes the machines match the registry. The harness runs agents. The review loop and the PR watch follow pull requests.`,
+      lead: "The *control plane* is one process on the main node. Its **API** is the only door in. Behind it, the **registry** holds every thread, every pylon and every node, with the facts that decide what each pylon *should* be.",
       calls: [
-        { from: "api", to: "registry" },
-        { from: "api", to: "threads" },
-        { from: "threads", to: "registry" }
+        {
+          from: "api",
+          to: "registry",
+          does: "Reads and writes the registry, which is one SQLite file."
+        },
+        {
+          from: "api",
+          to: "threads",
+          does: "Hands a start to the thread starter, the part that makes threads."
+        },
+        {
+          from: "threads",
+          to: "registry",
+          does: "Writes the new thread and its pylon, in one transaction."
+        }
       ],
       focus: ["reconciler", "harness", "review-loop", "pr-watch"],
+      points: [
+        "A pylon should be one of three things: running, paused or gone.",
+        "The rest of the process is a handful of loops that read the registry and act on it.",
+        "**Reconcile loop.** Makes the machines match the registry.",
+        "**Harness.** Runs agents.",
+        "**Review loop and PR watch.** Follow pull requests."
+      ],
       code: [
         { path: "src/control/main.ts", symbol: "startControlPlane" },
         { path: "src/control/registry.ts", symbol: "openRegistry" }
@@ -49,14 +75,23 @@ The rest of the process is a handful of loops that read the registry and act on 
     {
       id: "nodes",
       label: "Nodes",
-      kind: "call",
       title: "A probe on each machine does the work",
-      body: `Every machine that runs pylons has a probe. The reconcile loop sends it jobs, such as spawn, pause and delete, and the probe reports back what it observes. The probe does not make a VM itself. It drives a backend, today pylon-vm on Gondolin and QEMU.
-
-Each VM has a controller process of its own, apart from the probe. So a pylon keeps running while the probe restarts, which is what a deploy does.`,
+      lead: "A *node* is a machine that runs pylons. Every node has a **probe**: the agent that runs the control plane's jobs on that machine, through a **VM backend** that makes the VMs.",
       calls: [
-        { from: "reconciler", to: "probe" },
-        { from: "probe", to: "backend" }
+        {
+          from: "reconciler",
+          to: "probe",
+          does: "Sends the probe jobs, such as spawn, pause and delete. The probe reports back what it observes."
+        },
+        {
+          from: "probe",
+          to: "backend",
+          does: "Drives the backend to run the job. The probe does not make a VM itself."
+        }
+      ],
+      points: [
+        "The backend today is pylon-vm, on Gondolin and QEMU.",
+        "Each VM has a controller process of its own, apart from the probe. So a pylon keeps running while the probe restarts, which is what a deploy does."
       ],
       callout: {
         kind: "key-idea",
@@ -70,15 +105,29 @@ Each VM has a controller process of its own, apart from the probe. So a pylon ke
     {
       id: "pylon",
       label: "Pylon",
-      kind: "call",
       title: "A pylon is one microVM for one thread",
-      body: `A pylon boots from an image with git, Node, Python, Claude Code and pi already in it. The backend clones the project into the workspace, runs the project's setup script, and starts the services the project declares.
-
-Every session in a pylon is a terminal in Herdr Core: a shell, pi, or Claude Code. That is what you see when you attach, and a wake brings it back: Claude Code and pi resume their sessions, and a shell starts again.`,
+      lead: "A *pylon* is the microVM of one thread. It boots from an image that already has the tools, gets the project cloned into its **workspace**, and runs every session as a terminal in **Herdr Core**.",
       calls: [
-        { from: "backend", to: "workspace" },
-        { from: "backend", to: "herdr-core" },
-        { from: "herdr-core", to: "claude-code" }
+        {
+          from: "backend",
+          to: "workspace",
+          does: "Clones the project into the workspace, runs the project's setup script, and starts the services the project declares."
+        },
+        {
+          from: "backend",
+          to: "herdr-core",
+          does: "Starts Herdr Core, which hosts the pylon's sessions."
+        },
+        {
+          from: "herdr-core",
+          to: "claude-code",
+          does: "Runs Claude Code in one of its terminals."
+        }
+      ],
+      points: [
+        "The image has git, Node, Python, Claude Code and pi already in it.",
+        "A session is a shell, pi, or Claude Code. Its terminal is what you see when you attach.",
+        "A wake brings the sessions back: Claude Code and pi resume their sessions, and a shell starts again."
       ],
       code: [
         { path: "src/backends/pylon-boot.ts", symbol: "bootHooks" },
@@ -88,16 +137,33 @@ Every session in a pylon is a terminal in Herdr Core: a shell, pi, or Claude Cod
     {
       id: "the-split",
       label: "The split",
-      kind: "insight",
-      title: "The agent thinks in one place and works in another",
-      body: `Nexus copies a split from Amp. The harness runs the agent loop on the control plane: it holds the model login, calls the model, and commits each step. The pylon only executes tools. When the model asks to run a command, the call travels through the probe to a daemon in the pylon.
-
-Two things follow. The model login's value never enters a pylon, where the agent's own code runs. A pylon that is granted it gets a placeholder, which its node swaps for the token. And the conversation does not live in the pylon, so a pylon can be lost or rebuilt without losing it.`,
+      title: "Thinks in one place, works in another",
+      lead: "The **harness** runs the agent loop on the control plane: it holds the model login, calls the model, and commits each step. The pylon only executes tools. Nexus copies this split from Amp.",
       calls: [
-        { from: "harness", to: "models" },
-        { from: "harness", to: "probe" },
-        { from: "probe", to: "pi-env" },
-        { from: "pi-env", to: "workspace" }
+        {
+          from: "harness",
+          to: "models",
+          does: "Calls the model, with the login that the harness holds."
+        },
+        {
+          from: "harness",
+          to: "probe",
+          does: "When the model asks to run a command, sends the tool call to the pylon's probe."
+        },
+        {
+          from: "probe",
+          to: "pi-env",
+          does: "Passes the call on to the **pi-env daemon**, a daemon in the pylon."
+        },
+        {
+          from: "pi-env",
+          to: "workspace",
+          does: "Runs the command, or reads and writes files, in the checkout."
+        }
+      ],
+      points: [
+        "The model login's value never enters a pylon, where the agent's own code runs. A pylon that is granted it gets a placeholder, which its node swaps for the token.",
+        "The conversation does not live in the pylon, so a pylon can be lost or rebuilt without losing it."
       ],
       callout: {
         kind: "good-to-know",
@@ -111,15 +177,21 @@ Two things follow. The model login's value never enters a pylon, where the agent
     {
       id: "identity",
       label: "Identity",
-      kind: "insight",
       title: "Tailscale says who is calling",
-      body: `Nothing in Nexus asks for a password. Every machine is on one tailnet, and each service asks tailscaled on its own machine who is at the other end of a connection. The answer is the caller's identity. Nothing in the request can claim another.
-
-The API admits the devices its configuration lists. A probe admits control-plane routes from one node only, the control plane's, so no client can reach a probe directly.`,
+      lead: "Nothing in Nexus asks for a password. Every machine is on one tailnet, and each service asks **tailscaled**, Tailscale's daemon on its own machine, who is at the other end of a connection.",
       calls: [
-        { from: "api", to: "tailnet" },
-        { from: "probe", to: "tailnet" }
+        {
+          from: "api",
+          to: "tailnet",
+          does: "Asks who is calling. The API admits the devices its configuration lists."
+        },
+        {
+          from: "probe",
+          to: "tailnet",
+          does: "Asks who is calling. A probe admits control-plane routes from one node only, the control plane's, so no client can reach a probe directly."
+        }
       ],
+      points: ["The answer is the caller's identity. Nothing in the request can claim another."],
       callout: {
         kind: "watch-out",
         text: "Whois names a machine, not a program. Any program on an admitted laptop is the person, which is why the API refuses requests that a page of another site makes in your browser."
@@ -132,15 +204,29 @@ The API admits the devices its configuration lists. A probe admits control-plane
     {
       id: "what-a-pylon-reaches",
       label: "Egress",
-      kind: "insight",
       title: "What a pylon can reach",
-      body: `A pylon runs code that an agent wrote, so it gets little. It can reach only the hosts on an allowlist, such as GitHub and the model providers. The secrets it uses are placeholders: the node swaps in the real value as a request leaves, so the value is never in the pylon.
-
-A pylon cannot dial the control plane or its probe. Its one call inward is to the name \`nexus.pylon\`, which the node catches and passes to the probe with the pylon's name attached. The pylon holds no token for it and can ask only for a fixed set of things.`,
+      lead: "A pylon runs code that an agent wrote, so it gets little. It can reach only the hosts on an allowlist, such as GitHub and the model providers, and it has one call inward, which its node catches.",
       calls: [
-        { from: "workspace", to: "github" },
-        { from: "claude-code", to: "models" },
-        { from: "workspace", to: "probe" }
+        {
+          from: "workspace",
+          to: "github",
+          does: "Reaches GitHub, a host on the allowlist, with `git` and `gh`."
+        },
+        {
+          from: "claude-code",
+          to: "models",
+          does: "Reaches Anthropic through the allowlist, with a Claude token that the pylon holds only as a placeholder."
+        },
+        {
+          from: "workspace",
+          to: "probe",
+          does: "Calls the name `nexus.pylon`. The node catches the call and passes it to the probe with the pylon's name attached."
+        }
+      ],
+      points: [
+        "The secrets a pylon uses are placeholders. The node swaps in the real value as a request leaves, so the value is never in the pylon.",
+        "A pylon cannot dial the control plane or its probe. `nexus.pylon` is its one call inward.",
+        "The pylon holds no token for that call, and can ask only for a fixed set of things."
       ],
       code: [
         { path: "src/pylon-vm/network.ts", symbol: "networkOptions" },
@@ -150,11 +236,15 @@ A pylon cannot dial the control plane or its probe. Its one call inward is to th
     {
       id: "recap",
       label: "Recap",
-      kind: "recap",
       title: "The whole map",
-      body: `Your devices ask the API. The control plane holds what should be true and runs the agent loop. A probe on each machine makes it true, through a backend that owns the VMs. A pylon holds the checkout and runs the tools.
-
-The other journeys follow one request each across this map. Start with a thread: what happens between \`nexus start\` and a pylon that runs.`
+      lead: "Four places make up the map, and each of the other journeys follows one request across it.",
+      points: [
+        "**Your devices** ask the API.",
+        "**The control plane** holds what should be true and runs the agent loop.",
+        "**A probe** on each machine makes it true, through a backend that owns the VMs.",
+        "**A pylon** holds the checkout and runs the tools."
+      ],
+      recap: true
     }
   ]
 };

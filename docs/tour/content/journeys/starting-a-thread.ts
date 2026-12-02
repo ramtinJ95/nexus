@@ -9,12 +9,19 @@ export const startingAThread: Journey = {
     {
       id: "one-request",
       label: "Request",
-      kind: "call",
       title: "The CLI sends one request",
-      body: `You run \`nexus start --project hello --message "Say hello"\`. The CLI builds a brief from the flags and checks it with the same rules the API uses, so a bad flag fails before anything is sent. Then it posts the brief to \`/v1/threads\`.
-
-That one request carries the thread and its first message. The answer is the new thread, and the CLI prints its ID.`,
-      calls: [{ from: "cli", to: "api", label: "POST /v1/threads" }],
+      lead: `You run \`nexus start --project hello --message "Say hello"\`. The **CLI** turns the flags into a brief and posts it. That one request carries both the thread and its first message.`,
+      calls: [
+        {
+          from: "cli",
+          to: "api",
+          label: "POST /v1/threads",
+          does: "Posts the brief to `/v1/threads`. The answer is the new thread, and the CLI prints its ID."
+        }
+      ],
+      points: [
+        "The CLI checks the brief with the same rules the API uses, so a bad flag fails before anything is sent."
+      ],
       callout: {
         kind: "watch-out",
         text: "A start is safe to repeat only with `--request-id`. The same ID answers the same thread. Without one, a second start makes a second thread."
@@ -27,14 +34,26 @@ That one request carries the thread and its first message. The answer is the new
     {
       id: "who-is-calling",
       label: "Who",
-      kind: "call",
-      title: "The API finds out which machine is calling",
-      body: `The API asks tailscaled who owns the other end of the connection, and gets a tailnet node ID. It works out the caller's roles again on every request: a caller is a person if it is on the allowed list and is neither the control node nor a registered node.
-
-Starting a thread takes a person, so a node or a pylon gets a 403. The route also starts a turn, so a control plane that is draining for a deploy refuses it.`,
+      title: "The API asks which machine is calling",
+      lead: "Before it does anything else, the **Control API** finds out who sent the request. It asks tailscaled which machine owns the other end of the connection, then works out what that machine may do.",
       calls: [
-        { from: "api", to: "tailnet", label: "whois of the caller" },
-        { from: "api", to: "registry", label: "is it a node?" }
+        {
+          from: "api",
+          to: "tailnet",
+          label: "whois of the caller",
+          does: "Asks who owns the other end of the connection, and gets a tailnet node ID."
+        },
+        {
+          from: "api",
+          to: "registry",
+          label: "is it a node?",
+          does: "Checks whether that ID belongs to a registered node."
+        }
+      ],
+      points: [
+        "A caller is a person if it is on the allowed list and is neither the control node nor a registered node. The API works this out again on every request.",
+        "Starting a thread takes a person, so a node or a pylon gets a 403.",
+        "The route also starts a turn, so a control plane that is draining for a deploy refuses it."
       ],
       callout: {
         kind: "key-idea",
@@ -48,15 +67,26 @@ Starting a thread takes a person, so a node or a pylon gets a 403. The route als
     {
       id: "check-and-place",
       label: "Place",
-      kind: "call",
-      title: "The start is checked, placed and matched to a template",
-      body: `The thread starter refuses an unknown project, a node that does not exist, and a start when no pylon image is current. Then it picks the node. With \`auto\`, a node must be online, hold the current image and the project's secrets, and have disk and memory to spare. Among those it takes the one with the most memory left.
-
-Last it decides how the pylon boots. A template is a disk that already has the checkout and the result of the project's setup script. If one matches, the pylon starts from a copy of it. If not, it boots fresh and runs the setup.`,
+      title: "Checked, placed, matched to a template",
+      lead: "The **thread starter** makes three decisions: whether the start may go ahead, which node gets the pylon, and how the pylon will boot.",
       calls: [
-        { from: "api", to: "threads" },
-        { from: "threads", to: "registry", label: "nodes · pylons · image" },
-        { from: "threads", to: "github" }
+        { from: "api", to: "threads", does: "Passes the start on to the thread starter." },
+        {
+          from: "threads",
+          to: "registry",
+          label: "nodes · pylons · image",
+          does: "Reads the nodes, their pylons and the current pylon image, to check the start and pick a node."
+        },
+        {
+          from: "threads",
+          to: "github",
+          does: "Reads the project's `.nexus/setup`, which a template must match."
+        }
+      ],
+      points: [
+        "**Checked.** An unknown project, a node that does not exist, and a start when no pylon image is current are all refused.",
+        "**Placed.** With `auto`, a node must be online, hold the current image and the project's secrets, and have disk and memory to spare. The one with the most memory left wins.",
+        "**Matched.** A template is a disk that already has the checkout and the result of the project's setup script. If one matches, the pylon starts from a copy of it. If not, it boots fresh and runs the setup."
       ],
       callout: {
         kind: "watch-out",
@@ -71,14 +101,20 @@ Last it decides how the pylon boots. A template is a disk that already has the c
     {
       id: "one-transaction",
       label: "Records",
-      kind: "storage",
       title: "A conversation, then one transaction",
-      body: `The harness creates the conversation first. Then one transaction writes two rows: the thread, with who started it and where it was placed, and its pylon, with everything a boot needs.
-
-What the pylon *should* be is not stored. The reconcile loop works it out each time it looks, from when the agent and the person were last active. So no job is sent here. The thread starter only wakes the loop for that node.`,
+      lead: "Now the thread is written down. The **harness** creates its conversation, and one transaction puts the thread and its pylon in the **registry**. No machine has been touched yet.",
       calls: [
-        { from: "threads", to: "harness" },
-        { from: "threads", to: "registry", label: "thread + pylon rows" }
+        { from: "threads", to: "harness", does: "Creates the thread's conversation first." },
+        {
+          from: "threads",
+          to: "registry",
+          label: "thread + pylon rows",
+          does: "Writes two rows: the thread, with who started it and where it was placed, and its pylon, with everything a boot needs."
+        }
+      ],
+      points: [
+        "What the pylon *should* be is not stored. The reconcile loop works it out each time it looks, from when the agent and the person were last active.",
+        "So no job is sent here. The thread starter only wakes the loop for that node."
       ],
       code: [
         { path: "src/control/thread-store.ts", symbol: "threadStore" },
@@ -88,12 +124,20 @@ What the pylon *should* be is not stored. The reconcile loop works it out each t
     {
       id: "first-message",
       label: "Message",
-      kind: "insight",
-      title: "The first message goes to the harness before the pylon exists",
-      body: `Still inside the same request, the API hands the message to the harness and answers the CLI with the thread. The agent loop runs on the control plane, so the message is safe there before any pylon exists.
-
-The harness does not call the model yet. Before a run's first model request it saves a snapshot of the checkout, so it waits until the registry says the pylon runs, for up to five minutes. After that it goes on without the snapshot.`,
-      calls: [{ from: "api", to: "harness", label: "submit the brief" }],
+      title: "The message arrives before the pylon",
+      lead: "Still inside the same request, the **API** hands the first message to the **harness**. The agent loop runs on the control plane, so the message is safe there before any pylon exists.",
+      calls: [
+        {
+          from: "api",
+          to: "harness",
+          label: "submit the brief",
+          does: "Hands over the message, then answers the CLI with the thread."
+        }
+      ],
+      points: [
+        "The harness does not call the model yet. Before a run's first model request it saves a snapshot of the checkout, so it waits until the registry says the pylon runs.",
+        "It waits for up to five minutes. After that it goes on without the snapshot."
+      ],
       code: [
         { path: "src/control/api/thread-routes.ts", symbol: "threadRoutes" },
         { path: "src/control/locator.ts", symbol: "registryLocator" }
@@ -102,14 +146,33 @@ The harness does not call the model yet. Before a run's first model request it s
     {
       id: "a-job",
       label: "Job",
-      kind: "background",
-      title: "The reconcile loop turns the row into a job",
-      body: `The loop passes over a node when it is woken, after every event from the node's probe, and every 5 seconds. For each pylon it goes down a list of rules in order. Is the node offline? Wait. Is a job already in flight? Wait. Does the node lack the image? Fetch it from another node. Otherwise: spawn.
-
-It saves the job to the pylon's row before it sends it, and the job expires after 30 seconds, so a late copy cannot arrive after a newer decision. A job that fails is tried again after 5, 15, 45 and 120 seconds. After five failures the pylon is failed until a person retries it. A failure that a retry cannot fix, such as a setup script that failed, fails the pylon at once.`,
+      title: "The loop turns the row into a job",
+      lead: "So far there are only rows. The **reconcile loop** sees a pylon that should run and does not, decides on a spawn job, and sends it to the node's **probe**.",
       calls: [
-        { from: "reconciler", to: "registry", label: "read · save the job" },
-        { from: "reconciler", to: "probe", label: "PUT the spawn job" }
+        {
+          from: "reconciler",
+          to: "registry",
+          label: "read · save the job",
+          does: "Reads the node's pylons, and saves the job to the pylon's row before it sends it."
+        },
+        {
+          from: "reconciler",
+          to: "probe",
+          label: "PUT the spawn job",
+          does: "Sends the job. It expires after 30 seconds, so a late copy cannot arrive after a newer decision."
+        }
+      ],
+      facts: [
+        { label: "A pass, at least every", value: "5 s" },
+        { label: "A job expires after", value: "30 s" },
+        { label: "Retries wait", value: "5, 15, 45, 120 s" },
+        { label: "The pylon is failed after", value: "5 failures" }
+      ],
+      points: [
+        "The loop passes over a node when it is woken, after every event from the node's probe, and every 5 seconds.",
+        "For each pylon it goes down a list of rules in order. Node offline? Wait. A job already in flight? Wait. The node lacks the image? Fetch it from another node. Otherwise: spawn.",
+        "A job that fails is tried again. After five failures the pylon stays failed until a person retries it.",
+        "A failure that a retry cannot fix, such as a setup script that failed, fails the pylon at once."
       ],
       code: [
         { path: "src/control/loop.ts", symbol: "startLoop" },
@@ -119,12 +182,21 @@ It saves the job to the pylon's row before it sends it, and the job expires afte
     {
       id: "the-probe-runs-it",
       label: "Spawn",
-      kind: "call",
-      title: "The probe runs the job on its backend",
-      body: `The probe takes one job for a pylon at a time, and answers a job it already knows as accepted, so a repeated send is harmless. It checks the secrets and the disk, then tells the backend to make sure the pylon runs. A spawn has five minutes.
-
-The backend creates a VM named after the pylon. A start from a template copies the template's disk, and may take a VM that was booted ahead of time. The VM's controller boots it through Gondolin.`,
-      calls: [{ from: "probe", to: "backend", label: "make sure it runs" }],
+      title: "The probe runs the job",
+      lead: "The **probe** takes the job, checks that the node can carry it, and tells its **backend** to make sure the pylon runs. The backend creates the VM.",
+      calls: [
+        {
+          from: "probe",
+          to: "backend",
+          label: "make sure it runs",
+          does: "Checks the secrets and the disk, then asks for a running pylon. A spawn has five minutes."
+        }
+      ],
+      points: [
+        "The probe takes one job for a pylon at a time. It answers a job it already knows as accepted, so a repeated send is harmless.",
+        "The backend creates a VM named after the pylon, and the VM's controller boots it through Gondolin.",
+        "A start from a template copies the template's disk, and may take a VM that was booted ahead of time."
+      ],
       code: [
         { path: "src/probe/jobs.ts", symbol: "createJobTable" },
         { path: "src/probe/run.ts", symbol: "runJob" },
@@ -134,15 +206,31 @@ The backend creates a VM named after the pylon. A start from a template copies t
     {
       id: "inside-the-pylon",
       label: "Boot",
-      kind: "call",
       title: "What boots inside the pylon",
-      body: `First the backend writes three small files that tell the agent about its pylon, and the placeholders for its secrets. One hook pulls your dotfiles. A second signs the agents in, sets the git identity, and starts Herdr Core.
-
-A fresh boot then fetches one branch of the repository and runs \`.nexus/setup\`, which has 20 minutes. A boot from a template only moves the checkout to the right commit, with a fetch when the template lacks it, and runs \`.nexus/resume\`. Then the services start, and the pylon is running.`,
+      lead: "Inside the new VM, the boot sets up the agent's surroundings, puts the checkout in place, and starts the project's services. Then the pylon is running.",
       calls: [
-        { from: "backend", to: "workspace", label: "clone · .nexus/setup" },
-        { from: "workspace", to: "github", label: "fetch one branch" },
-        { from: "backend", to: "herdr-core" }
+        {
+          from: "backend",
+          to: "herdr-core",
+          does: "A boot hook signs the agents in, sets the git identity, and starts Herdr Core."
+        },
+        {
+          from: "backend",
+          to: "workspace",
+          label: "clone · .nexus/setup",
+          does: "Puts the checkout in place and runs the project's script: `.nexus/setup` on a fresh boot, `.nexus/resume` from a template."
+        },
+        {
+          from: "workspace",
+          to: "github",
+          label: "fetch one branch",
+          does: "A fresh boot fetches one branch of the repository. A boot from a template fetches only when the template lacks the commit."
+        }
+      ],
+      points: [
+        "Before anything else, the backend writes three small files that tell the agent about its pylon, and the placeholders for its secrets. Another hook pulls your dotfiles.",
+        "`.nexus/setup` has 20 minutes.",
+        "A boot from a template only moves the checkout to the right commit before it runs `.nexus/resume`."
       ],
       callout: {
         kind: "good-to-know",
@@ -156,15 +244,31 @@ A fresh boot then fetches one branch of the repository and runs \`.nexus/setup\`
     {
       id: "it-runs",
       label: "Running",
-      kind: "background",
-      title: "The control plane learns that the pylon runs",
-      body: `The reconcile loop holds one long request open to each probe, and the probe writes an event on it whenever a job ends, and a full snapshot every 60 seconds. The loop stores what the probe observed: the pylon runs.
-
-The boot counts as activity, so the clocks that pause an idle pylon start now. And the agent's first model request, which has waited for the pylon since the message arrived, goes out.`,
+      title: "The control plane learns it runs",
+      lead: "The **probe** reports that the job ended, and the **registry** now says the pylon runs. The agent's first model request, which has waited since the message arrived, goes out.",
       calls: [
-        { from: "reconciler", to: "probe", label: "the observe stream", back: true },
-        { from: "reconciler", to: "registry", label: "observed: running" },
-        { from: "harness", to: "probe", label: "the first tool call" }
+        {
+          from: "reconciler",
+          to: "probe",
+          label: "the observe stream",
+          back: true,
+          does: "The loop holds one long request open to each probe. The probe writes an event on it whenever a job ends, and a full snapshot every 60 seconds."
+        },
+        {
+          from: "reconciler",
+          to: "registry",
+          label: "observed: running",
+          does: "Stores what the probe observed: the pylon runs."
+        },
+        {
+          from: "harness",
+          to: "probe",
+          label: "the first tool call",
+          does: "The harness stops waiting. Its tool calls can now reach the pylon, through the probe."
+        }
+      ],
+      points: [
+        "The boot counts as activity, so the clocks that pause an idle pylon start now."
       ],
       code: [
         { path: "src/control/reconcile.ts", symbol: "ingest" },
@@ -174,11 +278,14 @@ The boot counts as activity, so the clocks that pause an idle pylon start now. A
     {
       id: "recap",
       label: "Recap",
-      kind: "recap",
       title: "One request, one transaction, one job",
-      body: `The request made two rows and handed the agent its message. Nothing in it touched a machine. The reconcile loop saw a pylon that should run and did not, and sent a job. The probe ran it, and reported back on a stream the control plane had opened.
-
-Every change to a pylon goes this way: something changes what should be true, and the loop makes it true. The next journey follows the agent's turn.`
+      lead: "The request made two rows and handed the agent its message. Nothing in it touched a machine. The rest happened because a loop noticed.",
+      points: [
+        "The reconcile loop saw a pylon that should run and did not, and sent a job.",
+        "The probe ran the job, and reported back on a stream the control plane had opened.",
+        "Every change to a pylon goes this way: something changes what should be true, and the loop makes it true."
+      ],
+      recap: true
     }
   ]
 };

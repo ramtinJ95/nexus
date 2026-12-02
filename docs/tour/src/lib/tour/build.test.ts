@@ -31,13 +31,12 @@ const journey: Journey = {
     {
       id: "the-call",
       label: "Call",
-      kind: "call",
       title: "The API calls the probe",
-      body: "It does.",
-      calls: [{ from: "api", to: "probe" }],
+      lead: "It does.",
+      calls: [{ from: "api", to: "probe", does: "Sends the job." }],
       code: [{ path: "src/probe.ts", symbol: "run" }]
     },
-    { id: "recap", label: "Recap", kind: "recap", title: "That was it", body: "Yes." }
+    { id: "recap", label: "Recap", title: "That was it", lead: "Yes.", recap: true }
   ]
 };
 
@@ -63,7 +62,7 @@ function sources(change: (sources: TourSources) => void = () => {}): TourSources
     ],
     sections: [{ id: "start", title: "Start", journeys: ["one-call"] }],
     journeys: [structuredClone(journey)],
-    multiplayer: { commit: COMMIT, commitDate: "2026-12-01", summary: "", status: "", differences: [] },
+    multiplayer: { commit: COMMIT, commitDate: "2026-12-01", summary: "", questions: [], switchedOn: "", status: [], differences: [] },
     repository: "https://example.test/repo",
     main: { ref: "abc", read: (path) => files[path] ?? null },
     multiplayerSource: { ref: COMMIT, read: (path) => branchFiles[path] ?? null }
@@ -79,6 +78,7 @@ test("a step's call takes the edge's label, transport and line of code", () => {
   const tour = buildTour(sources());
   const call = tour.journeys["one-call"]!.steps[0]!.calls[0]!;
   assert.equal(call.label, "run the job");
+  assert.equal(call.does, "Sends the job.");
   assert.equal(call.transport, "HTTP");
   assert.equal(call.code.line, 2);
   assert.equal(call.code.href, "https://example.test/repo/blob/abc/src/api.ts#L2");
@@ -111,7 +111,7 @@ test("a component knows who it calls, who calls it, and the steps about it", () 
   assert.deepEqual(components["api"]!.calls.main.to.map((call) => call.other), ["probe"]);
   assert.deepEqual(components["api"]!.calls.multiplayer.to.map((call) => call.other), ["probe", "people"]);
   assert.deepEqual(components["probe"]!.calls.main.from.map((call) => call.other), ["api"]);
-  assert.deepEqual(components["probe"]!.appearsIn.map((step) => step.step), ["the-call"]);
+  assert.deepEqual(components["probe"]!.appearsIn.map((step) => [step.step, step.number]), [["the-call", 1]]);
 });
 
 test("a name that its file no longer declares is refused", () => {
@@ -134,10 +134,10 @@ test("a part of the branch is looked up in the branch's files", () => {
 });
 
 test("a step's call that the map does not draw is refused, and one drawn the other way says so", () => {
-  refuses((s) => (s.journeys[0]!.steps[0]!.calls = [{ from: "probe", to: "api" }]), /draws it the other way round/);
+  refuses((s) => (s.journeys[0]!.steps[0]!.calls = [{ from: "probe", to: "api", does: "Asks." }]), /draws it the other way round/);
   refuses((s) => {
     s.components["previews"] = component("Previews", [2, 0]);
-    s.journeys[0]!.steps[0]!.calls = [{ from: "api", to: "previews" }];
+    s.journeys[0]!.steps[0]!.calls = [{ from: "api", to: "previews", does: "Asks." }];
   }, /is not an edge of the main map/);
 });
 
@@ -147,6 +147,27 @@ test("a journey on main cannot show a part that only the branch has", () => {
 
 test("a step with nothing for the map to show is refused", () => {
   refuses((s) => delete s.journeys[0]!.steps[0]!.calls, /has no calls and no focus/);
+});
+
+test("a step's words are held to their lengths", () => {
+  const step = (s: TourSources) => s.journeys[0]!.steps[0]!;
+  refuses((s) => (step(s).title = "x".repeat(53)), /a title of 53 characters, and the limit is 52/);
+  refuses((s) => (step(s).lead = "x".repeat(301)), /a lead of 301 characters/);
+  refuses((s) => (step(s).lead = " "), /an empty lead/);
+  refuses((s) => (step(s).calls![0]!.does = "x".repeat(151)), /sentence for the call api → probe of 151 characters/);
+  refuses((s) => (step(s).points = Array.from({ length: 6 }, (_, index) => `Point ${index}.`)), /has 6 points/);
+  refuses((s) => (step(s).points = ["x".repeat(221)]), /a point of 221 characters/);
+  refuses((s) => (step(s).callout = { kind: "key-idea", text: "x".repeat(261) }), /a callout of 261 characters/);
+});
+
+test("a step has no facts, or two to four of them", () => {
+  const fact = { label: "A job expires after", value: "30 s" };
+  const step = (s: TourSources) => s.journeys[0]!.steps[0]!;
+  refuses((s) => (step(s).facts = [fact]), /has one fact/);
+  refuses((s) => (step(s).facts = [fact, fact, fact, fact, fact]), /has 5 facts/);
+  refuses((s) => (step(s).facts = [fact, { label: "x".repeat(27), value: "1" }]), /fact's label of 27 characters/);
+  const built = buildTour(sources((s) => (step(s).facts = [fact, { label: "Retries", value: "5" }])));
+  assert.deepEqual(built.journeys["one-call"]!.steps[0]!.facts.map(({ value }) => value), ["30 s", "5"]);
 });
 
 test("a caption too long for its card is refused", () => {

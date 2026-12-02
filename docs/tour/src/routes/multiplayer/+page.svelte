@@ -2,7 +2,7 @@
   import JourneyCards from "#lib/JourneyCards.svelte";
   import KindIcon from "#lib/KindIcon.svelte";
   import { componentKinds, tintStyle } from "#lib/kinds.ts";
-  import { inline, markdown } from "#lib/markdown.ts";
+  import { inline } from "#lib/markdown.ts";
   import { componentPage } from "#lib/pages.ts";
   import { spread } from "#lib/stage/lines.ts";
   import Stage from "#lib/stage/Stage.svelte";
@@ -58,12 +58,16 @@
       <p><span class="pill" style="color: var(--good); background: var(--good-wash);">Branch</span></p>
       <h1>Multiplayer: one install, a whole team</h1>
       <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-      <div class="prose lead">{@html markdown(multiplayer.summary)}</div>
+      <p class="lead">{@html inline(multiplayer.summary)}</p>
     </div>
     <aside>
       <h2>Where it stands</h2>
-      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-      <div class="prose">{@html markdown(multiplayer.status)}</div>
+      <ul class="status">
+        {#each multiplayer.status as statement (statement)}
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+          <li>{@html inline(statement)}</li>
+        {/each}
+      </ul>
       <p class="muted pinned">
         This page describes the branch at commit
         <a href={multiplayer.href}><code>{multiplayer.commit.slice(0, 8)}</code></a>
@@ -73,6 +77,22 @@
         {/if}
       </p>
     </aside>
+  </section>
+
+  <section>
+    <h2>Three questions main never has to ask</h2>
+    <ol class="questions">
+      {#each multiplayer.questions as { question, answer }, index (question)}
+        <li>
+          <span class="turn" aria-hidden="true">{index + 1}</span>
+          <h3>{question}</h3>
+          <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+          <p>{@html inline(answer)}</p>
+        </li>
+      {/each}
+    </ol>
+    <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+    <p class="switched muted">{@html inline(multiplayer.switchedOn)}</p>
   </section>
 
   <section>
@@ -188,7 +208,85 @@
   }
 
   .lead {
-    font-size: 16.5px;
+    max-width: 62ch;
+    font-size: 17.5px;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  .status {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 14.5px;
+  }
+
+  .status li {
+    position: relative;
+    padding-left: 17px;
+  }
+
+  .status li::before {
+    position: absolute;
+    top: 0.62em;
+    left: 3px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--line-strong);
+    content: "";
+  }
+
+  .questions {
+    display: grid;
+    gap: 12px;
+  }
+
+  @media (min-width: 860px) {
+    .questions {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  .questions li {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 18px 20px 20px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    font-size: 14.5px;
+  }
+
+  .questions h3 {
+    color: var(--ink);
+    font-size: 17px;
+    letter-spacing: -0.012em;
+    text-transform: none;
+  }
+
+  .questions p {
+    color: var(--ink-2);
+  }
+
+  .turn {
+    display: grid;
+    width: 22px;
+    height: 22px;
+    margin-bottom: 4px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--good);
+    color: var(--surface);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .switched {
+    max-width: 78ch;
+    font-size: 14.5px;
   }
 
   aside {
@@ -203,7 +301,9 @@
   }
 
   .pinned {
-    font-size: 13.5px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
   }
 
   h2 {

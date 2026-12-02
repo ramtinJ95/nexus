@@ -10,10 +10,34 @@ import type { Multiplayer } from "../src/lib/tour/types.ts";
 export const multiplayer: Multiplayer = {
   commit: "0f7a55eb49250eea774adfe68ada9d3d94a8a2e0",
   commitDate: "2026-12-02",
-  summary: `Main is an install for one person. Every device you admit is you, every thread is yours, and one set of credentials serves them all.
-
-The \`multiplayer\` branch turns that into a shared install, for a team of about eight engineers on a company tailnet. It answers three questions that main never has to ask: **who is calling**, **whose thread is this**, and **whose credentials does this pylon use**. A list of \`people\` in the control plane's configuration switches it on. Without that list the people rules are off: a caller is a device again, and one person owns every thread. A few of the branch's defaults still differ from main.`,
-  status: `A long-lived branch, not merged into main: main is merged into it regularly. All 37 planned slices have code on the branch. The last one, GitHub App logins, merged on 1 December 2026, after the branch's handoff notes were written, and has not been tried live. Before that, the branch was rehearsed as a real install with VM pylons and one person. It has not yet run on the machine it is meant for, nor with two real people.`,
+  summary:
+    "Main is an install for one person: every device you admit is you, every thread is yours, and one set of credentials serves them all. The `multiplayer` branch turns that into a shared install, for a team of about eight engineers on a company tailnet.",
+  questions: [
+    {
+      question: "Who is calling?",
+      answer:
+        "A person, not a device. Whois gives the caller's tailnet login, and `people` gives that login the role admin or engineer."
+    },
+    {
+      question: "Whose thread is this?",
+      answer:
+        "It belongs to the engineer who started it. Only that owner messages it, attaches to it or asks for its review."
+    },
+    {
+      question: "Whose credentials does this pylon use?",
+      answer:
+        "Its owner's. A pylon gets its owner's logins and nobody else's, as placeholders that the node swaps at the network edge."
+    }
+  ],
+  switchedOn:
+    "A list of `people` in the control plane's configuration switches it on. Without that list the people rules are off: a caller is a device again, and one person owns every thread. A few of the branch's defaults still differ from main.",
+  status: [
+    "A long-lived branch, not merged into main. Main is merged into it regularly.",
+    "All 37 planned slices have code on the branch.",
+    "The last slice, GitHub App logins, merged on 1 December 2026, after the branch's handoff notes were written. It has not been tried live.",
+    "Before that, the branch was rehearsed as a real install with VM pylons and one person.",
+    "It has not yet run on the machine it is meant for, nor with two real people."
+  ],
   differences: [
     {
       aspect: "Who a caller is",

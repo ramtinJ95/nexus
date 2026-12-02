@@ -1,7 +1,7 @@
 <script lang="ts">
   import KindIcon from "#lib/KindIcon.svelte";
   import { componentKinds, editions, tintStyle } from "#lib/kinds.ts";
-  import { markdown } from "#lib/markdown.ts";
+  import { inline, markdown } from "#lib/markdown.ts";
   import { componentPage, componentsPage, stepPage } from "#lib/pages.ts";
   import { spread } from "#lib/stage/lines.ts";
   import Stage from "#lib/stage/Stage.svelte";
@@ -23,16 +23,30 @@
   const edition = $derived<Edition>(component.only ?? "main");
   const map = $derived(data.maps[edition]);
   const calls = $derived(component.calls[edition]);
-  // What the other map draws for it and this one does not.
+  // The other map's calls that this one does not draw go in the same lists, marked.
   const other = $derived<Edition>(edition === "main" ? "multiplayer" : "main");
-  const elsewhere = $derived.by(() => {
-    if (component.only) return { to: [], from: [] };
-    const missing = (theirs: ComponentCall[], ours: ComponentCall[]) =>
-      theirs.filter((call) => !ours.some((own) => own.other === call.other));
+  type Row = ComponentCall & { elsewhere: boolean };
+  const rows = $derived.by(() => {
+    const all = (ours: ComponentCall[], theirs: ComponentCall[]): Row[] => [
+      ...ours.map((call) => ({ ...call, elsewhere: false })),
+      ...(component.only ? [] : theirs)
+        .filter((call) => !ours.some((own) => own.other === call.other))
+        .map((call) => ({ ...call, elsewhere: true }))
+    ];
     return {
-      to: missing(component.calls[other].to, calls.to),
-      from: missing(component.calls[other].from, calls.from)
+      to: all(calls.to, component.calls[other].to),
+      from: all(calls.from, component.calls[other].from)
     };
+  });
+  // The steps about it, under the journey they are in.
+  const journeys = $derived.by(() => {
+    const grouped = new Map<string, { title: string; steps: typeof component.appearsIn }>();
+    for (const appearance of component.appearsIn) {
+      if (!grouped.has(appearance.journey))
+        grouped.set(appearance.journey, { title: appearance.journeyTitle, steps: [] });
+      grouped.get(appearance.journey)!.steps.push(appearance);
+    }
+    return [...grouped.entries()].map(([id, journey]) => ({ id, ...journey }));
   });
 
   const neighbours = $derived([
@@ -52,24 +66,24 @@
   <meta name="description" content="{component.name}: {component.caption}" />
 </svelte:head>
 
-{#snippet callList(title: string, list: ComponentCall[], away: boolean)}
+{#snippet callList(title: string, list: Row[], away: boolean)}
   {#if list.length > 0}
     <section>
       <h2>{title}</h2>
       <ul class="calls">
-        {#each list as call (call.other)}
+        {#each list as call (`${call.other} ${call.elsewhere}`)}
           <li>
             <p class="pair">
               <span class="arrow" aria-hidden="true">{away ? "→" : "←"}</span>
-              <a href={componentPage(call.other)}>{data.components[call.other]?.name}</a>
-              <span class="what">{call.label}</span>
-            </p>
-            <p class="how muted">
-              {call.transport} ·
-              <a href={call.code.href}>
-                <code>{call.code.symbol}</code> in {call.code.path}
+              <a class="name" href={componentPage(call.other)}>{data.components[call.other]?.name}</a>
+              {#if call.elsewhere}
+                <span class="pill only">{editions[other]} only</span>
+              {/if}
+              <a class="symbol" href={call.code.href} title="{call.code.path}{call.code.line ? `:${call.code.line}` : ''}">
+                <code>{call.code.symbol ?? call.code.path}</code>
               </a>
             </p>
+            <p class="what">{call.label} <span class="via">· {call.transport}</span></p>
           </li>
         {/each}
       </ul>
@@ -94,25 +108,45 @@
         {/if}
         <span class="muted">{component.caption}</span>
       </p>
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+      <div class="prose lead">{@html markdown(component.summary)}</div>
     </header>
-
-    <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-    <div class="prose">{@html markdown(component.summary)}</div>
 
     {#if component.inMultiplayer}
       <aside>
-        <strong>On the multiplayer branch.</strong>
+        <strong>On the multiplayer branch</strong>
         <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-        <span class="prose">{@html markdown(component.inMultiplayer)}</span>
+        <p>{@html inline(component.inMultiplayer)}</p>
       </aside>
     {/if}
 
-    {@render callList("It calls", calls.to, true)}
-    {@render callList("It is called by", calls.from, false)}
-    {@render callList(`Only on ${editions[other].toLowerCase()}, it calls`, elsewhere.to, true)}
-    {@render callList(`Only on ${editions[other].toLowerCase()}, it is called by`, elsewhere.from, false)}
+    {@render callList("It calls", rows.to, true)}
+    {@render callList("It is called by", rows.from, false)}
 
-    <section>
+    {#if journeys.length > 0}
+      <section>
+        <h2>Steps about it</h2>
+        <div class="journeys">
+          {#each journeys as journey (journey.id)}
+            <div>
+              <h3>{journey.title}</h3>
+              <ol class="steps">
+                {#each journey.steps as appearance (appearance.step)}
+                  <li>
+                    <a href={stepPage(appearance.journey, appearance.step)}>
+                      <span class="number">{appearance.number}</span>
+                      {appearance.title}
+                    </a>
+                  </li>
+                {/each}
+              </ol>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
+
+    <section class="code">
       <h2>Where its code lives</h2>
       <ul class="paths">
         {#each component.paths as path (path.path)}
@@ -120,22 +154,6 @@
         {/each}
       </ul>
     </section>
-
-    {#if component.appearsIn.length > 0}
-      <section>
-        <h2>Steps about it</h2>
-        <ul class="steps">
-          {#each component.appearsIn as appearance (`${appearance.journey}/${appearance.step}`)}
-            <li>
-              <a href={stepPage(appearance.journey, appearance.step)}>
-                <span class="muted">{appearance.journeyTitle} ·</span>
-                {appearance.title}
-              </a>
-            </li>
-          {/each}
-        </ul>
-      </section>
-    {/if}
   </main>
 
   <div class="stage">
@@ -163,7 +181,7 @@
     order: 2;
     min-height: 0;
     flex-direction: column;
-    gap: 20px;
+    gap: 22px;
     padding: 26px clamp(18px, 4vw, 32px) 40px;
     background: var(--surface);
   }
@@ -200,16 +218,16 @@
   }
 
   .where {
-    font-size: 13.5px;
+    font-size: 13px;
   }
 
   .where a {
-    color: var(--ink-2);
+    color: var(--accent-ink);
+    font-weight: 600;
     text-decoration: none;
   }
 
   .where a:hover {
-    color: var(--ink);
     text-decoration: underline;
   }
 
@@ -229,7 +247,7 @@
   }
 
   h1 {
-    font-size: 28px;
+    font-size: 27px;
     letter-spacing: -0.02em;
   }
 
@@ -238,100 +256,173 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 10px;
-    font-size: 13.5px;
+    font-size: 13px;
   }
 
-  .prose {
-    font-size: 15.5px;
+  .lead {
+    margin-top: 6px;
+    font-size: 16.5px;
+    line-height: 1.5;
+    text-wrap: pretty;
   }
 
   aside {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 13px 16px;
-    border-radius: 12px;
+    padding: 11px 15px 12px;
+    border-left: 3px solid var(--good);
+    border-radius: 4px 10px 10px 4px;
     background: var(--good-wash);
+    font-size: 14.5px;
   }
 
   aside strong {
+    display: block;
+    margin-bottom: 2px;
     color: var(--good);
-  }
-
-  aside .prose {
-    font-size: 15px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
   }
 
   section {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding-top: 18px;
-    border-top: 1px solid var(--line);
   }
 
   h2 {
-    font-size: 12.5px;
+    font-size: 11.5px;
     font-weight: 650;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
-    color: var(--ink-2);
+    color: var(--ink-3);
   }
 
+  /* One row for each call: who, and the name in the code that makes it. Then what it is for. */
   .calls {
     display: flex;
     flex-direction: column;
-    gap: 11px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--raised);
+  }
+
+  .calls li {
+    padding: 9px 13px 10px;
+  }
+
+  .calls li + li {
+    border-top: 1px solid var(--line);
   }
 
   .pair {
     display: flex;
-    flex-wrap: wrap;
     align-items: baseline;
-    gap: 4px 8px;
-  }
-
-  .pair a {
-    color: var(--ink);
-    font-weight: 620;
-    text-decoration: none;
-  }
-
-  .pair a:hover {
-    text-decoration: underline;
+    gap: 8px;
   }
 
   .arrow {
+    flex: none;
     color: var(--accent);
     font-weight: 600;
   }
 
+  .name {
+    color: var(--ink);
+    font-size: 14.5px;
+    font-weight: 650;
+    text-decoration: none;
+  }
+
+  .name:hover {
+    text-decoration: underline;
+  }
+
+  .only {
+    padding: 0 7px;
+    background: var(--good-wash);
+    color: var(--good);
+    font-size: 11px;
+  }
+
+  .symbol {
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .symbol code {
+    padding: 0;
+    background: none;
+    color: var(--accent-ink);
+    font-size: 12.5px;
+  }
+
+  .symbol:hover {
+    text-decoration: underline;
+  }
+
   .what {
+    padding-left: 22px;
     color: var(--ink-2);
     font-size: 14px;
   }
 
-  .how {
-    padding-left: 22px;
+  .via {
+    color: var(--ink-3);
     font-size: 12.5px;
   }
 
-  .how a {
-    color: inherit;
+  .journeys {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  h3 {
+    margin-bottom: 4px;
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: 0;
+  }
+
+  .steps {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .steps a {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    padding: 3px 9px;
+    margin: 0 -9px;
+    border-radius: 8px;
+    color: var(--ink-2);
+    font-size: 14px;
     text-decoration: none;
-    overflow-wrap: anywhere;
   }
 
-  .how a:hover {
-    color: var(--accent-ink);
-    text-decoration: underline;
+  .steps a:hover {
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    color: var(--ink);
   }
 
-  .how code {
-    padding: 0;
-    background: none;
-    color: var(--accent-ink);
-    font-weight: 600;
+  .number {
+    flex: none;
+    width: 1.3em;
+    color: var(--ink-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
+  .code {
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
   }
 
   .paths {
@@ -342,32 +433,12 @@
 
   .paths a {
     font-family: var(--mono);
-    font-size: 13px;
+    font-size: 12.5px;
     text-decoration: none;
     overflow-wrap: anywhere;
   }
 
   .paths a:hover {
     text-decoration: underline;
-  }
-
-  .steps {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .steps a {
-    display: block;
-    padding: 4px 9px;
-    margin: 0 -9px;
-    border-radius: 8px;
-    color: var(--ink);
-    font-size: 14px;
-    text-decoration: none;
-  }
-
-  .steps a:hover {
-    background: color-mix(in srgb, var(--ink) 6%, transparent);
   }
 </style>
