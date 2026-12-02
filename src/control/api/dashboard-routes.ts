@@ -16,7 +16,6 @@
  * human's visit, so they are read when asked for rather than with every poll.
  */
 import type { ItemId, NodeName, ProjectId, TailnetNodeId, ThreadId } from "../../ids.ts";
-import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
 import type { ThreadDetail, ThreadRow } from "../wire.ts";
 import type { Thread } from "../thread-store.ts";
 import type { AgentView, QueuedThread } from "../../contract/threads.ts";
@@ -48,11 +47,10 @@ import type { DoctorReport } from "../doctor-model.ts";
 import { threadPage, queuedPage } from "../dashboard/thread-page.ts";
 import { liveStreams, type ItemsOf } from "../dashboard/live-frames.ts";
 import type { ApiKit, RouteEntry } from "./kit.ts";
-import { anyAllowed, landing, refusal, type Role } from "./access.ts";
-import type { People } from "../people.ts";
+import { anyAllowed, landing, refusal, type Caller } from "./access.ts";
 import { readHealth } from "./node-routes.ts";
 
-type Caller = { caller: TailnetNodeId; roles: ReadonlySet<Role>; identity: TailnetIdentity };
+type RequestCaller = Caller & { caller: TailnetNodeId };
 
 /** The thread as the list would report it, from its detail, so its state agrees with the rest of the detail. */
 const rowOf = (d: ThreadDetail): ThreadRow => ({ ...d.thread, attention: d.attention, desired: d.desired, pylon: d.pylon, pullRequestNumbers: d.pullRequests.map((pr) => pr.number) });
@@ -66,7 +64,7 @@ function latestOf(d: ThreadDetail, items: readonly Item[]): Latest {
   };
 }
 
-export function dashboardRoutes(kit: ApiKit, options: { features: Features; health(): DoctorReport | null; people?: People | undefined }, nodeHealth: (name: NodeName) => Promise<NodeHealth>): readonly RouteEntry[] {
+export function dashboardRoutes(kit: ApiKit, options: { features: Features; health(): DoctorReport | null }, nodeHealth: (name: NodeName) => Promise<NodeHealth>): readonly RouteEntry[] {
   const { registry, detail } = kit;
   const deploys = (r: Review) => options.features.reviews?.deploys(r) ?? false;
   const live = liveStreams();
@@ -78,7 +76,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
   }
 
   /** `now` is when the request came, read before any await, so the render tells time as of then. */
-  const context = ({ caller, roles, identity }: Caller, now = Date.now()): Context => {
+  const context = ({ caller, roles, identity }: RequestCaller, now = Date.now()): Context => {
     // The sidebar and the home table show the same threads.
     const rows = new Map<ThreadId, ThreadRow>();
     let reviews: readonly Review[] | undefined;
@@ -95,7 +93,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     const queued: ReadonlyMap<string, readonly QueuedThread[]> = Map.groupBy(registry.queue.queuedThreads().filter((q) => q.status === "queued").map((q) => queuedView(registry, q)), (q) => q.project);
     const queuedIn = (project: string) => queued.get(project) ?? [];
     return {
-      now, caller, mine: kit.shared ? { person: kit.personAs({ roles, identity }) } : null, deploys, pylonAgentsOnly: options.people?.shared === true, landRefusal: options.people?.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(roles, landing) === null ? null : "not a deployer",
+      now, caller, shared: kit.shared, viewer: kit.shared ? kit.personAs({ roles, identity }) : null, deploys, landRefusal: kit.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(roles, landing) === null ? null : "not a deployer",
       answerRefusal: (question) => kit.answerRefusalOf({ roles, identity }, question),
       owns: (id) => kit.owns(id, { roles, identity }),
       projects: registry.projects.projects(), nodes: registry.nodes.nodes(), image: registry.images.currentImage(),
@@ -135,7 +133,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
    * The Cluster page with this node picked: what its probe reads of its host now, or why it could not. The API takes a
    * control report only from the control node, so the node that holds one is the control node.
    */
-  const cluster = async (r: Caller, name: NodeName) => {
+  const cluster = async (r: RequestCaller, name: NodeName) => {
     const refused = refusal(r.roles, readHealth);
     const now = Date.now();
     const health = refused ?? await nodeHealth(name).catch((err: unknown) => err as Error);

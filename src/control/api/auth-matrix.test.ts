@@ -152,7 +152,7 @@ async function sharedLines(t: Parameters<typeof testApi>[0]): Promise<string[]> 
     lines.push(`shared ${who} attach to ${other}'s thread -> ${attach.status} ${shown(attach.body.error)}`);
     for (const [method, path, body] of ordered) {
       const sent = path.replace(t0, id);
-      lines.push(`shared ${who} ${method} ${shown(sent)} -> ${shown(await send(s.port, method, sent, body, {}, false))}`);
+      lines.push(`shared ${who} ${method} ${shown(sent)} -> ${shown(await send(s.port, method, sent, body, {}, true))}`);
     }
   }
   return lines;

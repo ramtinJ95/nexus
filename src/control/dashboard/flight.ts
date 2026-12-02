@@ -24,14 +24,13 @@ import type { Person } from "../../ids.ts";
  * Whose a row is, on a shared install: its owner, and whether that is someone other than the caller, whose row the
  * lists' Mine switch hides. Undefined on a solo install, whose rows stay as they were.
  */
-export type Owned = { person: Person; theirs: boolean } | undefined;
-export const ownedBy = (c: Context, person: Person): Owned => c.mine === null ? undefined : { person, theirs: c.mine.person !== null && person !== c.mine.person };
-/** A row's owner attributes. `data-theirs` is what the Mine switch hides. */
+type Owned = { person: Person; theirs: boolean } | undefined;
+export const ownedBy = (c: Context, person: Person): Owned => !c.shared ? undefined : { person, theirs: c.viewer !== null && person !== c.viewer };
 export const ownerAttrs = (o: Owned): Part => o !== undefined && html` data-owner="${o.person}"${o.theirs && " data-theirs"}`;
 /** The owner's login before its `@`, as a company tailnet's logins share their domain, with the whole login as its title. */
 export const ownerName = (o: NonNullable<Owned>): Html => html`<span class="owner" title="${o.person}">${o.person.split("@")[0]}</span>`;
-/** A count, read as the caller's own share under the Mine switch once some of it is someone else's. */
-export const ownCount = (all: number, mine: number): Part => all === mine ? String(all) : html`<span class="n-mine">${mine}</span><span class="n-all">${all}</span>`;
+export const ownLabel = (all: string, mine: string): Part => all === mine ? all : html`<span class="n-mine">${mine}</span><span class="n-all">${all}</span>`;
+export const ownCount = (all: number, mine: number): Part => ownLabel(String(all), String(mine));
 
 /** An item's Approve, while its project waits for the person to approve each item, and its Cancel, until it has a thread. */
 export const itemActions = (i: PipelineItem, p: Project): Part => i.thread === null && i.phase.kind !== "cancelled" && html`<div class="need-act">${[
@@ -105,8 +104,17 @@ ${lines.length > 0 && html`<ul class="fl-list">${lines.map((l) => line(l, peeked
   })}`;
 }
 
-/** How many lines the stack shows on their way, which its head and the phone's switch count: held and deployed work is not. */
-export const inFlight = (placed: Map<Stage, Line[]>, mine = false) => [...placed].filter(([stage]) => stage !== "held" && stage !== "deployed").reduce((n, [, lines]) => n + (mine ? mineOf(lines) : lines.length), 0);
+/** How many lines the stack shows on their way, total and caller's own: held and deployed work is not counted. */
+export function inFlightCounts(placed: Map<Stage, Line[]>): { all: number; mine: number } {
+  let all = 0;
+  let mine = 0;
+  for (const [stage, lines] of placed) {
+    if (stage === "held" || stage === "deployed") continue;
+    all += lines.length;
+    mine += mineOf(lines);
+  }
+  return { all, mine };
+}
 const mineOf = (lines: readonly Line[]) => lines.filter((l) => l.owned?.theirs !== true).length;
 
 /** The key a preview goes by, which its close link and the stack's lines name. */

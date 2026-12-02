@@ -23,8 +23,8 @@ function whole(query: URLSearchParams, name: string): number | null {
   return value;
 }
 
-export function nodeRoutes(kit: ApiKit, nodeHealth: (name: NodeName) => Promise<NodeHealth>, dotfiles: PylonOverlay["dotfiles"], shared: boolean): readonly RouteEntry[] {
-  const { registry } = kit;
+export function nodeRoutes(kit: ApiKit, nodeHealth: (name: NodeName) => Promise<NodeHealth>, dotfiles: PylonOverlay["dotfiles"]): readonly RouteEntry[] {
+  const { registry, shared } = kit;
 
   /** Read from the registry alone. */
   function nodeMetrics(name: NodeName, query: URLSearchParams): NodeMetrics {

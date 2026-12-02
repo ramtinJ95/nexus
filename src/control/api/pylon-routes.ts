@@ -8,10 +8,9 @@ import { ok, created, noContent, parse, on, type Reply, type RouteEntry, type Ap
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { anyAllowed, type Caller } from "./access.ts";
 import { Refusal } from "../refusal.ts";
-import type { People } from "../people.ts";
 import type { LoginStore } from "../logins.ts";
 import { ownerGrants } from "../../protocol/secret-grants.ts";
-import type { SessionHarness } from "../../protocol/agent-kinds.ts";
+import { agentKinds, type SessionHarness } from "../../protocol/agent-kinds.ts";
 import { pylonRoutes as routes, type ImageSource, type OpenedSession } from "../../contract/pylon.ts";
 import { changesBaseSchema, checkoutPath, diffPaths, imageSourceSchema, previewSchema, sessionSchema } from "../../contract/pylon-parse.ts";
 
@@ -28,8 +27,8 @@ function imageType(bytes: Buffer): string | null {
   return null;
 }
 
-export function pylonRoutes(kit: ApiKit, { previewPorts, people, logins }: { previewPorts: PortRange; people?: People | undefined; logins: Pick<LoginStore, "kinds" | "broken"> }): readonly RouteEntry[] {
-  const { thread, guard, wakeThread, inPylon, whileRunning, asReader, owns, pylonCommand, registry, agents } = kit;
+export function pylonRoutes(kit: ApiKit, { previewPorts, logins }: { previewPorts: PortRange; logins: Pick<LoginStore, "kinds" | "broken"> }): readonly RouteEntry[] {
+  const { thread, guard, wakeThread, inPylon, whileRunning, asReader, owns, pylonCommand, registry, agents, shared } = kit;
 
   /** What each source of a conversation's image reads it with. Null is an image that is gone. */
   const imageReaders: { [K in ImageSource["source"]]: (t: Thread, source: Extract<ImageSource, { source: K }>) => Promise<Buffer | null> } = {
@@ -70,7 +69,6 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, people, logins }: { pre
     return { status: 200, file: content, type: contentType(path, content) };
   }
 
-  /** Whom a checkout read runs as: the owner's wakes the pylon, anyone else's only reads a running one. */
   const readerOf = (id: string, caller: Caller) => owns(id, caller) ? inPylon : asReader;
 
   /**
@@ -105,10 +103,10 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, people, logins }: { pre
    * install lacks. pi is off on a shared install. Only the owner opens a session, so the refusal speaks to them.
    */
   async function refuseUnsigned(t: Thread, harness: SessionHarness): Promise<void> {
-    if (harness === "pi" && people?.shared === true) throw new Refusal("forbidden", "pi is off on a shared install, so no pi session opens there. Open a Codex or Claude Code session instead", "pylon-agents-only");
+    if (shared && !agentKinds[harness].shared) throw new Refusal("forbidden", `${agentKinds[harness].label} is off on a shared install, so no ${harness} session opens there. Open a Codex or Claude Code session instead`, "pylon-agents-only");
     if (harness !== "codex") return;
     const grant = registry.threads.pylon(t.pylonId)?.boot.network.secrets.find((s) => s.name === ownerGrants.chatgpt.name);
-    if (people?.shared !== true) {
+    if (!shared) {
       if (grant === undefined) throw new Refusal("conflict", `a Codex session runs on the install's ChatGPT login, and thread ${t.id}'s pylon was not granted it, as project ${t.project} lacks the chatgpt login. Add the login to the project, then start a new thread`, "no-login");
       return;
     }

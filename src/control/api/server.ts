@@ -49,12 +49,13 @@ import { serveExec } from "../exec.ts";
 import { refusalStatus } from "../http-error.ts";
 import { Refusal, type RefusalCode, type RefusalKind } from "../refusal.ts";
 import { ok, parse, type ApiKit, type RouteEntry } from "./kit.ts";
-import { admit, anyAllowed, apiAccess, demand, type Policy, type Role } from "./access.ts";
+import { admit, anyAllowed, apiAccess, type Policy, type Role } from "./access.ts";
 import { solo, type People } from "../people.ts";
 import { githubIdentity, type LoginStore } from "../logins.ts";
+import type { ChatgptLogins, GithubLogins } from "../login-flows.ts";
 import type { SetupStore } from "../setups.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
-import { loginRoutes, type ChatgptLogins, type GithubLogins } from "./login-routes.ts";
+import { loginRoutes } from "./login-routes.ts";
 import { ownRoutes } from "./own-routes.ts";
 import { setupRoutes } from "./setup-routes.ts";
 import { pylonAccess } from "./pylon-access.ts";
@@ -98,11 +99,8 @@ export interface ApiOptions {
   port: number;
   whois: WhoisCaller;
   allowed: ReadonlySet<TailnetNodeId>;
-  /** Who uses the install. Solo when omitted. */
   people?: People;
-  /** Each person's own credentials, which only their own person routes set. */
   logins: LoginStore;
-  /** Each person's own config files, which only their own person routes sync. */
   setups: SetupStore;
   /** A shared install's ChatGPT sign-ins. A one-person install has none, as its harness has the install's one login. */
   chatgpt?: ChatgptLogins;
@@ -151,9 +149,9 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
     ...dashboardRoutes(kit, options, nodeHealth),
     ...releaseRoutes(kit, options),
     ...streamRoutes(kit),
-    ...projectRoutes(kit, options.features, options.people?.shared === true),
+    ...projectRoutes(kit, options.features),
     ...usageRoutes(kit, options.features),
-    ...nodeRoutes(kit, nodeHealth, options.dotfiles, options.people?.shared === true),
+    ...nodeRoutes(kit, nodeHealth, options.dotfiles),
     ...threadRoutes(kit, options.features),
     ...pipelineRoutes(kit, options.features),
     ...reviewRoutes(kit, options.features),
@@ -161,9 +159,9 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
     ...pylonRoutes(kit, options),
     ...imageRoutes(kit, options.features),
     ...doctorRoutes(kit, options),
-    ...loginRoutes(kit, options.logins, options.githubIdentity ?? ((token) => githubIdentity(token)), options.chatgpt, options.githubLogins),
+    ...loginRoutes(kit, options.logins, options.githubIdentity ?? githubIdentity, options.chatgpt, options.githubLogins),
     ...ownRoutes(kit, options.people ?? solo, options.logins),
-    ...setupRoutes(kit, options.people ?? solo, options.setups, () => options.registry.now()),
+    ...setupRoutes(kit, options.people ?? solo, options.setups),
   ];
 }
 
@@ -172,7 +170,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   asset(entry);
   const { registry, whois, allowed, hostnames, harness, claude, startThread, wake, probes, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000 } = options;
   const access = apiAccess(registry, wake, options);
-  const { thread, threadRefusal, guard, current, roleOf, admittable, actsOn, administers, refuseLanding } = access;
+  const { thread, threadRefusal, guard, current, roleOf, admittable, enforce } = access;
   const pylon = pylonAccess({ registry, probes, wake, guard, current });
   const { inPylon, whileRunning } = pylon;
   const wakeThread = access.wakeThread;
@@ -273,7 +271,6 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     return { caller: id, identity, roles, host };
   }
 
-  /** Each admitted device's owner, logged the first time the API admits it and again if whois names another. */
   const owners = new Map<TailnetNodeId, string>();
   function met(id: TailnetNodeId, { user, tags }: TailnetIdentity) {
     const owner = user === null ? `no user, tags ${tags.length === 0 ? "none" : tags.join(",")}` : `user ${user}`;
@@ -299,11 +296,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     if (atPath.length === 0) throw new Refusal("missing", `no route ${path}`, "no-route");
     if (match === undefined) throw new Refusal("method", `${req.method} is not allowed on ${path}`);
     const { entry: [, , policy, route], m } = match;
-    if (policy.lands) refuseLanding();
-    demand(roles, policy, caller);
     // An owner route's path starts with its thread, which kit.ts's `on` checks.
-    if (policy.role === "owner") actsOn(m[1]!, { identity, roles }, policy);
-    if (policy.role === "admin") administers({ roles }, policy);
+    enforce(policy, { caller, identity, roles }, m[1]);
     const url = new URL(req.url ?? "/", "http://nexus");
     const run = () => route(m, { query: url.searchParams, caller, identity, roles, host, body: (empty, limit) => readJson(req, empty, limit) });
     const reply = policy.startsTurn ? await gate.run(async () => run()) : await run();
@@ -407,9 +401,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     if (execRoute.test(pathOf(req.url) ?? "")) return await upgradeExec(req, socket, head);
     const { caller, identity, roles } = await admitted(req, attach);
-    demand(roles, attach, caller);
     const id = attachRoute.exec(pathOf(req.url)!)![1]!;
-    actsOn(id, { identity, roles }, attach);
+    enforce(attach, { caller, identity, roles }, id);
     if (stopping) throw new Refusal("unavailable", "the control plane is stopping");
     // CORS does not guard a WebSocket handshake, so without this a preview's page could open a terminal from the
     // browser of anyone allowed.
@@ -438,9 +431,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
 
   async function upgradeExec(req: IncomingMessage, socket: Duplex, head: Buffer) {
     const { caller, identity, roles } = await admitted(req, exec);
-    demand(roles, exec, caller);
     const id = execRoute.exec(pathOf(req.url)!)![1]!;
-    actsOn(id, { identity, roles }, exec);
+    enforce(exec, { caller, identity, roles }, id);
     const foreign = foreignSite(req);
     if (foreign !== null) throw new Refusal("forbidden", `the exec route does not answer pages from ${foreign}`);
     const { t, pylon, probe, line } = execable(id, new URL(req.url ?? "/", "http://nexus").searchParams, caller);

@@ -27,15 +27,12 @@ export type LandRefusal = "no review loop" | "not a deployer" | "landing off";
  */
 export interface Context {
   now: number; caller: TailnetNodeId; landRefusal: LandRefusal | null;
-  /**
-   * Null on a solo install, whose one person owns every thread. On a shared install, the person the caller is, whose
-   * own threads the lists open on, or null for a device that is no person, which sees everyone's.
-   */
-  mine: { person: Person | null } | null;
+  /** True on a shared install, where each thread has an owner and only pylon agents run work. */
+  shared: boolean;
+  /** On a shared install, the caller's person login (whose threads lists open on), or null for a solo install or a non-person device. */
+  viewer: Person | null;
   /** Whether the viewer owns the thread, so their visit and reads keep its pylon awake. */
   owns(thread: ThreadId): boolean;
-  /** A shared install's: the control plane's own agent runs no person's work, so no Nexus agent thread, planning, retry or review is offered. */
-  pylonAgentsOnly: boolean;
   deploys(review: Review): boolean;
   answerRefusal(question: Question): AnswerRefusal | null;
   projects: readonly Project[];

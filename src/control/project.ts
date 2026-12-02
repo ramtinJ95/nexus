@@ -87,6 +87,10 @@ export function bootSecrets(project: Project, owner?: OwnerReach): readonly Secr
   const owners = [...Object.values(ownerGrants), ...owner.secrets];
   return [...project.secrets.filter((grant) => !ownerOnlyNames.includes(grant.name) && !owners.some((own) => own.name === grant.name)), ...owners];
 }
+
+/** Inverse of `bootSecrets`: recovers the owner-added reach from a stored boot so later owner edits do not flag it outdated. */
+export const bootReach = (boot: Pick<BootInputs, "network" | "ownerHosts">): OwnerReach | undefined => !ownerBoot(boot) ? undefined
+  : { hosts: boot.ownerHosts ?? [], secrets: boot.network.secrets.filter((grant) => grant.owner === true && !ownerOnlyNames.includes(grant.name)) };
 /**
  * What a shared install does with a project's grant of a name its owners bring from their own logins: bootSecrets keeps
  * it from every pylon, a template build gets only GH_TOKEN, the node's value, and effectiveAllowedHosts still adds its hosts.
