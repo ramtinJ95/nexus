@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { request } from "node:http";
 import { maxStreams, maxStreamsPerCaller } from "./api/sse.ts";
 import { until } from "../test-support/kit.ts";
+import { openRegistry } from "./registry.ts";
 import type { TailnetNodeId } from "../ids.ts";
 import { laptop, phone, streamsAs, testApi, withThread, deployCommit, deployment, reporterHeaders } from "../test-support/api-kit.ts";
 
@@ -206,6 +207,18 @@ test("an event follower is handed each event as it commits, not by a later read 
   const events = [s.registry.threads.appendEvent("release.changed", null, { n: 1 }), s.registry.threads.appendEvent("release.changed", null, { n: 2 })];
   assert.deepEqual([(await stream.next()).id, (await stream.next()).id], events.map((e) => e.id));
   assert.equal(reads, opened, "the commits themselves handed the follower its events");
+});
+
+test("an event follower gets the events another connection to the registry commits, in order with this process's own", async (t) => {
+  const s = await testApi(t);
+  const stream = s.events("/v1/events?follow=true&since=latest&kind=release.changed");
+  t.after(() => stream.close());
+  assert.equal((await stream.response).statusCode, 200);
+  const other = openRegistry(s.db);
+  t.after(() => other.close());
+  const theirs = other.threads.appendEvent("release.changed", null, { from: "other" });
+  const ours = s.registry.threads.appendEvent("release.changed", null, { from: "this" });
+  assert.deepEqual([(await stream.next()).id, (await stream.next()).id], [theirs.id, ours.id], "the other connection's event before this process's, which came after it");
 });
 
 test("an event follower open across a deploy drain gets every event in order, and the drain neither ends nor refuses it", async (t) => {

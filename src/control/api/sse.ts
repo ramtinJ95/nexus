@@ -131,8 +131,10 @@ export function eventStreams(streamStallMs: number) {
   /**
    * Sends each event of `first`, then each later one that `matches` as `follow` hands it the events the registry
    * commits, as its ID and its data, and after each batch the ID of the newest event committed as a ping, so a client
-   * that connects again from it scans none it passed. A quiet stream is pinged every apiPingMs. A client that reads
-   * slowly gets the rest from the log once it caught up, with `read` from the last event it was sent.
+   * that connects again from it scans none it passed. `follow` hands over only this process's commits, so the events
+   * another connection to the registry commits are read from the log, with `read`: before a batch they came before,
+   * and every apiPingMs, which pings a quiet stream. A client that reads slowly gets the rest from the log too, once it
+   * caught up.
    */
   function followEvents(res: ServerResponse, caller: TailnetNodeId, first: EventBatch, read: (since: string) => EventBatch,
     follow: (onEvents: (events: readonly NexusEvent[]) => void) => () => void, matches: (event: NexusEvent) => boolean) {
@@ -150,20 +152,23 @@ export function eventStreams(streamStallMs: number) {
       since = watermark;
       sse.send(`id: ${since}\n: ping\n\n`);
     };
-    const catchUp = () => {
+    /** The log's events since the last one sent. A read that found nothing new says nothing, unless it is a `ping`. */
+    const catchUp = (ping = false) => {
       behind = false;
       let batch: EventBatch;
       try { batch = read(since); } catch { return void res.destroy(); }
-      // A read that found nothing new says nothing.
-      if (batch.events.length > 0 || batch.watermark !== since) send(batch.events, batch.watermark);
+      if (ping || batch.events.length > 0 || batch.watermark !== since) send(batch.events, batch.watermark);
     };
-    sse.begin(apiPingMs, () => { if (!behind && !res.writableNeedDrain) sse.send(`id: ${since}\n: ping\n\n`); }, catchUp);
+    sse.begin(apiPingMs, () => { if (!behind && !res.writableNeedDrain) catchUp(true); }, () => catchUp());
     send(first.events, first.watermark);
     if (sse.ended) return;
     stop = follow((events) => {
       if (sse.ended || behind) return;
       const fresh = events.filter((e) => Number(e.id) > Number(since));
-      if (fresh.length > 0) send(fresh.filter(matches), fresh.at(-1)!.id);
+      if (fresh.length === 0) return;
+      // Event IDs count up one by one, so a batch that does not follow the last event sent follows another connection's.
+      if (Number(fresh[0]!.id) !== Number(since) + 1) catchUp();
+      else send(fresh.filter(matches), fresh.at(-1)!.id);
     });
     // The events committed since `first` was read, before the follow began.
     if (!behind) catchUp();
