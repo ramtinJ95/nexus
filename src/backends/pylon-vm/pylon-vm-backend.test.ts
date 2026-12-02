@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { gnuTar, until } from "../../test-support/kit.ts";
 import { spawn, spawnSync } from "node:child_process";
-import fs, { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import fs, { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -587,6 +587,22 @@ test("an update for one pylon reads its value only once its controller answers r
   assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-failing" as PylonId, signal()), [{ pylonId: "pylon-failing", reason: "Sandbox is stopping, so update-secret waits until it runs again" }]);
 });
 
+test("an update for one pylon whose caller gives up while its controller does not answer reports it at once", async () => {
+  const { backend, instances } = await backendWith({ secrets: { value: () => "ghp_new", names: () => ["GH_TOKEN"] } });
+  const dir = await leftInstance(instances, "pylon-silent", "running");
+  const silent = createServer(() => {});
+  await new Promise<void>((resolve) => silent.listen(join(dir, "control.sock"), resolve));
+  after(() => new Promise<void>((resolve) => {
+    silent.closeAllConnections();
+    silent.close(() => resolve());
+  }));
+  const started = Date.now();
+  const failures = await backend.updateSecret("GH_TOKEN", "pylon-silent" as PylonId, AbortSignal.timeout(50));
+  assert.ok(Date.now() - started < 1000, `the update waited ${Date.now() - started} ms, not the inspect's 1.5 s`);
+  assert.deepEqual(failures.map((f) => f.pylonId), ["pylon-silent"]);
+  assert.match(failures[0]!.reason, /abort/i);
+});
+
 test("a spawn with previews on a node without a preview host fails as invalid and creates nothing", async () => {
   const { backend, instances } = await backendWith();
   await assert.rejects(backend.ensureRunning(bootOf("pylon-nohost"), { previews: [{ service: "web", httpsPort: 10100 }], overlay: [] }, signal()), { code: "invalid", message: /no previewHost/ });
@@ -992,6 +1008,19 @@ test("a wake from a disk that recorded its own setup reads none of the owner's b
     if (path === archive) reads++;
     return (original as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
   });
+  // Stands in for the hook, which runs only in a booted guest: the log gains its line once the wake has measured the
+  // log, so the line is this boot's.
+  const hookLine = `own setup: bundle ${bundle.id} of alice@example.com could not be applied: ${bundlePartsMissing}\n`;
+  let failsHook: string | null = null;
+  const originalStat = fs.stat;
+  t.mock.method(fs, "stat", async (path: unknown, ...rest: unknown[]) => {
+    const stats = await (originalStat as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
+    if (path === failsHook) {
+      failsHook = null;
+      await appendFile(path as string, hookLine);
+    }
+    return stats;
+  });
   syncBuiltinESMExports();
   t.after(() => {
     t.mock.restoreAll();
@@ -1008,14 +1037,25 @@ test("a wake from a disk that recorded its own setup reads none of the owner's b
   }
   assert.deepEqual(woken, [["pylon-recorded", 0], ["pylon-first-wake", 1], ["pylon-settled", 1]]);
   // A disk whose unpacked copy something inside the pylon removed fails the boot as the hook says, and the same wake
-  // boots once more with the parts. Here both boots fail at Gondolin, and the log already holds the hook's line.
-  const removed = await leftInstance(instances, "pylon-removed-copy", "stopped");
-  await writeFile(join(removed, "status.json"), JSON.stringify({ name: "pylon-removed-copy", state: "stopped", setupRecorded: true }));
-  await writeFile(join(removed, "controller.log"), `own setup: bundle ${bundle.id} of alice@example.com could not be applied: ${bundlePartsMissing}\n`);
-  const before = reads;
-  await assert.rejects(backend.ensureRunning(bootOf("pylon-removed-copy", { ownerSetup: { person: "alice@example.com", files: [], bundle } }), live, AbortSignal.timeout(60_000)));
-  assert.equal(reads - before, 1, "the second boot alone reads the parts, and no third boot follows");
-  assert.match(await readFile(join(removed, "controller.log"), "utf8"), /wake: the disk holds no unpacked copy of bundle bnd-00000000abcf, so the boot is tried again with its parts/);
+  // boots once more with the parts. The hook's line from an earlier boot is no reason to. Here every boot fails at Gondolin.
+  const retried = /wake: the disk holds no unpacked copy of bundle bnd-00000000abcf, so the boot is tried again with its parts/;
+  for (const [pylonId, now] of [["pylon-earlier-line", false], ["pylon-removed-copy", true]] as const) {
+    const dir = await leftInstance(instances, pylonId, "stopped");
+    await writeFile(join(dir, "status.json"), JSON.stringify({ name: pylonId, state: "stopped", setupRecorded: true }));
+    // The log an earlier boot wrote, holding the hook's line only where that boot failed as this one may.
+    await writeFile(join(dir, "controller.log"), now ? "an earlier boot's line\n" : hookLine);
+    if (now) failsHook = join(dir, "controller.log");
+    const before = reads;
+    await assert.rejects(backend.ensureRunning(bootOf(pylonId, { ownerSetup: { person: "alice@example.com", files: [], bundle } }), live, AbortSignal.timeout(60_000)));
+    const log = await readFile(join(dir, "controller.log"), "utf8");
+    if (now) {
+      assert.equal(reads - before, 1, "the second boot alone reads the parts, and no third boot follows");
+      assert.match(log, retried);
+    } else {
+      assert.equal(reads - before, 0, "a line an earlier boot left is not this boot's failure");
+      assert.doesNotMatch(log, retried);
+    }
+  }
 });
 
 test("the backend removes an old scratch directory no controller owns as it is created, before any action, and a failed sweep stops none", async () => {

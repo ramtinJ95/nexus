@@ -10,7 +10,7 @@
  * the pause that wrote it. A resume boots whatever disk the instance holds.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, readdir, readFile, rm } from "node:fs/promises";
+import { chmod, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { artifactDirectory, manifestFileOf, manifestFiles, tarCodec } from "../../image/artifacts.ts";
@@ -102,6 +102,23 @@ export function templateGithub(template: TemplateId, { github }: Pick<TemplateBu
 
 /** How often a backend in use prunes the kept boot logs past their age. */
 const keptLogsPruneMs = 60 * 60_000;
+
+/**
+ * What a log gained past `from` bytes, at most its last 64 KiB. A log rotated since is read from its start, so the
+ * lines rotated away are not read.
+ */
+async function appendedSince(file: string, from: number): Promise<string> {
+  const handle = await open(file, "r").catch(() => null);
+  if (handle === null) return "";
+  try {
+    const { size } = await handle.stat();
+    const start = Math.max(size < from ? 0 : from, size - 64 * 1024);
+    const { buffer, bytesRead } = await handle.read({ buffer: Buffer.alloc(size - start), position: start });
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
 
 /** Each controller's limit, so a stuck one cannot hold the update past the control plane's 10 s wait for the probe. */
 const secretUpdateMs = 5_000;
@@ -574,11 +591,14 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
             const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live, false, unpacked), readSidecar(pylonId)]);
             const checkpoint = pausing !== undefined && instance.status.state === "stopped" ? pausing : sidecar.checkpoint;
             await writeSidecar(pylonId, { checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
+            // Only what this boot appended to the log says why it failed: the log keeps the lines of earlier boots.
+            const log = instanceFiles(instanceDir(pylonId)).log;
+            const logFrom = unpacked ? await stat(log).then((s) => s.size, () => 0) : 0;
             let reply: unknown;
             try {
               reply = await sandbox({ action: "start", name, boot: spec }, signal);
             } catch (err) {
-              if (!unpacked || !(await controllerLogTail(instanceDir(pylonId))).includes(bundlePartsMissing)) throw err;
+              if (!unpacked || signal.aborted || !(await appendedSince(log, logFrom)).includes(bundlePartsMissing)) throw err;
               await controllerLog(instanceDir(pylonId))(`wake: the disk holds no unpacked copy of bundle ${bootInputs.ownerSetup!.bundle!.id}, so the boot is tried again with its parts`);
               partsSkipped = true;
               continue;
@@ -711,7 +731,15 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         // it is not running, and neither is one whose controller does not answer an inspect within 1.5 s. The value is read
         // after the inspect, so an update that waited on it never sends a value a later update already replaced.
         if (!pylonIdSchema.safeParse(only).success || !existsSync(instanceFiles(instanceDir(only)).socket)) return [];
-        const instance = await inspect(only, AbortSignal.timeout(1500)).catch(() => null);
+        const inspectLimit = signal === undefined ? AbortSignal.timeout(1500) : AbortSignal.any([signal, AbortSignal.timeout(1500)]);
+        let instance: Inspection | null;
+        try {
+          instance = await inspect(only, inspectLimit);
+        } catch (err) {
+          // A caller that gave up is told so, as update() tells it.
+          if (signal?.aborted) return [{ pylonId: only, reason: (err as Error).message }];
+          instance = null;
+        }
         if (instance?.status.state !== "running") return [];
         const value = options.secrets.value(secret, only, true);
         return value === undefined ? [] : update(only, value);
