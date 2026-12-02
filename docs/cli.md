@@ -206,7 +206,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 interface OwnSecret { name: string; hosts: readonly string[] }
 /** What a person added for their own pylons, as every route answers it: names and hosts, never a value. */
 interface Own { person: string; hosts: readonly string[]; secrets: readonly OwnSecret[] }
-interface PersonAdded extends Own { role: "admin" | "engineer" }
+interface PersonAdded extends Own { role: PersonRole }
 interface PeopleAdded { people: readonly PersonAdded[] }
 ```
 
@@ -1206,7 +1206,6 @@ interface QueuedThread {
   project: ProjectId;
   /** Who queued it, and the thread's startedBy once it starts. */
   startedBy: string;
-  /** The person whose thread it becomes. */
   owner: Person;
   /** When it was queued, in Unix milliseconds. */
   createdAt: number;
