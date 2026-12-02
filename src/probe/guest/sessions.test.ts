@@ -1,6 +1,7 @@
 import { labelClaudeSession, seedClaudeState } from "./launchers.ts";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { inlinePromptChars } from "../../protocol/commands.ts";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -713,15 +714,18 @@ test("an agent a probe started without keep, whose terminal a wake's core finish
   core.restart();
 
   const outcomes = await relaunchSessions(guest, unlocked);
-  assert.deepEqual(placed(outcomes), [["review", "relaunched", "t5"], ["plan", "relaunched", "t6"], ["sh", "present", "t3"]]);
+  // The two start side by side, so either may take the first new address.
+  const [review, plan] = outcomes.map((o) => o.terminal!);
+  assert.deepEqual([review, plan].sort(), ["t5", "t6"]);
+  assert.deepEqual(placed(outcomes), [["review", "relaunched", review], ["plan", "relaunched", plan], ["sh", "present", "t3"]]);
   assert.deepEqual(outcomes.map((o) => o.result === "relaunched" ? o.notInPlace : null), ["t1 has finished", "t2 has finished", null]);
   const at = (address: string) => core.terminals.find((t) => t.address === address)!;
-  assert.deepEqual([at("t5").cwd, at("t5").labels, at("t5").keep, program(at("t5")).slice(0, 7)], ["/home/user/app", { ...labels("claude-code", "review"), "claude.session_id": "aaaa" }, true, ["claude", "--resume", "aaaa", "--model", "opus", "--permission-mode", "bypassPermissions"]]);
-  assert.deepEqual([at("t6").labels, program(at("t6"))], [{ ...labels("pi", "plan"), "pi.session_file": "/home/user/.pi/agent/sessions/s.jsonl" }, ["pi", "--session", "/home/user/.pi/agent/sessions/s.jsonl"]]);
+  assert.deepEqual([at(review!).cwd, at(review!).labels, at(review!).keep, program(at(review!)).slice(0, 7)], ["/home/user/app", { ...labels("claude-code", "review"), "claude.session_id": "aaaa" }, true, ["claude", "--resume", "aaaa", "--model", "opus", "--permission-mode", "bypassPermissions"]]);
+  assert.deepEqual([at(plan!).labels, program(at(plan!))], [{ ...labels("pi", "plan"), "pi.session_file": "/home/user/.pi/agent/sessions/s.jsonl" }, ["pi", "--session", "/home/user/.pi/agent/sessions/s.jsonl"]]);
   assert.deepEqual(core.terminals.map((t) => t.address), ["t3", byHand.address, "t5", "t6"], "the finished terminals Nexus opened are removed, and one opened by hand is left");
-  assert.deepEqual(lastFile(guest).sessions.map((r) => r.terminal), ["t5", "t6", "t3"]);
+  assert.deepEqual(lastFile(guest).sessions.map((r) => r.terminal), [review, plan, "t3"]);
 
-  assert.deepEqual(placed(await relaunchSessions(guest, unlocked)), [["review", "present", "t5"], ["plan", "present", "t6"], ["sh", "present", "t3"]]);
+  assert.deepEqual(placed(await relaunchSessions(guest, unlocked)), [["review", "present", review], ["plan", "present", plan], ["sh", "present", "t3"]]);
   assert.equal(runs(core).length, 5, "the second relaunch started nothing");
 });
 
@@ -872,7 +876,62 @@ test("pi records of one session each come back in a terminal of their own, and o
     return work();
   });
   assert.deepEqual(held, [["bd2c2d6b"]]);
-  assert.deepEqual(placed(outcomes), [["plan", "relaunched", "t1"], ["plan again", "relaunched", "t2"], ["review", "relaunched", "t3"], ["sh", "relaunched", "t4"]]);
+  const opened = outcomes.map((o) => o.terminal);
+  assert.deepEqual(placed(outcomes), records.map((r, i) => [r.title, "relaunched", opened[i]]));
+  assert.deepEqual(opened.sort(), ["t1", "t2", "t3", "t4"], "each in a new terminal of its own");
+});
+
+test("a wake starts its sessions side by side, four at most, and reports them in record order, a failure failing its own session only and a Claude session recorded twice starting once", async () => {
+  const claude = (i: number): SessionRecord => ({ terminal: `t9${i}`, harness: "claude-code", title: `c${i}`, cwd: "/home/user", harnessSessionId: `c0ffee0${i}` });
+  const records: SessionRecord[] = [
+    claude(0), claude(1),
+    { terminal: "t80", harness: "pi", title: "plan", cwd: "/home/user", harnessSessionId: "/s.jsonl" },
+    { ...claude(0), terminal: "t81", title: "c0 again" },
+    claude(2), claude(3), claude(4), claude(5),
+  ];
+  const core = fakeCore({ start: (t) => { if (t.foreground?.argv[0] === "pi") exits(t, 1, "pi: cannot open /s.jsonl\n"); } });
+  const guest = pylon(core, { file: records });
+  // Each readiness wait takes a while, as an agent's start does, so the starts overlap as far as the wake lets them.
+  const exec = guest.exec;
+  let waiting = 0;
+  let most = 0;
+  guest.exec = async (argv, options) => {
+    if (argv[3] !== "core" || (JSON.parse(argv[4]!) as { method: string }).method !== "terminal.wait") return exec(argv, options);
+    most = Math.max(most, ++waiting);
+    try {
+      await delay(20);
+      return await exec(argv, options);
+    } finally {
+      waiting--;
+    }
+  };
+  const outcomes = await relaunchSessions(guest, unlocked);
+  assert.deepEqual(outcomes.map((o) => [o.record.title, o.result]), [
+    ["c0", "relaunched"], ["c1", "relaunched"], ["plan", "failed"], ["c0 again", "dropped"], ["c2", "relaunched"], ["c3", "relaunched"], ["c4", "relaunched"], ["c5", "relaunched"],
+  ]);
+  assert.equal(most, 4, "four starts wait on their agents at once, and no more");
+  assert.match(outcomes[2]!.result === "failed" ? outcomes[2]!.message : "", /^pi exited with 1 as it started/);
+  const started = runs(core).map((c) => launchedProgram(c.params.argv as string[]));
+  assert.deepEqual(started.filter((p) => p[0] === "claude").map((p) => p.slice(1, 3)).sort(), [0, 1, 2, 3, 4, 5].map((i) => ["--resume", `c0ffee0${i}`]), "each Claude session started once");
+  const file = lastFile(guest);
+  assert.deepEqual(file.sessions.map((r) => r.title), ["c0", "c1", "c2", "c3", "c4", "c5"], "the file keeps the records' order");
+  assert.deepEqual(file.failed.map((f) => f.record.title), ["plan"]);
+});
+
+test("records at one address relaunch one at a time, so a session recorded there both running and failed is typed into once, and the other record starts in a new terminal", async () => {
+  const core = fakeCore();
+  const guest = pylon(core);
+  const plan = await openSession(guest, { harness: "pi", title: "plan", cwd: "/home/user", resume: "/home/user/.pi/agent/sessions/s.jsonl" });
+  await recordSessions(guest);
+  // What a resume in place leaves when the read after its launch fails: the record failed in no terminal, and its
+  // agent running at the address, which the next record keeps as a session there.
+  const [record] = lastFile(guest).sessions;
+  await guest.writeFiles([{ path: sessionsFile, mode: 0o644, owner: "user", content: JSON.stringify({ version: 2, recordedAt: "2027-01-01T00:00:00Z", sessions: [record], failed: [{ record, inTerminal: false, message: `${plan} could not be read` }] }) }]);
+  core.restart();
+  const outcomes = await relaunchSessions(guest, unlocked);
+  assert.deepEqual(placed(outcomes), [["plan", "resumed-in-place", plan], ["plan", "relaunched", "t2"]]);
+  assert.match(outcomes[1]!.result === "relaunched" ? outcomes[1]!.notInPlace ?? "" : "", new RegExp(`^${plan}'s shell is running`));
+  assert.equal(core.terminals.find((t) => t.address === plan)!.sent.length, 1, "one launch was typed at the address");
 });
 
 test("a session whose relaunch failed is recorded under its old address until a relaunch brings it back", async () => {
@@ -883,10 +942,13 @@ test("a session whose relaunch failed is recorded under its old address until a 
   let failing = true;
   const core = fakeCore({ start: (t) => { if (failing && t.foreground?.argv[0] === "pi") exits(t, 1, "pi: cannot open /s.jsonl\n"); } });
   const guest = pylon(core, { file: records });
-  assert.deepEqual(placed(await relaunchSessions(guest, unlocked)), [["plan", "failed", null], ["sh", "relaunched", "t2"]]);
+  const first = await relaunchSessions(guest, unlocked);
+  // The two start side by side, so either may take the first new address.
+  const sh = first[1]!.terminal!;
+  assert.deepEqual(placed(first), [["plan", "failed", null], ["sh", "relaunched", sh]]);
   const recorded = (await recordSessions(guest))!;
   assert.deepEqual(recorded, [
-    { id: "t2", terminal: "t2", harness: "shell", title: "sh", cwd: "/home/user", harnessSessionId: null },
+    { id: sh, terminal: sh, harness: "shell", title: "sh", cwd: "/home/user", harnessSessionId: null },
     { ...records[0], id: "t91", terminal: null },
   ], "Core never gives an address out again, so its old one names it");
   assert.deepEqual(pausedSessionsIn(guest.written.at(-1)!.content), recorded.map(({ cwd: _, ...s }) => s), "the file it wrote says the same, as a stopped disk's does");
@@ -895,8 +957,8 @@ test("a session whose relaunch failed is recorded under its old address until a 
   });
   assert.equal((await recordSessions(guest))![1]!.id, "t91", "the ID holds from one record to the next");
   failing = false;
-  assert.deepEqual(placed(await relaunchSessions(guest, unlocked)), [["sh", "present", "t2"], ["plan", "relaunched", "t3"]]);
-  assert.deepEqual((await recordSessions(guest))!.map((r) => r.terminal), ["t2", "t3"]);
+  assert.deepEqual(placed(await relaunchSessions(guest, unlocked)), [["sh", "present", sh], ["plan", "relaunched", "t3"]]);
+  assert.deepEqual((await recordSessions(guest))!.map((r) => r.terminal), [sh, "t3"]);
   assert.deepEqual(lastFile(guest).failed, []);
 });
 
