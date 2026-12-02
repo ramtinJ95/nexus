@@ -226,16 +226,17 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
   const standbyPool = (options.standbyVms ?? 0) > 0
     ? createStandbyPool({ stateRoot, maxSlots: options.standbyVms!, ...(warmPool === undefined ? {} : { warmDaemons: warmPool }), workspace: workspaceDir })
     : undefined;
-  let swept: Promise<void> | undefined;
+  // Started with the backend, so it overlaps the probe's start instead of delaying its first action, and awaited before
+  // every action, so no launch waits on a launch lock the sweep holds. A failed sweep stops no action.
+  const swept = sweepScratch(stateRoot).then(
+    (names) => {
+      if (names.length > 0) console.log(`removed ${names.length} scratch directories no controller owns: ${names.join(", ")}`);
+    },
+    (error: unknown) => console.error("scratch sweep failed:", error),
+  );
   let prunedAt = -Infinity;
   const sandbox: Sandbox = async (action, signal) => {
-    // Before the first action, so no launch waits on a launch lock the sweep holds. A failed sweep stops no action.
-    await (swept ??= sweepScratch(stateRoot).then(
-      (names) => {
-        if (names.length > 0) console.log(`removed ${names.length} scratch directories no controller owns: ${names.join(", ")}`);
-      },
-      (error: unknown) => console.error("scratch sweep failed:", error),
-    ));
+    await swept;
     // On the backend's first action and then at most hourly, so a probe that runs for weeks still drops expired logs.
     if (Date.now() - prunedAt >= keptLogsPruneMs) {
       prunedAt = Date.now();
@@ -299,8 +300,12 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     return assets;
   }
 
-  /** Everything a boot applies. Built only when a VM is about to boot, because a running VM ignores boot inputs. `first` is a boot of a new disk. */
-  async function bootSpec(boot: BootInputs, live: LiveSpec, first: boolean): Promise<BootSpec> {
+  /**
+   * Everything a boot applies. Built only when a VM is about to boot, because a running VM ignores boot inputs. `first` is a
+   * boot of a new disk. `unpacked` is a boot from a disk known to hold the owner's bundle unpacked, which is handed none of
+   * its parts: the hook only removes them again.
+   */
+  async function bootSpec(boot: BootInputs, live: LiveSpec, first: boolean, unpacked = false): Promise<BootSpec> {
     if (boot.resources.memoryGiB < minPylonMemoryGiB) {
       throw new JobFailure("invalid", `${boot.pylonId} asks for ${boot.resources.memoryGiB} GiB, but ${minPylonMemoryReason}`);
     }
@@ -316,7 +321,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       allowedHosts: [...boot.network.allowedHosts],
       secrets,
       ssh,
-      files: [...live.overlay, ...await ownerBundleParts(boot, store, first, `this node's artifact store ${options.artifacts}`)],
+      files: [...live.overlay, ...unpacked ? [] : await ownerBundleParts(boot, store, first, `this node's artifact store ${options.artifacts}`)],
       hooks: bootHooks(boot),
       publicUrls: publicUrls(boot.pylonId, live.previews, options.previewHost),
       hostBridge: stateFiles(options.stateRoot).hostBridge,
@@ -558,10 +563,15 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
           // if this probe dies first.
           case "stopped": case "interrupted": case "failed": {
             await refuseFixedChanges(bootInputs, instance);
-            const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live, false), readSidecar(pylonId)]);
+            // setupRecorded says the disk this instance last booted from held its own setup marker, which a boot writes
+            // only after every hook, the owner's setup among them, has run, so the disk holds the bundle (fixed for the
+            // pylon's life) unpacked. A checkpoint alone does not say so: a template disk is there from the create, and a
+            // pause of a boot that failed or died before its hooks keeps a disk they never ran on.
+            const unpacked = instance.status.setupRecorded === true;
+            const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live, false, unpacked), readSidecar(pylonId)]);
             const checkpoint = pausing !== undefined && instance.status.state === "stopped" ? pausing : sidecar.checkpoint;
             await writeSidecar(pylonId, { checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
-            const reply = await sandbox({ action: "start", name, boot: spec }, signal);
+            const reply: unknown = await sandbox({ action: "start", name, boot: spec }, signal);
             booted = inspectionSchema.safeParse(reply).data ?? null;
             justBooted = true;
             continue;
@@ -675,19 +685,29 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     },
 
     async updateSecret(secret, only, signal) {
-      const instances = await sandbox({ action: "list", kind: "instances" });
       const limit = () => signal === undefined ? AbortSignal.timeout(secretUpdateMs) : AbortSignal.any([signal, AbortSignal.timeout(secretUpdateMs)]);
       // A controller whose boot did not grant the secret answers that it does not hold it, which is no failure.
-      const running = instances.filter((instance) => instance.status.state === "running" && (only === null || instance.name === only));
-      const failures = await Promise.all(running.map(async ({ name }) => {
-        const value = options.secrets.value(secret, name as PylonId, only !== null);
-        if (value === undefined) return [];
+      const update = async (name: PylonId, value: string) => {
         try {
           await sandbox({ action: "update-secret", name, secret, value }, limit());
           return [];
         } catch (err) {
-          return [{ pylonId: name as PylonId, reason: (err as Error).message }];
+          return [{ pylonId: name, reason: (err as Error).message }];
         }
+      };
+      if (only !== null) {
+        // One pylon's update reads that instance alone, as list() would: one with no control socket has no controller, so
+        // it is not running, and neither is one whose controller does not answer an inspect within 1.5 s.
+        if (!pylonIdSchema.safeParse(only).success || !existsSync(instanceFiles(instanceDir(only)).socket)) return [];
+        const value = options.secrets.value(secret, only, true);
+        if (value === undefined) return [];
+        const instance = await inspect(only, AbortSignal.timeout(1500)).catch(() => null);
+        return instance?.status.state === "running" ? update(only, value) : [];
+      }
+      const instances = await sandbox({ action: "list", kind: "instances" });
+      const failures = await Promise.all(instances.filter((instance) => instance.status.state === "running").map(async ({ name }) => {
+        const value = options.secrets.value(secret, name as PylonId, false);
+        return value === undefined ? [] : update(name as PylonId, value);
       }));
       return failures.flat();
     },
