@@ -303,19 +303,19 @@ test("a link that drops while the page is hidden attaches again when it shows, a
   assert.equal(k.sockets.length, 2);
 });
 
-test("a page hidden for 10 minutes detaches so the pylon can pause, and attaches again when it shows", (t) => {
+test("a page hidden for 5 minutes detaches so the pylon can pause, and attaches again when it shows", (t) => {
   const k = kept(t);
   k.sockets[0].text({ type: "attached" });
   k.show("hidden");
-  k.tick(9 * 60_000);
+  k.tick(4 * 60_000);
   k.show("visible");
   k.show("hidden");
-  k.tick(9 * 60_000);
-  assert.equal(k.sockets[0].socket.closed, false, "showing again before 10 minutes keeps the terminal");
+  k.tick(4 * 60_000);
+  assert.equal(k.sockets[0].socket.closed, false, "showing again before 5 minutes keeps the terminal");
   k.tick(60_000);
   assert.ok(k.sockets[0].socket.closed);
   assert.deepEqual(k.statuses.at(-1), { text: "Detached while the page was hidden, so the pylon can pause. It attaches again when the page shows.", over: false });
-  assert.equal(hiddenDetachMs, 10 * 60_000);
+  assert.equal(hiddenDetachMs, 5 * 60_000);
   k.show("visible");
   assert.equal(k.sockets.length, 2);
 });

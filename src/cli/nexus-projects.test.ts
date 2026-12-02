@@ -39,12 +39,12 @@ test("project remove keeps history, lists it only with --all, and reports refusa
   assert.equal((await s.nexus(["start", "--project", "acme", "--title", "No"])).code, 5);
 });
 
-test("project add sizes a project at 2 CPUs, 4 GiB of memory and 10 GiB of disk, and each size flag overrides its own field", async (t) => {
+test("project add sizes a project at 2 CPUs, 3 GiB of memory and 10 GiB of disk, and each size flag overrides its own field", async (t) => {
   const s = await setup(t);
   const repo = "https://github.com/octocat/Hello-World.git";
-  assert.deepEqual((await s.json(["project", "add", "plain", repo, "--node", node])).resources, { cpus: 2, memoryGiB: 4, diskGiB: 10 });
+  assert.deepEqual((await s.json(["project", "add", "plain", repo, "--node", node])).resources, { cpus: 2, memoryGiB: 3, diskGiB: 10 });
   assert.deepEqual((await s.json(["project", "add", "big", repo, "--node", node, "--memory", "6"])).resources, { cpus: 2, memoryGiB: 6, diskGiB: 10 });
-  assert.deepEqual((await s.json(["project", "add", "wide", repo, "--node", node, "--cpus", "4"])).resources, { cpus: 4, memoryGiB: 4, diskGiB: 10 });
+  assert.deepEqual((await s.json(["project", "add", "wide", repo, "--node", node, "--cpus", "4"])).resources, { cpus: 4, memoryGiB: 3, diskGiB: 10 });
   assert.deepEqual(s.registry.projects.project("big" as ProjectId)?.resources, { cpus: 2, memoryGiB: 6, diskGiB: 10 });
 });
 
@@ -55,8 +55,8 @@ test("project add creates a project with the contract's defaults or its flags, a
   assert.deepEqual([added.code, added.stdout, added.stderr], [0, `Added project hello (${repo}) on ${node}\n`, ""]);
   assert.deepEqual(s.registry.projects.project("hello" as ProjectId), {
     id: "hello", repoUrl: repo, defaultBranch: "main", defaultNode: node,
-    resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
-  }, "an unflagged project gets main, 2 CPUs, 4 GiB of memory and 10 GiB of disk");
+    resources: { cpus: 2, memoryGiB: 3, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
+  }, "an unflagged project gets main, 2 CPUs, 3 GiB of memory and 10 GiB of disk");
   assert.deepEqual(s.registry.projects.project("hello" as ProjectId)?.resources, defaultProjectResources, "the resources the dashboard's new-project dialog gives");
 
   const custom = await s.json([
@@ -97,7 +97,7 @@ test("project add --scratch makes a project with no repository, --secret grants 
   const added = await s.nexus(["project", "add", "sketch", "--scratch", "--node", node, "--secret", "GH_TOKEN:api.github.com,github.com", "--secret", "EXA_API_KEY:api.exa.ai"]);
   assert.deepEqual([added.code, added.stdout, added.stderr], [0, `Added scratch project sketch on ${node}\n`, ""]);
   assert.deepEqual(s.registry.projects.project("sketch" as ProjectId), {
-    id: "sketch", repoUrl: null, defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [],
+    id: "sketch", repoUrl: null, defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 3, diskGiB: 10 }, allowedHosts: [],
     secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] }, { name: "EXA_API_KEY", hosts: ["api.exa.ai"] }], logins: [], preSetup: null,
   });
   assert.match((await s.nexus(["projects"])).stdout, /^Project +Node +Branch +Review +Pipeline +Repository$[^]*^sketch +rj-firebat +main +auto review off +pipeline off +scratch$/m);
@@ -208,7 +208,7 @@ test("project add and edit set standing rules from a file or stdin, edit clears 
   const show = await s.nexus(["project", "show", "ruled"]);
   assert.deepEqual([show.code, show.stdout], [0, [
     "ruled: scratch",
-    `node ${node}, branch main, 2 CPUs, 4 GiB memory, 10 GiB disk`,
+    `node ${node}, branch main, 2 CPUs, 3 GiB memory, 10 GiB disk`,
     "hosts: none. logins: none. secrets: none",
     "auto review off, pipeline off",
     "",

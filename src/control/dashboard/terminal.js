@@ -157,8 +157,8 @@ export function opensLink(uri, text, ask) {
   return text.trim() === uri || ask(`Open this link from the pylon?\n\n${uri}\n\nIts text is “${text.trim()}”.`);
 }
 
-/** How long a page stays attached while hidden, short of the 20 minutes without a human that pause a pylon. */
-export const hiddenDetachMs = 10 * 60_000;
+/** How long a page stays attached while hidden, short of the 10 minutes without a human that pause a pylon. */
+export const hiddenDetachMs = 5 * 60_000;
 const maxTries = 8;
 /**
  * How long a join stays attached before the tries start over. `attached` comes before Core's client runs, so a pylon

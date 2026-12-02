@@ -48,7 +48,7 @@ export interface Project {
   standingRules?: StandingRules | null | undefined;
 }
 /** What `nexus project add` and the dashboard's new-project dialog give a project unless told otherwise. */
-export const defaultProjectResources: Readonly<Project["resources"]> = { cpus: 2, memoryGiB: 4, diskGiB: 10 };
+export const defaultProjectResources: Readonly<Project["resources"]> = { cpus: 2, memoryGiB: 3, diskGiB: 10 };
 export type AutoReviewMode = "review" | "land" | "yolo";
 export interface AutoReview { mode: AutoReviewMode; enabledBy: string }
 /** Whether the setting lands what its reviews approve, which yolo does too. */
