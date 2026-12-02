@@ -2191,6 +2191,7 @@ test("a node's observation is parsed once for the readers that share it, which c
   const before = testObservation(node, { observedAt: "2027-01-01T00:00:00Z" });
   registry.threads.ingested(before, []);
   const read = registry.nodes.node(node)!.observation!;
+  assert.equal(read, before, "the read after a save is the observation saved, not a parse of it");
   assert.equal(registry.nodes.node(node)!.observation, read, "a second read shares the first one's parse");
   assert.throws(() => { (read as { observedAt: string }).observedAt = "changed"; }, TypeError);
   const later = testObservation(node, { observedAt: "2027-01-01T00:01:00Z" });
@@ -2198,5 +2199,5 @@ test("a node's observation is parsed once for the readers that share it, which c
   assert.throws(() => registry.threads.ingested(later, [broken as never]));
   assert.equal(registry.nodes.node(node)!.observation!.observedAt, "2027-01-01T00:00:00Z", "the rolled-back save is not served");
   registry.threads.ingested(later, []);
-  assert.equal(registry.nodes.node(node)!.observation!.observedAt, "2027-01-01T00:01:00Z");
+  assert.equal(registry.nodes.node(node)!.observation, later, "a save that commits is served as saved");
 });
