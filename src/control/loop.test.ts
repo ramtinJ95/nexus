@@ -779,7 +779,7 @@ test("an old disk resumed after an unarchive before the disk's delete ran drops 
   assert.deepEqual(registry.threads.claudeTranscript(thread.id)?.cursor, cursor);
 });
 
-test("each pass sends the template builds recorded for its node, before its pylons", async (t) => {
+test("each pass sends its pylons' spawns first and then the template builds recorded for its node", async (t) => {
   const registry = openRegistry(tempDb());
   const thread = seed(registry);
   const key = { project: "acme" as ProjectId, image, setupHash: "s" };
@@ -787,9 +787,9 @@ test("each pass sends the template builds recorded for its node, before its pylo
   registry.images.saveTemplate({ id: "tpl-aaaaaaaaaaaa", key, state: "building", on: node, inputs, submitted: null });
   const fake = fakeNode({ autoFinish: false });
   run(t, registry, fake.probe);
-  await until("the pylon's spawn is sent", () => fake.submitted.some((job) => job.kind === "spawn"));
-  assert.deepEqual(fake.submitted.map((job) => job.kind), ["build-template", "spawn"]);
-  assert.deepEqual(fake.submitted[0], { kind: "build-template", template: "tpl-aaaaaaaaaaaa", inputs });
+  await until("the template build is sent", () => fake.submitted.some((job) => job.kind === "build-template"));
+  assert.deepEqual(fake.submitted.map((job) => job.kind), ["spawn", "build-template"]);
+  assert.deepEqual(fake.submitted[1], { kind: "build-template", template: "tpl-aaaaaaaaaaaa", inputs });
   assert.equal(registry.threads.pylon(thread.pylonId)!.submitted?.job.kind, "spawn");
 });
 
