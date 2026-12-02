@@ -717,6 +717,12 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], hooks: [], publicUrls: {}, hostBridge: null, ...github },
         manifest: { id: template, key, commit: repo.commit },
       }, signal));
+      // So the first start from the template claims a booted standby, as later ones do, instead of booting cold. A template
+      // has no nested virtualization, and only a pylon of an HTTPS repository claims a standby, since an SSH one boots with the node's key.
+      if (standbyPool !== undefined && remote === null) {
+        const { cpus, memoryGiB, diskGiB } = resources;
+        standbyPool.warm({ template, image: key.image, cpus, memoryGiB, diskGiB }, await templates.templateDisk(store, template, key.image), assetsOf(key.image));
+      }
     },
 
     async buildImage(image, recipe, node, signal) {

@@ -3,8 +3,12 @@
  * person or the control plane's pass named, unless the node was asked to hold one again after the request arrived.
  */
 import type { VmBackend } from "../backends/backend.ts";
-import type { PortableArtifactId } from "../ids.ts";
+import { boundedMap } from "../bounded-map.ts";
+import { isImageId, type PortableArtifactId } from "../ids.ts";
 import type { ArtifactUsage, DeleteOutcome } from "../protocol/cleanup.ts";
+
+/** How many artifacts one drop request deletes at once. Each delete is mostly a rename and a recursive remove. */
+export const dropsAtOnce = 4;
 
 export function artifactCleanup(artifacts: VmBackend["artifacts"], log: (message: string) => void) {
   // An artifact never changes once published, so its size is read once.
@@ -27,9 +31,9 @@ export function artifactCleanup(artifacts: VmBackend["artifacts"], log: (message
 
   async function dropOnce(id: PortableArtifactId): Promise<DeleteOutcome> {
     const run = (async (): Promise<DeleteOutcome> => {
-      // Read as the delete starts, since another request may have deleted it while this one waited on an earlier item.
-      // What the node lists is what its observation reported, and what the person was asked about.
-      if (!(await artifacts.list()).includes(id)) {
+      // Read as the delete starts, since another request may have deleted it while this one waited for a turn.
+      // Whether the node holds it is whether it lists it, which its observation reported, and what the person was asked about.
+      if (!(await artifacts.has(id))) {
         // A delete a crash cut short left what it set aside, which the backend's drop of an absent artifact removes.
         await artifacts.drop(id).catch(() => undefined);
         const freed = deleted.get(id);
@@ -69,13 +73,16 @@ export function artifactCleanup(artifacts: VmBackend["artifacts"], log: (message
          * refusal. One the node was asked to hold after the request arrived is skipped too.
          */
         async drop(ids: readonly PortableArtifactId[]): Promise<Record<string, DeleteOutcome>> {
-          const outcomes: Record<string, DeleteOutcome> = {};
-          for (const id of new Set(ids)) {
-            outcomes[id] = held.has(id)
-              ? { state: "skipped", reason: `${id} was put on this node again after the request to delete it arrived` }
-              : await (deleting.get(id) ?? dropOnce(id));
+          const distinct = [...new Set(ids)];
+          const outcomes = new Map<PortableArtifactId, DeleteOutcome>();
+          // The backend refuses an image while a template over it is held, so every other artifact goes before any image.
+          for (const phase of [distinct.filter((id) => !isImageId(id)), distinct.filter(isImageId)]) {
+            const done = await boundedMap(phase, dropsAtOnce, (id): Promise<DeleteOutcome> => held.has(id)
+              ? Promise.resolve({ state: "skipped", reason: `${id} was put on this node again after the request to delete it arrived` })
+              : deleting.get(id) ?? dropOnce(id));
+            phase.forEach((id, i) => outcomes.set(id, done[i]!));
           }
-          return outcomes;
+          return Object.fromEntries(distinct.map((id) => [id, outcomes.get(id)!]));
         },
         end: () => void heldSince.delete(held),
       };

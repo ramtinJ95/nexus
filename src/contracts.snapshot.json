@@ -228,6 +228,8 @@
     "src/pylon-vm/controller-log.ts: reserved-path:egress",
     "src/pylon-vm/daemon.ts: reserved-path:auth",
     "src/pylon-vm/daemon.ts: reserved-path:egress",
+    "src/pylon-vm/disk-file.ts: reserved-path:auth",
+    "src/pylon-vm/disk-file.ts: reserved-path:egress",
     "src/pylon-vm/fake-runtime.ts: reserved-path:auth",
     "src/pylon-vm/fake-runtime.ts: reserved-path:egress",
     "src/pylon-vm/fake-vm.ts: reserved-path:auth",

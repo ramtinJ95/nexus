@@ -36,7 +36,7 @@ import { Agent, fetch as undiciFetch } from "undici";
  */
 const ownConnection = new Agent().compose((dispatch) => (options, handler) => dispatch({ ...options, reset: true }, handler));
 const fetch = (url: string, init: Parameters<typeof undiciFetch>[1] = {}) => undiciFetch(url, { ...init, dispatcher: ownConnection });
-import type { ArtifactManifest, BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
+import type { ArtifactManifest, BundleManifest, HashedManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, type FakeTerminal } from "../backends/fake-guest.ts";
 import { ensureCore } from "../guest-contract.ts";
 import { checkoutReader } from "../checkout-files.ts";
@@ -59,7 +59,7 @@ const boot: BootInputs = {
 };
 const spawnJob: Job = { kind: "spawn", pylonId, boot, live: { previews: [], overlay: [] }, liveHash: "hash-1" as LiveHash };
 const template: TemplateId = "tpl-000000000000";
-const templateManifest = (sha256: string): TemplateManifest => ({
+const templateManifest = (sha256: string): TemplateManifest & { sha256: string } => ({
   id: template, key: { project: "p" as ProjectId, image, setupHash: "h" }, commit: "c0ffee", builtAt: "2027-01-01T00:00:00.000Z", sha256,
 });
 
@@ -67,7 +67,7 @@ const templateManifest = (sha256: string): TemplateManifest => ({
 function fakeBackend(guest: Guest | null = null) {
   const pylons = new Map<PylonId, BackendPylon>();
   const calls: string[] = [];
-  const offered = new Map<PortableArtifactId, { manifest: ArtifactManifest; body: string }>();
+  const offered = new Map<PortableArtifactId, { manifest: HashedManifest; body: string }>();
   const imported = new Map<PortableArtifactId, { manifest: ArtifactManifest; body: string }>();
   /** Each secret update the backend was asked for, and the pylons it then fails to reach. */
   const secretUpdates: [string, PylonId | null][] = [];
@@ -117,7 +117,7 @@ function fakeBackend(guest: Guest | null = null) {
   };
   return {
     backend, pylons, calls, imported, secretUpdates, unreachable, relaunches,
-    offer(manifest: ArtifactManifest, body: string) { offered.set(manifest.id, { manifest, body }); },
+    offer(manifest: HashedManifest, body: string) { offered.set(manifest.id, { manifest, body }); },
     hold() { gate = Promise.withResolvers(); }, release() { gate?.resolve(); gate = null; },
   };
 }
@@ -411,6 +411,12 @@ test("a peer probe fetches an artifact as its manifest in a header and its archi
   const refusal = `this node holds ${template} with sha256 ${"a".repeat(64)}, and the fetch asks for ${"f".repeat(64)}`;
   assert.deepEqual(await fetchAs(probeNodeId, template, "f".repeat(64)), { refused: refusal });
   assert.deepEqual(logged.filter((line) => line.startsWith("artifact ")), [`artifact ${template}: refused a copy: ${refusal}`], "a refusal is logged with its reason, and no copy broke off");
+  const encodingFor = (accept: string | undefined) => new Promise<string | undefined>((resolve, reject) => {
+    request({ host: "127.0.0.1", port: probe.port, path: `/v1/artifacts/${template}?sha256=${manifest.sha256}`, headers: accept === undefined ? {} : { "accept-encoding": accept } }, (res) => {
+      res.resume().on("end", () => resolve(res.headers["content-encoding"]));
+    }).on("error", reject).end();
+  });
+  assert.deepEqual([await encodingFor("zstd"), await encodingFor(undefined)], ["zstd", undefined], "the probe compresses only for a peer that asks");
   await assert.rejects(fetchAs("nOTHER" as TailnetNodeId), { code: "forbidden" }, "the fetching probe checks who answered");
   await assert.rejects(fetchAs(probeNodeId, "tpl-ffffffffffff"), /HTTP 404: this node holds no image, template or bundle tpl-ffffffffffff/);
   callAs(controlPlane);

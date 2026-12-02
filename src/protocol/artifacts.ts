@@ -2,13 +2,19 @@
  * Probe contract, probe-to-probe artifact copies. GET /v1/artifacts/{id} answers with the manifest in a header and the
  * archive as the body.
  *
- * The wire encoding is private to this module. The probe answers through `artifactHeaders`, and reads through
+ * The wire encoding is private to this module. The probe answers through `artifactResponse`, and reads through
  * `fetchArtifact`, `sentManifest` and `parseArtifactManifest`. The control plane puts a bundle with `artifactHeaders`.
+ *
+ * An image's or a template's archive is a sparse tar of a disk, mostly zeros and text, so a fetching probe asks for it
+ * zstd-compressed, and a probe that knows zstd sends it so, at level 1, which keeps up with a fast network. A bundle is
+ * gzip already and always goes as it is. A probe from before zstd neither asks nor answers with it, and either side of a
+ * copy then sends and reads the archive as it was. The sha256 is always of the archive, never of what the wire carried.
  */
 import { request, type IncomingHttpHeaders } from "node:http";
-import type { Readable } from "node:stream";
+import { pipeline, type Readable } from "node:stream";
+import { constants as zlibConstants, createZstdCompress, createZstdDecompress } from "node:zlib";
 import { z } from "zod";
-import { pinsSchema, type ArtifactManifest, type BundleManifest, type ImageManifest, type TemplateManifest } from "./images.ts";
+import { pinsSchema, type ArtifactManifest, type BundleManifest, type HashedManifest, type ImageManifest, type TemplateManifest } from "./images.ts";
 import { asSent, named, nonEmpty, parse } from "../parse.ts";
 import { isBundleId, isImageId, isTemplateId, type NodeName, type PortableArtifactId, type ProjectId, type TailnetNodeId } from "../ids.ts";
 import { bundleId, imageId, sha256, templateId } from "./fields.ts";
@@ -21,8 +27,29 @@ const manifestHeader = "x-nexus-manifest";
 const artifactIdleMs = 60_000;
 
 /** The headers ahead of an archive: the probe's answer to GET /v1/artifacts/{id}, and the control plane's PUT /v1/bundles/{bundle}. */
-export function artifactHeaders(manifest: ArtifactManifest): Record<string, string> {
+export function artifactHeaders(manifest: HashedManifest): Record<string, string> {
   return { "content-type": "application/octet-stream", [manifestHeader]: Buffer.from(JSON.stringify(manifest)).toString("base64url") };
+}
+
+/** Whether an Accept-Encoding header takes zstd: named, or as `*`, with no q of 0. */
+function acceptsZstd(header: string | undefined): boolean {
+  return (header ?? "").split(",").some((part) => {
+    const [coding, ...params] = part.split(";").map((p) => p.trim().toLowerCase());
+    const q = params.find((p) => p.startsWith("q="));
+    return (coding === "zstd" || coding === "*") && (q === undefined || Number(q.slice(2)) > 0);
+  });
+}
+
+/**
+ * The probe's answer to GET /v1/artifacts/{id}: its headers and its body, the archive zstd-compressed when the request
+ * takes zstd and the artifact is no bundle. An archive that fails destroys the body with its error, and a body destroyed
+ * first, as when the peer goes, destroys the archive.
+ */
+export function artifactResponse(asked: IncomingHttpHeaders, manifest: HashedManifest, archive: Readable): { headers: Record<string, string>; body: Readable } {
+  const headers = artifactHeaders(manifest);
+  if (isBundleId(manifest.id) || !acceptsZstd(asked["accept-encoding"])) return { headers, body: archive };
+  const compressed = pipeline(archive, createZstdCompress({ params: { [zlibConstants.ZSTD_c_compressionLevel]: 1 } }), () => undefined);
+  return { headers: { ...headers, "content-encoding": "zstd" }, body: compressed };
 }
 
 /** The probe's side of PUT /v1/bundles/{bundle}: the manifest its header carries. Throws when it carries none it reads. */
@@ -33,7 +60,7 @@ export function sentManifest(headers: IncomingHttpHeaders): ArtifactManifest {
 }
 
 /** A peer's copy of an artifact, or why the peer refused it: it holds another sha256 under that ID. */
-export type ArtifactCopy = { manifest: ArtifactManifest; stream: Readable } | { refused: string };
+export type ArtifactCopy = { manifest: HashedManifest; stream: Readable } | { refused: string };
 
 /**
  * fetch-artifact's side: GET /v1/artifacts/{id}?sha256= from a peer probe, which whois must name as one of
@@ -44,18 +71,27 @@ export function fetchArtifact(peer: { host: string; port: number }, artifact: Po
   const path = `${routePath(probeRoutes.fetchArtifact, { artifact })}?sha256=${encodeURIComponent(sha256)}`;
   const where = `${peer.host}:${peer.port}`;
   return new Promise((resolve, reject) => {
-    const req = request({ host: peer.host, port: peer.port, method: probeRoutes.fetchArtifact.method, path, agent: false, timeout: artifactIdleMs, signal }, (res) => {
+    const headers = isBundleId(artifact) ? {} : { "accept-encoding": "zstd" };
+    const req = request({ host: peer.host, port: peer.port, method: probeRoutes.fetchArtifact.method, path, headers, agent: false, timeout: artifactIdleMs, signal }, (res) => {
       verifyPeer(res.socket, check.whois, (id) => check.peers.includes(id), `${where}: the connection closed before whois`, (id) => `${where} is tailnet node ${id ?? "unknown"}, which is not a configured peer`).then(() => {
         if (res.statusCode === 409) return text(res).then((refused) => resolve({ refused }), reject);
         if (res.statusCode !== 200) return text(res).then((body) => reject(new ProbeHttpError(`${where}: GET ${path}: HTTP ${res.statusCode}: ${body}`, res.statusCode ?? 0)), reject);
         let manifest: ArtifactManifest;
         try {
           manifest = sentManifest(res.headers);
+          if (manifest.sha256 === undefined) throw new Error(`the manifest of ${manifest.id} names no sha256`);
         } catch (err) {
           res.destroy();
           return reject(new Error(`${where}: GET ${path} sent no readable manifest: ${(err as Error).message}`));
         }
-        resolve({ manifest, stream: res });
+        const encoding = res.headers["content-encoding"];
+        if (encoding === undefined || encoding === "identity") return resolve({ manifest: manifest as HashedManifest, stream: res });
+        if (encoding !== "zstd") {
+          res.destroy();
+          return reject(new Error(`${where}: GET ${path} sent the archive as ${encoding}, which this probe does not read`));
+        }
+        // The response breaking off destroys the archive with its error, and a reader that gives up destroys the response.
+        resolve({ manifest: manifest as HashedManifest, stream: pipeline(res, createZstdDecompress(), () => undefined) });
       }, (err: Error) => {
         res.destroy();
         reject(err);
@@ -71,7 +107,7 @@ const imageManifestSchema = z.looseObject({
   id: imageId, gondolinBuildId: nonEmpty, pins: pinsSchema, builtOn: named<NodeName>(), builtAt: nonEmpty, sha256,
 }) satisfies z.ZodType<ImageManifest>;
 const templateManifestSchema = z.looseObject({
-  id: templateId, key: z.looseObject({ project: named<ProjectId>(), image: imageId, setupHash: nonEmpty }), commit: nonEmpty, builtAt: nonEmpty, sha256,
+  id: templateId, key: z.looseObject({ project: named<ProjectId>(), image: imageId, setupHash: nonEmpty }), commit: nonEmpty, builtAt: nonEmpty, sha256: sha256.exactOptional(),
 }) satisfies z.ZodType<TemplateManifest>;
 
 const bundleManifestSchema = z.looseObject({
