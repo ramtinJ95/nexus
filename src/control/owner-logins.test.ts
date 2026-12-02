@@ -643,3 +643,27 @@ test("a refresh of everyone's logins refreshes ChatGPT and GitHub side by side, 
   await owners.refreshAll(everyone);
   assert.deepEqual(most, { chatgpt: 8, github: 8, both: 16 });
 });
+
+test("a handoff one of whose puts fails ends only once every other put of it settled", async (t) => {
+  const node = "n1" as NodeName;
+  const pylonId = "pylon-th-000000000001" as PylonId;
+  const landed: string[] = [];
+  const logged: string[] = [];
+  const owners = ownerLogins({
+    registry: threadsOf([]), logins: { owned: async () => { throw new Error("unused"); }, chatgpt: () => ({}) as never, refreshGithubApp: async () => ({ kind: "unchanged" as const }) },
+    setups: noSetups,
+    probes: new Map([[node, {
+      async putPylonSecret(_pylon: PylonId, name: string) {
+        if (name === ownerGrants.claude.name) throw new Error("HTTP 503");
+        await roundTrip(20);
+        landed.push(name);
+      },
+      async putBundle() {}, async dropPylonSecrets() {},
+    }]]),
+    log: (message) => { logged.push(message); },
+  });
+  t.after(() => owners.close());
+  await owners.hand(node, pylonId, bob, { claude: bobClaude, github: { token: bobGithub, identity: bobIdentity }, chatgpt: "made-up", hosts: [], secrets: [] });
+  assert.deepEqual(landed.sort(), [ownerGrants.chatgpt.name, ownerGrants.github.name].sort(), "the other puts landed before the handoff ended");
+  assert.match(logged.join("\n"), /handing bob@example\.com's logins to pylon-th-000000000001 on n1 failed: HTTP 503/);
+});

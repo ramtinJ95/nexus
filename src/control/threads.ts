@@ -306,8 +306,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       release();
       releaseProject();
       releaseBundles();
-      // Once the handoff has settled, so the probe forgets what the handoff sent rather than receive it after.
-      if (!saved && handoff !== null) void handoff.then(() => owners!.forget(node, pylonId));
+      // Once the handoff has settled, so the probe forgets what it sent rather than receive it after, and before the start
+      // settles, so a retry of a queued start, which reuses its pylon ID, never hands values this forget would drop.
+      if (!saved && handoff !== null) await handoff.then(() => owners!.forget(node, pylonId));
     }
   };
 }

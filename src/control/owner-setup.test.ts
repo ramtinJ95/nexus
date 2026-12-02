@@ -216,18 +216,22 @@ test("a start puts its owner's bundle, reads its setup at both refs and hands it
   assert.equal(s.bundles.length, 1);
 });
 
-test("a start whose bundle put fails after its handoff began has the probe forget the values once the handoff settles", async (t) => {
+test("a start whose bundle put fails after its handoff began is refused only once the probe forgot the values the handoff sent", async (t) => {
   const s = await shared(t);
   await syncBundle(s);
   const handing = Promise.withResolvers<void>();
+  let refusedPut = false;
   s.holdPylonSecrets(() => handing.promise);
-  s.putBundle(async () => { throw new ProbeHttpError("node-1: PUT /v1/bundles/x: HTTP 503: the disk is full", 503); });
+  s.putBundle(async () => { refusedPut = true; throw new ProbeHttpError("node-1: PUT /v1/bundles/x: HTTP 503: the disk is full", 503); });
   s.as(tailnet.alice);
-  assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "work on it" })).status, 409);
-  assert.deepEqual(s.droppedSecrets, [], "the handoff is still in flight, so nothing is forgotten before it lands");
+  let answered = false;
+  const started = s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "work on it" }).then((answer) => { answered = true; return answer; });
+  await until("the put is refused", () => refusedPut, 5_000);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual([answered, s.droppedSecrets], [false, []], "the handoff is still in flight, so nothing is forgotten before it lands, and the start waits");
   handing.resolve();
-  await until("the probe is told to forget", () => s.droppedSecrets.length === 1, 5_000);
-  assert.deepEqual([...new Set(s.pylonSecrets.map(([pylonId]) => pylonId))], s.droppedSecrets, "it forgets the values of the refused start's pylon");
+  assert.equal((await started).status, 409);
+  assert.deepEqual([...new Set(s.pylonSecrets.map(([pylonId]) => pylonId))], s.droppedSecrets, "the refused start's pylon's values are forgotten before the refusal");
   assert.equal(s.registry.threads.threads().length, 0);
 });
 

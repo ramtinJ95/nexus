@@ -42,6 +42,15 @@ type OwnerRegistry = { threads: Pick<Registry["threads"], "pylonsWithThreadsOn" 
 const handLimit = 8;
 const refreshLimit = 8;
 
+/**
+ * Settles once every one of `puts` has, rejecting with the first failure, so no put of a failed batch lands after its
+ * caller moved on, as to a forget or to a later handoff of newer values.
+ */
+async function allSettled(puts: readonly Promise<void>[]): Promise<void> {
+  const failed = (await Promise.allSettled(puts)).find((outcome) => outcome.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
+}
+
 /** Runs `work` on each of `items`, at most `limit` at a time. A failure settles no other item and goes to the caller once all settled. */
 async function eachBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
@@ -163,7 +172,7 @@ export function ownerLogins(options: {
     const clearGithub = githubCleared.has(owner);
     const missing = names.filter((name) => valueOf(owned, name, clearGithub) === undefined);
     try {
-      await Promise.all(names.flatMap((name) => {
+      await allSettled(names.flatMap((name) => {
         const value = valueOf(owned, name, clearGithub);
         return value === undefined ? [] : [probe.putPylonSecret(pylonId, name, value)];
       }));
@@ -186,7 +195,7 @@ export function ownerLogins(options: {
     const probe = probes.get(node);
     if (probe === undefined) return false;
     try {
-      await Promise.all(names.map((name) => probe.putPylonSecret(pylonId, name, ownerLeftValue)));
+      await allSettled(names.map((name) => probe.putPylonSecret(pylonId, name, ownerLeftValue)));
       await probe.dropPylonSecrets(pylonId);
     } catch (err) {
       if (!(err instanceof ProbeHttpError && err.status === 404)) {
