@@ -310,7 +310,8 @@ test("the steps after the dotfiles pull are one hook that runs each in order, lo
   }).map((hook) => hook.replaceAll(home, userHome));
   assert.equal(hooks.length, 2, "the dotfiles pull, then one hook for the rest");
   // The grant is there, and its placeholder is not, so both logins fail.
-  const runAfter = () => run("bash", ["-c", `runuser() { bash -c "$4"; }; ${hooks[1]!}`], { env: { ...process.env, HOME: userHome, PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
+  // `errexit` as a login profile may set it.
+  const runAfter = (errexit = false) => run("bash", ["-c", `runuser() { bash ${errexit ? "-ec" : "-c"} "$4"; }; ${hooks[1]!}`], { env: { ...process.env, HOME: userHome, PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
     .then(({ stdout }) => ({ code: 0, lines: stdout.trim().split("\n") }), (err: { code: number; stdout: string }) => ({ code: err.code, lines: err.stdout.trim().split("\n") }));
 
   const failed = await runAfter();
@@ -326,5 +327,6 @@ test("the steps after the dotfiles pull are one hook that runs each in order, lo
     "codex: NEXUS_CHATGPT_TOKEN is not set, so ~/.codex/config.toml is left as it is", "codex login: exited 1",
     "herdr-core: did not start within 5 s",
   ], "a login that failed is logged, and the steps after it run");
+  assert.deepEqual((await runAfter(true)).lines.slice(1), passed.lines.slice(1), "also under a login profile that sets errexit");
   assert.match(await readFile(join(userHome, ".gitconfig"), "utf8"), /name = Alice\n\temail = alice@example\.com/);
 });

@@ -528,8 +528,8 @@ export class SandboxRuntime {
 			return;
 		}
 		// Placeholders are new on every boot, and login shells, which every guest command runs through, read profile.d.
-		// Preload worker.py and read the setup marker and whether the repo has a resume in parallel with startRelay and writeFiles.
-		const [, , , markerBytes, resumeFound] = await Promise.all([
+		// Preload worker.py and read the setup marker in parallel with startRelay and writeFiles.
+		const [, , , markerBytes] = await Promise.all([
 			startRelay(guest),
 			writeFiles(vm, [
 				{
@@ -545,9 +545,8 @@ export class SandboxRuntime {
 			], this.stopping.signal),
 			this.processes.preload(),
 			resume ? readGuestFile(vm, setupMarker, this.stopping.signal) : Promise.resolve(null),
-			resume ? holdsResume(vm, config.workspace, this.stopping.signal) : Promise.resolve(false),
 		]);
-		await this.specialize(vm, guest, resume, prepare, markerBytes, resumeFound);
+		await this.specialize(vm, guest, resume, prepare, markerBytes);
 	}
 	/**
 	 * Specializes a pre-booted air-gapped standby VM for a newly claimed pylon: atomically swaps in the thread's
@@ -567,7 +566,7 @@ export class SandboxRuntime {
 		this.written = undefined;
 		await this.persistStatus();
 		const placeholders = mutable.swap(newSpec, newRecord.name);
-		const [, markerBytes, resumeFound] = await Promise.all([
+		const [, markerBytes] = await Promise.all([
 			writeFiles(vm, [
 				{
 					path: "/etc/profile.d/nexus-secrets.sh",
@@ -580,13 +579,11 @@ export class SandboxRuntime {
 				...newSpec.files,
 			], this.stopping.signal),
 			readGuestFile(vm, setupMarker, this.stopping.signal),
-			holdsResume(vm, newRecord.config.workspace, this.stopping.signal),
 		]);
-		await this.specialize(vm, vmGuest(vm), true, false, markerBytes, resumeFound);
+		await this.specialize(vm, vmGuest(vm), true, false, markerBytes);
 		return this.inspection();
 	}
-	/** `resumeFound` is whether the repo held .nexus/resume before the hooks, which only a setup changes. */
-	private async specialize(vm: VM, guest: ReturnType<typeof vmGuest>, resume: boolean, prepare: boolean, markerBytes: Buffer | null, resumeFound: boolean): Promise<void> {
+	private async specialize(vm: VM, guest: ReturnType<typeof vmGuest>, resume: boolean, prepare: boolean, markerBytes: Buffer | null): Promise<void> {
 		const config = this.record.config;
 		const processes = this.processes!;
 		const marker = markerBytes?.toString("utf8") ?? null;
@@ -613,9 +610,10 @@ export class SandboxRuntime {
 		}
 		// Every boot from a disk runs resume, a template's first boot after its setup too. A boot from no disk ran
 		// the whole setup, which leaves its processes running as resume would start them, so it skips resume. A repo
-		// without .nexus/resume has nothing to resume, so no guest command starts for it.
+		// without .nexus/resume has nothing to resume, so no guest command starts for it. It is read after the hooks and
+		// setup, either of which may make it, as a dotfiles install that a symlinked resume points into.
 		const hooks = resume ? config.resume : [];
-		if (hooks.length && !(setup.length ? await holdsResume(vm, config.workspace, this.stopping.signal) : resumeFound)) {
+		if (hooks.length && !(await holdsResume(vm, config.workspace, this.stopping.signal))) {
 			console.log("resume: none, as the repo has no .nexus/resume");
 		} else if (hooks.length) {
 			const pid = await this.processes!.launch(chained(hooks), config.workspace);

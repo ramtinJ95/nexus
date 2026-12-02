@@ -52,10 +52,11 @@ const coreStart = `if ${ensureCore}; then echo 'herdr-core: running'; else echo 
 /**
  * Steps that run one after another in one login shell as user, each in a subshell of its own. A step that exits
  * hookFailsBoot ends the hook at once with that exit, after the line that says why, as a hook of its own would fail the
- * boot. Any other failure is one line and the next step runs, and the hook exits with the last such failure's code.
+ * boot. Any other failure is one line and the next step runs, also under a login profile that sets errexit, and the
+ * hook exits with the last such failure's code.
  */
 function inOrder(steps: readonly { what: string; script: string }[]): string {
-  return asUserIn(["rc=0", ...steps.map(({ what, script }) =>
+  return asUserIn(["set +e", "rc=0", ...steps.map(({ what, script }) =>
     `(${script}\n); s=$?; if test $s -eq ${hookFailsBoot}; then exit $s; elif test $s -ne 0; then echo ${q(`${what}: exited`)} "$s"; rc=$s; fi`), "exit $rc"].join("\n"), home);
 }
 
