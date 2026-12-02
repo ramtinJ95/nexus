@@ -166,8 +166,9 @@ export function eventStreams(streamStallMs: number) {
       if (sse.ended || behind) return;
       const fresh = events.filter((e) => Number(e.id) > Number(since));
       if (fresh.length === 0) return;
-      // Event IDs count up one by one, so a batch that does not follow the last event sent follows another connection's.
-      if (Number(fresh[0]!.id) !== Number(since) + 1) catchUp();
+      // Event IDs count up one by one, so a gap before or within a batch, which holds every commit before it is handed
+      // over, is another connection's commit.
+      if (fresh.some((e, i) => Number(e.id) !== Number(since) + 1 + i)) catchUp();
       else send(fresh.filter(matches), fresh.at(-1)!.id);
     });
     // The events committed since `first` was read, before the follow began.

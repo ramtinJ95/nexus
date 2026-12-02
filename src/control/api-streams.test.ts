@@ -219,6 +219,9 @@ test("an event follower gets the events another connection to the registry commi
   const theirs = other.threads.appendEvent("release.changed", null, { from: "other" });
   const ours = s.registry.threads.appendEvent("release.changed", null, { from: "this" });
   assert.deepEqual([(await stream.next()).id, (await stream.next()).id], [theirs.id, ours.id], "the other connection's event before this process's, which came after it");
+  // Commits before the next batch is handed over go in one batch, so the other connection's lies within it.
+  const within = [s.registry.threads.appendEvent("release.changed", null, { n: 1 }), other.threads.appendEvent("release.changed", null, { n: 2 }), s.registry.threads.appendEvent("release.changed", null, { n: 3 })];
+  assert.deepEqual([(await stream.next()).id, (await stream.next()).id, (await stream.next()).id], within.map((e) => e.id), "and one committed between two of this process's in a batch");
 });
 
 test("an event follower open across a deploy drain gets every event in order, and the drain neither ends nor refuses it", async (t) => {
