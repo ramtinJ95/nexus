@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { coreHome, tempDir, unixSockets } from "../test-support/kit.ts";
 import { bootHooks, commitMissing, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
+import { chatgptTokenGrant } from "../protocol/secret-grants.ts";
 import { bakedDotfilesDir, home } from "../../images/pylon/nexus-contract.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { PylonId } from "../ids.ts";
@@ -188,4 +189,30 @@ test("every boot starts Herdr Core last, as user and detached, unless one runs",
   await user.listen("core");
   assert.equal(await boot(), "herdr-core: running");
   assert.equal(await sh(`test -e ${dir}/setsid`), 1, "a core that runs is not started again");
+});
+test("the steps after the dotfiles pull are one hook that runs each in order and logs a step that failed while running the next", async (t) => {
+  // No core runs, and the one it starts fails at once, so the core's step waits it out, here with no sleep, and says so.
+  const userHome = await tempDir("nexus-pylon-boot-after-", t);
+  const user = await coreHome(t);
+  const bin = join(userHome, "bin");
+  await mkdir(bin);
+  for (const command of ["setsid", "sleep"]) await writeFile(join(bin, command), `#!/bin/sh\nexit ${command === "setsid" ? 1 : 0}\n`, { mode: 0o755 });
+  const hooks = bootHooks({
+    network: { allowedHosts: [], secrets: [chatgptTokenGrant] },
+    gitIdentity: { name: "Alice", email: "alice@example.com" },
+  }).map((hook) => hook.replaceAll(home, userHome));
+  assert.equal(hooks.length, 2, "the dotfiles pull, then one hook for the rest");
+  // The grant is there, and its placeholder is not, so pi's login fails.
+  // `errexit` as a login profile may set it.
+  const runAfter = (errexit = false) => run("bash", ["-c", `runuser() { bash ${errexit ? "-ec" : "-c"} "$4"; }; ${hooks[1]!}`], { env: { ...user.env, HOME: userHome, XDG_CONFIG_HOME: join(userHome, ".config"), PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
+    .then(({ stdout }) => ({ code: 0, lines: stdout.trim().split("\n") }), (err: { code: number; stdout: string }) => ({ code: err.code, lines: err.stdout.trim().split("\n") }));
+
+  const passed = await runAfter();
+  assert.equal(passed.code, 1, "the hook exits with the last failed step's code");
+  assert.deepEqual(passed.lines, [
+    "pi: NEXUS_CHATGPT_TOKEN is not set, so ~/.pi/agent/auth.json is left as it is", "pi login: exited 1",
+    "herdr-core: did not start within 5 s",
+  ], "a login that failed is logged, and the steps after it run");
+  assert.deepEqual((await runAfter(true)).lines, passed.lines, "also under a login profile that sets errexit");
+  assert.match(await readFile(join(userHome, ".gitconfig"), "utf8"), /name = Alice\n\temail = alice@example\.com/);
 });

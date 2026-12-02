@@ -13,23 +13,32 @@ import { gitPollMs } from "../../protocol/observations.ts";
 const exec = promisify(execFile);
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const run = (file: string, args: readonly string[], options: ExecFileOptions = {}) => exec(file, args, { ...options, env: { ...gitEnv, ...options.env }, encoding: "utf8" });
-async function checkout(t: TestContext) {
+/**
+ * A checkout read as a pylon's guest reads it: by a direct exec, which starts in /, or, given `direct` false, by an
+ * exec in the checkout, as on a guest without direct execs. The checkout's guest path is this test's folder.
+ */
+async function checkout(t: TestContext, direct = true) {
   const dir = await tempDir("nexus-git-facts-", t);
   const git = (...args: string[]) => run("git", ["-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.com", ...args]);
   await git("init", "-q", "--initial-branch=main");
   const guest = fakeGuest(() => { throw new Error("unused"); });
   let reads = 0;
-  guest.exec = async (argv, opts) => {
+  const read = async (argv: readonly string[], cwd: string, timeoutMs: number | undefined) => {
     reads++;
-    assert.equal(opts.cwd, checkoutDir);
-    assert.ok(opts.timeoutMs !== undefined && opts.timeoutMs > 0 && opts.timeoutMs < gitPollMs, "a stalled helper is stopped before the next poll");
+    assert.ok(timeoutMs !== undefined && timeoutMs > 0 && timeoutMs < gitPollMs, "a stalled helper is stopped before the next poll");
+    assert.deepEqual(argv.slice(0, 3), ["python3", "-S", "-c"], "Python starts without site.py");
     try {
-      const result = await run(argv[0]!, argv.slice(1), { cwd: dir, timeout: opts.timeoutMs });
+      const result = await run(argv[0]!, argv.slice(1).map((arg) => arg === checkoutDir ? dir : arg), { cwd, timeout: timeoutMs });
       return { exitCode: 0, output: result.stdout, truncated: false };
     } catch (error) {
       return { exitCode: 1, output: (error as { stderr: string }).stderr, truncated: false };
     }
   };
+  guest.exec = async (argv, opts) => {
+    assert.equal(opts.cwd, checkoutDir);
+    return read(argv, dir, opts.timeoutMs);
+  };
+  if (direct) guest.directExec = (argv, opts) => read(argv, "/", opts.timeoutMs);
   const commit = async () => { await git("add", "-A"); await git("commit", "--allow-empty", "-qm", "commit"); return (await git("rev-parse", "HEAD")).stdout.trim(); };
   return { dir, git, guest, commit, reads: () => reads };
 }
@@ -41,6 +50,14 @@ test("a scratch checkout reports its unborn branch, empty-tree head and untracke
   await writeFile(join(s.dir, "new.txt"), "untracked");
   assert.deepEqual(await gitFacts(s.guest), { head: empty, branch: "main", dirty: true, branches: [] });
   assert.equal(s.reads(), 2);
+});
+
+test("a guest without direct execs reads the checkout by an exec in it", async (t) => {
+  const s = await checkout(t, false);
+  await writeFile(join(s.dir, "file"), "original");
+  const head = await s.commit();
+  assert.deepEqual(await gitFacts(s.guest), { head, branch: "main", dirty: false, branches: [{ name: "main", head, pushedAs: null }] });
+  assert.equal(s.reads(), 1);
 });
 
 test("current and detached HEAD, staged, unstaged and ignored files leave the real index unchanged", async (t) => {

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fakeVm, type WritePhase } from "./fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
-import { loadKvm, qcow2VirtualSizeBytes, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
+import { holdsResume, hooksThenSetup, loadKvm, qcow2VirtualSizeBytes, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
 import { GuestProcesses } from "./processes.ts";
 
 type Status = Awaited<ReturnType<Parameters<typeof reportResume>[0]["status"]>>;
@@ -126,6 +126,72 @@ test("a boot hook whose launch the guest never answers fails the boot at the sam
 	await assert.rejects(runHooks(processes, ["true"], 200), /^Error: Boot hook 1 of 1 did not finish within 0\.2 s, so the boot failed/);
 });
 
+/**
+ * Hooks that each run until the test ends them with an exit code, and the order the hooks and setup started and ended
+ * in. The last line a hook prints is its name.
+ */
+function heldHooks() {
+	const events: string[] = [];
+	const ends = new Map<string, (exitCode: number) => void>();
+	const processes = {
+		launch: async (hook: string) => { events.push(`start ${hook}`); return hook; },
+		status: (pid: string) => new Promise((resolve) => ends.set(pid, (exitCode) => { events.push(`end ${pid}`); resolve({ pid, running: false, output: `${pid}\n`, exitCode }); })),
+	} as unknown as GuestProcesses;
+	const launched = async (hook: string) => { while (!ends.has(hook)) await delay(1); };
+	/** Ends the hook once it started, and lets the boot go on. */
+	const end = async (hook: string, exitCode = 0) => {
+		while (!ends.has(hook)) await delay(1);
+		ends.get(hook)!(exitCode);
+		await delay(1);
+	};
+	let finish!: () => void;
+	const setup = () => {
+		events.push("start setup");
+		return new Promise<void>((resolve) => (finish = () => { events.push("end setup"); resolve(); }));
+	};
+	return { processes, events, end, launched, setup, finishSetup: () => finish() };
+}
+
+test("a template boot's checkout starts once every boot hook but the last ends, and runs beside the last", async () => {
+	const h = heldHooks();
+	const boot = hooksThenSetup(h.processes, ["keep", "dotfiles", "after"], h.setup, true);
+	await h.end("keep");
+	await h.end("dotfiles");
+	await h.launched("after");
+	assert.deepEqual(h.events.slice(0, 4), ["start keep", "end keep", "start dotfiles", "end dotfiles"]);
+	assert.deepEqual(h.events.slice(4).sort(), ["start after", "start setup"], "the checkout starts with the last hook, not after it");
+	await h.end("after");
+	h.finishSetup();
+	await boot;
+	assert.deepEqual(h.events.slice(-2), ["end after", "end setup"]);
+});
+
+test("any other setup starts once every boot hook ends", async () => {
+	const sequential = heldHooks();
+	const boot = hooksThenSetup(sequential.processes, ["dotfiles", "after"], sequential.setup, false);
+	await sequential.end("dotfiles");
+	await sequential.end("after");
+	sequential.finishSetup();
+	await boot;
+	assert.deepEqual(sequential.events, ["start dotfiles", "end dotfiles", "start after", "end after", "start setup", "end setup"]);
+});
+
+test("a boot hook's number counts every hook of the boot, also in a later run of the rest", async (t) => {
+	const stopping = new AbortController();
+	t.after(() => stopping.abort());
+	const processes = new GuestProcesses(fakeVm().vm, stopping.signal);
+	await assert.rejects(runHooks(processes, ["true", "true", "true"], 200, 2), /^Error: Boot hook 3 of 3 did not finish within 0\.2 s/);
+});
+
+test("a repo holds a resume when .nexus/resume reads, holds none when the guest finds no such file, and one that cannot be read counts as held", async () => {
+	const vm = (read: (path: string) => Promise<Buffer>) => ({ fs: { readFile: read } }) as unknown as Parameters<typeof holdsResume>[0];
+	const signal = new AbortController().signal;
+	const asked: string[] = [];
+	assert.equal(await holdsResume(vm(async (path) => { asked.push(path); return Buffer.from("#!/bin/sh\n"); }), "/workspace", signal), true);
+	assert.deepEqual(asked, ["/workspace/repo/.nexus/resume"]);
+	assert.equal(await holdsResume(vm(async (path) => { throw new Error(`failed to read guest file '${path}': file_read_failed: FileNotFound`); }), "/workspace", signal), false);
+	assert.equal(await holdsResume(vm(async () => { throw new Error("file_read_failed: IsDir"); }), "/workspace", signal), true);
+});
 test("the serial console keeps the guest's console and QEMU's own lines, and drops every other debug line", () => {
 	const lines: string[] = [];
 	const log = serialConsole((line) => lines.push(line));
