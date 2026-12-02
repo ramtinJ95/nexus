@@ -33,7 +33,7 @@ import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { pylonLive } from "./live.ts";
 import { gitIdentityOf } from "./project.ts";
-import { freeHeldRoom, wakeShort } from "./placement.ts";
+import { elsewhere, freeHeldRoom, wakeShort } from "./placement.ts";
 import type { HeldFor } from "./placement-model.ts";
 import { pylonCapOf, solo, type People } from "./people.ts";
 import { claudeLaunch } from "./claude-launch.ts";
@@ -126,6 +126,11 @@ export function startLoop(options: LoopOptions): Loop {
 
   const links = new Map<NodeName, Link>();
   const followers: Promise<void>[] = [];
+  /**
+   * Counts the pylon saves of every node's ticks and the events every node reports, either of which may start, pause or
+   * delete a pylon, so a pass reads again what runs on the other nodes once it moved.
+   */
+  let moves = 0;
   function followProbe(probe: ProbeClient) {
     const stored = registry.nodes.node(probe.node);
     if (stored === undefined) throw new Error(`probe for ${probe.node}, which the registry does not know`);
@@ -196,6 +201,9 @@ export function startLoop(options: LoopOptions): Loop {
 
   async function pass(node: NodeName, link: Link) {
     registry.threads.pruneSessions();
+    // What runs on the other nodes, which the node's waiting pylons count against their owners' caps, kept while nothing moved.
+    const others = elsewhere(registry, node);
+    let othersAt = moves;
     for (const thread of freeHeldRoom(registry, node)) log(`${thread}: its review no longer holds its pylon up, since ${node} needs the room`);
     const seen = observation(node);
     const present = [...seen?.pylons.map((p) => p.pylonId) ?? [], ...seen?.previewRoutes.map((r) => r.pylonId) ?? []];
@@ -239,13 +247,18 @@ export function startLoop(options: LoopOptions): Loop {
             registry.threads.requestDiskDelete(pylonId, thread.id);
           }
           registry.threads.savePylon(p);
+          moves++;
         },
         // A thread retention purged during the tick keeps the phase the tick began with.
         desired: () => { const now = registry.threads.thread(found.thread); return now === undefined ? pylon.desired : desiredPhase(now, registry.now()); },
         sealedBoot: () => registry.threads.sealedBoot(pylonId),
         // A wake for reading is Nexus's own short boot to read usage, which the usage backfill weighs for room itself.
         noRoom: (observation) => {
-          const short = wakeShort(registry, stored, observation, pylon.desired === "reading" || !people.shared ? null : { cap: pylonCapOf(people, thread.owner) });
+          if (othersAt !== moves) {
+            others.forget();
+            othersAt = moves;
+          }
+          const short = wakeShort(registry, stored, observation, pylon.desired === "reading" || !people.shared ? null : { cap: pylonCapOf(people, thread.owner) }, others);
           heldFor = short?.for ?? null;
           return short?.why ?? null;
         },
@@ -354,6 +367,7 @@ export function startLoop(options: LoopOptions): Loop {
           if (event.type === "session-event") registry.threads.reportSession(node, event.report);
           const writes = ingest(event, node, known, registry.now(), new Set([...known.keys()].filter((id) => !listed.has(id))), counts);
           registry.threads.ingested(current === last ? null : current, writes);
+          moves++;
           link.last = current;
           for (const w of writes) if (w.record === "sessions" || w.record === "sessions-paused") listed.add(w.pylonId);
           reconcilePreviews(node, current, event.type === "snapshot" ? event.observation.pylons : event.type === "pylon" ? [event.pylon] : []);
