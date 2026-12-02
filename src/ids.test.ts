@@ -5,7 +5,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   checkpointId, isArtifactId, isCheckpointId, isItemId, isNodeName, isPipelineRequestId, isPortableArtifactId, isPylonId,
-  bundleIdFrom, imageIdFrom, isBundleId, isImageId, isTemplateId, itemIdFrom, newItemId, templateIdFrom, newThreadId, pylonIdOf, requestIds, shutdownCheckpointId, threadOfPylon, type ItemId, type ThreadId,
+  bundleIdFrom, isBundleId, itemIdFrom, newItemId, newThreadId, pylonIdOf, requestIds, shutdownCheckpointId, threadOfPylon, type ItemId, type ThreadId,
 } from "./ids.ts";
 import { nodeNameSchema, pylonIdSchema } from "./protocol/fields.ts";
 
@@ -70,9 +70,6 @@ test("minted IDs are the strings their callers used to build", () => {
   assert.equal(threadOfPylon(pylonIdOf(thread)), thread);
   assert.equal(itemIdFrom("plan:th-1:abc:01"), `it-${createHash("sha256").update("plan:th-1:abc:01").digest("hex").slice(0, 12)}`);
   const digest = createHash("sha256").update("recipe").digest("hex");
-  assert.equal(imageIdFrom(digest), `img-${digest.slice(0, 12)}`);
-  assert.equal(templateIdFrom(digest), `tpl-${digest.slice(0, 12)}`);
-  assert.ok(isImageId(imageIdFrom(digest)) && isTemplateId(templateIdFrom(digest)));
   assert.equal(bundleIdFrom(digest), `bnd-${digest.slice(0, 12)}`);
   assert.ok(isBundleId(bundleIdFrom(digest)) && isPortableArtifactId(bundleIdFrom(digest)), "a bundle moves between nodes as images and templates do");
   assert.ok(!isBundleId("bnd-0123456789ab/..") && !isBundleId("bnd-0123456789AB"), "a bundle ID names one directory of the store");

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { maxRecordBytes, parseRecord, readTranscript, readTranscriptImage, transcriptStart as start, usageLimitStop, type ClaudeEntry, type TranscriptCursor } from "./claude-transcript.ts";
+import { errorStop, maxRecordBytes, parseRecord, readTranscript, readTranscriptImage, transcriptStart as start, type ClaudeEntry, type TranscriptCursor } from "./claude-transcript.ts";
 import { usageLimitText } from "../contract/threads.ts";
 import { localPipes } from "../backends/fake-guest.ts";
 import type { ByteStream } from "../protocol/streams.ts";
@@ -375,23 +375,24 @@ test("a session stopped on its usage limit while the newest entry, bookkeeping a
   const turn: ClaudeEntry = { kind: "turn", at: 6, durationMs: 100 };
   const prompt: ClaudeEntry = { kind: "prompt", at: 7, text: "continue", from: "person" };
   const queue: ClaudeEntry = { kind: "queue", at: 7, op: "enqueue", text: "continue" };
-  assert.deepEqual(usageLimitStop([prompt, stop]), { stoppedAt: 5, resetsAt: 9000 });
-  assert.deepEqual(usageLimitStop([stop, turn, queue]), { stoppedAt: 5, resetsAt: 9000 });
-  assert.equal(usageLimitStop([stop, turn, prompt]), null);
-  assert.equal(usageLimitStop([stop, { kind: "notice", at: 8, tone: "error", text: "API Error: 529 Overloaded" }]), null);
-  assert.equal(usageLimitStop([turn]), null);
-  assert.equal(usageLimitStop([]), null);
+  const overloaded: ClaudeEntry = { kind: "notice", at: 8, tone: "error", text: "API Error: 529 Overloaded" };
+  assert.equal(errorStop([prompt, stop]), stop);
+  assert.equal(errorStop([stop, turn, queue]), stop);
+  assert.equal(errorStop([stop, turn, prompt]), null);
+  assert.equal(errorStop([stop, overloaded]), overloaded, "a later error that is no usage limit ends the stop");
+  assert.equal(errorStop([turn]), null);
+  assert.equal(errorStop([]), null);
 });
 
 test("Claude Code's own continue after the reset is a prompt from Claude Code, which ends the stop", async () => {
   const session = (await readFile(new URL("../fixtures/claude-usage-limit-session.jsonl", import.meta.url), "utf8")).split("\n").filter((line) => line !== "");
   const entries = session.flatMap(parseRecord);
   assert.deepEqual(entries.at(-1), { kind: "prompt", at: Date.parse("2026-10-26T05:55:36.839Z"), from: "other", text: "Your claude.ai usage limit has reset. Continue the task you were working on when the limit was reached; do not repeat work that is already complete." });
-  assert.equal(usageLimitStop(entries), null);
+  assert.equal(errorStop(entries), null);
   const stopped = session.slice(0, 3).flatMap(parseRecord);
   assert.deepEqual(stopped.map((e) => e.kind), ["notice", "notice", "turn"]);
   assert.deepEqual(stopped[1], { kind: "notice", at: Date.parse("2026-10-26T05:51:36.706Z"), tone: "info", text: "Usage limit reached · continuing automatically at 5:54am · esc to cancel" });
-  assert.deepEqual(usageLimitStop(stopped), { stoppedAt: Date.parse("2026-10-26T05:51:36.702Z"), resetsAt: 1792994043000 });
+  assert.deepEqual([errorStop(stopped)?.at, errorStop(stopped)?.usageLimit], [Date.parse("2026-10-26T05:51:36.702Z"), { resetsAt: 1792994043000 }]);
 });
 
 test("a usage limit's text names its reset in UTC, with its date when more than a day away, and says once it passed", () => {
