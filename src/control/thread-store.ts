@@ -61,6 +61,9 @@ export type AppendEvent = (kind: EventKind, thread: ThreadId | null, payload: Re
  * check thread has. A thread's start gives it a conversation ID or a Claude worker, never both.
  */
 export type ThreadAgent = { kind: "harness"; conversationId: string } | { kind: "claude"; worker: ClaudeWorker } | { kind: "none" };
+/** The thread's agent: its Claude worker if it has one, or else its harness conversation. */
+export const agentOf = (t: Pick<Thread, "conversationId">, worker: ClaudeWorker | undefined): ThreadAgent =>
+  worker !== undefined ? { kind: "claude", worker } : t.conversationId !== null ? { kind: "harness", conversationId: t.conversationId } : { kind: "none" };
 
 /** What the registry keeps of a pylon. The desired phase is derived from its thread on every tick. */
 export type StoredPylon = Omit<PylonRecord, "desired" | "thread"> & { thread: ThreadId };
@@ -145,8 +148,12 @@ function pylonRow(r: Row): StoredPylon {
 
 /** A feature with per-thread state the core consults or keeps in step, registered before start(). */
 export interface ThreadParticipant {
-  /** What of the feature's waits on the person for the thread, which makes its attention a decision. */
-  needs?(thread: ThreadId): Need[];
+  /**
+   * What of the feature's waits on the person for each of `threads` it has any for, which makes their attention a
+   * decision, in one read for all of them. `loaded` holds those the caller read already, so a feature that reads a
+   * thread does not read it again.
+   */
+  needs?(threads: readonly ThreadId[], loaded: ReadonlyMap<ThreadId, Thread>): ReadonlyMap<ThreadId, readonly Need[]>;
   /**
    * When the feature began to expect a message to each of `threads` it waits to message, and until when, so their
    * pylons stay up for it. Only a pylon that was up when the wait began is held.
@@ -417,7 +424,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     const deleteFailed = p?.failed != null && p.attempts.last?.job === "delete" && p.attempts.count >= maxAttempts;
     const failed = deleteFailed || t.status !== "archived" && (p?.failed != null || workerFailed(id));
     const attention = attentionOf({
-      failed, parked: old?.parked === 1, lastReplyAt: t.lastReplyAt, seenAt: t.seenAt, working: t.working, waiting: t.sessionWaiting === true, needs: needs(id), limited: t.usageLimit !== undefined,
+      failed, parked: old?.parked === 1, lastReplyAt: t.lastReplyAt, seenAt: t.seenAt, working: t.working, waiting: t.sessionWaiting === true, needs: needs(t), limited: t.usageLimit !== undefined,
       bootHeld: bootHolds.get(t.pylonId)?.shown === true,
     });
     if ((old?.attention ?? null) === attention) return;
@@ -561,13 +568,27 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
 
   /**
    * What waits on the person for the thread. A review that asks about its holds has its question's need, which shows the
-   * review too. A death Nexus left to the person waits only while it stands: a turn that started since ended it.
+   * review too. A death Nexus left to the person waits only while it stands: a turn that started since ended it. Given
+   * the thread rather than its ID, the participants read it from there.
    */
-  function needs(thread: ThreadId): Need[] {
-    const resume = claude.claudeResume(thread);
-    const died = resume?.state === "person" && claudeStops([thread]).get(thread)?.turnDied?.at === resume.turn;
-    const all = [...participants.flatMap((p) => p.needs?.(thread) ?? []), ...died ? [{ kind: "resume" as const, why: resume.why, since: resume.turn }] : []];
-    return all.filter((n) => n.kind !== "review" || !all.some((q) => q.kind === "question" && q.question.kind === "holds" && q.question.holds.review === n.review));
+  function needs(of: ThreadId | Thread): Need[] {
+    return needsOf([of]).get(typeof of === "string" ? of : of.id)!;
+  }
+  /** What waits on the person for each of `threads`, as needs() reads it, in one read of each feature for all of them. */
+  function needsOf(threads: readonly (ThreadId | Thread)[]): Map<ThreadId, Need[]> {
+    const ids = threads.map((of) => typeof of === "string" ? of : of.id);
+    const loaded = new Map(threads.flatMap((of) => typeof of === "string" ? [] : [[of.id, of] as const]));
+    const resumes = claude.claudeResumes(ids);
+    // Only a resume left to the person reads how the turn stopped, as each write that updates attention reads needs.
+    const left = ids.filter((id) => resumes.get(id)?.state === "person");
+    const stops = left.length === 0 ? new Map<ThreadId, ClaudeStop>() : claudeStops(left);
+    const features = participants.flatMap((p) => p.needs === undefined ? [] : [p.needs(ids, loaded)]);
+    return new Map(ids.map((thread) => {
+      const resume = resumes.get(thread);
+      const died = resume?.state === "person" && stops.get(thread)?.turnDied?.at === resume.turn;
+      const all = [...features.flatMap((f) => f.get(thread) ?? []), ...died ? [{ kind: "resume" as const, why: resume.why, since: resume.turn }] : []];
+      return [thread, all.filter((n) => n.kind !== "review" || !all.some((q) => q.kind === "question" && q.question.kind === "holds" && q.question.holds.review === n.review))];
+    }));
   }
 
   return {
@@ -601,6 +622,9 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     /** Keeps the newest 10,000 events, so a cursor from before them expires. */
     retainEvents() { sql("DELETE FROM events WHERE id <= (SELECT max(id) FROM events) - 10000").run(); },
     attention: (id: ThreadId): Attention => (sql("SELECT attention FROM thread_attention WHERE thread = ?").get(id)?.attention ?? null) as Attention,
+    /** The attention of each of `threads` that has one stored, in one read. */
+    attentions: (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, Attention> => new Map(sql("SELECT thread, attention FROM thread_attention WHERE thread IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(threads)).map((r) => [r.thread as ThreadId, (r.attention ?? null) as Attention])),
     holdBoot,
     /** The planner's hold on the pylon's boot or wake, as the last pass over it left it. */
     bootHold(pylonId: PylonId): BootHold | undefined {
@@ -617,10 +641,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       });
     },
     needs,
-    agent(t: Pick<Thread, "id" | "conversationId">): ThreadAgent {
-      const worker = claude.claudeWorker(t.id);
-      return worker !== undefined ? { kind: "claude", worker } : t.conversationId !== null ? { kind: "harness", conversationId: t.conversationId } : { kind: "none" };
-    },
+    needsOf,
+    agent: (t: Pick<Thread, "id" | "conversationId">): ThreadAgent => agentOf(t, claude.claudeWorker(t.id)),
     /** Records, before an archive's settle sends the delete of its disk, that the pylon's disk is going. */
     requestDiskDelete(pylonId: PylonId, thread: ThreadId) {
       sql("INSERT OR IGNORE INTO disk_cleanups (pylon, thread, requested_at) VALUES (?, ?, ?)").run(pylonId, thread, clock());

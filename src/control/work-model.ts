@@ -51,12 +51,12 @@ export type PersonNeed = Need | { kind: "disk"; since: number } | { kind: "threa
 export function personNeeds(registry: Pick<Registry, "threads">, t: Thread, now: number): PersonNeed[] {
   if (t.status === "archived") {
     const disk: PersonNeed[] = settleStuck(t, now) ? [{ kind: "disk", since: t.archivedAt! + archivedDiskMs }] : [];
-    return [...disk, ...registry.threads.needs(t.id).filter((n) => n.kind === "unreviewed")];
+    return [...disk, ...registry.threads.needs(t).filter((n) => n.kind === "unreviewed")];
   }
   if (!isOpenStatus(t.status)) return [];
   const attention = registry.threads.attention(t.id);
   const stuck = attention === "failed" || attention === "parked" || attention === "limited" || attention === "boot-held" ? attention : attention !== "decision" && attention !== "died" && t.sessionWaiting === true ? "waiting" : null;
-  const own: PersonNeed[] = [...registry.threads.needs(t.id)];
+  const own: PersonNeed[] = [...registry.threads.needs(t)];
   if (stuck !== null) own.push({ kind: "thread", attention: stuck, since: (stuck === "boot-held" ? registry.threads.bootHold(t.pylonId)?.since : t.usageLimit?.stoppedAt) ?? Math.max(t.createdAt, t.lastAgentActivityAt) });
   return own;
 }

@@ -88,6 +88,9 @@ export function openDb(path: string) {
         const stored = (k: string | number) => (sql(`SELECT record FROM ${table} WHERE ${key} = ?`).get(k)?.record ?? null) as string | null;
         return {
           get: (k: string | number): R | null => jsonOrNull<R>(stored(k)),
+          /** The records stored under `keys`, by key, in one read. A key with none has no entry. */
+          many: <K extends string | number>(keys: readonly K[]): Map<K, R> => new Map(sql(`SELECT ${key} AS k, record FROM ${table} WHERE ${key} IN (SELECT value FROM json_each(?))`)
+            .all(JSON.stringify(keys)).map((r) => [r.k as K, json<R>(r.record)])),
           save(k: string | number, record: R) {
             sql(`INSERT INTO ${table} (${key}, record) VALUES (?, ?) ON CONFLICT (${key}) DO UPDATE SET record = excluded.record`).run(k, JSON.stringify(record));
           },

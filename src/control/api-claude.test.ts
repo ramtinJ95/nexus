@@ -328,8 +328,8 @@ test("a Claude worker thread's page stream shows new entries during a turn, read
   const frame = async (pattern: RegExp, what: string) => {
     for (;;) {
       const next = await stream.next();
-      assert.ok(next.convo !== undefined || next.grow !== undefined || next.shows !== undefined, what);
-      if (next.convo !== undefined && pattern.test(next.convo)) return next.convo as string;
+      assert.ok(next.convo !== undefined || next.splice !== undefined || next.grow !== undefined || next.shows !== undefined, what);
+      if (pattern.test(sentOf(next) ?? "")) return sentOf(next)!;
     }
   };
   assert.match(await frame(/Do these steps one at a time/, "the read a watch starts with"), /Claude Code · claude-opus-5-5/);
@@ -355,6 +355,9 @@ test("a Claude worker thread's page stream shows new entries during a turn, read
   assert.equal(s.streams.length, ended, "the reads stop with the turn");
 });
 
+/** What a page stream's frame sends of the conversation: the region whole, or the blocks that replace its last ones. */
+const sentOf = (frame: { convo?: string; splice?: [number, string] }): string | undefined => frame.convo ?? frame.splice?.[1];
+
 /** The page's conversation region: its opening tag's watermark and named view, and whether it holds a rendering. */
 async function convoRegion(s: Awaited<ReturnType<typeof withClaude>>, query = "") {
   const html = (await s.raw(`/threads/${s.thread.id}${query}`)).body.toString();
@@ -373,7 +376,7 @@ test("a poll of a Claude worker's streaming page names the view its stream shows
     for (;;) {
       const next = await stream.next();
       shows = next.shows ?? shows;
-      if (next.convo !== undefined && pattern.test(next.convo)) return;
+      if (pattern.test(sentOf(next) ?? "")) return;
     }
   };
   await frame(/Do these steps one at a time/);
@@ -414,7 +417,7 @@ test("a Claude worker's page names no reply watermark until the transcript holds
       if (until(next)) return;
     }
   };
-  await frame((next) => /Do these steps one at a time/.test(next.convo ?? ""));
+  await frame((next) => /Do these steps one at a time/.test(sentOf(next) ?? ""));
   let sequence = 0;
   const report = (kind: "session.turn-started" | "session.turn-ended") => s.registry.threads.reportSession(node, { sequence: ++sequence, pylon: s.thread.pylonId, time: Date.now(), event: { kind, session: claudeSession } });
   report("session.turn-started");
@@ -435,7 +438,7 @@ test("a Claude worker's page names no reply watermark until the transcript holds
   assert.equal(ended.named, shows, "the stream shows the turn's end, and the poll names that view");
   assert.equal(ended.replyAt, "", "but the read that brings the reply has not been stored, so no watermark");
   read.resolve();
-  await frame((next) => /The subagent reported 1 line/.test(next.convo ?? ""));
+  await frame((next) => /The subagent reported 1 line/.test(sentOf(next) ?? ""));
   assert.deepEqual(await convoRegion(s, "?streaming=1"), { replyAt: String(s.registry.threads.thread(s.thread.id)!.lastReplyAt), named: shows, inside: "" });
 });
 
@@ -454,7 +457,7 @@ test("a Claude worker's page names no reply watermark while the reads after the 
   const stream = s.events(`/threads/${s.thread.id}/stream`);
   t.after(() => stream.close());
   const frame = async (pattern: RegExp) => {
-    for (let next = await stream.next(); !pattern.test(next.convo ?? ""); next = await stream.next());
+    for (let next = await stream.next(); !pattern.test(sentOf(next) ?? ""); next = await stream.next());
   };
   await frame(/Do these steps one at a time/);
   await s.call("GET", `/v1/threads/${s.thread.id}/conversation`);
@@ -479,7 +482,7 @@ test("a Claude worker's page stream sends nothing while its conversation is unch
   await writeFile(s.transcript, fixture.slice(0, 22).join(""));
   const stream = s.events(`/threads/${s.thread.id}/stream`);
   t.after(() => stream.close());
-  for (let next = await stream.next(); !/Do these steps one at a time/.test(next.convo ?? ""); next = await stream.next());
+  for (let next = await stream.next(); !/Do these steps one at a time/.test(sentOf(next) ?? ""); next = await stream.next());
   for (let pings = 0; pings < 4; pings++) t.mock.timers.tick(15_000);
   assert.match((await convoRegion(s)).inside, /started <time [^>]*data-ago>1 min ago<\/time>/, "a minute on, a render says so");
 
@@ -487,7 +490,7 @@ test("a Claude worker's page stream sends nothing while its conversation is unch
   // No turn runs, so the event's read is the only change the stream can show.
   s.registry.threads.reportSession(node, { sequence: 1, pylon: s.thread.pylonId, time: Date.now(), event: { kind: "session.turn-ended", session: claudeSession } });
   t.mock.timers.tick(1_000);
-  assert.match((await stream.next()).convo, /<span class="t-name">Write<\/span>/, "the first frame after the pings is the read's, not one for the age");
+  assert.match(sentOf(await stream.next()) ?? "", /<span class="t-name">Write<\/span>/, "the first frame after the pings is the read's, not one for the age");
 });
 
 test("two page streams of one Claude worker render each new view once between them", async (t) => {
@@ -498,7 +501,7 @@ test("two page streams of one Claude worker render each new view once between th
   const frame = async (stream: (typeof streams)[number], pattern: RegExp) => {
     for (;;) {
       const next = await stream.next();
-      if (next.convo !== undefined && pattern.test(next.convo)) return next;
+      if (pattern.test(sentOf(next) ?? "")) return next;
     }
   };
   for (const stream of streams) await frame(stream, /Do these steps one at a time/);

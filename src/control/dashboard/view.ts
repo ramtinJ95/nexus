@@ -146,3 +146,12 @@ export const short = (commit: string) => html`<code title="${commit}">${commit.s
 /** The attribute and the inside of an element that grows in place while the run streams, as contract.ts `grow` says. */
 export const growing = new Html(` ${grow.attr}`);
 export const grows = (inside: Part) => html`${new Html(grow.open)}${inside}${new Html(grow.close)}`;
+
+/** `make`'s value for `key`, kept among the `limit` keys of `kept` most recently asked for. */
+export function keep<V>(kept: Map<string, V>, limit: number, key: string, make: () => V): V {
+  const value = kept.get(key) ?? make();
+  kept.delete(key);
+  kept.set(key, value);
+  if (kept.size > limit) kept.delete(kept.keys().next().value!);
+  return value;
+}

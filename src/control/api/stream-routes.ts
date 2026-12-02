@@ -1,5 +1,5 @@
 import { HttpError } from "../http-error.ts";
-import { eventCursor, eventKinds, type EventFilter } from "../events.ts";
+import { eventCursor, eventKinds, eventMatches, type EventFilter } from "../events.ts";
 import { ok, on, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
 import { streamRoutes as routes } from "../../contract/streams.ts";
@@ -16,7 +16,8 @@ export function streamRoutes(kit: ApiKit): readonly RouteEntry[] {
       const read = (from: string) => registry.threads.eventBatch(from, filter);
       const first = read(since);
       if (!query.follow) return ok(first.events);
-      return { stream: (res) => followEvents(res, caller, first, read) };
+      // Every kind, so each batch moves the watermark past the events the filter leaves out.
+      return { stream: (res) => followEvents(res, caller, first, read, (onEvents) => registry.threads.followEvents(eventKinds, onEvents), (event) => eventMatches(filter, event)) };
     }),
     on(routes.threadEvents, anyAllowed, ({ thread: id }, { caller }) => {
       const t = thread(id, { status: "kept", agent: "harness" });
