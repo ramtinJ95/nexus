@@ -194,13 +194,14 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
   }
 
   /**
-   * Whether `node` holds `bundle` for good: it listed the bundle in its last snapshot, and a pylon there whose thread is
-   * not deleted names it. The start that saved that pylon put the bundle under the node's bundle gate, which held the
+   * Whether `node` holds `bundle` for good: it is online and listed the bundle in its last snapshot, and a pylon there
+   * whose thread is not deleted names it. An offline node's snapshot is stale, and its bundle may have gone meanwhile. The start that saved that pylon put the bundle under the node's bundle gate, which held the
    * probe against any drop in flight, and a cleanup drops no bundle a pylon names, so no drop sent before or since
    * removes it. Called under the node's bundle gate.
    */
   function bundleHeld(node: NodeName, bundle: FrozenBundle): boolean {
-    if (registry.nodes.node(node)?.observation?.artifacts.includes(bundle.id) !== true) return false;
+    const record = registry.nodes.node(node);
+    if (record?.state !== "online" || record.observation?.artifacts.includes(bundle.id) !== true) return false;
     return registry.threads.pylonsWithStatusOn(node).some(({ pylon, status }) => status !== "deleted"
       && pylon.boot.ownerSetup?.bundle?.id === bundle.id && pylon.boot.ownerSetup.bundle.sha256 === bundle.sha256);
   }
@@ -308,7 +309,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       releaseBundles();
       // Once the handoff has settled, so the probe forgets what it sent rather than receive it after, and before the start
       // settles, so a retry of a queued start, which reuses its pylon ID, never hands values this forget would drop.
-      if (!saved && handoff !== null) await handoff.then(() => owners!.forget(node, pylonId));
+      if (!saved && handoff !== null) await handoff.catch(() => {}).then(() => owners!.forget(node, pylonId));
     }
   };
 }

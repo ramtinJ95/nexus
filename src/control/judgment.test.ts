@@ -31,7 +31,7 @@ const bundleId = "bnd-0123456789ab" as const;
 function bundleOwners(registry: () => Registry, options: { held: boolean; refuse?: string }) {
   const puts: { node: NodeName; pylonNode: NodeName | undefined }[] = [];
   const owners = {
-    heldBundle: async (person: Person, id: string) => options.held && person === alice && id === bundleId ? { id: bundleId, sha256: "b".repeat(64), archive: Buffer.from("gz") } : null,
+    heldBundle: async (person: Person, id: string) => options.held && person === alice && id === bundleId ? { id: bundleId, sha256: "b".repeat(64) } : null,
     async putBundle(node: NodeName) {
       puts.push({ node, pylonNode: registry().threads.storedThreads({}).map((t) => registry().threads.pylon(t.pylonId)!).find((p) => p.boot.ownerSetup !== undefined)?.node });
       if (options.refuse !== undefined) throw new Error(options.refuse);

@@ -131,9 +131,10 @@ export function setupStore(dir: string): SetupStore {
       return held === null ? null : { bundle: JSON.parse((await gunzip(held)).toString("utf8")) as SetupBundle, bytes: held.length, sha256: sha256Of(held) };
     },
     async putBundle(person, bundle, id) {
-      // Compressed before the write lock, so the person's starts read their setup meanwhile. The same bundle compresses
-      // to the same archive, so a put that finds it written meanwhile keeps the one there.
-      const known = await archive(person, id);
+      // Compressed outside the lock, so the person's starts read their setup meanwhile. The same bundle compresses to the
+      // same archive, so a put that finds it written meanwhile keeps the one there. Checked under the read lock, so a
+      // sync dropping the archive is never seen halfway, which would answer for an archive about to go.
+      const known = await locks.read(person, () => archive(person, id));
       if (known !== null) return { bytes: known.length };
       const gz = await gzip(JSON.stringify(canonicalBundle(bundle)));
       return locks.write(person, async () => {

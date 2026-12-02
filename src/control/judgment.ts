@@ -112,8 +112,8 @@ export interface Facts {
 
 type Move = { to: NodeName; weighed: Weighed[] } | { refused: string };
 /**
- * The owner's bundle a pylon boots with, which a move must bring to the new node: with its archive when the control
- * plane holds it, which it does while the owner's setup names it. Null for a pylon with no bundle.
+ * The owner's bundle a pylon boots with, which a move must bring to the new node: `held` when the control plane holds
+ * it, which it does while the owner's setup names it, and whose archive the put reads. Null for a pylon with no bundle.
  */
 type Carried = { id: BundleId; person: Person; held: Awaited<ReturnType<BundleDelivery["heldBundle"]>> } | null;
 

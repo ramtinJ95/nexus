@@ -1,7 +1,7 @@
 /**
  * The reconcile loop. It follows every node's observe stream, folds each event into the registry, and ticks
- * every pylon on a node after each event and at each poll, every 5 seconds. Each pass first moves the node's template builds along
- * (template-builds.ts).
+ * every pylon on a node after each event and at each poll, every 5 seconds. Each pass then moves the node's template builds along
+ * (template-builds.ts), after its pylons, so a start's spawn never waits behind a build.
  *
  * Each node has one pass at a time. A pass that is asked for while one runs is coalesced into a single
  * pass after it, so no two ticks of the same pylon overlap and a slow probe holds up only its own node.

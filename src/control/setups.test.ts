@@ -93,3 +93,18 @@ test("a start's read during a sync sees the setup from before it or after it, ne
   assert.equal(await store.bundleArchive(alice, id1), null);
   assert.notEqual(await store.bundleArchive(alice, id2), null);
 });
+
+test("a put of a bundle a sync is dropping meanwhile waits for the sync and writes the archive again, so a sync naming it then is stored", async () => {
+  const store = setupStore(join(dir, randomUUID()));
+  const [b1, b2] = [{ plugins: [], skills: ["one"], files: [] }, { plugins: [], skills: ["two"], files: [] }];
+  const [id1, id2] = [bundleIdOf(b1), bundleIdOf(b2)];
+  const ref = (id: typeof id1) => ({ id, plugins: [], skills: [], leftOut: [], bytes: 0, sha256: id.repeat(4) });
+  await store.putBundle(alice, b1, id1);
+  await store.sync(alice, { files: [], leftOut: [], bundle: ref(id1) }, 0);
+  await store.putBundle(alice, b2, id2);
+  // The sync naming the first bundle drops the second, while the person's next put of the second runs beside it.
+  await Promise.all([store.sync(alice, { files: [], leftOut: [], bundle: ref(id1) }, 1), store.putBundle(alice, b2, id2)]);
+  assert.notEqual(await store.bundleArchive(alice, id2), null, "the put came after the drop, so the archive is there");
+  await store.sync(alice, { files: [], leftOut: [], bundle: ref(id2) }, 2);
+  assert.equal((await store.frozen(alice)).bundle?.id, id2);
+});

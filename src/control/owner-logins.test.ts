@@ -667,3 +667,39 @@ test("a handoff one of whose puts fails ends only once every other put of it set
   assert.deepEqual(landed.sort(), [ownerGrants.chatgpt.name, ownerGrants.github.name].sort(), "the other puts landed before the handoff ended");
   assert.match(logged.join("\n"), /handing bob@example\.com's logins to pylon-th-000000000001 on n1 failed: HTTP 503/);
 });
+
+test("a GitHub logout while a pass reads the owner's logins is not undone by that read, so the pylon ends on the signed-out stand-in", async (t) => {
+  const node = "n1" as NodeName;
+  const pylonId = "pylon-th-000000000001" as PylonId;
+  const githubPuts: string[] = [];
+  let loggedOut = false;
+  const reading = Promise.withResolvers<void>();
+  let blocked: Promise<void> | null = reading.promise;
+  const read = Promise.withResolvers<void>();
+  const owners = ownerLogins({
+    registry: threadsOf([{ pylon: { pylonId, boot: { network: { secrets: Object.values(ownerGrants) } } }, thread: { status: "active", owner: bob } }]),
+    logins: {
+      async owned() {
+        // The first read takes what is stored before the logout, and lands only after it.
+        const github = loggedOut ? undefined : { token: bobGithub, identity: bobIdentity };
+        if (blocked !== null) { const wait = blocked; blocked = null; read.resolve(); await wait; }
+        return { claude: bobClaude, ...github === undefined ? {} : { github }, chatgpt: "made-up", hosts: [], secrets: [] };
+      },
+      chatgpt: () => ({}) as never, refreshGithubApp: async () => ({ kind: "unchanged" as const }),
+    },
+    setups: noSetups,
+    probes: new Map([[node, {
+      async putPylonSecret(_pylon: PylonId, name: string, value: string) { if (name === ownerGrants.github.name) githubPuts.push(value); },
+      async putBundle() {}, async dropPylonSecrets() {},
+    }]]),
+    log: () => {},
+  });
+  t.after(() => owners.close());
+  owners.observed(node, { probeBootId: "b1", pylons: [{ pylonId, phase: "running", bootedAt: "2027-01-01T00:00:00Z" } as NodeObservation["pylons"][number]] });
+  await read.promise;
+  loggedOut = true;
+  owners.githubChanged(bob);
+  reading.resolve();
+  await owners.close();
+  assert.deepEqual(githubPuts, [githubSignedOut], "the read from before the logout hands nothing, and the rerun hands the stand-in");
+});

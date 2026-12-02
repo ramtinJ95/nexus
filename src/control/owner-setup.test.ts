@@ -172,9 +172,12 @@ test("a start whose bundle put fails lets go of its node's bundles", async (t) =
   drop!();
 });
 
-/** The node's snapshot as a shared install's test starts with, listing `artifacts` beside the image. */
-const listing = (s: Awaited<ReturnType<typeof shared>>, artifacts: readonly string[]) =>
-  s.registry.threads.ingested(testObservation(node, { artifacts: [image.id as ImageId, ...artifacts as BundleId[]], grants: { secrets: ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN"], gitSsh: true } }), []);
+/** The node online, its snapshot as a shared install's test starts with, listing `artifacts` beside the image. */
+function listing(s: Awaited<ReturnType<typeof shared>>, artifacts: readonly string[]) {
+  const observation = testObservation(node, { artifacts: [image.id as ImageId, ...artifacts as BundleId[]], grants: { secrets: ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN"], gitSsh: true } });
+  s.registry.threads.apply({ record: "node", node, state: "online", capacity: observation.capacity });
+  s.registry.threads.ingested(observation, []);
+}
 
 test("a start on a node that lists alice's bundle and runs a pylon naming it sends no second copy and reads no archive, and one after those pylons are deleted puts it again", async (t) => {
   const s = await shared(t);
@@ -244,4 +247,17 @@ test("a start whose bundle a sync dropped meanwhile is refused, naming the bundl
   assert.equal(refused.status, 409);
   assert.match(refused.body.error, new RegExp(`^bundle ${id} of ${alice}, .* is no longer kept by Nexus, as ${alice} synced another setup meanwhile. Start again`));
   assert.equal(s.bundles.length, 0);
+});
+
+test("a start on a node gone offline puts alice's bundle though its last snapshot listed it, since the node may have lost it meanwhile", async (t) => {
+  const s = await shared(t);
+  const id = await syncBundle(s);
+  await s.start(tailnet.alice);
+  listing(s, [id]);
+  await s.start(tailnet.alice);
+  assert.equal(s.bundles.length, 1, "online, listing it, with a pylon naming it: no second copy");
+  s.registry.nodes.markOffline(node);
+  assert.deepEqual(s.registry.nodes.node(node)?.observation?.artifacts.includes(id as BundleId), true, "the offline node keeps its stale snapshot");
+  await s.start(tailnet.alice);
+  assert.equal(s.bundles.length, 2, "the put goes to the probe, which answers for the node as it is now");
 });

@@ -261,6 +261,9 @@ export function ownerLogins(options: {
         log(`${thread.owner}'s logins for ${pylonId} could not be read: ${(err as Error).message}`);
         return;
       }
+      // A change while the read ran asked for another run, and what was read before it, such as a GitHub login since
+      // logged out, must neither be handed nor undo githubChanged.
+      if ((changes.get(thread.owner) ?? 0) !== change) return;
       if (owned.github !== undefined) githubCleared.delete(thread.owner);
       const names = ownerGrantNames(pylon);
       // A handoff that lacked a login is handed again once the owner stores one, so it still reaches the pylon.
