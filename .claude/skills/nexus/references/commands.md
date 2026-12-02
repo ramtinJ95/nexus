@@ -1,0 +1,109 @@
+# Nexus CLI Reference
+
+Authoritative source: `src/cli/commands/` and `docs/cli.md`. Run `nexus <command> --help` or `nexus help <group>` (`project`, `image`, `item`, `session`) for installed usage.
+
+## Global Flags & Config
+
+Global flags work before or after any command name. Precedence per setting is Flag → Env → Config file → Default:
+
+| Setting | Flag | Env | Config key | Default |
+|---|---|---|---|---|
+| Control plane URL (`http://` or `https://`) | `--url URL` | `NEXUS_URL` | `"url"` | Required (exits 64; run `nexus connect <host>`) |
+| SOCKS5 proxy (`HOST:PORT` or `none`) | `--socks VALUE` | `NEXUS_SOCKS` | `"socks"` | Direct |
+| Idle timeout (whole seconds, `1`–`3600`) | `--timeout SEC` | `NEXUS_TIMEOUT` | `"timeout"` | `30` (120s for pylon waits; ≥30s for streams/terminals) |
+| Structured JSON output | `--json` | — | — | Plain text (`cat` writes raw bytes only) |
+
+- **Config file**: `$XDG_CONFIG_HOME/nexus/cli.json` (when absolute and present, or when `~/.config/nexus/cli.json` is absent), else `~/.config/nexus/cli.json` (mode `0600`). Accepts only `url`, `socks`, `timeout`; extra keys exit 64.
+- **Auth**: Tailscale identity (no token header). Roles: `allowed` (read), `person` (thread/project mutations, attach/exec), `deployer` (`deploy`, `land`, `image *`, `node`, `nodes --project`, `usage backfill`, `--auto-review land|yolo`).
+
+## Commands
+
+### Setup & Diagnostics
+- `nexus connect <host> [--socks HOST:PORT|none]` — probes `https://<host>:7443` then `http://<host>:7470`, saves URL/proxy, reports versions and tailnet roles.
+- `nexus doctor` — checks control plane and every node; prints report on stdout and exits 1 if any check fails. Runs against older control planes.
+- `nexus completion zsh|bash|fish` — prints shell completion script (completes live thread and project IDs).
+
+### Threads, Inspection & Previews
+- `nexus threads [--project P] [--all] [--open] [--active] [--needs-me] [--limit N] [--queued]` — lists threads then queued threads (`--all` includes deleted/cancelled; `--open` active+idle; `--active` active only; `--needs-me` waiting on person).
+- `nexus show <thread>` (alias `nexus thread show <thread>`) — status, attention, pylon, sessions, previews, ports, PRs, review, questions, judgments, attach hint. Works for queued threads.
+- `nexus conversation <thread> [--last [N]]` — harness or Claude worker transcript (`--last` newest reply; `--last N` newest N printable entries).
+- `nexus watch <thread> [--interval MS] [--until-idle]` — streams transcript + polls state/ports (default 2000 ms). `--json` emits NDJSON (`reset`, `entry`, `claude-reset`, `claude-entry`, `state`, `live`, `error`).
+- `nexus files <thread> [path]` — lists a checkout directory (waking).
+- `nexus cat <thread> <path>` — writes raw file bytes to stdout (waking).
+- `nexus changes <thread> [--uncommitted | --turn]` — files changed since boot (`refs/nexus/base`), `HEAD`, or latest turn (`refs/nexus/turn`) (waking).
+- `nexus diff <thread> [path...] [--uncommitted | --turn]` — unified diff for whole tree or literal paths (4 MiB cap; waking).
+- `nexus ports <thread>` — listening loopback TCP ports and previews (silent).
+- `nexus preview <thread> <port> [--wait]` — publishes a port as a tailnet HTTPS preview (`--wait` polls up to 120s until ready; waking).
+- `nexus unpreview <thread> <port>` — unpublishes a linked port (waking; declared/ad-hoc service previews require editing their declaration).
+
+### Sessions, Attach & Exec
+- `nexus session open <thread> [--harness claude-code|pi|shell] [--title T]` — opens a Herdr Core terminal in the checkout (default `claude-code`; waits up to 120s; waking).
+- `nexus session close <thread> <terminal|id>` — closes a running terminal or clears a failed session record.
+- `nexus attach <thread>` — interactive WebSocket terminal to the pylon's Herdr Core (human-gated TTY; waking).
+- `nexus exec <thread> <line>` — pipes stdin/stdout to `sh -c <line>` in a running pylon and exits with its code (`<line>` is one argument).
+
+### Starting, Messaging & Lifecycle
+- `nexus start [--project P] [--title T] [--message M | --message-file PATH|- | --claude PROMPT | --claude-file PATH|- [--model ID]] [--node N|auto] [--branch B] [--commit C] [--cpus n] [--memory GiB] [--disk GiB] [--after THREAD[,THREAD...]] [--request-id ID] [--plan] [--watch [--interval MS]]`
+  - `--claude` defaults to `claude-opus-5-5` (Fable models are rejected) and prefixes `/poteto-mode` when absent.
+  - `--plan` creates a harness planning thread (pair with `--message`, standalone without `--claude` or `--after`).
+  - `--after` queues start until predecessors' PRs merge (standalone without `--watch`).
+  - `--request-id` makes retries idempotent.
+- `nexus start-queued <thread>` — starts a queued thread immediately.
+- `nexus send <thread> (<text...> | - | --file PATH) [--steer] [--request-id ID] [--watch [--interval MS]]`
+  - Joins words with spaces; place `--` before text starting with `-`, or use `-` (stdin) / `--file PATH`.
+  - `--steer` joins a running harness turn after its current tool round (Claude workers queue input automatically).
+  - For Claude workers, wakes a paused pylon and retries retryable 409s up to 120s.
+- `nexus answer <question|thread> [option]` — read-only without `option`; with `option`, requires a human TTY confirming `yes`.
+- `nexus seen <thread...> [--unread | --last-reply-at MS]` — updates shared seen marker across CLI and webview (silent).
+- `nexus abort <thread>` — interrupts a harness run, or sends `Esc` to a working Claude worker (requires running pylon + working state).
+- `nexus retry <thread>` — retries parked harness tasks.
+- `nexus retry-pylon <thread>` — clears failure state and reboots a failed pylon.
+- `nexus wake <thread>` — records human activity to wake a paused pylon or keep a running one awake.
+- `nexus archive <thread...>` / `nexus unarchive <thread...>` / `nexus delete <thread...>` — accepts one or multiple threads. Archiving a queued thread cancels it; unarchiving queues it again. Archived disks purge 24h after usage settles and backs up; archived threads delete after 7 inactive days.
+
+### Pipeline & Projects
+- `nexus items [--project P] [--all]` — lists pipeline items and phases (`planned`, `queued`, `building`, `reviewing`, `landing`, `landed`, `held`, `archived`, `cancelled`).
+- `nexus item add [--project P] [--title T] (--message M | --message-file PATH|- | --claude PROMPT | --claude-file PATH|- [--model ID]) [--after ITEM[,ITEM...]] [--node N|auto] [--branch B] [--commit C] [--cpus n] [--memory GiB] [--disk GiB]`
+- `nexus item show <item>` / `nexus item approve <item>` / `nexus item cancel <item>`
+- `nexus projects [--all]` / `nexus project show <id>` / `nexus project remove <id>`
+- `nexus project add <id> (<repo-url> | --scratch) [--node N|auto] [--branch B] [--cpus n] [--memory GiB] [--disk GiB] [--allow-host HOST]... [--login claude|chatgpt]... [--secret NAME:HOST[,HOST]...]... [--rules-file PATH|-] [--auto-review off|review|land|yolo]`
+- `nexus project edit <id>` — same flags plus `--clear-hosts`, `--clear-logins`, `--clear-secrets`, `--git-name NAME --git-email EMAIL | --clear-git-identity`, `--template-input PATH... | --clear-template-inputs`, `--pipeline off|approve|start`, `--second-reviewer off|on|always|reserved,lines=N`, `--clear-rules`. List flags (`--allow-host`, `--login`, `--secret`, `--template-input`) replace the entire list. Edits apply to newly started threads.
+
+### Review, Release, Images, Nodes, Events & Usage
+- `nexus review <thread> [--pr N] [--rounds N] [--land] [--replace]` / `nexus review --cancel <thread>`
+- `nexus land <thread> [--waive]` — `--waive` requires human TTY confirming `yes` (or webview Land button).
+- `nexus deploy <commit|main> [--wait]` / `nexus release` (deployer; run against older control planes).
+- `nexus image build [--wait]` / `nexus image rollout <image> [--wait]` / `nexus image rollback [--wait]` / `nexus image list` (alias `nexus images`) / `nexus image current` (build/rollout/rollback: deployer).
+- `nexus nodes [--project <id>]` — node reservations; `--project` checks auto-placement (deployer).
+- `nexus node <name>` (alias `nexus node show <name>`) — live CPU load, memory, swap, disk, temps, pylon processes (deployer).
+- `nexus events [--follow] [--since ID] [--thread T] [--project P] [--kind K]...` — event history or SSE follow (`--json` prints one `NexusEvent` per line; stale `--since` exits 5).
+- `nexus usage [--since today|7d|30d|all|DATE] [--project P] [--by model|project|kind|role|day]` — UTC token usage (default `7d`).
+- `nexus usage backfill [--dry-run | --stop]` — reads archived pylons' transcripts one at a time (deployer).
+
+## Exit Codes & API Error Codes
+
+| Exit | Kind | Meaning |
+|---|---|---|
+| `0` | — | Success, or `watch --until-idle` / `--watch` replied |
+| `1` | `failed` | 5xx, 422, timeout, `doctor` check failed, or unconfirmed TTY prompt |
+| `2` | `unreachable` | Control plane/proxy unreachable or silent past `--timeout` |
+| `3` | `refused` | 403/415 — device not admitted, or missing `person` / `deployer` role |
+| `4` | `not-found` | 404 — unknown thread, project, question, file, or session |
+| `5` | `conflict` | 409 — state conflict (archived, paused pylon for `exec`/`abort`, `blocked` Claude dialog, stale `--since`, etc.) |
+| `10` | — | `watch --until-idle` / `--watch`: parked tasks (`nexus retry`) |
+| `11` | — | `watch --until-idle` / `--watch`: failed/archived/deleted, or unresumed dead turn |
+| `12` | — | `watch --until-idle` / `--watch`: waits on person (question, Claude prompt, decision, usage limit, unresumed death) |
+| `64` | `invalid` | Bad flags/args, bad config, non-TTY on human-gated command, or 400/413 |
+
+With `--json`, stderr emits `{"error": string, "kind": string, "status": number | null, "code": string | null}`.
+- Retryable `code` (`retryable: true`): `not-running`, `not-ready`, `moved`, `draining`.
+- Non-retryable `code`: `blocked`, `no-branch`, `queued`, `too-long`, `probe-unreachable`, `probe-forbidden`, `no-route`.
+
+## In-Pylon `nexus` CLI (`images/pylon/nexus`)
+
+Available inside a pylon (via `attach`, Herdr, or `exec`); talks only to the local probe:
+- `nexus info` — thread, project, node, allowed hosts, logins, previews
+- `nexus services [list|ensure|restart|stop]` / `nexus service logs|start|restart|stop`
+- `nexus preview <port> [--title T] [--wait]` / `nexus unpreview <port>`
+- `nexus output add file <path> | diff` / `nexus output list`
+- `nexus event <kind> [--session ID] [--message TEXT]`
