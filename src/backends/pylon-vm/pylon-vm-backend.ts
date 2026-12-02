@@ -42,6 +42,7 @@ import { alive, readIdentity } from "../../pylon-vm/identity.ts";
 import { existsError, privateDirectory, readRecord } from "../../pylon-vm/storage.ts";
 import { bridgeRequestPath, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
 import { bootHooks, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
+import { bundlePartsMissing } from "../owner-setup.ts";
 
 export interface PylonVmBackendOptions {
   /**
@@ -533,6 +534,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       let booted: Inspection | null = null;
       let justBooted = false;
       let justCreated = false;
+      let partsSkipped = false;
       for (;;) {
         const instance = booted !== null && !["starting", "unavailable", "stopping"].includes(booted.status.state)
           ? booted
@@ -566,12 +568,21 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
             // setupRecorded says the disk this instance last booted from held its own setup marker, which a boot writes
             // only after every hook, the owner's setup among them, has run, so the disk holds the bundle (fixed for the
             // pylon's life) unpacked. A checkpoint alone does not say so: a template disk is there from the create, and a
-            // pause of a boot that failed or died before its hooks keeps a disk they never ran on.
-            const unpacked = instance.status.setupRecorded === true;
+            // pause of a boot that failed or died before its hooks keeps a disk they never ran on. Only one wake skips them,
+            // so a disk whose copy something inside the pylon removed boots again with its parts, as below.
+            const unpacked = !partsSkipped && bootInputs.ownerSetup?.bundle !== undefined && instance.status.setupRecorded === true;
             const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live, false, unpacked), readSidecar(pylonId)]);
             const checkpoint = pausing !== undefined && instance.status.state === "stopped" ? pausing : sidecar.checkpoint;
             await writeSidecar(pylonId, { checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
-            const reply: unknown = await sandbox({ action: "start", name, boot: spec }, signal);
+            let reply: unknown;
+            try {
+              reply = await sandbox({ action: "start", name, boot: spec }, signal);
+            } catch (err) {
+              if (!unpacked || !(await controllerLogTail(instanceDir(pylonId))).includes(bundlePartsMissing)) throw err;
+              await controllerLog(instanceDir(pylonId))(`wake: the disk holds no unpacked copy of bundle ${bootInputs.ownerSetup!.bundle!.id}, so the boot is tried again with its parts`);
+              partsSkipped = true;
+              continue;
+            }
             booted = inspectionSchema.safeParse(reply).data ?? null;
             justBooted = true;
             continue;

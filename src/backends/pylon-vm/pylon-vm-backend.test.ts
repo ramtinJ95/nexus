@@ -18,6 +18,7 @@ import type { BackendPylon } from "../backend.ts";
 import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, templateGithub, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
 import { networkOptions } from "../../pylon-vm/network.ts";
 import { asUserIn, bootHooks, commitMissing } from "../pylon-boot.ts";
+import { bundlePartsMissing } from "../owner-setup.ts";
 import { launchers } from "../../probe/guest/launchers.ts";
 import { settled, setupExited, type BootSpec, type Inspection } from "../../pylon-vm/contracts.ts";
 import { groupMembers, identityOf } from "../../pylon-vm/identity.ts";
@@ -979,7 +980,7 @@ test("a first boot whose owner's bundle is not in this node's artifact store is 
   assert.equal(existsSync(join(instances, "pylon-bundle")), false);
 });
 
-test("a wake from a disk that recorded its own setup reads none of the owner's bundle, and any other wake hands its parts over again", async (t) => {
+test("a wake from a disk that recorded its own setup reads none of the owner's bundle, any other wake hands its parts over again, and so does a retry of a wake whose disk lost its copy", async (t) => {
   const { backend, instances } = await backendWith();
   const bundle = { id: "bnd-00000000abcf" as const, sha256: "0".repeat(64) };
   const archive = join(artifacts, bundle.id, "bundle.json.gz");
@@ -1006,6 +1007,15 @@ test("a wake from a disk that recorded its own setup reads none of the owner's b
     woken.push([pylonId, reads - before]);
   }
   assert.deepEqual(woken, [["pylon-recorded", 0], ["pylon-first-wake", 1], ["pylon-settled", 1]]);
+  // A disk whose unpacked copy something inside the pylon removed fails the boot as the hook says, and the same wake
+  // boots once more with the parts. Here both boots fail at Gondolin, and the log already holds the hook's line.
+  const removed = await leftInstance(instances, "pylon-removed-copy", "stopped");
+  await writeFile(join(removed, "status.json"), JSON.stringify({ name: "pylon-removed-copy", state: "stopped", setupRecorded: true }));
+  await writeFile(join(removed, "controller.log"), `own setup: bundle ${bundle.id} of alice@example.com could not be applied: ${bundlePartsMissing}\n`);
+  const before = reads;
+  await assert.rejects(backend.ensureRunning(bootOf("pylon-removed-copy", { ownerSetup: { person: "alice@example.com", files: [], bundle } }), live, AbortSignal.timeout(60_000)));
+  assert.equal(reads - before, 1, "the second boot alone reads the parts, and no third boot follows");
+  assert.match(await readFile(join(removed, "controller.log"), "utf8"), /wake: the disk holds no unpacked copy of bundle bnd-00000000abcf, so the boot is tried again with its parts/);
 });
 
 test("the backend removes an old scratch directory no controller owns as it is created, before any action, and a failed sweep stops none", async () => {
