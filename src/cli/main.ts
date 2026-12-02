@@ -9,8 +9,8 @@ import { version } from "../version.ts";
 import { globalOptions, noteTo, ridingRestarts, type Api, type Io, type Values } from "./kit.ts";
 import { threadOf } from "./refs.ts";
 import { settings, checked } from "./config.ts";
-import { groups, nearest, subcommandsOf, usage, usageOf } from "./help.ts";
-import { commands } from "./commands/index.ts";
+import { groups, helpNamesOf, nearest, subcommandsOf, usage, usageOf } from "./help.ts";
+import { allCommands, commandNames, loadCommands } from "./commands/index.ts";
 
 /**
  * What a run asks for, read from its words before a command parses its flags. `help` with `asked` false is a run
@@ -26,6 +26,7 @@ const isHelp = (word: string) => word === "--help" || word === "-h";
 
 /** The global flags that take a value, so one added to globalOptions is read before a command's name too. */
 const valued = Object.entries(globalOptions).flatMap(([name, option]) => option.type === "string" ? [`--${name}`] : []);
+const known: ReadonlySet<string> = new Set(commandNames);
 
 /** Global flags may come before the command, and then go to it as if they followed its name. */
 function invocationOf(argv: readonly string[]): Invocation {
@@ -47,7 +48,7 @@ function invocationOf(argv: readonly string[]): Invocation {
   const flags = words.slice(1, words.includes("--") ? words.indexOf("--") : undefined);
   if (first === undefined) return { to: "help", of: null, asked };
   for (const name of [`${first} ${second}`, first]) {
-    if (Object.hasOwn(commands, name)) return { to: "command", name, args: [...leading, ...words.slice(name.split(" ").length)] };
+    if (known.has(name)) return { to: "command", name, args: [...leading, ...words.slice(name.split(" ").length)] };
   }
   if (!groups.has(first)) return { to: "unknown", name: first, group: null };
   if (second === undefined || second.startsWith("-")) return { to: "help", of: first, asked: asked || flags.some(isHelp) };
@@ -56,7 +57,7 @@ function invocationOf(argv: readonly string[]): Invocation {
 
 function unknown({ name, group }: { name: string; group: string | null }): UsageError {
   if (name.startsWith("-")) return new UsageError(`unknown flag ${name}, since before a command nexus takes only --json, --url, --socks, --help and --version`);
-  const near = group === null ? nearest(name, new Set(Object.keys(commands).map((other) => other.split(" ")[0]!))) : nearest(name.slice(group.length + 1), subcommandsOf(group));
+  const near = group === null ? nearest(name, new Set(commandNames.map((other) => other.split(" ")[0]!))) : nearest(name.slice(group.length + 1), subcommandsOf(group));
   return new UsageError(`unknown command ${name}${near === undefined ? "" : `. Did you mean ${group === null ? "" : `${group} `}${near}?`}`);
 }
 
@@ -68,7 +69,7 @@ async function run(invocation: Invocation, io: Io, json: boolean): Promise<numbe
     case "unknown":
       throw unknown(invocation);
     case "help": {
-      const text = invocation.of === null ? usage(io.env) : usageOf(invocation.of);
+      const text = invocation.of === null ? usage(io.env, await allCommands()) : usageOf(invocation.of, await loadCommands(helpNamesOf(invocation.of)));
       if (invocation.asked) {
         io.stdout.write(text);
         return 0;
@@ -83,7 +84,7 @@ async function run(invocation: Invocation, io: Io, json: boolean): Promise<numbe
 }
 
 async function runCommand(name: string, args: readonly string[], io: Io): Promise<number> {
-  const command = commands[name]!;
+  const command = (await loadCommands([name]))[name]!;
   const options = { ...command.options, ...globalOptions };
   let parsed: { values: Values; positionals: string[] };
   try {
@@ -102,7 +103,7 @@ async function runCommand(name: string, args: readonly string[], io: Io): Promis
   }
   const { values, positionals } = parsed;
   if (values.help === true) {
-    io.stdout.write(usageOf(name));
+    io.stdout.write(usageOf(name, await loadCommands(helpNamesOf(name))));
     return 0;
   }
   const [min, max] = command.args;

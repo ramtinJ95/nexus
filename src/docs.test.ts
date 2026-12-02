@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { cliDoc, declaration, generated, generatedDocs, marker } from "../scripts/docs-gen.ts";
-import { commands } from "./cli/commands/index.ts";
+import { allCommands } from "./cli/commands/index.ts";
 import { minControlVersion } from "./cli/config.ts";
 import { openDb } from "./control/db.ts";
 import { reservedCases, reservedNames } from "./contract/reserved.ts";
 import { version } from "./version.ts";
+
+const commands = await allCommands();
 
 const root = resolve(import.meta.dirname, "..");
 const docs = readdirSync(join(root, "docs"), { recursive: true, encoding: "utf8" })

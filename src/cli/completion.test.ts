@@ -10,8 +10,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deadPort, tempDir } from "../test-support/kit.ts";
 import { project, setup } from "../test-support/cli-kit.ts";
-import { commands } from "./commands/index.ts";
+import { allCommands } from "./commands/index.ts";
 import { shells } from "./completion.ts";
+
+const commands = await allCommands();
 
 const shim = fileURLToPath(new URL("../../deploy/mac/nexus", import.meta.url));
 const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

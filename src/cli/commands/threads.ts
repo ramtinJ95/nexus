@@ -1,18 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { sessionHarnessSchema } from "../../protocol/agent-kinds.ts";
 import { threadRoutes as routes, type Preview, type Whoami } from "../../contract/threads.ts";
 import { operator, type Person } from "../../ids.ts";
 import { pylonRoutes, type ChangesBase } from "../../contract/pylon.ts";
-import { projectOf, threadOf } from "../refs.ts";
-import { attachTerminal, processTty } from "../attach.ts";
+import { threadOf, threadsOf } from "../refs.ts";
 import { execLine } from "../exec.ts";
 import { CliError, UsageError } from "../transport.ts";
-import { startRules } from "../../contract/threads-parse.ts";
-import { type Values, type Api, type Command, type Io, type Result, str, request, fileOf, int, briefOptions, briefOf, textFrom, colourOf, waitMs, waitPollMs, pollUntil, whenRunning } from "../kit.ts";
+import { type Values, type Api, type Command, type Io, type Result, str, request, fileOf, int, textFrom, colourOf, waitMs, waitPollMs, pollUntil, whenRunning } from "../kit.ts";
 import { thenWatch, watchOf, watchOptions } from "./watch.ts";
 import { detailText, portsText, listingText, changesText, queuedTable, queuedText, threadsText } from "../thread-text.ts";
 import { needsPerson } from "../../contract/attention.ts";
+import type { ReplyOf } from "../../contract/route.ts";
 
 function portArg(given: string): number {
   const port = Number(given);
@@ -48,8 +46,6 @@ async function served(api: Api, io: Io, id: string, port: number, published: Pre
   });
 }
 
-const listed = (names: readonly string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-
 /** How often `nexus wake` reads the thread, and how many times, for the pass its activity set off to say what became of the wake. */
 const wakeReadMs = 500;
 const wakeReads = 7;
@@ -68,27 +64,43 @@ const action = (done: string, call: (api: Api, thread: string) => Promise<null>)
 /** One outcome of a command given several threads, in the order given, as `--json` prints it. */
 type Outcome = { given: string; reply: unknown } | { given: string; error: string; kind: CliError["kind"]; status: number | null; code: string | null };
 
+/** How many threads a command given several works on at once. */
+const eachAtOnce = 4;
+
 /**
- * One thread runs as it always has, and its failure is the command's. Several run one after another, so one that
- * fails stops none of the rest: each prints its line, and the first failure's kind is the exit code.
+ * One thread runs as it always has, and its failure is the command's. Several run `eachAtOnce` at a time, and one
+ * that fails stops none of the rest: each prints its line, in the order given, and the first failure's kind is the
+ * exit code. Their prefixes share one read of the threads.
  */
 async function eachThread(api: Api, given: readonly string[], one: (thread: string) => Promise<Result>): Promise<Result> {
   if (given.length === 1) return await one(await threadOf(api, given[0]!));
+  const resolve = threadsOf(api);
   const outcomes: Outcome[] = [];
   const lines: string[] = [];
-  for (const g of given) {
-    try {
-      const done = await one(await threadOf(api, g));
-      outcomes.push({ given: g, reply: done.json });
-      lines.push(done.text);
-    } catch (err) {
-      if (!(err instanceof CliError)) throw err;
-      outcomes.push({ given: g, error: err.message, kind: err.kind, status: err.status, code: err.code });
-      lines.push(`${g}: ${err.message}`);
+  let next = 0;
+  const work = async () => {
+    for (let i = next++; i < given.length; i = next++) {
+      const g = given[i]!;
+      try {
+        const done = await one(await resolve(g));
+        outcomes[i] = { given: g, reply: done.json };
+        lines[i] = done.text;
+      } catch (err) {
+        if (!(err instanceof CliError)) throw err;
+        outcomes[i] = { given: g, error: err.message, kind: err.kind, status: err.status, code: err.code };
+        lines[i] = `${g}: ${err.message}`;
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(eachAtOnce, given.length) }, work));
   const failed = outcomes.find((o) => "error" in o);
   return { json: outcomes, text: lines.join("\n"), ...failed === undefined ? {} : { exit: failed.kind } };
+}
+
+function sentText(reply: ReplyOf<typeof routes.message>, id: string, steer: boolean): string {
+  const resumed = "claude" in reply && reply.claude.resumed ? " Its session was resumed to take it." : "";
+  return "claude" in reply ? reply.claude.outcome === "queued" ? `Queued for Claude in ${id}, which takes it at its next step.${resumed}` : `Sent to Claude in ${id}.${resumed}`
+    : steer ? `Sent to ${id}, to join the current run after its tool round.` : `Sent to ${id}.`;
 }
 
 const statusHelp = ["  nexus archive|unarchive|delete <thread...>"];
@@ -241,7 +253,8 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
     },
   },
   "session open": {
-    help: [`  nexus session open <thread> [--harness ${sessionHarnessSchema.options.join("|")}] [--title T]`],
+    // The harnesses sessionHarnessSchema names, written out so this module loads no zod. A test holds them equal.
+    help: ["  nexus session open <thread> [--harness claude-code|pi|codex|shell] [--title T]"],
     thread: true,
     args: [1, 1],
     options: { harness: { type: "string" }, title: { type: "string" } },
@@ -268,6 +281,8 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
     thread: true,
     args: [1, 1],
     async run(_api, [id], _values, _follow, local) {
+      // Only attach needs a terminal's code and the attach contract's parsers.
+      const { attachTerminal, processTty } = await import("../attach.ts");
       await attachTerminal(local.connect, id!, processTty());
     },
   },
@@ -277,38 +292,6 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
     args: [2, 2],
     async run(_api, [id, line], _values, _follow, local) {
       return await execLine(local.connect, id!, line!);
-    },
-  },
-  start: {
-    help: [
-      "  nexus start [--project P] [--title T] [--message M | --claude PROMPT [--model ID]] [--node N|auto] [--branch B] [--commit C]",
-      "              [--cpus n] [--memory GiB] [--disk GiB] [--after THREAD[,THREAD...]] [--request-id ID] [--plan] [--watch [--interval MS]]",
-      "    --message-file PATH|- and --claude-file PATH|- read the message or prompt from a file or stdin",
-      "    --after queues it to start once each of those threads' pull requests has merged",
-      "    --plan makes it a planning thread, whose proposed items become questions you accept or reject",
-      "    a shared install takes --claude alone: --message, --plan and a start with neither are the Nexus agent's, which runs no person's work there",
-      "    --request-id makes a repeat of the start answer the thread the first made",
-      "    --watch then follows the run until it replies, as watch --until-idle does",
-    ],
-    args: [0, 0],
-    options: { ...briefOptions, ...watchOptions, "request-id": { type: "string" }, plan: { type: "boolean" } },
-    async run(api, _, v, follow, { io }) {
-      const interval = watchOf(v);
-      if (v.watch === true && ["message", "message-file", "claude", "claude-file"].every((flag) => v[flag] === undefined)) throw new UsageError("--watch waits for the reply to the first message, so it needs --message, --claude or their -file flags");
-      if (v.watch === true && v.after !== undefined) throw new UsageError("--watch cannot go with --after, since a queued thread has no run yet");
-      // One request: the control plane sends the first message once the thread starts, as the person's.
-      const body = await briefOf(v, await projectOf(api, v, "start"), startRules, io.stdin);
-      if (body.after !== undefined) {
-        const q = await request(api, routes.start, { body });
-        // A repeat of the request ID after the queued thread started answers the thread.
-        if (!("after" in q)) return { json: q, text: `Started ${q.id} on ${q.project}: ${q.title}` };
-        return { json: q, text: `Queued ${q.id} on ${q.project}: ${q.title}. It starts once ${listed(q.after)} ${q.after.length === 1 ? "has merged its pull request" : "have merged their pull requests"}.` };
-      }
-      const t = await request(api, routes.start, { body });
-      const started = `Started ${v.plan === true ? "planning thread " : ""}${t.id} on ${t.project}: ${t.title}${body.message == null ? "" : "\nSent the first message."}`;
-      return await thenWatch(api, follow, io, v, interval, t.id, {
-        json: t, text: v.watch === true ? started : `${started}\n\`nexus watch ${t.id}\` follows it.`,
-      }, { since: { lastReplyAt: null, questions: [] }, from: null });
     },
   },
   "start-queued": {
@@ -340,16 +323,19 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
       const steer = v.steer === true;
       // The API treats a resend with the same request ID as the same message, so a caller that retries passes one.
       const requestId = str(v, "request-id") ?? `msg:${randomUUID()}`;
-      // A Claude worker's message is typed in its pylon, so its send waits for a paused pylon to wake.
-      const before = await request(api, routes.show, { thread: id! });
-      const claude = before.claudeWorker !== undefined;
       const body = { text, requestId, mode: steer ? "steer" as const : "followUp" as const };
       const message = () => request(api, routes.message, { thread: id!, body });
-      const reply = claude ? await whenRunning(api, io, id!, message, "the message was not sent") : await message();
-      const resumed = "claude" in reply && reply.claude.resumed ? " Its session was resumed to take it." : "";
-      const said = "claude" in reply ? reply.claude.outcome === "queued" ? `Queued for Claude in ${id}, which takes it at its next step.${resumed}` : `Sent to Claude in ${id}.${resumed}`
-        : steer ? `Sent to ${id}, to join the current run after its tool round.` : `Sent to ${id}.`;
-      return await thenWatch(api, follow, io, v, interval, id!, { json: reply, text: said }, { since: before, from: body.text });
+      // A Claude worker's message is typed in its pylon, so its send waits for a paused pylon to wake. Only a
+      // refusal that ends by itself is asked again, and the API takes the same request ID as the same message, so a
+      // send that does not watch waits that way for any thread rather than reading the thread first. A watch needs
+      // the thread as it was before the message, to tell its reply from the last one.
+      if (interval === null) {
+        const reply = await whenRunning(api, io, id!, message, "the message was not sent");
+        return { json: reply, text: sentText(reply, id!, steer) };
+      }
+      const before = await request(api, routes.show, { thread: id! });
+      const reply = before.claudeWorker !== undefined ? await whenRunning(api, io, id!, message, "the message was not sent") : await message();
+      return await thenWatch(api, follow, io, v, interval, id!, { json: reply, text: sentText(reply, id!, steer) }, { since: before, from: body.text });
     },
   },
   seen: {

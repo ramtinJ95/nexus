@@ -15,7 +15,7 @@ import { testReview } from "../test-support/registry-kit.ts";
 import type { ReviewLoop } from "../control/review.ts";
 import type { ImageManifest } from "../protocol/images.ts";
 import type { ImageOperation } from "../contract/release.ts";
-import { commands } from "./commands/index.ts";
+import { allCommands } from "./commands/index.ts";
 import type { ImageId, JobId, NodeName, ThreadId } from "../ids.ts";
 import type { ImageFetch } from "../control/image-store.ts";
 import { testCapacity, testObservation, until } from "../test-support/kit.ts";
@@ -25,6 +25,8 @@ import { answeredText, pressOf } from "./commands/release.ts";
 import { version } from "../version.ts";
 import { branchTips, node, laptop, image, setup, timeless } from "../test-support/cli-kit.ts";
 import { localTime } from "./kit.ts";
+
+const commands = await allCommands();
 
 const approvedRound = { head: "1".repeat(40), verdict: { token: "a", verdict: "approve" as const, findings: [], reserved: [], notCheckedLive: null }, check: { passed: true, output: "ok" }, live: { kind: "ran" as const, thread: "th-0123456789ab" as ThreadId, passed: true, output: "ok" }, answers: null };
 

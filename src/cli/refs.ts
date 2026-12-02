@@ -18,10 +18,26 @@ interface Named { id: string; title: string; status: string; createdAt: number }
  * A full ID passes as typed, without a request. A prefix that names no thread passes too, so the API answers it
  * as it answers any thread it does not have. A deleted thread counts only when no other fits.
  */
-export async function threadOf(api: Api, given: string): Promise<string> {
-  if (fullThreadId.test(given)) return given;
-  const [threads, queued] = await Promise.all([request(api, threadRoutes.list, { query: {} }), request(api, threadRoutes.queued, { query: {} })]);
-  const all: Named[] = [...threads, ...queued.filter((q) => !threads.some((t) => t.id === q.id))];
+export const threadOf = (api: Api, given: string): Promise<string> => threadsOf(api)(given);
+
+/**
+ * `threadOf` for each of several names, which share one read of the threads and the queue, made by the first that
+ * needs it. A read that failed is not kept, so the next name reads again.
+ */
+export function threadsOf(api: Api): (given: string) => Promise<string> {
+  let reading: Promise<Named[]> | undefined;
+  const read = async () => {
+    const [threads, queued] = await Promise.all([request(api, threadRoutes.list, { query: {} }), request(api, threadRoutes.queued, { query: {} })]);
+    return [...threads, ...queued.filter((q) => !threads.some((t) => t.id === q.id))];
+  };
+  const listed = () => reading ??= read().catch((err: unknown) => {
+    reading = undefined;
+    throw err;
+  });
+  return async (given) => fullThreadId.test(given) ? given : named(given, await listed());
+}
+
+function named(given: string, all: readonly Named[]): string {
   if (given === lastThread) {
     const newest = all.filter((t) => t.status !== "deleted").sort((a, b) => b.createdAt - a.createdAt)[0];
     if (newest === undefined) throw new CliError("not-found", `${lastThread} names the newest thread that is not deleted, and there is none`);
