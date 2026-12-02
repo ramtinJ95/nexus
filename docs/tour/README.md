@@ -65,4 +65,4 @@ A checkout without that commit still builds, with a note that the branch's code 
 
 ## Hosting
 
-`.github/workflows/tour.yml` builds the tour for every commit on main and publishes it to GitHub Pages. It sets `TOUR_REF` to the commit, so every link to main's code is a permanent one. Pages serves the site under `/nexus/`, and the pages use relative addresses, so `build/` works under any folder.
+`.github/workflows/tour.yml` builds the tour for every commit on main and publishes it to GitHub Pages. It also builds, without publishing, a pull request that changes `docs/tour`. It sets `TOUR_REF` to the commit, so every link to main's code is a permanent one. Pages serves the site under `/nexus/`, and the pages use relative addresses, so `build/` works under any folder.

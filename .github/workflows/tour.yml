@@ -2,19 +2,18 @@ name: Tour
 
 # Builds the tour in docs/tour and publishes it to GitHub Pages. The tour links to the code it
 # describes at the commit it was built from, so it is built again for every commit on main.
+# A pull request that changes the tour is built too, and not published.
 on:
   push:
     branches: [main]
+  pull_request:
+    paths: [docs/tour/**, .github/workflows/tour.yml]
   workflow_dispatch:
 
 permissions:
   contents: read
   pages: write
   id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -39,12 +38,17 @@ jobs:
           TOUR_REF: ${{ github.sha }}
           TOUR_REQUIRE_MULTIPLAYER: "1"
       - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
         with:
           path: docs/tour/build
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
