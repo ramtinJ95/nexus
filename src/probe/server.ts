@@ -24,8 +24,9 @@ import { notAnswering, parseStreamRequest, serveByteStream, streamAnswerMs, stre
 import { artifactHeaders, fetchArtifact, sentManifest } from "../protocol/artifacts.ts";
 import type { ArtifactManifest } from "../protocol/images.ts";
 import { dropRequestSchema, type DropRequest } from "../protocol/cleanup.ts";
-import { peersSchema, probePort, probeRoutes, routeRole, type CallerRole, type GitReadReply, type ProbeAuthConfig, type ProbeRoute } from "../protocol/routes.ts";
+import { peersSchema, probeKeepAliveMs, probePort, probeRoutes, routeRole, type CallerRole, type GitReadReply, type ProbeAuthConfig, type ProbeRoute } from "../protocol/routes.ts";
 import type { ParamsOf } from "../util/route-path.ts";
+import { perSocket } from "../util/per-socket.ts";
 import { linkedName, type ServiceName } from "../services-file.ts";
 import type { Whois } from "../protocol/http.ts";
 import { BodyTooLarge, readBody } from "../node-base/request-body.ts";
@@ -272,10 +273,16 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     for (const event of queued) if (event.type !== "snapshot") write(event);
   }
 
+  /**
+   * whois of each connection's peer, asked once for every request a kept-alive connection carries: the node at the
+   * other end never changes while it is open. Whether that node may call a route is checked again for each request.
+   */
+  const peerOf = perSocket<TailnetNodeId | null>();
+  /** Whether the caller may reach a route of `role`, by the peers, control plane and key it holds at this request. */
   async function authorized(req: IncomingMessage, role: CallerRole): Promise<"ok" | "node" | "key"> {
     const { remoteAddress, remotePort } = req.socket;
     if (remoteAddress === undefined || remotePort === undefined) return "node";
-    const caller = await whois(remoteAddress, remotePort);
+    const caller = await peerOf(req.socket, () => whois(remoteAddress, remotePort));
     if (caller === null) return "node";
     if (role !== "control-plane") return peers.includes(caller) ? "ok" : "node";
     if (caller !== auth.controlPlane) return "node";
@@ -542,7 +549,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     await drained;
   }
 
-  const server = createServer((req, res) => {
+  const server = createServer({ keepAliveTimeout: probeKeepAliveMs }, (req, res) => {
     handle(req, res).catch((err: unknown) => {
       // A request whose body broke off, or a reply that broke off, has nobody left to tell.
       if (res.headersSent || res.destroyed) log(`${req.method} ${req.url}: ${(err as Error).message}`);

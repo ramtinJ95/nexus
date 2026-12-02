@@ -96,7 +96,8 @@ async function setup(t: TestContext) {
     backend: local.backend, secrets: nodeSecrets({ value: () => undefined, names: () => [] }), log: () => undefined,
   });
   t.after(() => probe.close());
-  const client = connectProbe(node, "127.0.0.1", "nPROBE" as TailnetNodeId, { port: probe.port, whois: async () => "nPROBE" as TailnetNodeId });
+  const connect = () => connectProbe(node, "127.0.0.1", "nPROBE" as TailnetNodeId, { port: probe.port, whois: async () => "nPROBE" as TailnetNodeId });
+  const client = connect();
   for (const id of [first, second]) await publishBundle(source.store, id);
   const put = async (id: BundleId) => { const { manifest, archive } = await archiveOf(source.store, id); await client.putBundle(manifest, archive); };
   const fetch = async (id: BundleId): Promise<JobStatus> => {
@@ -110,9 +111,9 @@ async function setup(t: TestContext) {
     }
   };
   const holds = async (id: BundleId) => (await local.store.list()).includes(id) && existsSync(join(local.store.path(id), bundleArchive));
-  /** Holds the next request from the control plane in its whois. */
+  /** Holds the next connection from the control plane in its whois. The probe asks whois once a connection, so only a new one's first request waits. */
   const holdWhois = () => (whoisHeld = gate(t));
-  return { client, local, put, fetch, holds, holdWhois };
+  return { client, connect, local, put, fetch, holds, holdWhois };
 }
 
 /** Settles once the held delete runs, and fails if the request ends without reaching it. */
@@ -188,10 +189,11 @@ for (const how of ["put", "copy from a peer"] as const) {
 }
 
 test("a drop request still waiting to learn its caller skips a bundle put meanwhile", async (t) => {
-  const { client, put, holds, holdWhois } = await setup(t);
+  const { connect, put, holds, holdWhois } = await setup(t);
   await put(second);
   const whois = holdWhois();
-  const dropping = client.dropArtifacts([second]);
+  // A client of its own, so the drop opens a connection whose whois is held rather than reusing the put's.
+  const dropping = connect().dropArtifacts([second]);
   await whois.running;
   await put(second);
   whois.release();

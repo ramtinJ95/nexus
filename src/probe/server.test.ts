@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { createServer, request } from "node:http";
+import { Agent as HttpAgent, createServer, request } from "node:http";
 import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +28,14 @@ import { type BackendPylon, type Guest, type VmBackend } from "../backends/backe
 import { fakeTailscale, nodeHost, viaGateway } from "./fake-tailscale.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { ProjectId } from "../ids.ts";
+import { Agent, fetch as undiciFetch } from "undici";
+
+/**
+ * A request on a connection of its own. The probe asks whois once a connection, and `callAs` stands in for another
+ * machine, which calls on another connection, so no request here reuses one an earlier caller opened.
+ */
+const ownConnection = new Agent().compose((dispatch) => (options, handler) => dispatch({ ...options, reset: true }, handler));
+const fetch = (url: string, init: Parameters<typeof undiciFetch>[1] = {}) => undiciFetch(url, { ...init, dispatcher: ownConnection });
 import type { ArtifactManifest, BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, type FakeTerminal } from "../backends/fake-guest.ts";
 import { ensureCore } from "../guest-contract.ts";
@@ -126,9 +134,11 @@ async function setup(t: import("node:test").TestContext, overrides: Partial<Prob
     ...overrides,
   });
   t.after(() => probe.close());
-  const client = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId });
+  /** A client of its own, whose calls open their own connections, as another machine's would. */
+  const connect = () => connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId });
+  const client = connect();
   const base = `http://127.0.0.1:${probe.port}`;
-  return { fake, probe, client, base, callAs(id: TailnetNodeId | null) { caller = id; } };
+  return { fake, probe, client, connect, base, callAs(id: TailnetNodeId | null) { caller = id; } };
 }
 
 async function finished(client: ReturnType<typeof connectProbe>, jobId: JobId): Promise<JobStatus> {
@@ -424,7 +434,7 @@ test("the control plane reads the manifest of an artifact the node holds, and a 
 });
 
 test("the control plane puts a bundle with its manifest, which the node keeps once, and a bundle of other bytes under that ID is refused", async (t) => {
-  const { client, fake, base, callAs } = await setup(t);
+  const { client, connect, fake, base, callAs } = await setup(t);
   const archive = Buffer.from("gzipped bundle bytes");
   const manifest: BundleManifest = { id: "bnd-0123456789ab", sha256: createHash("sha256").update(archive).digest("hex"), bytes: archive.length, builtAt: "2027-01-01T00:00:00.000Z" };
   await client.putBundle(manifest, archive);
@@ -435,7 +445,7 @@ test("the control plane puts a bundle with its manifest, which the node keeps on
   const unnamed = await fetch(`${base}/v1/bundles/bnd-ffffffffffff`, { method: "PUT", body: archive });
   assert.equal(unnamed.status, 400, "a put carries its manifest");
   callAs(peer);
-  await assert.rejects(client.putBundle(manifest, archive), /refused this caller/, "only the control plane puts a bundle");
+  await assert.rejects(connect().putBundle(manifest, archive), /refused this caller/, "only the control plane puts a bundle");
 });
 
 test("fetch-artifact imports from the peer probe, and refuses a copy whose sha256 differs from the job's", async (t) => {
@@ -2580,4 +2590,51 @@ test("connectProbe never sends probeKey over HTTP or stream upgrade to a socket 
   await assert.rejects(client.job("job-1" as JobId), /expected nPROBE/);
   await assert.rejects(client.stream(pylonId, ["echo", "hi"]), /expected nPROBE/);
   assert.equal(sawRequest, false, "no request line or authorization header reached the impostor");
+});
+
+/** A GET on `agent`'s connections, which it keeps alive between requests, with its status. */
+function keptGet(port: number, path: string, agent: HttpAgent, headers: Record<string, string> = {}): Promise<number> {
+  return new Promise((resolve, reject) => {
+    request({ host: "127.0.0.1", port, path, agent, headers }, (res) => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode ?? 0));
+    }).on("error", reject).end();
+  });
+}
+
+test("the probe asks whois once a connection, and checks the peers the control plane puts at every request on it", async (t) => {
+  let asked = 0;
+  let caller: TailnetNodeId = peer;
+  const { probe, connect } = await setup(t, { whois: async () => { asked++; return caller; } });
+  const agent = new HttpAgent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  const artifact = `/v1/artifacts/img-1?sha256=${"0".repeat(64)}`;
+  for (let i = 0; i < 3; i++) assert.equal(await keptGet(probe.port, artifact, agent), 404, "a peer, and this node holds no img-1");
+  assert.equal(asked, 1, "three requests on one connection, one whois");
+  caller = controlPlane;
+  await connect().putPeers([]);
+  assert.equal(asked, 2, "the control plane's connection asked for itself");
+  assert.equal(await keptGet(probe.port, artifact, agent), 403, "the peer's kept connection is refused at once once the peers drop it");
+  assert.equal(asked, 2, "and asked no whois for it");
+});
+
+test("the probe key is checked at every request on a connection whose whois is kept", async (t) => {
+  let asked = 0;
+  const probeKey = "a".repeat(64);
+  const { probe } = await setup(t, { auth: { controlPlane, controlPlaneKey: probeKey, peers: [peer] }, whois: async () => { asked++; return controlPlane; } });
+  const agent = new HttpAgent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  assert.equal(await keptGet(probe.port, "/v1/jobs/x", agent, { authorization: `Bearer ${probeKey}` }), 404);
+  assert.equal(await keptGet(probe.port, "/v1/jobs/x", agent), 403, "no key, no route, though the connection is the control plane's");
+  assert.equal(await keptGet(probe.port, "/v1/jobs/x", agent, { authorization: `Bearer ${"b".repeat(64)}` }), 403);
+  assert.equal(await keptGet(probe.port, "/v1/jobs/x", agent, { authorization: `Bearer ${probeKey}` }), 404);
+  assert.equal(asked, 1);
+});
+
+test("the client's calls share a kept-alive connection, and it checks whois once for it", async (t) => {
+  const { probe } = await setup(t);
+  let asked = 0;
+  const client = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => { asked++; return probeNodeId; } });
+  for (let i = 0; i < 5; i++) assert.equal(await client.job("x" as JobId), "unknown");
+  assert.equal(asked, 1);
 });

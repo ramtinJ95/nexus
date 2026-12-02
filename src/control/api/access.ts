@@ -53,18 +53,17 @@ export interface Deployment {
   keys: Readonly<Record<string, string>>;
 }
 
+/** The registry's node the caller is, if any, which a check that runs for every request reads once. */
+type NodeOf = ReturnType<AccessRegistry["nodes"]["nodeByTailnetId"]>;
+
 /** Whether the caller is a person's device: neither the control node nor a node, whose pylons call as their node. */
-function isPerson(registry: AccessRegistry, deployment: Deployment, caller: TailnetNodeId): boolean {
-  return caller !== deployment.self && registry.nodes.nodeByTailnetId(caller) === undefined;
-}
+const isPersonAs = (deployment: Deployment, caller: TailnetNodeId, node: NodeOf): boolean => caller !== deployment.self && node === undefined;
 /** A person among the deployers, whatever the allowlist says, so a landing the review loop runs later can ask it. */
 export function isDeployer(registry: AccessRegistry, deployment: Deployment, caller: TailnetNodeId): boolean {
-  return deployment.deployers.has(caller) && isPerson(registry, deployment, caller);
+  return deployment.deployers.has(caller) && isPersonAs(deployment, caller, registry.nodes.nodeByTailnetId(caller));
 }
-function isReporter(registry: AccessRegistry, deployment: Deployment, caller: TailnetNodeId, authorization: string | undefined): boolean {
-  if (authorization === undefined || authorization.length > 256) return false;
-  const node = registry.nodes.nodeByTailnetId(caller);
-  if (node === undefined) return false;
+function isReporter(deployment: Deployment, caller: TailnetNodeId, node: NodeOf, authorization: string | undefined): boolean {
+  if (authorization === undefined || authorization.length > 256 || node === undefined) return false;
   const key = deployment.keys[caller] ?? node.deployKey;
   return key != null && bearerDigestMatches(authorization, key);
 }
@@ -82,13 +81,14 @@ const unknown = (role: Role, caller: TailnetNodeId | null) => new Refusal("forbi
 
 /**
  * Refuses a caller holding `roles` that may not reach `policy`'s route, or, without one, any route: an unknown caller,
- * whom the route's own refusal would tell more than that.
+ * whom the route's own refusal would tell more than that. `caller` names the caller the refusal may tell how to admit,
+ * read only for a refusal.
  */
-export function admit(roles: ReadonlySet<Role>, policy: Policy | undefined, caller: TailnetNodeId | null): void {
+export function admit(roles: ReadonlySet<Role>, policy: Policy | undefined, caller: () => TailnetNodeId | null): void {
   if (policy?.role === "admin") return admit(roles, policy.solo, caller);
   const role = policy === undefined ? null : admittedAs[policy.role];
   if (role === null ? roles.has("allowed") || roles.has("reporter") : roles.has(role)) return;
-  throw unknown(role ?? "allowed", caller);
+  throw unknown(role ?? "allowed", caller());
 }
 
 /** A person who is no deployer is told how to become one. A node never may, so it is not. */
@@ -129,13 +129,15 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
   function roleOf(caller: TailnetNodeId, identity: TailnetIdentity, authorization?: string): ReadonlySet<Role> {
     const roles = new Set<Role>(["tailnet"]);
     const { deployment } = options;
-    const named = people.shared && deployment !== undefined && isPerson(registry, deployment, caller) ? personOf(people, identity) : null;
+    const node = deployment === undefined ? undefined : registry.nodes.nodeByTailnetId(caller);
+    const person = deployment !== undefined && isPersonAs(deployment, caller, node);
+    const named = people.shared && person ? personOf(people, identity) : null;
     const allowed = options.allowed.has(caller) || named !== null;
     if (allowed) roles.add("allowed");
     if (deployment === undefined) return roles;
-    if (people.shared ? named !== null : allowed && isPerson(registry, deployment, caller)) roles.add("person");
-    if (people.shared ? named?.role === "admin" : allowed && isDeployer(registry, deployment, caller)) roles.add("deployer");
-    if (isReporter(registry, deployment, caller, authorization)) {
+    if (people.shared ? named !== null : allowed && person) roles.add("person");
+    if (people.shared ? named?.role === "admin" : allowed && person && deployment.deployers.has(caller)) roles.add("deployer");
+    if (isReporter(deployment, caller, node, authorization)) {
       roles.add("reporter");
       if (caller === deployment.self) roles.add("control-node");
     }
@@ -178,7 +180,13 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
    * A caller the installer's --admit may admit: neither the control node nor one of its nodes. A shared install admits
    * by login, which --admit does not write.
    */
-  const admittable = (caller: TailnetNodeId) => !people.shared && (options.deployment === undefined ? registry.nodes.nodeByTailnetId(caller) === undefined : isPerson(registry, options.deployment, caller));
+  function admittable(caller: TailnetNodeId): boolean {
+    if (people.shared) return false;
+    const node = registry.nodes.nodeByTailnetId(caller);
+    return options.deployment === undefined ? node === undefined : isPersonAs(options.deployment, caller, node);
+  }
+  /** The caller as a refusal names it, to tell how to admit it, or null when it is not admittable. Read only once a check refuses. */
+  const refusedAs = (caller: TailnetNodeId) => () => admittable(caller) ? caller : null;
 
   /**
    * The person a caller is: a solo install's operator, or on a shared install the login of a caller roleOf names a
@@ -232,13 +240,13 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
   }
   function lands(r: { roles: ReadonlySet<Role>; caller: TailnetNodeId }) {
     refuseLanding();
-    demand(r.roles, landing, admittable(r.caller) ? r.caller : null);
+    if (refusal(r.roles, landing) !== null) demand(r.roles, landing, refusedAs(r.caller)());
   }
 
   /** Enforces every check `policy` requires after `admit`: landing, role, thread ownership, and admin status. */
   function enforce(policy: Policy, r: Caller & { caller: TailnetNodeId }, threadId?: string) {
     if (policy.lands) refuseLanding();
-    demand(r.roles, policy, admittable(r.caller) ? r.caller : null);
+    if (refusal(r.roles, policy) !== null) demand(r.roles, policy, refusedAs(r.caller)());
     if (policy.role === "owner") actsOn(threadId!, r, policy);
     if (policy.role === "admin") administers(r, policy);
   }
@@ -246,7 +254,7 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
   const answerRefusalOf = (caller: Caller, question: Question): AnswerRefusal | null =>
     answerRefusal(question, { person: caller.roles.has("person"), deployer: caller.roles.has("deployer"), owner: !("thread" in question) || owns(question.thread, caller) });
 
-  return { shared: people.shared, lookup, thread, threadRefusal, guard, current, wakeThread: threadWaker(registry, wake), roleOf, admittable, personAs, requirePerson, starter, threadOwner, owns, actsOn, refuseLanding, lands, enforce, answerRefusalOf };
+  return { shared: people.shared, lookup, thread, threadRefusal, guard, current, wakeThread: threadWaker(registry, wake), roleOf, refusedAs, personAs, requirePerson, starter, threadOwner, owns, actsOn, refuseLanding, lands, enforce, answerRefusalOf };
 }
 export type Access = ReturnType<typeof apiAccess>;
 

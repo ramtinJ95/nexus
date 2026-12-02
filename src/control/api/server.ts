@@ -43,6 +43,7 @@ import { noConversation, threadAgents, type ThreadAgents, type ThreadHarness } f
 import type { Whoami } from "../wire.ts";
 import { attachRoute, parseAttachQuery } from "../../contract/attach-parse.ts";
 import { apiKeepAliveMs } from "../../contract/route.ts";
+import { perSocket } from "../../util/per-socket.ts";
 import { openTerminal } from "../../guest-terminal.ts";
 import { attachTiming, serveAttach, type AttachTiming, type Ending, type PylonDoor } from "../attach.ts";
 import { serveExec } from "../exec.ts";
@@ -133,6 +134,8 @@ export interface ApiOptions {
   attachTiming?: AttachTiming;
   /** How long close() waits for terminals to hang up and upgrades to pass whois. 5 s by default. */
   closeWaitMs?: number;
+  /** How long one whois serves the later requests a kept-alive connection carries. 15 s by default. */
+  callerTtlMs?: number;
 }
 
 export interface Api {
@@ -168,9 +171,9 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
 export async function startApi(options: ApiOptions): Promise<Api> {
   // The control plane does not start without the dashboard's client, which importing the routes does not read.
   asset(entry);
-  const { registry, whois, allowed, hostnames, harness, claude, startThread, wake, probes, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000 } = options;
+  const { registry, whois, allowed, hostnames, harness, claude, startThread, wake, probes, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000, callerTtlMs = 15_000 } = options;
   const access = apiAccess(registry, wake, options);
-  const { thread, threadRefusal, guard, current, roleOf, admittable, enforce } = access;
+  const { thread, threadRefusal, guard, current, roleOf, refusedAs, enforce } = access;
   const pylon = pylonAccess({ registry, probes, wake, guard, current });
   const { inPylon, whileRunning } = pylon;
   const wakeThread = access.wakeThread;
@@ -242,6 +245,14 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     return remoteAddress === undefined || remotePort === undefined ? Promise.resolve(null) : who(remoteAddress, remotePort);
   };
   /**
+   * whois of each connection's peer, which the requests a kept-alive connection carries share for `callerTtlMs`, so
+   * a dashboard's polls ask tailscaled once rather than each time. Only who the machine is is kept: the roles it holds
+   * are worked out again for each request, so a change to the allowlist, people or keys counts at once. A join's
+   * whois is asked each time.
+   */
+  const knownCaller = perSocket<TailnetCaller | null>(callerTtlMs);
+  const callerOfSocket = (req: IncomingMessage) => knownCaller(req.socket, () => callerOf(req, whois));
+  /**
    * whois names the machine, not the program, so a web page open on an allowed laptop is that laptop too. It can
    * neither send a JSON content type cross-origin without a preflight, which this API never answers, nor reach the
    * API under its own name.
@@ -262,9 +273,9 @@ export async function startApi(options: ApiOptions): Promise<Api> {
    * names. Every request and upgrade passes here.
    */
   async function admitted(req: IncomingMessage, policy: Policy | undefined): Promise<{ caller: TailnetNodeId; identity: TailnetIdentity; roles: ReadonlySet<Role>; host: string | null }> {
-    const named: (TailnetCaller & { host: string | null }) | null = policy?.role === "joiner" ? await callerOf(req, options.joins!.whois) : await callerOf(req, whois).then((c) => c === null ? null : { ...c, host: null });
+    const named: (TailnetCaller & { host: string | null }) | null = policy?.role === "joiner" ? await callerOf(req, options.joins!.whois) : await callerOfSocket(req).then((c) => c === null ? null : { ...c, host: null });
     const roles: ReadonlySet<Role> = named === null ? new Set() : policy?.role === "joiner" ? new Set(["joiner"]) : roleOf(named.id, named, req.headers.authorization);
-    admit(roles, policy, named !== null && admittable(named.id) ? named.id : null);
+    admit(roles, policy, named === null ? () => null : refusedAs(named.id));
     checkHost(req);
     const { id, host, ...identity } = named!;
     met(id, identity);
