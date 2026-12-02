@@ -3,7 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { request } from "node:http";
-import { maxStreams, maxStreamsPerCaller } from "./api/sse.ts";
+import { EventEmitter } from "node:events";
+import type { ServerResponse } from "node:http";
+import { eventStreams, maxStreams, maxStreamsPerCaller } from "./api/sse.ts";
 import { until } from "../test-support/kit.ts";
 import { openRegistry } from "./registry.ts";
 import type { TailnetNodeId } from "../ids.ts";
@@ -222,6 +224,34 @@ test("an event follower gets the events another connection to the registry commi
   // Commits before the next batch is handed over go in one batch, so the other connection's lies within it.
   const within = [s.registry.threads.appendEvent("release.changed", null, { n: 1 }), other.threads.appendEvent("release.changed", null, { n: 2 }), s.registry.threads.appendEvent("release.changed", null, { n: 3 })];
   assert.deepEqual([(await stream.next()).id, (await stream.next()).id, (await stream.next()).id], within.map((e) => e.id), "and one committed between two of this process's in a batch");
+});
+
+test("an event follower that ends while its client is behind writes nothing when what it sent before drains", () => {
+  const { open, followEvents } = eventStreams(60_000);
+  // A response whose socket is full, so each write leaves the follower behind until the response drains.
+  const writes: string[] = [];
+  let full = true;
+  const res = Object.assign(new EventEmitter(), {
+    closed: false, writableEnded: false,
+    get writableNeedDrain() { return full; },
+    writeHead() { return res; },
+    write(text: string) {
+      assert.equal(res.writableEnded, false, `a write after the end: ${text}`);
+      writes.push(text);
+      return !full;
+    },
+    end() { res.writableEnded = true; },
+    destroy() {},
+  });
+  const event = { id: "1", time: 1, thread: null, project: null, kind: "release.changed" as const, payload: {} };
+  let reads = 0;
+  followEvents(res as unknown as ServerResponse, laptop, { events: [event], watermark: "1" }, () => { reads++; return { events: [{ ...event, id: "2" }], watermark: "2" }; }, () => () => {}, () => true);
+  assert.deepEqual(writes, [`id: 1\ndata: ${JSON.stringify(event)}\n\n`], "the follower stopped behind its client");
+  for (const stream of open) stream.end();
+  full = false;
+  res.emit("drain");
+  assert.equal(reads, 0, "the ended follower read nothing more");
+  assert.equal(writes.length, 1);
 });
 
 test("an event follower open across a deploy drain gets every event in order, and the drain neither ends nor refuses it", async (t) => {

@@ -72,7 +72,8 @@ export function eventStreams(streamStallMs: number) {
         res.on("drain", () => {
           clearTimeout(stalled);
           stalled = undefined;
-          drained();
+          // An ended stream writes nothing more, though what it sent before its end may still drain.
+          if (!ended) drained();
         });
         timer = setInterval(tick, everyMs);
       },
@@ -154,6 +155,7 @@ export function eventStreams(streamStallMs: number) {
     };
     /** The log's events since the last one sent. A read that found nothing new says nothing, unless it is a `ping`. */
     const catchUp = (ping = false) => {
+      if (sse.ended) return;
       behind = false;
       let batch: EventBatch;
       try { batch = read(since); } catch { return void res.destroy(); }
