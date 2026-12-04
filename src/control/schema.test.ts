@@ -241,3 +241,32 @@ test("the lookups the index migration serves read their indexes, with no sort, r
   for (const [sql, plan] of Object.entries(plans)) assert.deepEqual(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((p) => p.detail), plan, sql);
   db.close();
 });
+
+test("a main registry at schema version 60 and a pre-sync multiplayer registry at 59 with arc 6 both open under the merged lists", () => {
+  // Single-person install from main: user_version 60, no arc_schema table. Keeping main's index migration as entry 60
+  // lets existing main installs open instead of being refused as newer than this control plane.
+  const solo = mainRegistry(new DatabaseSync(":memory:"), migrations.slice(0, 60));
+  solo.exec("PRAGMA user_version = 60");
+  assert.equal(solo.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'arc_schema'").get()!.n, 0);
+  migrate(solo);
+  assert.equal(userVersion(solo), migrations.length);
+  assert.equal(arcVersion(solo), arcMigrations.length);
+  solo.close();
+
+  // Shared install from multiplayer before this sync: user_version 59 plus arc 6. Entry 60's CREATE INDEX IF NOT EXISTS
+  // statements run as a no-op alongside the arc's index migration.
+  const shared = new DatabaseSync(":memory:");
+  shared.exec("PRAGMA foreign_keys = ON");
+  migrate(shared, { main: migrations.slice(0, 59), arc: arcMigrations.slice(0, 6) });
+  assert.equal(userVersion(shared), 59);
+  assert.equal(arcVersion(shared), 6);
+  const before = snapshot(shared);
+  migrate(shared, { main: migrations.slice(0, 60), arc: arcMigrations.slice(0, 6) });
+  assert.equal(userVersion(shared), 60);
+  assert.equal(arcVersion(shared), 6);
+  assert.deepEqual(snapshot(shared), before, "entry 60 over arc 6 is a no-op");
+  migrate(shared);
+  assert.equal(userVersion(shared), migrations.length);
+  assert.equal(arcVersion(shared), arcMigrations.length);
+  shared.close();
+});
