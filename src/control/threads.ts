@@ -257,7 +257,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it keeps an owner's logins from its secret file is unknown`)
         : new Refusal("conflict", `${node}'s probe would boot an owner's logins from its secret file when it was not handed them, so on a shared install it needs this release of Nexus on its probe`, "probe-too-old");
     }
-    if ((bootOwnerSetup.ownerSetup?.files.length ?? 0) > 0 && observed?.ownerGrants !== true) {
+    // `ownerGrants` rules out pre-merge `main` probes, and `initialLaunch` reached `multiplayer` in #774 (after
+    // setup-file application landed in #736), so requiring both guarantees the probe applies synced setup files.
+    if ((bootOwnerSetup.ownerSetup?.files.length ?? 0) > 0 && (observed?.ownerGrants !== true || observed?.initialLaunch !== true)) {
       throw observed == null
         ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can apply ${owner}'s synced setup files is unknown`)
         : new Refusal("conflict", `${node}'s probe cannot apply ${owner}'s synced setup files, so it needs this release of Nexus on its probe`, "probe-too-old");

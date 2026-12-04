@@ -335,7 +335,8 @@ function weigh(registry: WeighingRegistry, node: NodeRecord, need: Need): Weighe
   const from = (name: string) => heldSecrets.includes(name) ? `${name}, which its probe is too old to take from the control plane` : `${name} in its secret file`;
   if (missing.length > 0) return refused(`has no secret ${missing.map(from).join(", ")}`);
   if (ownerBoot(need) && o.ownerGrants !== true) return refused("has a probe that would boot an owner's logins from its secret file when it was not handed them, so it needs this release of Nexus");
-  if ((need.ownerSetup?.files.length ?? 0) > 0 && o.ownerGrants !== true) return refused("has a probe that cannot apply synced setup files, so it needs this release of Nexus");
+  // `ownerGrants` rules out pre-merge `main` probes, and `initialLaunch` reached `multiplayer` in #774 (after #736).
+  if ((need.ownerSetup?.files.length ?? 0) > 0 && (o.ownerGrants !== true || o.initialLaunch !== true)) return refused("has a probe that cannot apply synced setup files, so it needs this release of Nexus");
   const https = sshRefusal(need);
   if (https !== null) return refused(`cannot boot it: ${https}`);
   const ssh = [...need.repo.kind === "clone" ? [need.repo.url] : [], ...need.dotfiles === undefined ? [] : [need.dotfiles.repo]].filter((url) => !url.startsWith("https://"));

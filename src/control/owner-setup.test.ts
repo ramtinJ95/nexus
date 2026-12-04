@@ -307,12 +307,12 @@ test("on a shared install, a person's configured Claude prefix applies only to t
   assert.equal(s.registry.threads.claudeWorker(his.id as ThreadId)?.prompt, "work on it");
 });
 
-test("a files-only sync on a solo install refuses a probe without ownerGrants with probe-too-old, while a start with no synced files still works", async (t) => {
+test("a files-only sync on a solo install refuses a probe without ownerGrants or initialLaunch with probe-too-old, while a start with no synced files still works", async (t) => {
   const s = await testApi(t);
   await seedApi(s);
   observeNode(s, node, { total: 64, committed: 0 });
-  const { ownerGrants: _, ...olderProbe } = s.registry.nodes.node(node)!.observation!;
-  s.registry.threads.ingested(olderProbe, []);
+  const { ownerGrants: _, ...mainProbe } = s.registry.nodes.node(node)!.observation!;
+  s.registry.threads.ingested(mainProbe, []);
 
   const empty = await s.call("POST", "/v1/threads", { project: "acme", title: "Nothing synced", claude: "work" });
   assert.equal(empty.status, 201, "a start with nothing synced keeps working against an old probe");
@@ -332,6 +332,17 @@ test("a files-only sync on a solo install refuses a probe without ownerGrants wi
   const autoRefused = await s.call("POST", "/v1/threads", { project: "acme", title: "Files auto", claude: "work", node: "auto" });
   assert.equal(autoRefused.status, 409, JSON.stringify(autoRefused.body));
   assert.match(autoRefused.body.error, /cannot apply synced setup files/);
+
+  // A probe from multiplayer between #713 and #736 reports ownerGrants without initialLaunch and is refused too.
+  observeNode(s, node, { total: 64, committed: 0 });
+  const { initialLaunch: _il, ...betweenProbe } = s.registry.nodes.node(node)!.observation!;
+  s.registry.threads.ingested(betweenProbe, []);
+  const betweenRefused = await s.call("POST", "/v1/threads", { project: "acme", title: "Files between", claude: "work" });
+  assert.equal(betweenRefused.status, 409, JSON.stringify(betweenRefused.body));
+  assert.equal(betweenRefused.body.code, "probe-too-old");
+  const betweenAuto = await s.call("POST", "/v1/threads", { project: "acme", title: "Files between auto", claude: "work", node: "auto" });
+  assert.equal(betweenAuto.status, 409, JSON.stringify(betweenAuto.body));
+  assert.match(betweenAuto.body.error, /cannot apply synced setup files/);
 
   observeNode(s, node, { total: 64, committed: 0 });
   const upgraded = await s.call("POST", "/v1/threads", { project: "acme", title: "Upgraded probe", claude: "work" });
