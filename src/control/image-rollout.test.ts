@@ -1,13 +1,17 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startImageRollout, type ImageRollout } from "./image-rollout.ts";
 import type { ImageOperation } from "./image-store.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { weighNodes } from "./placement.ts";
 import { backoffMs } from "./reconcile.ts";
-import { imageIdOf, type ImageManifest, type ImageRecipe } from "../protocol/images.ts";
+import { imageIdOf, type BuildPins, type ImageManifest, type ImageRecipe } from "../protocol/images.ts";
+import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../image/recipe.ts";
+import { smokeChecks } from "../image/build.ts";
+import { agentSetupManifest, formatAgentSetup, installedLayout, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import type { ImageId, JobId, NodeName, TailnetNodeId } from "../ids.ts";
 import type { JobEnvelope, JobErrorCode, JobStatus } from "../protocol/jobs.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
@@ -578,4 +582,68 @@ test("a rollout that begins while a fetch is on its way to the probe keeps the r
   sent.resolve();
   await pass;
   assert.deepEqual(fetchesOf(s.registry), []);
+});
+
+test("a missing or invalid external agentSetupFile refuses a build naming the file before any job starts, and a valid one changes the built image ID", async (t) => {
+  const s = setup(t, [firebat, testbench]);
+  for (const node of [firebat, testbench]) s.nodes.observe(node);
+  const workDir = await tempDir("nexus-rollout-manifest-", t);
+  const external = join(workDir, "agent-setup.json");
+  const startWith = (agentSetupFile?: string) => startImageRollout({
+    registry: s.registry,
+    probes: s.nodes.probes,
+    buildNode: testbench,
+    recipe: () => loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile }),
+    release,
+    intervalMs: 600_000,
+    log: (line) => s.logged.push(line),
+  });
+
+  const missingWorker = startWith(external);
+  t.after(() => missingWorker.close());
+  await assert.rejects(
+    missingWorker.build(laptop),
+    (err: Error & { kind?: string }) => err.kind === "conflict" && err.message.includes(external),
+  );
+  assert.equal(s.registry.images.imageOperation(), null, "a refused build saves no operation");
+  assert.equal(s.nodes.submitted.length, 0, "no build job starts for a missing external manifest");
+
+  await writeFile(external, "{not valid json");
+  await assert.rejects(
+    missingWorker.build(laptop),
+    (err: Error & { kind?: string }) => err.kind === "conflict" && err.message.includes(external),
+  );
+  assert.equal(s.registry.images.imageOperation(), null);
+  assert.equal(s.nodes.submitted.length, 0, "no build job starts for an invalid external manifest");
+
+  // Fresh install without agentSetupFile builds from the checked-in empty manifest.
+  const emptyWorker = startWith(undefined);
+  t.after(() => emptyWorker.close());
+  const emptyOp = await emptyWorker.build(laptop);
+  await emptyWorker.wake();
+  assert.equal(s.nodes.submitted.length, 1);
+  const emptyJob = s.nodes.submitted[0]!.job;
+  assert.equal(emptyJob.kind, "build-image");
+  const emptyManifest = parseAgentSetup(emptyJob.recipe.files.find((f) => f.path === agentSetupManifest)!.content);
+  assert.equal(emptyManifest.dotfiles, undefined);
+  assert.deepEqual(installedLayout(emptyManifest), { plugins: [], claudeSkills: [], piSkills: [], piExtensions: [], piPackages: [], shepherdrProfiles: [] });
+  assert.ok(smokeChecks(emptyJob.recipe as ImageRecipe & { pins: BuildPins }).some((c) => c.name === "agent setup"));
+  s.nodes.finish(testbench);
+  await emptyWorker.wake();
+  assert.equal(s.registry.images.imageOperation()?.state, "done");
+
+  // Supplying a valid external manifest produces a new image ID and sends its bytes in the build job.
+  const custom = formatAgentSetup(parseAgentSetup(JSON.stringify({
+    claude: { marketplaces: [], plugins: [] },
+    pi: { packages: [{ kind: "npm", name: "@example/pi-tool", version: "0.1.0" }], extensions: [], shepherdrProfiles: [] },
+    skills: [],
+  })));
+  await writeFile(external, custom);
+  const customOp = await missingWorker.build(laptop);
+  assert.notEqual(customOp.image, emptyOp.image);
+  await missingWorker.wake();
+  assert.equal(s.nodes.submitted.length, 2);
+  const customJob = s.nodes.submitted[1]!.job;
+  assert.equal(customJob.kind, "build-image");
+  assert.equal(customJob.recipe.files.find((f) => f.path === agentSetupManifest)?.content, custom);
 });

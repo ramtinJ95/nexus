@@ -115,7 +115,12 @@ export function startImageRollout(options: ImageRolloutOptions): ImageRollout {
   /** The job that puts the image on `node`, or why none can. */
   async function jobFor(operation: ImageOperation, node: NodeName): Promise<Job | string> {
     if (operation.kind === "build") {
-      const recipe = await options.recipe();
+      let recipe: ImageRecipe;
+      try {
+        recipe = await options.recipe();
+      } catch (err) {
+        return (err as Error).message;
+      }
       const id = imageIdOf(recipe);
       return id === operation.image ? { kind: "build-image", image: id, recipe } : `the control plane now runs another release, whose recipe is ${id}`;
     }
@@ -293,7 +298,14 @@ export function startImageRollout(options: ImageRolloutOptions): ImageRollout {
 
   return {
     async build(caller) {
-      const image = imageIdOf(await options.recipe());
+      let recipe: ImageRecipe;
+      try {
+        recipe = await options.recipe();
+      } catch (err) {
+        if (err instanceof Refusal) throw err;
+        throw new Refusal("conflict", (err as Error).message);
+      }
+      const image = imageIdOf(recipe);
       const same = running("build", image);
       if (same !== null) return same;
       const node = options.buildNode;
