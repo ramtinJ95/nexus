@@ -5,6 +5,7 @@
 import { lstat, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentSetupManifest, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import { compare } from "../util/compare.ts";
 import { buildPinsSchema, type BuildPins, type ImageRecipe } from "../protocol/images.ts";
 
@@ -36,10 +37,50 @@ export const recipePaths = [
   "rootfs-init-extra.sh",
 ];
 
+export interface LoadImageRecipeOptions {
+  /** Replaces agent-setup/manifest.json in the recipe with this file outside the repository. */
+  agentSetupFile?: string | undefined;
+}
+
+/** Reads and validates an external agent-setup manifest, naming the file in every failure. */
+async function readAgentSetupFile(file: string): Promise<string> {
+  let facts;
+  try {
+    facts = await stat(file);
+  } catch (err) {
+    throw new Error(`agent setup manifest ${file}: ${(err as Error).message}`);
+  }
+  if (!facts.isFile()) throw new Error(`agent setup manifest ${file} is not a regular file`);
+  let content: string;
+  try {
+    content = await readFile(file, "utf8");
+  } catch (err) {
+    throw new Error(`agent setup manifest ${file}: ${(err as Error).message}`);
+  }
+  try {
+    parseAgentSetup(content);
+  } catch (err) {
+    throw new Error(`invalid agent setup manifest ${file}: ${(err as Error).message}`);
+  }
+  return content;
+}
+
 /** `paths` under `dir` sorted by path, each executable when its owner may execute it, as git checks it out, and pins.json parsed. */
-export async function loadImageRecipe(dir: string = pylonRecipeDir, paths: readonly string[] = recipePaths): Promise<ImageRecipe & { pins: BuildPins }> {
+export async function loadImageRecipe(
+  dir: string = pylonRecipeDir,
+  paths: readonly string[] = recipePaths,
+  options: LoadImageRecipeOptions = {},
+): Promise<ImageRecipe & { pins: BuildPins }> {
+  const { agentSetupFile } = options;
+  if (agentSetupFile !== undefined && !paths.includes(agentSetupManifest)) {
+    throw new Error(`agent setup manifest ${agentSetupFile} cannot replace ${agentSetupManifest}: recipe paths omit it`);
+  }
   const files: ImageRecipe["files"][number][] = [];
   for (const path of paths) {
+    if (agentSetupFile !== undefined && path === agentSetupManifest) {
+      files.push({ path, mode: 0o644, content: await readAgentSetupFile(agentSetupFile) });
+      continue;
+    }
     const from = join(dir, path);
     if (!(await lstat(from)).isFile()) throw new Error(`${path} in ${dir} is not a regular file`);
     files.push({ path, mode: ((await stat(from)).mode & 0o100) === 0 ? 0o644 : 0o755, content: await readFile(from, "utf8") });
