@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type DeployInput, planDeploy, prepareTries, registryVersion, retryAfter, retryBaseMs, schemaStep } from "./plan.ts";
+import { migrations } from "../control/schema.ts";
+import { versionBefore } from "../test-support/schema-kit.ts";
 
 const commit = "a".repeat(40);
 const input: DeployInput = {
@@ -83,4 +85,21 @@ test("the arc's list counts as the main list does: a registry behind in it migra
   assert.equal(schemaStep({ registry: at(4, 1), release: at(5, 2) }), "migrates");
   assert.equal(registryVersion(at(4, 0)), "schema version 4", "an install without the arc's migrations reads as before");
   assert.equal(registryVersion(at(4, 1)), "schema version 4 and arc schema version 1");
+});
+
+test("a deployer from main that reads only user_version and the main migration list sees this release as migrating and refuses rollback after it", () => {
+  // origin/main's deployer reads PRAGMA user_version and migrations.length, ignoring arc_schema and arcMigrations.
+  // Passing arc: 0 to schemaStep applies that exact rule to main's pre-merge registry and this release's main list.
+  const mainBeforeMerge = versionBefore(/CREATE INDEX IF NOT EXISTS questions_thread\b/) + 1;
+  const atMain = (main: number) => ({ main, arc: 0 });
+  assert.equal(
+    schemaStep({ registry: atMain(mainBeforeMerge), release: atMain(migrations.length) }),
+    "migrates",
+    "main's deployer backs up the registry before switching links",
+  );
+  assert.equal(
+    schemaStep({ registry: atMain(migrations.length), release: atMain(mainBeforeMerge) }),
+    "refuses",
+    "main's deployer refuses rollback once the release has raised user_version",
+  );
 });
