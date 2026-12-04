@@ -44,6 +44,7 @@ nexus conversation <the thread ID it printed>
 
 ## Documentation
 
+- [How Nexus works](https://ramtinj95.github.io/nexus/), a guided tour of its parts and of what one request does on its way through them ([source](docs/tour/README.md))
 - [Design](docs/design.md)
 - [Data model](docs/data-model.md)
 - [Mac CLI and client JSON contract](docs/cli.md)
