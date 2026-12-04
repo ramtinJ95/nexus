@@ -1,13 +1,18 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { startImageRollout, type ImageRollout } from "./image-rollout.ts";
+import { Refusal } from "./refusal.ts";
 import type { ImageOperation } from "./image-store.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { weighNodes } from "./placement.ts";
 import { backoffMs } from "./reconcile.ts";
-import { imageIdOf, type ImageManifest, type ImageRecipe } from "../protocol/images.ts";
+import { imageIdOf, type BuildPins, type ImageManifest, type ImageRecipe } from "../protocol/images.ts";
+import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../image/recipe.ts";
+import { smokeChecks } from "../image/build.ts";
+import { agentSetupManifest, formatAgentSetup, installedLayout, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import type { ImageId, JobId, NodeName, TailnetNodeId } from "../ids.ts";
 import type { JobEnvelope, JobErrorCode, JobStatus } from "../protocol/jobs.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
@@ -578,4 +583,219 @@ test("a rollout that begins while a fetch is on its way to the probe keeps the r
   sent.resolve();
   await pass;
   assert.deepEqual(fetchesOf(s.registry), []);
+});
+
+test("a missing or invalid external agentSetupFile refuses a build naming the file before any job starts, and a valid one changes the built image ID", async (t) => {
+  const s = setup(t, [firebat, testbench]);
+  for (const node of [firebat, testbench]) s.nodes.observe(node);
+  const workDir = await tempDir("nexus-rollout-manifest-", t);
+  const external = join(workDir, "agent-setup.json");
+  const startWith = (agentSetupFile?: string) => startImageRollout({
+    registry: s.registry,
+    probes: s.nodes.probes,
+    buildNode: testbench,
+    recipe: () => loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile }),
+    release,
+    intervalMs: 600_000,
+    log: (line) => s.logged.push(line),
+  });
+
+  const missingWorker = startWith(external);
+  t.after(() => missingWorker.close());
+  await assert.rejects(
+    missingWorker.build(laptop),
+    (err: Error & { kind?: string }) => err.kind === "conflict" && err.message.includes(external),
+  );
+  assert.equal(s.registry.images.imageOperation(), null, "a refused build saves no operation");
+  assert.equal(s.nodes.submitted.length, 0, "no build job starts for a missing external manifest");
+
+  await writeFile(external, "{not valid json");
+  await assert.rejects(
+    missingWorker.build(laptop),
+    (err: Error & { kind?: string }) => err.kind === "conflict" && err.message.includes(external),
+  );
+  assert.equal(s.registry.images.imageOperation(), null);
+  assert.equal(s.nodes.submitted.length, 0, "no build job starts for an invalid external manifest");
+
+  // Fresh install without agentSetupFile builds from the checked-in empty manifest.
+  const emptyWorker = startWith(undefined);
+  t.after(() => emptyWorker.close());
+  const emptyOp = await emptyWorker.build(laptop);
+  await emptyWorker.wake();
+  assert.equal(s.nodes.submitted.length, 1);
+  const emptyJob = s.nodes.submitted[0]!.job;
+  assert.equal(emptyJob.kind, "build-image");
+  const emptyManifest = parseAgentSetup(emptyJob.recipe.files.find((f) => f.path === agentSetupManifest)!.content);
+  assert.equal(emptyManifest.dotfiles, undefined);
+  assert.deepEqual(installedLayout(emptyManifest), { plugins: [], claudeSkills: [], piSkills: [], piExtensions: [], piPackages: [], shepherdrProfiles: [] });
+  assert.ok(smokeChecks(emptyJob.recipe as ImageRecipe & { pins: BuildPins }).some((c) => c.name === "agent setup"));
+  s.nodes.finish(testbench);
+  await emptyWorker.wake();
+  assert.equal(s.registry.images.imageOperation()?.state, "done");
+
+  // Supplying a valid external manifest produces a new image ID and sends its bytes in the build job.
+  const custom = formatAgentSetup(parseAgentSetup(JSON.stringify({
+    claude: { marketplaces: [], plugins: [] },
+    pi: { packages: [{ kind: "npm", name: "@example/pi-tool", version: "0.1.0" }], extensions: [], shepherdrProfiles: [] },
+    skills: [],
+  })));
+  await writeFile(external, custom);
+  const customOp = await missingWorker.build(laptop);
+  assert.notEqual(customOp.image, emptyOp.image);
+  await missingWorker.wake();
+  assert.equal(s.nodes.submitted.length, 2);
+  const customJob = s.nodes.submitted[1]!.job;
+  assert.equal(customJob.kind, "build-image");
+  assert.equal(customJob.recipe.files.find((f) => f.path === agentSetupManifest)?.content, custom);
+});
+
+test("only external agentSetupFile failures refuse build() or fail dispatch; unrelated recipe errors surface and retry as before", async (t) => {
+  const s = setup(t, [firebat, testbench]);
+  for (const node of [firebat, testbench]) s.nodes.observe(node);
+  let busy = false;
+  const probes = new Map([...s.nodes.probes].map(([node, probe]) => [node, node !== testbench ? probe : {
+    ...probe,
+    async submit(env: JobEnvelope) { return busy ? { rejected: "busy" as const, inFlight: "other-job" as JobId } : probe.submit(env); },
+  }]));
+
+  // Unrelated error at build() must not be wrapped into a Refusal (API returns 500, not 409).
+  let failLoad: Error | null = new Error("pins.json read failed");
+  const unrelatedWorker = startImageRollout({
+    registry: s.registry,
+    probes,
+    buildNode: testbench,
+    recipe: async () => {
+      if (failLoad !== null) throw failLoad;
+      return recipe;
+    },
+    release,
+    intervalMs: 600_000,
+    log: (line) => s.logged.push(line),
+  });
+  t.after(() => unrelatedWorker.close());
+  await assert.rejects(
+    unrelatedWorker.build(laptop),
+    (err: unknown) => err instanceof Error && !(err instanceof Refusal) && err.message === "pins.json read failed",
+  );
+  assert.equal(s.registry.images.imageOperation(), null);
+
+  // Unrelated error at dispatch time is logged and retried on the next pass, never ending the operation.
+  failLoad = null;
+  busy = true;
+  await unrelatedWorker.build(laptop);
+  await unrelatedWorker.wake();
+  assert.equal(s.nodes.submitted.length, 0, "busy probe holds dispatch for the next pass");
+  busy = false;
+  failLoad = new Error("temporary recipe EIO");
+  await unrelatedWorker.wake();
+  assert.equal(s.registry.images.imageOperation()?.state, "running", "unrelated dispatch error leaves the build running to retry");
+  assert.equal(s.nodes.submitted.length, 0);
+  assert.match(s.logged.join("\n"), /temporary recipe EIO/);
+
+  failLoad = null;
+  await unrelatedWorker.wake();
+  assert.equal(s.nodes.submitted.length, 1, "retrying after the unrelated recipe error clears submits the build job");
+  s.nodes.finish(testbench);
+  await unrelatedWorker.wake();
+  assert.equal(s.registry.images.imageOperation()?.state, "done");
+
+  // External manifest failure at dispatch time ends the operation naming the file.
+  const workDir = await tempDir("nexus-rollout-dispatch-manifest-", t);
+  const external = join(workDir, "agent-setup.json");
+  const custom = formatAgentSetup(parseAgentSetup(JSON.stringify({
+    claude: { marketplaces: [], plugins: [] },
+    pi: { packages: [{ kind: "npm", name: "@example/pi-tool", version: "0.2.0" }], extensions: [], shepherdrProfiles: [] },
+    skills: [],
+  })));
+  await writeFile(external, custom);
+  const externalWorker = startImageRollout({
+    registry: s.registry,
+    probes,
+    buildNode: testbench,
+    recipe: () => loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: external }),
+    agentSetupFile: external,
+    release,
+    intervalMs: 600_000,
+    log: (line) => s.logged.push(line),
+  });
+  t.after(() => externalWorker.close());
+  busy = true;
+  await externalWorker.build(laptop);
+  await externalWorker.wake();
+  busy = false;
+  await unlink(external);
+  await externalWorker.wake();
+  const failed = s.registry.images.imageOperation();
+  assert.ok(failed?.state === "failed");
+  assert.ok(failed.reason.includes(external), `expected dispatch failure to name ${external}: ${failed.reason}`);
+  assert.equal(s.nodes.submitted.length, 1, "no build job submitted after external manifest disappeared");
+});
+
+test("a recipe change between build request and dispatch names the external manifest only when agentSetupFile is set", async (t) => {
+  const s = setup(t, [firebat, testbench]);
+  for (const node of [firebat, testbench]) s.nodes.observe(node);
+  let busy = false;
+  const probes = new Map([...s.nodes.probes].map(([node, probe]) => [node, node !== testbench ? probe : {
+    ...probe,
+    async submit(env: JobEnvelope) { return busy ? { rejected: "busy" as const, inFlight: "other-job" as JobId } : probe.submit(env); },
+  }]));
+
+  // Without agentSetupFile: recipe changed because another release is running.
+  let current: ImageRecipe = recipe;
+  const nextRecipe: ImageRecipe = { files: [{ path: "Dockerfile", mode: 0o644, content: "FROM debian:bookworm\n" }], pins };
+  const releaseWorker = startImageRollout({
+    registry: s.registry,
+    probes,
+    buildNode: testbench,
+    recipe: async () => current,
+    release,
+    intervalMs: 600_000,
+    log: (line) => s.logged.push(line),
+  });
+  t.after(() => releaseWorker.close());
+  busy = true;
+  await releaseWorker.build(laptop);
+  await releaseWorker.wake();
+  busy = false;
+  current = nextRecipe;
+  await releaseWorker.wake();
+  const releaseFailed = s.registry.images.imageOperation();
+  assert.ok(releaseFailed?.state === "failed");
+  assert.match(releaseFailed.reason, /recipe changed since the build was asked for/);
+  assert.match(releaseFailed.reason, new RegExp(`another release, whose recipe is ${imageIdOf(nextRecipe)}`));
+  assert.doesNotMatch(releaseFailed.reason, /agentSetupFile|external manifest/);
+
+  // With agentSetupFile: external manifest changed between request and dispatch.
+  const workDir = await tempDir("nexus-rollout-changed-manifest-", t);
+  const external = join(workDir, "agent-setup.json");
+  const manifestOfVersion = (version: string) => formatAgentSetup(parseAgentSetup(JSON.stringify({
+    claude: { marketplaces: [], plugins: [] },
+    pi: { packages: [{ kind: "npm", name: "@example/pi-tool", version }], extensions: [], shepherdrProfiles: [] },
+    skills: [],
+  })));
+  await writeFile(external, manifestOfVersion("1.0.0"));
+  const externalWorker = startImageRollout({
+    registry: s.registry,
+    probes,
+    buildNode: testbench,
+    recipe: () => loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: external }),
+    agentSetupFile: external,
+    release,
+    intervalMs: 600_000,
+    log: (line) => s.logged.push(line),
+  });
+  t.after(() => externalWorker.close());
+  busy = true;
+  await externalWorker.build(laptop);
+  await externalWorker.wake();
+  busy = false;
+  await writeFile(external, manifestOfVersion("2.0.0"));
+  const changedId = imageIdOf(await loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: external }));
+  await externalWorker.wake();
+  const externalFailed = s.registry.images.imageOperation();
+  assert.ok(externalFailed?.state === "failed");
+  assert.match(externalFailed.reason, /recipe changed since the build was asked for/);
+  assert.ok(externalFailed.reason.includes(changedId), `expected new image ID ${changedId}: ${externalFailed.reason}`);
+  assert.ok(externalFailed.reason.includes(external), `expected external manifest path ${external}: ${externalFailed.reason}`);
+  assert.doesNotMatch(externalFailed.reason, /the control plane now runs another release/);
 });

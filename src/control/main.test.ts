@@ -15,6 +15,9 @@ import { joinControlPlane } from "../deploy/setup.ts";
 import { call as callJson, tempDir, testObservation, until } from "../test-support/kit.ts";
 import { mintJoinToken } from "./join.ts";
 import { parseConfig, startControlPlane } from "./main.ts";
+import { imageIdOf } from "../protocol/images.ts";
+import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../image/recipe.ts";
+import { formatAgentSetup, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import { defaultHarnessModel } from "../protocol/models.ts";
 import { openRegistry } from "./registry.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
@@ -399,4 +402,48 @@ test("control.json probeKeyFile distributes the probe key to joining nodes and r
   await writeFile(leaky, `${key}\n`, { mode: 0o644 });
   await chmod(leaky, 0o644);
   await assert.rejects(controlPlaneOf(t, { ...today, probeKeyFile: leaky }), /mode 644.*chmod o-rwx/);
+});
+
+test("parseConfig accepts an optional absolute agentSetupFile and rejects a relative path", () => {
+  const base = JSON.parse(example);
+  assert.equal(parseConfig(example).agentSetupFile, undefined);
+  assert.equal(
+    parseConfig(JSON.stringify({ ...base, agentSetupFile: "/etc/nexus/agent-setup.json" })).agentSetupFile,
+    "/etc/nexus/agent-setup.json",
+  );
+  assert.throws(
+    () => parseConfig(JSON.stringify({ ...base, agentSetupFile: "agent-setup.json" })),
+    /absolute path/,
+  );
+});
+
+test("startControlPlane builds images using control.json agentSetupFile and refuses a missing or invalid file before starting a build", async (t) => {
+  const dir = await tempDir("nexus-control-agent-setup-", t);
+  const manifestFile = join(dir, "agent-setup.json");
+  const plane = await controlPlaneOf(t, { ...today, deployers: ["nLaptopCNTRL"], agentSetupFile: manifestFile });
+  await until("infra-testbench online", async () => (await plane.call("nLaptopCNTRL", "GET", "/v1/nodes")).body.some((n: { name: string; state: string }) => n.name === "infra-testbench" && n.state === "online"));
+
+  const missing = await plane.call("nLaptopCNTRL", "POST", "/v1/images/build", {});
+  assert.equal(missing.status, 409);
+  assert.ok(missing.body.error.includes(manifestFile), `expected missing error to name ${manifestFile}: ${missing.body.error}`);
+  assert.equal((await plane.call("nLaptopCNTRL", "GET", "/v1/images")).body.operation, null);
+
+  await writeFile(manifestFile, "{broken");
+  const invalid = await plane.call("nLaptopCNTRL", "POST", "/v1/images/build", {});
+  assert.equal(invalid.status, 409);
+  assert.ok(invalid.body.error.includes(manifestFile), `expected invalid error to name ${manifestFile}: ${invalid.body.error}`);
+  assert.equal((await plane.call("nLaptopCNTRL", "GET", "/v1/images")).body.operation, null);
+
+  const custom = formatAgentSetup(parseAgentSetup(JSON.stringify({
+    claude: { marketplaces: [], plugins: [] },
+    pi: { packages: [{ kind: "npm", name: "@example/pi-tool", version: "0.1.0" }], extensions: [], shepherdrProfiles: [] },
+    skills: [],
+  })));
+  await writeFile(manifestFile, custom);
+  const started = await plane.call("nLaptopCNTRL", "POST", "/v1/images/build", {});
+  assert.equal(started.status, 202);
+  const defaultId = imageIdOf(await loadImageRecipe());
+  const expectedId = imageIdOf(await loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: manifestFile }));
+  assert.notEqual(expectedId, defaultId);
+  assert.equal(started.body.image, expectedId);
 });

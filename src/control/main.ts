@@ -136,6 +136,8 @@ const configSchema = z.strictObject({
     .default(defaultPreviewPorts),
   /** Type "continue" into a Claude worker that stopped on its usage limit, once the limit resets. Off unless set. */
   resumeAfterUsageLimit: z.boolean().default(false),
+  /** External agent-setup manifest file read in place of images/pylon/agent-setup/manifest.json on image builds. */
+  agentSetupFile: absolutePath.optional(),
 });
 export type ControlPlaneConfig = z.infer<typeof configSchema>;
 
@@ -294,7 +296,10 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const gate = turnGate(() => isDraining(registry.releases.drain(), registry.now()));
   const harness = gateTurns(rawHarness, gate);
   const images = services.start(startImageRollout({
-    registry, probes: probeMap, buildNode: config.imageBuildNode, recipe: () => loadImageRecipe(), release: runningCommit,
+    registry, probes: probeMap, buildNode: config.imageBuildNode,
+    recipe: () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile }),
+    agentSetupFile: config.agentSetupFile,
+    release: runningCommit,
   }));
   const inbox = agentInbox({ registry, harness, probes: probeMap, wake: wakeThread, log });
   const claude = services.start(claudeConversations({ registry, probes: probeMap, log }));
