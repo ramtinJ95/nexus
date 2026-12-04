@@ -14,7 +14,7 @@ import { WebSocket } from "ws";
 import { startApi, type ApiOptions } from "../control/api/server.ts";
 import { loginStore } from "../control/logins.ts";
 import { ownerLogins } from "../control/owner-logins.ts";
-import { setupStore } from "../control/setups.ts";
+import { bundleDelivery, setupStore } from "../control/setups.ts";
 import { threadServices } from "../control/thread-services.ts";
 import { isDraining, turnGate } from "../control/drain.ts";
 import { noFeatures, type Features } from "../control/features.ts";
@@ -172,8 +172,9 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   }
   const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
   const owners = apiOptions.people?.shared === true ? ownerLogins({ registry, logins, setups, probes, log: (message) => { logged.push(message); } }) : undefined;
+  const bundlesDelivery = owners ?? bundleDelivery({ setups, probes });
   const services = threadServices({
-    registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, owners,
+    registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, owners, setups, bundles: bundlesDelivery,
     queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null,
   });
   const { startThread, queue, pipeline, planning: plans } = services.api;
@@ -238,7 +239,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     });
   }
   return {
-    registry, images, queue, plans, call, raw, woken, logged, pylonSecrets, bundles, putBundle(put: typeof putBundle) { putBundle = put; }, db, droppedSecrets, dropPylonSecrets(drop: typeof dropPylonSecrets) { dropPylonSecrets = drop; }, holdPylonSecrets(hold: typeof heldPylonSecret) { heldPylonSecret = hold; }, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
+    registry, images, queue, pipeline, plans, call, raw, woken, logged, pylonSecrets, bundles, putBundle(put: typeof putBundle) { putBundle = put; }, db, droppedSecrets, dropPylonSecrets(drop: typeof dropPylonSecrets) { dropPylonSecrets = drop; }, holdPylonSecrets(hold: typeof heldPylonSecret) { heldPylonSecret = hold; }, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
     get api() { return api; }, get port() { return api.port; }, get httpsPort() { return api.httpsPort; }, close: () => api.close(),
     /** How many times the API asked whois: for every request, unless the test set a `callerTtlMs`. */
     requests: () => requests,

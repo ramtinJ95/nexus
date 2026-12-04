@@ -378,7 +378,7 @@ function userRecord(r: Fields, at: number, where: Where): ClaudeEntry[] {
   if (r.isCompactSummary === true) return [notice(at, "info", "Claude continues from a summary of the earlier conversation")];
   const content = fields(r.message, "message").content;
   // The person's own words are a prompt whatever they hold, so typing a tag such as <bash-input> forges nothing. A slash
-  // command the person typed, such as the worker's first `/poteto-mode` prompt, is recorded in its command form.
+  // command the person typed, such as a slash-command first prompt, is recorded in its command form.
   const from = isFields(r.origin) && r.origin.kind === "human" ? "person" : "other";
   if (typeof content === "string") {
     const text = unpasted(content);

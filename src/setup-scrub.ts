@@ -6,7 +6,7 @@
  * each boot of their pylons fills with that boot's placeholder. Any other secret refuses the whole upload, naming the
  * file and the key, never the value.
  */
-import { isSetupPath, maxSetupFileBytes, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
+import { isSetupPath, maxClaudePrefixChars, maxSetupFileBytes, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
 import { ownerOnlyNames, secretNamePattern } from "./protocol/secret-grants.ts";
 
 /** Prefixes of tokens that are a credential wherever they appear: Anthropic, OpenAI, GitHub, Slack, GitLab, AWS, Google, npm and a JWT. */
@@ -322,4 +322,13 @@ export function uploadFaults(files: readonly SetupUpload[]): string[] {
     if (content.split("\n").some((line) => tokenShape.test(line))) faults.push(`~/${path} holds what looks like a token`);
   }
   return faults;
+}
+
+/** What refuses a Claude Code first-prompt prefix, or null when it is valid. */
+export function claudePrefixFault(prefix: string): string | null {
+  if (prefix.length === 0 || prefix.trim() !== prefix) return "claudePromptPrefix must be non-empty with no leading or trailing whitespace";
+  if (prefix.length > maxClaudePrefixChars) return `claudePromptPrefix must be at most ${maxClaudePrefixChars} characters`;
+  if (/[\x00-\x1f\x7f]/.test(prefix)) return "claudePromptPrefix must be a single line with no control characters";
+  if (tokenShape.test(prefix)) return "claudePromptPrefix holds what looks like a token";
+  return null;
 }

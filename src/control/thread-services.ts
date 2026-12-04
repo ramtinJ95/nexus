@@ -9,6 +9,7 @@ import { planning } from "./planning.ts";
 import { threadQueue } from "./queue.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
+import type { SetupStore } from "./setups.ts";
 import { threadStarter } from "./threads.ts";
 
 export function threadServices(options: Parameters<typeof threadStarter>[0] & {
@@ -16,19 +17,20 @@ export function threadServices(options: Parameters<typeof threadStarter>[0] & {
   harness: Pick<HarnessHost, "startThread" | "send">;
   gate: TurnGate;
   log?: (message: string) => void;
+  setups?: Pick<SetupStore, "frozen" | "stored"> | undefined;
   /** Needs the control plane's GitHub token, which tells it when a predecessor's pull request merged. */
   queue: boolean;
   /** Reads a planning thread's replies. Null: no planning pass. */
   planning: { replies(t: Thread): Promise<string[]> } | null;
 }) {
-  const { registry, harness, gate, log = () => {}, people } = options;
+  const { registry, harness, gate, log = () => {}, people, setups } = options;
   const startThread = threadStarter(options);
   // Its starts pass the drain gate, so a deploy's drain refuses them, which leaves them queued, and waits for one in flight.
   const queue = !options.queue ? null : threadQueue({
-    registry, startThread, gate, log, people,
+    registry, startThread, gate, log, people, setups,
     send: (id, text, requestId) => harness.send(id, text, requestId, "followUp"),
   });
-  const items = queue === null ? null : pipeline({ registry, queue, log, people });
+  const items = queue === null ? null : pipeline({ registry, queue, log, people, setups });
   const plans = options.planning === null ? null : planning({ registry, pipeline: items, replies: options.planning.replies, log });
   return {
     api: { startThread, queue, pipeline: items, planning: plans },

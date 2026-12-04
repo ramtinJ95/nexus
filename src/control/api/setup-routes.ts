@@ -1,19 +1,16 @@
 import { isDeepStrictEqual } from "node:util";
 import { HttpError } from "../http-error.ts";
-import type { People } from "../people.ts";
-import { Refusal } from "../refusal.ts";
+import { operator, type People } from "../people.ts";
 import { bundleNotHeld, type SetupStore } from "../setups.ts";
 import { isBundleId, type Person } from "../../ids.ts";
 import {
-  maxBundleBodyChars, maxBundleFiles, maxBundleBytes, maxSetupBytes, maxSetupFiles, setupRoutes as routes,
+  maxBundleBodyChars, maxBundleFiles, maxBundleBytes, maxClaudePrefixChars, maxSetupBytes, maxSetupFiles, setupRoutes as routes,
   type BundleFile, type BundleLeftOut, type BundleRef, type SetupBundle, type SetupKeyLeftOut, type SetupStored, type SetupSync, type SetupUpload,
 } from "../../contract/setup.ts";
 import { bundleFaults, bundleIdOf, bundleSummary } from "../../setup-bundle.ts";
-import { uploadFaults } from "../../setup-scrub.ts";
+import { claudePrefixFault, uploadFaults } from "../../setup-scrub.ts";
 import { isStrictObject, ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { adminPolicy, ownPolicy, type Caller } from "./access.ts";
-
-const soloInstall = () => new Refusal("conflict", "a solo install keeps no setup of one person's. Its one person's own config goes into the common dotfiles layer, which control.json's dotfiles names", "solo-install");
 
 const isText = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
 
@@ -28,18 +25,19 @@ function bundleRefOf(value: unknown): BundleRef | null | undefined {
 }
 
 /**
- * A body that is `{"files": [{path, content}], "leftOut": [{path, key, why}], "bundle": {...} | null}` and nothing else.
+ * A body that is `{"files": [{path, content}], "leftOut": [{path, key, why}], "bundle": {...} | null, "claudePromptPrefix"?: string | null}` and nothing else.
  * A schema's refusal would quote a value, which may be a file's content.
  */
 function syncOf(body: unknown): SetupSync {
-  const { files, leftOut, bundle } = isStrictObject(body, ["files", "leftOut", "bundle"]) ? body : {};
+  const { files, leftOut, bundle, claudePromptPrefix } = isStrictObject(body, ["files", "leftOut", "bundle"], ["claudePromptPrefix"]) ? body : {};
   const fileOk = (f: unknown): f is SetupUpload => isStrictObject(f, ["path", "content"]) && isText(f.path, 256) && isText(f.content, maxSetupBytes);
   const leftOk = (l: unknown): l is SetupKeyLeftOut => isStrictObject(l, ["path", "key", "why"]) && isText(l.path, 256) && isText(l.key, 256) && isText(l.why, 512);
   const ref = bundleRefOf(bundle);
-  if (!Array.isArray(files) || !files.every(fileOk) || !Array.isArray(leftOut) || leftOut.length > 64 || !leftOut.every(leftOk) || ref === undefined) {
-    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "codexSkills"?: [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null} and nothing else');
+  const prefixOk = claudePromptPrefix === undefined || claudePromptPrefix === null || isText(claudePromptPrefix, maxClaudePrefixChars);
+  if (!Array.isArray(files) || !files.every(fileOk) || !Array.isArray(leftOut) || leftOut.length > 64 || !leftOut.every(leftOk) || ref === undefined || !prefixOk) {
+    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "codexSkills"?: [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "claudePromptPrefix"?: string or null} and nothing else');
   }
-  return { files, leftOut, bundle: ref };
+  return { files, leftOut, bundle: ref, ...claudePromptPrefix === undefined ? {} : { claudePromptPrefix: claudePromptPrefix as string | null } };
 }
 
 function bundleOf(body: unknown): SetupBundle {
@@ -58,17 +56,19 @@ function checked(sync: SetupSync): SetupSync {
   if (sync.files.length > maxSetupFiles) throw new HttpError(400, `the setup was not stored: a pylon is given at most ${maxSetupFiles} files, and it has ${sync.files.length}`);
   const paths = sync.files.map((f) => f.path);
   const twice = paths.filter((path, i) => paths.indexOf(path) !== i);
-  const faults = [...twice.map((path) => `${path} is given twice`), ...uploadFaults(sync.files)];
+  const prefixFault = typeof sync.claudePromptPrefix === "string" ? claudePrefixFault(sync.claudePromptPrefix) : null;
+  const faults = [
+    ...twice.map((path) => `${path} is given twice`),
+    ...uploadFaults(sync.files),
+    ...prefixFault === null ? [] : [prefixFault],
+  ];
   if (faults.length > 0) throw new HttpError(400, `the setup was not stored: ${faults.join("; ")}`);
   return sync;
 }
 
 export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, people: People, store: SetupStore): readonly RouteEntry[] {
   const view = async (person: Person): Promise<SetupStored> => ({ person, ...await store.stored(person) });
-  function personFor(r: Caller, action: string): Person {
-    if (!people.shared) throw soloInstall();
-    return kit.requirePerson(r, action);
-  }
+  const personFor = (r: Caller, action: string): Person => kit.requirePerson(r, action);
 
   return [
     on(routes.show, ownPolicy("read their own setup"), async (_, r) => ok(await view(personFor(r, "read their own setup")))),
@@ -93,7 +93,10 @@ export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, peo
       return ok({ id, ...await store.putBundle(person, bundle, id) });
     }),
     on(routes.person, adminPolicy("read a person's setup"), async ({ person }) => {
-      if (!people.shared) throw soloInstall();
+      if (!people.shared) {
+        if (person === operator) return ok(await view(operator));
+        throw new HttpError(404, `no person ${person}; this install is solo, whose one person is ${operator}`);
+      }
       if (!people.roles.has(person as Person)) throw new HttpError(404, `no person ${person} in control.json's people`);
       return ok(await view(person as Person));
     }),

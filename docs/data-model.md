@@ -488,8 +488,9 @@ rejects very delayed reports rather than allowing an old start to resurrect a
 turn, without unbounded tombstones. Thread deletion removes both cursor tables;
 archived/deleted threads ignore session reports.
 
-`claude_workers` holds a thread's first prompt, trimmed and with `/poteto-mode`
-added unless present, which Claude receives exactly, newlines and quotes included, and its launch state: `pending`,
+`claude_workers` holds a thread's first prompt, trimmed and with the owner's
+configured first-prompt prefix added if set (unless the thread is a reviewer or
+the prompt already starts with it), which Claude receives exactly, newlines and quotes included, and its launch state: `pending`,
 `starting`, `started`, `stalled`, or `failed`, plus an optional failure message. It is created atomically with the thread. A
 Claude-worker thread has no control-plane harness conversation. Its pending
 launch runs after its pylon is observed running. `starting` is written before the

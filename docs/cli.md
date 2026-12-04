@@ -195,7 +195,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `secret set <NAME> <host>...` | `PUT /v1/own/secrets/<NAME>` with `{"value": string, "hosts": string[]}`, the value read from stdin. A terminal's stdin is refused, so the value never shows. The value takes the probe's rules, at most 16384 bytes of letters, digits and `-._~+/` with optional `=` padding, and 1 to 16 hosts, none of them `github.com` or `api.github.com`, or 400. A name `nexus login` gives a pylon, `ANTHROPIC_API_KEY` or `NEXUS_CHATGPT_TOKEN` answers 400. A person adds at most 32, and one more answers 409. No refusal repeats the value | `Own` |
 | `secret remove <NAME>` | `DELETE /v1/own/secrets/<NAME>`. One that is not there stays absent | `Own` |
 | `people` | `GET /v1/people`, which only an admin may read, so an engineer gets 403 and exit code 3 | `PeopleAdded`, each person in `people` with their role and what `Own` shows of them |
-| `setup sync` | `GET /v1/own/setup` and `GET /v1/own` first, then `PUT /v1/own/setup/bundle` with the bundle of plugins and skills it packed, when it packed any, and `PUT /v1/own/setup` with the files it read and scrubbed and the bundle's ID, in place of what was stored. A file it cannot send refuses the whole sync before either PUT, with exit code 64 | `SetupStored`, with `replaced`: each `{ path, key, secret }` whose value became `${secret}` |
+| `setup sync [--claude-prefix PREFIX]` | `GET /v1/own` first (ignoring `solo-install` on a solo install), then `PUT /v1/own/setup/bundle` with the bundle of plugins and skills it packed, when it packed any, and `PUT /v1/own/setup` with the files it read and scrubbed, the bundle's ID, and the optional Claude first-prompt prefix (`--claude-prefix ""` sends `null` to clear it; omitting the flag omits the field and keeps the stored prefix), in place of what was stored. A file it cannot send refuses the whole sync before either PUT, with exit code 64 | `SetupStored`, with `replaced`: each `{ path, key, secret }` whose value became `${secret}` |
 | `setup show [<person>]` | `GET /v1/own/setup`, or `GET /v1/people/<person>/setup`, which only an admin may read, so an engineer gets 403 and exit code 3 | `SetupStored` |
 
 `Own` and `PeopleAdded`, which `own`, `host`, `secret` and `people` print with `--json`:
@@ -231,19 +231,21 @@ interface BundlePlugin { id: string; version: string; hooks?: true; needs?: read
 interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: readonly string[]; codexSkills?: readonly string[]; leftOut: readonly BundleLeftOut[] }
 /**
  * What is stored for a person, as every route answers it: no file's content. `changedAt` is when a sync last changed
- * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's.
+ * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's. `claudePromptPrefix` is omitted
+ * when none is configured.
  */
 interface SetupStored {
   person: string;
   files: readonly { path: string; bytes: number; changedAt: number }[];
   leftOut: readonly SetupKeyLeftOut[];
   bundle: (BundleRef & { bytes: number }) | null;
+  claudePromptPrefix?: string;
 }
 ```
 
 These commands need more explanation:
 
-- `setup sync` runs on the engineer's own machine, macOS or Linux, and reads only the files `nexus setup sync --help` lists, from `setupFiles` in `src/contract/setup.ts`: `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, each `.md` file under `~/.claude/rules`, `~/.codex/config.toml` and `~/.codex/AGENTS.md`. It never opens a credentials file, and refuses a listed file that links to one. It leaves the keys `setupLeftOut` names out of `settings.json`, such as `hooks` and `apiKeyHelper`, and prints each with why. A value that looks like a secret, by a token's shape or by a key such as `MCP_TOKEN` or `apiKey` over one unbroken token, becomes `${NAME}` when `NAME` is the key and one of the caller's own secrets. Each boot of their pylons fills it with that boot's placeholder. Any other secret refuses the sync, naming the file and the key, never the value. Each file is at most 1 MiB, the overlay's limit, and one sync carries at most 1 MiB. A pylon started after the sync boots with the files, applied after the common dotfiles, so they win over the layer's. `settings.json` is merged over the image's own, and Nexus's hooks stay. `CLAUDE.md` keeps the line that imports the pylon guide. A running pylon keeps the files it started with, and a template is built without anyone's. On a solo install each route answers 409 with code `solo-install`, and exit code 5.
+- `setup sync` runs on the person's own machine, macOS or Linux, on both single-person and shared installs, and reads only the files `nexus setup sync --help` lists, from `setupFiles` in `src/contract/setup.ts`: `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, each `.md` file under `~/.claude/rules` and `~/.claude/commands`, `~/.codex/config.toml` and `~/.codex/AGENTS.md`. It never opens a credentials file, and refuses a listed file that links to one. It leaves the keys `setupLeftOut` names out of `settings.json`, such as `hooks` and `apiKeyHelper`, and prints each with why. On a shared install, a value that looks like a secret, by a token's shape or by a key such as `MCP_TOKEN` or `apiKey` over one unbroken token, becomes `${NAME}` when `NAME` is the key and one of the caller's own secrets. Each boot of their pylons fills it with that boot's placeholder. On a solo install, `${NAME}` references in synced files that match a project secret grant (other than login grants) are filled with that boot's placeholder. Any other secret refuses the sync, naming the file and the key, never the value. Each file is at most 1 MiB, the overlay's limit, and one sync carries at most 1 MiB. A pylon started after the sync boots with the files, applied after the common dotfiles, so they win over the layer's. `settings.json` is merged over the image's own, and Nexus's hooks stay. `CLAUDE.md` keeps the line that imports the pylon guide. A running pylon keeps the files it started with, and a template is built without anyone's. `--claude-prefix PREFIX` stores an optional prefix put in front of each Claude Code worker's first prompt (except reviewers and prompts that already start with it); pass `--claude-prefix ""` to clear it, or omit the flag to keep the stored prefix. On a solo install the setup is stored under `operator`.
 
 - `setup sync` also packs the Claude Code plugins the engineer enabled and the skills in `~/.claude/skills` into one bundle, whose ID `bnd-<12 hex>` is the hash of its content, so the same setup gives the same ID on any machine. It reads only `~/.claude/plugins/installed_plugins.json`, `enabledPlugins` and `skillOverrides` of `~/.claude/settings.json`, each enabled plugin's folder, which must be under `~/.claude/plugins`, and each folder of `~/.claude/skills` that holds a `SKILL.md`. The image's leave-out rules apply, as to the image's own setup, so `nexus@claude-mods` and a Mac-only skill such as `anki-cards` stay out, and a skill `skillOverrides` turns `off` too. A bundle carries text only: each file that is not UTF-8 text is left out and printed by its path, and a plugin whose own manifest names such a file says so in its line, since it may not work in a pylon. The secret test runs over every file, and any secret refuses the sync, even one under the name of the engineer's own secret, since a bundle carries no `${NAME}`. A bundle carries at most 16 MiB of text in 4096 files. The sync prints the bundle's ID, its plugins, which of them bring hooks, its skills and what it left out, and `setup show` prints them too, never a file's content. No route hands a bundle's content back: only the control plane reads it, to put it on the node of each pylon its person starts after the sync. The pylon's first boot unpacks it under `~/.nexus/own/bundle/<id>/`, and every boot enables its plugins and puts its skills in `~/.claude/skills` beside the image's. A bundled marketplace with the name of one of the image's replaces it whole. A plugin's own hooks run, and Nexus's own stay, since Claude Code runs a plugin's hooks beside those of `settings.json`.
 
@@ -1178,7 +1180,7 @@ The PR watch reads a pull request every two minutes, so a queued thread starts u
 
 The control plane looks at the queue every 15 seconds, and right after a start is queued. A queued thread whose every wait is `landed`, or one `start-queued` asked for, starts exactly as `nexus start` would start it with the recorded request, under its recorded ID. Placement and capacity apply as for any start. An `auto` thread goes to the node with the most room then, and when no node has room the start fails with `no node can run this pylon: ...`, so the thread stays queued and the next pass tries again, until a node has room. A thread on a named node starts there, as any start does, which never waits for room. While a review's check or verify pylon waits for room, no queued thread starts on a pass, so the gate takes the room that frees first, and the threads queued after its pull request are not held up by a builder that took it. A queued thread whose every other wait is `landed` then lists a `waiting` wait on that review's builder, `PR #<n>'s verify pylon waits for a node to have room, which goes to it first`, or its check thread's, the oldest such wait first. A `start-queued` starts the thread all the same. Any other refusal, such as no current image or a deploy's drain, also leaves it queued. Each failure is the record's `lastError` until a start clears it.
 
-A Nexus agent thread queued with `--message` gets it once it has started, as the person's message, under the request ID `queued:<id>`. The harness answers a repeated request ID with its first submission, so a send repeated after a crash is the same message. A Claude worker's prompt is its `--claude`, which starts it with `/poteto-mode` in front as any start does. `--message` with `--claude` is refused.
+A Nexus agent thread queued with `--message` gets it once it has started, as the person's message, under the request ID `queued:<id>`. The harness answers a repeated request ID with its first submission, so a send repeated after a crash is the same message. A Claude worker's prompt is its `--claude`, which starts it with the owner's configured first-prompt prefix in front, if any, as any start does. `--message` with `--claude` is refused.
 
 A queued thread starts once. Its record lives in the registry, so it survives a restart or a deploy of the control plane, and the transaction that inserts the thread's row marks the record started, so neither a crash, a restart, nor two attempts at once can start it twice. Since 0.62.0 a start refused with `no-branch` is held for the person instead: the thread is `blocked`, its `lastError` names the branch, its pipeline item is `held` with `did not start: <error>`, and the dashboard lists it under Needs you. The queue reads the branch again only 10 minutes after the refusal, so a pushed branch starts it then, and `start-queued` reads it at once. `archive` cancels it. A queued start passes the deploy drain's gate: while a release drains the control plane, every queued start is refused and the thread stays queued, saying why, and starts after the release. The drain waits for a queued start already in flight, as it waits for any start.
 
@@ -1222,7 +1224,7 @@ interface QueuedThread {
   worker: "harness" | "claude";
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
-  /** The first message, or the Claude prompt as given, without the `/poteto-mode` a start puts in front. */
+  /** The first message, or the Claude prompt as given, without any configured first-prompt prefix a start puts in front. */
   prompt: string | null;
   branch: string | null;
   commit: string | null;
@@ -1286,7 +1288,7 @@ A project's standing rules are Markdown the person sets once, which every builde
 
 The API stores `Project.standingRules` as `{ text: string | null, revision: number }`. `text` is the Markdown, trimmed, or null once cleared. `revision` counts each change, a clear among them, and never goes back, so a set after a clear does not reuse a number an older thread recorded. Setting the same text again keeps the revision. A project whose rules were never set has no `standingRules`, and a clear leaves it without. `POST /v1/projects` takes an optional `standingRules` string, stored at revision 1, and `PATCH /v1/projects/<id>` takes a string or null. Either refuses with 400 a text that is empty once trimmed, longer than 8192 characters, or holds a NUL character.
 
-The rules reach a builder's first message: the prompt of a Claude worker that `start --claude` starts, and the first message of a Nexus agent thread that `start --message` starts, or, for one started without `--message`, such as from the dashboard, the first message the person sends it with `send`. That holds for a start queued with `--after`, a [pipeline item](#pipeline-items)'s thread, and the thread of a [planning thread](#planning-threads)'s accepted proposal, which becomes a pipeline item. The message is the brief as written, a blank line, and a section headed `## Standing rules for this project` that holds the rules. A Claude worker's prompt keeps `/poteto-mode` in front of the brief. A Claude prompt that the rules push past 16384 characters, `/poteto-mode` included, is refused with 400 before anything starts, and the error names the rules, so `start` exits 64. A queued thread gets the rules as they are when it starts, not when it was queued. A queued Claude worker whose prompt the rules have since pushed past 16384 characters is refused with the code `too-long` and held for the person as a [missing branch](#when-it-starts) is: it is `blocked`, its `lastError` names the rules, and the queue tries it again only 10 minutes later or on `start-queued`.
+The rules reach a builder's first message: the prompt of a Claude worker that `start --claude` starts, and the first message of a Nexus agent thread that `start --message` starts, or, for one started without `--message`, such as from the dashboard, the first message the person sends it with `send`. That holds for a start queued with `--after`, a [pipeline item](#pipeline-items)'s thread, and the thread of a [planning thread](#planning-threads)'s accepted proposal, which becomes a pipeline item. The message is the brief as written, a blank line, and a section headed `## Standing rules for this project` that holds the rules. A Claude worker's prompt keeps any configured first-prompt prefix in front of the brief. A Claude prompt that the prefix or rules push past 16384 characters is refused with 400 before anything starts, so `start` exits 64. A queued thread gets the owner's prefix and the project's rules as they are when it starts, not when it was queued. A queued Claude worker whose prompt a later prefix or rules edit pushed past 16384 characters is refused with the code `too-long` and held for the person as a [missing branch](#when-it-starts) is: it is `blocked`, its `lastError` says why, and the queue tries it again only 10 minutes later or on `start-queued`.
 
 They do not reach the review loop's reviewers, check threads, live-check (verify) pylons or planning threads, whose builders get the rules on their own. A thread keeps the rules it started with, whatever later edits do. A Nexus agent thread gets them with each message the person sends it until the harness takes one, so a first message that failed leaves them for the next, and a message after that carries none. Until one has carried them, a thread's messages go to the harness one at a time. Once a message carried them, the thread records their revision as `Thread.standingRulesRevision`, which `show` prints as `standing rules: revision <n> of the project's, sent with its first message`, and a repeat of its start under the same request ID sends the same text after the rules change. A thread started before 0.63.0 or before the rules were set has no `standingRulesRevision`, and a later edit of the rules changes no thread that already started.
 
@@ -1300,8 +1302,9 @@ nexus events [--follow] [--since ID] [--thread T] [--project P] [--kind K]... [-
 
 `--claude` supplies a Claude Code worker's first prompt instead of sending work to
 the Nexus harness. It is mutually exclusive with `--message`; the prompt supplies
-the default title. A prompt not already beginning with `/poteto-mode` is prefixed
-with it. The API accepts the same optional `claude` string on `POST /v1/threads`,
+the default title. If the owner configured a first-prompt prefix (with
+`nexus setup sync --claude-prefix`), a prompt not already beginning with it is
+prefixed with it. The API accepts the same optional `claude` string on `POST /v1/threads`,
 and the dashboard's start form offers Claude Code as its default worker, with the prompt as its main field. Empty means the existing
 harness workflow. API prompts are at most 16,384 characters, may span lines and
 hold any characters but NUL, and reach Claude exactly after trimming.
@@ -1312,8 +1315,9 @@ keystrokes, so it cannot race a prompt becoming ready. Claude sessions launched 
 Nexus, including resumes, use `--permission-mode bypassPermissions`: the pylon is
 the sandbox. The project's `CLAUDE_CODE_OAUTH_TOKEN:api.anthropic.com` secret grant
 uses the existing per-boot environment placeholder, never a stored real token.
-Without that grant, the existing `/login` workflow still applies. The pstack
-plugin must be present in the image's captured agent setup.
+Without that grant, the existing `/login` workflow still applies. Any plugin or
+skill referenced by a configured prefix must be synced with `nexus setup sync`
+or present in the image.
 
 Use `show --json` to inspect `claudeWorker.state` and its optional failure `message`.
 `started` means the launch reached UserPromptSubmit (or a live Claude is observed
@@ -1900,7 +1904,7 @@ interface PipelineItem {
   worker: "harness" | "claude";
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
-  /** The first message, or the Claude prompt without `/poteto-mode`. */
+  /** The first message, or the Claude prompt without any configured first-prompt prefix. */
   brief: string | null;
   /** The thread it became, queued or started, or null before it is queued. */
   thread: ThreadId | null;

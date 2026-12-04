@@ -22,14 +22,14 @@ import { Refusal } from "./refusal.ts";
 
 /** What is kept of the person's bundle beside its archive: what they are shown, and the archive's size and sha256. */
 type StoredBundle = BundleRef & { bytes: number; sha256: string };
-/** A person stored before bundles has no `bundle`. */
-type Stored = { files: Record<string, { content: string; changedAt: number }>; leftOut: SetupKeyLeftOut[]; bundle?: StoredBundle | null };
+/** A person stored before bundles has no `bundle`; one stored before prefixes has no `claudePromptPrefix`. */
+type Stored = { files: Record<string, { content: string; changedAt: number }>; leftOut: SetupKeyLeftOut[]; bundle?: StoredBundle | null; claudePromptPrefix?: string | null };
 
 interface HeldBundle { bundle: SetupBundle; bytes: number; sha256: string }
 /** The bundle a setup names, without its archive, which is read only when a node needs it put. */
 export interface FrozenBundle { id: BundleId; sha256: string }
 /** What a start freezes into a pylon's boot, read at one moment, so a sync meanwhile never splits the files from the bundle. */
-export interface FrozenSetup { files: readonly SetupUpload[]; bundle: FrozenBundle | null }
+export interface FrozenSetup { files: readonly SetupUpload[]; bundle: FrozenBundle | null; claudePromptPrefix: string | null }
 
 export interface SetupStore {
   /** Paths, sizes and times, and what the bundle holds, never a file's content. */
@@ -43,9 +43,10 @@ export interface SetupStore {
   /** Keeps `bundle`, whose ID is `id`, under the person until a sync names another. Holding it already is a no-op. */
   putBundle(person: Person, bundle: SetupBundle, id: BundleId): Promise<{ bytes: number }>;
   /**
-   * Takes the place of what the person had. A file whose content is unchanged keeps its time. Refused when its bundle
-   * is one the person does not hold, and their other bundles go once it is written. A sync of no files and no bundle
-   * removes the person's file.
+   * Takes the place of what the person had. A file whose content is unchanged keeps its time. Omitting
+   * `claudePromptPrefix` keeps the stored prefix; an explicit `null` clears it. Refused when its bundle is one the
+   * person does not hold, and their other bundles go once it is written. A sync leaving no files, no bundle and no
+   * prefix removes the person's file.
    */
   sync(person: Person, sync: Omit<SetupSync, "bundle"> & { bundle: StoredBundle | null }, now: number): Promise<void>;
 }
@@ -109,21 +110,27 @@ export function setupStore(dir: string): SetupStore {
 
   return {
     async stored(person) {
-      const { files, leftOut, bundle } = await read(person);
+      const { files, leftOut, bundle, claudePromptPrefix } = await read(person);
       const shown = bundle == null ? null : (({ sha256: _, ...rest }) => rest)(bundle);
-      return { files: Object.entries(files).map(([path, { content, changedAt }]) => ({ path, bytes: bytes(content), changedAt })).sort((a, b) => compare(a.path, b.path)), leftOut, bundle: shown };
+      return {
+        files: Object.entries(files).map(([path, { content, changedAt }]) => ({ path, bytes: bytes(content), changedAt })).sort((a, b) => compare(a.path, b.path)),
+        leftOut,
+        bundle: shown,
+        ...claudePromptPrefix == null ? {} : { claudePromptPrefix },
+      };
     },
     frozen: (person) => locks.read(person, async () => {
-      const { files, bundle } = await read(person);
+      const { files, bundle, claudePromptPrefix } = await read(person);
       const sorted = Object.entries(files).map(([path, { content }]) => ({ path, content })).sort((a, b) => compare(a.path, b.path));
-      if (bundle == null) return { files: sorted, bundle: null };
+      const prefix = claudePromptPrefix ?? null;
+      if (bundle == null) return { files: sorted, bundle: null, claudePromptPrefix: prefix };
       try {
         await access(archiveOf(person, bundle.id));
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`the bundle ${bundle.id} of ${person} is stored without its archive`);
         throw err;
       }
-      return { files: sorted, bundle: { id: bundle.id, sha256: bundle.sha256 } };
+      return { files: sorted, bundle: { id: bundle.id, sha256: bundle.sha256 }, claudePromptPrefix: prefix };
     }),
     bundleArchive: (person, id) => locks.read(person, () => archive(person, id)),
     async bundle(person, id) {
@@ -145,15 +152,18 @@ export function setupStore(dir: string): SetupStore {
         return { bytes: gz.length };
       });
     },
-    sync: (person, { files, leftOut, bundle }, now) => locks.write(person, async () => {
+    sync: (person, { files, leftOut, bundle, claudePromptPrefix }, now) => locks.write(person, async () => {
       if (bundle !== null && await archive(person, bundle.id) === null) throw bundleNotHeld(person, bundle.id);
-      const before = (await read(person)).files;
+      const prior = await read(person);
+      const before = prior.files;
+      const prefix = claudePromptPrefix === undefined ? (prior.claudePromptPrefix ?? null) : claudePromptPrefix;
       const stored: Stored = {
         files: Object.fromEntries(files.map(({ path, content }) => [path, { content, changedAt: before[path]?.content === content ? before[path].changedAt : now }])),
         leftOut: [...leftOut],
         bundle,
+        ...prefix === null ? {} : { claudePromptPrefix: prefix },
       };
-      await writePersonJson(dir, person, files.length === 0 && bundle === null ? null : `${JSON.stringify(stored)}\n`);
+      await writePersonJson(dir, person, files.length === 0 && bundle === null && prefix === null ? null : `${JSON.stringify(stored)}\n`);
       const kept = bundle === null ? null : bundleFileName(bundle.id);
       const names = await readdir(bundlesOf(person)).catch((err: NodeJS.ErrnoException) => err.code === "ENOENT" ? [] : Promise.reject(err));
       await Promise.all(names.filter((name) => name !== kept).map((name) => rm(join(bundlesOf(person), name), { force: true })));

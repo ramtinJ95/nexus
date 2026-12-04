@@ -108,3 +108,19 @@ test("a put of a bundle a sync is dropping meanwhile waits for the sync and writ
   await store.sync(alice, { files: [], leftOut: [], bundle: ref(id2) }, 2);
   assert.equal((await store.frozen(alice)).bundle?.id, id2);
 });
+
+test("claudePromptPrefix persists on its own, stays when omitted, and clears only on explicit null", async () => {
+  const storeDir = join(dir, randomUUID());
+  const store = setupStore(storeDir);
+  const op = "operator" as Person;
+  await store.sync(op, { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" }, 1);
+  assert.deepEqual(await store.stored(op), { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" });
+  assert.deepEqual(await store.frozen(op), { files: [], bundle: null, claudePromptPrefix: "/work-mode" });
+  // An older-shape sync omitting claudePromptPrefix preserves the stored prefix.
+  await store.sync(op, { files: [{ path: ".claude/CLAUDE.md", content: "hi\n" }], leftOut: [], bundle: null }, 2);
+  assert.equal((await store.stored(op)).claudePromptPrefix, "/work-mode");
+  assert.equal((await store.frozen(op)).claudePromptPrefix, "/work-mode");
+  await store.sync(op, { files: [], leftOut: [], bundle: null, claudePromptPrefix: null }, 3);
+  assert.deepEqual(await store.stored(op), { files: [], leftOut: [], bundle: null });
+  assert.deepEqual(await store.frozen(op), { files: [], bundle: null, claudePromptPrefix: null });
+});

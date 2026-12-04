@@ -15,6 +15,7 @@ import { threadStarter } from "./threads.ts";
 import type { StartRequest } from "./start-request.ts";
 import type { NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import { tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
+import { maxPromptChars } from "../protocol/commands.ts";
 
 const node = "rj-firebat" as NodeName;
 const project = {
@@ -36,13 +37,18 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
   }
   const fake = fakeHarness();
   let draining = false;
+  let claudePromptPrefix: string | null = null;
+  const setups = {
+    stored: async () => ({ files: [], leftOut: [], bundle: null, ...claudePromptPrefix === null ? {} : { claudePromptPrefix } }),
+    frozen: async () => ({ files: [], bundle: null, claudePromptPrefix }),
+  };
   const gate = turnGate(() => draining);
-  const start = threadStarter({ registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles, wake: () => {} });
+  const start = threadStarter({ registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles, wake: () => {}, setups });
   let held: Promise<void> | null = null;
   const starts: ThreadId[] = [];
   const sent: [ThreadId, string, string][] = [];
   const queue = () => threadQueue({
-    registry, gate, log: () => {},
+    registry, gate, log: () => {}, setups,
     async startThread(s) {
       starts.push(s.queued!);
       await held;
@@ -74,6 +80,7 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
   return {
     registry, fake, queue, thread, pr, links, review, request, starts, sent,
     set draining(d: boolean) { draining = d; },
+    set claudePromptPrefix(p: string | null) { claudePromptPrefix = p; },
     /** Holds every start until the returned function is called. */
     holdStarts() {
       const gate = Promise.withResolvers<void>();
@@ -85,11 +92,11 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
 
 const wait = (registry: Registry, id: string) => { const { state, why } = waitOf(registry, id as ThreadId); return `${state}: ${why}`; };
 
-test("a predecessor is waiting, landed or blocked by what its thread, review and pull requests say now", (t) => {
+test("a predecessor is waiting, landed or blocked by what its thread, review and pull requests say now", async (t) => {
   const f = fixture(t);
   const q = f.queue();
   assert.equal(wait(f.registry, "th-none"), "blocked: does not exist");
-  const queued = q.add(f.request(), null, [f.thread("th-a")], { caller: laptop, owner: operator });
+  const queued = await q.add(f.request(), null, [f.thread("th-a")], { caller: laptop, owner: operator });
   assert.equal(wait(f.registry, queued.id), "waiting: is queued");
   q.setStatus(queued.id, "archived");
   assert.equal(wait(f.registry, queued.id), "blocked: was cancelled while queued");
@@ -133,29 +140,29 @@ test("a queue record is checked as a start is, and freezes the size the project 
   const f = fixture(t);
   const q = f.queue();
   const a = f.thread("th-a");
-  const refused = (fn: () => unknown, kind: string, message: RegExp) => assert.throws(fn, (err: { kind?: string; message: string }) => err.kind === kind && message.test(err.message));
-  refused(() => q.add(f.request(), null, ["th-none"], { caller: laptop, owner: operator }), "missing", /no thread th-none/);
-  refused(() => q.add(f.request({ project: "nope" }), null, [a], { caller: laptop, owner: operator }), "missing", /no project nope/);
-  refused(() => q.add(f.request({ node: "nowhere" }), null, [a], { caller: laptop, owner: operator }), "invalid", /no node nowhere/);
-  refused(() => q.add(f.request({ commit: "abc" }), null, [a], { caller: laptop, owner: operator }), "invalid", /scratch project/);
-  refused(() => q.add(f.request({ claude: "fix it" }), "Fix it.", [a], { caller: laptop, owner: operator }), "invalid", /message is for a Nexus agent thread/);
-  refused(() => q.add(f.request({ claude: "fix it", model: "claude-fable-5-1" }), null, [a], { caller: laptop, owner: operator }), "invalid", /Fable models are not available in pylons/);
-  refused(() => q.add(f.request(), null, [f.thread("th-review", reviewerCaller)], { caller: laptop, owner: operator }), "invalid", /reviewer, check or verify thread/);
-  refused(() => q.add(f.request(), null, [f.thread("th-check", checkCaller)], { caller: laptop, owner: operator }), "invalid", /reviewer, check or verify thread/);
-  refused(() => q.add(f.request(), null, [f.thread("th-verify", verifyCaller)], { caller: laptop, owner: operator }), "invalid", /reviewer, check or verify thread/);
+  const refused = (fn: () => Promise<unknown>, kind: string, message: RegExp) => assert.rejects(fn, (err: { kind?: string; message: string }) => err.kind === kind && message.test(err.message));
+  await refused(() => q.add(f.request(), null, ["th-none"], { caller: laptop, owner: operator }), "missing", /no thread th-none/);
+  await refused(() => q.add(f.request({ project: "nope" }), null, [a], { caller: laptop, owner: operator }), "missing", /no project nope/);
+  await refused(() => q.add(f.request({ node: "nowhere" }), null, [a], { caller: laptop, owner: operator }), "invalid", /no node nowhere/);
+  await refused(() => q.add(f.request({ commit: "abc" }), null, [a], { caller: laptop, owner: operator }), "invalid", /scratch project/);
+  await refused(() => q.add(f.request({ claude: "fix it" }), "Fix it.", [a], { caller: laptop, owner: operator }), "invalid", /message is for a Nexus agent thread/);
+  await refused(() => q.add(f.request({ claude: "fix it", model: "claude-fable-5-1" }), null, [a], { caller: laptop, owner: operator }), "invalid", /Fable models are not available in pylons/);
+  await refused(() => q.add(f.request(), null, [f.thread("th-review", reviewerCaller)], { caller: laptop, owner: operator }), "invalid", /reviewer, check or verify thread/);
+  await refused(() => q.add(f.request(), null, [f.thread("th-check", checkCaller)], { caller: laptop, owner: operator }), "invalid", /reviewer, check or verify thread/);
+  await refused(() => q.add(f.request(), null, [f.thread("th-verify", verifyCaller)], { caller: laptop, owner: operator }), "invalid", /reviewer, check or verify thread/);
   assert.deepEqual(f.registry.queue.queuedThreads(), [], "a refused start records nothing");
 
-  const record = q.add(f.request({ resources: { cpus: 4 } }), "Fix it.", [a, a], { caller: laptop, owner: operator });
+  const record = await q.add(f.request({ resources: { cpus: 4 } }), "Fix it.", [a, a], { caller: laptop, owner: operator });
   assert.deepEqual(record.after, [a]);
   assert.deepEqual(record.request, { project: project.id, title: "After", resources: { cpus: 4, memoryGiB: 4, diskGiB: 10 } });
-  const nested = q.add(f.request({ resources: { nestedVirtualization: true } }), null, [a], { caller: laptop, owner: operator });
+  const nested = await q.add(f.request({ resources: { nestedVirtualization: true } }), null, [a], { caller: laptop, owner: operator });
   assert.deepEqual(nested.request.resources, { ...project.resources, nestedVirtualization: true }, "the queue fills a size as a start does");
   assert.match(record.id, /^th-[0-9a-f]{12}$/);
   assert.deepEqual(f.registry.queue.queuedThread(record.id), record);
   assert.equal(queuedView(f.registry, record).node, node, "a start that names no node shows the project's default");
   assert.equal(f.registry.threads.thread(record.id), undefined, "a queued thread has no row");
   assert.deepEqual(f.registry.threads.threads().map((x) => x.id).sort(), ["th-a", "th-check", "th-review", "th-verify"]);
-  const claude = q.add(f.request({ claude: "Fix it", node: "auto" }), null, [record.id], { caller: laptop, owner: operator });
+  const claude = await q.add(f.request({ claude: "Fix it", node: "auto" }), null, [record.id], { caller: laptop, owner: operator });
   assert.deepEqual(queuedView(f.registry, f.registry.queue.queuedThread(claude.id)!), {
     id: claude.id, title: "After", project: project.id, startedBy: laptop, owner: operator, createdAt: claude.createdAt, status: "queued", after: [record.id],
     waits: [{ thread: record.id, state: "waiting", why: "is queued" }], blocked: false, node: "auto", worker: "claude", model: "claude-opus-5-5",
@@ -170,8 +177,8 @@ test("a queued thread starts once its predecessor's PR merged, as the PR watch o
   const q = f.queue();
   const a = f.thread("th-a");
   const b = f.thread("th-b");
-  const first = q.add(f.request({ title: "After A" }), null, [a], { caller: laptop, owner: operator });
-  const second = q.add(f.request({ title: "After B", claude: "Fix it" }), null, [b], { caller: laptop, owner: operator });
+  const first = await q.add(f.request({ title: "After A" }), null, [a], { caller: laptop, owner: operator });
+  const second = await q.add(f.request({ title: "After B", claude: "Fix it" }), null, [b], { caller: laptop, owner: operator });
   f.links(a, f.pr(3, "open"));
   await q.poll();
   assert.deepEqual(f.starts, []);
@@ -190,7 +197,7 @@ test("a queued thread starts once its predecessor's PR merged, as the PR watch o
   f.review(b, { kind: "landed", commit: "m" }, "m");
   await q.poll();
   assert.deepEqual(f.starts, [first.id, second.id]);
-  assert.equal(f.registry.threads.claudeWorker(second.id)?.prompt, "/poteto-mode Fix it", "a Claude worker starts with its recorded prompt");
+  assert.equal(f.registry.threads.claudeWorker(second.id)?.prompt, "Fix it", "a Claude worker starts with its recorded prompt");
   await q.poll();
   assert.deepEqual(f.starts, [first.id, second.id], "a started thread never starts again");
 });
@@ -200,7 +207,7 @@ test("a closed PR blocks the queued thread and a reopened one unblocks it, and s
   const q = f.queue();
   const a = f.thread("th-a");
   const b = f.thread("th-b");
-  const record = q.add(f.request(), null, [a, b], { caller: laptop, owner: operator });
+  const record = await q.add(f.request(), null, [a, b], { caller: laptop, owner: operator });
   const view = () => queuedView(f.registry, f.registry.queue.queuedThread(record.id)!);
   f.links(a, f.pr(3, "closed"));
   f.links(b, f.pr(4, "merged"));
@@ -223,8 +230,8 @@ test("a chain starts in order: C after B, which is queued after A", async (t) =>
   const f = fixture(t);
   const q = f.queue();
   const a = f.thread("th-a");
-  const b = q.add(f.request({ title: "B" }), null, [a], { caller: laptop, owner: operator });
-  const c = q.add(f.request({ title: "C" }), null, [b.id], { caller: laptop, owner: operator });
+  const b = await q.add(f.request({ title: "B" }), null, [a], { caller: laptop, owner: operator });
+  const c = await q.add(f.request({ title: "C" }), null, [b.id], { caller: laptop, owner: operator });
   assert.deepEqual(queuedView(f.registry, f.registry.queue.queuedThread(c.id)!).waits, [{ thread: b.id, state: "waiting", why: "is queued" }]);
   f.links(a, f.pr(3, "merged"));
   await q.poll();
@@ -240,7 +247,7 @@ test("two passes and a start-queued at once start the thread once", async (t) =>
   const one = f.queue();
   const other = f.queue();
   const a = f.thread("th-a");
-  const record = one.add(f.request(), null, [a], { caller: laptop, owner: operator });
+  const record = await one.add(f.request(), null, [a], { caller: laptop, owner: operator });
   f.links(a, f.pr(3, "merged"));
   const release = f.holdStarts();
   const passes = [one.poll(), one.poll()];
@@ -260,7 +267,7 @@ test("two passes and a start-queued at once start the thread once", async (t) =>
 test("archiving a queued thread while its start is in flight leaves no thread row", async (t) => {
   const f = fixture(t);
   const q = f.queue();
-  const record = q.add(f.request(), null, [f.thread("th-a")], { caller: laptop, owner: operator });
+  const record = await q.add(f.request(), null, [f.thread("th-a")], { caller: laptop, owner: operator });
   const release = f.holdStarts();
   const started = q.startNow(record.id, laptop);
   await new Promise((resolve) => setImmediate(resolve));
@@ -281,7 +288,7 @@ test("a start refused while a deploy drains stays queued with why, and the next 
   const f = fixture(t);
   const q = f.queue();
   const a = f.thread("th-a");
-  const record = q.add(f.request(), null, [a], { caller: laptop, owner: operator });
+  const record = await q.add(f.request(), null, [a], { caller: laptop, owner: operator });
   f.links(a, f.pr(3, "merged"));
   f.draining = true;
   await q.poll();
@@ -298,7 +305,7 @@ test("an auto start with no node that has room stays queued, then starts once ro
   const f = fixture(t);
   const q = f.queue();
   const a = f.thread("th-a");
-  const record = q.add(f.request({ node: "auto" }), null, [a], { caller: laptop, owner: operator });
+  const record = await q.add(f.request({ node: "auto" }), null, [a], { caller: laptop, owner: operator });
   f.links(a, f.pr(3, "merged"));
   await q.poll();
   assert.match(f.registry.queue.queuedThread(record.id)!.lastError!, /no node can run this pylon: rj-firebat is offline/);
@@ -316,21 +323,21 @@ test("a queued builder does not start while a review's gate pylon waits for room
   const q = f.queue();
   const a = f.thread("th-a");
   f.links(a, f.pr(3, "merged"));
-  const record = q.add(f.request(), null, [a], { caller: laptop, owner: operator });
+  const record = await q.add(f.request(), null, [a], { caller: laptop, owner: operator });
   const gated = f.thread("th-gated");
   f.review(gated, { kind: "verifying", startedAt: 1, thread: null, refused: "no node can run this pylon: rj-firebat is overcommitted", room: true });
   await q.poll();
   assert.deepEqual(f.starts, [], "the verify pylon gets the room first");
   assert.deepEqual(queuedView(f.registry, f.registry.queue.queuedThread(record.id)!).waits.at(-1), { thread: gated, state: "waiting", why: "PR #9's verify pylon waits for a node to have room, which goes to it first" }, "the thread says what it waits for");
-  const now = q.add(f.request({ title: "Now" }), null, [a], { caller: laptop, owner: operator });
+  const now = await q.add(f.request({ title: "Now" }), null, [a], { caller: laptop, owner: operator });
   await q.startNow(now.id, laptop);
   assert.deepEqual(f.starts, [now.id], "the person's start now does not wait");
   f.review(gated, { kind: "verifying", startedAt: 2, thread: "th-verify-1" as ThreadId });
   await q.poll();
   assert.deepEqual(f.starts, [now.id, record.id]);
 
-  const first = q.add(f.request({ title: "First" }), null, [a], { caller: laptop, owner: operator });
-  const second = q.add(f.request({ title: "Second" }), null, [a], { caller: laptop, owner: operator });
+  const first = await q.add(f.request({ title: "First" }), null, [a], { caller: laptop, owner: operator });
+  const second = await q.add(f.request({ title: "Second" }), null, [a], { caller: laptop, owner: operator });
   const release = f.holdStarts();
   const pass = q.poll();
   await new Promise((resolve) => setImmediate(resolve));
@@ -352,7 +359,7 @@ test("a queued builder does not start while a review's gate pylon waits for room
 test("a Nexus agent thread's first message is sent once under its queued request ID, and again under it after a crash", async (t) => {
   const f = fixture(t);
   const a = f.thread("th-a");
-  const record = f.queue().add(f.request(), "Fix the checkout.\nThen push.", [a], { caller: laptop, owner: operator });
+  const record = await f.queue().add(f.request(), "Fix the checkout.\nThen push.", [a], { caller: laptop, owner: operator });
   f.links(a, f.pr(3, "merged"));
   await f.queue().poll();
   assert.deepEqual(f.sent, [[record.id, "Fix the checkout.\nThen push.", `queued:${record.id}`]]);
@@ -371,7 +378,7 @@ test("a queued thread survives a restart, and a pass after it starts the thread"
   const path = join(dir, "registry.db");
   const before = fixture(t, path);
   const a = before.thread("th-a");
-  const record = before.queue().add(before.request(), null, [a], { caller: laptop, owner: operator });
+  const record = await before.queue().add(before.request(), null, [a], { caller: laptop, owner: operator });
   before.registry.close();
   const after = fixture(t, path);
   assert.deepEqual(after.registry.queue.queuedThread(record.id), record);
@@ -381,13 +388,43 @@ test("a queued thread survives a restart, and a pass after it starts the thread"
   assert.equal(after.registry.queue.queuedThread(record.id)!.status, "started");
 });
 
-test("a queue record's status moves only as archive, unarchive and delete allow", (t) => {
+test("a queue record's status moves only as archive, unarchive and delete allow", async (t) => {
   const f = fixture(t);
   const q = f.queue();
-  const record: QueuedRecord = q.add(f.request(), null, [f.thread("th-a")], { caller: laptop, owner: operator });
+  const record: QueuedRecord = await q.add(f.request(), null, [f.thread("th-a")], { caller: laptop, owner: operator });
   assert.throws(() => q.setStatus(record.id, "queued"), /is queued, not cancelled/);
   assert.throws(() => q.setStatus("th-none" as ThreadId, "archived"), /no queued thread th-none/);
   assert.equal(q.setStatus(record.id, "deleted").status, "deleted");
   assert.throws(() => q.setStatus(record.id, "deleted"), /is deleted/);
   assert.throws(() => q.setStatus(record.id, "queued"), /is deleted, not cancelled/);
+});
+
+test("queue admission checks the owner's configured prefix, and a prefix set before start holds the queued item instead of retrying every poll", async (t) => {
+  const f = fixture(t);
+  const q = f.queue();
+  const a = f.thread("th-a");
+  const atLimit = "b".repeat(maxPromptChars);
+
+  f.claudePromptPrefix = "/work-mode";
+  await assert.rejects(
+    () => q.add(f.request({ title: "Over with prefix", claude: atLimit }), null, [a], { caller: laptop, owner: operator }),
+    (err: { kind?: string; code?: string | null; message: string }) => err.kind === "invalid" && err.code === "too-long" && /Claude prompt including \/work-mode exceeds 16384 characters/.test(err.message),
+  );
+  assert.deepEqual(f.registry.queue.queuedThreads(), [], "refused admission records nothing");
+
+  // Admitted while no prefix is set, then a prefix is configured before start.
+  f.claudePromptPrefix = null;
+  const queued = await q.add(f.request({ title: "Grows later", claude: atLimit }), null, [a], { caller: laptop, owner: operator });
+  f.claudePromptPrefix = "/work-mode";
+  f.links(a, f.pr(3, "merged"));
+  await q.poll();
+  assert.deepEqual(f.starts, [queued.id], "tried once");
+  const stored = f.registry.queue.queuedThread(queued.id)!;
+  assert.ok(stored.refused !== undefined, "length refusal sets refused so the queue holds it");
+  const view = queuedView(f.registry, stored);
+  assert.equal(view.blocked, true);
+  assert.match(view.lastError ?? "", /Claude prompt including \/work-mode exceeds 16384 characters/);
+
+  await q.poll();
+  assert.deepEqual(f.starts, [queued.id], "held item is not retried on the next poll");
 });

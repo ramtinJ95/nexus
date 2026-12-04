@@ -19,7 +19,7 @@ export interface StartKey { requestId: string; body: string }
 
 /**
  * A start: the request, who asks, the person who owns the thread, and the role the thread takes. A reviewer's Claude prompt goes as written, where any
- * other gets `/poteto-mode` in front. A check or verify thread has no agent, since it needs only its pylon. Only a
+ * other gets the owner's configured Claude first-prompt prefix in front, if any. A check or verify thread has no agent, since it needs only its pylon. Only a
  * builder gets the project's standing rules. `queued` is the queued record the start starts, which gives the thread its
  * ID, `id` an ID the caller recorded the thread by before it started, and `key` is stored with the thread.
  */

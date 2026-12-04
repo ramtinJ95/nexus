@@ -2163,7 +2163,10 @@ test("the start dialog picks Claude Code for a prompt unless the reader picks th
   assert.equal(/placeholder="([^"]*)"/.exec(field("model")!)?.[1], defaultClaudeModel, "the model the loop runs unless named");
   assert.doesNotMatch(field("title")!, /required/, "a Claude worker's title defaults to its prompt's first line");
   const claudeFields = textOf(dialog.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!);
-  assert.equal(claudeFields, "Prompt Runs /poteto-mode with this prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
+  assert.equal(claudeFields, "Prompt Sent directly to Claude Code as its first prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  const withPrefix = (await s.call("GET", "/threads/new")).text.split('<dialog id="start-dialog"')[1]!.split("</dialog>")[0]!;
+  assert.equal(textOf(withPrefix.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!), "Prompt Runs /work-mode with this prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
   const harnessFields = dialog.split('<div id="start-harness-fields" hidden>')[1]!.split("</div>")[0]!;
   assert.match(harnessFields, /<input type="checkbox" id="start-planning" name="planning" value="true" disabled> Planning thread/, "the Nexus agent's planning box, sent only once that worker is picked");
 });

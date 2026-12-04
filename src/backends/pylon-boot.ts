@@ -7,7 +7,7 @@ import { shellQuote as q } from "../shell.ts";
 import { asUser, coreStartMs, ensureCore, hookFailsBoot } from "../guest-contract.ts";
 import { JobFailure } from "../protocol/jobs.ts";
 import type { PylonId } from "../ids.ts";
-import type { BootInputs, CloneRepo, OverlayFile, RepoInit } from "../protocol/spawn.ts";
+import { ownerBoot, type BootInputs, type CloneRepo, type OverlayFile, type RepoInit } from "../protocol/spawn.ts";
 import type { TemplateBuildInputs } from "../protocol/images.ts";
 import { agentKinds, sessionHarnessSchema, type SessionHarness } from "../protocol/agent-kinds.ts";
 import { launchers } from "../probe/guest/launchers.ts";
@@ -71,7 +71,10 @@ function inOrder(steps: readonly { what: string; script: string }[]): string {
 export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network" | "ownerSetup">): string[] {
   const granted = (harness: SessionHarness) =>
     agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name && (s.owner !== true || agentKinds[harness].shared))) ?? false;
-  const ownSecrets = boot.network.secrets.flatMap((grant) => grant.owner === true && !ownerOnlyNames.includes(grant.name) ? [grant.name] : []);
+  // On a shared install only the owner's own secrets fill `${NAME}` references; on a solo install, where every grant is
+  // the project's (none marked `owner`), project grants satisfy them too. Login grants (`ownerOnlyNames`) never do.
+  const shared = ownerBoot(boot);
+  const ownSecrets = boot.network.secrets.flatMap((grant) => (!shared || grant.owner === true) && !ownerOnlyNames.includes(grant.name) ? [grant.name] : []);
   const owner = boot.ownerSetup;
   return [
     ...owner !== undefined && needsOwnerSetupKeep(owner) ? [asUserIn(ownerSetupKeep(), home)] : [],

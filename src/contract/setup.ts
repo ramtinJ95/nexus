@@ -21,6 +21,8 @@ export const maxSetupFileBytes = 1 << 20;
 export const maxSetupBytes = 1 << 20;
 /** The overlay a running pylon is sent holds at most 64 files, and Nexus's own take a few. */
 export const maxSetupFiles = 48;
+/** Maximum length of a person's optional Claude Code first-prompt prefix, such as `/work-mode`. */
+export const maxClaudePrefixChars = 256;
 
 /**
  * The keys of a person's ~/.claude/settings.json that never reach a pylon, and why. The pylon keeps the image's value of
@@ -49,17 +51,19 @@ export function isSetupPath(path: string): boolean {
 export interface SetupUpload { path: string; content: string }
 /** A key the capture left out of a file, and why. Never its value. */
 export interface SetupKeyLeftOut { path: string; key: string; why: string }
-/** `bundle` names one the person put before the sync, or is null when they have no plugins or skills. */
-export interface SetupSync { files: readonly SetupUpload[]; leftOut: readonly SetupKeyLeftOut[]; bundle: BundleRef | null }
+/** `bundle` names one the person put before the sync, or is null when they have no plugins or skills. `claudePromptPrefix`, when set, is placed in front of each Claude Code worker's first prompt unless it is a reviewer or already starts with it; omitting it keeps the stored prefix and `null` clears it. */
+export interface SetupSync { files: readonly SetupUpload[]; leftOut: readonly SetupKeyLeftOut[]; bundle: BundleRef | null; claudePromptPrefix?: string | null }
 /**
  * What is stored for a person, as every route answers it: no file's content. `changedAt` is when a sync last changed
- * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's.
+ * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's. `claudePromptPrefix` is omitted
+ * when none is configured.
  */
 export interface SetupStored {
   person: string;
   files: readonly { path: string; bytes: number; changedAt: number }[];
   leftOut: readonly SetupKeyLeftOut[];
   bundle: (BundleRef & { bytes: number }) | null;
+  claudePromptPrefix?: string;
 }
 
 /**

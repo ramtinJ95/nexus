@@ -31,6 +31,8 @@ export interface Context {
   shared: boolean;
   /** On a shared install, the caller's person login (whose threads lists open on), or null for a solo install or a non-person device. */
   viewer: Person | null;
+  /** The caller's configured Claude Code first-prompt prefix, or null when none is set. */
+  claudePromptPrefix: string | null;
   /** Whether the viewer owns the thread, so their visit and reads keep its pylon awake. */
   owns(thread: ThreadId): boolean;
   deploys(review: Review): boolean;
