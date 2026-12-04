@@ -3,7 +3,7 @@ import type { Component, Edge, Group } from "../src/lib/tour/types.ts";
 // The map: the parts of Nexus, the boxes they sit in, and who calls whom. Every edge names the
 // code that makes the call or takes it, and the build refuses an edge whose code is gone.
 //
-// A component or an edge with `only` exists in one version of Nexus. Everything else is on both
+// A component or an edge with `only` exists in one mode of Nexus. Everything else is on both
 // maps.
 
 export const groups: Group[] = [
@@ -24,7 +24,7 @@ export const components: Record<string, Component> = {
       "The `nexus` command. It sends JSON requests to the control plane, follows its event streams, and opens terminals through it. It never talks to a probe or a pylon. The Claude Code mod and the pi extension run this CLI and read its JSON, so the CLI is the contract they share.",
     paths: ["src/cli/main.ts", "src/cli/transport.ts", "src/cli/commands"],
     inMultiplayer:
-      "Gains `nexus login`, `logins` and `logout` for a person's own credentials, `nexus setup sync` for their config files, `nexus people`, and `threads --everyone`."
+      "Adds `nexus people`, `nexus own`, `nexus host`, `nexus secret`, and `threads --everyone`, and uses `nexus login` for each person's own pylon credentials."
   },
   browser: {
     name: "Browser",
@@ -71,7 +71,7 @@ export const components: Record<string, Component> = {
       "One SQLite file with the threads, pylons, nodes, events, reviews and releases. It holds the facts that decide what each pylon should be, such as its thread's status and when the agent and the person were last active, and what its probe last observed. The harness keeps its conversations in a second SQLite file of its own.",
     paths: ["src/control/registry.ts", "src/control/db.ts", "src/control/thread-store.ts"],
     inMultiplayer:
-      "A separate list of migrations adds a thread's owner and a seen mark for each person."
+      "Tracks each thread's owner and a seen mark for each person."
   },
   harness: {
     name: "Harness",
@@ -131,7 +131,7 @@ export const components: Record<string, Component> = {
     caption: "Logins · roles · caps",
     only: "multiplayer",
     summary:
-      "The list of who may use a shared install, read once at startup from `control.json`. It maps a tailnet login to the role admin or engineer and to a cap on running pylons. With no people listed, the people rules are off, and a caller is a device as on main.",
+      "The list of who may use a shared install, read once at startup from `control.json`. It maps a tailnet login to the role admin or engineer and to a cap on running pylons. With no people listed, the people rules are off, and a caller is a device as on a single-person install.",
     paths: ["src/control/people.ts", "src/node-base/people-layout.ts"]
   },
   logins: {
@@ -166,7 +166,7 @@ export const components: Record<string, Component> = {
       "The agent on each machine. It runs the jobs the control plane sends, reports what it observes about its pylons, and carries byte streams into them. It never dials the control plane, and it never creates a VM itself: it drives a backend.",
     paths: ["src/probe/main.ts", "src/probe/server.ts", "src/probe/run.ts", "src/probe/guest"],
     inMultiplayer:
-      "Keeps each pylon's secret values in memory, apart from every other pylon's, and checks a bearer key on calls from the control plane as well as whois."
+      "Keeps each pylon's secret values in memory, apart from every other pylon's."
   },
   backend: {
     name: "VM backend",
@@ -199,9 +199,7 @@ export const components: Record<string, Component> = {
     caption: "Root worker · installs releases",
     summary:
       "A root worker on each machine, apart from the probe. It asks the control plane which release should run, checks that the commit is on the release branch, installs it, restarts the services, and reports their health. If the new release is not healthy it puts the old one back.",
-    paths: ["src/deploy/worker.ts", "src/deploy/plan.ts", "src/deploy/install.ts"],
-    inMultiplayer:
-      "Follows a configured release branch, `multiplayer` on the shared install, in place of `main`."
+    paths: ["src/deploy/worker.ts", "src/deploy/plan.ts", "src/deploy/install.ts"]
   },
   "github-guard": {
     name: "GitHub guard",
@@ -645,7 +643,7 @@ export const edges: Edge[] = [
     only: "main"
   },
 
-  // Only on the multiplayer branch
+  // Only on a shared install
   {
     from: "api",
     to: "people",

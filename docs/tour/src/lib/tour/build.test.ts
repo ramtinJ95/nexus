@@ -4,14 +4,12 @@ import { test } from "node:test";
 import { buildTour, type TourSources } from "./build.ts";
 import type { Component, Journey } from "./types.ts";
 
-const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-
 const files: Record<string, string> = {
   "src/api.ts": "export function serve() {}\nexport function send() {}\n",
   "src/probe.ts": 'import { serve } from "./api.ts";\nexport function run() {}\n',
+  "src/people.ts": "export const people = [];\n",
   src: ""
 };
-const branchFiles: Record<string, string> = { ...files, "src/people.ts": "export const people = [];\n" };
 
 const component = (name: string, at: [number, number], more: Partial<Component> = {}): Component => ({
   name,
@@ -62,10 +60,9 @@ function sources(change: (sources: TourSources) => void = () => {}): TourSources
     ],
     sections: [{ id: "start", title: "Start", journeys: ["one-call"] }],
     journeys: [structuredClone(journey)],
-    multiplayer: { commit: COMMIT, commitDate: "2026-12-01", summary: "", questions: [], switchedOn: "", status: [], differences: [] },
+    multiplayer: { summary: "", questions: [], switchedOn: "", status: [], differences: [] },
     repository: "https://example.test/repo",
-    main: { ref: "abc", read: (path) => files[path] ?? null },
-    multiplayerSource: { ref: COMMIT, read: (path) => branchFiles[path] ?? null }
+    source: { ref: "abc", read: (path) => files[path] ?? null }
   };
   change(made);
   return made;
@@ -84,13 +81,13 @@ test("a step's call takes the edge's label, transport and line of code", () => {
   assert.equal(call.code.href, "https://example.test/repo/blob/abc/src/api.ts#L2");
 });
 
-test("a folder links to a tree, and a part of the branch to the branch's commit", () => {
+test("a folder links to a tree, and a shared-install part links to the same checkout ref", () => {
   const tour = buildTour(sources());
   assert.equal(tour.components["api"]!.paths[0]!.href, "https://example.test/repo/tree/abc/src");
-  assert.equal(tour.components["people"]!.paths[0]!.href, `https://example.test/repo/blob/${COMMIT}/src/people.ts`);
+  assert.equal(tour.components["people"]!.paths[0]!.href, "https://example.test/repo/blob/abc/src/people.ts");
 });
 
-test("each map has the parts of its version, and the branch's map says what is new and changed", () => {
+test("each map has the parts of its mode, and the multiplayer map says what is new and changed", () => {
   const { maps } = buildTour(sources());
   assert.deepEqual(maps.main.nodes.map((node) => node.id), ["api", "probe"]);
   assert.deepEqual(maps.main.edges.map((edge) => edge.to), ["probe"]);
@@ -126,10 +123,10 @@ test("a path that does not exist is refused", () => {
   refuses((s) => (s.components["api"]!.paths = ["src/gone.ts"]), /Component "api" names src\/gone\.ts, which does not exist/);
 });
 
-test("a part of the branch is looked up in the branch's files", () => {
+test("a shared-install part is checked against the checkout's files", () => {
   refuses(
-    (s) => (s.multiplayerSource = { ref: COMMIT, read: (path) => files[path] ?? null }),
-    /src\/people\.ts, which does not exist on the multiplayer branch/
+    (s) => (s.source = { ref: "abc", read: (path) => (path === "src/people.ts" ? null : (files[path] ?? null)) }),
+    /src\/people\.ts, which does not exist/
   );
 });
 
@@ -141,7 +138,7 @@ test("a step's call that the map does not draw is refused, and one drawn the oth
   }, /is not an edge of the main map/);
 });
 
-test("a journey on main cannot show a part that only the branch has", () => {
+test("a single-person journey cannot show a part that only a shared install has", () => {
   refuses((s) => (s.journeys[0]!.steps[0]!.focus = ["people"]), /"people", which the main map does not have/);
 });
 
@@ -184,13 +181,6 @@ test("every problem is reported at once", () => {
     s.components["api"]!.paths = ["src/gone.ts"];
     s.components["api"]!.caption = "x".repeat(37);
   }, /gone\.ts[\s\S]*caption of 37|caption of 37[\s\S]*gone\.ts/);
-});
-
-test("without the branch's commit, the branch's code is not checked, and a note says so", () => {
-  const tour = buildTour(sources((s) => (s.multiplayerSource = null)));
-  assert.equal(tour.multiplayer.checked, false);
-  assert.match(tour.notes.join("\n"), /was not checked/);
-  assert.equal(tour.components["people"]!.calls.multiplayer.from[0]!.code.line, null);
 });
 
 test("a component that no step is about, and a call that no step shows, are noted", () => {

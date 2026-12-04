@@ -50,7 +50,7 @@ export const anEngineersThread: Journey = {
           from: "cli",
           to: "api",
           label: "POST /v1/threads",
-          does: "`nexus start` posts to `/v1/threads`, the same route as on main."
+          does: "`nexus start` posts to `/v1/threads`, the same route as on a single-person install."
         },
         { from: "api", to: "threads", does: "Passes the start on to the thread starter." },
         {
@@ -119,7 +119,7 @@ export const anEngineersThread: Journey = {
       id: "the-line",
       label: "Line",
       title: "A start that does not fit waits in line",
-      lead: "Each person may run a few pylons at once. On main a start with no room is refused. Here it is accepted and placed, and the **reconcile loop**, which sends the job that boots a pylon, holds its boot.",
+      lead: "Each person may run a few pylons at once. On a single-person install a start with no room is refused. Here it is accepted and placed, and the **reconcile loop**, which sends the job that boots a pylon, holds its boot.",
       calls: [
         {
           from: "reconciler",
@@ -150,7 +150,7 @@ export const anEngineersThread: Journey = {
       id: "the-boot",
       label: "Boot",
       title: "The pylon boots as its owner",
-      lead: "The boot differs from main in three ways: no SSH key, a GitHub guard, and the owner's setup. Then **Claude Code** starts in a terminal, on the owner's own login.",
+      lead: "The boot differs from a single-person install in three ways: no SSH key, a GitHub guard, and the owner's setup. Then **Claude Code** starts in a terminal, on the owner's own login.",
       calls: [
         {
           from: "reconciler",
@@ -200,12 +200,12 @@ export const anEngineersThread: Journey = {
       id: "recap",
       label: "Recap",
       title: "The same pylon, in one person's name",
-      lead: "The machinery is main's: a request, two rows, a job, a boot. What changed is whose it is.",
+      lead: "The machinery is the same: a request, two rows, a job, a boot. What changed is whose it is.",
       points: [
         "The thread has an owner.",
         "The pylon holds that owner's logins and setup and nobody else's.",
         "The agent that works in it is paid for by its owner.",
-        "That is also why the harness steps aside. One shared model login for eight people's work is the thing a shared install cannot have."
+        "That is also why the harness steps aside. One shared model login for a whole team's work is the thing a shared install cannot have."
       ],
       recap: true
     }

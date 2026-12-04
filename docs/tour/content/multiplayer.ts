@@ -1,17 +1,10 @@
 import type { Multiplayer } from "../src/lib/tour/types.ts";
 
-// The Multiplayer tab: what the `multiplayer` branch changes, set beside main.
-//
-// The branch moves on its own, so the tour describes it at one commit. The build checks the
-// multiplayer journeys' code references against that commit and links to it, and prints a note
-// when the branch has moved past it. To bring the tab up to date, set `commit` and `commitDate`
-// to the branch's head, run the build, and change what it refuses.
+// The Multiplayer tab: what a shared install changes, set beside a single-person install.
 
 export const multiplayer: Multiplayer = {
-  commit: "0f7a55eb49250eea774adfe68ada9d3d94a8a2e0",
-  commitDate: "2026-12-02",
   summary:
-    "Main is an install for one person: every device you admit is you, every thread is yours, and one set of credentials serves them all. The `multiplayer` branch turns that into a shared install, for a team of about eight engineers on a company tailnet.",
+    "By default Nexus runs for one person: every device you admit is you, every thread is yours, and one set of credentials serves them all. Listing `people` turns the same install into a shared install for a team on one tailnet.",
   questions: [
     {
       question: "Who is calling?",
@@ -30,13 +23,12 @@ export const multiplayer: Multiplayer = {
     }
   ],
   switchedOn:
-    "A list of `people` in the control plane's configuration switches it on. Without that list the people rules are off: a caller is a device again, and one person owns every thread. A few of the branch's defaults still differ from main.",
+    "A list of `people` in the control plane's configuration switches it on. Without that list the people rules are off: a caller is a device again, and one person owns every thread.",
   status: [
-    "A long-lived branch, not merged into main. Main is merged into it regularly.",
-    "All 37 planned slices have code on the branch.",
-    "The last slice, GitHub App logins, merged on 1 December 2026, after the branch's handoff notes were written. It has not been tried live.",
-    "Before that, the branch was rehearsed as a real install with VM pylons and one person.",
-    "It has not yet run on the machine it is meant for, nor with two real people."
+    "Ships on `main` alongside single-person installs, switched on by listing `people` in `control.json`.",
+    "Covered by unit tests and a local two-person verification stack with Docker pylons.",
+    "Rehearsed on a Linux host with VM pylons and one person.",
+    "Live multi-person acceptance on a shared host with multiple real users, a tagged tailnet node, and live ChatGPT and GitHub App sign-ins has not yet run."
   ],
   differences: [
     {
@@ -61,7 +53,7 @@ export const multiplayer: Multiplayer = {
       aspect: "Where the agent runs",
       main: "By default in the harness on the control plane, on the install's one model login. A Claude worker in the pylon is the other choice.",
       multiplayer:
-        "Always in the pylon: Claude Code, on the owner's own login. The harness runs no thread, and is kept only to judge why a pylon failed."
+        "Always in the pylon: Claude Code or Codex, on the owner's own login. The harness runs no thread, and is kept only to judge why a pylon failed."
     },
     {
       aspect: "Credentials",
@@ -107,14 +99,9 @@ export const multiplayer: Multiplayer = {
     },
     {
       aspect: "Your own setup in a pylon",
-      main: "A dotfiles repository that every pylon pulls, and the setup baked into the image.",
+      main: "A clean base image (or an external `agentSetupFile`), an optional dotfiles repository, and `nexus setup sync` for personal Claude and Codex config files, plugins, skills, and an optional Claude first-prompt prefix.",
       multiplayer:
-        "A clean base image, and the dotfiles repository if the install names one. On top of that, `nexus setup sync` uploads an engineer's Claude and Codex config files, without credentials, and a bundle of their plugins and skills."
-    },
-    {
-      aspect: "Releases",
-      main: "The deployer installs only commits on `main`.",
-      multiplayer: "The deployer follows a configured release branch, `multiplayer` on the shared install."
+        "A clean base image and optional dotfiles repository, plus each person's own `nexus setup sync` config files, plugins, skills, and Claude first-prompt prefix applied to their own pylons."
     },
     {
       aspect: "Removing someone",

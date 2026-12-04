@@ -103,7 +103,7 @@
         <span class="pill" style={tintStyle(kind.tint)}>{kind.label}</span>
         {#if component.only}
           <span class="pill" style="color: var(--warn); background: var(--warn-wash);">
-            Only on {editions[component.only].toLowerCase()}
+            {editions[component.only]} only
           </span>
         {/if}
         <span class="muted">{component.caption}</span>
@@ -114,7 +114,7 @@
 
     {#if component.inMultiplayer}
       <aside>
-        <strong>On the multiplayer branch</strong>
+        <strong>On a shared install</strong>
         <!-- eslint-disable-next-line svelte/no-at-html-tags -->
         <p>{@html inline(component.inMultiplayer)}</p>
       </aside>

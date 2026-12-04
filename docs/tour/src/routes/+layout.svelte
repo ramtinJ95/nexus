@@ -7,7 +7,7 @@
 
   let { children } = $props();
 
-  // The tab a page belongs to. A journey about the multiplayer branch belongs to Multiplayer.
+  // The tab a page belongs to. A journey about a shared install belongs to Multiplayer.
   const tab = $derived.by(() => {
     const route = page.route.id ?? "";
     if (route.startsWith("/components")) return "components";
