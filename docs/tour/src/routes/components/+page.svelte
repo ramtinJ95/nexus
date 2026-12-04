@@ -48,7 +48,7 @@
         Every part of Nexus on one map. Point at a card to see what it calls and what calls it, and
         open it for where its code lives.
       </p>
-      <div class="switch" role="group" aria-label="Which version of Nexus">
+      <div class="switch" role="group" aria-label="Which mode of Nexus">
         {#each ["main", "multiplayer"] as const as each (each)}
           <button type="button" aria-pressed={edition === each} onclick={() => (edition = each)}>
             {editions[each]}

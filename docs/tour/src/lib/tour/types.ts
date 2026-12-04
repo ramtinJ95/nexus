@@ -2,9 +2,8 @@
 // What the pages show beyond it (the lines of code a name is declared on, who calls a
 // component, which steps are about it) is worked out from the repository by build.ts.
 
-// The tour describes two versions of Nexus. `main` is the install for one person. `multiplayer`
-// is the branch that turns it into a shared install, read at the commit content/multiplayer.ts
-// names.
+// The tour describes two modes of Nexus in the same codebase. `main` is the single-person
+// install. `multiplayer` is a shared install switched on by listing `people` in `control.json`.
 export type Edition = "main" | "multiplayer";
 
 export type ComponentKind = "client" | "service" | "loop" | "store" | "agent" | "vm" | "external";
@@ -31,9 +30,9 @@ export type Component = {
   summary: string;
   // Where its code lives, as paths from the repository root.
   paths: string[];
-  // Set when only one version of Nexus has it. Without it, both do.
+  // Set when only one mode of Nexus has it. Without it, both do.
   only?: Edition;
-  // Markdown: what the multiplayer branch changes about it.
+  // Markdown: what a shared install changes about it.
   inMultiplayer?: string;
 };
 
@@ -46,7 +45,7 @@ export type Edge = {
   transport: string;
   // Where the caller makes the call, or the callee takes it.
   code: CodeReference;
-  // Set when only one version of Nexus makes the call.
+  // Set when only one mode of Nexus makes the call.
   only?: Edition;
 };
 
@@ -98,30 +97,26 @@ export type Journey = {
   id: string;
   title: string;
   summary: string;
-  // The version of Nexus it walks through. Without it, main.
+  // The mode of Nexus it walks through. Without it, single-person (`main`).
   edition?: Edition;
   steps: Step[];
 };
 
 export type Section = { id: string; title: string; edition?: Edition; journeys: string[] };
 
-// One row of the table that sets the two versions side by side.
+// One row of the table that sets single-person and shared installs side by side.
 export type Difference = { aspect: string; main: string; multiplayer: string };
 
 export type Multiplayer = {
-  // The commit of the multiplayer branch that the content describes. Its code references are
-  // checked against this commit, and link to it.
-  commit: string;
-  // The day of that commit, as YYYY-MM-DD.
-  commitDate: string;
-  // Markdown, two or three sentences: what main is, and what the branch turns it into.
+  // Markdown, two or three sentences: what a single-person install is, and what a shared install
+  // turns it into.
   summary: string;
-  // What the branch has to settle that main never asks, each with its answer in a sentence or
-  // two of markdown.
+  // What a shared install has to settle that a single-person install never asks, each with its
+  // answer in a sentence or two of markdown.
   questions: { question: string; answer: string }[];
   // Markdown: what turns the people rules on, and what an install without it is.
   switchedOn: string;
-  // Markdown, one statement each: how far along the branch is.
+  // Markdown, one statement each: what has been verified for shared installs so far.
   status: string[];
   differences: Difference[];
 };

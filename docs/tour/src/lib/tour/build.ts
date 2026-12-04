@@ -34,10 +34,7 @@ export type TourSources = {
   multiplayer: Multiplayer;
   // The address of the repository on GitHub, without a slash at the end.
   repository: string;
-  main: Source;
-  // Null when the checkout does not have the multiplayer commit. Then what the content says
-  // about that branch's code is not checked, and the tour says so in a note.
-  multiplayerSource: Source | null;
+  source: Source;
 };
 
 export type ResolvedCode = {
@@ -142,7 +139,7 @@ export type Tour = {
   sections: TourSection[];
   journeys: Record<string, TourJourney>;
   components: Record<string, TourComponent>;
-  multiplayer: Multiplayer & { href: string; checked: boolean };
+  multiplayer: Multiplayer;
   // What is not wrong but worth a look, such as a component no journey shows.
   notes: string[];
 };
@@ -174,33 +171,18 @@ export function buildTour(sources: TourSources): Tour {
   const { components, edges, multiplayer } = sources;
 
   const isOn = (part: { only?: Edition }, edition: Edition) => !part.only || part.only === edition;
-  const sourceOf = (edition: Edition) =>
-    edition === "main" ? sources.main : sources.multiplayerSource;
-  // The files a part is checked against: the branch that alone has it, and main otherwise.
-  const editionOf = (part: { only?: Edition }): Edition => part.only ?? "main";
 
-  if (!/^[0-9a-f]{40}$/.test(multiplayer.commit))
-    problems.push("content/multiplayer.ts must name its commit by all 40 characters");
-  if (!sources.multiplayerSource)
-    notes.push(
-      `The checkout does not have commit ${multiplayer.commit.slice(0, 12)} of the multiplayer branch, so what the tour says about that branch's code was not checked. Fetch it with: git fetch origin multiplayer`
-    );
-
-  function hrefOf(edition: Edition, path: string, text: string | null, line: number | null) {
-    const ref = edition === "main" ? sources.main.ref : multiplayer.commit;
+  function hrefOf(path: string, text: string | null, line: number | null) {
     const kind = text === "" ? "tree" : "blob";
-    return `${sources.repository}/${kind}/${ref}/${path}${line ? `#L${line}` : ""}`;
+    return `${sources.repository}/${kind}/${sources.source.ref}/${path}${line ? `#L${line}` : ""}`;
   }
 
-  // Looks a reference up in the files of an edition, and reports what is wrong with it.
-  function resolve(reference: CodeReference, edition: Edition, where: string): ResolvedCode {
+  // Looks a reference up in the repository's files, and reports what is wrong with it.
+  function resolve(reference: CodeReference, where: string): ResolvedCode {
     const symbol = reference.symbol ?? null;
-    const source = sourceOf(edition);
-    if (!source) return { path: reference.path, symbol, line: null, href: hrefOf(edition, reference.path, null, null) };
-    const on = edition === "main" ? "" : " on the multiplayer branch";
-    const text = source.read(reference.path);
+    const text = sources.source.read(reference.path);
     let line: number | null = null;
-    if (text === null) problems.push(`${where} names ${reference.path}, which does not exist${on}`);
+    if (text === null) problems.push(`${where} names ${reference.path}, which does not exist`);
     else if (symbol) {
       const declared = declaredOn(reference.path, text, symbol);
       if (declared === null)
@@ -208,10 +190,10 @@ export function buildTour(sources: TourSources): Tour {
           `${where} names ${symbol} in ${reference.path}, a kind of file the build cannot look a name up in. Name the file alone`
         );
       else if (declared === 0)
-        problems.push(`${where} names ${symbol} in ${reference.path}, which does not declare it${on}`);
+        problems.push(`${where} names ${symbol} in ${reference.path}, which does not declare it`);
       else line = declared;
     }
-    return { path: reference.path, symbol, line, href: hrefOf(edition, reference.path, text, line) };
+    return { path: reference.path, symbol, line, href: hrefOf(reference.path, text, line) };
   }
 
   const groupIds = new Set<string>();
@@ -231,12 +213,12 @@ export function buildTour(sources: TourSources): Tour {
         `${where} has a caption of ${component.caption.length} characters, and its card fits ${CAPTION_LENGTH}`
       );
     if (component.only === "main" && component.inMultiplayer)
-      problems.push(`${where} is only on main, and says what multiplayer changes about it`);
+      problems.push(`${where} is only on a single-person install, and says what multiplayer changes about it`);
     componentPaths.set(
       id,
       component.paths.map((path) => ({
         path,
-        href: resolve({ path }, editionOf(component), where).href
+        href: resolve({ path }, where).href
       }))
     );
   }
@@ -262,7 +244,7 @@ export function buildTour(sources: TourSources): Tour {
     if (twins.some((twin) => EDITIONS.some((edition) => isOn(twin, edition) && isOn(edge, edition))))
       problems.push(`${where} is there twice on one map`);
     seenEdges.set(pairOf(edge), [...twins, edge]);
-    resolvedEdges.set(edge, resolve(edge.code, editionOf(edge), where));
+    resolvedEdges.set(edge, resolve(edge.code, where));
   }
   const edgeOf = (from: string, to: string, edition: Edition) =>
     edges.find((edge) => edge.from === from && edge.to === to && isOn(edge, edition));
@@ -395,7 +377,7 @@ export function buildTour(sources: TourSources): Tour {
         facts,
         callout: step.callout ?? null,
         recap: step.recap === true,
-        code: (step.code ?? []).map((reference) => resolve(reference, edition, stepWhere)),
+        code: (step.code ?? []).map((reference) => resolve(reference, stepWhere)),
         index,
         calls,
         active,
@@ -413,8 +395,8 @@ export function buildTour(sources: TourSources): Tour {
     };
   }
 
-  // On the multiplayer map, a part is added when main lacks it, and changed when the content
-  // says what the branch changes about it.
+  // On the multiplayer map, a part is added when a single-person install lacks it, and changed
+  // when the content says what a shared install changes about it.
   const standingOf = (part: { only?: Edition; inMultiplayer?: string }, edition: Edition): Standing =>
     edition === "main" ? "same" : part.only === "multiplayer" ? "added" : part.inMultiplayer ? "changed" : "same";
   const mapOf = (edition: Edition): TourMap => ({
@@ -494,11 +476,7 @@ export function buildTour(sources: TourSources): Tour {
     })),
     journeys,
     components: tourComponents,
-    multiplayer: {
-      ...multiplayer,
-      href: `${sources.repository}/tree/${multiplayer.commit}`,
-      checked: sources.multiplayerSource !== null
-    },
+    multiplayer,
     notes: [...new Set(notes)]
   };
 }

@@ -6,12 +6,10 @@ import { tourOfRepository } from "../tour/repository.ts";
 // repository's root.
 //
 // The workflow that publishes the tour sets TOUR_REF to the commit it builds, so that every link
-// to main's code is a permanent one, and TOUR_REQUIRE_MULTIPLAYER, so that a build that could
-// not check the multiplayer branch's code fails where it would otherwise only say so.
+// to Nexus's code is a permanent one.
 const ref = process.env.TOUR_REF;
 export const tour = tourOfRepository(resolve(process.cwd(), "../.."), {
-  ...(ref ? { ref } : {}),
-  requireMultiplayer: process.env.TOUR_REQUIRE_MULTIPLAYER === "1"
+  ...(ref ? { ref } : {})
 });
 
 for (const note of tour.notes) console.warn(`tour: ${note}`);

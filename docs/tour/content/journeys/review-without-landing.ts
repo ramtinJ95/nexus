@@ -11,7 +11,7 @@ export const reviewWithoutLanding: Journey = {
       id: "the-push",
       label: "Push",
       title: "The agent pushes with its owner's token",
-      lead: "The agent pushes its branch and opens a pull request, as on main. But every request that its pylon, the thread's microVM, sends to GitHub now passes the **GitHub guard** on the node first.",
+      lead: "The agent pushes its branch and opens a pull request, as on a single-person install. But every request that its pylon, the thread's microVM, sends to GitHub now passes the **GitHub guard** on the node first.",
       calls: [
         {
           from: "workspace",
@@ -42,7 +42,7 @@ export const reviewWithoutLanding: Journey = {
         }
       ],
       points: [
-        "The same route family has a request to land, which on main has Nexus merge. On a shared install it is refused before anything happens.",
+        "The same route family has a request to land, which on a single-person install has Nexus merge. On a shared install it is refused before anything happens.",
         "The refusal says that an engineer merges on GitHub."
       ],
       code: [
@@ -121,7 +121,7 @@ export const reviewWithoutLanding: Journey = {
       id: "recap",
       label: "Recap",
       title: "Review by agents, merge by people",
-      lead: "On main, one person trusts their own install to merge and deploy their own work. On a shared install the changes belong to a team, so the last step goes back to a person. Nexus enforces that twice.",
+      lead: "On a single-person install, one person trusts their own install to merge and deploy their own work. On a shared install the changes belong to a team, so the last step goes back to a person. Nexus enforces that twice.",
       points: [
         "**The control plane** lands nothing.",
         "**The node** refuses a merge that an agent sends with its owner's token."

@@ -10,7 +10,7 @@ export const admittingAPerson: Journey = {
       id: "naming-a-person",
       label: "People",
       title: "An admin names the person",
-      lead: "On main, the configuration lists devices. On a shared install it lists **people**: a tailnet login, and the role admin or engineer.",
+      lead: "On a single-person install, the configuration lists devices. On a shared install it lists **people**: a tailnet login, and the role admin or engineer.",
       focus: ["people"],
       points: [
         "The installer writes the list, with `--person <login>=engineer`, and restarts the control plane. It refuses to remove the only admin.",
@@ -19,7 +19,7 @@ export const admittingAPerson: Journey = {
       ],
       callout: {
         kind: "key-idea",
-        text: "The list is the switch. With no people listed, a caller is a device again and one person owns every thread, so the single-person install keeps working on the branch."
+        text: "The list is the switch. With no people listed, a caller is a device again and one person owns every thread, so single-person and shared installs run from the same code."
       },
       code: [
         { path: "src/control/people.ts", symbol: "peopleSchema" },
@@ -30,7 +30,7 @@ export const admittingAPerson: Journey = {
       id: "whois",
       label: "Whois",
       title: "Whois gives a login, not only a machine",
-      lead: "As on main, the **Control API** asks **tailscaled** who is at the other end of a connection. On this branch it keeps more of the answer.",
+      lead: "As on a single-person install, the **Control API** asks **tailscaled** who is at the other end of a connection. On a shared install it keeps more of the answer.",
       calls: [
         { from: "cli", to: "api", does: "A request arrives from a laptop." },
         {
@@ -99,10 +99,10 @@ export const admittingAPerson: Journey = {
       id: "recap",
       label: "Recap",
       title: "The same door, with a name on every caller",
-      lead: "Main asks which machine is calling and stops there. Multiplayer asks which person, what role they hold, and whether the thread is theirs.",
+      lead: "A single-person install asks which machine is calling and stops there. A shared install asks which person, what role they hold, and whether the thread is theirs.",
       points: [
         "Nothing about the tailnet changed. There is still no password and no token for a person.",
-        "The identity was already in the whois answer, and main did not need it."
+        "The identity was already in the whois answer, and a single-person install did not need it."
       ],
       recap: true
     }
