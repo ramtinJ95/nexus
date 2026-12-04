@@ -99,7 +99,7 @@ The person's message follows.`;
 
 export type Planning = ReturnType<typeof planning>;
 
-export function planning(options: { registry: PlanningRegistry; pipeline: Pick<Pipeline, "add"> | null; replies(t: Thread): Promise<string[]>; log?: (message: string) => void; now?: () => number }) {
+export function planning(options: { registry: PlanningRegistry; pipeline: Pick<Pipeline, "addProposal"> | null; replies(t: Thread): Promise<string[]>; log?: (message: string) => void; now?: () => number }) {
   const { registry, replies, log = () => {} } = options;
   const now = options.now ?? Date.now;
 
@@ -175,7 +175,7 @@ export function planning(options: { registry: PlanningRegistry; pipeline: Pick<P
       if (q.answer?.option !== proposalOptions.accept) return null;
       if (options.pipeline === null) throw new Refusal("conflict", notConfigured.pipeline);
       const t = registry.threads.thread(q.thread)!;
-      return options.pipeline.add({ project: t.project, title: q.proposal.title }, q.proposal.brief, resolveAfter(q), { caller: q.answer.by, owner: t.owner }, proposalItem(q.id));
+      return options.pipeline.addProposal({ project: t.project, title: q.proposal.title }, q.proposal.brief, resolveAfter(q), { caller: q.answer.by, owner: t.owner }, proposalItem(q.id));
     },
     poll: passes.rerun,
     close: passes.settled,

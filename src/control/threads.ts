@@ -39,7 +39,7 @@ function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "rol
   // bound, so it may be as long as an open session takes. The probe hands one past the command line's room in a file.
   const maxPromptChars = start.role === "reviewer" ? maxOpenPromptChars : maxPersonPromptChars;
   const added = prefix !== null && claudePrompt !== start.request.claude ? ` including ${prefix}` : "";
-  if (claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `Claude prompt${added} exceeds ${maxPromptChars} characters`);
+  if (claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `Claude prompt${added} exceeds ${maxPromptChars} characters`, "too-long");
   if (withStandingRules(claudePrompt, rules).length > maxPromptChars) {
     throw new Refusal("invalid", `Claude prompt${added} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
   }

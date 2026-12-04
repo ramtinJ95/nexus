@@ -19,6 +19,7 @@ import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import { checkStart, resourcesOf } from "./threads.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
+import type { SetupStore } from "./setups.ts";
 import type { QueuedRecord } from "./queue-store.ts";
 import type { QueuedThread, Wait } from "../contract/threads.ts";
 import { deliverDurable } from "./durable-message.ts";
@@ -32,7 +33,7 @@ type QueueRegistry = Pick<Registry, "threads" | "images" | "reviews" | "nodeMetr
 
 export interface ThreadQueue {
   /** Validates and records, with `key` if given; throws a Refusal. Does not start it; the caller calls poll() after. */
-  add(request: StartRequest, message: string | null, after: readonly string[], by: Starter, key?: StartKey): QueuedRecord;
+  add(request: StartRequest, message: string | null, after: readonly string[], by: Starter, key?: StartKey): Promise<QueuedRecord>;
   /**
    * Records startNow, then starts it now and returns the thread, or throws the start's error. The thread then stays
    * queued with startNow, so a later pass starts it once there is room.
@@ -107,8 +108,9 @@ export function threadQueue(options: {
   gate: { run<T>(action: () => Promise<T>): Promise<T> };
   log?: (message: string) => void;
   people?: People | undefined;
+  setups?: Pick<SetupStore, "stored"> | undefined;
 }): ThreadQueue {
-  const { registry, startThread, send, gate, log = () => {}, people = solo } = options;
+  const { registry, startThread, send, gate, log = () => {}, people = solo, setups } = options;
   const starting = new Map<ThreadId, Promise<Thread>>();
 
   function queued(id: ThreadId): QueuedRecord {
@@ -178,10 +180,11 @@ export function threadQueue(options: {
 
   const passes = singleFlight(pass);
   return {
-    add(request, message, after, { caller, owner }, key) {
+    async add(request, message, after, { caller, owner }, key) {
       const broken = brokenRule(startRules, { ...request, message });
       if (broken !== undefined) throw new Refusal("invalid", broken);
-      const project = checkStart(registry, { request, role: "builder" }, people);
+      const prefix = request.claude === undefined || setups === undefined ? null : (await setups.stored(owner)).claudePromptPrefix ?? null;
+      const project = checkStart(registry, { request, role: "builder" }, people, prefix);
       const ids = [...new Set(after)] as ThreadId[];
       for (const id of ids) {
         const t = registry.threads.thread(id);

@@ -14,6 +14,7 @@ import { threadServices } from "./thread-services.ts";
 import type { ItemId, NodeName, ProjectId, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { PipelineSetting } from "./project.ts";
 import { tempDir, testImage } from "../test-support/kit.ts";
+import { maxPromptChars } from "../protocol/commands.ts";
 
 const node = "rj-firebat" as NodeName;
 const image = testImage({ id: "img-000000000000", sha256: "0".repeat(64) });
@@ -30,7 +31,12 @@ function fixture(t: import("node:test").TestContext, setting: PipelineSetting | 
     registry.images.setCurrentImage(image.id);
   }
   const fake = fakeHarness();
-  const services = threadServices({ registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), queue: true, planning: null });
+  let claudePromptPrefix: string | null = null;
+  const setups = {
+    stored: async () => ({ files: [], leftOut: [], bundle: null, ...claudePromptPrefix === null ? {} : { claudePromptPrefix } }),
+    frozen: async () => ({ files: [], bundle: null, claudePromptPrefix }),
+  };
+  const services = threadServices({ registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), setups, queue: true, planning: null });
   const queue = services.api.queue!;
   const items = services.api.pipeline!;
   t.after(() => services.close());
@@ -38,7 +44,8 @@ function fixture(t: import("node:test").TestContext, setting: PipelineSetting | 
   const pr = (number: number, state: PullRequest["state"]): PullRequest => testPr({ repo: "acme/acme", number, title: `PR ${number}`, state });
   return {
     registry, queue, items, fake, request, pr,
-    add: (title: string, after: readonly ItemId[] = [], over: Partial<StartRequest> = {}) => items.add(request(title, over), over.claude === undefined ? `Build ${title}.` : null, after, { caller: laptop, owner: operator }).id,
+    set claudePromptPrefix(p: string | null) { claudePromptPrefix = p; },
+    add: async (title: string, after: readonly ItemId[] = [], over: Partial<StartRequest> = {}) => (await items.add(request(title, over), over.claude === undefined ? `Build ${title}.` : null, after, { caller: laptop, owner: operator })).id,
     /** A pass of the pipeline, then of the queue, as their timers run them. */
     async passes() { await items.poll(); await queue.poll(); },
     links(id: ThreadId, ...prs: PullRequest[]) { registry.prWatches.savePrWatch(id, { links: prs.map((p) => ({ pr: p, seen: [], failed: false })), commentWakes: 0, pending: null, error: null }); },
@@ -59,10 +66,10 @@ const thread = (registry: Registry, id: ItemId) => itemThread(registry, id)!;
 test("an item moves through every phase its records put it in, from planned to landed", async (t) => {
   const f = fixture(t, null);
   const r = f.registry;
-  assert.throws(() => f.add("A"), /the pipeline does not run for project acme/, "a project without the pipeline takes no items");
+  await assert.rejects(() => f.add("A"), /the pipeline does not run for project acme/, "a project without the pipeline takes no items");
   f.setPipeline({ autoStart: false });
-  const a = f.add("A");
-  const b = f.add("B", [a]);
+  const a = await f.add("A");
+  const b = await f.add("B", [a]);
   f.setPipeline(null);
   assert.equal(phase(r, a), "planned: the pipeline does not run for project acme");
   f.setPipeline({ autoStart: false });
@@ -119,7 +126,7 @@ test("an item moves through every phase its records put it in, from planned to l
 test("an item is held for the person by its review, its thread's attention, a blocked queue or a cancelled item ahead", async (t) => {
   const f = fixture(t);
   const r = f.registry;
-  const a = f.add("A"), b = f.add("B"), c = f.add("C"), d = f.add("D");
+  const a = await f.add("A"), b = await f.add("B"), c = await f.add("C"), d = await f.add("D");
   await f.passes();
   const [ta, tb, tc, td] = [a, b, c, d].map((id) => thread(r, id));
   f.review(ta!, personPhase("rounds", "the rounds ran out"));
@@ -130,7 +137,7 @@ test("an item is held for the person by its review, its thread's attention, a bl
   assert.equal(phase(r, c), "held: its thread needs the person's decision");
   f.links(td!, f.pr(4, "closed"));
   assert.equal(phase(r, d), "held: PR #4 closed without merging");
-  const e = f.add("E");
+  const e = await f.add("E");
   await f.passes();
   const te = thread(r, e);
   r.threads.recordParked(te, true);
@@ -140,11 +147,11 @@ test("an item is held for the person by its review, its thread's attention, a bl
   r.questions.askQuestion({ kind: "judgment", id: "q2", thread: te, text: "Clean up the branch?", options: ["yes", "no"], reserved: null, answerer: "person", askedAt: 1, failure: 0 });
   assert.equal(phase(r, e), "held: its thread needs the person's decision", "a question holds an item whatever its review says");
 
-  const after = f.add("After D", [d]);
+  const after = await f.add("After D", [d]);
   await f.items.poll();
   assert.equal(phase(r, after), "held: blocked by D: PR #4 closed without merging", "a queued item whose predecessor is blocked waits on the person");
-  const planned = f.add("Planned");
-  const behind = f.add("Behind", [planned]);
+  const planned = await f.add("Planned");
+  const behind = await f.add("Behind", [planned]);
   f.items.cancel(planned, laptop);
   await f.passes();
   assert.equal(phase(r, planned), `cancelled: cancelled by ${laptop}`);
@@ -155,9 +162,9 @@ test("an item is held for the person by its review, its thread's attention, a bl
 test("an archived thread, a cancelled queued thread and a PR merged outside any review each end their item", async (t) => {
   const f = fixture(t);
   const r = f.registry;
-  const a = f.add("A"), b = f.add("B"), c = f.add("C");
+  const a = await f.add("A"), b = await f.add("B"), c = await f.add("C");
   await f.passes();
-  const queuedBehind = f.add("Behind A", [a]);
+  const queuedBehind = await f.add("Behind A", [a]);
   await f.items.poll();
   const [ta, tb] = [thread(r, a), thread(r, b)];
   r.threads.setThreadStatus(ta, "archived");
@@ -179,9 +186,9 @@ test("an archived thread, a cancelled queued thread and a PR merged outside any 
   r.threads.purgeThread(tc);
   assert.equal(phase(r, c), "archived: its thread was deleted and purged from the registry", "a thread purged since it started still ends its item");
   const purgedAhead = "C's thread was deleted and purged from the registry, so whether its pull request merged is not known. Add it again after other items, or with none";
-  assert.throws(() => f.add("After C", [c]), (err: { kind?: string; message: string }) => err.kind === "conflict" && err.message === `item ${c}: ${purgedAhead}`, "an item cannot come after a purged thread");
-  const late = f.add("Late");
-  const behindLate = f.add("Behind Late", [late]);
+  await assert.rejects(() => f.add("After C", [c]), (err: { kind?: string; message: string }) => err.kind === "conflict" && err.message === `item ${c}: ${purgedAhead}`, "an item cannot come after a purged thread");
+  const late = await f.add("Late");
+  const behindLate = await f.add("Behind Late", [late]);
   r.pipeline.saveItem({ ...r.pipeline.item(behindLate)!, after: [c] });
   await f.passes();
   assert.equal(phase(r, behindLate), `held: ${purgedAhead}`, "an item added before its predecessor was purged is held, not queued after a thread that is gone");
@@ -192,8 +199,8 @@ test("an archived thread, a cancelled queued thread and a PR merged outside any 
 test("an item is queued once across passes and restarts, under its request ID", async (t) => {
   const path = join(dir, "registry.db");
   const first = fixture(t, { autoStart: true }, path);
-  const a = first.add("A");
-  const b = first.add("B", [a], { claude: "Build B" });
+  const a = await first.add("A");
+  const b = await first.add("B", [a], { claude: "Build B" });
   await Promise.all([first.items.poll(), first.items.poll(), first.items.poll()]);
   const ta = thread(first.registry, a), tb = thread(first.registry, b);
   assert.deepEqual(first.registry.queue.queuedThread(tb)!.after, [ta], "the second waits on the first item's thread");
@@ -216,17 +223,18 @@ test("an item is queued once across passes and restarts, under its request ID", 
 
 test("an item is checked as a start is, and its pass records why a queue refused it", async (t) => {
   const f = fixture(t);
-  const refused = (fn: () => unknown, kind: string, message: RegExp) => assert.throws(fn, (err: { kind?: string; message: string }) => err.kind === kind && message.test(err.message));
-  refused(() => f.items.add(f.request("X", { project: "nope" }), "Go.", [], { caller: laptop, owner: operator }), "missing", /no project nope/);
-  refused(() => f.items.add(f.request("X"), "Go.", ["it-000000000000"], { caller: laptop, owner: operator }), "missing", /no item it-000000000000/);
-  refused(() => f.items.add(f.request("X", { claude: "Go" }), "Go.", [], { caller: laptop, owner: operator }), "invalid", /message is for a Nexus agent thread/);
-  refused(() => f.items.add(f.request("X"), null, [], { caller: laptop, owner: operator }), "invalid", /an item needs a brief/);
-  refused(() => f.items.add(f.request("X", { model: "m" }), "Go.", [], { caller: laptop, owner: operator }), "invalid", /model requires claude/);
-  refused(() => f.items.add(f.request("X", { claude: "Go", model: "fable" }), null, [], { caller: laptop, owner: operator }), "invalid", /Fable models are not available in pylons/);
-  refused(() => f.items.approve(f.add("A"), { caller: laptop, owner: operator }), "conflict", /starts its items on their own/);
+  const refused = (fn: () => Promise<unknown>, kind: string, message: RegExp) => assert.rejects(fn, (err: { kind?: string; message: string }) => err.kind === kind && message.test(err.message));
+  await refused(() => f.items.add(f.request("X", { project: "nope" }), "Go.", [], { caller: laptop, owner: operator }), "missing", /no project nope/);
+  await refused(() => f.items.add(f.request("X"), "Go.", ["it-000000000000"], { caller: laptop, owner: operator }), "missing", /no item it-000000000000/);
+  await refused(() => f.items.add(f.request("X", { claude: "Go" }), "Go.", [], { caller: laptop, owner: operator }), "invalid", /message is for a Nexus agent thread/);
+  await refused(() => f.items.add(f.request("X"), null, [], { caller: laptop, owner: operator }), "invalid", /an item needs a brief/);
+  await refused(() => f.items.add(f.request("X", { model: "m" }), "Go.", [], { caller: laptop, owner: operator }), "invalid", /model requires claude/);
+  await refused(() => f.items.add(f.request("X", { claude: "Go", model: "fable" }), null, [], { caller: laptop, owner: operator }), "invalid", /Fable models are not available in pylons/);
+  const aId = await f.add("A");
+  assert.throws(() => f.items.approve(aId, { caller: laptop, owner: operator }), (err: { kind?: string; message: string }) => err.kind === "conflict" && /starts its items on their own/.test(err.message));
   assert.equal(f.registry.pipeline.items().length, 1, "a refused item records nothing");
 
-  const gone = f.add("On a node that goes", [], { node });
+  const gone = await f.add("On a node that goes", [], { node });
   f.registry.pipeline.saveItem({ ...f.registry.pipeline.item(gone)!, request: { ...f.registry.pipeline.item(gone)!.request, node: "nowhere" } });
   await f.items.poll();
   assert.equal(phase(f.registry, gone), "planned: was not queued: no node nowhere");
@@ -236,7 +244,7 @@ test("an item is checked as a start is, and its pass records why a queue refused
 test("an item whose review asks about its holds holds only itself: it is held, and the items beside it start and build", async (t) => {
   const f = fixture(t);
   const r = f.registry;
-  const a = f.add("A"), b = f.add("B");
+  const a = await f.add("A"), b = await f.add("B");
   await f.passes();
   const ta = thread(r, a);
   f.review(ta, { kind: "reviewing" });
@@ -247,7 +255,34 @@ test("an item whose review asks about its holds holds only itself: it is held, a
   assert.equal(r.threads.attention(ta), "decision");
   assert.equal(phase(r, a), "held: its thread needs the person's decision", "the holds question is the person's, as its card in Needs you says");
   assert.equal(phase(r, b), "building: no pull request yet");
-  const c = f.add("C");
+  const c = await f.add("C");
   await f.passes();
   assert.equal(phase(r, c), "building: no pull request yet", "a new item starts while the question waits");
+});
+
+test("pipeline admission checks the owner's configured prefix, and a prefix set before start holds the item with a reason", async (t) => {
+  const f = fixture(t);
+  const r = f.registry;
+  const atLimit = "b".repeat(maxPromptChars);
+
+  f.claudePromptPrefix = "/work-mode";
+  await assert.rejects(
+    () => f.add("Too long with prefix", [], { claude: atLimit }),
+    (err: { kind?: string; code?: string | null; message: string }) => err.kind === "invalid" && err.code === "too-long" && /Claude prompt including \/work-mode exceeds 16384 characters/.test(err.message),
+  );
+  assert.equal(r.pipeline.items().length, 0, "refused item records nothing");
+
+  // Admitted and queued while no prefix is set, then a prefix is set before start.
+  f.claudePromptPrefix = null;
+  const first = await f.add("First");
+  const second = await f.add("Second", [first], { claude: atLimit });
+  await f.passes();
+  const firstThread = thread(r, first);
+  assert.notEqual(itemThread(r, second), null, "second is queued behind first");
+
+  f.claudePromptPrefix = "/work-mode";
+  f.links(firstThread, f.pr(10, "merged"));
+  await f.queue.poll();
+  assert.equal(phase(r, second), "held: did not start: Claude prompt including /work-mode exceeds 16384 characters");
+  assert.ok(r.queue.queuedThread(thread(r, second))!.refused !== undefined, "queued record is marked refused");
 });

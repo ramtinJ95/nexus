@@ -337,3 +337,23 @@ test("a files-only sync on a solo install refuses a probe without ownerGrants wi
   const upgraded = await s.call("POST", "/v1/threads", { project: "acme", title: "Upgraded probe", claude: "work" });
   assert.equal(upgraded.status, 201, JSON.stringify(upgraded.body));
 });
+
+test("queued thread and pipeline item HTTP admission check the owner's configured Claude prefix", async (t) => {
+  const s = await testApi(t, { pipeline: true });
+  await seedApi(s);
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: true } })).status, 200);
+  const first = await s.call("POST", "/v1/threads", { project: "acme", title: "First", claude: "work" });
+  assert.equal(first.status, 201);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+
+  const atLimit = "b".repeat(16_384);
+  const queued = await s.call("POST", "/v1/threads", { project: "acme", title: "Queued over", after: [first.body.id], claude: atLimit });
+  assert.equal(queued.status, 400, JSON.stringify(queued.body));
+  assert.equal(queued.body.code, "too-long");
+  assert.match(queued.body.error, /Claude prompt including \/work-mode exceeds 16384 characters/);
+
+  const item = await s.call("POST", "/v1/items", { project: "acme", title: "Item over", claude: atLimit });
+  assert.equal(item.status, 400, JSON.stringify(item.body));
+  assert.equal(item.body.code, "too-long");
+  assert.match(item.body.error, /Claude prompt including \/work-mode exceeds 16384 characters/);
+});

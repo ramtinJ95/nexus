@@ -22,6 +22,7 @@ import { attentionLabels } from "./plain-wording.ts";
 import { owedOf, personNeeds, prLocationOf, type PersonNeed } from "./work-model.ts";
 import { checkStart, startKey } from "./threads.ts";
 import type { StartRequest } from "./start-request.ts";
+import type { SetupStore } from "./setups.ts";
 import type { ItemRecord } from "./pipeline-store.ts";
 import { brokenRule, itemRules } from "../contract/threads-parse.ts";
 import { isOpenStatus } from "./reconcile.ts";
@@ -183,8 +184,8 @@ export type Pipeline = ReturnType<typeof pipeline>;
 const starterOf = ({ approved, addedBy, owner }: ItemRecord): Starter =>
   approved === null ? { caller: addedBy, owner: owner ?? operator } : { caller: approved.by, owner: approved.owner ?? owner ?? operator };
 
-export function pipeline(options: { registry: PipelineRegistry; queue: Pick<ThreadQueue, "add" | "poll">; log?: (message: string) => void; people?: People | undefined }) {
-  const { registry, queue, log = () => {}, people = solo } = options;
+export function pipeline(options: { registry: PipelineRegistry; queue: Pick<ThreadQueue, "add" | "poll">; log?: (message: string) => void; people?: People | undefined; setups?: Pick<SetupStore, "stored"> | undefined }) {
+  const { registry, queue, log = () => {}, people = solo, setups } = options;
 
   function find(id: string): ItemRecord {
     const item = registry.pipeline.item(id as ItemId);
@@ -206,7 +207,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
       if (itemThread(registry, item.id) !== null || unqueued(registry, item) !== null) continue;
       const after = item.after.map((id) => itemThread(registry, id)!);
       try {
-        queue.add(item.request, item.message, after, starterOf(item), startKey(requestIds.pipeline(item.id), { request: item.request, message: item.message, after }));
+        await queue.add(item.request, item.message, after, starterOf(item), startKey(requestIds.pipeline(item.id), { request: item.request, message: item.message, after }));
         queuedAny = true;
         if (item.lastError !== null) registry.pipeline.saveItem({ ...item, lastError: null });
       } catch (err) {
@@ -218,31 +219,42 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
     if (queuedAny) void queue.poll();
   }
 
+  function recordItem(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, id: ItemId, prefix: string | null): ItemRecord {
+    const broken = brokenRule(itemRules, { ...request, message });
+    if (broken !== undefined) throw new Refusal("invalid", broken);
+    const project = checkStart(registry, { request, role: "builder" }, people, prefix);
+    if (project.pipeline == null) throw new Refusal("conflict", `the pipeline does not run for project ${project.id}. nexus project edit ${project.id} --pipeline start turns it on`);
+    const ids = [...new Set(after)] as ItemId[];
+    for (const aheadId of ids) {
+      const ahead = registry.pipeline.item(aheadId);
+      if (ahead === undefined) throw new Refusal("missing", `no item ${aheadId}`);
+      if (ahead.project !== project.id) throw new Refusal("invalid", `item ${aheadId} is in project ${ahead.project}, not ${project.id}`);
+      const thread = itemThread(registry, aheadId);
+      if (thread !== null && purged(registry, thread)) throw new Refusal("conflict", `item ${aheadId}: ${purgedAhead(ahead.title)}`);
+    }
+    const record: ItemRecord = {
+      id, project: project.id, title: request.title, request, message, after: ids, addedBy: caller, owner, addedAt: Date.now(),
+      approved: null, cancelled: null, lastError: null,
+    };
+    registry.pipeline.saveItem(record);
+    return record;
+  }
+
   const passes = singleFlight(pass);
   return {
     /**
-     * Validates and records. The route polls after, so an item with nothing ahead of it is queued at once. An accepted
-     * proposal's item takes an ID made from its question, which the planning thread is told.
+     * Validates and records. The route polls after, so an item with nothing ahead of it is queued at once.
      */
-    add(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, id = newItemId()): ItemRecord {
-      const broken = brokenRule(itemRules, { ...request, message });
-      if (broken !== undefined) throw new Refusal("invalid", broken);
-      const project = checkStart(registry, { request, role: "builder" }, people);
-      if (project.pipeline == null) throw new Refusal("conflict", `the pipeline does not run for project ${project.id}. nexus project edit ${project.id} --pipeline start turns it on`);
-      const ids = [...new Set(after)] as ItemId[];
-      for (const id of ids) {
-        const ahead = registry.pipeline.item(id);
-        if (ahead === undefined) throw new Refusal("missing", `no item ${id}`);
-        if (ahead.project !== project.id) throw new Refusal("invalid", `item ${id} is in project ${ahead.project}, not ${project.id}`);
-        const thread = itemThread(registry, id);
-        if (thread !== null && purged(registry, thread)) throw new Refusal("conflict", `item ${id}: ${purgedAhead(ahead.title)}`);
-      }
-      const record: ItemRecord = {
-        id, project: project.id, title: request.title, request, message, after: ids, addedBy: caller, owner, addedAt: Date.now(),
-        approved: null, cancelled: null, lastError: null,
-      };
-      registry.pipeline.saveItem(record);
-      return record;
+    async add(request: StartRequest, message: string | null, after: readonly string[], starter: Starter, id = newItemId()): Promise<ItemRecord> {
+      const prefix = request.claude === undefined || setups === undefined ? null : (await setups.stored(starter.owner)).claudePromptPrefix ?? null;
+      return recordItem(request, message, after, starter, id, prefix);
+    },
+    /**
+     * Synchronous path for a planning thread's accepted proposal, which runs inside the question-answer transaction and
+     * creates a harness item (no Claude prompt).
+     */
+    addProposal(request: StartRequest, message: string | null, after: readonly string[], starter: Starter, id: ItemId): ItemRecord {
+      return recordItem(request, message, after, starter, id, null);
     },
     approve(id: string, { caller, owner }: Starter): ItemRecord {
       const item = find(id);

@@ -139,7 +139,7 @@ export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEnt
       return t;
     }
     const queue = queueOrRefuse();
-    const record = made === undefined ? queue.add(request, message ?? null, after, by, key) : registry.queue.queuedThread(made)!;
+    const record = made === undefined ? await queue.add(request, message ?? null, after, by, key) : registry.queue.queuedThread(made)!;
     void queue.poll();
     return record.status === "started" ? registry.threads.thread(record.id)! : queuedView(registry, record);
   }
