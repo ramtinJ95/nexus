@@ -11,7 +11,7 @@ repo=${NEXUS_GH_REPO:-ramtinJ95/nexus}
 cd "${TMPDIR:-/tmp}" || exit 2
 skip=${SKIP_HEAD:-}
 last_main=$(gh pr list --repo "$repo" --state merged --base main --limit 1 --json number -q '.[0].number')
-declare -A idle
+key_of() { printf '%s' "$1" | tr -c 'A-Za-z0-9_' '_'; }
 why=""
 for i in $(seq 1 90); do
   for t in "$@"; do
@@ -27,11 +27,12 @@ for i in $(seq 1 90); do
     esac
     q=$(grep '^question ' <<<"$out" | grep -v '^question holds-' | head -1)
     if [ -n "$q" ]; then why="$t asks: $q"; break 2; fi
+    k="idle_$(key_of "$t")"
     if [ "$running" = 0 ] && [ "$st" = "active" ]; then
-      idle[$t]=$(( ${idle[$t]:-0} + 1 ))
-      if [ "${idle[$t]}" -ge 10 ]; then why="$t idle for 10 minutes with no review running"; break 2; fi
+      eval "$k=\$(( \${$k:-0} + 1 ))"
+      if [ "$(eval "printf '%s' \"\${$k}\"")" -ge 10 ]; then why="$t idle for 10 minutes with no review running"; break 2; fi
     else
-      idle[$t]=0
+      eval "$k=0"
     fi
   done
   now_main=$(gh pr list --repo "$repo" --state merged --base main --limit 1 --json number -q '.[0].number')
