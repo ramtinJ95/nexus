@@ -13,6 +13,7 @@ import type { Thread } from "./thread-store.ts";
 import { processStream } from "../process-stream.ts";
 import { stoppedPylon, testObservation, until } from "../test-support/kit.ts";
 import type { CommandResult, InterruptClaudeOutcome, PylonCommand } from "../protocol/commands.ts";
+import { operator } from "./people.ts";
 import { node, claudeSession, fixture, withThread, localCheckout, pngBytes, withClaude, sent } from "../test-support/api-kit.ts";
 
 const usageLimitRecord = (await readFile(new URL("../fixtures/claude-api-errors.jsonl", import.meta.url), "utf8")).split("\n")[0]! + "\n";
@@ -22,12 +23,42 @@ test("a Claude worker start stores its first prompt without starting a harness c
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "fix the bug" });
   assert.equal(started.status, 201);
   assert.equal(started.body.conversationId, null);
-  assert.deepEqual(s.registry.threads.claudeWorker(started.body.id), { model: "claude-opus-5-5", prompt: "/poteto-mode fix the bug", state: "pending", session: null });
+  assert.deepEqual(s.registry.threads.claudeWorker(started.body.id), { model: "claude-opus-5-5", prompt: "fix the bug", state: "pending", session: null });
   assert.equal((await s.call("GET", `/v1/threads/${started.body.id}`)).body.claudeWorker.state, "pending");
   const brief = "fix the bug:\n\t- keep \"quotes\", `ticks` and $HOME\n\nthen test";
   const multiLine = await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: brief });
-  assert.equal(s.registry.threads.claudeWorker(multiLine.body.id)!.prompt, `/poteto-mode ${brief}`);
+  assert.equal(s.registry.threads.claudeWorker(multiLine.body.id)!.prompt, brief);
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "a\0b" })).status, 400);
+});
+
+test("a configured Claude first-prompt prefix is put in front of non-reviewer prompts unless already present", async (t) => {
+  const s = await withThread(t);
+  const synced = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" });
+  assert.equal(synced.status, 200, JSON.stringify(synced.body));
+  assert.equal(synced.body.claudePromptPrefix, "/work-mode");
+
+  const plain = await s.call("POST", "/v1/threads", { project: "acme", title: "Prefixed", claude: "fix the bug" });
+  assert.equal(plain.status, 201);
+  assert.equal(s.registry.threads.claudeWorker(plain.body.id)!.prompt, "/work-mode fix the bug");
+
+  const already = await s.call("POST", "/v1/threads", { project: "acme", title: "Already prefixed", claude: "/work-mode fix the bug" });
+  assert.equal(already.status, 201);
+  assert.equal(s.registry.threads.claudeWorker(already.body.id)!.prompt, "/work-mode fix the bug");
+
+  const onlyPrefix = await s.call("POST", "/v1/threads", { project: "acme", title: "Only prefix", claude: "/work-mode" });
+  assert.equal(onlyPrefix.status, 201);
+  assert.equal(s.registry.threads.claudeWorker(onlyPrefix.body.id)!.prompt, "/work-mode");
+
+  const similar = await s.call("POST", "/v1/threads", { project: "acme", title: "Similar", claude: "/work-mode-v2 fix it" });
+  assert.equal(similar.status, 201);
+  assert.equal(s.registry.threads.claudeWorker(similar.body.id)!.prompt, "/work-mode /work-mode-v2 fix it");
+
+  const reviewer = await s.startThread({ request: { project: "acme", title: "Review #1", claude: "Review this diff" }, caller: "nexus-review", owner: operator, role: "reviewer" });
+  assert.equal(s.registry.threads.claudeWorker(reviewer.id)!.prompt, "Review this diff", "a reviewer prompt never gets the prefix");
+
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: null })).status, 200);
+  const cleared = await s.call("POST", "/v1/threads", { project: "acme", title: "Cleared", claude: "fix the bug" });
+  assert.equal(s.registry.threads.claudeWorker(cleared.body.id)!.prompt, "fix the bug");
 });
 
 test("a Claude worker start or item on a Fable model is refused with 400 and records nothing", async (t) => {

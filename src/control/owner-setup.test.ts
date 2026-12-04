@@ -11,7 +11,7 @@ import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
 import { bootHooks } from "../backends/pylon-boot.ts";
 import type { ImageId, Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
-import { peopleOf } from "./people.ts";
+import { operator, peopleOf } from "./people.ts";
 import { pylonLive } from "./live.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
 import { testObservation, until } from "../test-support/kit.ts";
@@ -258,4 +258,50 @@ test("a start on a node gone offline puts alice's bundle though its last snapsho
   assert.deepEqual(s.registry.nodes.node(node)?.observation?.artifacts.includes(id as BundleId), true, "the offline node keeps its stale snapshot");
   await s.start(tailnet.alice);
   assert.equal(s.bundles.length, 2, "the put goes to the probe, which answers for the node as it is now");
+});
+
+test("on a solo install, operator's synced files, bundle and Claude prefix reach the pylon's boot and first prompt", async (t) => {
+  const s = await testApi(t);
+  await seedApi(s);
+  const put = await s.call("PUT", "/v1/own/setup/bundle", bundle);
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  const ref = { id: put.body.id, plugins: [{ id: "hello@alice-tools", version: "1.0.0" }], skills: [], leftOut: [] };
+  const synced = await s.call("PUT", "/v1/own/setup", { ...sync, bundle: ref, claudePromptPrefix: "/work-mode" });
+  assert.equal(synced.status, 200, JSON.stringify(synced.body));
+
+  const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Solo work", claude: "fix the bug" });
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  assert.equal(s.bundles.length, 1, "the start put operator's bundle on the node");
+  const [delivered] = s.bundles;
+  assert.equal(delivered!.manifest.id, put.body.id);
+  assert.equal(delivered!.manifest.sha256, createHash("sha256").update(delivered!.archive).digest("hex"));
+  assert.deepEqual(JSON.parse(gunzipSync(delivered!.archive).toString("utf8")), bundle);
+
+  const pylon = s.registry.threads.pylon(started.body.pylonId as PylonId)!;
+  assert.deepEqual(pylon.boot.ownerSetup, {
+    person: "operator",
+    files: sync.files,
+    bundle: { id: put.body.id, sha256: delivered!.manifest.sha256 },
+  });
+  assert.deepEqual(pylon.live.overlay.filter((f) => f.path.startsWith("/home/user/.nexus/own/")).map((f) => [f.path, f.content]), [
+    ["/home/user/.nexus/own/files/.claude/CLAUDE.md", `${line}\n`],
+    ["/home/user/.nexus/own/files/.claude/rules/style.md", "short sentences\n"],
+  ]);
+  const hooks = bootHooks(pylon.boot);
+  assert.ok(hooks.some((h) => h.includes("own setup: kept")), "keeps image settings before dotfiles pull");
+  assert.ok(hooks.some((h) => h.includes("own setup: unpacked bundle")), "boot hook unpacks the bundle");
+  assert.equal(s.registry.threads.claudeWorker(started.body.id as ThreadId)?.prompt, "/work-mode fix the bug");
+
+  const reviewer = await s.startThread({ request: { project: "acme", title: "Review #1", claude: "Review PR" }, caller: "nexus-review", owner: operator, role: "reviewer" });
+  assert.equal(s.registry.threads.claudeWorker(reviewer.id)?.prompt, "Review PR", "a reviewer prompt gets no prefix");
+});
+
+test("on a shared install, a person's configured Claude prefix applies only to their own threads", async (t) => {
+  const s = await shared(t);
+  s.as(tailnet.alice);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  const hers = await s.start(tailnet.alice);
+  const his = await s.start(tailnet.bob);
+  assert.equal(s.registry.threads.claudeWorker(hers.id as ThreadId)?.prompt, "/work-mode work on it");
+  assert.equal(s.registry.threads.claudeWorker(his.id as ThreadId)?.prompt, "work on it");
 });

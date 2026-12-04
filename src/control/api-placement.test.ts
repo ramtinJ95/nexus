@@ -176,8 +176,11 @@ test("a reviewer's first request far past 16384 characters starts whole on a pro
   const request = `Review #7.\n<description>\n${"d".repeat(30_000)}\n</description>\n<brief>\n${"b".repeat(20_000)}\n</brief>`;
   const reviewer = await s.startThread({ request: { project: "acme", title: "Review of #7", claude: request }, caller: "nexus-review", owner: operator, role: "reviewer" });
   assert.equal(s.registry.threads.claudeWorker(reviewer.id)!.prompt, request, "the whole request is the worker's first prompt");
-  await assert.rejects(s.startThread({ request: { project: "acme", title: "Long", claude: "b".repeat(16_384) }, caller: "nexus-laptop", owner: operator, role: "builder" }),
-    /^Error: Claude prompt including \/poteto-mode exceeds 16384 characters$/);
+  await assert.rejects(s.startThread({ request: { project: "acme", title: "Long", claude: "b".repeat(16_385) }, caller: "nexus-laptop", owner: operator, role: "builder" }),
+    /^Error: Claude prompt exceeds 16384 characters$/);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  await assert.rejects(s.startThread({ request: { project: "acme", title: "Long with prefix", claude: "b".repeat(16_384) }, caller: "nexus-laptop", owner: operator, role: "builder" }),
+    /^Error: Claude prompt including \/work-mode exceeds 16384 characters$/);
 });
 
 test("the first start of a setup builds its template on the node, the next waits for it, and one after it is ready boots from it at the commit read", async (t) => {

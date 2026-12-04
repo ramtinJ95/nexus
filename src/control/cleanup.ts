@@ -15,7 +15,7 @@ import { singleFlight } from "../single-flight.ts";
 import { lowDisk } from "../disk-space.ts";
 import type { Registry } from "./registry.ts";
 import type { CleanupQuestion } from "./questions.ts";
-import type { People } from "./people.ts";
+import { operator, type People } from "./people.ts";
 import { artifactKept, bundleDrops, bytesText, cleanupCandidates, cleanupDue, cleanupQuestion, grew, itemKey, undeleted, type CleanupItem, type NodeFacts } from "./cleanup-model.ts";
 import { isOpenStatus } from "./reconcile.ts";
 
@@ -118,13 +118,13 @@ export function cleanupPass({ registry, probes, people, setups, log, now = Date.
    */
   async function dropBundles(node: NodeName) {
     const probe = probes.get(node);
-    if (probe === undefined || !people.shared) return;
+    if (probe === undefined) return;
     const listed = heldOn(node)?.filter(isBundleId) ?? [];
     for (let at = 0; at < listed.length; at += maxDrops) {
       const release = registry.bundles.drop(node);
       if (release === null) return;
       try {
-        current ??= currentBundles(people.roles.keys());
+        current ??= currentBundles(people.shared ? people.roles.keys() : [operator]);
         const kept = await current;
         if (heldOn(node) === null) return;
         const drop = bundleDrops(listed.slice(at, at + maxDrops), { named: namedBundles(), current: kept });

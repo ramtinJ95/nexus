@@ -57,7 +57,7 @@ export interface QueuedThread {
   worker: "harness" | "claude";
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
-  /** The first message, or the Claude prompt as given, without the `/poteto-mode` a start puts in front. */
+  /** The first message, or the Claude prompt as given, without any configured first-prompt prefix a start puts in front. */
   prompt: string | null;
   branch: string | null;
   commit: string | null;

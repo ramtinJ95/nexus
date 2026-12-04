@@ -464,3 +464,19 @@ test("each node's cleanup runs beside the others', so a probe that does not answ
   assert.equal(asked.length, 2);
   assert.equal(registry.questions.nodeQuestions(stalled).length, 1);
 });
+
+test("on a solo install, cleanup drops unreferenced setup bundles while keeping operator's current bundle", async (t) => {
+  const registry = seedRegistry(testRegistry(t), { nodes: [testNode] });
+  registry.images.saveImage(testImage({ id: current }), null);
+  registry.images.setCurrentImage(current);
+  observeNode(registry, { node: testNode, artifacts: [current, b1, b2] });
+  const dropped: PortableArtifactId[][] = [];
+  const probe = { artifactUsage: async () => ({ artifacts: [] }), dropArtifacts: async (ids: readonly PortableArtifactId[]) => { dropped.push([...ids]); return { outcomes: Object.fromEntries(ids.map((id) => [id, { state: "deleted" as const, bytes: 0 }])) }; } };
+  const pass = cleanupPass({
+    registry, probes: new Map([[testNode, probe]]), people: { shared: false },
+    setups: { stored: async (person: Person) => ({ bundle: person === "operator" ? { id: b2 } : null }) },
+    log: () => undefined, now: () => now,
+  });
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]], "unreferenced b1 dropped, operator's current b2 kept");
+});

@@ -54,7 +54,7 @@ export interface PipelineItem {
   worker: "harness" | "claude";
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
-  /** The first message, or the Claude prompt without `/poteto-mode`. */
+  /** The first message, or the Claude prompt without any configured first-prompt prefix. */
   brief: string | null;
   /** The thread it became, queued or started, or null before it is queued. */
   thread: ThreadId | null;

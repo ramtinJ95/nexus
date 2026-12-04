@@ -18,18 +18,32 @@ import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
 import { pylonAgentsOnly, solo, type People } from "./people.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
-import type { FrozenBundle, FrozenSetup } from "./setups.ts";
+import type { BundleDelivery, FrozenBundle, FrozenSetup, SetupStore } from "./setups.ts";
 
 type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles">;
 
 /** A start's request ID with a hash of what it asks for, so a repeat of the ID with another body is told apart. */
 export const startKey = (requestId: string, fields: unknown): StartKey => ({ requestId, body: createHash("sha256").update(JSON.stringify(fields)).digest("hex") });
 
-/** The skill a solo install's Claude worker's first prompt runs, put in front unless the install is shared, the thread is a reviewer, or the prompt already starts with it. */
-const claudeSkill = "/poteto-mode";
-const startsWithSkill = new RegExp(`^${claudeSkill}(?:\\s|$)`);
-const claudePromptOf = ({ request, role }: Pick<Start, "request" | "role">, shared: boolean) =>
-  request.claude === undefined || shared || role === "reviewer" || startsWithSkill.test(request.claude) ? request.claude : `${claudeSkill} ${request.claude}`;
+/** Puts the owner's configured Claude first-prompt prefix in front unless none is set, the thread is a reviewer, or the prompt already starts with it. */
+export function claudePromptOf({ request, role }: Pick<Start, "request" | "role">, prefix: string | null): string | undefined {
+  if (request.claude === undefined || prefix === null || role === "reviewer") return request.claude;
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escaped}(?:\\s|$)`).test(request.claude) ? request.claude : `${prefix} ${request.claude}`;
+}
+
+/** Checks that a Claude worker's first prompt fits, with its optional prefix and the project's standing rules. */
+function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "role">, claudePrompt: string | undefined, prefix: string | null, rules: ReturnType<typeof standingRulesFor>) {
+  if (claudePrompt === undefined) return;
+  // A reviewer's first request carries the pull request's description and the builder's brief, which Nexus does not
+  // bound, so it may be as long as an open session takes. The probe hands one past the command line's room in a file.
+  const maxPromptChars = start.role === "reviewer" ? maxOpenPromptChars : maxPersonPromptChars;
+  const added = prefix !== null && claudePrompt !== start.request.claude ? ` including ${prefix}` : "";
+  if (claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `Claude prompt${added} exceeds ${maxPromptChars} characters`);
+  if (withStandingRules(claudePrompt, rules).length > maxPromptChars) {
+    throw new Refusal("invalid", `Claude prompt${added} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
+  }
+}
 
 /** A check or verify thread runs commands in its pylon and has no agent, so only another role's start talks to one. */
 const hasConversation = (role: Start["role"]): role is Exclude<Start["role"], "check" | "verify"> => role !== "check" && role !== "verify";
@@ -61,23 +75,16 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
  * Claude prompt must fit the pylon's open-session prompt, its project's standing rules included. On a shared install a
  * thread with a conversation must run a pylon agent, since the harness would run it on the install's one model login.
  */
-export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People): Project {
+export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, prefix: string | null = null): Project {
   const { request } = start;
   if (people.shared && request.claude === undefined && hasConversation(start.role)) throw pylonAgentsOnly(harnessStarts[start.role]);
-  const claudePrompt = claudePromptOf(start, people.shared);
-  // A reviewer's first request carries the pull request's description and the builder's brief, which Nexus does not
-  // bound, so it may be as long as an open session takes. The probe hands one past the command line's room in a file.
-  const maxPromptChars = start.role === "reviewer" ? maxOpenPromptChars : maxPersonPromptChars;
-  if (claudePrompt !== undefined && claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `Claude prompt${claudePrompt.startsWith(claudeSkill) ? ` including ${claudeSkill}` : ""} exceeds ${maxPromptChars} characters`);
+  const claudePrompt = claudePromptOf(start, prefix);
   const project = registry.projects.project(request.project as ProjectId);
   if (project === undefined) throw new Refusal("missing", `no project ${request.project}`);
   if (project.removed !== undefined) throw new Refusal("conflict", `project ${project.id} is removed; its history is read-only`);
   const { memoryGiB } = resourcesOf(request.resources, project);
   if (memoryGiB < minPylonMemoryGiB) throw new Refusal("invalid", `the pylon would get ${memoryGiB} GiB, but ${minPylonMemoryReason}`);
-  const rules = standingRulesFor(project, start);
-  if (claudePrompt !== undefined && withStandingRules(claudePrompt, rules).length > maxPromptChars) {
-    throw new Refusal("invalid", `Claude prompt${claudePrompt.startsWith(claudeSkill) ? ` including ${claudeSkill}` : ""} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
-  }
+  checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start));
   if (request.node !== undefined && request.node !== "auto" && registry.nodes.node(request.node as NodeName) === undefined) throw new Refusal("invalid", `no node ${request.node}`);
   if (!hasRemote(project) && request.commit !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, so it has no commit to check out`);
   return project;
@@ -108,10 +115,11 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
 
 /**
  * `owners` gives a shared install's starts their owner's logins and git identity, and must be given with a shared
- * `people`. A solo install boots with the project's grants, the node's values and the configured git identity.
+ * `people`. A solo install boots with the project's grants, the node's values and the configured git identity, while
+ * reading the operator's synced setup from `setups` and putting its bundle through `bundles`.
  */
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; owners?: OwnerLogins | undefined; githubApp?: boolean | undefined }) {
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, owners, githubApp = false } = options;
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined }) {
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, owners, setups, bundles = owners, githubApp = false } = options;
   if (people.shared && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
   const auth = templateAuth(people.shared, githubApp);
 
@@ -212,9 +220,12 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const project = checkStart(registry, start, people);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
+    const ownerSetup = ownerLogins?.setup ?? (setups === undefined ? null : await setups.frozen(owner));
     // Decided once from the project as read now, so the thread records the rules its first message carries.
     const rules = standingRulesFor(project, start);
-    const prompt = claudePromptOf(start, people.shared);
+    const prefix = ownerSetup?.claudePromptPrefix ?? null;
+    const prompt = claudePromptOf(start, prefix);
+    checkClaudePrompt(project, start, prompt, prefix, rules);
     const claudePrompt = prompt === undefined ? undefined : withStandingRules(prompt, rules);
     const named = request.node !== undefined && request.node !== "auto";
     const image = registry.images.currentImage();
@@ -261,13 +272,14 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       // A template's disk is its project's size, and a pylon's disk size is fixed once it exists.
       const disk: SetupRead | null = resources.diskGiB === project.resources.diskGiB ? null
         : { fresh: `the start asked for a ${resources.diskGiB} GiB disk, and this project's templates have ${project.resources.diskGiB} GiB` };
-      const bundle = ownerLogins?.setup.bundle ?? null;
+      const bundle = ownerSetup?.bundle ?? null;
+      if (bundle !== null && bundles === undefined) throw new Error("a start with a setup bundle needs a bundle delivery");
       if (bundle !== null) releaseBundles = await registry.bundles.hold(node);
       // The bundle put, the reads of the setup and the handoff run side by side, and all of them before the conversation
       // exists, so a node that cannot take the owner's bundle refuses the start first. A put of a start refused later
       // leaves the bundle on the node, where it is only content another start may use. The cleanup drops no bundle on the
       // node from the put until the pylon's row names it. A node that holds the bundle for good is not sent it again.
-      const put = bundle === null || bundleHeld(node, bundle) ? null : owners!.putBundle(node, owner, bundle);
+      const put = bundle === null || bundleHeld(node, bundle) ? null : bundles!.putBundle(node, owner, bundle);
       // Another disk uses no template, but still waits on the read of a branch the start names, since the read is what
       // refuses one the remote does not have.
       const reads = disk === null || request.branch !== undefined;
@@ -281,7 +293,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       const conversationId = request.claude === undefined && hasConversation(role) ? await harness.startThread({ threadId: id, pylonId }) : null;
       const now = registry.now();
       const { setup, firstBoot, repo } = setUp(project, read, freshRepo, image, branch, node, now);
-      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: ownerLogins?.identity ?? gitIdentityOf(project, gitIdentity), network, ...ownerLogins === null ? {} : { ownerHosts: ownerLogins.reach.hosts }, ...ownerSetupOf(owner, ownerLogins?.setup ?? null), repo, dotfiles };
+      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: ownerLogins?.identity ?? gitIdentityOf(project, gitIdentity), network, ...ownerLogins === null ? {} : { ownerHosts: ownerLogins.reach.hosts }, ...ownerSetupOf(owner, ownerSetup), repo, dotfiles };
       const t: Thread = {
         id, title: request.title, project: project.id, pylonId, status: "active", conversationId: conversationId === null ? null : String(conversationId), startedBy: caller, owner, createdAt: now,
         // Starting a thread is human activity, so its pylon is wanted at once.

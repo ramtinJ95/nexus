@@ -56,21 +56,25 @@ test("a person sets, changes and clears a project's standing rules, and each cha
 test("a Claude worker's first prompt carries the project's standing rules after its brief, and the thread records their revision", async (t) => {
   const s = await withImage(t);
   const plain = await s.call("POST", "/v1/threads", { project: "acme", title: "Before", claude: "fix the bug" });
-  assert.equal(s.registry.threads.claudeWorker(plain.body.id)!.prompt, "/poteto-mode fix the bug");
+  assert.equal(s.registry.threads.claudeWorker(plain.body.id)!.prompt, "fix the bug");
   assert.equal(await revisionOf(s, plain.body.id), undefined, "a project without rules gives none");
 
   await setRules(s, rules);
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Ruled", claude: "fix the bug" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
-  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `/poteto-mode fix the bug${section(rules)}`);
+  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `fix the bug${section(rules)}`);
   assert.equal((started.body as Thread).standingRulesRevision, 1);
   assert.equal(await revisionOf(s, started.body.id), 1);
   assert.equal(((await s.call("GET", "/v1/threads")).body as ThreadRow[]).find((r) => r.id === started.body.id)?.standingRulesRevision, 1, "the thread's row has it too");
-  const named = await s.call("POST", "/v1/threads", { project: "acme", title: "Named", claude: "/poteto-mode fix it" });
-  assert.equal(s.registry.threads.claudeWorker(named.body.id)!.prompt, `/poteto-mode fix it${section(rules)}`);
+
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  const prefixed = await s.call("POST", "/v1/threads", { project: "acme", title: "Prefixed", claude: "fix it" });
+  assert.equal(s.registry.threads.claudeWorker(prefixed.body.id)!.prompt, `/work-mode fix it${section(rules)}`);
+  const named = await s.call("POST", "/v1/threads", { project: "acme", title: "Named", claude: "/work-mode fix it" });
+  assert.equal(s.registry.threads.claudeWorker(named.body.id)!.prompt, `/work-mode fix it${section(rules)}`);
 
   await setRules(s, "- Rebase first.");
-  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `/poteto-mode fix the bug${section(rules)}`, "a started thread keeps what it got");
+  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `fix the bug${section(rules)}`, "a started thread keeps what it got");
   assert.equal(await revisionOf(s, started.body.id), 1);
   assert.equal(await revisionOf(s, plain.body.id), undefined, "a thread started before the rules gets none later");
 });
@@ -80,6 +84,7 @@ test("the prompt Claude's hook gets for a worker's launch is Nexus's, rules and 
   let now = 1_800_000_000_000;
   const s = await testApi(t, { clock: () => now });
   await seedApi(s);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
   await setRules(s, "- Keep commits small.  \n- Never push.\n\n```sh\nnpm test\n```");
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Launch", claude: "Reply with exactly LAUNCH-OK and nothing else. Do not read any file.  \nSecond line\twith a tab and trailing spaces   \n\n  indented line, unicode: café — 日本" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
@@ -87,7 +92,7 @@ test("the prompt Claude's hook gets for a worker's launch is Nexus's, rules and 
   const before = s.registry.threads.thread(id)!.lastHumanActivityAt;
   // The prompt Claude Code 2.1.322 handed its UserPromptSubmit hook when launched with this composition as its last
   // argument: as given, the slash command unexpanded and no whitespace trimmed.
-  const observed = "/poteto-mode Reply with exactly LAUNCH-OK and nothing else. Do not read any file.  \nSecond line\twith a tab and trailing spaces   \n\n  indented line, unicode: café — 日本\n\n## Standing rules for this project\n\n- Keep commits small.  \n- Never push.\n\n```sh\nnpm test\n```";
+  const observed = "/work-mode Reply with exactly LAUNCH-OK and nothing else. Do not read any file.  \nSecond line\twith a tab and trailing spaces   \n\n  indented line, unicode: café — 日本\n\n## Standing rules for this project\n\n- Keep commits small.  \n- Never push.\n\n```sh\nnpm test\n```";
   let sequence = 0;
   const submitted = (prompt: string) => {
     now += 1_000;
@@ -101,15 +106,16 @@ test("the prompt Claude's hook gets for a worker's launch is Nexus's, rules and 
 
 test("a Claude prompt that the project's standing rules push past 16384 characters is refused before anything starts", async (t) => {
   const s = await withImage(t);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
   const long = "r".repeat(8_192);
   await setRules(s, long);
-  const room = 16_384 - "/poteto-mode ".length - section(long).length;
+  const room = 16_384 - "/work-mode ".length - section(long).length;
   const fits = await s.call("POST", "/v1/threads", { project: "acme", title: "Fits", claude: "b".repeat(room) });
   assert.equal(fits.status, 201, JSON.stringify(fits.body));
   assert.equal(s.registry.threads.claudeWorker(fits.body.id)!.prompt.length, 16_384);
   const over = await s.call("POST", "/v1/threads", { project: "acme", title: "Over", claude: "b".repeat(room + 1) });
   assert.equal(over.status, 400);
-  assert.match(over.body.error, /Claude prompt including \/poteto-mode and project acme's standing rules exceeds 16384 characters/);
+  assert.match(over.body.error, /Claude prompt including \/work-mode and project acme's standing rules exceeds 16384 characters/);
   assert.equal(s.registry.threads.threads().length, 1, "the refused start made no thread");
   await setRules(s, null);
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Cleared", claude: "b".repeat(room + 1) })).status, 201, "without rules the brief fits");
@@ -230,7 +236,7 @@ test("a queued thread gets the rules as they are when it starts, not when it was
 
   const claude = (await s.call("POST", "/v1/threads", { project: "acme", title: "Later", after: [s.first.id], claude: "Fix it" })).body as QueuedThread;
   assert.equal((await s.call("POST", `/v1/threads/${claude.id}/start`)).status, 201);
-  assert.equal(s.registry.threads.claudeWorker(claude.id)!.prompt, `/poteto-mode Fix it${section(rules)}`);
+  assert.equal(s.registry.threads.claudeWorker(claude.id)!.prompt, `Fix it${section(rules)}`);
   assert.equal(await revisionOf(s, claude.id), 1);
 });
 

@@ -14,7 +14,7 @@ import { isDeployer, threadWaker } from "./api/access.ts";
 import { peopleOf, peopleSchema } from "./people.ts";
 import { githubIdentity as readGithubIdentity, loginStore } from "./logins.ts";
 import { assertPrivateKeyPem, githubDeviceFlow, installationTokenSource } from "./github-app.ts";
-import { setupStore } from "./setups.ts";
+import { bundleDelivery, setupStore } from "./setups.ts";
 import { personSetups, personStore } from "../node-base/people-layout.ts";
 import { tokenChecks } from "../protocol/secret-grants.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
@@ -242,6 +242,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     ...chatgptAccess === undefined ? {} : { access: chatgptAccess },
     ...appFlow === null ? {} : { githubRefresh: (refreshToken) => appFlow!.refresh(refreshToken) },
   }) : null);
+  const bundles = owners ?? bundleDelivery({ setups, probes: probeMap });
   // Each person's ChatGPT and GitHub App tokens are refreshed with ten minutes left, so a pass a minute hands every pylon the new one well before the old expires.
   if (people.shared) {
     services.start({ everyMs: 60_000, poll: () => owners!.refreshAll([...people.roles.keys()]) });
@@ -312,7 +313,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const backfill = services.start(usageBackfill({ registry, counter: usage, wake }));
   const threads = services.start(threadServices({
     registry, harness, mirror, dotfiles: config.dotfiles, gitIdentity: config.gitIdentity, wake, gate, log,
-    queue: github !== null, planning: { replies: agents.replies }, people, owners: owners ?? undefined,
+    queue: github !== null, planning: { replies: agents.replies }, people, owners: owners ?? undefined, setups, bundles,
     githubApp: appInstallation !== null,
   }));
   const { startThread, queue, pipeline, planning } = threads.api;
@@ -345,7 +346,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   services.start(github === null ? null : { everyMs: passMs, ...builderNudger({ registry, github, inbox, personWroteTo: agents.personWrote, replies: agents.replies, wake: wakeThread, watch }) });
   services.start({ everyMs: passMs, ...deadTurnResumer({ registry, inbox, personWroteTo: agents.personWrote }) });
   // Judgments need no GitHub, so they run without a token too.
-  services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners }) });
+  services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners: bundles }) });
   const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, people, setups, log }) });
   const startedAt = Date.now();
   const loopDelay = services.start(loopWatch());
