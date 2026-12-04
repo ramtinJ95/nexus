@@ -217,15 +217,17 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
   /** The conversation is created before the registry row, as HarnessHost.startThread requires. */
   return async function startThread(start: Start): Promise<Thread> {
     const { request, caller, owner, role, queued, key } = start;
-    const project = checkStart(registry, start, people);
+    checkStart(registry, start, people);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
     const ownerSetup = ownerLogins?.setup ?? (setups === undefined ? null : await setups.frozen(owner));
+    const prefix = ownerSetup?.claudePromptPrefix ?? null;
+    // Re-check synchronously after reading logins/setup so a project removal or edit during the await is observed before
+    // placing the pylon and reserving the project.
+    const project = checkStart(registry, start, people, prefix);
     // Decided once from the project as read now, so the thread records the rules its first message carries.
     const rules = standingRulesFor(project, start);
-    const prefix = ownerSetup?.claudePromptPrefix ?? null;
     const prompt = claudePromptOf(start, prefix);
-    checkClaudePrompt(project, start, prompt, prefix, rules);
     const claudePrompt = prompt === undefined ? undefined : withStandingRules(prompt, rules);
     const named = request.node !== undefined && request.node !== "auto";
     const image = registry.images.currentImage();

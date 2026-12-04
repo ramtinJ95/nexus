@@ -10,12 +10,13 @@ import { image, node, observeNode, sharedProject, testApi, seedApi } from "../te
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
 import { bootHooks } from "../backends/pylon-boot.ts";
-import type { ImageId, Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
+import type { ImageId, ItemId, Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
 import { operator, peopleOf } from "./people.ts";
 import { pylonLive } from "./live.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
-import { testObservation, until } from "../test-support/kit.ts";
+import { tempDir, testObservation, until } from "../test-support/kit.ts";
 import type { BundleId } from "../ids.ts";
+import { setupStore } from "./setups.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const bob = tailnet.bob.UserProfile!.LoginName as Person;
@@ -367,4 +368,51 @@ test("queued thread and pipeline item HTTP admission check the owner's configure
   assert.equal(item.status, 400, JSON.stringify(item.body));
   assert.equal(item.body.code, "too-long");
   assert.match(item.body.error, /Claude prompt including \/work-mode exceeds 16384 characters/);
+});
+
+test("a pipeline item cancelled while its owner's prefix read is in flight is neither queued nor started", async (t) => {
+  const dir = await tempDir("nexus-setup-c-", t);
+  const inner = setupStore(dir);
+  let gate: { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | null = null;
+  const setups = {
+    ...inner,
+    stored: async (person: Person) => {
+      if (gate !== null) {
+        const current = gate;
+        gate = null;
+        current.entered.resolve();
+        await current.release.promise;
+      }
+      return inner.stored(person);
+    },
+  };
+  const s = await testApi(t, { pipeline: true, setups });
+  await seedApi(s);
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: false } })).status, 200);
+
+  const added = await s.call("POST", "/v1/items", { project: "acme", title: "Cancel during read", claude: "build it" });
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  const itemId = added.body.id as ItemId;
+
+  const readGate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+  t.after(() => readGate.release.resolve());
+  gate = readGate;
+  const approving = s.call("POST", `/v1/items/${itemId}/approve`, {});
+  await readGate.entered.promise;
+
+  const cancelled = await s.call("POST", `/v1/items/${itemId}/cancel`, {});
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+  assert.equal(cancelled.body.phase.kind, "cancelled");
+
+  readGate.release.resolve();
+  await approving;
+  await s.pipeline!.poll();
+  await s.queue!.poll();
+
+  const shown = await s.call("GET", `/v1/items/${itemId}`);
+  assert.equal(shown.status, 200);
+  assert.equal(shown.body.phase.kind, "cancelled", JSON.stringify(shown.body));
+  assert.equal(shown.body.thread, null);
+  assert.deepEqual(s.registry.queue.queuedThreads(), [], "nothing was queued");
+  assert.deepEqual(s.registry.threads.threads(), [], "no thread started");
 });

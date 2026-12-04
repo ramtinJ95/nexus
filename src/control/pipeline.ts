@@ -184,7 +184,7 @@ export type Pipeline = ReturnType<typeof pipeline>;
 const starterOf = ({ approved, addedBy, owner }: ItemRecord): Starter =>
   approved === null ? { caller: addedBy, owner: owner ?? operator } : { caller: approved.by, owner: approved.owner ?? owner ?? operator };
 
-export function pipeline(options: { registry: PipelineRegistry; queue: Pick<ThreadQueue, "add" | "poll">; log?: (message: string) => void; people?: People | undefined; setups?: Pick<SetupStore, "stored"> | undefined }) {
+export function pipeline(options: { registry: PipelineRegistry; queue: Pick<ThreadQueue, "addWithPrefix" | "poll">; log?: (message: string) => void; people?: People | undefined; setups?: Pick<SetupStore, "stored"> | undefined }) {
   const { registry, queue, log = () => {}, people = solo, setups } = options;
 
   function find(id: string): ItemRecord {
@@ -203,11 +203,28 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
   /** Each item is queued under its request ID, which the queued record's transaction stores, so it is queued once. */
   async function pass() {
     let queuedAny = false;
-    for (const item of registry.pipeline.items()) {
-      if (itemThread(registry, item.id) !== null || unqueued(registry, item) !== null) continue;
+    for (const candidate of registry.pipeline.items()) {
+      if (itemThread(registry, candidate.id) !== null || unqueued(registry, candidate) !== null) continue;
+      // Read the owner's configured prefix before re-checking and queuing synchronously so no await sits between
+      // checking cancellation (or other guards) and inserting the queued record.
+      let prefix: string | null = null;
+      if (candidate.request.claude !== undefined && setups !== undefined) {
+        try {
+          prefix = (await setups.stored(starterOf(candidate).owner)).claudePromptPrefix ?? null;
+        } catch (err) {
+          const current = registry.pipeline.item(candidate.id);
+          if (current === undefined || itemThread(registry, current.id) !== null || unqueued(registry, current) !== null) continue;
+          const message = (err as Error).message;
+          if (current.lastError !== message) log(`pipeline item ${current.id} was not queued: ${message}`);
+          registry.pipeline.saveItem({ ...current, lastError: message });
+          continue;
+        }
+      }
+      const item = registry.pipeline.item(candidate.id);
+      if (item === undefined || itemThread(registry, item.id) !== null || unqueued(registry, item) !== null) continue;
       const after = item.after.map((id) => itemThread(registry, id)!);
       try {
-        await queue.add(item.request, item.message, after, starterOf(item), startKey(requestIds.pipeline(item.id), { request: item.request, message: item.message, after }));
+        queue.addWithPrefix(item.request, item.message, after, starterOf(item), prefix, startKey(requestIds.pipeline(item.id), { request: item.request, message: item.message, after }));
         queuedAny = true;
         if (item.lastError !== null) registry.pipeline.saveItem({ ...item, lastError: null });
       } catch (err) {
