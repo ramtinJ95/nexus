@@ -17,6 +17,7 @@ import type { Person } from "../ids.ts";
 import { parseProbeConfig } from "../probe/config.ts";
 import { parseControlPlane } from "./control-plane.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
+import { defaultHarnessModel } from "../protocol/models.ts";
 import type { FollowUp } from "./credentials.ts";
 import { checkDotfiles, dotfilesStep, forgetLogins, JoinRefusedError, stopControl, withoutDotfiles, formatLeft, holdsImage, install, left, paths, parseFlags, report, tailnetDevices, setup, type Existing, type Facts, type FileWrite, type InstallSteps, type Json, type Setup } from "./setup.ts";
 
@@ -228,11 +229,21 @@ test("a person and --admit in one run are refused, with nothing written", () => 
   assert.equal(rerun.ok, false);
 });
 
-test("a run that names no person omits people and writes callers and deployers", () => {
-  const control = value(files(run(["--admit", "ramtins-macbook-pro"])), paths.control) as Record<string, unknown>;
-  assert.equal("people" in control, false);
-  assert.deepEqual(control.callers, ["nMac1CNTRL"]);
-  assert.deepEqual(control.deployers, ["nMac1CNTRL"]);
+test("a run that names no person writes the control.json it wrote before people, byte for byte", () => {
+  const control = value(files(run(["--admit", "ramtins-macbook-pro"])), paths.control);
+  assert.equal(JSON.stringify(control), JSON.stringify({
+    https: { hostname: "rj-firebat.tail1234.ts.net" },
+    db: "/var/lib/nexus-control/registry.db",
+    listen: { host: "100.64.0.2", port: 7470, hostnames: ["rj-firebat", "rj-firebat.tail1234.ts.net", "100.64.0.2"] },
+    self: { tailnetNodeId: "nSelf1CNTRL" },
+    nodes: [{ name: "rj-firebat", tailnetHost: "rj-firebat.tail1234.ts.net", tailnetNodeId: "nSelf1CNTRL" }],
+    imageBuildNode: "rj-firebat",
+    callers: ["nMac1CNTRL"],
+    deployers: ["nMac1CNTRL"],
+    deployKeys: { nSelf1CNTRL: sha256(token) },
+    probeKeyFile: "/etc/nexus/control-probe-key",
+    harness: { storage: "/var/lib/nexus-control/harness.sqlite", credentials: "/var/lib/nexus-control/harness-credentials.json", model: defaultHarnessModel },
+  }));
 });
 
 test("a one-person install that admits a device refuses a person and says why, and one that admits none yet becomes shared", () => {
