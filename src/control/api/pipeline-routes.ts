@@ -28,7 +28,7 @@ export function pipelineRoutes(kit: ApiKit, features: Features): readonly RouteE
       const pipeline = pipelineOrRefuse();
       const added = await pipeline.add(request, message ?? null, after ?? [], kit.starter(r));
       await pipeline.poll();
-      return created(itemView(registry, added, Date.now()));
+      return created(itemView(registry, registry.pipeline.item(added.id) ?? added, Date.now()));
     }),
     on(routes.show, anyAllowed, ({ item: id }) => ok(item(id))),
     on(routes.cancel, { role: "person", action: "cancel an item" }, ({ item: id }, r) => ok(itemView(registry, pipelineOrRefuse().cancel(id, r.caller), Date.now()))),
@@ -36,7 +36,7 @@ export function pipelineRoutes(kit: ApiKit, features: Features): readonly RouteE
       const pipeline = pipelineOrRefuse();
       const approved = pipeline.approve(id, kit.starter(r));
       await pipeline.poll();
-      return ok(itemView(registry, approved, Date.now()));
+      return ok(itemView(registry, registry.pipeline.item(approved.id) ?? approved, Date.now()));
     }),
   ];
 }

@@ -17,6 +17,7 @@ import { ProbeHttpError } from "../protocol/http.ts";
 import { tempDir, testObservation, until } from "../test-support/kit.ts";
 import type { BundleId } from "../ids.ts";
 import { setupStore } from "./setups.ts";
+import { refusedRetryMs } from "./queue.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const bob = tailnet.bob.UserProfile!.LoginName as Person;
@@ -368,6 +369,70 @@ test("queued thread and pipeline item HTTP admission check the owner's configure
   assert.equal(item.status, 400, JSON.stringify(item.body));
   assert.equal(item.body.code, "too-long");
   assert.match(item.body.error, /Claude prompt including \/work-mode exceeds 16384 characters/);
+});
+
+test("a pipeline item refused for Claude prompt length before queuing is held instead of retrying every pass, and starts once the prefix is cleared or the brief shortened", async (t) => {
+  const dir = await tempDir("nexus-setup-b-", t);
+  const inner = setupStore(dir);
+  let storedReads = 0;
+  const setups = {
+    ...inner,
+    stored: async (person: Person) => { storedReads++; return inner.stored(person); },
+  };
+  const s = await testApi(t, { pipeline: true, setups });
+  await seedApi(s);
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: false } })).status, 200);
+
+  const atLimit = "b".repeat(16_384);
+  const added = await s.call("POST", "/v1/items", { project: "acme", title: "Over after prefix", claude: atLimit });
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  const itemId = added.body.id as ItemId;
+
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  const approved = await s.call("POST", `/v1/items/${itemId}/approve`, {});
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  assert.equal(approved.body.thread, null);
+  assert.deepEqual(approved.body.phase, { kind: "held", why: "was not queued: Claude prompt including /work-mode exceeds 16384 characters" });
+
+  const shown = await s.call("GET", `/v1/items/${itemId}`);
+  assert.equal(shown.status, 200);
+  assert.equal(shown.body.thread, null);
+  assert.deepEqual(shown.body.phase, { kind: "held", why: "was not queued: Claude prompt including /work-mode exceeds 16384 characters" });
+  assert.deepEqual(s.registry.queue.queuedThreads(), []);
+
+  storedReads = 0;
+  await s.pipeline!.poll();
+  await s.pipeline!.poll();
+  assert.equal(storedReads, 0, "a held item is not retried on every pass");
+
+  // Clearing the prefix lets the item queue and start once the retry wait elapses.
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: null })).status, 200);
+  const stored = s.registry.pipeline.item(itemId)!;
+  s.registry.pipeline.saveItem({ ...stored, refused: { at: Date.now() - refusedRetryMs } });
+  await s.pipeline!.poll();
+  await s.queue!.poll();
+  const started = await s.call("GET", `/v1/items/${itemId}`);
+  assert.equal(started.status, 200);
+  assert.equal(started.body.phase.kind, "building", JSON.stringify(started.body));
+  assert.ok(started.body.thread !== null);
+  assert.equal(s.registry.threads.claudeWorker(started.body.thread as ThreadId)?.prompt, atLimit);
+
+  // Shortening the brief also lets a held item start under the configured prefix.
+  const second = await s.call("POST", "/v1/items", { project: "acme", title: "Shortened later", claude: atLimit });
+  assert.equal(second.status, 201);
+  const secondId = second.body.id as ItemId;
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  const secondApproved = await s.call("POST", `/v1/items/${secondId}/approve`, {});
+  assert.equal(secondApproved.status, 200);
+  assert.equal(secondApproved.body.phase.kind, "held");
+  const shorter = "short brief";
+  const secondRecord = s.registry.pipeline.item(secondId)!;
+  s.registry.pipeline.saveItem({ ...secondRecord, request: { ...secondRecord.request, claude: shorter }, refused: { at: Date.now() - refusedRetryMs } });
+  await s.pipeline!.poll();
+  await s.queue!.poll();
+  const secondStarted = await s.call("GET", `/v1/items/${secondId}`);
+  assert.equal(secondStarted.body.phase.kind, "building", JSON.stringify(secondStarted.body));
+  assert.equal(s.registry.threads.claudeWorker(secondStarted.body.thread as ThreadId)?.prompt, `/work-mode ${shorter}`);
 });
 
 test("a pipeline item cancelled while its owner's prefix read is in flight is neither queued nor started", async (t) => {

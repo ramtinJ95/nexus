@@ -13,7 +13,7 @@ import { defaultClaudeModel } from "../protocol/models.ts";
 import { singleFlight } from "../single-flight.ts";
 import { newItemId, requestIds, type ItemId, type ProjectId, type ThreadId } from "../ids.ts";
 import { Refusal } from "./refusal.ts";
-import { queuedView, waitOf, type ThreadQueue } from "./queue.ts";
+import { queuedView, refusedRetryMs, waitOf, type ThreadQueue } from "./queue.ts";
 import { settled, trackStep, type Review } from "./review-model.ts";
 import { checkBeside, heldNote, liveNote, phaseNote } from "./wording.ts";
 import type { Registry } from "./registry.ts";
@@ -166,7 +166,11 @@ export function threadStage(registry: PipelineRegistry, id: ThreadId, now: numbe
 
 export function itemPhase(registry: PipelineRegistry, item: ItemRecord, now: number): ItemPhase {
   const thread = itemThread(registry, item.id);
-  return thread === null ? unqueued(registry, item) ?? phase("planned", item.lastError === null ? "is queued on the pipeline's next pass" : `was not queued: ${item.lastError}`) : threadStage(registry, thread, now).phase;
+  if (thread !== null) return threadStage(registry, thread, now).phase;
+  const waiting = unqueued(registry, item);
+  if (waiting !== null) return waiting;
+  if (item.refused !== undefined) return phase("held", `was not queued: ${item.lastError}`);
+  return phase("planned", item.lastError === null ? "is queued on the pipeline's next pass" : `was not queued: ${item.lastError}`);
 }
 
 export function itemView(registry: PipelineRegistry, item: ItemRecord, now: number): PipelineItem {
@@ -205,6 +209,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
     let queuedAny = false;
     for (const candidate of registry.pipeline.items()) {
       if (itemThread(registry, candidate.id) !== null || unqueued(registry, candidate) !== null) continue;
+      if (candidate.refused !== undefined && Date.now() - candidate.refused.at < refusedRetryMs) continue;
       // Read the owner's configured prefix before re-checking and queuing synchronously so no await sits between
       // checking cancellation (or other guards) and inserting the queued record.
       let prefix: string | null = null;
@@ -216,21 +221,31 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
           if (current === undefined || itemThread(registry, current.id) !== null || unqueued(registry, current) !== null) continue;
           const message = (err as Error).message;
           if (current.lastError !== message) log(`pipeline item ${current.id} was not queued: ${message}`);
-          registry.pipeline.saveItem({ ...current, lastError: message });
+          const { refused: _, ...rest } = current;
+          registry.pipeline.saveItem({ ...rest, lastError: message });
           continue;
         }
       }
       const item = registry.pipeline.item(candidate.id);
       if (item === undefined || itemThread(registry, item.id) !== null || unqueued(registry, item) !== null) continue;
+      if (item.refused !== undefined && Date.now() - item.refused.at < refusedRetryMs) continue;
       const after = item.after.map((id) => itemThread(registry, id)!);
       try {
         queue.addWithPrefix(item.request, item.message, after, starterOf(item), prefix, startKey(requestIds.pipeline(item.id), { request: item.request, message: item.message, after }));
         queuedAny = true;
-        if (item.lastError !== null) registry.pipeline.saveItem({ ...item, lastError: null });
+        if (item.lastError !== null || item.refused !== undefined) {
+          const { refused: _, ...rest } = item;
+          registry.pipeline.saveItem({ ...rest, lastError: null });
+        }
       } catch (err) {
         const message = (err as Error).message;
         if (item.lastError !== message) log(`pipeline item ${item.id} was not queued: ${message}`);
-        registry.pipeline.saveItem({ ...item, lastError: message });
+        const { refused: _, ...rest } = item;
+        registry.pipeline.saveItem({
+          ...rest,
+          lastError: message,
+          ...err instanceof Refusal && (err.code === "no-branch" || err.code === "too-long") ? { refused: { at: Date.now() } } : {},
+        });
       }
     }
     if (queuedAny) void queue.poll();
@@ -277,7 +292,12 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
       const item = find(id);
       unstarted(item, "approved");
       if (registry.projects.project(item.project)?.pipeline?.autoStart !== false) throw new Refusal("conflict", `project ${item.project} ${registry.projects.project(item.project)?.pipeline == null ? "has the pipeline off" : "starts its items on their own"}, so item ${item.id} needs no approval`);
-      if (item.approved !== null) return item;
+      if (item.approved !== null) {
+        if (item.refused === undefined) return item;
+        const { refused: _, ...rest } = item;
+        registry.pipeline.saveItem(rest);
+        return rest;
+      }
       const next = { ...item, approved: { by: caller, owner, at: Date.now() } };
       registry.pipeline.saveItem(next);
       return next;

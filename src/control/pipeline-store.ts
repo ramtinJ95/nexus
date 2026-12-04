@@ -26,6 +26,11 @@ export interface ItemRecord {
   cancelled: { by: string; at: number } | null;
   /** Why the pass could not queue it last time. Cleared once it is queued. */
   lastError: string | null;
+  /**
+   * When queuing was refused for a Claude prompt its owner's prefix or project's standing rules push past the limit,
+   * which only the person changes. The pipeline holds it for the person, and retries only after a wait.
+   */
+  refused?: { at: number };
 }
 
 export const holding = { tables: { pipeline_items: { record: "id" } } } as const satisfies Holding;
