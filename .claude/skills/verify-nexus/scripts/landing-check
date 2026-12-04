@@ -27,7 +27,7 @@ off() {
   local step=$1 who=$2; shift 2
   local as=() code=0
   [ "$who" = bob ] && as=(--as bob)
-  "$V" cli "$step" "${as[@]}" -- "$@" --json </dev/null >/dev/null 2>&1 || code=$?
+  "$V" cli "$step" ${as[@]+"${as[@]}"} -- "$@" --json </dev/null >/dev/null 2>&1 || code=$?
   local said
   said=$(grep -ho '{"error".*}' "$(ls "$evidence"/*-"$step".stderr | tail -1)" | tail -1)
   echo "$who nexus $*: exit $code $said"

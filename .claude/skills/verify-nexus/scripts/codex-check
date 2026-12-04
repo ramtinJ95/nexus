@@ -43,7 +43,8 @@ stack() {
   evidence=$("$V" evidence)
   log="$base/runs/$run/stack.log"
   as() { [ "$1" = bob ] && echo "--as bob" || true; }
-  declare -A thread
+  local thread_alice="" thread_bob=""
+  thread_of() { [ "$1" = alice ] && printf '%s' "$thread_alice" || printf '%s' "$thread_bob"; }
   for who in alice bob; do
     # shellcheck disable=SC2046
     printf 'sk-ant-oat01-%s-made-up-%s\n' "$who" "$(date +%s)" | "$V" cli "cc-login-claude-$who" $(as "$who") -- login claude >/dev/null
@@ -88,13 +89,14 @@ stack() {
 
   for who in bob alice; do
     # shellcheck disable=SC2046
-    thread[$who]=$("$V" cli "cc-start-$who" $(as "$who") -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
+    local tid=$("$V" cli "cc-start-$who" $(as "$who") -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
+    if [ "$who" = alice ]; then thread_alice=$tid; else thread_bob=$tid; fi
   done
-  pass "bob, with no ChatGPT login, starts a Claude thread, ${thread[bob]}"
+  pass "bob, with no ChatGPT login, starts a Claude thread, $thread_bob"
   running() {
     local s=""
     for _ in $(seq 300); do
-      s=$("$V" cli "cc-show-$1" -- show "${thread[$1]}" --json | jq -r .pylon.actualState)
+      s=$("$V" cli "cc-show-$1" -- show "$(thread_of "$1")" --json | jq -r .pylon.actualState)
       [ "$s" = running ] && return 0
       sleep 2
     done
@@ -105,7 +107,7 @@ stack() {
 
   for harness in codex pi; do
     code=0
-    "$V" cli "cc-session-$harness-bob" --as bob -- session open "${thread[bob]}" --harness "$harness" --json > /dev/null 2>&1 || code=$?
+    "$V" cli "cc-session-$harness-bob" --as bob -- session open "$thread_bob" --harness "$harness" --json > /dev/null 2>&1 || code=$?
     said=$(grep -o '{"error".*}' "$(ls "$evidence"/*-cc-session-$harness-bob.stderr | tail -1)" | tail -1)
     echo "bob's $harness session: exit $code $said"
     case "$harness" in
@@ -117,26 +119,26 @@ stack() {
 
   local placeholder="nexus-chatgpt-not-signed-in" held
   for _ in $(seq 30); do
-    held=$(grep -o "probe: holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 [0-9a-f]*" "$log" | tail -1 || true)
+    held=$(grep -o "probe: holds NEXUS_CHATGPT_TOKEN for pylon-$thread_alice, sha256 [0-9a-f]*" "$log" | tail -1 || true)
     [ -n "$held" ] && break
     sleep 2
   done
   local n=""
   for i in 1 2 3 4 5; do grep -q "$(sha "verify-chatgpt-alice-$i")" <<< "$held" && n=$i; done
   [ -n "$n" ] || fail "alice's pylon holds no ChatGPT token of hers: $held"
-  grep -q "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}, sha256 $(sha "$placeholder")" "$log" || fail "bob's pylon does not hold the placeholder"
-  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}" "$log" | grep -q -v "$(sha "$placeholder")"; then fail "bob's pylon holds a ChatGPT token"; fi
+  grep -q "holds NEXUS_CHATGPT_TOKEN for pylon-$thread_bob, sha256 $(sha "$placeholder")" "$log" || fail "bob's pylon does not hold the placeholder"
+  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-$thread_bob" "$log" | grep -q -v "$(sha "$placeholder")"; then fail "bob's pylon holds a ChatGPT token"; fi
   pass "alice's pylon holds her ChatGPT token, and bob's the placeholder"
 
   local after=""
   for _ in $(seq 45); do
-    after=$(grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 $(sha "verify-chatgpt-alice-$((n + 1))")" "$log" | tail -1 || true)
+    after=$(grep "holds NEXUS_CHATGPT_TOKEN for pylon-$thread_alice, sha256 $(sha "verify-chatgpt-alice-$((n + 1))")" "$log" | tail -1 || true)
     [ -n "$after" ] && break
     sleep 2
   done
   [ -n "$after" ] || fail "alice's pylon, on token $n, was handed no refreshed token within 90 s"
   grep -q "refreshed alice@example.com's ChatGPT login" "$log" || fail "the control plane did not log the refresh"
-  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}" "$log" | grep -q -v "$(sha "$placeholder")"; then fail "a refresh handed bob's pylon a token"; fi
+  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-$thread_bob" "$log" | grep -q -v "$(sha "$placeholder")"; then fail "a refresh handed bob's pylon a token"; fi
   pass "a refresh pass hands alice's pylon her new token ($after), and bob's pylon nothing of hers"
 
   local leaks
@@ -153,7 +155,7 @@ stack_real() {
   NEXUS_VERIFY_PEOPLE=1 NEXUS_VERIFY_CHATGPT=real "$V" up
   run=$(cat "$base/current")
   log="$base/runs/$run/stack.log"
-  declare -A thread
+  local thread_alice="" thread_bob=""
   for who in alice bob; do
     local as=""; [ "$who" = bob ] && as="--as bob"
     # shellcheck disable=SC2086
@@ -167,19 +169,20 @@ stack_real() {
   for who in alice bob; do
     local as=""; [ "$who" = bob ] && as="--as bob"
     # shellcheck disable=SC2086
-    thread[$who]=$("$V" cli "cr-start-$who" $as -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
+    local tid=$("$V" cli "cr-start-$who" $as -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
+    if [ "$who" = alice ]; then thread_alice=$tid; else thread_bob=$tid; fi
   done
   local placeholder held
   placeholder=$(sha nexus-chatgpt-not-signed-in)
   for _ in $(seq 150); do
-    held=$(grep -c "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}, sha256 $placeholder" "$log" || true)
-    [ "$held" -gt 0 ] && grep -q "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 " "$log" && break
+    held=$(grep -c "holds NEXUS_CHATGPT_TOKEN for pylon-$thread_bob, sha256 $placeholder" "$log" || true)
+    [ "$held" -gt 0 ] && grep -q "holds NEXUS_CHATGPT_TOKEN for pylon-$thread_alice, sha256 " "$log" && break
     sleep 2
   done
-  grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 " "$log" | grep -q -v "$placeholder" || fail "alice's pylon was handed no token of hers"
-  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[alice]}, sha256 $placeholder" "$log" | grep -q .; then fail "alice's pylon was handed the placeholder"; fi
+  grep "holds NEXUS_CHATGPT_TOKEN for pylon-$thread_alice, sha256 " "$log" | grep -q -v "$placeholder" || fail "alice's pylon was handed no token of hers"
+  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-$thread_alice, sha256 $placeholder" "$log" | grep -q .; then fail "alice's pylon was handed the placeholder"; fi
   [ "$held" -gt 0 ] || fail "bob's pylon was not handed the placeholder"
-  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-${thread[bob]}, sha256 " "$log" | grep -q -v "$placeholder"; then fail "bob's pylon was handed a token"; fi
+  if grep "holds NEXUS_CHATGPT_TOKEN for pylon-$thread_bob, sha256 " "$log" | grep -q -v "$placeholder"; then fail "bob's pylon was handed a token"; fi
   pass "the control plane hands alice's pylon a token of hers, and bob's the placeholder"
   echo "no refresh was made to happen: one comes only once her token has ten minutes left. Run nexus logout chatgpt as alice before down, or let down delete the stack's store"
 }
