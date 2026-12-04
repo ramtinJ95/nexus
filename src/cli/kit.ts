@@ -162,10 +162,11 @@ export interface Shown { to: Io["stderr"]; state: () => string | undefined; stop
  * unreachable answer may hide a request that ran. With `shown`, a terminal sees the wait's state, and Ctrl-C ends
  * the wait with exit code 130 once it said what carries on.
  */
-export async function pollUntil<T>(o: { deadlineMs: number; everyMs: number; tolerateUnreachable?: boolean; timedOut: () => CliError; shown?: Shown }, step: () => Promise<T | undefined>): Promise<T> {
+export async function pollUntil<T>(o: { deadlineMs: number; everyMs: number | (() => number); tolerateUnreachable?: boolean; tolerateStatus?: readonly number[]; delayFirst?: boolean; timedOut: () => CliError; shown?: Shown }, step: () => Promise<T | undefined>): Promise<T> {
   const deadline = Date.now() + o.deadlineMs;
   const shown = o.shown?.to.isTTY === true ? o.shown : undefined;
   const note = shown === undefined ? () => {} : noteTo(shown.to);
+  const nextDelay = () => typeof o.everyMs === "function" ? o.everyMs() : o.everyMs;
   let said: string | undefined;
   const show = () => {
     const state = shown?.state();
@@ -178,13 +179,21 @@ export async function pollUntil<T>(o: { deadlineMs: number; everyMs: number; tol
   if (shown !== undefined) process.once("SIGINT", stop);
   try {
     show();
+    if (o.delayFirst === true) {
+      const wait = nextDelay();
+      if (wait > 0) await sleep(wait);
+    }
     for (;;) {
       let lost: CliError | null = null;
       try {
         const done = await step();
         if (done !== undefined) return done;
       } catch (err) {
-        if (o.tolerateUnreachable === false || !(err instanceof CliError) || err.kind !== "unreachable") throw err;
+        const transient = err instanceof CliError && (
+          (o.tolerateUnreachable !== false && err.kind === "unreachable") ||
+          (o.tolerateStatus !== undefined && err.status != null && o.tolerateStatus.includes(err.status))
+        );
+        if (!transient) throw err;
         lost = err;
       }
       show();
@@ -192,7 +201,8 @@ export async function pollUntil<T>(o: { deadlineMs: number; everyMs: number; tol
         const timedOut = o.timedOut();
         throw lost === null ? timedOut : new CliError(timedOut.kind, `${timedOut.message}\nThe last poll failed: ${lost.message}`);
       }
-      await sleep(o.everyMs);
+      const wait = nextDelay();
+      if (wait > 0) await sleep(wait);
     }
   } finally {
     process.off("SIGINT", stop);
@@ -283,8 +293,9 @@ export function needsTerminal(terminal: Terminal, refusal: string): void {
   if (terminal.input.isTTY !== true || terminal.output.isTTY !== true) throw new CliError("invalid", refusal);
 }
 
-/** Whether the person typed yes after `prompt`. A closed stdin is a no. */
-export async function typedYes(terminal: Terminal, prompt: string): Promise<boolean> {
+export const listText = (items: readonly string[], by = ", ") => items.length === 0 ? "none" : items.join(by);
+
+export async function readLine(terminal: Terminal, prompt: string): Promise<string | null> {
   terminal.output.write(prompt);
   const lines = createInterface({ input: terminal.input, terminal: false });
   const answer = await new Promise<string | null>((resolve) => {
@@ -292,5 +303,18 @@ export async function typedYes(terminal: Terminal, prompt: string): Promise<bool
     lines.once("close", () => resolve(null));
   });
   lines.close();
-  return answer?.trim() === "yes";
+  return answer;
+}
+
+/** Reads a trimmed secret from piped stdin, refusing a TTY so a terminal never echoes it. */
+export async function readPipedSecret(stdin: Io["stdin"], command: string, what: string, example = command): Promise<string> {
+  if (stdin.isTTY === true) throw new UsageError(`${command} reads the ${what} from stdin, so a terminal never shows it. Pipe it in, such as: pbpaste | ${example}`);
+  const value = (await buffer(stdin)).toString("utf8").trim();
+  if (value === "") throw new UsageError(`${command} read no ${what} from stdin`);
+  return value;
+}
+
+/** Whether the person typed yes after `prompt`. A closed stdin is a no. */
+export async function typedYes(terminal: Terminal, prompt: string): Promise<boolean> {
+  return (await readLine(terminal, prompt))?.trim() === "yes";
 }

@@ -1,4 +1,5 @@
 /** Release, deployer and drain routes, and the usage backfill's. */
+import { operator } from "./people.ts";
 import { reportSchema } from "../contract/release-parse.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,8 +7,8 @@ import { turnGate } from "./drain.ts";
 import type { Thread } from "./thread-store.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { releaseOutcome, reportStates, type ReleaseReport } from "../protocol/deploy.ts";
-import type { ImageId, TailnetNodeId } from "../ids.ts";
-import { node, laptop, project, image, testApi, withThread, deployCommit, deployment, reporterHeaders } from "../test-support/api-kit.ts";
+import type { TailnetNodeId } from "../ids.ts";
+import { node, laptop, testApi, withThread, deployCommit, deployment, reporterHeaders, seedApi } from "../test-support/api-kit.ts";
 
 test("deploy defaults off, main resolves, and release records the authenticated caller", async (t) => {
   const off = await testApi(t);
@@ -62,9 +63,7 @@ test("anyone allowed reads the usage backfill and its dry run, only a deployer s
     deployment,
     usageBackfill: (registry) => usageBackfill({ registry, counter: { readWhole: () => assert.fail("nothing is read") }, wake: () => {}, intervalMs: 3_600_000, log: () => {} }),
   });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   const thread = (await s.call("POST", "/v1/threads", { project: "acme", title: "Old work" })).body as Thread;
   assert.equal((await s.call("POST", `/v1/threads/${thread.id}/archive`)).status, 200);
   assert.deepEqual(await s.call("GET", "/v1/usage/backfill"), {
@@ -124,7 +123,7 @@ test("drain reads committed live and queued work rather than a lagging activity 
 test("drain reads only harness conversations, so Claude worker and bare threads never reach the harness", async (t) => {
   const s = await withThread(t, { deployment });
   await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "fix it" });
-  await s.startThread({ request: { project: "acme", title: "Check" }, caller: laptop, role: "check" });
+  await s.startThread({ request: { project: "acme", title: "Check" }, caller: laptop, owner: operator, role: "check" });
   await s.call("PUT", "/v1/release", { commit: deployCommit });
   s.callAs("nFIREBAT" as TailnetNodeId);
   s.calls.length = 0;

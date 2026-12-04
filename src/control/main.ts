@@ -11,10 +11,17 @@ import { nodeNameSchema, tailnetNodeIdSchema } from "../protocol/fields.ts";
 import { connectProbe, type ProbeClient } from "../protocol/client.ts";
 import { wakesDeployers } from "./releases.ts";
 import { isDeployer, threadWaker } from "./api/access.ts";
-import { gitIdentitySchema } from "../protocol/spawn.ts";
+import { peopleOf, peopleSchema } from "./people.ts";
+import { githubIdentity as readGithubIdentity, loginStore } from "./logins.ts";
+import { assertPrivateKeyPem, githubDeviceFlow, installationTokenSource } from "./github-app.ts";
+import { bundleDelivery, setupStore } from "./setups.ts";
+import { personSetups, personStore } from "../node-base/people-layout.ts";
+import { tokenChecks } from "../protocol/secret-grants.ts";
+import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
 import { gitUrl } from "./project.ts";
 import { ingest } from "./reconcile.ts";
-import { linuxTailscaledSocket, localApiWhois, localApiWhoisNode, localApiCertificate, localApiStatus } from "../node-base/tailscaled.ts";
+import { linuxTailscaledSocket, localApiWhois, localApiWhoisCaller, localApiWhoisNode, localApiCertificate, localApiStatus } from "../node-base/tailscaled.ts";
+import { readProbeKey } from "../node-base/probe-key.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { chatgptToken, harnessModels, loginState, openCredentials, requireModel } from "./harness/credentials.ts";
@@ -28,7 +35,7 @@ import { startLoop } from "./loop.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import type { NodeRecord } from "./node-store.ts";
 import { peerHandoff } from "./peers.ts";
-import { githubClient, githubRepo } from "./github.ts";
+import { controlGitHub, githubRepo, type GitHub, type TokenAnswer } from "./github.ts";
 import { reviewLoop } from "./review.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { claudeConversations } from "./claude-conversation.ts";
@@ -36,7 +43,7 @@ import { threadServices } from "./thread-services.ts";
 import { projectMirror } from "./mirror.ts";
 import { checkRuns, verifyGate } from "./gate.ts";
 import { repository } from "../deploy/install.ts";
-import { digestPattern, tsNet } from "../protocol/deploy.ts";
+import { defaultReleaseBranch, digestPattern, releaseBranchPattern, tsNet } from "../protocol/deploy.ts";
 import { prWatcher } from "./pr-watch.ts";
 import { prWatchMs } from "./pr-watch-model.ts";
 import { builderNudger } from "./nudge.ts";
@@ -51,6 +58,10 @@ import { startImageRollout } from "./image-rollout.ts";
 import { loadImageRecipe } from "../image/recipe.ts";
 import { runningCommit } from "../deploy/health.ts";
 import { chatgptTokenHandoff } from "./chatgpt-token.ts";
+import { ownerLogins } from "./owner-logins.ts";
+import { chatgptLogins, githubLogins, type ChatgptSignInFlow } from "./login-flows.ts";
+import type { CredentialStore } from "@earendil-works/pi-ai";
+import { archiveOwnersLeft, retryFailedOfOwnersLeft } from "./owners-left.ts";
 import { isDraining, turnGate } from "./drain.ts";
 import { checkEveryMs, healthPasses, runDoctor, servedCertificate } from "./doctor-run.ts";
 import { backedUpAt, readBackupStatus } from "./backup-status.ts";
@@ -74,7 +85,15 @@ const configSchema = z.strictObject({
   db: z.string().min(1).transform(controlPath),
   https: z.strictObject({ hostname: z.string().regex(tsNet) }).optional(),
   gitIdentity: gitIdentitySchema.optional(),
-  github: z.strictObject({ tokenFile: absolutePath }).optional(),
+  github: z.union([
+    z.strictObject({ tokenFile: absolutePath }),
+    z.strictObject({
+      appId: z.union([z.string().min(1), z.int().positive().transform(String)]),
+      clientId: z.string().min(1),
+      installationId: z.int().positive(),
+      privateKeyFile: absolutePath,
+    }),
+  ]).optional(),
   listen: z.strictObject({
     host: z.string().min(1),
     port: z.int().min(0).max(65_535),
@@ -90,10 +109,16 @@ const configSchema = z.strictObject({
   })).min(1),
   /** Where `nexus image build` builds. */
   imageBuildNode: nodeNameSchema.default(defaultImageBuildNode),
-  /** Other tailnet nodes, such as your laptop and phone, whose callers may use the API. */
-  callers: z.array(tailnetNodeIdSchema),
+  /** Other tailnet nodes, such as your laptop and phone, whose callers may use the API. Required without `people`, refused with it. */
+  callers: z.array(tailnetNodeIdSchema).optional(),
   deployers: z.array(tailnetNodeIdSchema).optional(),
+  /** Each person of a shared install by tailnet login, as admin or engineer. Absent, the install is solo. */
+  people: peopleSchema.optional(),
   deployKeys: z.record(tailnetNodeIdSchema, z.string().regex(digestPattern)).optional(),
+  /** Shared secret file (mode 0640, root:nexus-control) sent as a Bearer token on every call to each node's probe. */
+  probeKeyFile: absolutePath.optional(),
+  /** The branch `nexus deploy main` resolves, which each node's deployer.json must name too. */
+  releaseBranch: z.string().regex(releaseBranchPattern).default(defaultReleaseBranch),
   /** The common dotfiles layer every new pylon pulls on boot. Absent, pylons keep the image's baked layer. */
   dotfiles: z.strictObject({ repo: gitUrl, ref: z.string().min(1) }).optional(),
   harness: z.strictObject({
@@ -111,6 +136,8 @@ const configSchema = z.strictObject({
     .default(defaultPreviewPorts),
   /** Type "continue" into a Claude worker that stopped on its usage limit, once the limit resets. Off unless set. */
   resumeAfterUsageLimit: z.boolean().default(false),
+  /** External agent-setup manifest file read in place of images/pylon/agent-setup/manifest.json on image builds. */
+  agentSetupFile: absolutePath.optional(),
 });
 export type ControlPlaneConfig = z.infer<typeof configSchema>;
 
@@ -130,6 +157,13 @@ export function parseConfig(text: string): ControlPlaneConfig {
   const { imageBuildNode } = result.data;
   if (imageBuildNode !== defaultImageBuildNode && !names.includes(imageBuildNode)) throw new Error(`invalid control plane config: imageBuildNode ${imageBuildNode} is not one of the nodes`);
   if (result.data.https && !result.data.listen.hostnames.includes(result.data.https.hostname)) throw new Error("https.hostname must be in listen.hostnames");
+  const { people, callers, deployers } = result.data;
+  if (people === undefined && callers === undefined) throw new Error("invalid control plane config: callers is required without people");
+  const devices = [...callers === undefined ? [] : ["callers"], ...deployers === undefined ? [] : ["deployers"]];
+  if (people !== undefined && devices.length > 0) throw new Error(`invalid control plane config: people admits callers by tailnet login, so ${devices.join(" and ")} must be absent`);
+  if (people === undefined && result.data.github !== undefined && "appId" in result.data.github) {
+    throw new Error("invalid control plane config: github App configuration requires people (a shared install)");
+  }
   return result.data;
 }
 
@@ -148,14 +182,38 @@ type NodeAddress = Pick<NodeRecord, "name" | "tailnetHost" | "tailnetNodeId">;
 export interface ControlPlaneOptions {
   /** Reads the token every probe is handed for the chatgpt login. Without it, probes get none. */
   chatgptToken?: () => Promise<string | undefined>;
-  /** Stands in for each node's probe in tests. */
+  /** Stand-ins for OpenAI on a shared install: a person's Sign in with ChatGPT, and the refresh of their token. */
+  chatgptSignIn?: ChatgptSignInFlow;
+  chatgptAccess?: (store: CredentialStore) => Promise<string | undefined>;
+  /** Stand-ins for each node's probe in tests. */
   probe?: (node: NodeAddress) => ProbeClient;
+  /** Stands in for GitHub's GET /user, which a GitHub login reads its git identity from, in tests and the verify stack. */
+  githubIdentity?: (token: string) => Promise<GitIdentity>;
+  /** Stands in for GitHub's API in the verify stack, so its review loop runs. It lands nothing. */
+  github?: GitHub & { token(): Promise<TokenAnswer> };
 }
 
 /** Everything but the model login, so src/checks/control/thread-on-node.ts runs this same wiring with a scripted model. */
-export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, probe }: ControlPlaneOptions = {}): Promise<ControlPlane> {
-  const token = config.github ? (await readFile(config.github.tokenFile, "utf8")).trim() : null;
-  if (token !== null && !/^[A-Za-z0-9_]+$/.test(token)) throw new Error("github.tokenFile must contain only a GitHub token");
+export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, chatgptSignIn, chatgptAccess, probe, githubIdentity, github: standIn }: ControlPlaneOptions = {}): Promise<ControlPlane> {
+  let token: string | null = null;
+  let appInstallation: ReturnType<typeof installationTokenSource> | null = null;
+  let appFlow: ReturnType<typeof githubDeviceFlow> | null = null;
+  if (config.github !== undefined) {
+    if ("tokenFile" in config.github) {
+      token = (await readFile(config.github.tokenFile, "utf8")).trim();
+      if (tokenChecks.github(token) !== undefined) throw new Error("github.tokenFile must contain only a GitHub token");
+    } else {
+      const privateKeyPem = await readFile(config.github.privateKeyFile, "utf8");
+      assertPrivateKeyPem(privateKeyPem);
+      appInstallation = installationTokenSource({
+        appId: config.github.appId,
+        installationId: config.github.installationId,
+        privateKeyPem,
+      });
+      appFlow = githubDeviceFlow(config.github.clientId);
+    }
+  }
+  const probeKey = config.probeKeyFile === undefined ? undefined : await readProbeKey(config.probeKeyFile);
   const tailscaled = config.tailscaledSocket ?? linuxTailscaledSocket;
   const whois = localApiWhois(tailscaled);
   const registry = openRegistry(config.db);
@@ -167,19 +225,45 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const log = (message: string) => console.error(message);
   /** Every health read, the node page's, the API's and a judgment's, goes through the client, so each is recorded here. */
   const connect = (node: NodeAddress) => {
-    const client = recordingHealth(probe?.(node) ?? connectProbe(node.name, node.tailnetHost, node.tailnetNodeId, { whois }),
+    const client = recordingHealth(probe?.(node) ?? connectProbe(node.name, node.tailnetHost, node.tailnetNodeId, { whois, ...(probeKey === undefined ? {} : { probeKey }) }),
       (h) => registry.nodeMetrics.recordHealthSample(node.name, sampleOf(h, Date.now(), (p) => registry.threads.pylon(p)?.thread ?? null)), log);
     probeMap.set(node.name, client);
     return client;
   };
   for (const node of [...config.nodes, ...registry.nodes.joinedNodes()]) if (!probeMap.has(node.name)) connect(node);
   const services = startServices();
-  const handoff = services.start(chatgptToken === undefined ? null : { everyMs: 60_000, ...chatgptTokenHandoff({ probes: () => [...probeMap.values()], token: chatgptToken }) });
+  const people = peopleOf(config.people);
+  archiveOwnersLeft(registry, people, log);
+  const appToken = appInstallation === null ? undefined : () => appInstallation.token();
+  // The harness's ChatGPT login is the install's one, so a shared install hands it to no probe.
+  const handoff = services.start(chatgptToken === undefined || people.shared ? null : { everyMs: 60_000, ...chatgptTokenHandoff({ probes: () => [...probeMap.values()], token: chatgptToken }) });
+  const logins = loginStore(personStore(config.harness.credentials));
+  const setups = setupStore(personSetups(config.harness.credentials));
+  const owners = services.start(people.shared ? ownerLogins({
+    registry, logins, setups, probes: probeMap, log,
+    ...chatgptAccess === undefined ? {} : { access: chatgptAccess },
+    ...appFlow === null ? {} : { githubRefresh: (refreshToken) => appFlow!.refresh(refreshToken) },
+  }) : null);
+  const bundles = owners ?? bundleDelivery({ setups, probes: probeMap });
+  // Each person's ChatGPT and GitHub App tokens are refreshed with ten minutes left, so a pass a minute hands every pylon the new one well before the old expires.
+  if (people.shared) {
+    services.start({ everyMs: 60_000, poll: () => owners!.refreshAll([...people.roles.keys()]) });
+  }
+  const chatgpt = owners === null ? undefined : services.start(chatgptLogins({ logins, changed: (person) => owners.chatgptChanged(person), ...chatgptSignIn === undefined ? {} : { flow: chatgptSignIn } }));
+  const githubAppLogins = owners === null || appFlow === null ? undefined : services.start(githubLogins({
+    logins,
+    flow: appFlow,
+    githubIdentity: githubIdentity ?? readGithubIdentity,
+    changed: (person) => owners.githubChanged(person),
+  }));
   const peers = services.start(peerHandoff({ registry, probes: probeMap, log }));
   const loop = services.start(startLoop({
-    registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest,
+    registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people,
+    githubAppToken: appToken,
     onSnapshot(node, observation) {
       handoff?.observed(observation);
+      owners?.observed(node, observation);
+      if (people.shared) retryFailedOfOwnersLeft(registry, node, observation, log);
       peers.observed(node, observation.probeBootId);
     },
   }));
@@ -193,12 +277,15 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     model: config.harness.model,
     locator: registryLocator({ registry, probes: probeMap, woken: loop.woken, waitMs: jobDeadlineMs.spawn }),
     tailscaled,
+    ...(config.probeKeyFile === undefined ? {} : { probeKeyFile: config.probeKeyFile }),
     threads: conversations.filter(({ thread }) => thread.status !== "deleted").map(({ thread, id }) => ({ threadId: thread.id, conversationId: id, agentTurnRunning: thread.agentTurnRunning })),
     deleted: conversations.filter(({ thread }) => thread.status === "deleted").map(({ id }) => id),
     onAborted: (id) => registry.threads.recordAborted(String(id)),
     // The registry row is what the planner and the dashboard read.
     onParked: (id, parked) => registry.threads.recordParked(id as ThreadId, parked),
     onReply: (id, at) => registry.threads.recordReply(id as ThreadId, at),
+    // A shared install's harness runs failure judgments alone, on the install's one model login.
+    judgmentsOnly: people.shared,
     onActivity(threadId, facts) {
       const t = registry.threads.thread(threadId as ThreadId)!;
       registry.threads.recordActivity(t.id, { agent: facts.lastAgentActivityAt, agentTurnRunning: facts.agentTurnRunning });
@@ -210,19 +297,29 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const gate = turnGate(() => isDraining(registry.releases.drain(), registry.now()));
   const harness = gateTurns(rawHarness, gate);
   const images = services.start(startImageRollout({
-    registry, probes: probeMap, buildNode: config.imageBuildNode, recipe: () => loadImageRecipe(), release: runningCommit,
+    registry, probes: probeMap, buildNode: config.imageBuildNode,
+    recipe: () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile }),
+    agentSetupFile: config.agentSetupFile,
+    release: runningCommit,
   }));
   const inbox = agentInbox({ registry, harness, probes: probeMap, wake: wakeThread, log });
   const claude = services.start(claudeConversations({ registry, probes: probeMap, log }));
   const agents = agentReader(registry, harness, claude);
   const usage = services.start(usageCounter({ registry, probes: probeMap, harness }));
-  const github = token === null ? null : githubClient(token);
+  const { github, landing } = standIn !== undefined
+    ? { github: standIn, landing: null }
+    : appToken !== undefined
+      ? controlGitHub(appToken, people, () => appInstallation!.status())
+      : token === null
+        ? { github: null, landing: null }
+        : controlGitHub(token, people);
   services.start(config.resumeAfterUsageLimit ? { everyMs: 30_000, ...usageLimitResumer({ registry, inbox, log }) } : null);
-  const mirror = projectMirror({ githubToken: token });
+  const mirror = projectMirror({ githubToken: appToken ?? token });
   const backfill = services.start(usageBackfill({ registry, counter: usage, wake }));
   const threads = services.start(threadServices({
     registry, harness, mirror, dotfiles: config.dotfiles, gitIdentity: config.gitIdentity, wake, gate, log,
-    queue: github !== null, planning: { replies: agents.replies },
+    queue: github !== null, planning: { replies: agents.replies }, people, owners: owners ?? undefined, setups, bundles,
+    githubApp: appInstallation !== null,
   }));
   const { startThread, queue, pipeline, planning } = threads.api;
   const deployment = { self: config.self.tailnetNodeId, deployers: new Set(config.deployers ?? []), keys: config.deployKeys ?? {} };
@@ -233,8 +330,9 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     brief: agents.brief,
     personWrote: agents.personWrote,
     runs: (ended) => ({ checks: checkRuns({ ...checkRunDeps, ended }), live: checkRuns({ ...checkRunDeps, gate: verifyGate, ended }) }),
-    release: { self: config.self.tailnetNodeId, repo: githubRepo(repository)! },
-    mayLand: (caller) => isDeployer(registry, deployment, caller as TailnetNodeId),
+    release: { self: config.self.tailnetNodeId, repo: githubRepo(repository)!, branch: config.releaseBranch },
+    lands: landing && { github: landing, mayLand: (caller) => isDeployer(registry, deployment, caller as TailnetNodeId) },
+    people,
     wake: wakeThread,
     log,
   }) });
@@ -253,8 +351,8 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   services.start(github === null ? null : { everyMs: passMs, ...builderNudger({ registry, github, inbox, personWroteTo: agents.personWrote, replies: agents.replies, wake: wakeThread, watch }) });
   services.start({ everyMs: passMs, ...deadTurnResumer({ registry, inbox, personWroteTo: agents.personWrote }) });
   // Judgments need no GitHub, so they run without a token too.
-  services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake }) });
-  const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, log }) });
+  services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners: bundles }) });
+  const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, people, setups, log }) });
   const startedAt = Date.now();
   const loopDelay = services.start(loopWatch());
   const doctor = () => runDoctor({
@@ -277,16 +375,23 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const api = services.start(await startApi({
     dotfiles: config.dotfiles,
     ...(config.https ? { https: { port: ports.dashboard, certificate: () => localApiCertificate(config.https!.hostname, tailscaled) } } : {}),
-    prWatchEnabled: token !== null,
+    prWatchEnabled: github !== null,
     features: { reviews, queue, pipeline, planning, cleanup, images, usageBackfill: backfill, doctor },
     startThread,
     gate,
-    deployment,
-    registry, whois, host: config.listen.host, port: config.listen.port,
-    allowed: new Set([config.self.tailnetNodeId, ...config.callers]),
+    deployment: { ...deployment, releaseBranch: config.releaseBranch },
+    registry, whois: localApiWhoisCaller(tailscaled), host: config.listen.host, port: config.listen.port,
+    allowed: new Set([config.self.tailnetNodeId, ...config.callers ?? []]),
+    people,
+    logins,
+    ...chatgpt === undefined ? {} : { chatgpt },
+    ...githubAppLogins === undefined ? {} : { githubLogins: githubAppLogins },
+    setups,
+    ...githubIdentity === undefined ? {} : { githubIdentity },
     joins: {
       whois: localApiWhoisNode(tailscaled),
       configured: new Set(config.nodes.map((n) => n.tailnetNodeId)),
+      ...(probeKey === undefined ? {} : { probeKey }),
       joined(node) {
         if (!probeMap.has(node.name)) loop.follow(connect(node));
         void peers.all();

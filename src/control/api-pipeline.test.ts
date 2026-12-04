@@ -1,4 +1,5 @@
 /** The pipeline's items, queued starts and planning threads. */
+import { operator } from "./people.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ThreadDetail, ThreadRow } from "./wire.ts";
@@ -8,7 +9,7 @@ import { planningPrefix } from "./agent-protocol.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Thread } from "./thread-store.ts";
 import type { ImageId, PylonId, TailnetNodeId } from "../ids.ts";
-import { node, laptop, phone, project, image, testApi, withImage, deployment, withQueue } from "../test-support/api-kit.ts";
+import { node, laptop, phone, project, image, testApi, withImage, deployment, withQueue, seedApi } from "../test-support/api-kit.ts";
 import type { ProposalQuestion } from "./questions.ts";
 
 test("an item is added to a project the pipeline runs for, becomes a queued thread behind the items it is after, and only a person adds, approves or cancels one", async (t) => {
@@ -71,7 +72,7 @@ test("a start after other threads is queued with no row or pylon, until start-qu
   assert.equal(answer.status, 201, JSON.stringify(answer.body));
   const queued = answer.body as QueuedThread;
   assert.deepEqual(queued, {
-    id: queued.id, title: "Then", project: "acme", startedBy: laptop, createdAt: queued.createdAt, status: "queued", after: [s.first.id],
+    id: queued.id, title: "Then", project: "acme", startedBy: laptop, owner: operator, createdAt: queued.createdAt, status: "queued", after: [s.first.id],
     waits: [{ thread: s.first.id, state: "waiting", why: "has no pull request yet" }], blocked: false, node, worker: "harness", model: null,
     prompt: "Fix the next bug.", branch: null, commit: null, resources: project.resources, startNow: null, lastError: null,
   });
@@ -160,9 +161,7 @@ test("a queued start repeated under its request ID answers the same queued threa
 
 test("a planning thread's proposals become cards only a person answers, an accepted one becomes the person's item and queued thread, and the next message tells the thread", async (t) => {
   const s = await testApi(t, { pipeline: true, deployment });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: true } })).status, 200);
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Plan", planning: true, claude: "Plan it" })).status, 400, "a Claude worker cannot plan");
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Plan", planning: true, after: ["th-000000000000"] })).status, 400, "a planning thread starts now");

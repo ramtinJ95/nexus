@@ -7,8 +7,12 @@ import {
   agentSetupManifest, formatAgentSetup, installedLayout, parseAgentSetup, type AgentSetup, type InstalledAgentSetup,
 } from "../../images/pylon/agent-setup/manifest.ts";
 import { claudeHooks, installedPackage, installMismatches, pylonProfile } from "../../images/pylon/agent-setup/install.ts";
-import { captureSummary, httpsRemote, leaveOuts, parseLeaveOut, planAgentSetup, readPiSetup, type Capture, type LeaveOut, type MacSetup, type PluginFiles } from "./agent-setup.ts";
-import { pylonRecipeDir } from "./recipe.ts";
+import {
+  captureSummary, httpsRemote, parseAgentSetupArgs, parseLeaveOut, planAgentSetup, readPiSetup, writeCapturedSetup,
+  type Capture, type MacSetup, type PluginFiles,
+} from "./agent-setup.ts";
+import { leaveOuts, type LeaveOut } from "../setup-rules.ts";
+import { loadImageRecipe, pylonRecipeDir } from "./recipe.ts";
 import type { ImageRecipe } from "../protocol/images.ts";
 import { tempDir } from "../test-support/kit.ts";
 
@@ -70,6 +74,7 @@ test("the parser refuses what the build cannot fetch exactly or install unambigu
     [{ ...small, claude: { ...small.claude, plugins: [{ id: "notes@elsewhere", version: "1.0.0" }] } }, /claude\.plugins\[0\]\.id: marketplace elsewhere/],
     [{ ...small, extra: true }, /manifest: unknown extra/],
     [{ ...small, claude: { plugins: [] } }, /claude: missing marketplaces/],
+    [{ claude: small.claude, pi: small.pi, skills: small.skills }, /manifest: missing dotfiles/],
   ];
   for (const [value, message] of refusals) assert.throws(() => parseAgentSetup(json(value)), message, json(value));
 });
@@ -650,4 +655,98 @@ esac
   const installed = Object.entries(hooks).flatMap(([hook, entries]) => entries.flatMap((entry) => entry.hooks.map((h) => `${hook} ${h.command}`)));
   assert.deepEqual(installed, claudeHooks.map(([hook, kind]) => `${hook} /usr/local/bin/nexus-claude-hook ${kind}`), "the build installed the hooks an agent run would fire");
   assert.deepEqual(calls.filter((call) => /^(claude|pi) /.test(call)), ["claude plugin list --json"]);
+});
+
+test("a clean base manifest omits dotfiles, skips git fetch, and creates ~/.claude/settings.json with Nexus's hooks alone", async (t) => {
+  const clean = { claude: { marketplaces: [], plugins: [] }, pi: { packages: [], extensions: [], shepherdrProfiles: [] }, skills: [] };
+  const parsed = parseAgentSetup(json(clean));
+  assert.equal(parsed.dotfiles, undefined);
+  assert.equal(formatAgentSetup(parsed), checkedIn);
+  assert.deepEqual(installedLayout(parsed), { plugins: [], claudeSkills: [], piSkills: [], piExtensions: [], piPackages: [], shepherdrProfiles: [] });
+
+  const root = await tempDir("agent-setup-clean-", t);
+  const setup = join(root, "setup");
+  await mkdir(setup);
+  for (const file of ["install.ts", "manifest.ts"]) await copyFile(join(pylonRecipeDir, "agent-setup", file), join(setup, file));
+  await writeFile(join(setup, agentSetupManifest.slice("agent-setup/".length)), checkedIn);
+  const home = join(root, "home");
+  await mkdir(home, { recursive: true });
+  await mkdir(join(root, "bin"));
+  const stub = `#!/bin/sh
+echo "$(basename "$0") $*" >> ${root}/calls
+case "$(basename "$0") $*" in
+  "claude plugin list --json") echo [] ;;
+  pi*) echo "No API key found" ;;
+  git*) exit 99 ;;
+esac
+`;
+  for (const tool of ["git", "claude", "pi"]) {
+    await writeFile(join(root, "bin", tool), stub);
+    await chmod(join(root, "bin", tool), 0o755);
+  }
+  const output = execFileSync(process.execPath, [join(setup, "install.ts")], { env: { ...process.env, HOME: home, PATH: `${join(root, "bin")}:${process.env.PATH}` }, encoding: "utf8" });
+  assert.equal(output, "ok\n");
+  const smokeOutput = execFileSync(process.execPath, [join(setup, "install.ts"), "check", JSON.stringify(installedLayout(parsed))], { env: { ...process.env, HOME: home, PATH: `${join(root, "bin")}:${process.env.PATH}` }, encoding: "utf8" });
+  assert.equal(smokeOutput, "ok\n");
+  const calls = (await readFile(join(root, "calls"), "utf8")).trim().split("\n");
+  assert.deepEqual(calls, ["claude plugin list --json", "claude plugin list --json", "pi --offline -p hi"], "git is never called when no dotfiles items are configured, and smoke check passes");
+  const settings = JSON.parse(await readFile(join(home, ".claude", "settings.json"), "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
+  assert.deepEqual(Object.keys(settings), ["hooks"], "settings.json is created with only Nexus's hooks");
+  const installed = Object.entries(settings.hooks).flatMap(([hook, entries]) => entries.flatMap((entry) => entry.hooks.map((h) => `${hook} ${h.command}`)));
+  assert.deepEqual(installed, claudeHooks.map(([hook, kind]) => `${hook} /usr/local/bin/nexus-claude-hook ${kind}`));
+});
+
+test("agent-setup CLI flags accept --out alongside --dry-run and --leave-out and refuse an empty --out", () => {
+  assert.deepEqual(parseAgentSetupArgs(["--out", "/etc/nexus/agent-setup.json", "--dry-run", "--leave-out", "skill:drafts"]), {
+    dryRun: true,
+    out: "/etc/nexus/agent-setup.json",
+    leaveOut: [{ kind: "skill", name: "drafts", why: "left out on the command line" }],
+  });
+  assert.deepEqual(parseAgentSetupArgs([]), { dryRun: false, leaveOut: [] });
+  assert.throws(() => parseAgentSetupArgs(["--out", ""]), /--out takes a file path/);
+  assert.throws(() => parseAgentSetupArgs(["--out", "   "]), /--out takes a file path/);
+});
+
+test("writeCapturedSetup writes outside the repository with --out, respects --dry-run, and leaves the repo manifest untouched", async (t) => {
+  const dir = await tempDir("agent-setup-out-", t);
+  const recipe = await loadImageRecipe();
+  const out = join(dir, "nested", "agent-setup.json");
+  const first = formatAgentSetup(parseAgentSetup(json(small)));
+  const second = formatAgentSetup(parseAgentSetup(json({
+    ...small,
+    pi: { ...small.pi, packages: [{ kind: "npm", name: "@me/pi-ask", version: "0.0.17" }] },
+  })));
+
+  const dry = await writeCapturedSetup(first, recipe, { out, dryRun: true, cwd: dir });
+  assert.equal(dry.written, false);
+  assert.equal(dry.before, null);
+  assert.match(dry.message, new RegExp(`^Would write ${out.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, which makes the image ${dry.after}\\. Dry run: wrote nothing\\.\n$`));
+  await assert.rejects(readFile(out, "utf8"), { code: "ENOENT" });
+
+  const created = await writeCapturedSetup(first, recipe, { out, cwd: dir });
+  assert.equal(created.written, true);
+  assert.equal(created.before, null);
+  assert.equal(created.after, dry.after);
+  assert.equal(await readFile(out, "utf8"), first);
+  assert.equal(await readFile(join(pylonRecipeDir, agentSetupManifest), "utf8"), checkedIn, "the repository manifest is untouched");
+
+  const same = await writeCapturedSetup(first, recipe, { out, cwd: dir });
+  assert.equal(same.written, false);
+  assert.equal(same.before, created.after);
+  assert.equal(same.after, created.after);
+  assert.match(same.message, /is unchanged\. The image stays /);
+
+  const dryUpdate = await writeCapturedSetup(second, recipe, { out, dryRun: true, cwd: dir });
+  assert.equal(dryUpdate.written, false);
+  assert.equal(dryUpdate.before, created.after);
+  assert.notEqual(dryUpdate.after, created.after);
+  assert.match(dryUpdate.message, new RegExp(`makes the image ${dryUpdate.after} \\(now ${created.after}\\)`));
+  assert.equal(await readFile(out, "utf8"), first, "dry run leaves the existing external file untouched");
+
+  const updated = await writeCapturedSetup(second, recipe, { out, cwd: dir });
+  assert.equal(updated.written, true);
+  assert.equal(updated.before, created.after);
+  assert.equal(updated.after, dryUpdate.after);
+  assert.equal(await readFile(out, "utf8"), second);
+  assert.match(updated.message, new RegExp(`is now ${updated.after} \\(was ${created.after}\\)`));
 });

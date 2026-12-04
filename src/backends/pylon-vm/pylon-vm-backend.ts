@@ -10,19 +10,19 @@
  * the pause that wrote it. A resume boots whatever disk the instance holds.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, readdir, readFile, rm } from "node:fs/promises";
+import { chmod, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { artifactDirectory, manifestFiles, tarCodec } from "../../image/artifacts.ts";
+import { artifactDirectory, manifestFileOf, manifestFiles, tarCodec } from "../../image/artifacts.ts";
 import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type SecretSource, type VmBackend } from "../backend.ts";
 import { JobFailure } from "../../protocol/jobs.ts";
 import { buildImage as buildPylonImage } from "../../image/build.ts";
-import { minPylonMemoryGiB, minPylonMemoryReason, requiredArtifacts, type BootInputs, type LiveSpec, type RepoInit } from "../../protocol/spawn.ts";
-import { shellQuote as q } from "../../shell.ts";
-import { type CheckpointId, type ImageId, isCheckpointId, isImageId, isTemplateId, maxPylonIdLength, type PortableArtifactId, type PylonId } from "../../ids.ts";
+import { minPylonMemoryGiB, minPylonMemoryReason, ownerBoot, requiredArtifacts, sshRefusal, type BootInputs, type LiveSpec, type RepoInit } from "../../protocol/spawn.ts";
+import { type CheckpointId, type ImageId, type TemplateId, isCheckpointId, isImageId, isTemplateId, maxPylonIdLength, type PortableArtifactId, type PylonId } from "../../ids.ts";
 import { pylonIdSchema } from "../../protocol/fields.ts";
 import { pausedSessionsSchema, type PausedSession } from "../../protocol/observations.ts";
-import { imageIdOf, type TemplateManifest } from "../../protocol/images.ts";
+import { imageIdOf, type TemplateBuildInputs, type TemplateManifest } from "../../protocol/images.ts";
+import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import * as templates from "./pylon-vm-templates.ts";
 import { publicUrls } from "../../public-urls.ts";
 import { finishRelaunch, pauseSessions, type RelaunchMark } from "../../probe/guest/session-wake.ts";
@@ -40,7 +40,8 @@ import { diskBytes } from "../../node-base/disk-bytes.ts";
 import { alive, readIdentity } from "../../pylon-vm/identity.ts";
 import { existsError, privateDirectory, readRecord } from "../../pylon-vm/storage.ts";
 import { bridgeRequestPath, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
-import { bootHooks, diskSetup, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
+import { bootHooks, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
+import { bundlePartsMissing } from "../owner-setup.ts";
 
 export interface PylonVmBackendOptions {
   /**
@@ -65,7 +66,7 @@ export interface PylonVmBackendOptions {
    * this host and authenticates upstream with this key, so the key never enters a pylon. Upstream host keys
    * are checked against knownHostsFile. Without it, a node boots only pylons whose remotes are HTTPS.
    * SSH egress is not governed by the allowlist: it reaches only the pylon's own repository and dotfiles
-   * remotes, and only to fetch from and push to them.
+   * remotes, and only to fetch from and push to them. A pylon booted with its owner's logins never gets it (sshRefusal).
    */
   gitSsh?: { privateKeyFile: string; knownHostsFile: string };
   /** The node's tailnet DNS name, which previews are published on. Each previewed service's PUBLIC_URL is on it. */
@@ -80,8 +81,57 @@ export interface PylonVmBackendOptions {
   standbyVms?: number;
 }
 
+/**
+ * The GitHub guard of a boot with its owner's logins, which only a shared install gives. A solo install's boot has none,
+ * so its requests go out as they always have. A pylon stored before boots carried the default branch gets null.
+ */
+export const githubGuardOf = (boot: Pick<BootInputs, "network">): Pick<BootSpec, "githubGuard"> =>
+  ownerBoot(boot) ? { githubGuard: { defaultBranch: boot.network.defaultBranch ?? null } } : {};
+
+/**
+ * A template build's secrets and guard. When `github` is set, the build gets the template's handed-over installation
+ * token or the node's GH_TOKEN, read before any VM boots, behind a read-only guard. Every other build gets neither.
+ */
+export function templateGithub(template: TemplateId, { github }: Pick<TemplateBuildInputs, "github">, secrets: SecretSource): Pick<BootSpec, "secrets" | "githubGuard"> {
+  if (github === undefined) return { secrets: {} };
+  const value = secrets.value(githubTokenGrant.name, template);
+  if (value === undefined) throw new JobFailure("secret-missing", `secret ${githubTokenGrant.name} is not in this node's secret file, and template ${template} clones its project's private repository with it`);
+  return { secrets: { [githubTokenGrant.name]: { hosts: [...github.hosts], value } }, githubGuard: { defaultBranch: github.defaultBranch, readOnly: true } };
+}
+
 /** How often a backend in use prunes the kept boot logs past their age. */
 const keptLogsPruneMs = 60 * 60_000;
+
+/** `file` from `from` bytes to its end, at most the last 64 KiB of that. Nothing when it is missing or shorter. */
+async function readFrom(file: string, from: number): Promise<string> {
+  const handle = await open(file, "r").catch(() => null);
+  if (handle === null) return "";
+  try {
+    const { size } = await handle.stat();
+    const start = Math.max(from, size - 64 * 1024);
+    if (start >= size) return "";
+    const { buffer, bytesRead } = await handle.read({ buffer: Buffer.alloc(size - start), position: start });
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Where a controller's log stands: its size, and the copy its last rotation left. log-rotation.ts copies a full log to
+ * `<log>.1`, a new file each time, and empties the log in place, so the copy's inode tells a rotation that the size may hide.
+ */
+interface LogMark { size: number; copy: number | null }
+const logMark = async (log: string): Promise<LogMark> => ({
+  size: await stat(log).then((s) => s.size, () => 0),
+  copy: await stat(`${log}.1`).then((s) => s.ino, () => null),
+});
+
+/** What the log gained since `mark`: past the mark, or past it in the copy and then the emptied log after a rotation. One rotation at most is followed. */
+async function appendedSince(log: string, mark: LogMark): Promise<string> {
+  const copy = await stat(`${log}.1`).then((s) => s.ino, () => null);
+  return copy === mark.copy ? readFrom(log, mark.size) : await readFrom(`${log}.1`, mark.size) + await readFrom(log, 0);
+}
 
 /** Each controller's limit, so a stuck one cannot hold the update past the control plane's 10 s wait for the probe. */
 const secretUpdateMs = 5_000;
@@ -149,6 +199,30 @@ function bootRemotes(repo: RepoInit): string[] {
     case "clone": return [repo.url];
     case "empty": return [];
   }
+}
+
+type GitSsh = PylonVmBackendOptions["gitSsh"];
+
+async function gitSshOf(subject: string, remotes: SshRemote[], gitSsh: GitSsh): Promise<BootSpec["ssh"]> {
+  if (remotes.length === 0) return null;
+  checkSshRemotes(subject, remotes);
+  const named = remotes.map((r) => `${r.host}:${r.repo}`).join(", ");
+  if (gitSsh === undefined) throw new JobFailure("secret-missing", `${subject} uses ${named} over SSH, and this node has no git SSH key`);
+  if (!existsSync(gitSsh.knownHostsFile)) throw new JobFailure("secret-missing", `${subject} uses ${named} over SSH, and this node's known_hosts file ${gitSsh.knownHostsFile} is missing`);
+  try {
+    return { privateKey: await readFile(gitSsh.privateKeyFile, "utf8"), knownHostsFile: gitSsh.knownHostsFile, remotes };
+  } catch (err) {
+    throw new JobFailure("secret-missing", `${subject} uses ${named} over SSH, and this node's git SSH key ${gitSsh.privateKeyFile} is unreadable: ${(err as Error).message}`);
+  }
+}
+
+/** A boot's SSH: the node's key for its SSH remotes, none for a person's pylon on a shared install (sshRefusal). */
+export async function bootSsh(boot: Pick<BootInputs, "pylonId" | "network" | "repo" | "dotfiles">, gitSsh: GitSsh): Promise<BootSpec["ssh"]> {
+  const https = sshRefusal(boot);
+  if (https !== null) throw new JobFailure("invalid", `${boot.pylonId}: ${https}`);
+  // A scratch pylon has no remote of its own, so a repository it creates later is reached over HTTPS only.
+  const remotes = [...bootRemotes(boot.repo), ...boot.dotfiles === undefined ? [] : [boot.dotfiles.repo]].flatMap((url) => sshRemoteOf(url) ?? []);
+  return gitSshOf(boot.pylonId, remotes, gitSsh);
 }
 
 /**
@@ -257,42 +331,32 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     return assets;
   }
 
-  async function gitSshOf(subject: string, remotes: SshRemote[]): Promise<BootSpec["ssh"]> {
-    if (remotes.length === 0) return null;
-    checkSshRemotes(subject, remotes);
-    const { gitSsh } = options;
-    const named = remotes.map((r) => `${r.host}:${r.repo}`).join(", ");
-    if (gitSsh === undefined) throw new JobFailure("secret-missing", `${subject} uses ${named} over SSH, and this node has no git SSH key`);
-    if (!existsSync(gitSsh.knownHostsFile)) throw new JobFailure("secret-missing", `${subject} uses ${named} over SSH, and this node's known_hosts file ${gitSsh.knownHostsFile} is missing`);
-    try {
-      return { privateKey: await readFile(gitSsh.privateKeyFile, "utf8"), knownHostsFile: gitSsh.knownHostsFile, remotes };
-    } catch (err) {
-      throw new JobFailure("secret-missing", `${subject} uses ${named} over SSH, and this node's git SSH key ${gitSsh.privateKeyFile} is unreadable: ${(err as Error).message}`);
-    }
-  }
-
-  /** Everything a boot applies. Built only when a VM is about to boot, because a running VM ignores boot inputs. */
-  async function bootSpec(boot: BootInputs, live: LiveSpec): Promise<BootSpec> {
+  /**
+   * Everything a boot applies. Built only when a VM is about to boot, because a running VM ignores boot inputs. `first` is a
+   * boot of a new disk. `unpacked` is a boot from a disk known to hold the owner's bundle unpacked, which is handed none of
+   * its parts: the hook only removes them again.
+   */
+  async function bootSpec(boot: BootInputs, live: LiveSpec, first: boolean, unpacked = false): Promise<BootSpec> {
     if (boot.resources.memoryGiB < minPylonMemoryGiB) {
       throw new JobFailure("invalid", `${boot.pylonId} asks for ${boot.resources.memoryGiB} GiB, but ${minPylonMemoryReason}`);
     }
     const secrets: BootSpec["secrets"] = {};
     for (const grant of boot.network.secrets) {
-      const value = options.secrets.value(grant.name);
+      const value = options.secrets.value(grant.name, boot.pylonId, grant.owner);
       if (value === undefined) throw new JobFailure("secret-missing", `secret ${grant.name} is not in this node's secret file`);
       secrets[grant.name] = { hosts: [...grant.hosts], value };
     }
-    // A scratch pylon has no remote of its own, so a repository it creates later is reached over HTTPS only.
-    const remotes = [...bootRemotes(boot.repo), ...boot.dotfiles === undefined ? [] : [boot.dotfiles.repo]].flatMap((url) => sshRemoteOf(url) ?? []);
+    const ssh = await bootSsh(boot, options.gitSsh);
     return {
       resources: { cpus: boot.resources.cpus, memoryGiB: boot.resources.memoryGiB, ...boot.resources.nestedVirtualization === true ? { nestedVirtualization: true as const } : {} },
       allowedHosts: [...boot.network.allowedHosts],
       secrets,
-      ssh: await gitSshOf(boot.pylonId, remotes),
-      files: [...live.overlay],
+      ssh,
+      files: [...live.overlay, ...unpacked ? [] : await ownerBundleParts(boot, store, first, `this node's artifact store ${options.artifacts}`)],
       hooks: bootHooks(boot),
       publicUrls: publicUrls(boot.pylonId, live.previews, options.previewHost),
       hostBridge: stateFiles(options.stateRoot).hostBridge,
+      ...githubGuardOf(boot),
     };
   }
 
@@ -312,7 +376,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         resume: [...resumeCommands],
         services: {},
       };
-      const spec = await bootSpec(boot, live);
+      const spec = await bootSpec(boot, live, true);
       const name = instanceName(boot.pylonId);
       const labels = { [imageLabel]: boot.image };
       // Try claiming a pre-booted air-gapped standby VM for matching HTTPS non-nested template starts.
@@ -430,17 +494,17 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
 
   const artifacts: ArtifactStore = {
     list: () => store.list(),
-    has: async (id) => existsSync(join(store.path(id), manifestFiles[isImageId(id) ? "image" : "template"])),
+    has: async (id) => existsSync(join(store.path(id), manifestFileOf(id))),
     manifest: (id) => store.manifest(id),
     export: (id) => store.export(id),
     // A template is a disk over its image, so its image is held until the template is published, where drop sees it.
-    async import(manifest, stream, signal) {
-      if (!isTemplateId(manifest.id)) return store.import(manifest, stream, signal);
+    async import(manifest, stream, signal, opts) {
+      if (!isTemplateId(manifest.id)) return store.import(manifest, stream, signal, opts);
       const { image } = (manifest as TemplateManifest).key;
       try {
         await holding([image], async () => {
           assetsOf(image);
-          await store.import(manifest, stream, signal);
+          await store.import(manifest, stream, signal, opts);
         });
       } finally {
         stream.destroy(); // a copy refused before it was read still holds its connection to the peer
@@ -500,6 +564,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       let booted: Inspection | null = null;
       let justBooted = false;
       let justCreated = false;
+      let partsSkipped = false;
       for (;;) {
         const instance = booted !== null && !["starting", "unavailable", "stopping"].includes(booted.status.state)
           ? booted
@@ -530,10 +595,27 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
           // if this probe dies first.
           case "stopped": case "interrupted": case "failed": {
             await refuseFixedChanges(bootInputs, instance);
-            const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live), readSidecar(pylonId)]);
+            // setupRecorded says the disk this instance last booted from held its own setup marker, which a boot writes
+            // only after every hook, the owner's setup among them, has run, so the disk holds the bundle (fixed for the
+            // pylon's life) unpacked. A checkpoint alone does not say so: a template disk is there from the create, and a
+            // pause of a boot that failed or died before its hooks keeps a disk they never ran on. Only one wake skips them,
+            // so a disk whose copy something inside the pylon removed boots again with its parts, as below.
+            const unpacked = !partsSkipped && bootInputs.ownerSetup?.bundle !== undefined && instance.status.setupRecorded === true;
+            const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live, false, unpacked), readSidecar(pylonId)]);
             const checkpoint = pausing !== undefined && instance.status.state === "stopped" ? pausing : sidecar.checkpoint;
             await writeSidecar(pylonId, { checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
-            const reply = await sandbox({ action: "start", name, boot: spec }, signal);
+            // Only what this boot appended to the log says why it failed: the log keeps the lines of earlier boots.
+            const log = instanceFiles(instanceDir(pylonId)).log;
+            const logFrom = unpacked ? await logMark(log) : null;
+            let reply: unknown;
+            try {
+              reply = await sandbox({ action: "start", name, boot: spec }, signal);
+            } catch (err) {
+              if (logFrom === null || signal.aborted || !(await appendedSince(log, logFrom)).includes(bundlePartsMissing)) throw err;
+              await controllerLog(instanceDir(pylonId))(`wake: the disk holds no unpacked copy of bundle ${bootInputs.ownerSetup!.bundle!.id}, so the boot is tried again with its parts`);
+              partsSkipped = true;
+              continue;
+            }
             booted = inspectionSchema.safeParse(reply).data ?? null;
             justBooted = true;
             continue;
@@ -627,10 +709,11 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       const { key, repo, resources } = inputs;
       if (resources.memoryGiB < minPylonMemoryGiB) throw new JobFailure("invalid", `template ${template} asks for ${resources.memoryGiB} GiB, but pylon VMs need at least ${minPylonMemoryGiB} GiB`);
       const remote = sshRemoteOf(repo.url);
+      const github = templateGithub(template, inputs, options.secrets);
       await holding([key.image], async () => templates.buildTemplate(stateRoot, sandbox, store, {
         config: { version: 1, diskGiB: resources.diskGiB, image: assetsOf(key.image), workspace: workspaceDir, setup: templateSetup(inputs), retrySetup: false, resume: [], services: {} },
-        // No secrets and no overlay during setup, so a template never holds either. No pylon owns the build, so nexus.pylon is blocked like any unlisted host.
-        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], secrets: {}, ssh: await gitSshOf(template, remote === null ? [] : [remote]), files: [], hooks: [], publicUrls: {}, hostBridge: null },
+        // No overlay during setup, and no secret but a shared install's GH_TOKEN, whose value the host swaps in, so a template holds neither. No pylon owns the build, so nexus.pylon is blocked like any unlisted host.
+        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], hooks: [], publicUrls: {}, hostBridge: null, ...github },
         manifest: { id: template, key, commit: repo.commit },
       }, signal));
       // So the first start from the template claims a booted standby, as later ones do, instead of booting cold. A template
@@ -651,17 +734,39 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       return pylonGuest(pylonId, instanceDir(pylonId), sandbox, statuses, shells);
     },
 
-    async updateSecret(secret, value, signal) {
-      const instances = await sandbox({ action: "list", kind: "instances" });
+    async updateSecret(secret, only, signal) {
       const limit = () => signal === undefined ? AbortSignal.timeout(secretUpdateMs) : AbortSignal.any([signal, AbortSignal.timeout(secretUpdateMs)]);
       // A controller whose boot did not grant the secret answers that it does not hold it, which is no failure.
-      const failures = await Promise.all(instances.filter((instance) => instance.status.state === "running").map(async ({ name }) => {
+      const update = async (name: PylonId, value: string) => {
         try {
           await sandbox({ action: "update-secret", name, secret, value }, limit());
           return [];
         } catch (err) {
-          return [{ pylonId: name as PylonId, reason: (err as Error).message }];
+          return [{ pylonId: name, reason: (err as Error).message }];
         }
+      };
+      if (only !== null) {
+        // One pylon's update reads that instance alone, as list() would: one with no control socket has no controller, so
+        // it is not running, and neither is one whose controller does not answer an inspect within 1.5 s. The value is read
+        // after the inspect, so an update that waited on it never sends a value a later update already replaced.
+        if (!pylonIdSchema.safeParse(only).success || !existsSync(instanceFiles(instanceDir(only)).socket)) return [];
+        const inspectLimit = signal === undefined ? AbortSignal.timeout(1500) : AbortSignal.any([signal, AbortSignal.timeout(1500)]);
+        let instance: Inspection | null;
+        try {
+          instance = await inspect(only, inspectLimit);
+        } catch (err) {
+          // A caller that gave up is told so, as update() tells it.
+          if (signal?.aborted) return [{ pylonId: only, reason: (err as Error).message }];
+          instance = null;
+        }
+        if (instance?.status.state !== "running") return [];
+        const value = options.secrets.value(secret, only, true);
+        return value === undefined ? [] : update(only, value);
+      }
+      const instances = await sandbox({ action: "list", kind: "instances" });
+      const failures = await Promise.all(instances.filter((instance) => instance.status.state === "running").map(async ({ name }) => {
+        const value = options.secrets.value(secret, name as PylonId, false);
+        return value === undefined ? [] : update(name as PylonId, value);
       }));
       return failures.flat();
     },

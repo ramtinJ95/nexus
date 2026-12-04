@@ -75,13 +75,13 @@
 
   <section class="section">
     <a class="multiplayer" href={multiplayerPage()}>
-      <span class="pill" style="color: var(--good); background: var(--good-wash);">Branch</span>
+      <span class="pill" style="color: var(--good); background: var(--good-wash);">Shared install</span>
       <h2>Multiplayer</h2>
       <p class="muted">
-        Main is an install for one person. The multiplayer branch makes it a shared install for a
-        team. See what changes, side by side, and follow three journeys on its own map.
+        By default Nexus runs for one person. Listing <code>people</code> turns it into a shared
+        install for a team. See what changes, side by side, and follow three journeys on its map.
       </p>
-      <span class="go">Main and multiplayer compared <span aria-hidden="true">→</span></span>
+      <span class="go">Single-person and shared installs compared <span aria-hidden="true">→</span></span>
     </a>
   </section>
 </main>

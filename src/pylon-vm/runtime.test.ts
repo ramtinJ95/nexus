@@ -1,16 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bootSchema, type Action, type BootSpec, type SandboxRecord } from "./contracts.ts";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeVm, type WritePhase } from "./fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
+import { hookFailsBoot } from "../guest-contract.ts";
 import { holdsResume, hooksThenSetup, loadKvm, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { GuestProcesses } from "./processes.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 type Status = Awaited<ReturnType<Parameters<typeof reportResume>[0]["status"]>>;
 
@@ -69,8 +70,7 @@ test("setup reruns unless the disk holds this instance's own finished setup", ()
 });
 
 test("an intent reads back as the client wrote it, and any other shape is refused", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "nexus-intent-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nexus-intent-", t);
 	const intentOf = async (intent: object) => {
 		await writeFile(join(dir, "intent.json"), JSON.stringify(intent));
 		return readIntent(dir);
@@ -83,8 +83,7 @@ test("an intent reads back as the client wrote it, and any other shape is refuse
 });
 
 test("an intent written before setup was recorded on the disk is refused", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "nexus-intent-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nexus-intent-", t);
 	for (const intent of [{ prepare: false, fresh: false }, { prepare: false, fresh: false, setupError: "Setup exited 1" }, { prepare: false, fresh: true }]) {
 		await writeFile(join(dir, "intent.json"), JSON.stringify(intent));
 		await assert.rejects(readIntent(dir), `${JSON.stringify(intent)} was accepted`);
@@ -127,6 +126,17 @@ test("a boot hook whose launch the guest never answers fails the boot at the sam
 	await assert.rejects(runHooks(processes, ["true"], 200), /^Error: Boot hook 1 of 1 did not finish within 0\.2 s, so the boot failed/);
 });
 
+test("a boot hook that exits hookFailsBoot fails the boot with its last line, and any other exit does not", async () => {
+	const exits = new Map([["1", 1], ["2", hookFailsBoot], ["3", 0]]);
+	const launched: string[] = [];
+	const processes = {
+		launch: async (hook: string) => { launched.push(hook); return String(launched.length); },
+		status: async (pid: string) => ({ pid, running: false, output: `hook ${pid} ran\nhook ${pid} says why\n`, exitCode: exits.get(pid) }),
+	} as unknown as GuestProcesses;
+	await assert.rejects(runHooks(processes, ["a", "b", "c"]), (error: Error) => error.message === "hook 2 says why");
+	assert.deepEqual(launched, ["a", "b"], "the hooks after it do not run");
+});
+
 /**
  * Hooks that each run until the test ends them with an exit code, and the order the hooks and setup started and ended
  * in. The last line a hook prints is its name.
@@ -167,7 +177,7 @@ test("a template boot's checkout starts once every boot hook but the last ends, 
 	assert.deepEqual(h.events.slice(-2), ["end after", "end setup"]);
 });
 
-test("any other setup starts once every boot hook ends", async () => {
+test("any other setup starts once every boot hook ends, and a hook that fails the boot fails it without waiting on a checkout beside it", async () => {
 	const sequential = heldHooks();
 	const boot = hooksThenSetup(sequential.processes, ["dotfiles", "after"], sequential.setup, false);
 	await sequential.end("dotfiles");
@@ -175,6 +185,14 @@ test("any other setup starts once every boot hook ends", async () => {
 	sequential.finishSetup();
 	await boot;
 	assert.deepEqual(sequential.events, ["start dotfiles", "end dotfiles", "start after", "end after", "start setup", "end setup"]);
+
+	const failing = heldHooks();
+	const failed = hooksThenSetup(failing.processes, ["dotfiles", "after"], failing.setup, true);
+	const rejected = assert.rejects(failed, (error: Error) => error.message === "after", "the boot fails with the hook's last line while the checkout still runs");
+	await failing.end("dotfiles");
+	await failing.end("after", hookFailsBoot);
+	await rejected;
+	assert.equal(failing.events.at(-1), "end after");
 });
 
 test("a boot hook's number counts every hook of the boot, also in a later run of the rest", async (t) => {
@@ -193,6 +211,7 @@ test("a repo holds a resume when .nexus/resume reads, holds none when the guest 
 	assert.equal(await holdsResume(vm(async (path) => { throw new Error(`failed to read guest file '${path}': file_read_failed: FileNotFound`); }), "/workspace", signal), false);
 	assert.equal(await holdsResume(vm(async () => { throw new Error("file_read_failed: IsDir"); }), "/workspace", signal), true);
 });
+
 test("the serial console keeps the guest's console and QEMU's own lines, and drops every other debug line", () => {
 	const lines: string[] = [];
 	const log = serialConsole((line) => lines.push(line));
@@ -205,8 +224,7 @@ test("the serial console keeps the guest's console and QEMU's own lines, and dro
 
 /** A running instance on a fake VM whose file writes to paths `holds` names hold in `phase`. */
 async function runningOnAFakeVm(t: { after(fn: () => Promise<void>): void }, holds: RegExp, phase: WritePhase, fails?: (cmd: string) => boolean, hangs?: (cmd: string) => boolean) {
-	const dir = await mkdtemp(join(tmpdir(), "runtime-stop-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("runtime-stop-", t);
 	const fake = fakeVm((path) => (holds.test(path) ? phase : undefined), fails, hangs);
 	const record = { name: "pylon-a", createdAt: "2027-01-01T00:00:00.000Z", config: { diskGiB: 8, workspace: "/workspace" } } as SandboxRecord;
 	const spec = { resources: { cpus: 2, memoryGiB: 4 } } as BootSpec;
@@ -300,6 +318,14 @@ test("a stop under a command's kill write that holds the file slot closes the VM
 const reading = (vm: Parameters<typeof execute>[0], count: number, timeoutMs = 10000) =>
 	Array.from({ length: count }, (_, i) => execute(vm, `head -c 65537 /tmp/${i}`, "/", timeoutMs));
 
+/** Waits, in real time, until `count` reads have reached the guest, so each one's deadline is set before a mocked clock moves. */
+async function reached(fake: { commands: string[] }, count: number) {
+	for (const hang = performance.now() + 60_000; fake.commands.filter((cmd) => cmd.startsWith("head -c")).length < count;) {
+		assert.ok(performance.now() < hang, "60 s of real time only ends a hang");
+		await new Promise((resolve) => setImmediate(resolve));
+	}
+}
+
 test("reads queued behind a file write take at most 48 of the guest's 64 command slots, and the rest wait for one", async (t) => {
 	const { fake, runtime } = await runningOnAFakeVm(t, staged, "answering");
 	const writing = runtime.handle(writeFiles);
@@ -346,7 +372,12 @@ test("a stop refuses the reads still waiting for a command slot, so they never t
 test("a stop checkpoints although reads whose waits ran out still hold command slots the guest never answered", async (t) => {
 	const { dir, fake, runtime } = await runningOnAFakeVm(t, /^$/, "queued", undefined, (cmd) => cmd.startsWith("head -c"));
 	// Each read's wait ends 10 s after its 0 s timeout.
-	const reads = await Promise.allSettled(reading(fake.vm, 64, 0));
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+	const waiting = reading(fake.vm, 64, 0);
+	await reached(fake, 48);
+	t.mock.timers.tick(10000);
+	const reads = await Promise.allSettled(waiting);
+	t.mock.timers.reset();
 	assert.ok(reads.every((read) => read.status === "rejected"), "the guest answered none of them");
 	assert.equal(((await runtime.stop()) as { state: string }).state, "stopped");
 	assert.deepEqual(fake.refused, [], "the stop's own commands found room");
@@ -357,13 +388,21 @@ test("a stop checkpoints although reads whose waits ran out still hold command s
 test("a guest whose commands got no answer three times in a row reports it is not answering, until a command is answered", async (t) => {
 	const { fake, runtime } = await runningOnAFakeVm(t, /^$/, "queued", undefined, (cmd) => cmd.startsWith("head -c") || cmd.includes("/environ"));
 	const inspect = async () => ((await runtime.handle({ action: "inspect", name: "pylon-a" } as Action)) as { status: { notAnswering?: { since: string; timeouts: number } } }).status;
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 	const started = Date.now();
-	for (const read of await Promise.allSettled(reading(fake.vm, 2, 0))) assert.equal(read.status, "rejected");
+	const two = reading(fake.vm, 2, 0);
+	await reached(fake, 2);
+	t.mock.timers.tick(10000);
+	for (const read of await Promise.allSettled(two)) assert.equal(read.status, "rejected");
 	assert.equal((await inspect()).notAnswering, undefined, "two timeouts are not yet a guest that does not answer");
-	await assert.rejects(reading(fake.vm, 1, 0)[0]!, /got no answer/);
+	const third = assert.rejects(reading(fake.vm, 1, 0)[0]!, /got no answer/);
+	await reached(fake, 3);
+	t.mock.timers.tick(10000);
+	await third;
 	const { notAnswering } = await inspect();
 	assert.ok(notAnswering !== undefined && notAnswering.timeouts === 3, `the status says the guest is not answering: ${JSON.stringify(notAnswering)}`);
 	assert.ok(Math.abs(Date.parse(notAnswering.since) - started) < 1000, "since the first of them started");
+	t.mock.timers.reset();
 	fake.answer();
 	await delay(50);
 	assert.deepEqual((await inspect()).notAnswering, notAnswering, "late answers and the kill's own answer do not clear it");
@@ -486,8 +525,7 @@ test("sandboxOptionsFor omits QEMU-only flags for krun and enables quiet fast bo
 });
 
 test("qcow2VirtualSizeBytes and rootfsOptionsFor skip redundant resize when resumed disk already meets diskGiB", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "qcow2-size-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("qcow2-size-", t);
 	const disk = join(dir, "disk.qcow2");
 	const header = Buffer.alloc(64);
 	header.write("QFI\xfb", 0, "latin1");

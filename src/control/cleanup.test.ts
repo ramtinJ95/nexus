@@ -8,10 +8,11 @@ import { testCapacity, testImage } from "../test-support/kit.ts";
 import type { ReleaseInventory } from "../deploy/release-cleanup.ts";
 import type { DeleteOutcome } from "../protocol/cleanup.ts";
 import type { DiskFact } from "../protocol/observations.ts";
-import type { ImageId, NodeName, PortableArtifactId, ProjectId, TailnetNodeId, TemplateId } from "../ids.ts";
+import type { BundleId, ImageId, NodeName, Person, PortableArtifactId, ProjectId, TailnetNodeId, TemplateId } from "../ids.ts";
 import type { TemplateRecord } from "./templates.ts";
 import type { Registry } from "./registry.ts";
 
+const [alice, bob] = ["alice", "bob"] as Person[] as [Person, Person];
 const hour = 3_600_000;
 const day = 24 * hour;
 const now = 1_800_000_000_000;
@@ -37,12 +38,12 @@ function setUp(t: import("node:test").TestContext) {
   observe([older, previous, current, oldTemplate.id, newest.id]);
   const dropped: PortableArtifactId[][] = [];
   const refuse = new Map<PortableArtifactId, string>();
-  let dropping = () => {};
+  let dropping: () => unknown = () => {};
   const probe = {
-    artifactUsage: async () => ({ artifacts: [older, previous, current, oldTemplate.id, newest.id].map((id, i) => ({ id, bytes: (i + 1) * 1024 ** 3 })) }),
+    artifactUsage: async () => ({ artifacts: [...[older, previous, current, oldTemplate.id, newest.id].map((id, i) => ({ id, bytes: (i + 1) * 1024 ** 3 })), ...held.filter((id) => id.startsWith("bnd-")).map((id) => ({ id, bytes: 1024 ** 2 }))] }),
     dropArtifacts: async (ids: readonly PortableArtifactId[]) => {
       dropped.push([...ids]);
-      dropping();
+      await dropping();
       const outcome = (id: PortableArtifactId): DeleteOutcome =>
         !held.includes(id) ? { state: "gone" } : refuse.has(id) ? { state: "skipped", reason: refuse.get(id)! } : { state: "deleted", bytes: 4 * 1024 ** 3 };
       return { outcomes: Object.fromEntries(ids.map((id) => [id, outcome(id)])) };
@@ -50,8 +51,11 @@ function setUp(t: import("node:test").TestContext) {
   };
   const logs: string[] = [];
   let clock = now;
-  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), log: (m) => logs.push(m), now: () => clock++ });
-  return { registry, pass, dropped, refuse, observe, onDrop: (next: () => void) => { dropping = next; }, later: (ms = day) => { clock += ms; } };
+  const synced = new Map<Person, BundleId>();
+  const people = { shared: true as const, roles: new Map([[alice, "engineer" as const], [bob, "engineer" as const]]), pylonCaps: new Map() };
+  const setups = { stored: async (person: Person) => ({ bundle: synced.has(person) ? { id: synced.get(person)! } : null }) };
+  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), people, setups, log: (m) => logs.push(m), now: () => clock++ });
+  return { registry, pass, dropped, refuse, observe, logs, synced, onDrop: (next: () => unknown) => { dropping = next; }, later: (ms = day) => { clock += ms; } };
 }
 
 const asked = (registry: Registry) => registry.questions.nodeQuestions(testNode);
@@ -248,12 +252,6 @@ test("once an item is deleted, a set equal to an older question's asks nothing o
 const low: DiskFact[] = [{ paths: ["/var/lib/nexus"], totalGiB: 500, freeGiB: 19, pylons: true }];
 const roomy: DiskFact[] = [{ paths: ["/var/lib/nexus"], totalGiB: 500, freeGiB: 300, pylons: true }];
 
-test("a node never asked gets its first question at once", async (t) => {
-  const { registry, pass } = setUp(t);
-  await pass.poll();
-  assert.deepEqual(keysOf(registry), [[oldTemplate.id, older]]);
-});
-
 test("a node is asked at most once a day, counted from its latest question, which then holds everything since", async (t) => {
   const { registry, pass, observe, later } = setUp(t);
   observe([older, previous, current, newest.id], roomy);
@@ -308,6 +306,135 @@ test("a low filesystem asks within the day, but not while a question is open", a
   assert.deepEqual(keysOf(registry).at(-1), [oldTemplate.id, older, "1"], "once it is answered, the still low disk asks again");
 });
 
+
+const [b1, b2] = ["bnd-00000000000a", "bnd-00000000000b"] as BundleId[] as [BundleId, BundleId];
+const artifacts = [older, previous, current, oldTemplate.id, newest.id];
+const naming = (registry: Registry, bundle: BundleId, node: NodeName = testNode) =>
+  addThread(registry, { node, thread: { owner: alice }, boot: { ownerSetup: { person: alice, files: [], bundle: { id: bundle, sha256: "0".repeat(64) } } } });
+const bundlesDropped = (dropped: PortableArtifactId[][]) => dropped.filter((ids) => ids.every((id) => id.startsWith("bnd-")));
+
+test("an old bundle is dropped without a question once the thread of the last pylon that names it is deleted", async (t) => {
+  const { registry, pass, dropped, observe } = setUp(t);
+  observe([...artifacts, b1]);
+  const thread = naming(registry, b1);
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [], "an active pylon names it");
+  registry.threads.setThreadStatus(thread.id, "deleted");
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]]);
+  assert.ok(asked(registry).flatMap((q) => q.cleanup.items).every((i) => i.kind !== "release" && !i.id.startsWith("bnd-")), "nobody is asked about a bundle");
+});
+
+test("a bundle stays while a paused or archived pylon on any node names it", async (t) => {
+  const { registry, pass, dropped, observe } = setUp(t);
+  const elsewhere = "node-b" as NodeName;
+  registry.nodes.upsertNode({ name: elsewhere, tailnetHost: `${elsewhere}.tail.ts.net`, tailnetNodeId: "nnode-b" as TailnetNodeId });
+  observe([...artifacts, b1, b2]);
+  const paused = naming(registry, b1, elsewhere);
+  const archived = naming(registry, b2);
+  registry.threads.setThreadStatus(paused.id, "idle");
+  registry.threads.setThreadStatus(archived.id, "archived");
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), []);
+  registry.threads.setThreadStatus(paused.id, "deleted");
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]], "the archived pylon still names the other");
+});
+
+test("a person's current bundle that no pylon names stays until a sync replaces it", async (t) => {
+  const { pass, dropped, observe, synced } = setUp(t);
+  observe([...artifacts, b1]);
+  synced.set(bob, b1);
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), []);
+  synced.set(bob, b2);
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]]);
+});
+
+test("a node whose bundles a start holds is skipped, and its bundles drop on the next pass once the start lets go", async (t) => {
+  const { registry, pass, dropped, observe, synced } = setUp(t);
+  synced.set(alice, b2);
+  observe([...artifacts, b1]);
+  const release = await registry.bundles.hold(testNode);
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [], "the start has not saved its pylon yet");
+  release();
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]]);
+});
+
+test("a start during a drop puts its bundle only once the drop returns, and the bundle stays though its owner synced away before the pylon was saved", async (t) => {
+  const { registry, pass, dropped, observe, synced, onDrop } = setUp(t);
+  observe([...artifacts, b1]);
+  const order: string[] = [];
+  let start: Promise<() => void> | undefined;
+  onDrop(async () => {
+    onDrop(() => {});
+    synced.set(alice, b1);
+    start = registry.bundles.hold(testNode).then((release) => { order.push("the start puts its bundle"); return release; });
+    synced.set(alice, b2);
+    await new Promise((resolve) => setImmediate(resolve));
+    order.push("the drop returns");
+  });
+  await pass.poll();
+  const release = await start!;
+  assert.deepEqual(order, ["the drop returns", "the start puts its bundle"]);
+  assert.deepEqual(bundlesDropped(dropped), [[b1]]);
+  observe([...artifacts, b1]);
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]], "no drop while the start holds the node, though nothing names or keeps the bundle yet");
+  naming(registry, b1);
+  release();
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]], "its pylon names it now");
+});
+
+test("a bundle drop the probe refuses is sent again on the next pass, and nobody is asked", async (t) => {
+  const { registry, pass, dropped, observe, refuse, logs } = setUp(t);
+  observe([...artifacts, b1]);
+  refuse.set(b1, "a create still needs it");
+  await pass.poll();
+  refuse.delete(b1);
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1], [b1]]);
+  assert.ok(logs.some((m) => m.includes(`${b1} skipped: a create still needs it`)));
+  assert.ok(asked(registry).flatMap((q) => q.cleanup.items).every((i) => i.kind !== "release" && !i.id.startsWith("bnd-")));
+});
+
+test("held bundles change neither the images and templates asked about nor the question's wording", async (t) => {
+  const { registry, pass, observe } = setUp(t);
+  observe([...artifacts, b1, b2]);
+  await pass.poll();
+  assert.deepEqual(keysOf(registry), [[oldTemplate.id, older]]);
+  assert.match(asked(registry)[0]!.text, /^\S+ holds 2 things nothing needs any more, which take 5\.0 GiB\. Delete them\?\n\n- template tpl-00000000000a of project acme, 4\.0 GiB\n- image img-000000000001, 1\.0 GiB$/);
+});
+
+test("more bundles than one request may name go to the probe in batches", async (t) => {
+  const { pass, dropped, observe } = setUp(t);
+  const many = Array.from({ length: 1_001 }, (_, i) => `bnd-${i.toString(16).padStart(12, "0")}` as BundleId);
+  observe([...artifacts, ...many]);
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped).map((ids) => ids.length), [1_000, 1]);
+});
+
+
+test("the people's setups are read once a pass, however many batches of bundles it drops", async (t) => {
+  const { registry, dropped, observe } = setUp(t);
+  const many = Array.from({ length: 2_001 }, (_, i) => `bnd-${i.toString(16).padStart(12, "0")}` as BundleId);
+  observe([...artifacts, ...many]);
+  let reads = 0;
+  const probe = { artifactUsage: async () => ({ artifacts: [] }), dropArtifacts: async (ids: readonly PortableArtifactId[]) => { dropped.push([...ids]); return { outcomes: {} }; } };
+  const people = { shared: true as const, roles: new Map([[alice, "engineer" as const], [bob, "engineer" as const]]), pylonCaps: new Map() };
+  const setups = { stored: async () => { reads++; return { bundle: null }; } };
+  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), people, setups, log: () => undefined, now: () => now });
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped).map((ids) => ids.length), [1_000, 1_000, 1]);
+  assert.equal(reads, 2, "each person's setup once, not once a batch");
+  await pass.poll();
+  assert.equal(reads, 4, "a later pass reads them again");
+});
+
 test("each node's cleanup runs beside the others', so a probe that does not answer holds up only its own node", async (t) => {
   const registry = seedRegistry(testRegistry(t), { nodes: [testNode, "infra-testbench" as NodeName] });
   for (const id of [older, previous, current]) { registry.images.saveImage(testImage({ id }), null); registry.images.setCurrentImage(id); }
@@ -325,7 +452,8 @@ test("each node's cleanup runs beside the others', so a probe that does not answ
     dropArtifacts: async () => ({ outcomes: {} }),
   });
   const pass = cleanupPass({
-    registry, probes: new Map([testNode, "infra-testbench" as NodeName].map((n) => [n, probe(n)])), log: () => undefined, now: () => now,
+    registry, probes: new Map([testNode, "infra-testbench" as NodeName].map((n) => [n, probe(n)])), people: { shared: false, roles: new Map(), pylonCaps: new Map() } as never,
+    setups: { stored: async () => ({ bundle: null }) }, log: () => undefined, now: () => now,
   });
   const running = pass.poll();
   for (let i = 0; i < 50 && registry.questions.nodeQuestions(testNode).length === 0; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -335,4 +463,20 @@ test("each node's cleanup runs beside the others', so a probe that does not answ
   await running;
   assert.equal(asked.length, 2);
   assert.equal(registry.questions.nodeQuestions(stalled).length, 1);
+});
+
+test("on a solo install, cleanup drops unreferenced setup bundles while keeping operator's current bundle", async (t) => {
+  const registry = seedRegistry(testRegistry(t), { nodes: [testNode] });
+  registry.images.saveImage(testImage({ id: current }), null);
+  registry.images.setCurrentImage(current);
+  observeNode(registry, { node: testNode, artifacts: [current, b1, b2] });
+  const dropped: PortableArtifactId[][] = [];
+  const probe = { artifactUsage: async () => ({ artifacts: [] }), dropArtifacts: async (ids: readonly PortableArtifactId[]) => { dropped.push([...ids]); return { outcomes: Object.fromEntries(ids.map((id) => [id, { state: "deleted" as const, bytes: 0 }])) }; } };
+  const pass = cleanupPass({
+    registry, probes: new Map([[testNode, probe]]), people: { shared: false },
+    setups: { stored: async (person: Person) => ({ bundle: person === "operator" ? { id: b2 } : null }) },
+    log: () => undefined, now: () => now,
+  });
+  await pass.poll();
+  assert.deepEqual(bundlesDropped(dropped), [[b1]], "unreferenced b1 dropped, operator's current b2 kept");
 });

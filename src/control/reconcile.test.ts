@@ -46,8 +46,8 @@ const fresh: PylonSource & { kind: "fresh" } = { kind: "fresh", preSetup: null }
 const fromTemplate: PylonSource & { kind: "template" } = { kind: "template", template };
 const spawn = (source: PylonSource): PlanStep => ({ kind: "submit", job: { kind: "spawn", pylonId, boot: { ...boot, source }, live, liveHash } });
 const spawnForReading = (source: PylonSource): PlanStep => ({ kind: "submit", job: { kind: "spawn", pylonId, boot: { ...boot, source }, live, liveHash, relaunch: false }, uncounted: true });
-const asking = (names: readonly string[]): Omit<BootInputs, "source"> => ({ ...boot, network: { allowedHosts: [], secrets: names.map((name) => ({ name, hosts: ["api.example.com"] })) } });
-const spawnAsking = (names: readonly string[], source: PylonSource): PlanStep => ({ kind: "submit", job: { kind: "spawn", pylonId, boot: { ...asking(names), source }, live, liveHash } });
+const asking = (names: readonly string[], owner = false): Omit<BootInputs, "source"> => ({ ...boot, network: { allowedHosts: [], secrets: names.map((name) => ({ name, hosts: ["api.example.com"], ...owner ? { owner: true as const } : {} })) } });
+const spawnAsking = (names: readonly string[], source: PylonSource, owner = false): PlanStep => ({ kind: "submit", job: { kind: "spawn", pylonId, boot: { ...asking(names, owner), source }, live, liveHash } });
 const pause: PlanStep = { kind: "submit", job: { kind: "pause", pylonId, checkpoint: nextCheckpoint } };
 const del: PlanStep = { kind: "submit", job: { kind: "delete", pylonId } };
 const gaveUpDeleting = (code: JobErrorCode) => `gave up deleting after 5 failed attempts, the last with ${code}: the probe's ${code} message. It is tried again every 10 min`;
@@ -84,7 +84,7 @@ interface Row {
   /** Why the node has no memory to boot the pylon. */
   noRoom?: string;
   /** The secrets the boot asks for, and the secrets the node holds. */
-  secrets?: { asked: readonly string[]; holds: readonly string[] };
+  secrets?: { asked: readonly string[]; holds: readonly string[]; owner?: true };
 }
 
 const none: Attempts = [0, null, null];
@@ -185,6 +185,7 @@ const rows: Record<string, Row> = {
   "a running pylon with an older liveHash waits for a probe that has not got its held secret": { desired: "running", observed: running("hash-old" as LiveHash), inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: [chatgptTokenGrant.name], holds: [] }, expect: held("held-secret") },
   "a running pylon with a matching liveHash is done, whether or not its probe has its held secret": { desired: "running", observed: running(liveHash), inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: [chatgptTokenGrant.name], holds: [] }, expect: done },
   "a pylon whose probe has not got its held secret still pauses": { desired: "paused", observed: running(liveHash), inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: [chatgptTokenGrant.name], holds: [] }, expect: pause },
+  "an owner's grant of a held secret's name boots on a probe that holds none for the node": { desired: "running", observed: "absent", inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: [chatgptTokenGrant.name], holds: [], owner: true }, expect: spawnAsking([chatgptTokenGrant.name], fresh, true) },
   "a boot asking only for a file secret boots, and the probe judges it": { desired: "running", observed: "absent", inFlight: null, attempts: none, online: true, present: imageOnly, secrets: { asked: ["GH_TOKEN"], holds: [] }, expect: spawnAsking(["GH_TOKEN"], fresh) },
 };
 
@@ -193,7 +194,7 @@ function input(row: Row): PlanInput {
   const attempt = lastCode === null ? null : { at: now - failedAgo!, code: lastCode, message: `the probe's ${lastCode} message`, ...job === undefined ? {} : { job } };
   return {
     pylonId, node, live, liveHash, nextCheckpoint,
-    boot: asking(row.secrets?.asked ?? []),
+    boot: asking(row.secrets?.asked ?? [], row.secrets?.owner === true),
     nodeOnline: row.online,
     desired: row.desired,
     firstBoot: row.firstBoot ?? fresh,
@@ -220,6 +221,21 @@ for (const [name, row] of Object.entries(rows)) {
     assert.equal(asked, boots ? 1 : 0, "only a step that boots asks for the node's room");
   });
 }
+
+test("planPylon: a boot whose owner has a bundle the node has not listed yet spawns, since its start put it there and the backend checks it", () => {
+  const owned = { ...boot, ownerSetup: { person: "alice@example.com", files: [], bundle: { id: "bnd-0123456789ab" as const, sha256: "b".repeat(64) } } };
+  const row = rows["absent boots from the template"]!;
+  assert.deepEqual(planPylon({ ...input(row), boot: owned }, now), { kind: "submit", job: { kind: "spawn", pylonId, boot: { ...owned, source: fromTemplate }, live, liveHash } });
+  assert.deepEqual(requiredArtifacts({ ...owned, source: fromTemplate }), [image, template, "bnd-0123456789ab"], "the backend holds the bundle while it creates the pylon");
+  assert.deepEqual(requiredArtifacts({ ...owned, source: { kind: "resume", checkpoint: lastCheckpoint } }), [image], "a wake boots the copy its disk unpacked");
+});
+
+test("planPylon: a pylon the failure judgment moved fetches its owner's bundle from the node it failed on, with the sha256 its boot keeps", () => {
+  const bundle = "bnd-0123456789ab" as const;
+  const owned = { ...boot, ownerSetup: { person: "alice@example.com", files: [], bundle: { id: bundle, sha256: "b".repeat(64) } } };
+  const row = rows["absent boots from the template"]!;
+  assert.deepEqual(planPylon({ ...input(row), boot: owned, holders: (id) => id === bundle ? [peer] : [] }, now), { kind: "submit", job: { kind: "fetch-artifact", artifact: bundle, from: peer, sha256: "b".repeat(64) } });
+});
 
 test("backoffMs follows 5 s, 15 s, 45 s, 2 min, 2 min", () => {
   assert.deepEqual([1, 2, 3, 4, 5, 6].map(backoffMs), [5_000, 15_000, 45_000, 120_000, 120_000, 120_000]);
@@ -593,39 +609,4 @@ test("ingest: job events and preview hits", () => {
 test("ingest: a preview hit for a pylon the registry does not know writes nothing, not even activity", () => {
   const stranger = "pylon-x" as PylonId;
   assert.deepEqual(ingest({ type: "preview-hit", pylonId: stranger, service: "web", at: "2027-01-01T00:00:05Z", login: null }, node, knows(), now), []);
-});
-
-/** desiredPhase as reconcile.ts had it at 2739948, when ActivityFacts carried the archive's facts, kept as the proof's baseline. */
-function desiredPhaseAt2739948(a: ActivityFacts & ArchiveFacts, now: number): DesiredPhase {
-  if (a.status === "deleted") return "deleted";
-  if (a.status === "archived") {
-    return a.archivedAt !== undefined && now - a.archivedAt >= archivedDiskMs && diskKept(a) === null ? "deleted"
-      : a.readingUsage === true ? "reading" : "paused";
-  }
-  const busy = a.agentTurnRunning || (a.sessionActiveUntil ?? 0) > now || (a.awaitedUntil ?? 0) > now
-    || now - a.lastAgentActivityAt < idlePolicy.agentIdleMs
-    || now - a.lastHumanActivityAt < idlePolicy.humanIdleMs;
-  return busy ? "running" : "paused";
-}
-
-test("desiredPhase gives every fixture of activity and archive facts the phase it gave before the archive's facts left ActivityFacts", () => {
-  const at = 3 * archivedDiskMs;
-  const optional = <K extends keyof ArchiveFacts | keyof ActivityFacts>(key: K, ...values: unknown[]) => [{}, ...values.map((v) => ({ [key]: v }))];
-  const axes: Partial<ActivityFacts & ArchiveFacts>[][] = [
-    [{}, { agentTurnRunning: true }],
-    optional("sessionActiveUntil", at - 1, at + 1),
-    optional("awaitedUntil", at - 1, at + 1),
-    [{}, { lastAgentActivityAt: at - idlePolicy.agentIdleMs + 1 }, { lastHumanActivityAt: at - idlePolicy.humanIdleMs + 1 }],
-    optional("archivedAt", at - archivedDiskMs + 1, at - archivedDiskMs, 0),
-    optional("readingUsage", true, false),
-    optional("usageSettledAt", 10, at),
-    optional("backedUpAt", 5, 11, at + 1),
-    optional("usageUnread", "its pylon failed"),
-    optional("settleFailure", { reason: "its pylon did not boot within 10 minutes", at: 7, count: 3 }),
-    optional("settleWaiting", "rj-firebat is offline"),
-  ];
-  const statuses = (["active", "idle", "archived", "deleted"] as const).map((status): ActivityFacts & ArchiveFacts => ({ status, agentTurnRunning: false, lastAgentActivityAt: 0, lastHumanActivityAt: 0 }));
-  const fixtures = axes.reduce<(ActivityFacts & ArchiveFacts)[]>((all, axis) => all.flatMap((f) => axis.map((v) => ({ ...f, ...v } as ActivityFacts & ArchiveFacts))), statuses);
-  assert.equal(fixtures.length, 4 * 2 * 3 * 3 * 3 * 4 * 3 * 3 * 4 * 2 * 2 * 2);
-  for (const f of fixtures) assert.equal(desiredPhase(f, at), desiredPhaseAt2739948(f, at), JSON.stringify(f));
 });

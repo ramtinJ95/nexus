@@ -12,6 +12,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
 import { startApi, type ApiOptions } from "../control/api/server.ts";
+import { loginStore } from "../control/logins.ts";
+import { ownerLogins } from "../control/owner-logins.ts";
+import { bundleDelivery, setupStore } from "../control/setups.ts";
 import { threadServices } from "../control/thread-services.ts";
 import { isDraining, turnGate } from "../control/drain.ts";
 import { noFeatures, type Features } from "../control/features.ts";
@@ -30,17 +33,30 @@ import type { UsageBackfillJob } from "../control/usage-backfill.ts";
 import type { ProjectMirror } from "../control/templates.ts";
 import { processStream } from "../process-stream.ts";
 import { tokenDigest } from "../protocol/deploy.ts";
+import { tailnet, type WhoisAnswer } from "./people.ts";
 import { call as callJson, runningPylon, tempDir, testCapacity, testImage, testObservation } from "./kit.ts";
 import type { ImageId, NodeName, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import { parseWhois, type TailnetCaller } from "../node-base/tailscaled.ts";
 import type { NodeObservation, ServiceFact } from "../protocol/observations.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { ByteStream } from "../protocol/streams.ts";
 import type { NodeHealth } from "../protocol/client.ts";
+import type { BundleManifest } from "../protocol/images.ts";
 
 export const node = "rj-firebat" as NodeName;
 export const laptop = "nLAPTOP" as TailnetNodeId;
 /** An allowed person's device that is not a deployer. */
 export const phone = "nPHONE" as TailnetNodeId;
+/** Two allowed people, each on their own device, whose whois answers people.ts holds. */
+export const alice = tailnet.alice.Node.StableID;
+export const bob = tailnet.bob.Node.StableID;
+/** The whois answer tailscaled would give for each caller people.ts knows, user fields and tags included. */
+const answers = new Map<TailnetNodeId, WhoisAnswer>(Object.values(tailnet).map((a) => [a.Node.StableID, a]));
+/** What the API's whois keeps of `id`'s answer. A device people.ts does not know answers with no user and no tags. */
+const callerOf = (id: TailnetNodeId): TailnetCaller => {
+  const { identity } = parseWhois(answers.get(id) ?? { Node: { StableID: id } });
+  return { id, ...identity };
+};
 /** The step a refusal names that lets a person's device `caller` do `what`. */
 export const admitStep = (caller: TailnetNodeId, what: string) => `. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it ${what}: sudo deploy/install.sh --admit ${caller}`;
 export const project = {
@@ -48,6 +64,9 @@ export const project = {
   resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: ["registry.npmjs.org"],
   secrets: [{ name: "STRIPE_KEY", hosts: ["api.stripe.com"] }], logins: ["chatgpt"], preSetup: null,
 };
+/** A shared install takes HTTPS git URLs only. */
+export const sharedProject = { ...project, repoUrl: "https://example.com/acme.git" };
+export const sharedDotfiles = { repo: "https://github.com/ramtin/dotfiles.git", ref: "main" };
 export const image = testImage();
 
 export const dotfiles = { repo: "git@github.com:ramtin/dotfiles.git", ref: "main" };
@@ -74,15 +93,18 @@ export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features"
   gitIdentity?: { name: string; email: string };
   /** The registry's clock. */
   clock?: () => number;
+  /** The registry file to open, as a restart of the control plane opens the one it ran on. */
+  db?: string;
 };
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
-  const { deployment, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, ...apiOptions } = options;
-  const db = join(dir, `${randomUUID()}.db`);
+  const { deployment, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), ...apiOptions } = options;
   const registry = openRegistry(db, clock);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
+  // A shared install starts a pylon only on a node whose probe said it keeps owner grants apart, as this release's does.
+  if (apiOptions.people?.shared === true) registry.threads.ingested(testObservation(node, { artifacts: [image.id], grants: { secrets: ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN"], gitSsh: true } }), []);
   let caller: TailnetNodeId | null = laptop;
   let requests = 0;
   /** Every whois waits for it, so a test can hold a request at admission, and tells `asked` it got there. */
@@ -95,7 +117,9 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const joined: JoinedNode[] = [];
   const hosts = new Map<TailnetNodeId, string>();
   const fake = fakeHarness({ onParked: (id, parked) => registry.threads.recordParked(id as ThreadId, parked) });
-  const { harness, calls } = fake;
+  const { calls } = fake;
+  // A test that brings its own harness, such as the real one, has the API and the thread services share it.
+  const harness = apiOptions.harness ?? fake.harness;
   const commands: [PylonId, PylonCommand][] = [];
   /** What the node's probe answers a guest command with. Tests replace it. */
   let answer = async (command: PylonCommand): Promise<CommandResult> => {
@@ -116,14 +140,41 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const reads: Parameters<ProjectMirror["setupInputs"]>[1][] = [];
   const wake = (n: NodeName) => { woken.push(n); };
   const mirror: ProjectMirror = { setupInputs(p, ref) { reads.push(ref); return read(p, ref); } };
+  /** Each pylon's own secret values the node's probe was handed, in order. */
+  const pylonSecrets: [PylonId, string, string][] = [];
+  /** Each bundle a start put on the node's probe, in order. Tests replace the put. */
+  const bundles: { manifest: BundleManifest; archive: Buffer }[] = [];
+  let putBundle = async (manifest: BundleManifest, archive: Buffer) => { bundles.push({ manifest, archive }); };
+  /** Each pylon whose values the node's probe was told to forget, in order. Tests replace the drop. */
+  const droppedSecrets: PylonId[] = [];
+  let dropPylonSecrets = async (pylonId: PylonId) => { droppedSecrets.push(pylonId); };
+  /** What else the node's probe does with each value it is handed, such as hold it as a real probe does. Tests replace it. */
+  let heldPylonSecret = async (_pylonId: PylonId, _name: string, _value: string) => {};
   const probes = new Map([[node, {
+    putPylonSecret: async (pylonId: PylonId, name: string, value: string) => { pylonSecrets.push([pylonId, name, value]); await heldPylonSecret(pylonId, name, value); },
+    putBundle: (manifest: BundleManifest, archive: Buffer) => putBundle(manifest, archive),
+    dropPylonSecrets: (pylonId: PylonId) => dropPylonSecrets(pylonId),
     command: (pylonId: PylonId, command: PylonCommand) => { commands.push([pylonId, command]); return answer(command); },
     stream: (pylonId: PylonId, argv: readonly string[]) => { streams.push([pylonId, argv]); return pipe(argv); },
     health: () => health(),
   }]]);
   const claude = claudeConversations({ registry, probes: apiOptions.probes ?? probes, log: (message) => { logged.push(message); } });
+  /**
+   * Each person's logins, in a directory of this API's own. On a shared install every person is signed in to Claude and
+   * GitHub, so their starts boot, unless the test brings its own store.
+   */
+  const logins = apiOptions.logins ?? loginStore(join(dir, randomUUID()));
+  if (apiOptions.people?.shared === true && apiOptions.logins === undefined) {
+    for (const person of apiOptions.people.roles.keys()) {
+      await logins.set(person, { kind: "claude", token: `sk-ant-oat01-${person}-made-up` });
+      await logins.set(person, { kind: "github", token: `ghp_${person}MadeUp`, identity: { name: person, email: person } });
+    }
+  }
+  const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
+  const owners = apiOptions.people?.shared === true ? ownerLogins({ registry, logins, setups, probes, log: (message) => { logged.push(message); } }) : undefined;
+  const bundlesDelivery = owners ?? bundleDelivery({ setups, probes });
   const services = threadServices({
-    registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? dotfiles, gitIdentity, wake, gate: turnGate(() => false),
+    registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, owners, setups, bundles: bundlesDelivery,
     queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null,
   });
   const { startThread, queue, pipeline, planning: plans } = services.api;
@@ -135,15 +186,15 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
       requests++;
       asked();
       await admitted;
-      return caller;
+      return caller === null ? null : callerOf(caller);
     },
     // infra-testbench is allowed as a node in control.json's callers would be, so a test can show the API still tells it from a person.
-    allowed: new Set([laptop, phone, "nFIREBAT" as TailnetNodeId, "nTESTBENCH" as TailnetNodeId]),
-    joins: { configured: new Set(["nFIREBAT", "nBENCH"] as TailnetNodeId[]), whois: async () => caller === null ? null : { id: caller, host: hosts.get(caller) ?? "unnamed.tail.ts.net" }, joined: (n) => { joined.push(n); } },
+    allowed: new Set([laptop, phone, alice, bob, "nFIREBAT" as TailnetNodeId, "nTESTBENCH" as TailnetNodeId]),
+    joins: { configured: new Set(["nFIREBAT", "nBENCH"] as TailnetNodeId[]), whois: async () => caller === null ? null : { ...callerOf(caller), host: hosts.get(caller) ?? "unnamed.tail.ts.net" }, joined: (n) => { joined.push(n); } },
     // The control plane runs on rj-firebat and deploys nothing unless a test says so.
     ...(deployment === null ? {} : { deployment: deployment ?? { self: "nFIREBAT" as TailnetNodeId, deployers: new Set(), keys: {} } }),
     startThread,
-    dotfiles: dots === null ? undefined : dots ?? dotfiles,
+    dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles),
     features: { ...noFeatures, reviews, cleanup, doctor, queue, pipeline, planning: plans, images: images ?? null, usageBackfill: backfill ?? null },
     gate: turnGate(() => isDraining(registry.releases.drain(), registry.now())),
     health: () => null,
@@ -155,6 +206,10 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     probes,
     previewPorts: { first: 10200, last: 10299 },
     log: (message) => { logged.push(message); },
+    logins,
+    setups,
+    // GitHub's account for a token, as GET /user names it, without asking GitHub.
+    githubIdentity: async (token) => ({ name: `Owner of ${token.slice(0, 8)}`, email: `${token.length}+${token.slice(0, 8).toLowerCase()}@users.noreply.github.com` }),
     // callAs switches who calls on a connection already open, which no real machine can, so whois is asked for every
     // request unless a test keeps its answers, and `requests` counts each.
     callerTtlMs: 0,
@@ -184,11 +239,13 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     });
   }
   return {
-    db, registry, images, queue, plans, call, raw, woken, logged, joined, hosts, calls, commands, streams, reads, fake, startThread,
+    registry, images, queue, pipeline, plans, call, raw, woken, logged, pylonSecrets, bundles, putBundle(put: typeof putBundle) { putBundle = put; }, db, droppedSecrets, dropPylonSecrets(drop: typeof dropPylonSecrets) { dropPylonSecrets = drop; }, holdPylonSecrets(hold: typeof heldPylonSecret) { heldPylonSecret = hold; }, logins, setups, owners, joined, hosts, calls, commands, streams, reads, fake, startThread,
     get api() { return api; }, get port() { return api.port; }, get httpsPort() { return api.httpsPort; }, close: () => api.close(),
     /** How many times the API asked whois: for every request, unless the test set a `callerTtlMs`. */
     requests: () => requests,
     callAs(id: TailnetNodeId | null) { caller = id; },
+    /** The whole answer the fake whois holds for the current caller. */
+    whoisAnswer: () => caller === null ? null : answers.get(caller) ?? null,
     nodeHealth(next: typeof health) { health = next; },
     /** Holds each whois from now on until `release`. `asked` settles once one is held. */
     holdWhois() {
@@ -218,11 +275,16 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   };
 }
 
-export async function withThread(t: import("node:test").TestContext, options: { gitIdentity?: { name: string; email: string }; deployment?: DeploymentOptions; reviews?: ReviewLoop; project?: typeof project; dotfiles?: typeof dotfiles | null; streamStallMs?: number; attachTiming?: AttachTiming; closeWaitMs?: number; clock?: () => number } = {}) {
-  const s = await testApi(t, options);
-  assert.equal((await s.call("POST", "/v1/projects", options.project ?? project)).status, 201);
+/** Adds the project and the kit's image, and makes that image the current one. */
+export async function seedApi(s: Pick<Awaited<ReturnType<typeof testApi>>, "call" | "registry">, added: unknown = project): Promise<void> {
+  assert.equal((await s.call("POST", "/v1/projects", added)).status, 201);
   assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
   s.registry.images.setCurrentImage(image.id as ImageId);
+}
+
+export async function withThread(t: import("node:test").TestContext, options: { gitIdentity?: { name: string; email: string }; deployment?: DeploymentOptions; reviews?: ReviewLoop; project?: typeof project; dotfiles?: typeof dotfiles | null; streamStallMs?: number; attachTiming?: AttachTiming; closeWaitMs?: number; clock?: () => number } = {}) {
+  const s = await testApi(t, options);
+  await seedApi(s, options.project ?? project);
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Fix checkout" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
   return { ...s, thread: started.body as Thread };
@@ -241,9 +303,7 @@ export function observeNode(s: Awaited<ReturnType<typeof testApi>>, name: string
 
 export async function withImage(t: import("node:test").TestContext) {
   const s = await testApi(t);
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   return s;
 }
 
@@ -358,9 +418,7 @@ export const sent = (outcome: "sent" | "queued", resumed = false): CommandResult
 
 export async function withQueue(t: import("node:test").TestContext) {
   const s = await testApi(t, { queue: true });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   const first = await s.call("POST", "/v1/threads", { project: "acme", title: "First" });
   assert.equal(first.status, 201, JSON.stringify(first.body));
   return { ...s, first: first.body as Thread };

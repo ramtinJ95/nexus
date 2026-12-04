@@ -20,8 +20,7 @@ import {
   type PortableArtifactId, type PylonId, type TemplateId,
 } from "../ids.ts";
 import { imageId, nodeNameSchema, objectAs, pylonIdField, sha256, templateId } from "./fields.ts";
-import { claudeSessionId } from "./agent-kinds.ts";
-import { maxOpenPromptChars } from "./commands.ts";
+import { claudeSessionId, maxOpenPromptChars } from "./agent-kinds.ts";
 
 /**
  * A prompted Claude Code session a fresh `spawn` starts as soon as the VM is running, overlapping launch setup with
@@ -166,7 +165,7 @@ const bootSchema = z.looseObject({
     fresh,
   ]),
   resources: unchecked<BootInputs["resources"]>(),
-  network: unchecked<BootInputs["network"]>(),
+  network: z.looseObject({ allowedHosts: unchecked<BootInputs["network"]["allowedHosts"]>(), secrets: unchecked<BootInputs["network"]["secrets"]>(), defaultBranch: nonEmpty.optional() }),
   repo: z.discriminatedUnion("kind", [
     z.looseObject({ kind: z.literal("clone"), url: nonEmpty, checkout: z.looseObject({ branch: nonEmpty, commit: nonEmpty }) }),
     z.looseObject({ kind: z.literal("empty"), branch: nonEmpty }),
@@ -199,7 +198,7 @@ const jobSchema = z.discriminatedUnion("kind", [
     artifact: z.string().pipe(z.custom<ArtifactId>(isArtifactId, "expected an artifact ID")),
     from: nodeNameSchema, sha256,
   }),
-  z.looseObject({ kind: z.literal("drop-artifact"), artifact: z.string().pipe(z.custom<PortableArtifactId>(isPortableArtifactId, "expected an image or template ID, and no job drops a checkpoint")) }),
+  z.looseObject({ kind: z.literal("drop-artifact"), artifact: z.string().pipe(z.custom<PortableArtifactId>(isPortableArtifactId, "expected an image, template or bundle ID, and no job drops a checkpoint")) }),
 ]) satisfies z.ZodType<Job>;
 
 const timestamp = z.string().min(1).refine((t) => !Number.isNaN(Date.parse(t)), "expected a timestamp");

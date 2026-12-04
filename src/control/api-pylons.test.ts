@@ -173,7 +173,7 @@ test("opening a session goes through the node's probe, defaults to Claude Code t
   assert.ok(s.woken.includes(node));
 
   s.commands.length = 0;
-  for (const body of [{ harness: "codex" }, { title: "" }, { title: "x".repeat(81) }, { resume: "bd2c2d6b" }]) {
+  for (const body of [{ harness: "nosuchagent" }, { title: "" }, { title: "x".repeat(81) }, { resume: "bd2c2d6b" }]) {
     assert.equal((await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, body)).status, 400, JSON.stringify(body));
   }
   assert.deepEqual(s.commands, [], "a bad request never reaches the probe");

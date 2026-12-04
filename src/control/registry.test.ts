@@ -25,6 +25,12 @@ import { parseRecord, transcriptStart, type ClaudeEntry } from "./claude-transcr
 import { maxEntries } from "../contract/streams.ts";
 import { runningPylon, stoppedPylon, tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 import type { WaitingAsk } from "./questions.ts";
+import { desiredPhase, idlePolicy } from "./reconcile.ts";
+import { promptFile, promptPointer } from "../protocol/commands.ts";
+import { claudeLaunchesDir } from "../../images/pylon/nexus-contract.ts";
+import { hookReport, holdTurnEnd, backgroundShellCapMs, backgroundStillRunning } from "../../images/pylon/nexus-heartbeat.ts";
+import { sessionActivityTtlMs, maxActiveSessions } from "./events.ts";
+import { nodePylons, roomLeft } from "./placement.ts";
 
 const node = "rj-firebat" as NodeName;
 const threadId = "th-1" as ThreadId;
@@ -321,7 +327,6 @@ test("a registry from before pylon retries opens with no retry under way, and a 
 
 test("a registry from a newer control plane is refused", async (t) => {
   const path = tempDb();
-  const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(path);
   db.exec("PRAGMA user_version = 99");
   db.close();
@@ -521,6 +526,13 @@ test("a node's spawning pylons are those whose submitted job is a spawn, on that
   assert.equal(registry.threads.jobSubmittedOn(peer), false, "a node with nothing submitted");
 });
 
+const withoutBoot = <P extends { bootedAt?: number }>({ bootedAt: _, ...p }: P) => p;
+/** A pylon read back from a registry the arc's boot migration upgraded, which counts every pylon it had as booted. */
+function upgraded<P extends { bootedAt?: number }>(p: P) {
+  assert.equal(typeof p.bootedAt, "number", "the upgrade counts the pylon as booted");
+  return withoutBoot(p);
+}
+
 test("a registry from before repository kinds reads every stored repo, booted or submitted, as a clone", (t) => {
   const path = tempDb();
   const first = seed(openRegistry(path));
@@ -539,8 +551,8 @@ test("a registry from before repository kinds reads every stored repo, booted or
   db.close();
 
   const registry = testRegistry(t, path);
-  assert.deepEqual(registry.threads.pylon(pylonId), spawning);
-  assert.deepEqual(registry.threads.pylon(deleting), deletion);
+  assert.deepEqual(upgraded(registry.threads.pylon(pylonId)!), withoutBoot(spawning));
+  assert.deepEqual(upgraded(registry.threads.pylon(deleting)!), withoutBoot(deletion));
 });
 
 test("a registry from before session states keeps its sessions as running in their panes, and holds each state to its fields", (t) => {
@@ -585,7 +597,7 @@ test("seen and reply timestamps migrate from null and persist without activity",
   registry.close();
   const reopened = testRegistry(t, path);
   assert.deepEqual(reopened.threads.thread(threadId), { ...thread, lastReplyAt: 2000, seenAt: 3000 });
-  assert.deepEqual(reopened.threads.pylon(pylonId), pylon);
+  assert.deepEqual(upgraded(reopened.threads.pylon(pylonId)!), withoutBoot(pylon));
 });
 
 test("a reply recorded after seen in the same millisecond is unread and has a new identity", (t) => {
@@ -694,7 +706,6 @@ test("desired release, reports and drain survive reopening the registry", () => 
 });
 
 test("Claude turn events keep a pylon awake until it ends, independently of harness activity and seen", async (t) => {
-  const { desiredPhase } = await import("./reconcile.ts");
   const registry = seeded(t, tempDb());
   const event = (sequence: number, kind: "session.turn-started" | "session.turn-ended" | "session.waiting", session = "c1") => registry.threads.reportSession(node, { sequence, pylon: pylonId, time: Date.now(), event: { kind, session } });
   event(1, "session.turn-started");
@@ -739,8 +750,6 @@ test("a prompt submitted in any of the pylon's Claudes is the person's at its ho
 });
 
 test("a worker launched with a pointer to its first prompt's file, as one too long for the command line is, did not count as the person", async (t) => {
-  const { promptFile, promptPointer } = await import("../protocol/commands.ts");
-  const { claudeLaunchesDir } = await import("../../images/pylon/nexus-contract.ts");
   const brief = "Review the pull request.\n".repeat(1_000);
   const registry = seeded(t, tempDb(), undefined, brief);
   claudeWorkerAt(registry, threadId, "started", { session: "s1" });
@@ -753,7 +762,6 @@ test("a worker launched with a pointer to its first prompt's file, as one too lo
 });
 
 test("a long message Nexus typed is still Nexus's when Claude hands its hook the message as a paste", async (t) => {
-  const { hookReport } = await import("../../images/pylon/nexus-heartbeat.ts");
   const registry = seeded(t, tempDb(), undefined, "Fix the checkout");
   const findings = `${senders.review.prefix} ${"finding ".repeat(600)}`;
   await typeIntoClaude(registry, threadId, "s1", null, "rv-1:1", findings, async () => ({ kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false }), "review");
@@ -771,7 +779,6 @@ test("a person's prompt stamped in the future by the pylon's clock counts as now
 });
 
 test("the turn Claude starts for a finished background task is no one's activity", async (t) => {
-  const { hookReport } = await import("../../images/pylon/nexus-heartbeat.ts");
   const registry = seeded(t, tempDb(), undefined, "Fix the checkout");
   const report = (sequence: number, at: number, prompt: string) => registry.threads.reportSession(node, { sequence, pylon: pylonId, time: Date.now(), event: { kind: "session.turn-started", at, session: "s1", promptSha256: hookReport("session.turn-started", { prompt }).promptSha256 } });
   report(1, 5_000, "<task-notification>\n<task-id>bmo4drl8q</task-id>\n<status>completed</status>\n<summary>Background command \"Sleep 20 seconds\" completed (exit code 0)</summary>\n</task-notification>");
@@ -781,8 +788,6 @@ test("the turn Claude starts for a finished background task is no one's activity
 });
 
 test("a lost turn end expires while heartbeats keep a long turn awake", async (t) => {
-  const { desiredPhase } = await import("./reconcile.ts");
-  const { sessionActivityTtlMs } = await import("./events.ts");
   let now = 10_000_000;
   const registry = seeded(t, tempDb(), () => now);
   let sequence = 0;
@@ -811,8 +816,6 @@ test("a lost turn end expires while heartbeats keep a long turn awake", async (t
 });
 
 test("session state is capped at sixteen, removed at end and pruned with event retention", async (t) => {
-  const { DatabaseSync } = await import("node:sqlite");
-  const { sessionActivityTtlMs, maxActiveSessions } = await import("./events.ts");
   const path = tempDb();
   let now = 10_000_000;
   const registry = seed(openRegistry(path, () => now));
@@ -840,7 +843,6 @@ test("session state is capped at sixteen, removed at end and pruned with event r
 });
 
 test("waiting survives a day without activity, and clears on end, archive or delete", async (t) => {
-  const { desiredPhase } = await import("./reconcile.ts");
   let now = 10_000_000;
   const registry = seeded(t, tempDb(), () => now);
   let sequence = 0;
@@ -950,8 +952,6 @@ test("distinct reports at the same stamp all apply, with or without IDs", () => 
 });
 
 test("a newer heartbeat resumes waiting with a fresh lease, while older or equal stamps do not", async (t) => {
-  const { desiredPhase } = await import("./reconcile.ts");
-  const { sessionActivityTtlMs } = await import("./events.ts");
   let now = 10_000_000;
   const registry = seeded(t, tempDb(), () => now);
   let sequence = 0;
@@ -986,8 +986,6 @@ test("a newer heartbeat resumes waiting with a fresh lease, while older or equal
 });
 
 test("a dialog that opens during a turn keeps the turn's lease, so the idle rules do not pause the pylon while Claude answers it itself and works on", async (t) => {
-  const { desiredPhase, idlePolicy } = await import("./reconcile.ts");
-  const { sessionActivityTtlMs } = await import("./events.ts");
   let now = 10_000_000;
   const registry = seeded(t, tempDb(), () => now);
   let sequence = 0;
@@ -1160,7 +1158,6 @@ test("a thread is working since the earliest start of its running harness turn a
 });
 
 test("a thread works while its harness turn or a live session turn runs, such as a Claude worker's", async (t) => {
-  const { sessionActivityTtlMs } = await import("./events.ts");
   let now = 10_000_000;
   const registry = seeded(t, tempDb(), () => now);
   let sequence = 0;
@@ -1210,7 +1207,6 @@ test("a turn running before turn starts were recorded has no known start", (t) =
  * listed background shells, on the test's clock, and calls `exited` once the command exits.
  */
 async function claudeHooks(registry: ReturnType<typeof seeded>, clock: { now: number }) {
-  const { holdTurnEnd, hookReport } = await import("../../images/pylon/nexus-heartbeat.ts");
   type Kind = import("../protocol/observations.ts").PylonEvent["kind"];
   let sequence = 0;
   const held: number[] = [];
@@ -1241,7 +1237,6 @@ const backgroundSubagent = { id: "ac4719df54252d254", type: "subagent", status: 
 const backgroundShell = { id: "b6fh14jr7", type: "shell", status: "running", command: "npm test" };
 
 test("a main turn that ends while a background subagent runs stays working until the turn its finish starts ends", async (t) => {
-  const { desiredPhase } = await import("./reconcile.ts");
   const clock = { now: 10_000_000 };
   const registry = seeded(t, tempDb(), () => clock.now);
   const hook = await claudeHooks(registry, clock);
@@ -1268,8 +1263,6 @@ test("a main turn that ends while a background subagent runs stays working until
 });
 
 test("a background subagent that never reports its finish expires with the session's lease, without a reply", async (t) => {
-  const { desiredPhase } = await import("./reconcile.ts");
-  const { sessionActivityTtlMs } = await import("./events.ts");
   const clock = { now: 10_000_000 };
   const registry = seeded(t, tempDb(), () => clock.now);
   const hook = await claudeHooks(registry, clock);
@@ -1303,7 +1296,6 @@ test("a late background subagent report after its session ended changes nothing"
 });
 
 test("a main turn that ends while a background command runs stays working until the turn its finish starts ends", async (t) => {
-  const { desiredPhase } = await import("./reconcile.ts");
   const clock = { now: 10_000_000 };
   const registry = seeded(t, tempDb(), () => clock.now);
   const hook = await claudeHooks(registry, clock);
@@ -1326,7 +1318,6 @@ test("a main turn that ends while a background command runs stays working until 
 });
 
 test("a background command still running at the cap, such as a dev server, ends its turn and waits, saying why", async (t) => {
-  const { backgroundShellCapMs, backgroundStillRunning } = await import("../../images/pylon/nexus-heartbeat.ts");
   const clock = { now: 10_000_000 };
   const registry = seeded(t, tempDb(), () => clock.now);
   const hook = await claudeHooks(registry, clock);
@@ -2087,7 +2078,6 @@ test("the harness threads at start are those whose agent is a conversation, less
 });
 
 test("a node's tallies and room count each of its pylons by what it holds, and a pylon placed elsewhere as an orphan", async (t) => {
-  const { nodePylons, roomLeft } = await import("./placement.ts");
   const registry = seeded(t, tempDb());
   const other = "rj-other" as NodeName;
   registry.nodes.upsertNode({ name: other, tailnetHost: "rj-other.tail.ts.net", tailnetNodeId: "nOTHER" as TailnetNodeId });
@@ -2126,7 +2116,6 @@ test("a node's tallies and room count each of its pylons by what it holds, and a
 });
 
 test("a pylon booting, stopping or deleting 30 minutes is stuck, in no tally, from when its node first showed it so or its delete was asked for, across a reopen", async () => {
-  const { nodePylons } = await import("./placement.ts");
   const path = tempDb();
   const start = Date.parse("2027-01-01T00:00:00Z");
   const clock = { now: start };

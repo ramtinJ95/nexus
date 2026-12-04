@@ -27,7 +27,9 @@ test("each layout constant is the literal it replaced", () => {
     configFiles: {
       control: "/etc/nexus/control.json",
       controlPlane: "/etc/nexus/control-plane.json",
+      controlProbeKey: "/etc/nexus/control-probe-key",
       probe: "/etc/nexus/probe.json",
+      probeKey: "/etc/nexus/probe-key",
       deployer: "/etc/nexus/deployer.json",
       secrets: "/etc/nexus/secrets.env",
       githubToken: "/etc/nexus/github-token",

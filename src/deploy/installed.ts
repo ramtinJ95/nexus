@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { checkControlPlaneFile, parseWorkerConfig, readControlPlane, type ControlPlane, type WorkerConfig } from "./control-plane.ts";
 import { controlApi } from "./worker.ts";
 import { readJson } from "../node-base/json-file.ts";
+import { readProbeKey } from "../node-base/probe-key.ts";
 import { localApiWhois } from "../node-base/tailscaled.ts";
 import { configFiles, deployerFiles, deployerLink, links, readReleaseCommit, releaseName, releasesDir, roleLinks, type LinkName } from "../node-base/node-layout.ts";
 import type { ReleaseView, Role } from "../protocol/deploy.ts";
@@ -76,17 +77,36 @@ export async function installedProblems(prefix: string, etc: string, readDesired
     problems.push({ what: `${named(at("deployer"), error)}.`, fix: correct(at("deployer")) });
   }
 
+  const probeKeys = new Map<Role, { path: string; value: string }>();
   for (const parser of releaseParsers) {
     const dir = releases.get(roleLinks[parser.role]);
     if (!roles.includes(parser.role) || dir === undefined) continue;
     const path = at(parser.file);
+    let parsed: unknown;
     try {
       const read: unknown = (await import(pathToFileURL(join(dir, parser.module)).href) as Record<string, unknown>)[parser.read];
       if (typeof read !== "function") throw new Error(`release ${basename(dir)} has no ${parser.read} in ${parser.module} to check it with`);
-      await read(path);
+      parsed = await read(path);
     } catch (error) {
       problems.push({ what: `${named(path, error)}.`, fix: correct(path) });
+      continue;
     }
+    if (typeof parsed === "object" && parsed !== null && "probeKeyFile" in parsed && typeof (parsed as { probeKeyFile?: unknown }).probeKeyFile === "string") {
+      const keyPath = (parsed as { probeKeyFile: string }).probeKeyFile;
+      try {
+        probeKeys.set(parser.role, { path: keyPath, value: await readProbeKey(keyPath) });
+      } catch (error) {
+        problems.push({ what: `${named(keyPath, error)}.`, fix: correct(keyPath) });
+      }
+    }
+  }
+  const controlKey = probeKeys.get("control");
+  const probeKey = probeKeys.get("probe");
+  if (controlKey !== undefined && probeKey !== undefined && controlKey.value !== probeKey.value) {
+    problems.push({
+      what: `${controlKey.path} and ${probeKey.path} hold different probe keys, so this machine's probe will refuse its control plane.`,
+      fix: `Copy ${controlKey.path} to ${probeKey.path} (root:nexus, mode 0640) and restart nexus-probe`,
+    });
   }
 
   if (worker === undefined || releases.size === 0) return problems;

@@ -4,7 +4,7 @@
  * rounds run out. The control plane runs the repository's checks at each round's head while the reviewer reads it, and
  * once both the approval and the checks are in, its live check when the head has a `.nexus/verify`, and, when the person
  * asked for it, lands the PR under the merge policy (policy.ts): merge, then deploy and roll back if the fleet is not
- * healthy (landing.ts).
+ * healthy (landing.ts). On a shared install the reviewer is one Claude worker on the asker's login, and nothing lands.
  *
  * The loop runs on the control plane, one pass every few seconds, from the record the registry keeps per builder. Each
  * phase's step reads what the world says now (the agents' replies, the PR, the release) and moves on only from that,
@@ -24,7 +24,7 @@ import { scopedFlight } from "../single-flight.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import { grantsClaude, type Owed } from "./owed-review.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import type { ChangedFile, GitHub, PrSnapshot, PullRequest } from "./github.ts";
+import type { ChangedFile, GitHub, GitHubLanding, PrSnapshot, PullRequest } from "./github.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Inbox } from "./inbox.ts";
 import { logOnce, type Log } from "./log-once.ts";
@@ -35,12 +35,12 @@ import type { AgentState } from "./agent-conversation.ts";
 import { prWatchMs, reviewedPr, watchedPrs, watchStopped } from "./pr-watch-model.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
-import { newThreadId, type NodeName, type ProjectId, type TailnetNodeId, type ThreadId } from "../ids.ts";
+import { newThreadId, type ProjectId, type TailnetNodeId, type ThreadId } from "../ids.ts";
 import { holdOptions, landOption } from "../contract/reviews.ts";
 import { askingHolds, isOpen, type HeldQuestion, type HoldsQuestion, type Unanswered } from "./questions.ts";
 import {
   answered, approves, behindOf, blocks, cancellable, cannotLand, changedPaths, changeOf, checkOutput, checkThread, descriptionDigest, ended, type EndedKind, findingsOf, gateAhead, gateFailure, gateRun, heldForGate, humanLabel,
-  inLanding, landable, landingVerb, liveOutput, maxRounds, personPhase, pushedHead, reviewerApproved, reviewersFindings, roundsSpent, sameBehind, secondReads, seatsFor, settled, seatsOf, verdictAt, verdictsFor, waitsOnPerson,
+  inLanding, landable, landingVerb, liveOutput, maxRounds, personPhase, pushedHead, reviewerApproved, reviewersFindings, roundsSpent, sameBehind, seatsFor, settled, seatsOf, verdictAt, verdictsFor, waitsOnPerson,
   type Behind, type GateRun, type HoldCause, type Refused, type ModelFailure, type Phase, type PhaseKind, type Review, type Round, type Seat, type SecondReviewer, type Talk, type Waiver,
 } from "./review-model.ts";
 import { landsOnItsOwn, type Project } from "./project.ts";
@@ -50,8 +50,16 @@ import type { Start } from "./start-request.ts";
 import { owedOf, servesReview, threadRole } from "./work-model.ts";
 import { builderFindings, builderNotes, fencedAnswers, nextRound, quoteRequest, reminder, reviewerRequest, type FencedAnswer } from "./prompts.ts";
 import { isOpenStatus, openStatuses } from "./reconcile.ts";
+import { landingOff, solo, type People } from "./people.ts";
+import { lineWait } from "./placement-model.ts";
 
-type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects">;
+/**
+ * A shared install's reviewer: one Claude worker, the review's only one. Only a thread's owner may start its review, so
+ * the reviewer's owner, the builder's, is the engineer who asked, and its pylon boots on their Claude login.
+ */
+const ownersReviewer = { claude: true, model: defaultClaudeModel } as const;
+
+type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
 /** How long a turn's end may run ahead of its transcript before a reply without the block counts as missing it. */
 const replyGraceMs = 60_000;
@@ -87,10 +95,15 @@ export interface ReviewDeps {
   startThread(start: Start): Promise<Thread>;
   /** The model the harness runs every thread on. */
   harnessModel: string;
-  /** The control plane's own node, for the release view, and the repository its releases come from. */
-  release: { self: string | undefined; repo: string };
-  /** Whether `caller` may land, which takes the right to deploy. A landing asks again before every merge. */
-  mayLand(caller: string): boolean;
+  /** The control plane's own node, for the release view, the repository its releases come from, and the branch it releases from. */
+  release: { self: string | undefined; repo: string; branch: string };
+  /**
+   * How a solo install lands: the writes of a merge, and whether `caller` may land, which takes the right to deploy and
+   * is asked again before every merge. A shared install has none, so no review it runs can merge.
+   */
+  lands: { github: GitHubLanding; mayLand(caller: string): boolean } | null;
+  /** A shared install's review runs one reviewer on the asker's login, and the install starts none on its own. */
+  people?: People | undefined;
   /** Tells the planner a thread's status changed, so an archived thread's pylon pauses at once. */
   wake(t: Thread): void;
   log: Log;
@@ -174,8 +187,9 @@ export function secondReviewerFor(taken: readonly string[], secrets: readonly Se
 }
 
 export function reviewLoop(deps: ReviewDeps) {
-  const { registry, github, inbox, agentState, release, log } = deps;
+  const { registry, github, inbox, agentState, release, lands, log, people = solo } = deps;
   const now = deps.now ?? Date.now;
+  const startedAt = now();
   // The failures each pass retries. Never log transport errors' text: a fetch implementation may put authorization headers in them.
   const retried = logOnce(log);
   const passes = scopedFlight(pass);
@@ -188,9 +202,11 @@ export function reviewLoop(deps: ReviewDeps) {
   /**
    * What holds a start of `r`'s new reviewer, second reviewer or gate pylon: another review's gate pylon that waits for
    * room and began before any wait of `r`'s own, so the room that frees goes to the oldest wait. Read before each start,
-   * since a step earlier in the pass may have saved a wait or ended one.
+   * since a step earlier in the pass may have saved a wait or ended one. A shared install holds no start behind another:
+   * a start there no node has room for is made, and the planner's line for memory orders it with every other.
    */
   const heldBehind = (r: Review): Behind | null => {
+    if (people.shared) return null;
     const ahead = gateAhead(registry.reviews.reviewsToStep(), r);
     return ahead === null ? null : behindOf(ahead);
   };
@@ -223,7 +239,13 @@ export function reviewLoop(deps: ReviewDeps) {
     return { ...r, phase, outbox: null, ...r.second?.kind === "claude" && { second: { ...r.second, outbox: null } } };
   };
   const toPerson = (r: Review, cause: HoldCause, ...items: (Hold | string)[]): Review => end(r, personPhase(cause, ...items));
-  const landings = landing({ registry, release, mayLand: deps.mayLand, now, toPerson });
+  const landings = landing({ registry, release, mayLand: (caller) => lands?.mayLand(caller) ?? false, now, toPerson });
+  /** Refuses a request to land on a shared install, whoever made it. */
+  const refuseLanding = () => {
+    if (lands === null) throw landingOff();
+  };
+  /** Whether a project's setting lands what its reviews approve, which no setting does on a shared install. */
+  const projectLands = (setting: Project["autoReview"]) => lands !== null && landsOnItsOwn(setting);
   const { deploys, ofReleaseRepo } = landings;
   /** A review that lands still decides whether a merge made outside it deploys. */
   const outside = (r: Review, state: PullRequest["state"] | undefined): Review | null =>
@@ -252,6 +274,8 @@ export function reviewLoop(deps: ReviewDeps) {
   /** Past every check, a review records what holds its head, then stops at approval, or lands when asked to. */
   const checked = async (r: Review): Promise<Review> => {
     const next = await recordHolds(r) ?? r;
+    // A landing asked for before the install became shared is dropped, so a merge on GitHub ends the review as merged.
+    if (lands === null) return { ...next, land: null, phase: { kind: "approved", onGitHub: true } };
     return { ...next, phase: r.land === null ? { kind: "approved" } : { kind: "merging", authorized: null } };
   };
   /** Past the check at the round's head: the live check runs where the head has a `.nexus/verify` and none ran there yet. */
@@ -336,7 +360,7 @@ export function reviewLoop(deps: ReviewDeps) {
     if (second?.kind === "none" || second?.kind === "starting") return r;
     if (second?.kind === "claude") return registry.threads.thread(second.thread)?.status === "active" ? r : { ...r, second: starting(second.rule, second.model) };
     const project = registry.projects.project(registry.threads.thread(r.builder)!.project)!;
-    const rule = project.secondReview == null ? null : secondReviewRule(project.secondReview, await github.files(r.pr.repo, r.pr.number), ofReleaseRepo(r));
+    const rule = await secondRule(project, r.pr.repo, r.pr.number);
     return rule === null ? r : { ...r, second: secondFor(rule, r.models, project.secrets) };
   };
   const withRound = (r: Review, round: Partial<Round>): Review => ({ ...r, rounds: [...r.rounds.slice(0, -1), { ...r.rounds.at(-1)!, ...round }] });
@@ -398,8 +422,9 @@ export function reviewLoop(deps: ReviewDeps) {
    * discard. The check beside the reviewer never overcommits a node. One no node has room for starts once room frees,
    * and one no node could take for another reason waits for the verdict. A live check refused waits for a node that
    * nests KVM with room. Only those two wait, so a refused check fails the step, which the next pass tries again. A
-   * wait for room alone has no deadline, so the gate's deadline counts from the start that ends it. Nor has a start
-   * another review's wait holds (`heldBehind`), whose deadline counts from when the hold ends.
+   * wait for room alone has no deadline, so the gate's deadline counts from the start that ends it, or on a shared
+   * install from when the pylon that start made leaves its node's line. Nor has a start another review's wait holds
+   * (`heldBehind`), whose deadline counts from when the hold ends.
    */
   const stepGate = async <Run extends GateRun & Refused>(r: Review, kind: "beside" | "check" | "live", run: Run, builder: Thread): Promise<
     { kind: "ended"; review: Review } | { kind: "run"; run: Run | GateRun } | { kind: "unrunnable"; thread: ThreadId; output: string } | { kind: "done"; thread: ThreadId; passed: boolean; output: string }
@@ -440,9 +465,15 @@ export function reviewLoop(deps: ReviewDeps) {
     const state = runs.step(run.thread, head);
     if (state.kind === "void") {
       runs.discard(run.thread);
-      return { kind: "run", run: { startedAt: run.startedAt, thread: null } };
+      return { kind: "run", run: { startedAt: run.room === true ? now() : run.startedAt, thread: null } };
     }
     if (state.kind === "unrunnable" || state.kind === "done") return { ...state, thread: run.thread };
+    // A pylon its node's line holds waits for room with no deadline, saying why in the line's words, and its deadline
+    // counts from when it leaves the line.
+    if (state.kind === "waiting" && state.inLine !== undefined) {
+      return { kind: "run", run: run.room === true && run.refused === state.inLine ? run : { ...run, refused: state.inLine, room: true as const } };
+    }
+    if (run.room === true) return { kind: "run", run: { startedAt: now(), thread: run.thread } };
     return { kind: "run", run };
   };
   /**
@@ -480,7 +511,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const askFor = (question: Unanswered<HoldsQuestion> | null) => {
       if (registry.reviews.isCurrentReview(r)) ask(r.builder, question);
     };
-    const askable = r.merged === null && (ended(r) ? landable(r) : landingVerb(r) === null);
+    const askable = lands !== null && r.merged === null && (ended(r) ? landable(r) : landingVerb(r) === null);
     if (!askable) {
       early.delete(r.id);
       askFor(null);
@@ -520,7 +551,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const project = registry.threads.thread(r.builder)?.project;
     const setting = project === undefined ? undefined : registry.projects.project(project)?.autoReview;
     // Only a review asked to land is landed: one the person started without --land stops at approval, as they asked.
-    if (r.land === null || setting?.mode !== "yolo" || !deps.mayLand(setting.enabledBy) || !registry.reviews.isCurrentReview(r)) return;
+    if (r.land === null || setting?.mode !== "yolo" || lands === null || !lands.mayLand(setting.enabledBy) || !registry.reviews.isCurrentReview(r)) return;
     const question = askingHolds(registry.questions.questions(r.builder), r.id, r.rounds.at(-1));
     if (question === undefined) return;
     try {
@@ -575,6 +606,36 @@ export function reviewLoop(deps: ReviewDeps) {
   }
 
   /**
+   * Null while the reviewer's pylon waits in its node's line, for memory or for its owner's cap, even while the request
+   * to it waits to be delivered, and otherwise when it left, as `r` marks it or as of now if `r` marks it in line. A
+   * pylon the planner gave up on waits in no line, whatever mark it kept. The line forms again on the planner's first
+   * pass after a restart, so a review first seen outside it counts from this control plane's start, and saves that.
+   */
+  function lineLeft(r: Review): number | null {
+    const t = registry.threads.thread(r.reviewer);
+    const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
+    if (pylon !== undefined && lineWait(registry, pylon) !== null) return null;
+    return r.lineLeft === undefined ? startedAt : r.lineLeft ?? now();
+  }
+  /** `r` with the line's mark a step saves: on a shared install's review until it ends, and on no other. */
+  function marked(r: Review): Review {
+    const { lineLeft: kept, ...rest } = r;
+    const mark = people.shared && !ended(r) ? lineLeft(r) : undefined;
+    if (mark === kept) return r;
+    return mark === undefined ? rest : { ...rest, lineLeft: mark };
+  }
+  /**
+   * When the wait for `party`'s answer counts from, or null while it does not count. On a shared install no time counts
+   * while the reviewer's pylon waits in its node's line, and outside it the wait counts, booted or not, from the later
+   * of the request and when the pylon left the line.
+   */
+  function answerFrom(r: Review, party: Party, since: number): number | null {
+    if (party !== "reviewer" || !people.shared) return since;
+    // Read again, as the planner may have marked the line while the step awaited.
+    const left = lineLeft(r);
+    return left === null ? null : Math.max(since, left);
+  }
+  /**
    * Waits on `party`. Once a turn of it ended after the loop's last message without the answer the loop needs, it gets
    * a reminder saying what is `missing`, or that the block is, and after the last reminder, or hours of silence, the
    * loop asks the person. A turn that ended because its model failed is no reminder: the same message goes again once
@@ -583,7 +644,8 @@ export function reviewLoop(deps: ReviewDeps) {
   function wait(r: Review, phase: Awaiting, party: Party, state: AgentState, missing: string | null): Review {
     const c = conversation(r, party);
     const { since, nudges, failing } = c.talk;
-    if (now() - since > answerMs) return toPerson(r, "agent", `The ${c.who} gave no answer Nexus could read within ${answerMs / 3_600_000} hours in round ${r.rounds.length}.`);
+    const from = answerFrom(r, party, since);
+    if (from !== null && now() - from > answerMs) return toPerson(r, "agent", `The ${c.who} gave no answer Nexus could read within ${answerMs / 3_600_000} hours in round ${r.rounds.length}.`);
     // Until the request goes again, `since` is before `retryAt`, and the turn that ended is the failure already counted,
     // whose end a Claude worker's transcript and its hook may each report at another time.
     if (failing !== undefined && since < failing.retryAt) return now() < failing.retryAt ? r : resend(r, party);
@@ -804,6 +866,8 @@ export function reviewLoop(deps: ReviewDeps) {
         }
         commit = snapshot.detail.mergeCommit;
       } else {
+        // A landing asked for before the install became shared stops here, short of its merge.
+        if (lands === null) return toPerson(r, "policy", { code: "loop", text: `${landingOff().message}.` });
         // A head pushed after the approval, such as a rebase on the PR watch's news of a conflict, gets its own round.
         if (snapshot.detail.head !== head) return await newHead(r, snapshot.detail.head, snapshot.detail.base, `The pull request's head moved to ${snapshot.detail.head}`);
         if (retargeted) return await newHead(r, head, snapshot.detail.base, `The pull request's base changed from ${base} to ${snapshot.detail.base}`);
@@ -832,14 +896,14 @@ export function reviewLoop(deps: ReviewDeps) {
         // nothing is authorized, so a merge of the stale head outside this review is judged as someone else's.
         if (await github.behind(r.pr.repo, snapshot.detail.base, head)) {
           if (phase.updated !== undefined && now() - phase.updated < updateGraceMs) return r;
-          if (!(await github.update(r.pr.repo, r.pr.number, head))) return rebase(review, snapshot.detail.base);
+          if (!(await lands.github.update(r.pr.repo, r.pr.number, head))) return rebase(review, snapshot.detail.base);
           reads.delete(prKey(r));
           return { ...review, phase: { kind: "merging", authorized: null, updated: now() } };
         }
         if (phase.authorized !== head) return { ...review, phase: { kind: "merging", authorized: head, ...previous !== undefined && { previous } } };
         // A release requested since the turn was taken has not run yet, so the turn goes back until it is healthy.
         if (landings.turnLost(r, previous)) return { ...review, phase: { kind: "merging", authorized: null } };
-        const merged = await github.merge(r.pr.repo, r.pr.number, head);
+        const merged = await lands.github.merge(r.pr.repo, r.pr.number, head);
         reads.delete(prKey(r));
         if (merged.kind !== "merged") {
           // GitHub may learn of a conflict only when asked to merge.
@@ -877,6 +941,9 @@ export function reviewLoop(deps: ReviewDeps) {
   }
 
   async function step(r: Review): Promise<Review> {
+    // Saved before the step awaits anything, so a pylon that leaves the line meanwhile counts from then.
+    const seen = marked(r);
+    if (seen !== r) return seen;
     // The person is asked once the holds are known, whatever the phase waits on, and a failed read only delays it.
     const ready = await askHolds(r).then((ready) => {
       retried.ok(`${r.id} holds`);
@@ -889,6 +956,8 @@ export function reviewLoop(deps: ReviewDeps) {
     // A review that waits on the person ends as a running one does once the person closes its PR or archives its
     // builder, before its label, which the person no longer needs, and one stopped at approval once its PR merged
     // outside it too. One that merged is held over its deploy, which neither settles.
+    // An approval saved before the install became shared waits for an engineer's merge on GitHub, as one made since does.
+    if (lands === null && r.phase.kind === "approved" && r.phase.onGitHub !== true) return { ...r, land: null, phase: { kind: "approved", onGitHub: true } };
     const held = r.phase.kind === "needs-person" && r.merged === null;
     if (held || r.phase.kind === "approved") {
       const status = registry.threads.thread(r.builder)?.status;
@@ -1083,6 +1152,7 @@ export function reviewLoop(deps: ReviewDeps) {
    * has told the builder of the conflict.
    */
   async function startOwed() {
+    if (people.shared) return;
     let threads: ThreadId[];
     try {
       threads = registry.threads.storedThreads({ status: ["active"] }).map((t) => t.id);
@@ -1110,7 +1180,7 @@ export function reviewLoop(deps: ReviewDeps) {
         try {
           const t = registry.threads.thread(id)!;
           const setting = registry.projects.project(t.project)!.autoReview!;
-          await begin(t, pr, { land: landsOnItsOwn(setting) ? { requestedBy: setting.enabledBy, fromProject: true } : null, auto: true, mergeable: true });
+          await begin(t, pr, { land: projectLands(setting) ? { requestedBy: setting.enabledBy, fromProject: true } : null, auto: true, mergeable: true });
           owedTries.delete(key);
           retried.ok(key);
           break;
@@ -1125,9 +1195,9 @@ export function reviewLoop(deps: ReviewDeps) {
     for (const stored of reviews) {
       let r = stored;
       try {
-        // A step that sent a message or changed phase saves before the next one acts on it.
+        // A step that sent a message, changed phase or moved the line's mark saves before the next one acts on it.
         for (let i = 0; i < 8; i++) {
-          let next = await step(r);
+          let next = marked(await step(r));
           if (next === r) break;
           let archive: Thread[] = [];
           if (next.phase.kind === "landed" && r.phase.kind !== "landed") {
@@ -1168,9 +1238,9 @@ export function reviewLoop(deps: ReviewDeps) {
     if (current === null || !waitsOnPerson(current) || current.merged !== null || (current.pr.repo === pr.repo && current.pr.number === pr.number)) return;
     const open = (registry.prWatches.prWatch(builder)?.links ?? []).some((l) => l.pr.state === "open" && l.pr.repo === current.pr.repo && l.pr.number === current.pr.number);
     if (!open) return;
-    const how = current.phase.kind === "approved" ? "is approved and lands once you land it" : "is held for you";
+    const how = current.phase.kind !== "approved" ? "is held for you" : lands === null ? "is approved for an engineer to merge on GitHub" : "is approved and lands once you land it";
     // Only what the review takes is offered: a Land where it would land, a cancel where it can be cancelled.
-    const ways = [...landable(current) ? [`land it first with nexus land ${builder}`] : [], ...cancellable(current) ? [`end it with nexus review --cancel ${builder}`] : [], "start this one with --replace to give it up"];
+    const ways = [...lands !== null && landable(current) ? [`land it first with nexus land ${builder}`] : [], ...cancellable(current) ? [`end it with nexus review --cancel ${builder}`] : [], "start this one with --replace to give it up"];
     const advice = `${ways.slice(0, -1).join(", ")}, or ${ways.at(-1)}`;
     throw new Refusal("conflict", `review ${current.id} of pull request #${current.pr.number} ${how}, and a review of #${pr.number} would take its place as ${builder}'s one review, so #${current.pr.number}'s ${landable(current) ? "approval" : "review"} would be given up. ${advice[0]!.toUpperCase()}${advice.slice(1)}`);
   }
@@ -1182,7 +1252,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const other = registry.reviews.reviews().find((r) => r.builder !== builder && r.pr.repo === repo && r.pr.number === number && !settled(r));
     if (other === undefined) return;
     const next = cancellable(other) ? `. Cancel it with nexus review --cancel ${other.builder} to start another`
-      : other.phase.kind === "approved" ? `. Land it with nexus land ${other.builder}, or start the review again from ${other.builder}`
+      : other.phase.kind === "approved" ? `. ${lands === null ? "Merge it on GitHub" : `Land it with nexus land ${other.builder}`}, or start the review again from ${other.builder}`
       : ", and a merge or deploy that has begun is seen through. It ends landed or with the person";
     throw new Refusal("conflict", `pull request #${number} is under review ${other.id} of ${other.builder}, which is ${other.phase.kind}${next}`);
   }
@@ -1203,11 +1273,11 @@ export function reviewLoop(deps: ReviewDeps) {
     const agent = registry.threads.agent(builder);
     const builderModel = agent.kind === "claude" ? agent.worker.model ?? defaultClaudeModel : deps.harnessModel;
     const project = registry.projects.project(builder.project)!;
-    const kind = reviewerFor({ claude: agent.kind === "claude", model: builderModel }, project.secrets, deps.harnessModel);
+    const kind = people.shared ? ownersReviewer : reviewerFor({ claude: agent.kind === "claude", model: builderModel }, project.secrets, deps.harnessModel);
     if ("why" in kind) throw new Refusal("conflict", kind.why);
     const models = { builder: builderModel, reviewer: kind.model };
     // A later round whose head the rule names gets a second reviewer then, which stays for every round after it.
-    const rule = project.secondReview == null ? null : secondReviewRule(project.secondReview, await github.files(repo, number), ofReleaseRepo({ pr: { repo } }));
+    const rule = await secondRule(project, repo, number);
     const brief = await deps.brief(builder).then((text) => text?.slice(0, 8_000) ?? null, (err: unknown) => {
       log(`${builder.id}: the review of pull request #${number} starts without the builder's brief, which could not be read (${(err as Error).name})`);
       return null;
@@ -1248,14 +1318,16 @@ export function reviewLoop(deps: ReviewDeps) {
    */
   const startReviewer = (builder: Thread, title: string, branch: string, model: string, claude: boolean, request: string, id?: ThreadId) => deps.startThread({
     request: { project: builder.project, title: title.slice(0, 200), near: registry.threads.pylon(builder.pylonId)!.node, branch, ...(claude ? { claude: request, model } : {}) },
-    caller: reviewerCaller, role: "reviewer", id,
+    caller: reviewerCaller, owner: builder.owner, role: "reviewer", id,
   });
   /**
    * The first reviewer's thread, under the ID its review was recorded with, unless a start that went through before a
    * crash made it. A refused start, such as of a branch the remote no longer has, holds the review for the person, and
    * one that fails otherwise, as while the harness is down, is tried each pass until `secondStartMs` after its request,
-   * `since`. A review that started on its own waits while another review's gate pylon waits for room, and its request
-   * dates from when that ends. One the person started never waits.
+   * `since`. On a shared install a start no node has room for is made, and the planner holds its boot in line, so the
+   * 30 minutes never run while it waits there. A review that started on its own waits on an install without people
+   * while another review's gate pylon waits for room, and its request dates from when that ends. One the person started
+   * never waits.
    */
   async function startFirst(r: Review, builder: Thread): Promise<Review> {
     if (registry.threads.thread(r.reviewer) === undefined) {
@@ -1278,6 +1350,9 @@ export function reviewLoop(deps: ReviewDeps) {
     const { behind: _, ...started } = r;
     return { ...started, reviewerStarted: true };
   }
+  /** The project's rule that names the PR's change for a second reviewer, which a shared install never starts. */
+  const secondRule = async (project: Project, repo: string, number: number): Promise<string | null> =>
+    people.shared || project.secondReview == null ? null : secondReviewRule(project.secondReview, await github.files(repo, number), ofReleaseRepo({ pr: { repo } }));
   /** An independent second reviewer for `rule` on the default Claude model, to start, or why none can run. */
   const secondFor = (rule: string, models: Review["models"], secrets: Project["secrets"]): SecondReviewer => {
     const model = secondReviewerFor([models.builder, models.reviewer], secrets);
@@ -1320,6 +1395,7 @@ export function reviewLoop(deps: ReviewDeps) {
     },
 
     async start(builderId: ThreadId, request: { pr?: number | undefined; rounds?: number | undefined; land: string | null; replace?: boolean | undefined }): Promise<Review> {
+      if (request.land !== null) refuseLanding();
       const builder = registry.threads.thread(builderId);
       if (builder === undefined) throw new Refusal("missing", `no thread ${builderId}`);
       if (builder.status !== "active") throw new Refusal("conflict", `thread ${builder.id} is ${builder.status}`);
@@ -1341,7 +1417,7 @@ export function reviewLoop(deps: ReviewDeps) {
      */
     async auto(t: Thread, pr: Pick<PullRequest, "repo" | "number">): Promise<void> {
       const setting = registry.projects.project(t.project)?.autoReview;
-      if (setting == null || servesReview(threadRole(registry, t))) return;
+      if (setting == null || people.shared || servesReview(threadRole(registry, t))) return;
       // Another thread on the same branch links the same PR, which has had its review, even one its builder's next replaced.
       if (registry.reviews.prReviewed(pr.repo, pr.number)) return;
       const current = registry.reviews.review(t.id);
@@ -1350,7 +1426,7 @@ export function reviewLoop(deps: ReviewDeps) {
         return;
       }
       try {
-        await begin(t, pr, { land: landsOnItsOwn(setting) ? { requestedBy: setting.enabledBy, fromProject: true } : null, auto: true });
+        await begin(t, pr, { land: projectLands(setting) ? { requestedBy: setting.enabledBy, fromProject: true } : null, auto: true });
       } catch (err) {
         if (!(err instanceof Refusal)) throw err;
         log(`${t.id}: no review started on its own for pull request #${pr.number}: ${err.message}`);
@@ -1367,6 +1443,7 @@ export function reviewLoop(deps: ReviewDeps) {
      * the reviewer's quote of what could not be checked live asks the reviewer for it first, at the same head.
      */
     land(builderId: ThreadId, requestedBy: string, head?: string, waive?: readonly string[]): Review {
+      refuseLanding();
       const r = landableAt(builderId);
       if (head !== undefined && r.rounds.at(-1)!.head !== head) throw new Refusal("conflict", `review ${r.id} of ${builderId} is at ${r.rounds.at(-1)!.head}, not ${head}, so it was not landed. Look at it again before landing it`);
       const next = pressed(r, requestedBy, waive);
@@ -1394,7 +1471,7 @@ export function reviewLoop(deps: ReviewDeps) {
       if (r === null) throw new Refusal("conflict", `thread ${builderId} has no review`);
       if (ended(r) && r.phase.kind !== "needs-person") throw new Refusal("conflict", `review ${r.id} of ${builderId} already ended ${r.phase.kind}, so there is nothing to cancel`);
       if (!cancellable(r)) throw new Refusal("conflict", `review ${r.id} of ${builderId} is ${r.phase.kind}, and a merge or deploy that has begun is seen through, so it cannot be cancelled. It ends landed or with the person`);
-      const next = end(r, { kind: "cancelled", who: "person", by });
+      const next = marked(end(r, { kind: "cancelled", who: "person", by }));
       const archive = finished(...reviewersOf(r));
       registry.reviews.saveReview(next, archive.map((t) => t.id));
       ask(r.builder, null);
@@ -1409,6 +1486,7 @@ export function reviewLoop(deps: ReviewDeps) {
    * project whose setting answered it in the person's place.
    */
   function landHolds(question: HoldsQuestion, by: TailnetNodeId, yolo?: ProjectId): HoldsQuestion {
+    refuseLanding();
     const { holds } = question;
     const r = registry.reviews.review(question.thread);
     const moved = new Refusal("conflict", `the review of ${question.thread} moved on since question ${question.id} asked about its holds at ${holds.head}, so nothing was waived. Look at it again`);

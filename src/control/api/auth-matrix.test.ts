@@ -8,7 +8,10 @@ import { request } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { tokenDigest } from "../../protocol/deploy.ts";
 import type { NodeName, TailnetNodeId } from "../../ids.ts";
-import { laptop, phone, testApi, attachTo } from "../../test-support/api-kit.ts";
+import { laptop, phone, testApi, attachTo, sharedProject, seedApi } from "../../test-support/api-kit.ts";
+import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
+import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
+import { peopleOf } from "../people.ts";
 
 const update = process.env.NEXUS_AUTH_MATRIX_UPDATE === "1";
 const file = new URL("./auth-matrix.txt", import.meta.url);
@@ -62,6 +65,12 @@ const requests: readonly (readonly [string, string, unknown?])[] = [
   ["GET", "/v1/images"], ["POST", "/v1/images", { bogus: 1 }], ["GET", "/v1/images/current"],
   ["POST", "/v1/images/build", {}], ["POST", "/v1/images/rollout", { bogus: 1 }], ["POST", "/v1/images/rollback", {}],
   ["GET", "/v1/doctor"], ["GET", "/v1/checks"], ["GET", "/v1/checks/changes"], ["POST", "/v1/checks/seen", { bogus: 1 }],
+  ["GET", "/v1/logins"], ["PUT", "/v1/logins/claude", { bogus: 1 }], ["DELETE", "/v1/logins/claude", {}], ["POST", "/v1/logins/claude", {}],
+  ["PUT", "/v1/logins/chatgpt", { token: "x" }], ["POST", "/v1/logins/chatgpt/sign-in", {}], ["PUT", "/v1/logins/chatgpt/sign-in", { bogus: 1 }], ["GET", "/v1/logins/chatgpt/sign-in"],
+  ["POST", "/v1/logins/github/sign-in", {}], ["PUT", "/v1/logins/github/sign-in", {}], ["GET", "/v1/logins/github/sign-in"],
+  ["GET", "/v1/own"], ["PUT", "/v1/own/hosts/mcp.example.com", {}], ["DELETE", "/v1/own/hosts/mcp.example.com", {}],
+  ["PUT", "/v1/own/secrets/MCP_TOKEN", { bogus: 1 }], ["DELETE", "/v1/own/secrets/MCP_TOKEN", {}], ["POST", "/v1/own", {}], ["GET", "/v1/people"],
+  ["GET", "/v1/own/setup"], ["PUT", "/v1/own/setup", { bogus: 1 }], ["PUT", "/v1/own/setup/bundle", { bogus: 1 }], ["GET", "/v1/people/alice%40example.com/setup"],
   ["GET", "/"], ["GET", "/threads/new"], ["GET", "/projects/new"], ["GET", "/usage"], ["GET", "/pipeline"], ["GET", "/cluster"], ["GET", "/health"], ["GET", "/threads/closed"], ["GET", "/threads/quiet"],
   ["GET", `/threads/${t0}`], ["GET", `/threads/${t0}/stream`], ["GET", `/v1/threads/${t0}/attach?cols=100&rows=30`], ["GET", "/nodes/nosuch"], ["GET", "/assets/nosuch.js"],
 ];
@@ -109,7 +118,40 @@ test("each caller gets the allow, deny or 404 auth-matrix.txt records for every 
     assert.ok("status" in attach, `${who} opened no terminal`);
     lines.push(`${who} attach -> ${attach.status} ${attach.body.error}`);
   }
+  lines.push(...await sharedLines(t));
   const text = `${lines.join("\n")}\n`;
   if (update) return void await writeFile(file, text);
   assert.equal(text, await readFile(file, "utf8"));
 });
+
+/**
+ * On a shared install, every request above that acts on a thread or changes a project, sent by an engineer to an
+ * admin's thread and by the admin to the engineer's, which shows who the owner and admin policies admit, and each
+ * person's own hosts and secrets and the list of people, sent by each. The admin's delete comes last, as it ends the thread.
+ */
+async function sharedLines(t: Parameters<typeof testApi>[0]): Promise<string[]> {
+  const as = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
+  let caller = as(tailnet.alice);
+  const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
+  const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller });
+  await seedApi(s, sharedProject);
+  const owned = { alice: (await s.call("POST", "/v1/threads", { project: "acme", claude: "alice's" })).body.id as string, bob: "" };
+  caller = as(tailnet.bob);
+  owned.bob = (await s.call("POST", "/v1/threads", { project: "acme", claude: "bob's" })).body.id as string;
+  const acting = requests.filter(([method, path]) => (method !== "GET" && (path.startsWith(`/v1/threads/${t0}`) || path.startsWith("/v1/projects"))) || path.startsWith("/v1/own") || path.startsWith("/v1/people"));
+  const ordered = [...acting.filter(([method, path]) => !(method === "DELETE" && path === `/v1/threads/${t0}`)), ...acting.filter(([method, path]) => method === "DELETE" && path === `/v1/threads/${t0}`)];
+  const lines: string[] = [];
+  for (const [who, other] of [["engineer", "alice"], ["admin", "bob"]] as const) {
+    caller = as(who === "engineer" ? tailnet.bob : tailnet.alice);
+    const id = owned[other];
+    const shown = (path: string) => path.replace(id, `{${other}'s thread}`);
+    const attach = await attachTo(s.port, `/v1/threads/${id}/attach?cols=100&rows=30`);
+    assert.ok("status" in attach, `${who} opened a terminal on ${other}'s thread`);
+    lines.push(`shared ${who} attach to ${other}'s thread -> ${attach.status} ${shown(attach.body.error)}`);
+    for (const [method, path, body] of ordered) {
+      const sent = path.replace(t0, id);
+      lines.push(`shared ${who} ${method} ${shown(sent)} -> ${shown(await send(s.port, method, sent, body, {}, true))}`);
+    }
+  }
+  return lines;
+}

@@ -17,6 +17,7 @@ import { nodeSummary } from "./placement.ts";
 import { releaseView } from "./releases.ts";
 import type { Registry } from "./registry.ts";
 import type { NewHealthChange } from "./health-store.ts";
+import { GithubAppStatusError } from "./github-app.ts";
 import type { TokenAnswer } from "./github.ts";
 import type { TailscaleStatus } from "../tailscale.ts";
 import type { LoopLate } from "./loop-delay.ts";
@@ -49,7 +50,11 @@ export async function runDoctor(s: DoctorSources): Promise<DoctorReport> {
     s.backupStatus().catch((err: unknown) => ({ unreadable: `${codeOf(err)} reading it` })),
     s.login().catch((err: unknown) => ({ unreadable: codeOf(err) })),
     s.certificate().catch((err: unknown): CertificateFact => ({ kind: "unreachable", hostname: "the dashboard", error: `${codeOf(err)} reading it` })),
-    s.githubToken().catch((err: unknown) => ({ kind: "unread" as const, error: codeOf(err) })),
+    s.githubToken().catch((err: unknown) => ({
+      kind: "unread" as const,
+      error: codeOf(err),
+      ...err instanceof GithubAppStatusError ? { source: err.source } : {},
+    })),
     s.tailnet().then((t) => [...t.self === null ? [] : [t.self], ...t.peers], (err: unknown) => ({ unreadable: codeOf(err) })),
   ]);
   const now = (s.clock ?? Date.now)();

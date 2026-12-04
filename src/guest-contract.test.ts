@@ -13,6 +13,7 @@ test("each name and limit equals the literal it replaced", () => {
     servicesActions: ["ensure", "list", "restart", "stop"],
     maxServiceLogLines: 500,
     execOutputMaxBytes: 65_536,
+    hookFailsBoot: 78,
     callTimeoutMs: 10_000,
     coreAttach: "hc",
     coreViewer: "([^ ]*/)?(herdr-core|hc)( attach( .*)?)?",
@@ -53,6 +54,7 @@ async function attach(t: { after: (fn: () => Promise<void>) => void }, address: 
   await writeFile(join(bin, "reply"), `a warning first\n${list}\n`);
   await writeFile(join(bin, "herdr-core"), `#!/bin/sh\nif [ "$1" = connect ]; then cat >/dev/null; exec cat ${join(bin, "reply")}; fi\necho "$PWD: $*" > ${log}\n`, { mode: 0o755 });
   await writeFile(join(bin, "setsid"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await writeFile(join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const run = spawnSync("sh", ["-c", contract.attachScript, "attach", address], { cwd: "/", env: { ...user.env, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin` }, encoding: "utf8" });
   return { exec: existsSync(log) ? readFileSync(log, "utf8").trim().replace(user.home, "~") : null, exitCode: run.status, stderr: run.stderr };
 }

@@ -1,17 +1,22 @@
 import { requestIds, type ProjectId } from "../../ids.ts";
 import type { Features } from "../features.ts";
 import { HttpError } from "../http-error.ts";
-import type { AutoReviewMode, Project } from "../project.ts";
+import { ownerGrantNote, type AutoReviewMode, type Project } from "../project.ts";
 import { editedRules } from "../standing-rules.ts";
 import { ok, created, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";
-import { anyAllowed, demand, landing } from "./access.ts";
-import { projectRoutes as routes } from "../../contract/projects.ts";
+import { adminPolicy, anyAllowed } from "./access.ts";
+import { projectRoutes as routes, type ProjectAnswer } from "../../contract/projects.ts";
 import { projectAddSchema, projectEditSchema, projectSchema } from "../../contract/projects-parse.ts";
 import { openStatuses } from "../reconcile.ts";
-
+import { sshGitUrl } from "../../protocol/spawn.ts";
 
 export function projectRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
-  const { registry } = kit;
+  const { registry, lands, shared } = kit;
+
+  function answered(project: Project): ProjectAnswer {
+    const notes = shared ? project.secrets.flatMap((grant) => ownerGrantNote(grant) ?? []) : [];
+    return notes.length === 0 ? project : { ...project, ownerGrantNotes: notes };
+  }
 
   function refuseUnknownNode(project: Project) {
     if (project.defaultNode !== "auto" && registry.nodes.node(project.defaultNode) === undefined) throw new HttpError(400, `no node ${project.defaultNode}`);
@@ -22,17 +27,19 @@ export function projectRoutes(kit: ApiKit, features: Features): readonly RouteEn
     const rules = standingRules === undefined ? undefined : editedRules(undefined, standingRules);
     const project: Project = { ...fields, ...rules === undefined ? {} : { standingRules: rules } };
     refuseUnknownNode(project);
+    // A project's repoUrl is fixed once added, so this is the one place an SSH one could enter a shared install.
+    if (shared && project.repoUrl !== null && sshGitUrl(project.repoUrl)) throw new HttpError(400, `${project.repoUrl} is SSH, and git on a shared install goes over HTTPS only, with each person's own GitHub token. Add the project with its https:// URL`);
     if (registry.projects.project(project.id) !== undefined) throw new HttpError(409, `project ${project.id} exists`);
     registry.projects.createProject(project);
     return project;
   }
 
   return [
-    on(routes.edit, { role: "person", action: "edit a project" }, async ({ project: id }, r) => {
+    on(routes.edit, adminPolicy("edit a project"), async ({ project: id }, r) => {
       const { autoReview, pipeline, standingRules, secondReview, ...patch } = parse(projectEditSchema, await r.body());
       // A CLI older than modes sends `land`.
       const mode: AutoReviewMode | null | undefined = autoReview == null ? autoReview : "mode" in autoReview ? autoReview.mode : autoReview.land ? "land" : "review";
-      if (mode === "land" || mode === "yolo") demand(r.roles, landing, r.caller);
+      if (mode === "land" || mode === "yolo") lands(r);
       const project = registry.projects.editProject(id as ProjectId, ({ autoReview: kept, pipeline: running, standingRules: standing, secondReview: second, ...previous }) => {
         if (previous.removed !== undefined) throw new HttpError(409, `project ${id} is removed; its history is read-only`);
         const updated: Project = parse(projectSchema, { ...previous, ...patch, resources: { ...previous.resources, ...patch.resources } });
@@ -46,9 +53,9 @@ export function projectRoutes(kit: ApiKit, features: Features): readonly RouteEn
       });
       if (pipeline !== undefined) void features.pipeline?.poll();
       if (project === undefined) throw new HttpError(404, `no project ${id}`);
-      return ok(project);
+      return ok(answered(project));
     }),
-    on(routes.remove, { role: "person", action: "remove a project" }, ({ project: id }, r) => {
+    on(routes.remove, adminPolicy("remove a project"), ({ project: id }, r) => {
       // Check and mark in the same transaction. No await may let a start or an unarchive slip between them.
       const project = registry.projects.editProject(id as ProjectId, (stored) => {
         if (stored.removed !== undefined) return stored;
@@ -65,7 +72,7 @@ export function projectRoutes(kit: ApiKit, features: Features): readonly RouteEn
       if (project === undefined) throw new HttpError(404, `no project ${id}`);
       return ok(project);
     }),
-    on(routes.list, anyAllowed, (_, r) => ok(registry.projects.projects(r.query))),
-    on(routes.add, { role: "allowed", why: "adding a project changes no thread, pylon or project there is" }, async (_, r) => created(createProject(await r.body()))),
+    on(routes.list, anyAllowed, (_, r) => ok(registry.projects.projects(r.query).map(answered))),
+    on(routes.add, { role: "admin", action: "add a project", solo: { role: "allowed", why: "adding a project changes no thread, pylon or project there is" } }, async (_, r) => created(answered(createProject(await r.body())))),
   ];
 }

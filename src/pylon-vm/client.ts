@@ -42,6 +42,8 @@ import { baseDaemonEnv, type WarmDaemonPool } from "./warm-daemons.ts";
 
 /** sun_path holds 104 bytes on macOS and 108 on Linux, including the terminating NUL. The shorter rules. */
 export const socketPathLimit = 104;
+
+export class ControllerUnavailable extends Error {}
 function request(
 	dir: string,
 	action: Action,
@@ -371,7 +373,7 @@ async function launch(
 	const running = await liveness(dir, name, signal);
 	if (running !== absent) return running;
 	if (await controllerAlive(dir))
-		throw new Error(
+		throw new ControllerUnavailable(
 			"Sandbox controller is still starting or unavailable. Read controller logs before retrying",
 		);
 	if (Buffer.byteLength(instanceFiles(dir).socket) >= socketPathLimit)
@@ -437,21 +439,35 @@ async function launch(
 			);
 		});
 		child.unref();
+		const waitControllerExit = async () => {
+			const retireDeadline = Date.now() + 10_000;
+			while (Date.now() < retireDeadline && (await controllerAlive(dir))) {
+				await delay(25, undefined, { signal });
+			}
+		};
 		const launchDeadline = Date.now() + 1_500_000;
 		for (let pollMs = 10; Date.now() < launchDeadline; pollMs = Math.min(25, pollMs + 5)) {
 			await delay(pollMs, undefined, { signal });
-			if (failure) throw failure;
+			if (failure) {
+				await waitControllerExit();
+				throw failure;
+			}
 			const status = statusSchema.parse(
 				JSON.parse(await readFile(instanceFiles(dir).status, "utf8")),
 			);
-			if (status.state === "prepared") return offline(dir);
-			if (status.state === "failed" || failure)
+			if (status.state === "prepared") {
+				await waitControllerExit();
+				return offline(dir);
+			}
+			if (status.state === "failed" || failure) {
+				await waitControllerExit();
 				throw (
 					failure ??
 					new Error(
 						"Sandbox start failed. Read controller logs before retrying start",
 					)
 				);
+			}
 			const inspection = await liveness(dir, name, signal);
 			if (inspection !== absent) return inspection;
 		}
@@ -587,7 +603,7 @@ async function dispatch(root: string, action: Action, signal: AbortSignal | unde
 		if (existsSync(dir)) {
 			await readRecord(dir);
 			if ((await send(dir, action, signal)) === absent && (await controllerAlive(dir)))
-				throw new Error(
+				throw new ControllerUnavailable(
 					"Sandbox controller is still starting or unavailable. Read its logs and wait before destroying it",
 				);
 			await rm(doomed, { recursive: true, force: true });

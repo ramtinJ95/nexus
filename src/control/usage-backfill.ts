@@ -14,6 +14,7 @@
  */
 import type { NodeName, PylonId, ThreadId } from "../ids.ts";
 import { desiredPhase } from "./reconcile.ts";
+import { ownerLeftBackfillReason } from "./people.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
 import { singleFlight } from "../single-flight.ts";
 import { observedPylon } from "./observed.ts";
@@ -83,9 +84,13 @@ export function usageBackfill(options: {
   }
   type Weighing = ReturnType<typeof weighing>;
 
+  /** A wake would boot the pylon of a person no longer in people, on whatever values its probe still holds, so none comes. */
+  const ownerLeftUnread = (t: Thread) => ownerLeftBackfillReason(t.owner);
+
   function unreadable(t: Thread, pass: Weighing): string | null {
     if (t.status === "deleted") return "it was deleted, and its pylon with it";
     if (t.status !== "archived") return "it is not archived any more, so live counting reads it";
+    if (t.ownerLeft === true) return ownerLeftUnread(t);
     if (desiredPhase(t, Date.now()) === "deleted") return "its disk was deleted 24 hours after it was archived, once its usage was read and backed up";
     const p = registry.threads.pylon(t.pylonId);
     if (p === undefined) return "its pylon has no record";
@@ -202,6 +207,10 @@ export function usageBackfill(options: {
     }
     const pass = weighing();
     for (const t of archives) {
+      if (t.ownerLeft === true) {
+        registry.threads.markUnread(t.id, ownerLeftUnread(t));
+        continue;
+      }
       const p = registry.threads.pylon(t.pylonId);
       if (p === undefined) continue;
       // A failure ends with its log, so only its first line is kept.
@@ -250,6 +259,7 @@ export function usageBackfill(options: {
     };
     if (t.status === "deleted") return finish("it was deleted while it was read");
     if (t.status !== "archived") return finish("it was unarchived while it was read, so live counting reads it");
+    if (t.ownerLeft === true) return finish(ownerLeftUnread(t));
     if (p === undefined) return finish("its pylon has no record");
     if (p.failed !== null) return finish(`its pylon failed: ${p.failed}`);
     const o = seen(p);

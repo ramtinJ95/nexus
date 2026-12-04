@@ -12,6 +12,7 @@ export interface ControlFields {
   callers: readonly string[] | undefined;
   harnessCredentials: string | undefined;
   githubTokenFile: string | undefined;
+  githubAppId: string | undefined;
 }
 
 export interface ProbeFields {
@@ -20,20 +21,30 @@ export interface ProbeFields {
   gitKeyFile: string | undefined;
 }
 
-type Kind = "string" | "number" | "strings";
+type Kind = "string" | "number" | "strings" | "stringOrNumber";
 
-function field(config: unknown, file: string, path: string, kind: Kind): unknown {
+function walkPath(config: unknown, path: string): unknown {
   let value = config;
   for (const key of path.split(".")) {
     if (typeof value !== "object" || value === null) return undefined;
     value = (value as Record<string, unknown>)[key];
   }
-  if (value === undefined || value === null) return undefined;
+  return value === null ? undefined : value;
+}
+
+function field(config: unknown, file: string, path: string, kind: Kind): unknown {
+  const value = walkPath(config, path);
+  if (value === undefined) return undefined;
+  if (kind === "stringOrNumber") {
+    if (typeof value === "string" || typeof value === "number") return String(value);
+    throw new Error(`${file}'s ${path} is not a string or number`);
+  }
   if (kind === "strings" ? Array.isArray(value) && value.every((item) => typeof item === "string") : typeof value === kind) return value;
   throw new Error(`${file}'s ${path} is not ${kind === "strings" ? "a list of strings" : `a ${kind}`}`);
 }
 
 const text = (config: unknown, file: string, path: string) => field(config, file, path, "string") as string | undefined;
+const stringOrNumber = (config: unknown, file: string, path: string) => field(config, file, path, "stringOrNumber") as string | undefined;
 
 export function controlFields(config: unknown, file: string): ControlFields {
   return {
@@ -41,6 +52,7 @@ export function controlFields(config: unknown, file: string): ControlFields {
     callers: field(config, file, "callers", "strings") as string[] | undefined,
     harnessCredentials: text(config, file, "harness.credentials"),
     githubTokenFile: text(config, file, "github.tokenFile"),
+    githubAppId: stringOrNumber(config, file, "github.appId"),
   };
 }
 

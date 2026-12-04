@@ -63,6 +63,11 @@ export interface NodeObservation {
    */
   longPrompts?: true;
   /**
+   * True from a probe that boots a grant marked `owner` with the pylon's own value only, never its secret file's. An
+   * older probe would fall back to the file, so a shared install starts no pylon on its node.
+   */
+  ownerGrants?: true;
+  /**
    * True from a probe that accepts `initialSession` on a `spawn` job and kicks off the prompted Claude launch as soon as
    * the VM is running, overlapping it with snapshot publication and the control plane's follow-up `open-session` command.
    */
@@ -204,7 +209,7 @@ export type ProbeEvent =
   | { type: "preview-hit"; pylonId: PylonId; service: string; at: string; login: string | null };
 
 /** The secrets whose values the control plane holds and hands to every probe, which no node's secret file may set. */
-export const heldSecrets: readonly string[] = Object.values(agentKinds).flatMap((kind) => kind.signIn?.held ? kind.signIn.grants.map((grant) => grant.name) : []);
+export const heldSecrets: readonly string[] = [...new Set(Object.values(agentKinds).flatMap((kind) => kind.signIn?.held ? kind.signIn.grants.map((grant) => grant.name) : []))];
 
 /**
  * The probe-to-control contract this probe speaks, sent with every snapshot. The control plane refuses a snapshot below
@@ -260,6 +265,7 @@ const observationSchema = z.looseObject({
   grants: unchecked<NodeObservation["grants"]>(),
   nestedVirtualization: unchecked<true>(),
   longPrompts: unchecked<true>(),
+  ownerGrants: unchecked<true>(),
   initialLaunch: unchecked<true>(),
   heldSecrets: unchecked<readonly string[]>(),
 }) satisfies z.ZodType<NodeObservation>;

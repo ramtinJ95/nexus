@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { connect, createServer as createNetServer, type AddressInfo } from "node:net";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
-import { type LiveHash, type NodeName, type PortableArtifactId, type PylonId, type TailnetNodeId } from "../ids.ts";
+import { isBundleId, type LiveHash, type NodeName, type PortableArtifactId, type PylonId, type TailnetNodeId } from "../ids.ts";
 import type { HashedManifest } from "./images.ts";
 import { encodeSubmitReply, parseJobEnvelope, parseSubmitReply } from "./jobs.ts";
 import { brokenCauses, parseProbeEvent, probeContract, type BrokenCause } from "./observations.ts";
@@ -50,6 +50,7 @@ const jobs = [
   { kind: "fetch-artifact", artifact: "ckpt-abc", from: "rj-firebat", sha256: hex },
   { kind: "drop-artifact", artifact: image },
   { kind: "drop-artifact", artifact: template },
+  { kind: "spawn", pylonId, boot: { ...boot({ kind: "fresh", preSetup: null }, clone), network: { allowedHosts: [], secrets: [], defaultBranch: "trunk" } }, live, liveHash: "h" },
 ];
 const envelope = (job: unknown) => ({ jobId: "job-1", node, issuedAt: "2027-01-01T00:00:00Z", notAfter: "2027-01-01T00:00:30Z", job });
 
@@ -71,6 +72,7 @@ test("a probe refuses an envelope that fails any check of its fields", () => {
       { ...spawn, boot: { ...spawn.boot, source: { kind: "fresh", preSetup: "" } } }, { ...spawn, boot: { ...spawn.boot, repo: { url: clone.url, checkout: clone.checkout } } },
       { ...spawn, boot: { ...spawn.boot, repo: { kind: "fork" } } }, { ...spawn, boot: { ...spawn.boot, repo: { kind: "clone", url: clone.url, checkout: { branch: "main" } } } },
       { ...spawn, boot: { ...spawn.boot, repo: { kind: "empty", branch: "" } } }, { ...spawn, live: { previews: [] } }, { ...spawn, live: { previews: {}, overlay: [] } },
+      { ...spawn, boot: { ...spawn.boot, network: { allowedHosts: [], secrets: [], defaultBranch: "" } } },
       without(spawn, "liveHash"), { ...spawn, relaunch: true }, { ...spawn, relaunch: null },
       { ...spawn, initialSession: { ...initialSession, harness: "pi" } },
       { ...spawn, initialSession: { ...initialSession, title: "" } },
@@ -114,12 +116,12 @@ test("a job error code or a harness is one Nexus names, not any key an object ho
 
 test("a probe names the harness field a session open or close fails on, and why", () => {
   const messages = [
-    { kind: "open-session", harness: "codex", title: "x" },
+    { kind: "open-session", harness: "nosuchagent", title: "x" },
     { kind: "open-session", harness: "pi", title: "x", model: "m" },
     { kind: "open-session", harness: "pi", title: "x", prompt: "p" },
     { kind: "open-session", harness: "shell", title: "x", model: "m" },
     { kind: "open-session", harness: "shell", title: "x", resume: "s" },
-    { kind: "close-session", terminal: "t1", session: { harness: "codex", harnessSessionId: null, title: null } },
+    { kind: "close-session", terminal: "t1", session: { harness: "nosuchagent", harnessSessionId: null, title: null } },
   ].map((command) => {
     try {
       parsePylonCommand(JSON.stringify(command));
@@ -129,12 +131,12 @@ test("a probe names the harness field a session open or close fails on, and why"
     return assert.fail(`${JSON.stringify(command)} was taken`);
   });
   assert.deepEqual(messages, [
-    "command.harness: Invalid discriminator value. Expected 'claude-code' | 'pi' | 'shell'",
+    "command.harness: Invalid discriminator value. Expected 'claude-code' | 'pi' | 'codex' | 'shell'",
     "command.model: only a Claude Code session takes it",
     "command.prompt: only a Claude Code session takes it",
     "command.model: only a Claude Code session takes it",
     "command.resume: a shell session has nothing to resume",
-    'command.session.harness: Invalid option: expected one of "claude-code"|"pi"|"shell"',
+    'command.session.harness: Invalid option: expected one of "claude-code"|"pi"|"codex"|"shell"',
   ]);
 });
 
@@ -171,10 +173,10 @@ test("a probe refuses a command that fails any check of its fields", () => {
   const bad: unknown[] = [
     null, [], { kind: "reboot" }, {},
     { ...exec, argv: [] }, { ...exec, argv: "ls" }, { ...exec, argv: ["ls", 1] }, { ...exec, cwd: "home" }, { ...exec, cwd: "" }, { ...exec, timeoutMs: 0 }, { ...exec, timeoutMs: 60_001 }, { ...exec, timeoutMs: 1.5 }, { ...exec, timeoutMs: "100" },
-    { kind: "open-session", harness: "codex", title: "x" }, { kind: "open-session", harness: "shell" }, { kind: "open-session", harness: "shell", title: "" }, { kind: "open-session", harness: "shell", title: "x", resume: "s" },
+    { kind: "open-session", harness: "nosuchagent", title: "x" }, { kind: "open-session", harness: "shell" }, { kind: "open-session", harness: "shell", title: "" }, { kind: "open-session", harness: "shell", title: "x", resume: "s" },
     { kind: "open-session", harness: "pi", title: "x", model: "m" }, { kind: "open-session", harness: "pi", title: "x", prompt: "p" }, { kind: "open-session", harness: "claude-code", title: "x", model: "m".repeat(201) },
     { kind: "open-session", harness: "claude-code", title: "x", prompt: "p".repeat(131_073) }, { kind: "open-session", harness: "claude-code", title: "x", prompt: "" }, { kind: "open-session", harness: "pi", title: "x", resume: 1 },
-    { kind: "close-session" }, { kind: "close-session", terminal: "t1", session: null }, { kind: "close-session", terminal: "t1", session: { harness: "codex", harnessSessionId: null, title: null } },
+    { kind: "close-session" }, { kind: "close-session", terminal: "t1", session: null }, { kind: "close-session", terminal: "t1", session: { harness: "nosuchagent", harnessSessionId: null, title: null } },
     { kind: "close-session", terminal: "t1", session: { harness: "pi", title: null } }, { kind: "close-session", terminal: "t1", session: { harness: "pi", harnessSessionId: null } },
     { kind: "drop-failed-session" }, { kind: "drop-failed-session", id: "" },
     { ...send, session: "a/b" }, { ...send, session: "s".repeat(201) }, { ...send, session: 1 }, { ...send, text: "" }, { ...send, text: "t".repeat(500_001) }, { ...send, text: "a\tb" }, { ...send, text: "a\u001b[31mb" },
@@ -492,6 +494,34 @@ test("a transport's peer check names who answered as a ProbeError, and passes on
   const dead = await deadPort(t);
   await assert.rejects(check(async () => "nPeer" as TailnetNodeId, connect(dead, "127.0.0.1").on("error", () => undefined)), { code: "unreachable", message: "the connection closed before whois" });
 });
+
+test("a call whose kept connection the probe closed before answering goes again on a new one, unless it is a POST that went out", async (t) => {
+  // A probe that answers the first request on each connection and drops the connection at its second, as one that
+  // closed it idle just as the client reused it.
+  const connections: number[] = [];
+  const server = createServer((req, res) => {
+    const socket = req.socket as typeof req.socket & { served?: number };
+    socket.served = (socket.served ?? 0) + 1;
+    if (socket.served > 1) return void socket.destroy();
+    connections.push(socket.remotePort!);
+    if (req.url === "/v1/deployer/wake") return void res.writeHead(204).end();
+    res.writeHead(404).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  let asked = 0;
+  const expected = "nPROBE" as TailnetNodeId;
+  const client = connectProbe("node" as NodeName, "127.0.0.1", expected, { port: (server.address() as AddressInfo).port, whois: async () => { asked++; return expected; } });
+  assert.equal(await client.job("x" as never), "unknown");
+  assert.equal(await client.job("x" as never), "unknown", "the GET went again on a new connection");
+  assert.equal(connections.length, 2);
+  await assert.rejects(client.wakeDeployer(), (err: unknown) => (err as ProbeError).code === "unreachable", "a POST that went out may have run, so it is not sent again");
+  await client.wakeDeployer();
+  assert.equal(connections.length, 3);
+  assert.equal(asked, 3, "whois once for each new connection");
+});
+
 /**
  * A peer probe's GET /v1/artifacts/{id}, answered through artifactResponse from `archive()`, or, as a probe from before
  * zstd, with the archive as it is whatever the request asks. `seen` keeps each request's Accept-Encoding and each
@@ -501,7 +531,7 @@ async function artifactPeer(t: import("node:test").TestContext, archive: () => R
   const seen: { accept: string | undefined; encoding: string | undefined; wire: number }[] = [];
   const server = createServer((req, res) => {
     const id = decodeURIComponent(new URL(req.url!, "http://peer").pathname.split("/").at(-1)!) as PortableArtifactId;
-    const manifest = { ...templateManifest, id } as unknown as HashedManifest;
+    const manifest = (isBundleId(id) ? { id, sha256: hex, bytes: 1, builtAt: "2027-01-01T00:00:00Z" } : { ...templateManifest, id }) as unknown as HashedManifest;
     const { headers, body } = legacy ? { headers: artifactHeaders(manifest), body: archive() } : artifactResponse(req.headers, manifest, archive());
     const entry = { accept: req.headers["accept-encoding"], encoding: headers["content-encoding"], wire: 0 };
     seen.push(entry);
@@ -531,6 +561,14 @@ test("a copy of an image or template goes zstd-compressed between probes that kn
   assert.equal(copy.manifest.sha256, hex);
   assert.deepEqual(seen.map(({ accept, encoding }) => [accept, encoding]), [["zstd", "zstd"]]);
   assert.ok(seen[0]!.wire < archive.length / 20, `the wire carried ${seen[0]!.wire} bytes of a ${archive.length}-byte archive`);
+});
+
+test("a bundle, gzip already, goes as it is, and is not asked for compressed", async (t) => {
+  const archive = compressible();
+  const { seen, fetchFrom } = await artifactPeer(t, () => Readable.from([archive]));
+  const copy = await fetchFrom("bnd-0123456789ab" as PortableArtifactId);
+  assert.deepEqual(Buffer.concat(await copy.stream.toArray()), archive);
+  assert.deepEqual(seen.map(({ accept, encoding, wire }) => [accept, encoding, wire]), [[undefined, undefined, archive.length]]);
 });
 
 test("a probe from before zstd answers with the archive as it is, which a new probe reads as before, and a request without zstd gets it so", async (t) => {
@@ -578,31 +616,4 @@ test("an archive that fails mid-copy breaks the zstd copy off with an error on b
   const corrupt = await fetchArtifact({ host: "127.0.0.1", port: (server.address() as AddressInfo).port }, template as PortableArtifactId, hex, { whois: async () => "nPEER" as TailnetNodeId, peers: ["nPEER" as TailnetNodeId] }, AbortSignal.timeout(10_000));
   assert.ok("stream" in corrupt);
   await assert.rejects(corrupt.stream.toArray());
-});
-
-test("a call whose kept connection the probe closed before answering goes again on a new one, unless it is a POST that went out", async (t) => {
-  // A probe that answers the first request on each connection and drops the connection at its second, as one that
-  // closed it idle just as the client reused it.
-  const connections: number[] = [];
-  const server = createServer((req, res) => {
-    const socket = req.socket as typeof req.socket & { served?: number };
-    socket.served = (socket.served ?? 0) + 1;
-    if (socket.served > 1) return void socket.destroy();
-    connections.push(socket.remotePort!);
-    if (req.url === "/v1/deployer/wake") return void res.writeHead(204).end();
-    res.writeHead(404).end();
-  });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => { server.closeAllConnections(); server.close(); });
-  let asked = 0;
-  const expected = "nPROBE" as TailnetNodeId;
-  const client = connectProbe("node" as NodeName, "127.0.0.1", expected, { port: (server.address() as AddressInfo).port, whois: async () => { asked++; return expected; } });
-  assert.equal(await client.job("x" as never), "unknown");
-  assert.equal(await client.job("x" as never), "unknown", "the GET went again on a new connection");
-  assert.equal(connections.length, 2);
-  await assert.rejects(client.wakeDeployer(), (err: unknown) => (err as ProbeError).code === "unreachable", "a POST that went out may have run, so it is not sent again");
-  await client.wakeDeployer();
-  assert.equal(connections.length, 3);
-  assert.equal(asked, 3, "whois once for each new connection");
 });

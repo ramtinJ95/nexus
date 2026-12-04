@@ -15,7 +15,7 @@ import type { BootInputs } from "../../protocol/spawn.ts";
 import type { PylonObservation } from "../../protocol/observations.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { NodeName, PylonId } from "../../ids.ts";
-import type { Project } from "../project.ts";
+import { bootReach, type Project } from "../project.ts";
 import { observedPylon } from "../observed.ts";
 import { watchStopped } from "../pr-watch-model.ts";
 import { noChangeOf } from "../work-model.ts";
@@ -56,7 +56,7 @@ export function threadViews(registry: Registry, agents: ThreadAgents, options: {
   function pylonOf({ pylon, node, observed, actualState }: ReturnType<typeof pylonState>, project: Project): ThreadDetail["pylon"] {
     const held = registry.threads.bootHold(pylon.pylonId);
     return {
-      grantsOutdated: networkGrantsKey(pylon.boot.network) !== networkGrantsKey(bootNetwork(project, pylon.boot.dotfiles?.repo)),
+      grantsOutdated: networkGrantsKey(pylon.boot.network) !== networkGrantsKey(bootNetwork(project, pylon.boot.dotfiles?.repo, bootReach(pylon.boot))),
       id: pylon.pylonId, node: pylon.node, failed: pylon.failed, observedAt: node.observation?.observedAt ?? null, resources: pylon.boot.resources,
       actualState, retryRefused: retryRefusal(observed),
       ...(observed !== "absent" && observed.phase === "running" && observed.notAnswering ? { notAnswering: observed.notAnswering } : {}),

@@ -1,4 +1,5 @@
 /** Standing rules: a project's Markdown that each builder thread it starts gets with its first message. */
+import { operator } from "./people.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
@@ -7,8 +8,8 @@ import type { PipelineItem } from "./pipeline.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Thread } from "./thread-store.ts";
 import type { ThreadDetail, ThreadRow } from "./wire.ts";
-import { pylonIdOf, type ImageId, type ProjectId, type ThreadId } from "../ids.ts";
-import { node, project, image, observeNode, testApi, withImage, withQueue } from "../test-support/api-kit.ts";
+import { pylonIdOf, type ProjectId, type ThreadId } from "../ids.ts";
+import { node, project, observeNode, testApi, withImage, withQueue, seedApi } from "../test-support/api-kit.ts";
 import { seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 
 const rules = "- Run npm test before you push.\n- Keep commits small.";
@@ -55,21 +56,25 @@ test("a person sets, changes and clears a project's standing rules, and each cha
 test("a Claude worker's first prompt carries the project's standing rules after its brief, and the thread records their revision", async (t) => {
   const s = await withImage(t);
   const plain = await s.call("POST", "/v1/threads", { project: "acme", title: "Before", claude: "fix the bug" });
-  assert.equal(s.registry.threads.claudeWorker(plain.body.id)!.prompt, "/poteto-mode fix the bug");
+  assert.equal(s.registry.threads.claudeWorker(plain.body.id)!.prompt, "fix the bug");
   assert.equal(await revisionOf(s, plain.body.id), undefined, "a project without rules gives none");
 
   await setRules(s, rules);
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Ruled", claude: "fix the bug" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
-  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `/poteto-mode fix the bug${section(rules)}`);
+  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `fix the bug${section(rules)}`);
   assert.equal((started.body as Thread).standingRulesRevision, 1);
   assert.equal(await revisionOf(s, started.body.id), 1);
   assert.equal(((await s.call("GET", "/v1/threads")).body as ThreadRow[]).find((r) => r.id === started.body.id)?.standingRulesRevision, 1, "the thread's row has it too");
-  const named = await s.call("POST", "/v1/threads", { project: "acme", title: "Named", claude: "/poteto-mode fix it" });
-  assert.equal(s.registry.threads.claudeWorker(named.body.id)!.prompt, `/poteto-mode fix it${section(rules)}`);
+
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  const prefixed = await s.call("POST", "/v1/threads", { project: "acme", title: "Prefixed", claude: "fix it" });
+  assert.equal(s.registry.threads.claudeWorker(prefixed.body.id)!.prompt, `/work-mode fix it${section(rules)}`);
+  const named = await s.call("POST", "/v1/threads", { project: "acme", title: "Named", claude: "/work-mode fix it" });
+  assert.equal(s.registry.threads.claudeWorker(named.body.id)!.prompt, `/work-mode fix it${section(rules)}`);
 
   await setRules(s, "- Rebase first.");
-  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `/poteto-mode fix the bug${section(rules)}`, "a started thread keeps what it got");
+  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.prompt, `fix the bug${section(rules)}`, "a started thread keeps what it got");
   assert.equal(await revisionOf(s, started.body.id), 1);
   assert.equal(await revisionOf(s, plain.body.id), undefined, "a thread started before the rules gets none later");
 });
@@ -78,9 +83,8 @@ test("the prompt Claude's hook gets for a worker's launch is Nexus's, rules and 
   const { hookReport } = await import("../../images/pylon/nexus-heartbeat.ts");
   let now = 1_800_000_000_000;
   const s = await testApi(t, { clock: () => now });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
   await setRules(s, "- Keep commits small.  \n- Never push.\n\n```sh\nnpm test\n```");
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Launch", claude: "Reply with exactly LAUNCH-OK and nothing else. Do not read any file.  \nSecond line\twith a tab and trailing spaces   \n\n  indented line, unicode: café — 日本" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
@@ -88,7 +92,7 @@ test("the prompt Claude's hook gets for a worker's launch is Nexus's, rules and 
   const before = s.registry.threads.thread(id)!.lastHumanActivityAt;
   // The prompt Claude Code 2.1.322 handed its UserPromptSubmit hook when launched with this composition as its last
   // argument: as given, the slash command unexpanded and no whitespace trimmed.
-  const observed = "/poteto-mode Reply with exactly LAUNCH-OK and nothing else. Do not read any file.  \nSecond line\twith a tab and trailing spaces   \n\n  indented line, unicode: café — 日本\n\n## Standing rules for this project\n\n- Keep commits small.  \n- Never push.\n\n```sh\nnpm test\n```";
+  const observed = "/work-mode Reply with exactly LAUNCH-OK and nothing else. Do not read any file.  \nSecond line\twith a tab and trailing spaces   \n\n  indented line, unicode: café — 日本\n\n## Standing rules for this project\n\n- Keep commits small.  \n- Never push.\n\n```sh\nnpm test\n```";
   let sequence = 0;
   const submitted = (prompt: string) => {
     now += 1_000;
@@ -102,15 +106,16 @@ test("the prompt Claude's hook gets for a worker's launch is Nexus's, rules and 
 
 test("a Claude prompt that the project's standing rules push past 16384 characters is refused before anything starts", async (t) => {
   const s = await withImage(t);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
   const long = "r".repeat(8_192);
   await setRules(s, long);
-  const room = 16_384 - "/poteto-mode ".length - section(long).length;
+  const room = 16_384 - "/work-mode ".length - section(long).length;
   const fits = await s.call("POST", "/v1/threads", { project: "acme", title: "Fits", claude: "b".repeat(room) });
   assert.equal(fits.status, 201, JSON.stringify(fits.body));
   assert.equal(s.registry.threads.claudeWorker(fits.body.id)!.prompt.length, 16_384);
   const over = await s.call("POST", "/v1/threads", { project: "acme", title: "Over", claude: "b".repeat(room + 1) });
   assert.equal(over.status, 400);
-  assert.match(over.body.error, /Claude prompt including \/poteto-mode and project acme's standing rules exceeds 16384 characters/);
+  assert.match(over.body.error, /Claude prompt including \/work-mode and project acme's standing rules exceeds 16384 characters/);
   assert.equal(s.registry.threads.threads().length, 1, "the refused start made no thread");
   await setRules(s, null);
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Cleared", claude: "b".repeat(room + 1) })).status, 201, "without rules the brief fits");
@@ -231,15 +236,13 @@ test("a queued thread gets the rules as they are when it starts, not when it was
 
   const claude = (await s.call("POST", "/v1/threads", { project: "acme", title: "Later", after: [s.first.id], claude: "Fix it" })).body as QueuedThread;
   assert.equal((await s.call("POST", `/v1/threads/${claude.id}/start`)).status, 201);
-  assert.equal(s.registry.threads.claudeWorker(claude.id)!.prompt, `/poteto-mode Fix it${section(rules)}`);
+  assert.equal(s.registry.threads.claudeWorker(claude.id)!.prompt, `Fix it${section(rules)}`);
   assert.equal(await revisionOf(s, claude.id), 1);
 });
 
 test("a pipeline item's thread gets the rules with its brief, and a planning thread's first message carries none", async (t) => {
   const s = await testApi(t, { pipeline: true });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: true } })).status, 200);
   await setRules(s, rules);
 
@@ -264,12 +267,12 @@ test("the review loop's reviewers and check and live-check threads get no standi
   const builder = (await s.call("POST", "/v1/threads", { project: "acme", title: "Builder", message: "Build it." })).body as Thread;
   observeNode(s, node, { total: 64, committed: 0 }, { nestedVirtualization: true });
   // The starts the review loop makes, of a Claude reviewer and a Nexus agent one, which the loop sends its request itself.
-  const claudeReviewer = await s.startThread({ request: { project: "acme", title: "Review of #1", branch: "main", claude: "Review PR #1.", model: "claude-opus-5-5" }, caller: reviewerCaller, role: "reviewer" });
+  const claudeReviewer = await s.startThread({ request: { project: "acme", title: "Review of #1", branch: "main", claude: "Review PR #1.", model: "claude-opus-5-5" }, caller: reviewerCaller, owner: operator, role: "reviewer" });
   assert.equal(s.registry.threads.claudeWorker(claudeReviewer.id)!.prompt, "Review PR #1.");
-  const harnessReviewer = await s.startThread({ request: { project: "acme", title: "Review of #1", branch: "main" }, caller: reviewerCaller, role: "reviewer" });
+  const harnessReviewer = await s.startThread({ request: { project: "acme", title: "Review of #1", branch: "main" }, caller: reviewerCaller, owner: operator, role: "reviewer" });
   const head = "a".repeat(40);
-  const check = await s.startThread({ request: checkGate.request(builder, "main", head, 2), caller: checkCaller, role: "check" });
-  const verify = await s.startThread({ request: verifyGate.request(builder, "main", head, 2), caller: verifyCaller, role: "verify" });
+  const check = await s.startThread({ request: checkGate.request(builder, "main", head, 2), caller: checkCaller, owner: operator, role: "check" });
+  const verify = await s.startThread({ request: verifyGate.request(builder, "main", head, 2), caller: verifyCaller, owner: operator, role: "verify" });
   for (const started of [claudeReviewer, harnessReviewer, check, verify]) {
     assert.equal(started.standingRulesRevision, undefined, started.title);
     assert.equal(await revisionOf(s, started.id), undefined, started.title);
@@ -281,9 +284,7 @@ test("the review loop's reviewers and check and live-check threads get no standi
 
 test("which starts carry standing rules: a person's builder and queued starts do, planning and the review loop's starts do not", async (t) => {
   const s = await testApi(t, { queue: true, planning: true });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   await setRules(s, rules);
   const builder = (await s.call("POST", "/v1/threads", { project: "acme", title: "Builder" })).body as Thread;
   observeNode(s, node, { total: 64, committed: 0 }, { nestedVirtualization: true });
@@ -304,10 +305,10 @@ test("which starts carry standing rules: a person's builder and queued starts do
     ["a person's planning thread", () => viaApi({ title: "Plan", planning: true }), false],
     ["a queued Nexus agent thread", () => queued({ title: "Queued agent" }), true],
     ["a queued Claude worker", () => queued({ title: "Queued Claude", claude: "Fix it." }), true],
-    ["the review loop's Claude reviewer", async () => (await s.startThread({ request: { project: "acme", title: "Review", branch: "main", claude: "Review PR #1.", model: "claude-opus-5-5" }, caller: reviewerCaller, role: "reviewer" })).id, false],
-    ["the review loop's Nexus agent reviewer", async () => (await s.startThread({ request: { project: "acme", title: "Review", branch: "main" }, caller: reviewerCaller, role: "reviewer" })).id, false],
-    ["a check thread", async () => (await s.startThread({ request: checkGate.request(builder, "main", head, 2), caller: checkCaller, role: "check" })).id, false],
-    ["a verify pylon's thread", async () => (await s.startThread({ request: verifyGate.request(builder, "main", head, 2), caller: verifyCaller, role: "verify" })).id, false],
+    ["the review loop's Claude reviewer", async () => (await s.startThread({ request: { project: "acme", title: "Review", branch: "main", claude: "Review PR #1.", model: "claude-opus-5-5" }, caller: reviewerCaller, owner: operator, role: "reviewer" })).id, false],
+    ["the review loop's Nexus agent reviewer", async () => (await s.startThread({ request: { project: "acme", title: "Review", branch: "main" }, caller: reviewerCaller, owner: operator, role: "reviewer" })).id, false],
+    ["a check thread", async () => (await s.startThread({ request: checkGate.request(builder, "main", head, 2), caller: checkCaller, owner: operator, role: "check" })).id, false],
+    ["a verify pylon's thread", async () => (await s.startThread({ request: verifyGate.request(builder, "main", head, 2), caller: verifyCaller, owner: operator, role: "verify" })).id, false],
   ];
   for (const [name, start, carries] of table) {
     const id = await start();

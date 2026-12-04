@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# The live box of docs/multiplayer-plan.md's mp-31 on the stack's Docker backend. alice syncs a setup with a skill and
+# starts a thread, syncs a changed skill and starts a second, so the node holds two bundles. Both stay through a cleanup
+# pass while a pylon names each. She deletes the first thread, and the node's own list of artifacts, the probe's
+# GET /v1/cleanup, loses the first bundle within one cleanup pass of the delete and keeps the second. Nobody is asked
+# about either. Her second thread is then archived until its pylon pauses and unarchived until it runs again. Exits 0
+# only if every step passed.
+set -euo pipefail
+V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
+base="$(cd "$(dirname "$0")/../../../.." && pwd)/.verify/nexus"
+fail() { echo "bundle drop check: $*" >&2; exit 1; }
+failed=0
+step() { if eval "$2"; then echo "ok: $1"; else echo "bundle drop check: $1 failed" >&2; failed=1; fi; }
+pass_s=60
+
+home=$(mktemp -d)
+trap '"$V" down >&2 || true; rm -rf "$home"' EXIT
+skill="$home/.claude/skills/alice-drop-notes"
+mkdir -p "$skill"
+
+NEXUS_VERIFY_PEOPLE=1 "$V" up
+run=$(cat "$base/current")
+printf '%s\n' "sk-ant-oat01-alice-made-up-$(date +%s)" | "$V" cli drop-login-claude -- login claude >/dev/null
+printf '%s\n' "ghp_verifyalice0$(date +%s)" | "$V" cli drop-login-github -- login github >/dev/null
+
+held() { curl -sf http://127.0.0.1:7480/v1/cleanup | jq -r '[.artifacts[].id | select(startswith("bnd-"))] | sort | join(" ")'; }
+sync() {
+  printf -- '---\nname: alice-drop-notes\ndescription: alice'"'"'s own skill\n---\n\n%s\n' "$2" > "$skill/SKILL.md"
+  HOME="$home" "$V" cli "drop-sync-$1" -- setup sync | grep -o 'in bundle bnd-[0-9a-f]\{12\}' | awk '{ print $3 }'
+}
+state() { "$V" cli "drop-show-$1-$2" -- show "$1" --json | jq -r .pylon.actualState; }
+until_state() {
+  local s=""
+  for i in $(seq 300); do
+    s=$(state "$1" "$2-$i")
+    [ "$s" = "$2" ] && return 0
+    sleep 2
+  done
+  fail "the pylon of $1 is $s, not $2"
+}
+
+first=$(sync first "Take notes in the first way.")
+[ -n "$first" ] || fail "alice's first sync printed no bundle ID"
+one=$("$V" cli drop-start-one -- start --project spoon --claude "bundle drop check: one" --json | jq -r .id)
+until_state "$one" running
+second=$(sync second "Take notes in the second way.")
+[ -n "$second" ] && [ "$second" != "$first" ] || fail "alice's changed sync printed no new bundle ID: ${second:-none}"
+two=$("$V" cli drop-start-two -- start --project spoon --claude "bundle drop check: two" --json | jq -r .id)
+until_state "$two" running
+echo "alice's bundles: $first for $one, $second for $two"
+echo "the node holds: $(held)"
+step "the node holds both bundles after both starts" '[ "$(held)" = "$(printf "%s\n" "$first" "$second" | sort | paste -sd " " -)" ]'
+
+sleep $((pass_s + 15))
+echo "after a cleanup pass, the node holds: $(held)"
+step "both bundles stay through a cleanup pass while a pylon names each" '[ "$(held)" = "$(printf "%s\n" "$first" "$second" | sort | paste -sd " " -)" ]'
+
+"$V" cli drop-delete-one -- delete "$one" --json | jq -c '{id, status}'
+deleted_at=$(date +%s)
+gone_after=""
+for _ in $(seq $(((pass_s + 30) / 2))); do
+  if [ "$(held)" = "$second" ]; then gone_after=$(($(date +%s) - deleted_at)); break; fi
+  sleep 2
+done
+echo "after the delete, the node holds: $(held)"
+step "the node loses $first within one cleanup pass of the delete, ${gone_after:-never} s, and keeps $second" '[ -n "$gone_after" ] && [ "$gone_after" -le $((pass_s + 30)) ]'
+logged=$(grep -F "bundles nothing names: $first deleted" "$base/runs/$run/stack.log" || true)
+echo "the control plane's log: ${logged:-no drop line}"
+step "the control plane logs the drop of $first" '[ -n "$logged" ]'
+cluster=$(curl -sf http://127.0.0.1:7470/cluster)
+step "nobody is asked about a bundle: the dashboard's Cluster page, which shows the node's cleanup questions, names none" '[ -n "$cluster" ] && ! grep -q "bnd-" <<< "$cluster"'
+
+"$V" cli drop-archive-two -- archive "$two" --json | jq -c '{id, status}'
+until_state "$two" paused
+"$V" cli drop-unarchive-two -- unarchive "$two" --json | jq -c '{id, status}'
+until_state "$two" running
+step "alice's second thread wakes after a pause" true
+echo "the node holds at the end: $(held)"
+
+[ "$failed" = 0 ] || fail "a step above failed, on run $run"
+echo "bundle drop check (Docker): the node dropped $first ${gone_after} s after its thread's delete, kept $second, and $two woke after a pause, on run $run"

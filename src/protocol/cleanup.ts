@@ -17,7 +17,7 @@ export interface ArtifactUsage { artifacts: readonly { id: PortableArtifactId; b
 export interface DropRequest { drop: readonly PortableArtifactId[] }
 export interface DropReply { outcomes: Readonly<Record<PortableArtifactId, DeleteOutcome>> }
 
-const artifactId = z.string().refine(isPortableArtifactId, "expected an image or template ID, and no cleanup deletes a checkpoint").pipe(z.custom<PortableArtifactId>());
+const artifactId = z.string().refine(isPortableArtifactId, "expected an image, template or bundle ID, and no cleanup deletes a checkpoint").pipe(z.custom<PortableArtifactId>());
 const bytes = z.int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const deleteOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("deleted"), bytes }),

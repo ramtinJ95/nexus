@@ -24,7 +24,7 @@
       }))
     )
   );
-  // The parts the branch adds stand out on its map.
+  // The parts a shared install adds stand out on its map.
   const added = $derived(data.added.map((component) => component.id));
   const sections = $derived(data.sections.filter((section) => section.edition === "multiplayer"));
 </script>
@@ -33,7 +33,7 @@
   <title>Multiplayer · How Nexus works</title>
   <meta
     name="description"
-    content="How the multiplayer branch of Nexus, a shared install for a team, differs from main."
+    content="How a shared multiplayer install of Nexus differs from a single-person install."
   />
 </svelte:head>
 
@@ -55,7 +55,7 @@
 <main>
   <section class="intro">
     <div class="words">
-      <p><span class="pill" style="color: var(--good); background: var(--good-wash);">Branch</span></p>
+      <p><span class="pill" style="color: var(--good); background: var(--good-wash);">Shared install</span></p>
       <h1>Multiplayer: one install, a whole team</h1>
       <!-- eslint-disable-next-line svelte/no-at-html-tags -->
       <p class="lead">{@html inline(multiplayer.summary)}</p>
@@ -68,19 +68,11 @@
           <li>{@html inline(statement)}</li>
         {/each}
       </ul>
-      <p class="muted pinned">
-        This page describes the branch at commit
-        <a href={multiplayer.href}><code>{multiplayer.commit.slice(0, 8)}</code></a>
-        of {multiplayer.commitDate}.
-        {#if multiplayer.checked}
-          Its code references were checked against that commit.
-        {/if}
-      </p>
     </aside>
   </section>
 
   <section>
-    <h2>Three questions main never has to ask</h2>
+    <h2>Three questions a single-person install never has to ask</h2>
     <ol class="questions">
       {#each multiplayer.questions as { question, answer }, index (question)}
         <li>
@@ -96,14 +88,14 @@
   </section>
 
   <section>
-    <h2>Main and multiplayer, side by side</h2>
+    <h2>Single-person and shared installs, side by side</h2>
     <div class="table">
       <table>
         <thead>
           <tr>
             <th scope="col"><span class="visually-hidden">What</span></th>
-            <th scope="col">Main <span class="muted">· one person</span></th>
-            <th scope="col">Multiplayer <span class="muted">· a team</span></th>
+            <th scope="col">Single-person <span class="muted">· one person</span></th>
+            <th scope="col">Shared <span class="muted">· a team</span></th>
           </tr>
         </thead>
         <tbody>
@@ -111,9 +103,9 @@
             <tr>
               <th scope="row">{row.aspect}</th>
               <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-              <td data-label="Main">{@html inline(row.main)}</td>
+              <td data-label="Single-person">{@html inline(row.main)}</td>
               <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-              <td data-label="Multiplayer">{@html inline(row.multiplayer)}</td>
+              <td data-label="Shared">{@html inline(row.multiplayer)}</td>
             </tr>
           {/each}
         </tbody>
@@ -122,7 +114,7 @@
   </section>
 
   <section>
-    <h2>The map, with what the branch adds</h2>
+    <h2>The map, with what a shared install adds</h2>
     <div class="map">
       <Stage {map} shown={everything} active={added} framed={everything} {lines} view="multiplayer" still />
     </div>
@@ -148,7 +140,7 @@
           <h3>Not on this map</h3>
           <ul>
             {#each data.gone as component (component.id)}
-              {@render part(component, "Main only. " + component.caption)}
+              {@render part(component, "Single-person only. " + component.caption)}
             {/each}
           </ul>
         </div>
@@ -298,12 +290,6 @@
     border-radius: 16px;
     background: var(--surface);
     box-shadow: var(--shadow);
-  }
-
-  .pinned {
-    padding-top: 10px;
-    border-top: 1px solid var(--line);
-    font-size: 13px;
   }
 
   h2 {

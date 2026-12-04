@@ -12,6 +12,9 @@ export const maxServiceLogLines = 500;
 /** The fork keeps at most this much of a guest exec's output, and reports `truncated` past it. */
 export const execOutputMaxBytes = 64 * 1024;
 
+/** What a boot hook exits with to fail the boot, after a last line that says why. Any other exit is logged and the boot goes on. */
+export const hookFailsBoot = 78;
+
 /** How long one ordinary guest exec may take. */
 export const callTimeoutMs = 10_000;
 

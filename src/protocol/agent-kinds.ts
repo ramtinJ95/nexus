@@ -4,13 +4,17 @@
  * keyed by the same names.
  */
 import { z } from "zod";
-import { chatgptTokenGrant, type SecretGrant } from "./secret-grants.ts";
-
-/** The host a Claude token or Anthropic API key is sent to. */
-export const anthropicApiHost = "api.anthropic.com";
+import { chatgptTokenGrant, claudeGrants, type SecretGrant } from "./secret-grants.ts";
 
 /** A Claude Code session ID as Nexus takes one: it names the session's transcript file and its launch directory. */
 export const claudeSessionId = /^[A-Za-z0-9-]{1,200}$/;
+
+/**
+ * The longest prompt an open session starts with. One longer than `inlinePromptChars` goes to the session in a file it
+ * is told to read (probe/guest/sessions.ts), so this bounds only what the control plane stores and sends the probe,
+ * whose request body takes 1 MiB: even escaped to 6 bytes a character in JSON, this fits.
+ */
+export const maxOpenPromptChars = 131_072;
 
 interface AgentKind {
   /** Its name on the dashboard. */
@@ -24,17 +28,20 @@ interface AgentKind {
    * one and hands it to every probe, so no node's secret file sets it.
    */
   signIn: { readonly grants: readonly SecretGrant[]; readonly held: boolean } | null;
+  /** Whether a shared install lets a person run this kind of session in a pylon. */
+  shared: boolean;
 }
 
 export const agentKinds = {
   // Herdr could keep a dead Claude's working status, so only its expiring hook lease keeps it awake.
-  // deploy/credentials.ts's claudeNames, which the deployer reads without zod, names the same two grants.
   "claude-code": {
     label: "Claude Code", activity: "hooks", takes: { resume: true, prompt: true, model: true },
-    signIn: { grants: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: [anthropicApiHost] }, { name: "ANTHROPIC_API_KEY", hosts: [anthropicApiHost] }], held: false },
+    signIn: { grants: claudeGrants, held: false },
+    shared: true,
   },
-  pi: { label: "pi", activity: "herdr", takes: { resume: true, prompt: false, model: false }, signIn: { grants: [chatgptTokenGrant], held: true } },
-  shell: { label: "Shell", activity: "herdr", takes: { resume: false, prompt: false, model: false }, signIn: null },
+  pi: { label: "pi", activity: "herdr", takes: { resume: true, prompt: false, model: false }, signIn: { grants: [chatgptTokenGrant], held: true }, shared: false },
+  codex: { label: "Codex", activity: "herdr", takes: { resume: true, prompt: false, model: false }, signIn: { grants: [chatgptTokenGrant], held: true }, shared: true },
+  shell: { label: "Shell", activity: "herdr", takes: { resume: false, prompt: false, model: false }, signIn: null, shared: true },
 } as const satisfies Record<string, AgentKind>;
 
 export type SessionHarness = keyof typeof agentKinds;

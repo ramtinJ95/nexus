@@ -1,0 +1,104 @@
+{
+  "slice": "mp-23",
+  "box": "mp-23 Perf: boot. Fail above 10% over base.",
+  "probe": "NEXUS_VERIFY_PEOPLE=1 node scripts/mp-probe.ts boot, each side from its own checkout, with NEXUS_VERIFY_BASE=nexus-verify-base:pylon",
+  "machine": "Nexus pylon pylon-th-d6548ad80f95 on node infra-testbench, 4 CPU, 7.8 GiB, no /dev/kvm, Docker in the pylon started as .nexus/verify starts it",
+  "shared": "Both sides run with people, the install whose start and wait the slice changes. The timed start finds room, so it takes the same path at head as at base, and the line is read only by a pylon that waits.",
+  "order": "alternating, base first",
+  "boot": {
+    "limit": "fail when the head median is over 10% above base and outside base's range",
+    "baseMedianMs": 6175.6,
+    "headMedianMs": 5965.8,
+    "baseRangeMs": [
+      3519.1,
+      6423.6
+    ],
+    "headRangeMs": [
+      5092.3,
+      7060.2
+    ],
+    "verdict": "pass: head median 3.4% under base median, inside base range",
+    "runs": [
+      {
+        "order": 1,
+        "side": "base",
+        "revision": "5b49b259",
+        "bootMs": 6236.6,
+        "template": "tpl-401996fe048f",
+        "failed": 0
+      },
+      {
+        "order": 2,
+        "side": "head",
+        "revision": "9253cafb",
+        "bootMs": 5092.3,
+        "template": "tpl-8d2ad42bcf01",
+        "failed": 0
+      },
+      {
+        "order": 3,
+        "side": "base",
+        "revision": "5b49b259",
+        "bootMs": 5278.5,
+        "template": "tpl-5d64a5503fb4",
+        "failed": 0
+      },
+      {
+        "order": 4,
+        "side": "head",
+        "revision": "9253cafb",
+        "bootMs": 6030.9,
+        "template": "tpl-b0e961a0a830",
+        "failed": 0
+      },
+      {
+        "order": 5,
+        "side": "base",
+        "revision": "5b49b259",
+        "bootMs": 6175.6,
+        "template": "tpl-25b8115a9ec4",
+        "failed": 0
+      },
+      {
+        "order": 6,
+        "side": "head",
+        "revision": "9253cafb",
+        "bootMs": 5965.8,
+        "template": "tpl-820f7035a138",
+        "failed": 0
+      },
+      {
+        "order": 7,
+        "side": "base",
+        "revision": "5b49b259",
+        "bootMs": 3519.1,
+        "template": "tpl-d7e734ee6161",
+        "failed": 0
+      },
+      {
+        "order": 8,
+        "side": "head",
+        "revision": "9253cafb",
+        "bootMs": 5937.8,
+        "template": "tpl-26de8919403c",
+        "failed": 0
+      },
+      {
+        "order": 9,
+        "side": "base",
+        "revision": "5b49b259",
+        "bootMs": 6423.6,
+        "template": "tpl-8042f4489bd3",
+        "failed": 0
+      },
+      {
+        "order": 10,
+        "side": "head",
+        "revision": "9253cafb",
+        "bootMs": 7060.2,
+        "template": "tpl-4bc09ca564ce",
+        "failed": 0
+      }
+    ]
+  }
+}

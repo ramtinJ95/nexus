@@ -1,7 +1,7 @@
 /** What a spawn carries, split by when it applies. */
 import { z } from "zod";
 import { canonicalSha256 } from "../util/canonical-sha256.ts";
-import type { CheckpointId, ImageId, LiveHash, PortableArtifactId, PylonId, TemplateId } from "../ids.ts";
+import type { BundleId, CheckpointId, ImageId, LiveHash, PortableArtifactId, PylonId, TemplateId } from "../ids.ts";
 import type { SecretGrant } from "./secret-grants.ts";
 
 export const gitIdentitySchema = z.strictObject({
@@ -42,15 +42,57 @@ export interface BootInputs {
   source: PylonSource;
   /** `nestedVirtualization` loads the KVM modules at boot, which only a node that reports it can give. */
   resources: PylonResources & { nestedVirtualization?: true };
-  network: { allowedHosts: readonly string[]; secrets: readonly SecretGrant[] };
+  /** `defaultBranch` is the project's, which an owner boot's GitHub guard refuses pushes to. A pylon stored before it has none. */
+  network: { allowedHosts: readonly string[]; secrets: readonly SecretGrant[]; defaultBranch?: string | undefined };
+  /**
+   * On a shared install, the hosts in `network.allowedHosts` that the pylon's owner added at its start, so the control
+   * plane can tell them from its project's. The probe does not read it.
+   */
+  ownerHosts?: readonly string[] | undefined;
+  /**
+   * On a shared install, the config files the pylon's owner synced and their bundle of plugins and skills, as their
+   * start read them, which every boot applies after the dotfiles. The overlay stages the files' content, the start put
+   * the bundle on the pylon's node, and a boot hook puts each in place. Absent when the owner synced neither.
+   */
+  ownerSetup?: OwnerSetup | undefined;
   repo: RepoInit; // set up on template and fresh boots only
   /** Pulled on every boot. Absent, a boot keeps the image's baked layer. */
   dotfiles?: { repo: string; ref: string } | undefined;
 }
 
-/** The image first, because a template or checkpoint is an overlay on it. */
+/**
+ * An owner's synced files, each by its path under the home, and the bundle of plugins and skills they synced, by its
+ * ID and its archive's sha256. The pylon keeps both for life.
+ */
+export interface OwnerSetup { person: string; files: readonly { path: string; content: string }[]; bundle?: { id: BundleId; sha256: string } }
+
+/** Whether a pylon booted with its owner's logins, which only a start on a shared install gives it. */
+export const ownerBoot = (boot: Pick<BootInputs, "network">) => boot.network.secrets.some((grant) => grant.owner === true);
+
+/** The grants satisfied by the node's own secrets or held secrets, excluding per-pylon owner grants. */
+export const nodeGrants = (boot: Pick<BootInputs, "network">) => boot.network.secrets.filter((grant) => grant.owner !== true);
+
+/** Whether git reaches `url` over SSH: `ssh://`, or git's scp-like `[user@]host:path`, with a colon before any slash. */
+export const sshGitUrl = (url: string) => url.startsWith("ssh://") || /^(?:[^@/:]+@)?[^@/:]+:(?!\/\/)/.test(url);
+
+/**
+ * Why a boot with its owner's logins cannot boot, or null. Git on a shared install goes over HTTPS only, so the
+ * owner's GH_TOKEN placeholder authenticates it and every push passes the HTTP hook. Over SSH it would push with the
+ * node's one key, as whichever person, where no HTTP hook sees it. A solo install keeps SSH.
+ */
+export function sshRefusal(boot: Pick<BootInputs, "network" | "repo" | "dotfiles">): string | null {
+  if (!ownerBoot(boot)) return null;
+  const ssh = [
+    ...boot.repo.kind === "clone" && sshGitUrl(boot.repo.url) ? [`the project's repoUrl ${boot.repo.url} is SSH, so an admin adds the project again with its https:// URL`] : [],
+    ...boot.dotfiles !== undefined && sshGitUrl(boot.dotfiles.repo) ? [`the dotfiles repo ${boot.dotfiles.repo} is SSH, so an admin sets an https:// one in control.json`] : [],
+  ];
+  return ssh.length === 0 ? null : `git on a shared install goes over HTTPS only, and ${ssh.join("; and ")}`;
+}
+
+/** The image first, because a template or checkpoint is an overlay on it. A boot from the pylon's own disk needs no bundle, as its first boot unpacked it there. */
 export function requiredArtifacts(boot: BootInputs): readonly PortableArtifactId[] {
-  return boot.source.kind === "template" ? [boot.image, boot.source.template] : [boot.image];
+  const bundle = boot.source.kind !== "resume" && boot.ownerSetup?.bundle !== undefined ? [boot.ownerSetup.bundle.id] : [];
+  return [...boot.source.kind === "template" ? [boot.image, boot.source.template] : [boot.image], ...bundle];
 }
 
 /** Applied on every spawn, including to a running pylon. Hashed into LiveHash. */
@@ -65,4 +107,5 @@ export function liveHashOf(live: LiveSpec): LiveHash {
 
 /** The control plane allocates https ports from a per-node range. The probe publishes them with `tailscale serve`. */
 export interface PreviewAssignment { service: string; httpsPort: number }
-export interface OverlayFile { path: `/${string}`; mode: 0o644 | 0o755; owner: "user" | "root"; content: string }
+/** `0o600` is for a file only its owner reads, such as a part of an owner's bundle. */
+export interface OverlayFile { path: `/${string}`; mode: 0o600 | 0o644 | 0o755; owner: "user" | "root"; content: string }

@@ -4,12 +4,12 @@
  */
 import { desiredPhase, isOpenStatus } from "../reconcile.ts";
 import { linkedPort } from "../../services-file.ts";
-import { harnessNamed, type SessionHarness } from "../../protocol/agent-kinds.ts";
+import { agentKinds, harnessNamed, type SessionHarness } from "../../protocol/agent-kinds.ts";
 import type { ServerDetail, ThreadDetail } from "../wire.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { Preview, Thread } from "../thread-store.ts";
 import type { ThreadId } from "../../ids.ts";
-import { freshVm, liveNote, plannerGaveUp, prWatchText, reviewersNote, reviewLine, roundNote, sessionPaused } from "../wording.ts";
+import { bootHeldText, freshVm, liveNote, plannerGaveUp, prWatchText, reviewersNote, reviewLine, roundNote, sessionPaused } from "../wording.ts";
 import type { QueuedThread, Wait } from "../../contract/threads.ts";
 import { tokenCount, type UsageTotals } from "../../contract/usage.ts";
 import { factsData } from "./contract.ts";
@@ -70,12 +70,12 @@ export function threadPage(c: Context, page: ThreadView, streaming = false): Htm
   return layout(c, {
     title: t.title,
     active: t.id,
-    ...(open ? { activity: t.id } : {}),
+    ...(open && c.owns(t.id) ? { activity: t.id } : {}),
     main: html`${bar}
 ${role === "builder" ? html`<nav class="life-bar" id="life" data-live aria-label="Stages">${lifeTrack(life!)}</nav>` : html`<div class="life-bar" id="life" data-live>${roleLine(c, t.id, role)}</div>`}
 <div class="tabs" id="tabs" role="tablist" aria-label="Open views" data-thread="${t.id}"><button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="scroll" data-tab="convo">${icon("chat")}<span class="tab-name">${t.title}</span></button>${life !== null && html`<button type="button" class="tab tab-tl" role="tab" aria-selected="false" aria-controls="timeline-view" data-tab="timeline">${icon("timeline")}<span class="tab-name">Timeline</span></button>`}${t.status !== "deleted" && html`<button type="button" class="tab tab-term"${!open && " hidden"} role="tab" aria-selected="false" aria-controls="term-view" data-tab="term" title="A terminal in the pylon, as nexus attach ${t.id} gives">${icon("terminal")}<span class="tab-name">Terminal</span></button>`}</div>
 <div class="strip" id="strip" data-live>${strip(d)}</div>
-<div id="facts" data-live hidden>${facts(d)}</div>
+<div id="facts" data-live hidden>${facts(d, c.owns(t.id))}</div>
 ${life !== null && html`<section class="timeline-view" id="timeline-view" role="tabpanel" aria-label="Timeline" hidden><div class="tl-wrap" id="timeline" data-live>${timeline(c, page, life)}</div></section>`}
 <div class="scroll" id="scroll" role="tabpanel"><div class="convo" id="convo" data-rendered-reply-at="${read === null ? "" : renderedReplyAt ?? ""}"${shows !== null && html` data-shows="${shows}"`} data-live${agent.kind !== "none" && t.status !== "deleted" && html` data-stream="/threads/${t.id}/stream"`}>${shows === null && convo(t, view, items, model, c.now)}</div><button type="button" class="btn btn-xs jump-end" id="jump-end" hidden>Jump to latest</button></div>
 <section class="file-view" id="file-view" role="tabpanel" aria-label="File diff" hidden></section>
@@ -90,7 +90,7 @@ ${t.status !== "deleted" && termView(t)}
 <div id="run" data-live>${(open || (t.status === "archived" && run.kind === "parked")) && stateBar(t, run, c.now)}</div>
 <div id="composer" data-live>${composer(d, agent.kind, run, model, read?.kind === "claude" ? read.view : null, c.now)}</div>
 </div>`,
-    inspector: inspector(d, node, c.now, usage, agent.kind === "claude" ? agent.worker.session : null),
+    inspector: inspector(c, d, node, usage, agent.kind === "claude" ? agent.worker.session : null),
   });
 }
 
@@ -185,8 +185,8 @@ ${q.lastError !== null && html`<p class="error">The last start attempt failed: $
  */
 const outputsOf = (d: ThreadDetail) => d.outputs.filter((o) => o.kind !== "pull-request" && (o.kind !== "preview" || !d.previews.some((p) => p.service === o.ref)));
 
-function facts({ thread: t, pylon }: ThreadDetail): Html {
-  return html`<span${dataset(factsData({ pylon: pylon.actualState, turn: t.working, agentAt: t.lastAgentActivityAt, status: t.status, open: isOpenStatus(t.status) }))}></span>`;
+function facts({ thread: t, pylon }: ThreadDetail, wakes: boolean): Html {
+  return html`<span${dataset(factsData({ pylon: pylon.actualState, turn: t.working, agentAt: t.lastAgentActivityAt, status: t.status, open: isOpenStatus(t.status), wakes }))}></span>`;
 }
 
 /** The phone's stand-in for the inspector: the pylon, each preview as a link where it has one, and the outputs. */
@@ -210,7 +210,7 @@ const panes = [["changes", "Changes", "changes"], ["previews", "Previews", "glob
  * The inspector's tabs are radios, so the one picked stays picked while the regions under it are swapped, and
  * shows its pane without a script. The Changes pane is filled by client.js, so it is outside every live region.
  */
-function inspector(d: ServerDetail, node: NodeRecord, now: number, usage: UsageTotals, worker: string | null): Html {
+function inspector(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: string | null): Html {
   // The Previews tab counts what its pane lists: the previews and the ports without one.
   const listed = d.previews.length + (d.ports?.filter((l) => l.preview === null).length ?? 0);
   return html`<aside class="inspect" aria-label="Thread details">
@@ -222,11 +222,12 @@ function inspector(d: ServerDetail, node: NodeRecord, now: number, usage: UsageT
 <p class="ch-base dim small" id="changes-base">Since the pylon booted</p>
 <div id="changes-body"><p class="empty">The changes show once the page's script loads.</p></div>
 </section>
-<div class="pane-live" id="inspect" data-live>${inspectorPanes(d, node, now, usage, worker)}</div>
+<div class="pane-live" id="inspect" data-live>${inspectorPanes(c, d, node, usage, worker)}</div>
 </aside>`;
 }
 
-function inspectorPanes(d: ServerDetail, node: NodeRecord, now: number, usage: UsageTotals, worker: string | null): Html {
+function inspectorPanes(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: string | null): Html {
+  const { now } = c;
   const { thread: t, pylon } = d;
   const count = (n: number) => html`<span class="count">${n}</span>`;
   const desired = desiredPhase(t, now);
@@ -271,6 +272,7 @@ ${unpublished === null ? html`<p class="empty">The pylon's ports could not be re
   : html`<span title="${exact(usage.total)}">${tokenCount(usage.total)}</span> <span class="dim">(${usageColumns.filter((col) => col.field !== "total").map((col, i) => html`${i > 0 && " · "}<span title="${exact(usage[col.field])}">${col.short} ${tokenCount(usage[col.field])}</span>`)})</span>`}</dd>
 </dl>
 <code class="id">${pylon.id}</code>
+${pylon.held !== undefined && html`<p class="held">${bootHeldText(pylon.held)}. Held since ${ago(pylon.held.since, now)}.</p>`}
 ${pylon.failed !== null && html`<p class="error">${plannerGaveUp(pylon.failed)}</p>`}
 ${pylon.notAnswering !== undefined && html`<p class="error">The guest has not answered its last ${pylon.notAnswering.timeouts} commands, since ${ago(Date.parse(pylon.notAnswering.since), now)}. ${freshVm()}</p>`}
 </section>
@@ -290,7 +292,7 @@ ${s.harnessSessionId !== null && html`<code class="dim sid" title="${s.harnessSe
 ${s.state === "failed" && html`<p class="error s-why">It did not come back from the last wake, which the next tries again: ${s.message}</p>`}
 ${t.status === "active" && sessionActions(t.id, s, worker !== null && s.harness === "claude-code" && s.harnessSessionId === worker)}
 </li>`)}</ul>`}
-${t.status === "active" && html`<div class="s-new">${newSessions.map(([harness, label]) => html`<button type="button" class="btn btn-xs"${act("open-session")} data-thread="${t.id}" data-harness="${harness}">${label}</button>`)}</div>
+${t.status === "active" && html`<div class="s-new">${newSessions.filter(([harness]) => !c.shared || agentKinds[harness].shared).map(([harness, label]) => html`<button type="button" class="btn btn-xs"${act("open-session")} data-thread="${t.id}" data-harness="${harness}">${label}</button>`)}</div>
 <p class="dim small">Show in terminal attaches the terminal tab to that session alone. herdr-app shows them all.</p>`}
 <p class="attach-h">Attach from a shell in the pylon</p>
 <div class="attach"><code id="attach-command">${d.attach}</code><button type="button" class="btn btn-xs" data-copy="attach-command">Copy</button></div>
@@ -298,7 +300,7 @@ ${t.status === "active" && html`<div class="s-new">${newSessions.map(([harness, 
 </div>`;
 }
 
-const newSessions = [["shell", "New shell"], ["pi", "New pi"], ["claude-code", "New Claude"]] as const satisfies readonly (readonly [SessionHarness, string])[];
+const newSessions = [["shell", "New shell"], ["pi", "New pi"], ["codex", "New Codex"], ["claude-code", "New Claude"]] as const satisfies readonly (readonly [SessionHarness, string])[];
 
 /**
  * A running session shows in the terminal. Any but the worker's own closes, and a failed one in no terminal is dropped by

@@ -1,4 +1,5 @@
 /** Where a thread start boots its pylon, from which template, and at what size. */
+import { operator } from "./people.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -9,7 +10,7 @@ import type { TemplateRecord } from "./templates.ts";
 import { stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 import type { NodeName, TailnetNodeId } from "../ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
-import { node, project, image, observeNode, testApi, withImage } from "../test-support/api-kit.ts";
+import { node, project, image, observeNode, testApi, withImage, seedApi } from "../test-support/api-kit.ts";
 import { refusedRetryMs } from "./queue.ts";
 
 test("--node auto boots the pylon on the node with the most memory left after it, and the thread records why", async (t) => {
@@ -100,7 +101,7 @@ test("a pylon that asks for nested virtualization goes only to a node whose prob
   const s = await withImage(t);
   observeNode(s, "flat", { total: 64, committed: 0 });
   observeNode(s, "nests", { total: 16, committed: 0 }, { nestedVirtualization: true });
-  const nested = await s.startThread({ request: { project: "acme", title: "Verify", node: "auto", resources: { memoryGiB: 8, nestedVirtualization: true } }, caller: "nexus-verify", role: "verify" });
+  const nested = await s.startThread({ request: { project: "acme", title: "Verify", node: "auto", resources: { memoryGiB: 8, nestedVirtualization: true } }, caller: "nexus-verify", owner: operator, role: "verify" });
   const placement = nested.placement?.how === "auto" ? nested.placement : assert.fail("placed auto");
   assert.equal(placement.node, "nests");
   assert.deepEqual(placement.weighed.find((w) => w.node === "flat"), { node: "flat", refused: "cannot give a pylon KVM of its own: its probe does not report nested virtualization" });
@@ -136,9 +137,9 @@ test("a start near a node boots there while it has room, on the roomiest node on
   const s = await withImage(t);
   observeNode(s, "big", { total: 64, committed: 0 });
   observeNode(s, "full", { total: 32, committed: 40 });
-  const beside = await s.startThread({ request: { project: "acme", title: "Beside", near: "big" as NodeName }, caller: "nexus-review", role: "reviewer" });
+  const beside = await s.startThread({ request: { project: "acme", title: "Beside", near: "big" as NodeName }, caller: "nexus-review", owner: operator, role: "reviewer" });
   assert.deepEqual(beside.placement, { how: "named", node: "big" });
-  const spilled = await s.startThread({ request: { project: "acme", title: "Spilled", near: "full" as NodeName }, caller: "nexus-review", role: "reviewer" });
+  const spilled = await s.startThread({ request: { project: "acme", title: "Spilled", near: "full" as NodeName }, caller: "nexus-review", owner: operator, role: "reviewer" });
   assert.deepEqual(spilled.placement, {
     how: "auto", node: "big", weighed: [
       { node: "big", left: { cpus: 8, memoryGiB: 56, diskGiB: 180 } },
@@ -147,7 +148,7 @@ test("a start near a node boots there while it has room, on the roomiest node on
     ],
   });
   observeNode(s, "big", { total: 64, committed: 70 });
-  await assert.rejects(s.startThread({ request: { project: "acme", title: "Waits", near: "full" as NodeName }, caller: "nexus-review", role: "reviewer" }),
+  await assert.rejects(s.startThread({ request: { project: "acme", title: "Waits", near: "full" as NodeName }, caller: "nexus-review", owner: operator, role: "reviewer" }),
     (err: unknown) => err instanceof NoRoom && /^no node has room for this pylon: big is overcommitted, with \d+ of 64 GiB of memory committed; full is overcommitted/.test((err as Error).message),
     "no node has room, so it waits rather than overcommit the node it was asked to be near");
 });
@@ -155,12 +156,12 @@ test("a start near a node boots there while it has room, on the roomiest node on
 test("a start beside a node too small for it ever is refused, not left to wait, and so is a named start on a full node that still lacks the image", async (t) => {
   const s = await withImage(t);
   observeNode(s, "small", { total: 8, committed: 0 });
-  await assert.rejects(s.startThread({ request: { project: "acme", title: "Huge", near: "small" as NodeName, resources: { memoryGiB: 12 } }, caller: "nexus-review", role: "reviewer" }),
+  await assert.rejects(s.startThread({ request: { project: "acme", title: "Huge", near: "small" as NodeName, resources: { memoryGiB: 12 } }, caller: "nexus-review", owner: operator, role: "reviewer" }),
     (err: unknown) => err instanceof Refusal && !(err instanceof NoRoom) && /small has 8 GiB of memory, and the pylon needs 12 GiB with 1 GiB to spare/.test((err as Error).message));
   s.registry.nodes.upsertNode({ name: "bare" as NodeName, tailnetHost: "bare.tail.ts.net", tailnetNodeId: "nBARE" as TailnetNodeId });
   s.registry.threads.apply({ record: "node", node: "bare" as NodeName, state: "online", capacity: testCapacity({ memoryGiB: 16, committedMemoryGiB: 15 }) });
   s.registry.threads.ingested(testObservation("bare" as NodeName, { capacity: testCapacity({ memoryGiB: 16, committedMemoryGiB: 15 }), artifacts: [] }), []);
-  await assert.rejects(s.startThread({ request: { project: "acme", title: "Bare", node: "bare" }, caller: "nexus-laptop", role: "builder" }),
+  await assert.rejects(s.startThread({ request: { project: "acme", title: "Bare", node: "bare" }, caller: "nexus-laptop", owner: operator, role: "builder" }),
     (err: unknown) => err instanceof NoRoom && /bare has 15 of 16 GiB of memory committed, and the pylon needs 4/.test((err as Error).message));
 });
 
@@ -168,15 +169,18 @@ test("a reviewer's first request far past 16384 characters starts whole on a pro
   const s = await withImage(t);
   observeNode(s, node, { total: 64, committed: 0 });
   const request0 = `Review #7.\n${"d".repeat(30_000)}`;
-  await assert.rejects(s.startThread({ request: { project: "acme", title: "Review of #7", claude: request0 }, caller: "nexus-review", role: "reviewer" }),
+  await assert.rejects(s.startThread({ request: { project: "acme", title: "Review of #7", claude: request0 }, caller: "nexus-review", owner: operator, role: "reviewer" }),
     (err: unknown) => err instanceof Refusal && err.code === "probe-too-old" && err.message.startsWith(`${node}'s probe cannot start a Claude session with a first prompt of 30011 characters`));
   assert.equal(s.registry.threads.threads().length, 0, "the refused start made no thread");
   observeNode(s, node, { total: 64, committed: 0 }, { longPrompts: true });
   const request = `Review #7.\n<description>\n${"d".repeat(30_000)}\n</description>\n<brief>\n${"b".repeat(20_000)}\n</brief>`;
-  const reviewer = await s.startThread({ request: { project: "acme", title: "Review of #7", claude: request }, caller: "nexus-review", role: "reviewer" });
+  const reviewer = await s.startThread({ request: { project: "acme", title: "Review of #7", claude: request }, caller: "nexus-review", owner: operator, role: "reviewer" });
   assert.equal(s.registry.threads.claudeWorker(reviewer.id)!.prompt, request, "the whole request is the worker's first prompt");
-  await assert.rejects(s.startThread({ request: { project: "acme", title: "Long", claude: "b".repeat(16_384) }, caller: "nexus-laptop", role: "builder" }),
-    /^Error: Claude prompt including \/poteto-mode exceeds 16384 characters$/);
+  await assert.rejects(s.startThread({ request: { project: "acme", title: "Long", claude: "b".repeat(16_385) }, caller: "nexus-laptop", owner: operator, role: "builder" }),
+    /^Error: Claude prompt exceeds 16384 characters$/);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  await assert.rejects(s.startThread({ request: { project: "acme", title: "Long with prefix", claude: "b".repeat(16_384) }, caller: "nexus-laptop", owner: operator, role: "builder" }),
+    /^Error: Claude prompt including \/work-mode exceeds 16384 characters$/);
 });
 
 test("the first start of a setup builds its template on the node, the next waits for it, and one after it is ready boots from it at the commit read", async (t) => {
@@ -249,9 +253,7 @@ test("a start that names a branch the remote does not have is refused before it 
 
 test("a pipeline item whose branch the remote does not have is held for the person, and the queue reads it again only after a wait or when the person starts it", async (t) => {
   const s = await testApi(t, { pipeline: true });
-  assert.equal((await s.call("POST", "/v1/projects", project)).status, 201);
-  assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
-  s.registry.images.setCurrentImage(image.id as ImageId);
+  await seedApi(s);
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: true } })).status, 200);
   s.remoteReads(async (_, ref) => "branch" in ref && ref.branch === "feat/gone" ? null : { commit: "1".repeat(40), setupBlob: null });
   const item = (await s.call("POST", "/v1/items", { project: "acme", title: "Gone", message: "Build it.", branch: "feat/gone" })).body as { id: string };

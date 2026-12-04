@@ -1,6 +1,6 @@
 /** An item's phase is derived, so it is not stored. */
 import { json, type Db, type Holding } from "./db.ts";
-import { requestIds, type ItemId, type ProjectId, type ThreadId } from "../ids.ts";
+import { requestIds, type ItemId, type Person, type ProjectId, type ThreadId } from "../ids.ts";
 import type { StartRequest } from "./start-request.ts";
 
 export interface ItemRecord {
@@ -14,13 +14,23 @@ export interface ItemRecord {
   /** Items of the same project whose threads must merge their pull requests first. Each was added before this one. */
   after: readonly ItemId[];
   addedBy: string;
+  /** Who added it. Its thread is theirs unless someone approves it. Absent from an item added before owners, which is the operator's. */
+  owner?: Person;
   addedAt: number;
-  /** The person's go-ahead, which an item needs only in a project whose pipeline waits for one. */
-  approved: { by: string; at: number } | null;
+  /**
+   * The person's go-ahead, which an item needs only in a project whose pipeline waits for one. Its thread is started as
+   * the approver, whose `owner` is absent from an approval from before owners.
+   */
+  approved: { by: string; owner?: Person; at: number } | null;
   /** Cancelled before it became a thread. A queued thread is cancelled by archiving it, as any queued thread is. */
   cancelled: { by: string; at: number } | null;
   /** Why the pass could not queue it last time. Cleared once it is queued. */
   lastError: string | null;
+  /**
+   * When queuing was refused for a Claude prompt its owner's prefix or project's standing rules push past the limit,
+   * which only the person changes. The pipeline holds it for the person, and retries only after a wait.
+   */
+  refused?: { at: number };
 }
 
 export const holding = { tables: { pipeline_items: { record: "id" } } } as const satisfies Holding;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { coordinator, notificationChannel, needSelectors, noticeUrl, owedSeen, raiser, seenBody } from "./notifications.js";
+import { coordinator, notificationChannel, needSelectors, noticeUrl, owedSeen, raiser } from "./notifications.js";
 import { notice, permissionControl, rowNotice } from "./health.js";
 import { apiOver } from "./request.js";
 import { startRows } from "./rows.js";
@@ -104,19 +104,6 @@ test("a follow-up's final reply gets its own grace period even while attention s
   update([reply(9000)], 9000);
   update([reply(9000)], 11000);
   assert.deepEqual(events, [reply(3000), reply(9000)]);
-});
-
-
-test("seen payload stays at the rendered reply while attention polls find newer replies", () => {
-  const conversation = { dataset: { renderedReplyAt: "1000" } };
-  const update = coordinator(() => {});
-  update([{ ...row("reply"), lastReplyAt: 1000 }], 1000);
-  update([{ ...row("reply"), lastReplyAt: 2000 }], 2000);
-  assert.deepEqual(seenBody(conversation), { lastReplyAt: 1000 });
-  conversation.dataset.renderedReplyAt = "2000";
-  assert.deepEqual(seenBody(conversation), { lastReplyAt: 2000 });
-  assert.deepEqual(seenBody(null), { lastReplyAt: null });
-  assert.deepEqual(seenBody({ dataset: { renderedReplyAt: "" } }), { lastReplyAt: null });
 });
 
 test("a page owes a seen mark once for each reply it shows, so one marked unseen elsewhere stays unseen", () => {

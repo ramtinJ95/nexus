@@ -6,7 +6,11 @@ import { readTranscriptImage } from "../claude-transcript.ts";
 import { partHash } from "../conversation-view.ts";
 import { ok, created, noContent, parse, on, type Reply, type RouteEntry, type ApiKit } from "./kit.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
-import { anyAllowed } from "./access.ts";
+import { anyAllowed, type Caller } from "./access.ts";
+import { Refusal } from "../refusal.ts";
+import type { LoginStore } from "../logins.ts";
+import { ownerGrants } from "../../protocol/secret-grants.ts";
+import { agentKinds, type SessionHarness } from "../../protocol/agent-kinds.ts";
 import { pylonRoutes as routes, type ImageSource, type OpenedSession } from "../../contract/pylon.ts";
 import { changesBaseSchema, checkoutPath, diffPaths, imageSourceSchema, previewSchema, sessionSchema } from "../../contract/pylon-parse.ts";
 
@@ -23,8 +27,8 @@ function imageType(bytes: Buffer): string | null {
   return null;
 }
 
-export function pylonRoutes(kit: ApiKit, { previewPorts }: { previewPorts: PortRange }): readonly RouteEntry[] {
-  const { thread, guard, wakeThread, inPylon, whileRunning, pylonCommand, registry, agents } = kit;
+export function pylonRoutes(kit: ApiKit, { previewPorts, logins }: { previewPorts: PortRange; logins: Pick<LoginStore, "kinds" | "broken"> }): readonly RouteEntry[] {
+  const { thread, guard, wakeThread, inPylon, whileRunning, asReader, owns, pylonCommand, registry, agents, shared } = kit;
 
   /** What each source of a conversation's image reads it with. Null is an image that is gone. */
   const imageReaders: { [K in ImageSource["source"]]: (t: Thread, source: Extract<ImageSource, { source: K }>) => Promise<Buffer | null> } = {
@@ -55,15 +59,17 @@ export function pylonRoutes(kit: ApiKit, { previewPorts }: { previewPorts: PortR
   }
 
   /** Reads the pylon's checkout for the Files and Changes views, over one raw pipe per read. */
-  async function inCheckout<T>(t: Thread, read: (checkout: CheckoutReader) => Promise<T>, via: typeof inPylon = inPylon): Promise<T> {
+  async function inCheckout<T>(t: Thread, read: (checkout: CheckoutReader) => Promise<T>, via: typeof whileRunning): Promise<T> {
     const turn = await agents[registry.threads.agent(t).kind].latestTurn(t);
     return via(t, (probe, pylonId) => read(checkoutReader((argv) => probe.stream(pylonId, argv), checkoutDir, undefined, turn)));
   }
 
-  async function checkoutFile(t: Thread, path: string): Promise<Extract<Reply, { file: Buffer }>> {
-    const content = await inCheckout(t, (c) => c.read(path));
+  async function checkoutFile(t: Thread, path: string, via: typeof whileRunning): Promise<Extract<Reply, { file: Buffer }>> {
+    const content = await inCheckout(t, (c) => c.read(path), via);
     return { status: 200, file: content, type: contentType(path, content) };
   }
+
+  const readerOf = (id: string, caller: Caller) => owns(id, caller) ? inPylon : asReader;
 
   /**
    * Links the port in the pylon, then gives its service an https port at once, as the loop would at the next
@@ -92,12 +98,32 @@ export function pylonRoutes(kit: ApiKit, { previewPorts }: { previewPorts: PortR
   }
 
   /**
+   * Codex runs only on a ChatGPT login its pylon was granted: on a one-person install the install's own, which the
+   * project's chatgpt login brings, and on a shared install its owner's, which a pylon started before Codex came to the
+   * install lacks. pi is off on a shared install. Only the owner opens a session, so the refusal speaks to them.
+   */
+  async function refuseUnsigned(t: Thread, harness: SessionHarness): Promise<void> {
+    if (shared && !agentKinds[harness].shared) throw new Refusal("forbidden", `${agentKinds[harness].label} is off on a shared install, so no ${harness} session opens there. Open a Codex or Claude Code session instead`, "pylon-agents-only");
+    if (harness !== "codex") return;
+    const grant = registry.threads.pylon(t.pylonId)?.boot.network.secrets.find((s) => s.name === ownerGrants.chatgpt.name);
+    if (!shared) {
+      if (grant === undefined) throw new Refusal("conflict", `a Codex session runs on the install's ChatGPT login, and thread ${t.id}'s pylon was not granted it, as project ${t.project} lacks the chatgpt login. Add the login to the project, then start a new thread`, "no-login");
+      return;
+    }
+    if (grant?.owner !== true) throw new Refusal("conflict", `thread ${t.id}'s pylon started before Codex came to this install, so it was granted no ChatGPT login. Start a new thread for Codex`, "no-login");
+    const [set, broken] = await Promise.all([logins.kinds(t.owner), logins.broken(t.owner)]);
+    if (!set.chatgpt) throw new Refusal("conflict", "a Codex session runs on your own ChatGPT login, and you have none. Run nexus login chatgpt first", "no-login");
+    if (broken.chatgpt !== undefined) throw new Refusal("conflict", `a Codex session runs on your own ChatGPT login, which broke at ${broken.chatgpt.at}, as ${broken.chatgpt.why}. Run nexus login chatgpt to sign in again`, "no-login");
+  }
+
+  /**
    * Opens a terminal in the pylon's checkout, with the harness's agent in it, and answers once the agent is
    * ready or waits for its human, such as at Claude Code's login. The node publishes its sessions again at once,
    * so ThreadDetail lists it within moments.
    */
   async function openSession(t: Thread, body: unknown): Promise<OpenedSession> {
     const { harness, title = harness } = parse(sessionSchema, body);
+    await refuseUnsigned(t, harness);
     const { terminal } = await pylonCommand(t, { kind: "open-session", harness, title });
     return { terminal, harness, title };
   }
@@ -127,37 +153,37 @@ export function pylonRoutes(kit: ApiKit, { previewPorts }: { previewPorts: PortR
   }
 
   return [
-    on(routes.preview, { role: "person", action: "publish a preview" }, async ({ thread: id }, r) => {
+    on(routes.preview, { role: "owner", action: "publish a preview" }, async ({ thread: id }, r) => {
       const body = await r.body();
       return ok(await linkPort(thread(id), body));
     }),
-    on(routes.unpreview, { role: "person", action: "unpublish a preview" }, async ({ thread: id, port: given }) => {
+    on(routes.unpreview, { role: "owner", action: "unpublish a preview" }, async ({ thread: id, port: given }) => {
       const { port } = parse(previewSchema, { port: /^\d+$/.test(given) ? Number(given) : given });
       await unlinkPort(thread(id), port);
       return noContent;
     }),
-    on(routes.openSession, { role: "person", action: "open a session in a thread's pylon" }, async ({ thread: id }, r) => {
+    on(routes.openSession, { role: "owner", action: "open a session in a thread's pylon" }, async ({ thread: id }, r) => {
       const body = await r.body();
       return created(await openSession(thread(id), body));
     }),
-    on(routes.closeSession, { role: "person", action: "close a session in a thread's pylon" }, async ({ thread: id, session }) => {
+    on(routes.closeSession, { role: "owner", action: "close a session in a thread's pylon" }, async ({ thread: id, session }) => {
       await closeSession(thread(id), session);
       return noContent;
     }),
     on(routes.files, anyAllowed, async ({ thread: id }, r) => {
       const path = parse(checkoutPath, r.query.path);
-      return ok(await inCheckout(thread(id), (c) => c.list(path)));
+      return ok(await inCheckout(thread(id), (c) => c.list(path), readerOf(id, r)));
     }),
-    on(routes.file, anyAllowed, async ({ thread: id }, r) => checkoutFile(thread(id), parse(checkoutPath.min(1), r.query.path))),
+    on(routes.file, anyAllowed, async ({ thread: id }, r) => checkoutFile(thread(id), parse(checkoutPath.min(1), r.query.path), readerOf(id, r))),
     on(routes.image, anyAllowed, async ({ thread: id }, r) => conversationImage(thread(id), parse(imageSourceSchema, r.query))),
     on(routes.changes, anyAllowed, async ({ thread: id }, r) => {
       const base = parse(changesBaseSchema, r.query.base);
-      return ok(await inCheckout(thread(id), (c) => c.changes(base)));
+      return ok(await inCheckout(thread(id), (c) => c.changes(base), readerOf(id, r)));
     }),
     on(routes.diff, anyAllowed, async ({ thread: id }, r) => {
       const base = parse(changesBaseSchema, r.query.base);
       const paths = parse(diffPaths, r.query.paths);
-      return ok(await inCheckout(thread(id), (c) => c.diff(base, paths)));
+      return ok(await inCheckout(thread(id), (c) => c.diff(base, paths), readerOf(id, r)));
     }),
   ];
 }

@@ -1,15 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, statfs } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { diskRefusal, diskText, lowDisk, readDisks } from "./disk-space.ts";
+import { tempDir } from "./test-support/kit.ts";
 
 const fs = (totalGiB: number, freeGiB: number) => ({ paths: ["/var/lib/nexus/pylons"], totalGiB, freeGiB, pylons: true as const });
 
 test("each filesystem is read once with the watched paths on it, the first path's first, and a missing path is left out", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "nexus-disks-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir("nexus-disks-", t);
   const [pylons, artifacts] = [join(root, "pylons"), join(root, "artifacts")];
   await Promise.all([mkdir(pylons), mkdir(artifacts)]);
   const disks = await readDisks(pylons, [artifacts, join(root, "absent"), pylons]);

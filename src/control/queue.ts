@@ -10,14 +10,16 @@
  * pass and read rather than stored, so a reopened or later-merged pull request unblocks it. None starts on its own while
  * a review's gate pylon waits for room (`gateAhead`), so the gate gets the room that frees first, and its record says so.
  */
+import { operator, solo, type People, type Starter } from "./people.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import { newThreadId, requestIds, type ProjectId, type ThreadId } from "../ids.ts";
+import { newThreadId, requestIds, type ThreadId } from "../ids.ts";
 import { singleFlight } from "../single-flight.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import { checkStart, resourcesOf } from "./threads.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
+import type { SetupStore } from "./setups.ts";
 import type { QueuedRecord } from "./queue-store.ts";
 import type { QueuedThread, Wait } from "../contract/threads.ts";
 import { deliverDurable } from "./durable-message.ts";
@@ -31,7 +33,9 @@ type QueueRegistry = Pick<Registry, "threads" | "images" | "reviews" | "nodeMetr
 
 export interface ThreadQueue {
   /** Validates and records, with `key` if given; throws a Refusal. Does not start it; the caller calls poll() after. */
-  add(request: StartRequest, message: string | null, after: readonly string[], caller: string, key?: StartKey): QueuedRecord;
+  add(request: StartRequest, message: string | null, after: readonly string[], by: Starter, key?: StartKey): Promise<QueuedRecord>;
+  /** Synchronous validate-and-insert when the caller already read the owner's configured Claude prefix. */
+  addWithPrefix(request: StartRequest, message: string | null, after: readonly string[], by: Starter, prefix: string | null, key?: StartKey): QueuedRecord;
   /**
    * Records startNow, then starts it now and returns the thread, or throws the start's error. The thread then stays
    * queued with startNow, so a later pass starts it once there is room.
@@ -84,7 +88,7 @@ export function queuedView(registry: QueueRegistry, record: QueuedRecord): Queue
   const waits = ahead === null ? after : [...after, waiting(ahead.builder, behindGate(behindOf(ahead)))];
   const claude = request.claude !== undefined;
   return {
-    id: record.id, title: record.title, project: record.project, startedBy: record.startedBy, createdAt: record.createdAt, status: record.status,
+    id: record.id, title: record.title, project: record.project, startedBy: record.startedBy, owner: record.owner ?? operator, createdAt: record.createdAt, status: record.status,
     after: record.after, waits, blocked: record.refused !== undefined || waits.some((w) => w.state === "blocked"), node: request.node ?? registry.projects.project(record.project)?.defaultNode ?? "auto",
     worker: claude ? "claude" : "harness", model: claude ? request.model ?? defaultClaudeModel : null,
     prompt: record.message ?? request.claude ?? null, branch: request.branch ?? null, commit: request.commit ?? null,
@@ -105,8 +109,10 @@ export function threadQueue(options: {
   /** The drain gate, which refuses a start while a deploy drains and counts one in flight as a turn starting. */
   gate: { run<T>(action: () => Promise<T>): Promise<T> };
   log?: (message: string) => void;
+  people?: People | undefined;
+  setups?: Pick<SetupStore, "stored"> | undefined;
 }): ThreadQueue {
-  const { registry, startThread, send, gate, log = () => {} } = options;
+  const { registry, startThread, send, gate, log = () => {}, people = solo, setups } = options;
   const starting = new Map<ThreadId, Promise<Thread>>();
 
   function queued(id: ThreadId): QueuedRecord {
@@ -133,7 +139,7 @@ export function threadQueue(options: {
     if (record?.status !== "queued") throw new Refusal("conflict", `thread ${id} is no longer queued`);
     let t: Thread;
     try {
-      t = await gate.run(() => startThread({ request: record.request, caller: record.startedBy, role: "builder", queued: id }));
+      t = await gate.run(() => startThread({ request: record.request, caller: record.startedBy, owner: record.owner ?? operator, role: "builder", queued: id }));
     } catch (err) {
       const message = (err as Error).message;
       const now = registry.queue.queuedThread(id);
@@ -174,26 +180,32 @@ export function threadQueue(options: {
     }
   }
 
+  function addWithPrefix(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, prefix: string | null, key?: StartKey): QueuedRecord {
+    const broken = brokenRule(startRules, { ...request, message });
+    if (broken !== undefined) throw new Refusal("invalid", broken);
+    const project = checkStart(registry, { request, role: "builder" }, people, prefix);
+    const ids = [...new Set(after)] as ThreadId[];
+    for (const id of ids) {
+      const t = registry.threads.thread(id);
+      if (t === undefined && registry.queue.queuedThread(id) === undefined) throw new Refusal("missing", `no thread ${id}`);
+      if (t !== undefined && servesReview(threadRole(registry, t))) throw new Refusal("invalid", `thread ${id} is a review loop's reviewer, check or verify thread, which merges no pull request of its own`);
+    }
+    const record: QueuedRecord = {
+      id: newThreadId(), title: request.title, project: project.id, startedBy: caller, owner, createdAt: Date.now(), after: ids,
+      request: { ...request, resources: resourcesOf(request.resources, project) },
+      message, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
+    };
+    registry.queue.saveQueued(record, key);
+    return record;
+  }
+
   const passes = singleFlight(pass);
   return {
-    add(request, message, after, caller, key) {
-      const broken = brokenRule(startRules, { ...request, message });
-      if (broken !== undefined) throw new Refusal("invalid", broken);
-      const project = checkStart(registry, { request, role: "builder" });
-      const ids = [...new Set(after)] as ThreadId[];
-      for (const id of ids) {
-        const t = registry.threads.thread(id);
-        if (t === undefined && registry.queue.queuedThread(id) === undefined) throw new Refusal("missing", `no thread ${id}`);
-        if (t !== undefined && servesReview(threadRole(registry, t))) throw new Refusal("invalid", `thread ${id} is a review loop's reviewer, check or verify thread, which merges no pull request of its own`);
-      }
-      const record: QueuedRecord = {
-        id: newThreadId(), title: request.title, project: project.id, startedBy: caller, createdAt: Date.now(), after: ids,
-        request: { ...request, resources: resourcesOf(request.resources, project) },
-        message, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
-      };
-      registry.queue.saveQueued(record, key);
-      return record;
+    async add(request, message, after, by, key) {
+      const prefix = request.claude === undefined || setups === undefined ? null : (await setups.stored(by.owner)).claudePromptPrefix ?? null;
+      return addWithPrefix(request, message, after, by, prefix, key);
     },
+    addWithPrefix,
     async startNow(id, caller) {
       const record = queued(id);
       if (record.status !== "queued") throw new Refusal("conflict", `thread ${id} is ${statusName(record.status)}, not queued`);

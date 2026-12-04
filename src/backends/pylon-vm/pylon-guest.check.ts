@@ -30,7 +30,7 @@ import { pylonEnvs } from "../../control/harness/pylon-env.ts";
 import { fakeTailscale, nodeHost, viaGateway } from "../../probe/fake-tailscale.ts";
 import { nodeSecrets } from "../../probe/config.ts";
 import { startProbe } from "../../probe/server.ts";
-import { checkpointId, pylonIdOf, threadOfPylon, type JobId, type NodeName, type PylonId, type TailnetNodeId, type ThreadId } from "../../ids.ts";
+import { checkpointId, pylonIdOf, threadOfPylon, type JobId, type NodeName, type TailnetNodeId, type ThreadId } from "../../ids.ts";
 import type { Job } from "../../protocol/jobs.ts";
 import { connectProbe } from "../../protocol/client.ts";
 import { checkBackend, checkBoot } from "./pylon-vm-check-kit.ts";

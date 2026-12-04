@@ -1,0 +1,114 @@
+{
+  "slice": "mp-23",
+  "why": "Re-measured because thread reads gain the awaitingFirstBoot fact, one more query over the pylons of the threads read. The brief named no limit; mp-22 used 15% over base.",
+  "probe": "NEXUS_VERIFY_PEOPLE=1 node scripts/mp-probe.ts api, each side from its own checkout, with NEXUS_VERIFY_BASE=nexus-verify-base:pylon",
+  "machine": "Nexus pylon pylon-th-d6548ad80f95 on node infra-testbench, 4 CPU, 7.8 GiB, Docker in the pylon started as .nexus/verify starts it",
+  "order": "alternating, base first",
+  "api": {
+    "baseMedianMs": 7.3,
+    "headMedianMs": 7.4,
+    "baseRangeMs": [
+      6.1,
+      7.7
+    ],
+    "headRangeMs": [
+      3.4,
+      7.7
+    ],
+    "baseP95MedianMs": 9.7,
+    "headP95MedianMs": 10,
+    "verdict": "head median 1.4% over base median, inside base range",
+    "runs": [
+      {
+        "order": 1,
+        "side": "base",
+        "revision": "11a8fd6a",
+        "medianMs": 6.1,
+        "p95Ms": 8.1,
+        "requests": 200,
+        "failed": 0
+      },
+      {
+        "order": 2,
+        "side": "head",
+        "revision": "11bb3dfe",
+        "medianMs": 3.4,
+        "p95Ms": 10.1,
+        "requests": 200,
+        "failed": 0
+      },
+      {
+        "order": 3,
+        "side": "base",
+        "revision": "11a8fd6a",
+        "medianMs": 7.3,
+        "p95Ms": 9.9,
+        "requests": 200,
+        "failed": 0
+      },
+      {
+        "order": 4,
+        "side": "head",
+        "revision": "11bb3dfe",
+        "medianMs": 7.4,
+        "p95Ms": 9.7,
+        "requests": 200,
+        "failed": 0
+      },
+      {
+        "order": 5,
+        "side": "base",
+        "revision": "11a8fd6a",
+        "medianMs": 7.1,
+        "p95Ms": 9.7,
+        "requests": 200,
+        "failed": 0
+      },
+      {
+        "order": 6,
+        "side": "head",
+        "revision": "11bb3dfe",
+        "medianMs": 5.6,
+        "p95Ms": 15,
+        "requests": 200,
+        "failed": 0
+      },
+      {
+        "order": 7,
+        "side": "base",
+        "revision": "11a8fd6a",
+        "medianMs": 7.7,
+        "p95Ms": 10.2,
+        "requests": 200,
+        "failed": 0
+      },
+      {
+        "order": 8,
+        "side": "head",
+        "revision": "11bb3dfe",
+        "medianMs": 7.5,
+        "p95Ms": 10,
+        "requests": 200,
+        "failed": 0
+      },
+      {
+        "order": 9,
+        "side": "base",
+        "revision": "11a8fd6a",
+        "medianMs": 7.3,
+        "p95Ms": 9.6,
+        "requests": 200,
+        "failed": 0
+      },
+      {
+        "order": 10,
+        "side": "head",
+        "revision": "11bb3dfe",
+        "medianMs": 7.7,
+        "p95Ms": 9.9,
+        "requests": 200,
+        "failed": 0
+      }
+    ]
+  }
+}

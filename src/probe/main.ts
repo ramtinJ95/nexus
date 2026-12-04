@@ -16,6 +16,7 @@ import { createPylonVmBackend } from "../backends/pylon-vm/pylon-vm-backend.ts";
 import { selfDnsName, tailscaleCli, tailscaleStatus } from "../tailscale.ts";
 import { localApiWhois } from "../node-base/tailscaled.ts";
 import { readControlPlane } from "../deploy/control-plane.ts";
+import { readProbeKey } from "../node-base/probe-key.ts";
 import { nodeSecrets, probeAuth, readProbeConfig, readSecretsFile, type ProbeConfig } from "./config.ts";
 import { startProbe } from "./server.ts";
 import { closeProbe } from "./shutdown.ts";
@@ -23,6 +24,7 @@ import { configFiles, prefix, releasesDir, stateDirs } from "../node-base/node-l
 
 const config = await readProbeConfig(process.argv[2] ?? configFiles.probe);
 const control = await readControlPlane();
+const controlPlaneKey = config.probeKeyFile === undefined ? undefined : await readProbeKey(config.probeKeyFile);
 // One source, so the probe's pre-boot check, the VMs and the control plane's handoffs see the same values.
 const secrets = nodeSecrets(await readSecretsFile(config.secretsFile));
 // `tailscale serve` as the probe's user needs `tailscale set --operator=nexus`, which deploy/install-probe.sh runs.
@@ -41,7 +43,7 @@ const probe = await startProbe({
   node: config.node,
   host: config.listen.host,
   port: config.listen.port,
-  auth: probeAuth(config, control),
+  auth: probeAuth(config, control, controlPlaneKey),
   whois: localApiWhois(),
   backend: config.backend.kind === "pylon-vm" ? pylonVm(config.backend) : docker(config.backend),
   secrets,

@@ -29,11 +29,15 @@ export const commandModules = {
   nodes: { names: ["node", "node show", "nodes"], load: async () => (await import("./nodes.ts")).nodesCommands },
   doctor: { names: ["doctor"], load: async () => (await import("./doctor.ts")).doctorCommands },
   questions: { names: ["answer"], load: async () => (await import("./questions.ts")).questionsCommands },
+  logins: { names: ["login", "logout", "logins"], load: async () => (await import("./logins.ts")).loginsCommands },
+  own: { names: ["own", "host add", "host remove", "secret set", "secret remove", "people"], load: async () => (await import("./own.ts")).ownCommands },
+  setup: { names: ["setup sync", "setup show"], load: async () => (await import("./setup.ts")).setupCommands },
   completion: { names: ["completion"], load: async () => (await import("./completion.ts")).completionCommands(allCommands) },
 } as const satisfies Record<string, { names: readonly string[]; load: () => Promise<Commands> }>;
+
 /** nexus --help lists the commands under these headers, in this order. */
 export const sections: readonly { title: string; names: readonly string[] }[] = [
-  { title: "Setup", names: ["connect", "doctor", "completion"] },
+  { title: "Setup", names: ["connect", "doctor", "completion", "login", "logout", "logins", "own", "host add", "host remove", "secret set", "secret remove", "people", "setup sync", "setup show"] },
   { title: "Threads", names: ["threads", "show", "thread show", "ports", "preview", "unpreview", "files", "cat", "changes", "diff", "conversation", "session open", "session close", "attach", "exec"] },
   { title: "Work", names: ["start", "start-queued", "send", "answer", "watch", "seen", "abort", "retry", "retry-pylon", "wake", "archive", "unarchive", "delete"] },
   { title: "Pipeline", names: ["items", "item add", "item show", "item approve", "item cancel"] },

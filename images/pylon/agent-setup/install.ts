@@ -12,9 +12,9 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
-import { basename, installedLayout, parseAgentSetup, type AgentSetup, type Commit, type Harness, type InstalledAgentSetup } from "./manifest.ts";
+import { basename, installedLayout, needsDotfiles, parseAgentSetup, type AgentSetup, type Commit, type Harness, type InstalledAgentSetup } from "./manifest.ts";
 
 const home = homedir();
 const skillDirs: Record<Harness, string> = { claude: join(home, ".claude", "skills"), pi: join(home, ".agents", "skills") };
@@ -40,24 +40,29 @@ const env = { ...process.env, CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTA
  * A plugin whose marketplace at its commit carries another version fails the check that follows, on the node.
  */
 async function install(setup: AgentSetup): Promise<void> {
-  const dotfiles = await mkdtemp(join(tmpdir(), "agent-setup-dotfiles-"));
-  await fetchCommit(setup.dotfiles.url, setup.dotfiles.commit, dotfiles);
-  for (const skill of setup.skills) {
-    for (const harness of skill.for) await copy(join(dotfiles, skill.path), join(skillDirs[harness], basename(skill.path)));
-  }
-  for (const extension of setup.pi.extensions) await copy(join(dotfiles, extension), join(piExtensions, basename(extension)));
-  for (const local of setup.pi.packages) {
-    if (local.kind === "local") await copy(join(dotfiles, local.path), join(piPackages, basename(local.path)));
-  }
-  for (const profile of setup.pi.shepherdrProfiles) {
-    const dir = join(shepherdrProfiles, basename(profile));
-    await copy(join(dotfiles, profile), dir);
-    await writeFile(join(dir, "profile.json"), pylonProfile(await readFile(join(dir, "profile.json"), "utf8")));
+  if (needsDotfiles(setup)) {
+    const dotfiles = await mkdtemp(join(tmpdir(), "agent-setup-dotfiles-"));
+    try {
+      await fetchCommit(setup.dotfiles!.url, setup.dotfiles!.commit, dotfiles);
+      for (const skill of setup.skills) {
+        for (const harness of skill.for) await copy(join(dotfiles, skill.path), join(skillDirs[harness], basename(skill.path)));
+      }
+      for (const extension of setup.pi.extensions) await copy(join(dotfiles, extension), join(piExtensions, basename(extension)));
+      for (const local of setup.pi.packages) {
+        if (local.kind === "local") await copy(join(dotfiles, local.path), join(piPackages, basename(local.path)));
+      }
+      for (const profile of setup.pi.shepherdrProfiles) {
+        const dir = join(shepherdrProfiles, basename(profile));
+        await copy(join(dotfiles, profile), dir);
+        await writeFile(join(dir, "profile.json"), pylonProfile(await readFile(join(dir, "profile.json"), "utf8")));
+      }
+    } finally {
+      await rm(dotfiles, { recursive: true, force: true });
+    }
   }
   // pi-shepherdr's first load adds its bundled profiles beside the captured ones unless this marker exists.
   await mkdir(shepherdrProfiles, { recursive: true });
   await writeFile(join(shepherdr, ".profiles-initialized"), "1\n");
-  await rm(dotfiles, { recursive: true });
 
   for (const marketplace of setup.claude.marketplaces) {
     const dir = join(marketplaces, marketplace.name);
@@ -102,7 +107,8 @@ export const claudeHooks = [
 
 async function installClaudeHooks(): Promise<void> {
   const path = join(home, ".claude/settings.json");
-  const settings = JSON.parse(await readFile(path, "utf8"));
+  await mkdir(dirname(path), { recursive: true });
+  const settings = existsSync(path) ? JSON.parse(await readFile(path, "utf8")) : {};
   settings.hooks ??= {};
   for (const [hook, kind, matcher, timeout] of claudeHooks) {
     settings.hooks[hook] = (settings.hooks[hook] ?? []).filter((entry: { hooks?: { command?: string }[] }) => !entry.hooks?.some((h) => h.command?.includes("nexus-claude-hook")));

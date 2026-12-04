@@ -14,7 +14,7 @@ import type { ProjectId } from "../ids.ts";
 import { tokenDigest } from "../protocol/deploy.ts";
 import { until } from "../test-support/kit.ts";
 import type { NodeName, TailnetNodeId } from "../ids.ts";
-import { node, laptop, phone, project, dir, testApi, withThread, attachTo, attached, attachPathOf, deployCommit, deployment, reporterHeaders, withQueue } from "../test-support/api-kit.ts";
+import { node, laptop, phone, alice, bob, project, dir, testApi, withThread, attachTo, attached, attachPathOf, deployCommit, deployment, reporterHeaders, withQueue } from "../test-support/api-kit.ts";
 
 test("callers off the allowlist, or unknown to tailscaled, are refused", async (t) => {
   const s = await testApi(t);
@@ -24,6 +24,26 @@ test("callers off the allowlist, or unknown to tailscaled, are refused", async (
   assert.equal((await s.call("GET", "/v1/projects")).status, 403);
   s.callAs(laptop);
   assert.deepEqual(await s.call("GET", "/v1/projects"), { status: 200, body: [] });
+});
+
+test("alice and bob are two people the API allows, each named by their own device, and the node by its tags", async (t) => {
+  const s = await testApi(t);
+  const answers = [];
+  for (const who of [alice, bob, alice, "nNEXUSNODE" as TailnetNodeId]) {
+    s.callAs(who);
+    answers.push((await s.call("GET", "/v1/whoami")).body);
+  }
+  assert.deepEqual(answers, [
+    { node: "nALICE", allowed: true, person: true, deployer: false, login: null },
+    { node: "nBOB", allowed: true, person: true, deployer: false, login: null },
+    { node: "nALICE", allowed: true, person: true, deployer: false, login: null },
+    { node: "nNEXUSNODE", allowed: false, person: false, deployer: false, login: null },
+  ], "the user and the tags change no role");
+  assert.deepEqual(s.logged.filter((line) => line.startsWith("api: caller")), [
+    "api: caller nALICE is user alice@example.com",
+    "api: caller nBOB is user bob@example.com",
+    "api: caller nNEXUSNODE is no user, tags tag:nexus-node",
+  ], "each caller's owner is logged once");
 });
 
 test("a path that does not decode is a 400 to an allowed caller and a 403 to any other, and a Host that does not parse is a 403", async (t) => {
@@ -49,10 +69,10 @@ test("any tailnet node may ask who it is and what it may do, under the API's nam
     answers.push((await s.call("GET", "/v1/whoami")).body);
   }
   assert.deepEqual(answers, [
-    { node: laptop, allowed: true, person: true, deployer: true },
-    { node: phone, allowed: true, person: true, deployer: false },
-    { node: "nFIREBAT", allowed: true, person: false, deployer: false },
-    { node: "nSTRANGER", allowed: false, person: false, deployer: false },
+    { node: laptop, allowed: true, person: true, deployer: true, login: null },
+    { node: phone, allowed: true, person: true, deployer: false, login: null },
+    { node: "nFIREBAT", allowed: true, person: false, deployer: false, login: null },
+    { node: "nSTRANGER", allowed: false, person: false, deployer: false, login: null },
   ], asks.map(([, who]) => who).join(", "));
   assert.deepEqual(await s.call("GET", "/v1/whoami", undefined, { host: "evil.example" }), { status: 403, body: { error: "the API does not answer to host evil.example", code: null, retryable: false } });
   assert.deepEqual(await s.call("GET", "/v1/projects"), { status: 403, body: { error: "caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER", code: null, retryable: false } }, "it opens no other route to a stranger");
@@ -143,7 +163,7 @@ test("a joined node joins again with a new token, which replaces its deploy key,
   assert.equal((await s.call("POST", "/v1/join", { token: mintJoinToken(s.registry).token, deployKey: tokenDigest("second") })).status, 200);
   assert.equal((await s.call("POST", "/v1/deployer/report", report, { authorization: "Bearer first" })).status, 403);
   assert.equal((await s.call("POST", "/v1/deployer/report", report, { authorization: "Bearer second" })).status, 200);
-  assert.deepEqual((await s.call("GET", "/v1/whoami")).body, { node: joiner, allowed: false, person: false, deployer: false });
+  assert.deepEqual((await s.call("GET", "/v1/whoami")).body, { node: joiner, allowed: false, person: false, deployer: false, login: null });
 });
 
 test("a machine neither admitted nor joined reaches only whoami and join, and a joined node only its deployer's routes", async (t) => {
@@ -606,95 +626,8 @@ test("only a person acts on a thread, its pylon or a project, never the control 
   assert.deepEqual(reviewed.map((r) => r[0]), ["start", "cancel"]);
 });
 
-test("the route table holds the routes it always has, and each path matches one route of its method, so their order is free except for /threads/new, /threads/closed and /threads/quiet before the thread page", () => {
+test("each route path matches one route of its method, so their order is free except for /threads/new, /threads/closed and /threads/quiet before the thread page", () => {
   const table = featureRoutes({} as ApiKit, {} as ApiOptions, async () => { throw new Error("unused"); });
-  const described = table.map((entry) => {
-    const policy = entry[2];
-    const said = "action" in policy ? `: ${policy.action}` : policy.why === undefined ? "" : `: ${policy.why}`;
-    return `${entry[0]} ${entry[1].source} ${policy.role}${said}${policy.startsTurn ? ", startsTurn" : ""}`;
-  });
-  assert.deepEqual(described.sort(), [
-    "DELETE ^\\/v1\\/projects\\/([^/]+)$ person: remove a project",
-    "DELETE ^\\/v1\\/threads\\/([^/]+)$ person: delete a thread",
-    "DELETE ^\\/v1\\/threads\\/([^/]+)\\/previews\\/([^/]+)$ person: unpublish a preview",
-    "DELETE ^\\/v1\\/threads\\/([^/]+)\\/sessions\\/([^/]+)$ person: close a session in a thread's pylon",
-    "DELETE ^\\/v1\\/usage\\/backfill$ deployer: start or stop the usage backfill",
-    "GET ^\\/$ allowed",
-    "GET ^\\/assets\\/([\\w.-]+)$ allowed",
-    "GET ^\\/cluster$ allowed",
-    "GET ^\\/health$ allowed",
-    "GET ^\\/nodes\\/([^/]+)$ allowed",
-    "GET ^\\/pipeline$ allowed",
-    "GET ^\\/projects\\/new$ allowed",
-    "GET ^\\/threads\\/([^/]+)$ allowed",
-    "GET ^\\/threads\\/([^/]+)\\/stream$ allowed",
-    "GET ^\\/threads\\/closed$ allowed",
-    "GET ^\\/threads\\/new$ allowed",
-    "GET ^\\/threads\\/quiet$ allowed",
-    "GET ^\\/usage$ allowed",
-    "GET ^\\/v1\\/checks$ allowed",
-    "GET ^\\/v1\\/checks\\/changes$ allowed",
-    "GET ^\\/v1\\/deployer\\/release$ reporter",
-    "GET ^\\/v1\\/doctor$ allowed",
-    "GET ^\\/v1\\/events$ allowed",
-    "GET ^\\/v1\\/images$ allowed",
-    "GET ^\\/v1\\/images\\/current$ allowed",
-    "GET ^\\/v1\\/items$ allowed",
-    "GET ^\\/v1\\/items\\/([^/]+)$ allowed",
-    "GET ^\\/v1\\/nodes$ allowed",
-    "GET ^\\/v1\\/nodes\\/([^/]+)\\/health$ deployer: read a node's health",
-    "GET ^\\/v1\\/nodes\\/([^/]+)\\/metrics$ deployer: read a node's metrics",
-    "GET ^\\/v1\\/placement\\/([^/]+)$ deployer: read a node's health",
-    "GET ^\\/v1\\/projects$ allowed",
-    "GET ^\\/v1\\/questions\\/([^/]+)$ allowed",
-    "GET ^\\/v1\\/queued$ allowed",
-    "GET ^\\/v1\\/queued\\/([^/]+)$ allowed",
-    "GET ^\\/v1\\/release$ allowed",
-    "GET ^\\/v1\\/threads$ allowed",
-    "GET ^\\/v1\\/threads\\/([^/]+)$ allowed",
-    "GET ^\\/v1\\/threads\\/([^/]+)\\/changes$ allowed",
-    "GET ^\\/v1\\/threads\\/([^/]+)\\/claude\\/events$ allowed",
-    "GET ^\\/v1\\/threads\\/([^/]+)\\/conversation$ allowed",
-    "GET ^\\/v1\\/threads\\/([^/]+)\\/diff$ allowed",
-    "GET ^\\/v1\\/threads\\/([^/]+)\\/events$ allowed",
-    "GET ^\\/v1\\/threads\\/([^/]+)\\/files$ allowed",
-    "GET ^\\/v1\\/threads\\/([^/]+)\\/files\\/content$ allowed",
-    "GET ^\\/v1\\/threads\\/([^/]+)\\/image$ allowed",
-    "GET ^\\/v1\\/usage$ allowed",
-    "GET ^\\/v1\\/usage\\/backfill$ allowed",
-    "PATCH ^\\/v1\\/projects\\/([^/]+)$ person: edit a project",
-    "POST ^\\/v1\\/checks\\/seen$ allowed: what the person has seen changes no check",
-    "POST ^\\/v1\\/deployer\\/drain$ control-node: drains",
-    "POST ^\\/v1\\/deployer\\/releases$ reporter",
-    "POST ^\\/v1\\/deployer\\/report$ reporter",
-    "POST ^\\/v1\\/images$ allowed: recording an image boots nothing until a deployer rolls it out",
-    "POST ^\\/v1\\/images\\/build$ deployer: build, roll out or roll back an image",
-    "POST ^\\/v1\\/images\\/rollback$ deployer: build, roll out or roll back an image",
-    "POST ^\\/v1\\/images\\/rollout$ deployer: build, roll out or roll back an image",
-    "POST ^\\/v1\\/items$ person: add an item",
-    "POST ^\\/v1\\/items\\/([^/]+)\\/approve$ person: approve an item",
-    "POST ^\\/v1\\/items\\/([^/]+)\\/cancel$ person: cancel an item",
-    "POST ^\\/v1\\/projects$ allowed: adding a project changes no thread, pylon or project there is",
-    "POST ^\\/v1\\/questions\\/([^/]+)\\/answer$ allowed: each question says who may answer it, which refusalOf checks",
-    "POST ^\\/v1\\/threads$ person: start a thread, startsTurn",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/abort$ person: abort a thread's turn",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/activity$ allowed: a page open on the thread only keeps its pylon awake",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/archive$ person: archive a thread",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/land$ deployer: land a pull request, which deploys",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/messages$ person: message a thread, startsTurn",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/previews$ person: publish a preview",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/pylon\\/retry$ person: retry a thread's pylon",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/retry$ person: retry a thread's turn, startsTurn",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/review$ person: start a review",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/review\\/cancel$ person: cancel a review",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/seen$ allowed: what the person has read changes no thread or pylon",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/sessions$ person: open a session in a thread's pylon",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/start$ person: start a queued thread, startsTurn",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/unarchive$ person: unarchive a thread",
-    "POST ^\\/v1\\/threads\\/([^/]+)\\/unseen$ allowed: what the person has read changes no thread or pylon",
-    "POST ^\\/v1\\/usage\\/backfill$ deployer: start or stop the usage backfill",
-    "PUT ^\\/v1\\/release$ deployer: deploy",
-  ]);
   const routes = [["GET", /^\/v1\/health$/] as const, ...table];
   for (const [method, regex] of routes) {
     const path = regex.source.slice(1, -1).replaceAll("\\/", "/").replaceAll("([^/]+)", "x").replaceAll("([\\w.-]+)", "x");

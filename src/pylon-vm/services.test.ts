@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { VM } from "@earendil-works/gondolin";
 import { execFile } from "node:child_process";
@@ -15,6 +14,7 @@ import { fileNotFound, watched } from "./fake-vm.ts";
 import { lifecycleQueue, SandboxRuntime } from "./runtime.ts";
 import { vmGuest } from "./guest.ts";
 import { answersScript, GuestServices } from "./services.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 /**
  * A VM whose ingress is never dialled here, the prefixes of the routes set on it and the port each points at, and the
@@ -114,8 +114,7 @@ function fakeVm() {
 }
 
 test("every route points at a relay port of Nexus's own, which the relay map carries to the routed port, a port keeps its relay port while it stays routed, and a freed one is taken again first", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nexus-services-", t);
 	const fake = fakeVm();
 	const services = new GuestServices(vmGuest(fake.vm), dir, "/workspace/repo/.nexus/services.yaml", "/workspace/repo", "agent", {});
 	t.after(() => services.close());
@@ -136,8 +135,7 @@ test("every route points at a relay port of Nexus's own, which the relay map car
 });
 
 test("a route is set only once the relay confirms its relay port carries to its port, and a dropped route goes before the relay hears its relay port is free", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nexus-services-", t);
 	const fake = fakeVm();
 	const services = new GuestServices(vmGuest(fake.vm), dir, configPath, "/workspace/repo", "agent", {});
 	t.after(() => services.close());
@@ -159,8 +157,7 @@ test("a route is set only once the relay confirms its relay port carries to its 
 });
 
 test("a status asked while the relay has not confirmed a preview waits for it, and reports the preview unrouted only once the wait gives up", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nexus-services-", t);
 	const fake = fakeVm();
 	const services = new GuestServices(vmGuest(fake.vm), dir, configPath, "/workspace/repo", "agent", {});
 	t.after(() => services.close());
@@ -168,12 +165,21 @@ test("a status asked while the relay has not confirmed a preview waits for it, a
 	fake.relay.held = true;
 	const attaching = services.attach(3000);
 	while (fake.relayMaps.length === 0) await delay(10);
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 	const began = Date.now();
-	assert.deepEqual(await services.operate("status"), [{
+	let status: unknown;
+	void services.operate("status").then((facts) => { status = facts; });
+	for (const hang = performance.now() + 60_000; status === undefined;) {
+		assert.ok(performance.now() < hang, "60 s of real time only ends a hang");
+		t.mock.timers.tick(100);
+		await new Promise((resolve) => setImmediate(resolve));
+	}
+	assert.deepEqual(status, [{
 		...fact,
 		unrouted: "the relay did not confirm its relay port 127.0.0.1:700 within 5 s. Read /var/lib/pi-sandbox/relay.log in the pylon",
 	}], "never an unrouted preview while the relay may still confirm it");
 	assert.ok(Date.now() - began >= 4500, "the status waited out the relay");
+	t.mock.timers.reset();
 	await attaching;
 	fake.relay.apply();
 	assert.deepEqual(await services.operate("status"), [fact], "a late confirmation routes it");
@@ -181,8 +187,7 @@ test("a status asked while the relay has not confirmed a preview waits for it, a
 });
 
 test("a relay port the relay cannot listen on is never routed, and its preview says why until the relay can", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nexus-services-", t);
 	const fake = fakeVm();
 	const services = new GuestServices(vmGuest(fake.vm), dir, configPath, "/workspace/repo", "agent", {});
 	t.after(() => services.close());
@@ -200,8 +205,7 @@ test("a relay port the relay cannot listen on is never routed, and its preview s
 });
 
 test("a declaration that fixes one of Nexus's ports is refused, and a service without a preview takes no route", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const fake = fakeVm();
 	fake.guest.file = declared("  web:\n    command: serve\n    port: 700\n    preview: true\n");
 	const services = new GuestServices(vmGuest(fake.vm), root, configPath, "/workspace/repo", "agent", {});
@@ -216,8 +220,7 @@ test("a declaration that fixes one of Nexus's ports is refused, and a service wi
 });
 
 test("a wake drops restored ports that are Nexus's own and routes the rest, rather than failing", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const logged = t.mock.method(console, "log", () => {});
 	await writeFile(join(root, "linked.json"), JSON.stringify([700, 3000]));
 	await writeFile(join(root, "adhoc.json"), JSON.stringify({ api: { command: "serve", port: 22 }, jobs: { command: "work" } }));
@@ -236,8 +239,7 @@ test("a wake drops restored ports that are Nexus's own and routes the rest, rath
 
 test("a first boot, with no saved services, ad hoc services or linked ports, wakes as one that saved none, and a saved file that is not JSON fails the wake", async (t) => {
 	const wake = async (saved: Record<string, string>) => {
-		const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-		t.after(() => rm(root, { recursive: true, force: true }));
+		const root = await tempDir("nexus-services-", t);
 		for (const [file, text] of Object.entries(saved)) await writeFile(join(root, file), text);
 		const fake = fakeVm();
 		const services = new GuestServices(vmGuest(fake.vm), root, configPath, "/workspace/repo", "agent", {});
@@ -254,8 +256,7 @@ test("a first boot, with no saved services, ad hoc services or linked ports, wak
 });
 
 test("a port past the relay's 100 is refused before anything is saved, and a wake that restores more than 100 routes 100 and still runs", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const logged = t.mock.method(console, "log", () => {});
 	const fake = fakeVm();
 	const services = new GuestServices(vmGuest(fake.vm), root, configPath, "/workspace/repo", "agent", {});
@@ -289,8 +290,7 @@ test("a port past the relay's 100 is refused before anything is saved, and a wak
 });
 
 test("a reserved port is refused, and a linked port is saved before it is acknowledged, so a retry after a failed save saves it, and a fresh boot routes it again", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const dir = join(root, "instance");
 	const services = (vm: VM) => new GuestServices(vmGuest(vm), dir, "/workspace/repo/.nexus/services.yaml", "/workspace/repo", "agent", {});
 	const first = services(fakeVm().vm);
@@ -309,8 +309,7 @@ test("a reserved port is refused, and a linked port is saved before it is acknow
 });
 
 test("an unlinked port is saved before it stops counting as linked, unlinking again changes nothing, and a fresh boot leaves it out", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const dir = join(root, "instance");
 	await mkdir(dir);
 	const services = (vm: VM) => new GuestServices(vmGuest(vm), dir, "/workspace/repo/.nexus/services.yaml", "/workspace/repo", "agent", {});
@@ -342,8 +341,7 @@ test("an unlinked port is saved before it stops counting as linked, unlinking ag
 });
 
 test("a port a service's preview owns is refused, naming the service, and stays previewed", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const { vm, routes } = fakeVm();
 	const services = new GuestServices(vmGuest(vm), root, "/workspace/repo/.nexus/services.yaml", "/workspace/repo", "agent", {});
 	t.after(() => services.close());
@@ -359,8 +357,7 @@ test("a port a service's preview owns is refused, naming the service, and stays 
 });
 
 test("a port whose linked name a service holds is refused, so its caller leaves that service's preview alone", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const { vm, routes } = fakeVm();
 	const services = new GuestServices(vmGuest(vm), root, "/workspace/repo/.nexus/services.yaml", "/workspace/repo", "agent", {});
 	t.after(() => services.close());
@@ -384,8 +381,7 @@ async function until(services: GuestServices, name: string, state: string) {
 }
 
 test("a service declared with a preview while the pylon runs is reported with its port, route and portal, and starts once its URL is assigned, unless stopped", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const guest = fakeVm();
 	const services = new GuestServices(vmGuest(guest.vm), root, configPath, "/workspace/repo", "agent", {});
 	t.after(() => services.close());
@@ -412,8 +408,7 @@ test("a service declared with a preview while the pylon runs is reported with it
 });
 
 test("a service declared without a preview while the pylon runs starts when a status first reports it, and only then", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const guest = fakeVm();
 	const services = new GuestServices(vmGuest(guest.vm), root, configPath, "/workspace/repo", "agent", {});
 	t.after(() => services.close());
@@ -430,8 +425,7 @@ test("a service declared without a preview while the pylon runs starts when a st
 });
 
 test("a start does not wait for health: ensure and new URLs return at once, the service is starting, and it fails after its timeout", { timeout: 60_000 }, async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const logged = t.mock.method(console, "log", () => {});
 	const guest = fakeVm();
 	guest.guest.listening = false;
@@ -457,8 +451,7 @@ test("a start does not wait for health: ensure and new URLs return at once, the 
 });
 
 test("a start whose process exits at once is starting until its timeout fails it, not stopped", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	t.mock.method(console, "log", () => {});
 	const guest = fakeVm();
 	guest.guest.listening = false;
@@ -474,8 +467,7 @@ test("a start whose process exits at once is starting until its timeout fails it
 });
 
 test("an unpreview sent to the controller during an ensure of a service that never answers is answered at once", { timeout: 60_000 }, async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	t.mock.method(console, "log", () => {});
 	const guest = fakeVm();
 	guest.guest.listening = false;
@@ -496,8 +488,7 @@ test("an unpreview sent to the controller during an ensure of a service that nev
 });
 
 test("a status of a service whose health is its process checks the process once", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const guest = fakeVm();
 	guest.guest.file = declared("  worker:\n    command: work\n    health: process\n");
 	const services = new GuestServices(vmGuest(guest.vm), root, configPath, "/workspace/repo", "agent", {});
@@ -511,8 +502,7 @@ test("a status of a service whose health is its process checks the process once"
 });
 
 test("statuses read the services file again only once its stamp changed", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	const guest = fakeVm();
 	guest.guest.file = declared("  web:\n    command: serve\n    port: 3000\n    preview: true\n");
 	const services = new GuestServices(vmGuest(guest.vm), root, configPath, "/workspace/repo", "agent", {});
@@ -530,8 +520,7 @@ test("statuses read the services file again only once its stamp changed", async 
 });
 
 test("a services status that changes nothing leaves status.json as it was, and one that configures a newly declared preview rewrites it", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nexus-services-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nexus-services-", t);
 	t.mock.method(console, "log", () => {});
 	const guest = fakeVm();
 	guest.guest.file = declared("  web:\n    command: serve\n    port: 3000\n    preview: true\n");

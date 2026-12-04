@@ -11,7 +11,7 @@ export const componentKinds: Record<ComponentKind, { label: string; tint: string
   external: { label: "Outside Nexus", tint: "external" }
 };
 
-export const editions: Record<Edition, string> = { main: "Main", multiplayer: "Multiplayer" };
+export const editions: Record<Edition, string> = { main: "Solo", multiplayer: "Multiplayer" };
 
 export function tintStyle(tint: string) {
   return `color: var(--${tint}); background: var(--${tint}-wash);`;

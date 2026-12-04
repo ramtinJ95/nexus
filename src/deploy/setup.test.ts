@@ -8,14 +8,18 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { migrations } from "../control/schema.ts";
+import { arcMigrations, migrations } from "../control/schema.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { parseConfig } from "../control/main.ts";
+import { loginStore } from "../control/logins.ts";
+import { peopleOf } from "../control/people.ts";
+import type { Person } from "../ids.ts";
 import { parseProbeConfig } from "../probe/config.ts";
 import { parseControlPlane } from "./control-plane.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
+import { defaultHarnessModel } from "../protocol/models.ts";
 import type { FollowUp } from "./credentials.ts";
-import { checkDotfiles, dotfilesStep, withoutDotfiles, formatLeft, holdsImage, install, left, paths, parseFlags, report, tailnetDevices, setup, type Existing, type Facts, type FileWrite, type InstallSteps, type Json, type Setup } from "./setup.ts";
+import { checkDotfiles, dotfilesStep, forgetLogins, JoinRefusedError, stopControl, withoutDotfiles, formatLeft, holdsImage, install, left, paths, parseFlags, report, tailnetDevices, setup, type Existing, type Facts, type FileWrite, type InstallSteps, type Json, type Setup } from "./setup.ts";
 
 const status = JSON.stringify({
   Version: "1.90.0",
@@ -88,6 +92,20 @@ test("a fresh control install writes configs the control plane and probe accept,
 
 const nodeTailnet = tailnetDevices(parseTailscaleStatus(status.replaceAll("rj-firebat", "x-self").replaceAll("infra-testbench", "rj-firebat")));
 
+test("--release-branch names the branch in control.json and deployer.json, and an install without it names none", () => {
+  const written = files(run(["--admit", "Ramtins-MacBook-Pro", "--release-branch", "multiplayer"]));
+  assert.equal(parseConfig(JSON.stringify(value(written, paths.control))).releaseBranch, "multiplayer");
+  assert.equal(value(written, paths.deployer).releaseBranch, "multiplayer");
+  const node = files(run(["--node", "rj-firebat", "--release-branch", "multiplayer"], fresh, nodeTailnet));
+  assert.equal(node.has(paths.control), false);
+  assert.equal(value(node, paths.deployer).releaseBranch, "multiplayer", "a joined node's deployer names the branch too");
+  const plain = files(run(["--admit", "Ramtins-MacBook-Pro"]));
+  assert.equal("releaseBranch" in value(plain, paths.control), false);
+  assert.equal(parseConfig(JSON.stringify(value(plain, paths.control))).releaseBranch, "main");
+  const refused = run(["--release-branch=-x"]);
+  assert.equal(refused.ok, false);
+});
+
 test("a node rerun keeps a control plane URL the person set, since the remote port is not this machine's to know", () => {
   const first = onDisk(files(run(["--node", "rj-firebat"], fresh, nodeTailnet)));
   const controlPlane = { ...(first.controlPlane as Record<string, Json>), url: "http://rj-firebat.tail1234.ts.net:7471/" };
@@ -157,6 +175,135 @@ test("a rerun over a config without imageBuildNode leaves image builds on the de
   const written = files(run([], { ...first, control }));
   assert.equal(parseConfig(JSON.stringify(value(written, paths.control))).imageBuildNode, "infra-testbench");
   assert.equal(written.get(paths.control)!.state, "unchanged");
+});
+
+test("a rerun over a shared install's control.json keeps it free of callers and deployers, so it still loads, and refuses --admit", () => {
+  const { callers: _, deployers: __, ...control } = onDisk(files(run(["--admit", "ramtins-macbook-pro"]))).control as Record<string, Json>;
+  const shared = { ...onDisk(files(run(["--admit", "ramtins-macbook-pro"]))), control: { ...control, people: { "alice@example.com": "admin" } } };
+  const written = files(run([], shared));
+  const rerun = value(written, paths.control);
+  assert.equal(rerun.callers, undefined);
+  assert.equal(rerun.deployers, undefined);
+  assert.deepEqual(parseConfig(JSON.stringify(rerun)).people, { "alice@example.com": "admin" });
+  assert.match(errors(run(["--admit", "ramtins-macbook-pro"], shared)).join("\n"), /--admit writes callers and deployers, which a control.json with people refuses/);
+});
+
+const alice = "alice@example.com";
+const bob = "bob@example.com";
+const shared = (args: readonly string[], existing: Existing = fresh) => files(run(args, existing));
+const peopleIn = (written: Map<string, FileWrite>) => parseConfig(JSON.stringify(value(written, paths.control))).people;
+const said = (written: Map<string, FileWrite>) => report([...written.values()]);
+
+test("a first install that names one admin is shared from its first start: people holds that login, and control.json has no callers or deployers", () => {
+  const written = shared(["--person", `${alice}=admin`, "--release-branch", "multiplayer"]);
+  const control = value(written, paths.control);
+  assert.equal("callers" in control, false);
+  assert.equal("deployers" in control, false);
+  assert.deepEqual(peopleIn(written), { [alice]: "admin" });
+  assert.equal(parseConfig(JSON.stringify(control)).releaseBranch, "multiplayer");
+  assert.equal(value(written, paths.deployer).releaseBranch, "multiplayer");
+  assert.deepEqual(peopleOf(parseConfig(JSON.stringify(control)).people), { shared: true, roles: new Map([[alice, "admin"]]), pylonCaps: new Map([[alice, 2]]) });
+});
+
+test("a rerun adds a person, or changes one's role or cap, and leaves the others and their caps as they are", () => {
+  const first = onDisk(shared(["--person", `${alice}=admin:3`]));
+  const added = shared(["--person", `${bob}=engineer`], first);
+  assert.deepEqual(peopleIn(added), { [alice]: { role: "admin", pylonCap: 3 }, [bob]: "engineer" });
+  assert.match(said(added), /added people\.bob@example\.com "engineer"/);
+  const capped = shared(["--person", `${bob}=engineer:1`], onDisk(added));
+  assert.deepEqual(peopleIn(capped), { [alice]: { role: "admin", pylonCap: 3 }, [bob]: { role: "engineer", pylonCap: 1 } });
+  const promoted = shared(["--person", `${bob}=admin`], onDisk(capped));
+  assert.deepEqual(peopleIn(promoted), { [alice]: { role: "admin", pylonCap: 3 }, [bob]: { role: "admin", pylonCap: 1 } }, "a role change without a cap keeps the cap on disk");
+  assert.match(said(promoted), /set people\.bob@example\.com to \{"role":"admin","pylonCap":1\}, from \{"role":"engineer","pylonCap":1\}/);
+  const again = shared(["--person", `${bob}=admin`], onDisk(promoted));
+  assert.deepEqual([...again.values()].map((f) => f.state), ["unchanged", "unchanged", "unchanged", "unchanged"], "the same run twice changes nothing");
+  const plain = shared([], onDisk(promoted));
+  assert.deepEqual(peopleIn(plain), peopleIn(promoted), "a rerun that names nobody keeps people");
+});
+
+test("a person and --admit in one run are refused, with nothing written", () => {
+  const both = run(["--person", `${alice}=admin`, "--admit", "ramtins-macbook-pro"]);
+  assert.equal(both.ok, false);
+  assert.match(errors(both).join("\n"), /--person and --remove-person write people, and --admit writes callers and deployers/);
+  const rerun = run(["--person", `${bob}=engineer`, "--admit", "ramtins-macbook-pro"], onDisk(shared(["--person", `${alice}=admin`])));
+  assert.equal(rerun.ok, false);
+});
+
+test("a run that names no person writes the control.json it wrote before people, byte for byte", () => {
+  const control = value(files(run(["--admit", "ramtins-macbook-pro"])), paths.control);
+  assert.equal(JSON.stringify(control), JSON.stringify({
+    https: { hostname: "rj-firebat.tail1234.ts.net" },
+    db: "/var/lib/nexus-control/registry.db",
+    listen: { host: "100.64.0.2", port: 7470, hostnames: ["rj-firebat", "rj-firebat.tail1234.ts.net", "100.64.0.2"] },
+    self: { tailnetNodeId: "nSelf1CNTRL" },
+    nodes: [{ name: "rj-firebat", tailnetHost: "rj-firebat.tail1234.ts.net", tailnetNodeId: "nSelf1CNTRL" }],
+    imageBuildNode: "rj-firebat",
+    callers: ["nMac1CNTRL"],
+    deployers: ["nMac1CNTRL"],
+    deployKeys: { nSelf1CNTRL: sha256(token) },
+    probeKeyFile: "/etc/nexus/control-probe-key",
+    harness: { storage: "/var/lib/nexus-control/harness.sqlite", credentials: "/var/lib/nexus-control/harness-credentials.json", model: defaultHarnessModel },
+  }));
+});
+
+test("a one-person install that admits a device refuses a person and says why, and one that admits none yet becomes shared", () => {
+  const solo = onDisk(files(run(["--admit", "ramtins-macbook-pro"])));
+  const refused = errors(run(["--person", `${alice}=admin`], solo)).join("\n");
+  assert.match(refused, /is a one-person install, whose callers and deployers admit nMac1CNTRL\. A person would make it shared: those devices would lose their access/);
+  assert.match(refused, /take callers and deployers out of \/etc\/nexus\/control\.json by hand, then rerun with --person/);
+  const empty = shared(["--person", `${alice}=admin`], onDisk(files(run([]))));
+  const control = value(empty, paths.control);
+  assert.equal("callers" in control, false);
+  assert.deepEqual(peopleIn(empty), { [alice]: "admin" });
+  assert.match(said(empty), /removed callers, which was \[\]/);
+});
+
+test("a run that would leave no admin is refused", () => {
+  assert.match(errors(run(["--person", `${alice}=engineer`])).join("\n"), /would leave \/etc\/nexus\/control\.json with no admin/);
+  const both = onDisk(shared(["--person", `${alice}=admin`, "--person", `${bob}=engineer`]));
+  assert.equal(run(["--person", `${alice}=engineer`], both).ok, false, "demoting the only admin");
+  assert.equal(run(["--remove-person", alice], both).ok, false, "removing the only admin");
+  assert.deepEqual(peopleIn(shared(["--person", `${bob}=admin`, "--remove-person", alice], both)), { [bob]: "admin" }, "handing over to a new admin in one run");
+});
+
+test("--remove-person takes the person out of people, keeps the rest, and a second run is a no-op", () => {
+  const both = onDisk(shared(["--person", `${alice}=admin`, "--person", `${bob}=engineer:1`]));
+  const removed = shared(["--remove-person", bob], both);
+  assert.deepEqual(peopleIn(removed), { [alice]: "admin" });
+  assert.match(said(removed), /removed people\.bob@example\.com, which was \{"role":"engineer","pylonCap":1\}/);
+  assert.deepEqual([...shared(["--remove-person", bob], onDisk(removed)).values()].map((f) => f.state), ["unchanged", "unchanged", "unchanged", "unchanged"]);
+  assert.match(errors(run(["--remove-person", bob], onDisk(files(run(["--admit", "ramtins-macbook-pro"]))))).join("\n"), /is a one-person install/);
+  assert.match(errors(run(["--remove-person", bob])).join("\n"), /no install yet/);
+  for (const malformed of ["bob", "", "bob @example.com"]) {
+    assert.match(errors(run(["--remove-person", malformed], both)).join("\n"), /not a tailnet login/, `--remove-person ${JSON.stringify(malformed)}`);
+  }
+});
+
+test("forgetLogins deletes the file the control plane keeps a person's nexus logins in, and leaves everyone else's", async (t) => {
+  const store = await tempDir("nexus-logins-", t);
+  const logins = loginStore(store);
+  await logins.set(bob as Person, { kind: "claude", token: "sk-ant-oat01-bob" });
+  await logins.set(alice as Person, { kind: "claude", token: "sk-ant-oat01-alice" });
+  assert.equal(await forgetLogins(store, bob), `deleted ${bob}'s stored logins, ${join(store, "bob%40example.com.json")}`);
+  assert.equal((await logins.kinds(bob as Person)).claude, false);
+  assert.equal((await logins.kinds(alice as Person)).claude, true);
+  assert.equal(await forgetLogins(store, bob), `${bob} has no stored logins`);
+});
+
+test("--person carries the login's @ through parseFlags, and a malformed one is refused with the form", () => {
+  assert.deepEqual(parseFlags(["write", `--person=${alice}=engineer:3`, "--person", `${bob}=admin`, "--remove-person", "carol@example.com"]).flags, {
+    ...parseFlags(["write"]).flags, person: [`${alice}=engineer:3`, `${bob}=admin`], removePerson: ["carol@example.com"],
+  });
+  const said = (raw: string) => errors(run(["--person", raw])).join("\n");
+  assert.match(said("alice=admin"), /alice is not a tailnet login/);
+  assert.match(said(alice), /give <tailnet login>=admin or <tailnet login>=engineer/);
+  assert.match(said(`${alice}=owner`), /give <tailnet login>=admin/);
+  assert.match(said(`${alice}=admin:0`), /:<cap> after the role/);
+  assert.match(said(`${alice}=admin:2:3`), /:<cap> after the role/);
+  assert.match(said(`${alice}=admin:${2 ** 53}`), /:<cap> after the role/, "a cap peopleSchema's z.int() refuses");
+  assert.match(errors(run(["--person", `${alice}=admin`, "--person", `${alice}=engineer`])).join("\n"), /named more than once/);
+  assert.match(errors(run(["--person", `${alice}=admin`, "--remove-person", alice])).join("\n"), /give one/);
+  assert.match(errors(run(["--node", "rj-firebat", "--person", `${alice}=admin`], fresh, nodeTailnet)).join("\n"), /--person and --remove-person are for the control machine/);
 });
 
 test("--add-node adds the node, its deploy key and the probe peer, once", () => {
@@ -299,6 +446,9 @@ test("--github-watch names the control plane's token file in the control.json on
   assert.deepEqual(control.callers, ["nMac1CNTRL"], "a caller another run admitted meanwhile stays");
   const named = { ...first, control: { ...(first.control as Record<string, Json>), github: { tokenFile: "/srv/token" } } };
   assert.deepEqual(value(files(run(["--github-watch"], named)), paths.control).github, { tokenFile: "/srv/token" });
+  const appConfig = { appId: "123", clientId: "Iv23liTest", installationId: 42, privateKeyFile: "/etc/nexus/github-app.pem" };
+  const withApp = { ...first, control: { ...(first.control as Record<string, Json>), github: appConfig } };
+  assert.deepEqual(value(files(run(["--github-watch"], withApp)), paths.control).github, appConfig, "--github-watch never mixes tokenFile into an existing GitHub App block");
   assert.match(errors(run(["--node", "rj-firebat", "--github-watch"])).join("\n"), /--github-watch is for the control machine/);
 });
 
@@ -431,12 +581,15 @@ async function installing(args: readonly string[], next: readonly FollowUp[] = [
     },
     async join(token) {
       ran.push(`join ${token}`);
-      if (refuse === "join") throw new Error("the control plane at http://100.64.0.2:7470/ did not take the join: the token is spent");
+      if (refuse === "join") throw new JoinRefusedError("the control plane at http://100.64.0.2:7470/ did not take the join: the token is spent");
     },
     async credentials(found) {
       ran.push("credentials");
       for (const step of next) found.add(step);
       if (refuse === "credentials") throw new Error("NEXUS_GH_TOKEN: a GitHub token is letters, digits and underscores");
+    },
+    async forget(logins) {
+      ran.push(`forget ${logins.join(" ")}`);
     },
     async left() {
       ran.push("left");
@@ -498,6 +651,25 @@ test("a join runs after the role installers and before the credentials, and a re
   assert.ok(!refused.ran.includes("credentials"), refused.ran.join("\n"));
 });
 
+test("--remove-person stops the control plane and deletes the person's stored logins before the control installer starts it on the new people", async () => {
+  const args = ["--remove-person", bob];
+  assert.deepEqual((await installing(args)).ran.slice(0, 4), [lockDir, write(args.join(" ")), `forget ${bob}`, "bash ./deploy/install-control.sh"]);
+  assert.ok(!(await installing(["--person", `${bob}=engineer`])).ran.some((line) => line.startsWith("forget")));
+  const refused = await installing(["--remove-person", "bob"], [], "write");
+  assert.deepEqual(refused.ran, [lockDir, write("--remove-person bob")], "a refused write stops before the stop, the delete and the role installers");
+});
+
+test("the control plane counts as stopped only when systemd says so, and a failed stop or query throws, so no login is deleted", async () => {
+  const systemctl = (stop: () => Promise<string>, state: () => Promise<string>) => (args: readonly string[]) => args[0] === "stop" ? stop() : state();
+  const ok = async () => "";
+  const refused = async () => { throw new Error("Failed to connect to bus"); };
+  await stopControl(systemctl(ok, async () => "inactive\n"));
+  await stopControl(systemctl(ok, async () => "failed\n"));
+  await assert.rejects(stopControl(systemctl(ok, async () => "deactivating\n")), /is deactivating after a stop/);
+  await assert.rejects(stopControl(systemctl(refused, async () => "inactive\n")), /Failed to connect to bus/);
+  await assert.rejects(stopControl(systemctl(ok, refused)), /Failed to connect to bus/);
+});
+
 test("a config write that refuses, such as --join without --node, stops install before anything else runs, with its exit code", async () => {
   assert.match(errors(run(["--join", "tok3n", "--dotfiles", dotfiles])).join("\n"), /--join needs --node/);
   assert.deepEqual(await installing(["--join", "tok3n"], [], "write"), { code: 2, said: [], ran: [lockDir, write("--join tok3n")] });
@@ -528,7 +700,7 @@ test("--upgrade reaches each role's installer, which installs this checkout's re
   assert.equal(parseFlags(["install", "--admit", "macbook"]).flags.upgrade, false);
 });
 
-test("setup.ts registry refuses a registry newer than this checkout's migrations, and passes one it migrates, its own and none", async (t) => {
+test("setup.ts registry refuses a registry newer than this checkout's migrations in either list, and passes one it migrates, its own and none", async (t) => {
   const dir = await tempDir("nexus-registry-", t);
   const config = join(dir, "control.json");
   const db = join(dir, "registry.db");
@@ -537,18 +709,68 @@ test("setup.ts registry refuses a registry newer than this checkout's migrations
     execFile(process.execPath, [join(repo, "src/deploy/setup.ts"), "registry", config], (err, _stdout, stderr) => done({ code: err === null ? 0 : err.code as number, stderr }));
   });
   assert.deepEqual(await check(), { code: 0, stderr: "" }, "no registry yet");
-  const at = (version: number) => {
+  const at = (version: number, arc?: number) => {
     const registry = new DatabaseSync(db);
-    registry.exec(`PRAGMA user_version = ${version}`);
+    registry.exec(`PRAGMA user_version = ${version}; DROP TABLE IF EXISTS arc_schema`);
+    if (arc !== undefined) registry.exec(`CREATE TABLE arc_schema (one INTEGER PRIMARY KEY CHECK (one = 1), version INTEGER NOT NULL) STRICT; INSERT INTO arc_schema VALUES (1, ${arc})`);
     registry.close();
   };
-  for (const version of [migrations.length - 1, migrations.length]) {
-    at(version);
-    assert.deepEqual(await check(), { code: 0, stderr: "" }, `a registry at ${version}`);
+  const applies = `${migrations.length} registry migrations and ${arcMigrations.length} of the arc's`;
+  for (const [version, arc] of [[migrations.length - 1], [migrations.length], [migrations.length, arcMigrations.length - 1], [migrations.length, arcMigrations.length]] as const) {
+    at(version, arc);
+    assert.deepEqual(await check(), { code: 0, stderr: "" }, `a registry at ${version}, arc ${arc ?? "none"}`);
   }
   at(migrations.length + 1);
   assert.deepEqual(await check(), {
     code: 1,
-    stderr: `install: the registry is at schema version ${migrations.length + 1}, newer than the ${migrations.length} migrations this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy\n`,
+    stderr: `install: the registry is at schema version ${migrations.length + 1}, newer than the ${applies} this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy\n`,
   });
+  at(migrations.length, arcMigrations.length + 1);
+  assert.deepEqual(await check(), {
+    code: 1,
+    stderr: `install: the registry is at schema version ${migrations.length} and arc schema version ${arcMigrations.length + 1}, newer than the ${applies} this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy\n`,
+  }, "a registry ahead in the arc's list alone");
+});
+
+test("control installs wire probeKeyFile on control.json and probe.json; worker installs wire it once probe-key exists", () => {
+  const controlWritten = files(run(["--admit", "Ramtins-MacBook-Pro"]));
+  assert.equal(parseConfig(JSON.stringify(value(controlWritten, paths.control))).probeKeyFile, paths.controlProbeKey);
+  assert.equal(parseProbeConfig(JSON.stringify(value(controlWritten, paths.probe))).probeKeyFile, paths.probeKey);
+
+  const workerBeforeJoin = files(run(["--node", "rj-firebat"], { gitKey: false, probeKey: false }, nodeTailnet));
+  assert.equal(parseProbeConfig(JSON.stringify(value(workerBeforeJoin, paths.probe))).probeKeyFile, undefined);
+
+  const workerAfterJoin = files(run(["--node", "rj-firebat"], { gitKey: false, probeKey: true }, nodeTailnet));
+  assert.equal(parseProbeConfig(JSON.stringify(value(workerAfterJoin, paths.probe))).probeKeyFile, paths.probeKey);
+
+  // Kept releases older than probeKeyFile must not receive the unknown key on a rerun without --upgrade.
+  const keptOldControl = files(run(["--admit", "Ramtins-MacBook-Pro"], { gitKey: false, probeKeySupported: { control: false, probe: false } }));
+  assert.equal("probeKeyFile" in value(keptOldControl, paths.control), false);
+  assert.equal("probeKeyFile" in value(keptOldControl, paths.probe), false);
+
+  // Mixed-release control machine (probe new, control old) must not enforce probeKeyFile on probe before control can send it.
+  const mixedControlOld = files(run(["--admit", "Ramtins-MacBook-Pro"], { gitKey: false, probeKeySupported: { control: false, probe: true } }));
+  assert.equal("probeKeyFile" in value(mixedControlOld, paths.control), false);
+  assert.equal("probeKeyFile" in value(mixedControlOld, paths.probe), false);
+
+  const keptOldWorker = files(run(["--node", "rj-firebat"], { gitKey: false, probeKey: true, probeKeySupported: { control: false, probe: false } }, nodeTailnet));
+  assert.equal("probeKeyFile" in value(keptOldWorker, paths.probe), false);
+});
+
+test("install rewrites probe config and reruns the probe installer when join writes a new probe key", async () => {
+  const ran: string[] = [];
+  const { flags } = parseFlags(["install", "--node", "rj-firebat", "--join", "tok123", "--non-interactive"]);
+  const code = await install(flags, ["--node", "rj-firebat", "--join", "tok123", "--non-interactive"], {
+    async run(program, args) { ran.push([program, ...args].join(" ")); return 0; },
+    async join() { ran.push("join"); return true; },
+    async forget() {},
+    async credentials() {},
+    async left() {},
+  });
+  assert.equal(code, 0);
+  const joinIndex = ran.indexOf("join");
+  assert.ok(joinIndex >= 0);
+  const afterJoin = ran.slice(joinIndex + 1);
+  assert.ok(afterJoin.some((line) => line.includes("setup.ts write")), `expected config rewrite after join, got ${afterJoin.join("; ")}`);
+  assert.ok(afterJoin.some((line) => line.endsWith("deploy/install-probe.sh")), `expected probe installer rerun after join, got ${afterJoin.join("; ")}`);
 });

@@ -133,7 +133,8 @@ export type Phase =
    * request carries, once it is saved to send, and null before. The landing's checks follow.
    */
   | { kind: "quoting"; asked: string | null; failing?: ModelFailure }
-  | { kind: "approved" }
+  /** `onGitHub` on a shared install, where Nexus never merges, so an engineer merges the approved pull request on GitHub. */
+  | { kind: "approved"; onGitHub?: true }
   /**
    * `authorized` is the head this review is about to merge, saved before the merge call, so after a restart a PR that
    * merged at it is this review's own merge, and any other merge is someone else's. `previous` is the release a failed
@@ -300,6 +301,12 @@ export interface Review extends Talk<Outbox & { to: "builder" | "reviewer" }> {
   waiver: Waiver | null;
   phase: Phase;
   startedAt: number;
+  /**
+   * On a shared install, when the reviewer's pylon left its node's line, from which its hours count across a restart,
+   * or null while it waits there. A review first seen outside the line, such as one saved before this mark, has the
+   * moment the control plane that saw it started. Absent on an install without people and once the review ended.
+   */
+  lineLeft?: number | null;
 }
 
 /**

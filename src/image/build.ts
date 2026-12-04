@@ -9,7 +9,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createReadStream, readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -86,6 +86,9 @@ function dockerBuildArgs(pins: BuildPins): Record<string, string> {
     NODE_SHA256: pins.nodeSha256,
     CLAUDE_CODE_VERSION: pins.claudeCode,
     PI_VERSION: pins.pi,
+    CODEX_VERSION: pins.codex,
+    CODEX_SHA256: pins.codexSha256,
+    CODEX_LINUX_X64_SHA256: pins.codexLinuxX64Sha256,
     HERDR_CORE_VERSION: pins.herdrCore,
     HERDR_CORE_SHA256: pins.herdrCoreSha256,
     PI_ENV_VERSION: pins.piEnv,
@@ -95,6 +98,11 @@ function dockerBuildArgs(pins: BuildPins): Record<string, string> {
     GH_SHA256: pins.ghSha256,
     NEOVIM_VERSION: pins.neovim,
     NEOVIM_SHA256: pins.neovimSha256,
+    GO_VERSION: pins.go,
+    GO_SHA256: pins.goSha256,
+    TASK_VERSION: pins.task,
+    TASK_SHA256: pins.taskSha256,
+    PNPM_VERSION: pins.pnpm,
   };
 }
 
@@ -397,10 +405,14 @@ function versionChecks(recipe: ImageRecipe & { pins: BuildPins }): SmokeCheck[] 
     ["node", "node --version", `v${pins.node}`],
     ["claude", "claude --version", `${pins.claudeCode} (Claude Code)`],
     ["pi", "pi --version", pins.pi],
+    ["codex", "codex --version", `codex-cli ${pins.codex}`],
     ["herdr-core", "herdr-core --version", `hc ${pins.herdrCore}`],
     ["pi-env", `${piEnv} --version`, `pi-env ${pins.piEnv}`],
     ["nexus", "nexus --version", `nexus ${nexusCliVersion(recipe)}`],
     ["nvim", "nvim --version | head -n 1", `NVIM v${pins.neovim}`],
+    ["go", "go version", `go version go${pins.go} linux/amd64`],
+    ["task", "task --version", pins.task],
+    ["pnpm", "pnpm --version", pins.pnpm],
   ];
   return versions.map(([tool, script, output]) => ({ name: `${tool} version`, argv: userSmoke(script), expect: `${output}\n` }));
 }
@@ -435,8 +447,8 @@ export function smokeChecks(recipe: ImageRecipe & { pins: BuildPins }): readonly
     },
     {
       name: "guest tools",
-      argv: userSmoke("command -v ssh sshd sandboxssh rg fd; grep -c '^Include /etc/ssh/ssh_config.d/\\*.conf' /etc/ssh/ssh_config"),
-      expect: "/usr/bin/ssh\n/usr/sbin/sshd\n/usr/bin/sandboxssh\n/usr/bin/rg\n/usr/local/bin/fd\n1\n",
+      argv: userSmoke("command -v ssh sshd sandboxssh rg fd gofmt gcc nexus-dockerd; grep -c '^Include /etc/ssh/ssh_config.d/\\*.conf' /etc/ssh/ssh_config"),
+      expect: "/usr/bin/ssh\n/usr/sbin/sshd\n/usr/bin/sandboxssh\n/usr/bin/rg\n/usr/local/bin/fd\n/usr/local/go/bin/gofmt\n/usr/bin/gcc\n/usr/local/bin/nexus-dockerd\n1\n",
     },
     {
       // nexus-kvm runs only when the boot spec asks for it, and this boot did not.

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs, { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { createServer, request } from "node:http";
+import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import { connect, createServer as createTcpServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -116,7 +116,7 @@ export function stoppedPylon(pylonId: PylonId, over: Partial<Omit<StoppedPylon, 
 export function testObservation(node: NodeName, over: Partial<NodeObservation> = {}): NodeObservation {
   return {
     node, observedAt: new Date().toISOString(), probeBootId: "b", events: [], capacity: testCapacity(), artifacts: [], jobs: [], pylons: [],
-    grants: { secrets: [], gitSsh: false }, previewRoutes: [], heldSecrets: [], ...over,
+    grants: { secrets: [], gitSsh: false }, previewRoutes: [], heldSecrets: [], ownerGrants: true, initialLaunch: true, ...over,
   };
 }
 
@@ -132,7 +132,7 @@ interface CallOptions {
 }
 
 /** Sends a request as the dashboard and CLI do, and reads the reply as text. */
-export function callText({ host, port, method, path, body, headers = {} }: CallOptions): Promise<{ status: number; text: string }> {
+export function callText({ host, port, method, path, body, headers = {} }: CallOptions): Promise<{ status: number; headers: IncomingHttpHeaders; text: string }> {
   const payload = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const req = request({
@@ -144,7 +144,7 @@ export function callText({ host, port, method, path, body, headers = {} }: CallO
       let text = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => { text += chunk; });
-      res.on("end", () => resolve({ status: res.statusCode!, text }));
+      res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, text }));
     });
     req.on("error", reject);
     req.end(payload);

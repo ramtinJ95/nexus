@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chooseTemplate, garbage, setupHashOf, templateIdOf, templateMaxAgeMs, type SetupInputs, type TemplateRecord } from "./templates.ts";
 import type { TemplateBuildInputs, TemplateKey } from "../protocol/images.ts";
-import type { RemoteProject } from "./project.ts";
+import { effectiveAllowedHosts, type RemoteProject } from "./project.ts";
+import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import type { ArtifactId, CheckpointId, ImageId, NodeName, ProjectId } from "../ids.ts";
 
 const now = 1_800_000_000_000;
@@ -121,12 +122,12 @@ test("garbage drops aged templates that are not their project's newest ready one
   const checkpoint: CheckpointId = "ckpt-t1-1";
   const templates = [young, aged, agedOnOldImage, onlyOfItsProject, building, failed];
   const held: ArtifactId[] = [
-    image, oldImage, agedImage, unknownImage, checkpoint,
+    image, oldImage, agedImage, unknownImage, checkpoint, "bnd-0123456789ab",
     young.id, aged.id, agedOnOldImage.id, onlyOfItsProject.id, building.id, failed.id, unknownTemplate,
   ];
   assert.deepEqual(garbage(held, templates, { imageBuildNode: node, current: image }, now), [
     unknownImage, aged.id, agedOnOldImage.id, failed.id, unknownTemplate,
-  ]);
+  ], "a bundle is never garbage, so no cleanup offers it");
 });
 
 test("garbage leaves a directory name that is no image or template ID, which no drop job may name", () => {
@@ -171,4 +172,57 @@ test("garbage drops an image on the pass after its last template is gone", () =>
 test("garbage after a wiped registry drops templates and old images, never the current image or a checkpoint", () => {
   const held: ArtifactId[] = [image, oldImage, template, "ckpt-t1-1"];
   assert.deepEqual(garbage(held, [], { imageBuildNode: node, current: image }, now), [oldImage, template]);
+});
+
+const github = { name: "GH_TOKEN", hosts: ["github.com"] };
+const privateRepo: RemoteProject = {
+  ...project, repoUrl: "https://github.com/ramtin/acme-web.git", defaultBranch: "trunk", logins: ["claude"],
+  secrets: [{ name: "ANTHROPIC_API_KEY", hosts: ["api.anthropic.com"] }, github, { name: "K", hosts: ["api.stripe.com"] }],
+};
+
+test("chooseTemplate: on a shared install a build gets the project's GH_TOKEN grant and the default branch, and no other secret", () => {
+  const choice = chooseTemplate(privateRepo, key, checkout, [], node, [], now, "shared");
+  assert.ok(choice.kind === "build");
+  assert.deepEqual(choice.inputs.github, { hosts: ["github.com"], defaultBranch: "trunk" });
+  assert.equal(choice.githubApp, undefined, "an explicit project GH_TOKEN does not use the GitHub App");
+  assert.deepEqual(Object.keys(choice.inputs).sort(), ["allowedHosts", "github", "key", "preSetup", "repo", "resources"], "no field carries another grant");
+  const none = chooseTemplate({ ...privateRepo, secrets: [] }, key, checkout, [], node, [], now, "shared");
+  assert.ok(none.kind === "build" && !("github" in none.inputs), "a project without the grant builds with none");
+});
+
+test("chooseTemplate: without people a build's inputs are what they were, with no grant", () => {
+  const choice = chooseTemplate(privateRepo, key, checkout, [], node, [], now);
+  assert.deepEqual(choice, {
+    kind: "build", template: templateIdOf(key, node, now), on: node,
+    inputs: { key, repo: { url: privateRepo.repoUrl, branch: "feature", commit: "c1" }, preSetup: null, allowedHosts: ["api.anthropic.com", "api.stripe.com", "claude.ai", "claude.com", "downloads.claude.ai", "github.com", "platform.claude.com", "registry.npmjs.org"], resources: project.resources },
+  });
+});
+
+test("setupHashOf: on a shared install the GH_TOKEN grant's name and hosts join the key, and without people the key is what it was", () => {
+  const solo = { setupBlob: inputs.setupBlob, preSetup: null, allowedHosts: effectiveAllowedHosts(privateRepo), diskGiB: privateRepo.resources.diskGiB };
+  assert.equal(setupHashOf(privateRepo, inputs), canonicalSha256(solo), "a solo install keeps its keys");
+  const without = { ...privateRepo, secrets: privateRepo.secrets.filter((g) => g !== github) };
+  assert.equal(setupHashOf(without, inputs), setupHashOf(privateRepo, inputs), "github.com is the repository's host already, so a solo key ignores the grant");
+  const shared = setupHashOf(privateRepo, inputs, "shared");
+  assert.notEqual(shared, setupHashOf(without, inputs, "shared"), "gaining the grant builds a new template");
+  assert.equal(setupHashOf(without, inputs, "shared"), setupHashOf(without, inputs), "a shared project without the grant keeps the solo key");
+  assert.notEqual(setupHashOf({ ...privateRepo, secrets: [...without.secrets, { ...github, hosts: ["api.github.com", "github.com"] }] }, inputs, "shared"), shared, "the grant's hosts are in the key");
+});
+
+test("chooseTemplate & setupHashOf: on a shared install with a GitHub App, HTTPS github.com repos automatically get a read-only GH_TOKEN grant", () => {
+  const noSecret = { ...privateRepo, secrets: [] };
+  const explicitOnly = { ...privateRepo, secrets: [github] };
+  const choice = chooseTemplate(noSecret, key, checkout, [], node, [], now, "github-app");
+  assert.ok(choice.kind === "build");
+  assert.equal(choice.githubApp, true);
+  assert.deepEqual(choice.inputs.github, { hosts: ["github.com"], defaultBranch: "trunk" });
+  assert.equal(setupHashOf(noSecret, inputs, "github-app"), setupHashOf(explicitOnly, inputs, "shared"), "synthesized grant hashes identically to an explicit github.com grant");
+  assert.notEqual(setupHashOf(noSecret, inputs, "github-app"), setupHashOf(noSecret, inputs, "shared"), "enabling GitHub App rebuilds a template that previously lacked a grant");
+
+  const nonGithub = { ...noSecret, repoUrl: "https://gitlab.example.com/acme/web.git" };
+  const other = chooseTemplate(nonGithub, key, checkout, [], node, [], now, "github-app");
+  assert.ok(other.kind === "build" && !("github" in other.inputs), "non-GitHub repos do not receive a GitHub App token");
+
+  const soloChoice = chooseTemplate(noSecret, key, checkout, [], node, [], now, "solo");
+  assert.ok(soloChoice.kind === "build" && !("github" in soloChoice.inputs), "solo installs keep no synthesized grant");
 });

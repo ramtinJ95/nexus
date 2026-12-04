@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { secretHostPattern, secretNamePattern } from "../../protocol/secret-grants.ts";
 import { CliError, UsageError } from "../transport.ts";
-import { type Command, str, strs, request, resourcesOf, resourceOptions, table } from "../kit.ts";
-import { defaultSecondReview, projectRoutes, type LoginKind, type Project, type SecondReview } from "../../contract/projects.ts";
+import { type Command, listText, str, strs, request, resourcesOf, resourceOptions, table } from "../kit.ts";
+import { defaultSecondReview, projectRoutes, type LoginKind, type Project, type ProjectAnswer, type SecondReview } from "../../contract/projects.ts";
 
 /**
  * A value pasted by mistake, as in NAME=value, fails the name or host check, so it never reaches the API, and the
@@ -60,17 +60,18 @@ function rulesFileOf(path: string): string {
   }
 }
 
-const listText = (values: readonly string[]) => values.length === 0 ? "none" : values.join(", ");
 const rulesText = (p: Project) => p.standingRules?.text == null
   ? `No standing rules${p.standingRules == null ? "" : `, cleared at revision ${p.standingRules.revision}`}.`
   : `Standing rules, revision ${p.standingRules.revision}:\n\n${p.standingRules.text}`;
-function projectText(p: Project): string {
+const notesText = (p: ProjectAnswer) => (p.ownerGrantNotes ?? []).map((note) => `\n${note}`).join("");
+function projectText(p: ProjectAnswer): string {
   const { cpus, memoryGiB, diskGiB } = p.resources;
   return [
     `${p.id}: ${p.repoUrl ?? "scratch"}`,
     ...p.removed === undefined ? [] : [`Removed by ${p.removed.by} at ${new Date(p.removed.at).toISOString()}. History is kept; no new work can start.`],
     `node ${p.defaultNode}, branch ${p.defaultBranch}, ${cpus} CPUs, ${memoryGiB} GiB memory, ${diskGiB} GiB disk`,
     `hosts: ${listText(p.allowedHosts)}. logins: ${listText(p.logins)}. secrets: ${listText(p.secrets.map((grant) => grant.name))}`,
+    ...p.ownerGrantNotes ?? [],
     ...p.gitIdentity == null ? [] : [`git identity: ${p.gitIdentity.name} <${p.gitIdentity.email}>`],
     ...p.templateInputs === undefined || p.templateInputs.length === 0 ? [] : [`template inputs: ${listText(p.templateInputs)}`],
     `${autoReviewText(p)}, ${pipelineText(p)}`,
@@ -161,7 +162,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       else if (rulesFile !== undefined) patch.standingRules = rulesFileOf(rulesFile);
       const p = await request(api, projectRoutes.edit, { project: id!, body: patch });
       const rules = patch.standingRules === undefined ? "" : p.standingRules?.text == null ? " It has no standing rules." : ` Builder threads started from now get its standing rules, revision ${p.standingRules.revision}.`;
-      return { json: p, text: `Updated project ${p.id}, ${autoReviewText(p)}, ${pipelineText(p)}${second === undefined ? "" : `, ${secondReviewText(p)}`}. Existing threads keep their boot settings and grants; start a new thread to apply them.${rules}` };
+      return { json: p, text: `Updated project ${p.id}, ${autoReviewText(p)}, ${pipelineText(p)}${second === undefined ? "" : `, ${secondReviewText(p)}`}. Existing threads keep their boot settings and grants; start a new thread to apply them.${rules}${notesText(p)}` };
     },
   },
   "project add": {
@@ -203,7 +204,8 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       }
       const rules = p.standingRules == null ? "" : ", with standing rules";
       const review = auto == null ? "" : `, ${autoReviewText(p)}`;
-      return { json: p, text: p.repoUrl === null ? `Added scratch project ${p.id} on ${p.defaultNode}${rules}${review}` : `Added project ${p.id} (${p.repoUrl}) on ${p.defaultNode}${rules}${review}` };
+      const line = p.repoUrl === null ? `Added scratch project ${p.id} on ${p.defaultNode}${rules}${review}` : `Added project ${p.id} (${p.repoUrl}) on ${p.defaultNode}${rules}${review}`;
+      return { json: p, text: `${line}${notesText(p)}` };
     },
   },
 };

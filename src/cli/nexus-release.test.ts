@@ -23,7 +23,7 @@ import { CliError } from "./transport.ts";
 import type { Api, Result } from "./kit.ts";
 import { answeredText, pressOf } from "./commands/release.ts";
 import { version } from "../version.ts";
-import { node, laptop, image, setup, timeless } from "../test-support/cli-kit.ts";
+import { branchTips, node, laptop, image, setup, timeless } from "../test-support/cli-kit.ts";
 import { localTime } from "./kit.ts";
 
 const commands = await allCommands();
@@ -42,6 +42,11 @@ function confirmingTerminal(answer: string | null, isTTY = true) {
   });
   return { terminal: { input, output }, shown: () => shown.join("") };
 }
+
+test("deploy main names the tip of the branch the control plane releases from", async (t) => {
+  assert.equal((await (await setup(t)).json(["deploy", "main"])).desired.commit, branchTips.main, "an install with no release branch resolves main");
+  assert.equal((await (await setup(t, { releaseBranch: "multiplayer" })).json(["deploy", "main"])).desired.commit, branchTips.multiplayer);
+});
 
 test("deploy and release use the shared release view and wait for both roles", async (t) => {
   const s = await setup(t);
@@ -79,13 +84,6 @@ test("deploy --wait on a terminal writes each change of the release to stderr, a
   assert.deepEqual([stopped.code, stopped.stdout], [130, ""], stopped.stderr);
   assert.equal(stopped.stderr.split("\n").filter((line) => line.startsWith("Desired: ")).length, 2, "each state is written once, when it changes");
   assert.ok(stopped.stderr.endsWith("Stopped waiting. The deployment carries on, and `nexus release` shows where it is\n"), stopped.stderr);
-
-  const asked = s.requests();
-  const quiet = s.nexus(["deploy", "main", "--wait"]);
-  await until("the wait off a terminal polls", () => s.requests() >= asked + 3);
-  for (const role of ["control", "probe"] as const) s.registry.releases.reportRelease({ node, role, commit: target, target, state: "healthy", reason: null, observedAt: Date.now() });
-  const done = await quiet;
-  assert.deepEqual([done.code, done.stderr], [0, ""], "off a terminal the wait writes nothing to stderr");
 });
 
 test("image build --wait ends with the rollout to run next, which stays a command of its own", async () => {
@@ -308,11 +306,11 @@ test("land --waive answers the review's question about its holds, once the perso
 test("deploy --wait polls over one connection through the proxy, and its PUT opens its own", async (t) => {
   const s = await setup(t);
   const asked = s.requests();
-  const waiting = s.nexus(["deploy", "main", "--wait", "--json"]);
+  const waiting = s.nexus(["deploy", "main", "--wait"]);
   await until("the wait polled a few times", () => s.requests() >= asked + 4);
   for (const role of ["control", "probe"] as const) s.registry.releases.reportRelease({ node, role, commit: "a".repeat(40), target: "a".repeat(40), state: "healthy", reason: null, observedAt: Date.now() });
   const done = await waiting;
-  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual([done.code, done.stderr], [0, ""], "off a terminal the wait writes nothing to stderr");
   assert.ok(s.requests() >= asked + 5);
   assert.equal(s.proxy.connects.length, 2, "one CONNECT for the PUT, and one the polls share");
 });

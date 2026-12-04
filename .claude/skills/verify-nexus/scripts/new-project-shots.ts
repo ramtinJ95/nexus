@@ -11,6 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { startApi } from "../../../../src/control/api/server.ts";
+import { claudeConversations } from "../../../../src/control/claude-conversation.ts";
+import { turnGate } from "../../../../src/control/drain.ts";
+import { noFeatures } from "../../../../src/control/features.ts";
+import { loginStore } from "../../../../src/control/logins.ts";
+import { setupStore } from "../../../../src/control/setups.ts";
 import { fakeHarness } from "../../../../src/test-support/fake-harness.ts";
 import { openRegistry } from "../../../../src/control/registry.ts";
 import type { NodeName, ProjectId, TailnetNodeId } from "../../../../src/ids.ts";
@@ -21,7 +26,8 @@ const port = 7490;
 const base = `http://127.0.0.1:${port}`;
 const laptop = "nLAPTOP" as TailnetNodeId;
 
-const registry = openRegistry(join(mkdtempSync(join(tmpdir(), "nexus-shots-")), "registry.db"));
+const scratch = mkdtempSync(join(tmpdir(), "nexus-shots-"));
+const registry = openRegistry(join(scratch, "registry.db"));
 const online = "rj-firebat" as NodeName;
 registry.nodes.upsertNode({ name: "infra-testbench" as NodeName, tailnetHost: "infra-testbench.tail.ts.net", tailnetNodeId: "nTESTBENCH" as TailnetNodeId });
 registry.nodes.upsertNode({ name: online, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
@@ -29,9 +35,12 @@ registry.threads.apply({ record: "node", node: online, state: "online", capacity
 
 const api = await startApi({
   registry, host: "127.0.0.1", port,
-  whois: async () => laptop, allowed: new Set([laptop]), hostnames: new Set(["127.0.0.1"]),
+  whois: async () => ({ id: laptop, user: null, tags: [] }), allowed: new Set([laptop]), hostnames: new Set(["127.0.0.1"]),
   harness: fakeHarness().harness, wake: () => {}, probes: new Map(), previewPorts: { first: 10200, last: 10299 },
   startThread: () => Promise.reject(new Error("the screenshots start no thread")),
+  features: noFeatures, gate: turnGate(() => false), claude: claudeConversations({ registry, probes: new Map(), log: () => {} }),
+  health: () => null, loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }), log: () => {},
+  logins: loginStore(join(scratch, "logins")), setups: setupStore(join(scratch, "setups")),
 });
 const post = async (method: string, path: string, body: unknown) => {
   const res = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -109,7 +118,7 @@ async function refusal(body: unknown): Promise<string> {
   return ((await res.json()) as { error: string }).error;
 }
 const repoUrl = "git@github.com:octocat/Hello-World.git";
-const cliDefaults = { defaultBranch: "main", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null };
+const cliDefaults = { defaultBranch: "main", resources: { cpus: 2, memoryGiB: 3, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null };
 
 try {
   await pw("open", `${base}/`);

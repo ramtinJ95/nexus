@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test, type TestContext } from "node:test";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { chmod, mkdir, open, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -338,4 +338,222 @@ await backup({ config: ${JSON.stringify(m.config)}, root: ${JSON.stringify(m.roo
   registry.close();
   const storage = await openNodeSqliteStorage(m.paths.storage);
   await storage.close(context);
+});
+
+/** Two people's stored files as the control plane writes them: logins in `people`, a synced setup and its bundle in `setups`. */
+async function twoPeople(m: Awaited<ReturnType<typeof controlPlane>>) {
+  const state = join(m.dir, "var-lib-nexus-control");
+  const people = join(state, "people");
+  const setups = join(state, "setups");
+  await mkdir(people, { mode: 0o700 });
+  await mkdir(join(setups, "alice.bundles"), { recursive: true, mode: 0o700 });
+  await writeFile(join(people, "alice.json"), '{"claude":"alice-token"}\n', { mode: 0o600 });
+  await writeFile(join(people, "bob.json"), '{"github":"bob-token"}\n', { mode: 0o640 });
+  await writeFile(join(setups, "alice.json"), '{"files":{},"leftOut":[],"bundle":{"id":"b1"}}\n', { mode: 0o600 });
+  await writeFile(join(setups, "alice.bundles", "b1.json.gz"), "bundle one\n", { mode: 0o600 });
+  return { state, people, setups };
+}
+type Listed = { name: string; path: string; mode: number; uid: number; gid: number; size: number };
+const manifestOf = async (dir: string) => JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as { entries: Listed[]; folders?: unknown[] };
+const under = (entries: Listed[]) => entries.filter((e) => /^(people|setups)\//.test(e.name));
+
+const linuxOnly = { skip: process.platform !== "linux" && "requires /proc/self/fd" };
+
+test("a backup holds every file under people and setups at any depth, and its manifest lists each with its mode and owner", linuxOnly, async (t) => {
+  const m = await controlPlane(t);
+  const p = await twoPeople(m);
+  await writeFile(join(p.people, "carol.json.0f2c.partial"), '{"claude":"half', { mode: 0o600 });
+  const dir = await m.run(m.day(1));
+  const listed = under((await manifestOf(dir)).entries);
+  assert.deepEqual(listed.map((e) => e.name).sort(), ["people/alice.json", "people/bob.json", "setups/alice.bundles/b1.json.gz", "setups/alice.json"], "a write in progress is not a stored state");
+  for (const entry of listed) {
+    const facts = await stat(entry.path);
+    assert.deepEqual({ mode: entry.mode, uid: entry.uid, gid: entry.gid }, { mode: facts.mode & 0o7777, uid: facts.uid, gid: facts.gid }, entry.name);
+    assert.deepEqual(await readFile(join(dir, entry.name)), await readFile(entry.path), entry.name);
+  }
+  assert.equal(listed.find((e) => e.name === "people/bob.json")!.mode, 0o640);
+});
+
+test("a restore brings back a deleted person's files with their bytes, mode and owner, and removes each file written after the backup", linuxOnly, async (t) => {
+  const m = await controlPlane(t);
+  const p = await twoPeople(m);
+  await m.run(m.day(1));
+  await m.stop();
+  await rm(join(p.people, "alice.json"));
+  await rm(join(p.setups, "alice.bundles"), { recursive: true });
+  await writeFile(join(p.setups, "alice.json"), '{"files":{},"leftOut":[],"bundle":{"id":"b2"}}\n', { mode: 0o600 });
+  await writeFile(join(p.people, "dave.json"), '{"claude":"dave-token"}\n', { mode: 0o600 });
+  await mkdir(join(p.setups, "dave.bundles"));
+  await writeFile(join(p.setups, "dave.bundles", "d1.json.gz"), "dave's\n");
+
+  const restored = await restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped });
+
+  assert.deepEqual(restored.untouched, []);
+  assert.equal(await readFile(join(p.people, "alice.json"), "utf8"), '{"claude":"alice-token"}\n');
+  assert.equal(await mode(join(p.people, "alice.json")), 0o600);
+  assert.equal((await stat(join(p.people, "alice.json"))).uid, process.getuid!());
+  assert.equal(await mode(join(p.people, "bob.json")), 0o640);
+  assert.equal(await readFile(join(p.setups, "alice.json"), "utf8"), '{"files":{},"leftOut":[],"bundle":{"id":"b1"}}\n');
+  assert.equal(await readFile(join(p.setups, "alice.bundles", "b1.json.gz"), "utf8"), "bundle one\n");
+  assert.equal(await mode(join(p.setups, "alice.bundles")), 0o700, "a folder recreated under setups is the control plane's alone");
+  assert.deepEqual((await readdir(p.people)).sort(), ["alice.json", "bob.json"], "no tokens of a person added since");
+  assert.deepEqual((await readdir(p.setups)).sort(), ["alice.bundles", "alice.json"]);
+  assert.deepEqual((await readdir(p.state)).filter((f) => f.startsWith(".")), [], "nothing staged or set aside is left");
+});
+
+test("an install with no people or setups folder backs up and restores as before, and one added later goes with the restore", async (t) => {
+  const m = await controlPlane(t);
+  const dir = await m.run(m.day(1));
+  assert.deepEqual(under((await manifestOf(dir)).entries), []);
+  await m.stop();
+  const restored = await restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped });
+  assert.deepEqual(restored.untouched, []);
+  const state = join(m.dir, "var-lib-nexus-control");
+  assert.deepEqual((await readdir(state)).filter((f) => !/^(registry\.db|harness\.sqlite)/.test(f)), ["harness-credentials.json"]);
+  await mkdir(join(state, "people"));
+  await writeFile(join(state, "people", "erin.json"), '{"claude":"erin-token"}\n');
+  await restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped });
+  assert.deepEqual((await readdir(state)).filter((f) => f.includes("people")), [], "the install had no people at the backup");
+});
+
+test("a restore of a backup taken before backups held people and setups leaves both folders as they are and says so", async (t) => {
+  const m = await controlPlane(t);
+  const p = await twoPeople(m);
+  await rm(p.people, { recursive: true });
+  await rm(p.setups, { recursive: true });
+  const dir = await m.run(m.day(1));
+  const manifest = await manifestOf(dir);
+  delete manifest.folders;
+  await writeFile(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  await m.stop();
+  await twoPeople(m);
+  const crashed = join(p.state, ".people.old-0b6a3c1e-2f4d-4e5a-9b7c-1d2e3f4a5b6c");
+  await mkdir(crashed);
+  await writeFile(join(crashed, "dave.json"), '{"claude":"dave-token"}\n');
+  const restored = await restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped });
+  assert.deepEqual(restored.untouched, [p.people, p.setups]);
+  assert.deepEqual((await readdir(p.state)).filter((f) => f.startsWith(".")), [], "an earlier crashed restore's folder is removed");
+  assert.deepEqual((await readdir(p.people)).sort(), ["alice.json", "bob.json"]);
+  assert.deepEqual((await readdir(join(p.setups, "alice.bundles"))), ["b1.json.gz"]);
+});
+
+test("a file or folder under people or setups that is a link or a FIFO is refused, and a linked folder is not followed", linuxOnly, async (t) => {
+  const m = await controlPlane(t);
+  const p = await twoPeople(m);
+  const rootOnly = join(m.dir, "root-only");
+  await mkdir(rootOnly);
+  await writeFile(join(rootOnly, "b9.json.gz"), "a secret of root's\n", { mode: 0o600 });
+  await rm(join(p.people, "bob.json"));
+  await symlink(join(rootOnly, "b9.json.gz"), join(p.people, "bob.json"));
+  await assert.rejects(m.run(m.day(1)), /people\/bob\.json is not a regular file/);
+  await rm(join(p.people, "bob.json"));
+  execFileSync("mkfifo", [join(p.people, "bob.json")]);
+  await assert.rejects(m.run(m.day(2)), /people\/bob\.json is not a regular file/);
+  await rm(join(p.people, "bob.json"));
+  await symlink(rootOnly, join(p.setups, "bob.bundles"));
+  await assert.rejects(m.run(m.day(3)), /setups\/bob\.bundles is not a regular file/);
+  await rm(join(p.setups, "bob.bundles"));
+  await rename(p.people, join(m.dir, "people-elsewhere"));
+  await symlink(join(m.dir, "people-elsewhere"), p.people);
+  await assert.rejects(m.run(m.day(4)), /people is not a directory/);
+  assert.deepEqual(await readdir(m.root), []);
+});
+
+test("a restore replaces a linked folder without following it, and a rerun after a crash halfway removes what it left", linuxOnly, async (t) => {
+  const m = await controlPlane(t);
+  const p = await twoPeople(m);
+  await m.run(m.day(1));
+  await m.stop();
+  const elsewhere = join(m.dir, "elsewhere");
+  await mkdir(elsewhere);
+  await writeFile(join(elsewhere, "passwd"), "not the control plane's\n");
+  await rm(p.setups, { recursive: true });
+  await symlink(elsewhere, p.setups);
+  // A crash between setting people aside and renaming the staged copy in leaves no people folder, the old one aside
+  // with a later person's tokens, and a staged setups folder.
+  await writeFile(join(p.people, "dave.json"), '{"claude":"dave-token"}\n');
+  await rename(p.people, join(p.state, ".people.old-0b6a3c1e-2f4d-4e5a-9b7c-1d2e3f4a5b6c"));
+  await mkdir(join(p.state, ".people.old-0b6a3c1e-2f4d-4e5a-9b7c-1d2e3f4a5b6c", "dave.bundles", "deeper"), { recursive: true });
+  await symlink(elsewhere, join(p.state, ".people.old-0b6a3c1e-2f4d-4e5a-9b7c-1d2e3f4a5b6c", "dave.bundles", "deeper", "linked"));
+  await mkdir(join(p.state, ".setups.restore-7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"));
+
+  await restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped });
+
+  assert.deepEqual((await readdir(p.people)).sort(), ["alice.json", "bob.json"]);
+  assert.ok((await stat(p.setups)).isDirectory() && !(await readdir(p.state, { withFileTypes: true })).find((e) => e.name === "setups")!.isSymbolicLink());
+  assert.equal(await readFile(join(p.setups, "alice.bundles", "b1.json.gz"), "utf8"), "bundle one\n");
+  assert.deepEqual(await readdir(elsewhere), ["passwd"], "the link's target is not touched");
+  assert.deepEqual((await readdir(p.state)).filter((f) => f.startsWith(".")), [], "the crash's leftovers are gone");
+});
+
+test("a backup taken while a person syncs holds each setup with the bundle it names", linuxOnly, async (t) => {
+  const m = await controlPlane(t);
+  const p = await twoPeople(m);
+  const atomically = async (path: string, data: string) => {
+    const partial = `${path}.${randomUUID()}.partial`;
+    await writeFile(partial, data, { flag: "wx", mode: 0o600 });
+    await rename(partial, path);
+  };
+  let syncing = true;
+  let id = 1;
+  const syncs = (async () => {
+    while (syncing) {
+      const next = `b${++id}`;
+      await atomically(join(p.setups, "alice.bundles", `${next}.json.gz`), `bundle ${next}\n`);
+      await atomically(join(p.setups, "alice.json"), `{"files":{},"leftOut":[],"bundle":{"id":"${next}"}}\n`);
+      await rm(join(p.setups, "alice.bundles", `b${id - 1}.json.gz`), { force: true });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  })();
+  const outcomes: string[] = [];
+  for (let n = 1; n <= 20; n++) {
+    const dir = await m.run(new Date(Date.UTC(2026, 9, 1, 3, 0, n))).catch((err: Error) => err);
+    if (dir instanceof Error) {
+      assert.match(dir.message, /setups changed during each of 3 copies/);
+      outcomes.push("changed");
+      continue;
+    }
+    const named = JSON.parse(await readFile(join(dir, "setups", "alice.json"), "utf8")).bundle.id as string;
+    const held = await readdir(join(dir, "setups", "alice.bundles"));
+    assert.ok(held.includes(`${named}.json.gz`), `the backup at ${n} holds ${named}.json.gz (got ${held.join(", ")})`);
+    outcomes.push("held");
+  }
+  syncing = false;
+  await syncs;
+  assert.ok(outcomes.includes("held"), outcomes.join(" "));
+});
+
+test("a backup whose manifest puts a person's file outside its folder, or in a folder it says was missing, does not verify", linuxOnly, async (t) => {
+  const m = await controlPlane(t);
+  await twoPeople(m);
+  const dir = await m.run(m.day(1));
+  const good = await manifestOf(dir);
+  const rewrite = async (edit: (manifest: { entries: Listed[]; folders?: { name: string; dir: unknown }[] }) => void) => {
+    const manifest = structuredClone(good) as { entries: Listed[]; folders?: { name: string; dir: unknown }[] };
+    edit(manifest);
+    await writeFile(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    return verify(dir);
+  };
+  const outside = await rewrite((manifest) => { manifest.entries.find((e) => e.name === "people/bob.json")!.path = join(m.etc, "bob.json"); });
+  assert.deepEqual(outside, { ok: false, reason: `people/bob.json is not under ${join(m.dir, "var-lib-nexus-control", "people")}` });
+  const missingFolder = await rewrite((manifest) => { manifest.folders!.find((f) => f.name === "people")!.dir = null; });
+  assert.equal(missingFolder.ok, false);
+  assert.match((missingFolder as { reason: string }).reason, /people\/alice\.json is in .*people, which the manifest says was missing/);
+  await m.stop();
+  await assert.rejects(restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped }), /does not verify/);
+});
+
+test("a restore that fails while it stages a folder leaves both folders as they were and nothing staged", { skip: (process.platform !== "linux" && "requires /proc/self/fd") || (process.getuid!() === 0 && "root may give a file to any owner") }, async (t) => {
+  const m = await controlPlane(t);
+  const p = await twoPeople(m);
+  const dir = await m.run(m.day(1));
+  const manifest = await manifestOf(dir);
+  manifest.entries.find((e) => e.name === "setups/alice.json")!.uid = 0;
+  await writeFile(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  await m.stop();
+  await writeFile(join(p.people, "dave.json"), '{"claude":"dave-token"}\n');
+  await assert.rejects(restore({ root: m.root, name: nameOf(m.day(1)), unitState: stopped }), /EPERM/);
+  assert.deepEqual((await readdir(p.people)).sort(), ["alice.json", "bob.json", "dave.json"]);
+  assert.deepEqual((await readdir(p.setups)).sort(), ["alice.bundles", "alice.json"]);
+  assert.deepEqual((await readdir(p.state)).filter((f) => f.startsWith(".")), [], "no staged folder or file is left");
 });

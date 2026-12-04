@@ -1,7 +1,7 @@
 /**
  * The installer once `deploy/install.sh` has checked the prerequisites: `node src/deploy/setup.ts install --package-manager
- * apt|dnf|other [--node <control device>] [--join <token>] [--admit <device>]... [--add-node <device>=<digest>]...
- * [--peer <device>]... [--dotfiles <git url>] [--non-interactive] [--upgrade]` writes /etc/nexus/{control,control-plane,probe,deployer}.json,
+ * apt|dnf|other [--node <control device>] [--join <token>] [--admit <device>]... [--person <login>=<role>[:<cap>]]... [--remove-person <login>]... [--add-node <device>=<digest>]...
+ * [--peer <device>]... [--dotfiles <git url>] [--release-branch <branch>] [--non-interactive] [--upgrade]` writes /etc/nexus/{control,control-plane,probe,deployer}.json,
  * runs the role installers, which keep the release a role runs unless --upgrade, joins a node to its control
  * plane with a join token, gives the agents their credentials (src/deploy/credentials.ts) and says what is left for the person. `write`, with the same flags and `--github-watch`, writes
  * the configs alone, which `install` runs under the deployer's lock.
@@ -11,23 +11,26 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { readdir, rm } from "node:fs/promises";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { promisify, isDeepStrictEqual, parseArgs } from "node:util";
-import { claudeNames, harnessSignedIn, locations, provision, rotatable, rotate, scripted, stores, system, terminal, heldNames, type FollowUp, type Rotatable } from "./credentials.ts";
+import { harnessSignedIn, locations, provision, rotatable, rotate, scripted, stores, system, terminal, heldNames, type FollowUp, type Rotatable } from "./credentials.ts";
+import { claudeGrantNames } from "../protocol/secret-grants.ts";
+import { personFileName, personLoginPattern, personRoles, personStore, type PersonRole } from "../node-base/people-layout.ts";
 import { parseWorkerConfig, readControlPlane, type WorkerConfig } from "./control-plane.ts";
 import { parseSecretsFile } from "../node-base/secrets-env.ts";
 import { DeployHttpError, jsonRequest, urlHost } from "./http.ts";
-import { digestPattern, tokenDigest, tsNet } from "../protocol/deploy.ts";
+import { digestPattern, releaseBranchPattern, tokenDigest, tsNet } from "../protocol/deploy.ts";
 import { readJson, saveJson } from "../node-base/json-file.ts";
 import { controlFields, listenAddress } from "../node-base/node-config.ts";
 import { isImageId } from "../ids.ts";
 import { shellQuote } from "../shell.ts";
 import { tailscaleCli, tailscaleStatus, type TailnetDevice, type TailscaleStatus } from "../tailscale.ts";
 import { localApiWhois } from "../node-base/tailscaled.ts";
-import { backupStatusFile, configFiles, deployerFiles, ports, prefix, readReleaseCommit, rootPath, servicePath, stateDirs, unitNames, users } from "../node-base/node-layout.ts";
+import { newProbeKey, readProbeKey, writeProbeKeyFile } from "../node-base/probe-key.ts";
+import { backupStatusFile, configFiles, deployerFiles, ports, prefix, readReleaseCommit, roleLinks, rootPath, servicePath, stateDirs, unitNames, users } from "../node-base/node-layout.ts";
 import { awaitHealthy } from "./health.ts";
-import { schemaStep } from "./plan.ts";
+import { registryVersion, releaseMigrations, schemaStep } from "./plan.ts";
 import { nodeRegistry } from "./worker.ts";
 import type { Whois } from "../protocol/http.ts";
 import { defaultHarnessModel } from "../protocol/models.ts";
@@ -37,7 +40,9 @@ const exec = promisify(execFile);
 export const paths = {
   control: configFiles.control,
   controlPlane: configFiles.controlPlane,
+  controlProbeKey: configFiles.controlProbeKey,
   probe: configFiles.probe,
+  probeKey: configFiles.probeKey,
   deployer: configFiles.deployer,
   secrets: stores.claude.file,
   gitKey: stores.gitKey.file,
@@ -68,9 +73,15 @@ export interface Flags {
   /** A join token minted on the control plane's machine, which registers this node there. */
   join?: string;
   admit: readonly string[];
+  /** `<login>=<role>[:<cap>]`, each a person a shared install's control.json names in `people`. */
+  person: readonly string[];
+  /** Logins to take out of `people`, whose stored logins `install` deletes. */
+  removePerson: readonly string[];
   addNode: readonly string[];
   peer: readonly string[];
   dotfiles?: string;
+  /** The branch this install releases from, written to control.json and deployer.json. Absent, both mean `main`. */
+  releaseBranch?: string;
   nonInteractive: boolean;
   /** Names the control plane's GitHub token file as github.tokenFile, which the credentials step wrote. */
   githubWatch: boolean;
@@ -91,9 +102,12 @@ export function parseFlags(args: readonly string[]): { command: string | undefin
       node: { type: "string" },
       join: { type: "string" },
       admit: { type: "string", multiple: true, default: [] },
+      person: { type: "string", multiple: true, default: [] },
+      "remove-person": { type: "string", multiple: true, default: [] },
       "add-node": { type: "string", multiple: true, default: [] },
       peer: { type: "string", multiple: true, default: [] },
       dotfiles: { type: "string" },
+      "release-branch": { type: "string" },
       "non-interactive": { type: "boolean", default: false },
       "github-watch": { type: "boolean", default: false },
       upgrade: { type: "boolean", default: false },
@@ -103,10 +117,11 @@ export function parseFlags(args: readonly string[]): { command: string | undefin
   const manager = values["package-manager"];
   if (manager !== undefined && !packageManagers.includes(manager)) throw new Error(`--package-manager ${manager}: give ${packageManagers.join(", ")}`);
   const flags: Flags = {
-    admit: values.admit, addNode: values["add-node"], peer: values.peer, nonInteractive: values["non-interactive"], githubWatch: values["github-watch"], upgrade: values.upgrade,
+    admit: values.admit, person: values.person, removePerson: values["remove-person"], addNode: values["add-node"], peer: values.peer, nonInteractive: values["non-interactive"], githubWatch: values["github-watch"], upgrade: values.upgrade,
     ...values.node === undefined ? {} : { node: values.node },
     ...values.join === undefined ? {} : { join: values.join },
     ...values.dotfiles === undefined ? {} : { dotfiles: values.dotfiles },
+    ...values["release-branch"] === undefined ? {} : { releaseBranch: values["release-branch"] },
     ...manager === undefined ? {} : { packageManager: manager as PackageManager },
   };
   return { command: positionals[0], operands: positionals.slice(1), flags };
@@ -122,7 +137,7 @@ function resolve(tailnet: Tailnet, flag: string, name: string, errors: string[])
   return undefined;
 }
 
-export interface Change { kind: "added" | "kept" | "replaced"; at: string; value: Json; existing?: Json }
+export interface Change { kind: "added" | "kept" | "replaced" | "set" | "removed"; at: string; value?: Json; existing?: Json }
 
 const isObject = (v: Json | undefined): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStrings = (v: Json): v is readonly string[] => Array.isArray(v) && v.every((s) => typeof s === "string");
@@ -165,7 +180,7 @@ export function merge(existing: Json, generated: Json, changes: Change[], at = "
   return existing;
 }
 
-export interface Existing { control?: Json; controlPlane?: Json; probe?: Json; deployer?: Json; gitKey: boolean }
+export interface Existing { control?: Json; controlPlane?: Json; probe?: Json; deployer?: Json; gitKey: boolean; probeKey?: boolean; probeKeySupported?: { control: boolean; probe: boolean } }
 
 export interface FileWrite {
   path: string;
@@ -184,6 +199,73 @@ function file(path: string, mode: number, existing: Json | undefined, generated:
   if (existing === undefined) return { path, mode, value: generated, state: "new", changes, secrets };
   const value = merge(existing, generated, changes, "", new Set(derived));
   return { path, mode, value, state: changes.some((c) => c.kind !== "kept") ? "updated" : "unchanged", changes, secrets };
+}
+
+interface Named { login: string; role: PersonRole; pylonCap?: number }
+
+/** `<login>=<role>[:<cap>]`. The login is everything before the last `=`, and holds the `@` every tailnet login has. */
+function parsePerson(raw: string, errors: string[]): Named | undefined {
+  const at = raw.lastIndexOf("=");
+  const login = at === -1 ? raw : raw.slice(0, at);
+  const [role, cap, ...rest] = at === -1 ? [] : raw.slice(at + 1).split(":");
+  if (!personLoginPattern.test(login)) errors.push(`--person ${raw}: ${login} is not a tailnet login, such as alice@example.com, which tailscale whois prints for a person's device`);
+  else if (role === undefined || !(personRoles as readonly string[]).includes(role) || rest.length > 0 || (cap !== undefined && !(/^[1-9]\d*$/.test(cap) && Number.isSafeInteger(Number(cap))))) {
+    errors.push(`--person ${raw}: give <tailnet login>=admin or <tailnet login>=engineer, and :<cap> after the role for how many pylons they may run at once, such as ${login}=engineer:3`);
+  } else return { login, role: role as PersonRole, ...cap === undefined ? {} : { pylonCap: Number(cap) } };
+  return undefined;
+}
+
+const roleOf = (entry: Json | undefined) => typeof entry === "string" ? entry : isObject(entry) ? entry.role : undefined;
+const capOf = (entry: Json | undefined) => isObject(entry) && typeof entry.pylonCap === "number" ? entry.pylonCap : undefined;
+
+/** `people` once this run's --person and --remove-person apply to the one on disk. A person named without a cap keeps theirs. */
+function nextPeople(onDisk: JsonObject, named: readonly Named[], removed: readonly string[]): JsonObject {
+  const people: Record<string, Json> = { ...onDisk };
+  for (const { login, role, pylonCap } of named) {
+    const cap = pylonCap ?? capOf(onDisk[login]);
+    people[login] = cap === undefined ? role : { role, pylonCap: cap };
+  }
+  for (const login of removed) delete people[login];
+  return people;
+}
+
+/** control.json with this run's `people` and without callers or deployers, which setup refuses to drop unless they admit nobody. */
+function withPeople(f: FileWrite, people: JsonObject): FileWrite {
+  const { callers, deployers, ...rest } = f.value as JsonObject;
+  const value = { ...rest, people };
+  if (f.state === "new") return { ...f, value };
+  const before = isObject(rest.people) ? rest.people : {};
+  const changes: Change[] = [
+    ...f.changes,
+    ...Object.entries({ callers, deployers }).flatMap(([at, existing]): Change[] => existing === undefined ? [] : [{ kind: "removed", at, existing }]),
+    ...[...new Set([...Object.keys(before), ...Object.keys(people)])].flatMap((login): Change[] => {
+      const at = `people.${login}`;
+      const was = before[login];
+      const now = people[login];
+      if (now === undefined) return [{ kind: "removed", at, existing: was! }];
+      if (was === undefined) return [{ kind: "added", at, value: now }];
+      return isDeepStrictEqual(was, now) ? [] : [{ kind: "set", at, value: now, existing: was }];
+    }),
+  ];
+  return { ...f, value, changes, state: changes.some((c) => c.kind !== "kept") ? "updated" : "unchanged" };
+}
+
+/** Deletes the tokens a removed person stored with nexus login, in the file src/control/logins.ts keeps for them. */
+export async function forgetLogins(store: string, login: string): Promise<string> {
+  const path = join(store, personFileName(login));
+  const held = await system.exists(path);
+  await rm(path, { force: true });
+  return held ? `deleted ${login}'s stored logins, ${path}` : `${login} has no stored logins`;
+}
+
+/**
+ * Stops the control plane and resolves only once systemd says it is not running. A failed stop, or one systemd cannot
+ * be asked about, throws, so no login is deleted while a control plane that still admits the person may run.
+ */
+export async function stopControl(systemctl: (args: readonly string[]) => Promise<string>): Promise<void> {
+  await systemctl(["stop", unitNames.control]);
+  const state = (await systemctl(["show", "-p", "ActiveState", "--value", unitNames.control])).trim();
+  if (state !== "inactive" && state !== "failed") throw new Error(`${unitNames.control} is ${state || "in no state systemd names"} after a stop, so it could write a removed person's logins again, and they are not deleted. Stop it, then rerun with the same --remove-person`);
 }
 
 /** The branch of --dotfiles that pylons pull. */
@@ -240,6 +322,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
     if (flags.addNode.length > 0) errors.push("--add-node is for the control machine. Run it there, without --node");
     if (flags.dotfiles !== undefined) errors.push("--dotfiles is for the control machine. Run it there, without --node");
     if (flags.githubWatch) errors.push("--github-watch is for the control machine. Run it there, without --node");
+    if (flags.person.length > 0 || flags.removePerson.length > 0) errors.push("--person and --remove-person are for the control machine. Run them there, without --node");
   }
 
   const addNodes = flags.addNode.flatMap((raw) => {
@@ -254,6 +337,29 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
   const admitted = flags.admit.flatMap((name) => resolve(tailnet, "--admit", name, errors) ?? []);
 
   const controlOnDisk = isObject(existing.control) ? existing.control : undefined;
+  // A shared install admits by login, and its control.json refuses callers and deployers, so a rerun writes neither.
+  const shared = isObject(controlOnDisk?.people);
+  const naming = flags.person.length > 0 || flags.removePerson.length > 0;
+  if (naming && flags.admit.length > 0) errors.push("--person and --remove-person write people, and --admit writes callers and deployers, which a control.json with people refuses. Give --person alone for a shared install, or --admit alone for a one-person install");
+  else if (shared && flags.admit.length > 0) errors.push("--admit writes callers and deployers, which a control.json with people refuses. Name the person with --person <tailnet login>=engineer instead");
+  const named = flags.person.flatMap((raw) => parsePerson(raw, errors) ?? []);
+  for (const login of flags.removePerson) {
+    if (!personLoginPattern.test(login)) errors.push(`--remove-person ${login}: not a tailnet login, such as alice@example.com, which tailscale whois prints for a person's device`);
+  }
+  for (const login of new Set(named.map((n) => n.login))) {
+    if (named.filter((n) => n.login === login).length > 1) errors.push(`--person ${login}: named more than once. Name each person once`);
+    if (flags.removePerson.includes(login)) errors.push(`--person ${login} and --remove-person ${login}: give one`);
+  }
+  const devices = [...new Set([controlOnDisk?.callers, controlOnDisk?.deployers].flatMap((list) => list !== undefined && isStrings(list) ? list : []))];
+  if (naming && controlOnDisk !== undefined && !shared) {
+    if (devices.length > 0) errors.push(`${paths.control} is a one-person install, whose callers and deployers admit ${devices.join(", ")}. A person would make it shared: those devices would lose their access, and only the people it names could call. The installer makes an install shared only while it admits no device. To make this one shared anyway, take callers and deployers out of ${paths.control} by hand, then rerun with --person`);
+    else if (flags.person.length === 0) errors.push(`--remove-person: ${paths.control} names no people`);
+  }
+  if (naming && controlOnDisk === undefined && flags.person.length === 0) errors.push("--remove-person: this machine has no install yet, so it names no people");
+  const people = naming && named.length === flags.person.length ? nextPeople(isObject(controlOnDisk?.people) ? controlOnDisk.people : {}, named, flags.removePerson) : undefined;
+  if (people !== undefined && !Object.values(people).some((p) => roleOf(p) === "admin")) {
+    errors.push(`this run would leave ${paths.control} with no admin, and a shared install needs one, who deploys. Name one with --person <tailnet login>=admin`);
+  }
   const nodeIds = new Set([self.id, ...addNodes.map((a) => a.node.id)]);
   if (Array.isArray(controlOnDisk?.nodes)) for (const n of controlOnDisk.nodes) if (isObject(n) && typeof n.tailnetNodeId === "string") nodeIds.add(n.tailnetNodeId);
   for (const d of admitted) {
@@ -269,13 +375,17 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
     }
   }
   if (flags.dotfiles?.startsWith("https://") && !URL.canParse(flags.dotfiles)) errors.push(`--dotfiles ${flags.dotfiles}: not a valid https:// URL`);
+  if (flags.releaseBranch !== undefined && !releaseBranchPattern.test(flags.releaseBranch)) errors.push(`--release-branch ${flags.releaseBranch}: not a branch name`);
 
   if (errors.length > 0) return { ok: false, errors };
 
   const token = typeof deployerOnDisk?.token === "string" ? deployerOnDisk.token : newToken;
+  const releaseBranch = flags.releaseBranch === undefined ? {} : { releaseBranch: flags.releaseBranch };
   const controlId = control?.id ?? self.id;
   const files: FileWrite[] = [];
 
+  const controlSupportsProbeKey = existing.probeKeySupported?.control ?? true;
+  const probeSupportsProbeKey = existing.probeKeySupported?.probe ?? true;
   let controlUrl = `http://${control?.host}:${ports.control}/`;
   if (control === undefined) {
     const nodeEntry = (d: Device) => ({ name: d.name, tailnetHost: d.host, tailnetNodeId: d.id });
@@ -287,18 +397,20 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       nodes: [nodeEntry(self), ...addNodes.map((a) => nodeEntry(a.node))],
       // Only a new config names this machine: an existing one without it keeps building on the schema's default node.
       ...existing.control === undefined ? { imageBuildNode: self.name } : {},
-      callers: admitted.map((d) => d.id),
-      deployers: admitted.map((d) => d.id),
+      ...shared || naming ? {} : { callers: admitted.map((d) => d.id), deployers: admitted.map((d) => d.id) },
       deployKeys: Object.fromEntries([[self.id, tokenDigest(token)], ...addNodes.map((a) => [a.node.id, a.digest])]),
+      ...controlSupportsProbeKey && probeSupportsProbeKey ? { probeKeyFile: paths.controlProbeKey } : {},
       ...flags.dotfiles === undefined ? {} : { dotfiles: { repo: flags.dotfiles, ref: dotfilesRef } },
-      ...flags.githubWatch ? { github: { tokenFile: stores.githubWatch.file } } : {},
+      ...releaseBranch,
+      ...flags.githubWatch && !(isObject(existing.control) && isObject(existing.control.github) && "appId" in existing.control.github) ? { github: { tokenFile: stores.githubWatch.file } } : {},
       harness: {
         storage: `${stateDirs.control}/harness.sqlite`,
         credentials: stores.harness.file,
         model: defaultHarnessModel,
       },
     };
-    const written = file(paths.control, 0o644, existing.control, generated, Object.keys(generated.deployKeys as JsonObject).map((id) => `deployKeys.${id}`));
+    const merged = file(paths.control, 0o644, existing.control, generated, Object.keys(generated.deployKeys as JsonObject).map((id) => `deployKeys.${id}`));
+    const written = people === undefined ? merged : withPeople(merged, people);
     files.push(written);
     const listen = isObject(written.value) && isObject(written.value.listen) ? written.value.listen : {};
     controlUrl = `http://${urlHost(String(listen.host))}:${String(listen.port)}/`;
@@ -317,10 +429,11 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       ...existing.gitKey ? { gitSsh: { privateKeyFile: paths.gitKey, knownHostsFile: paths.gitKnownHosts } } : {},
     },
     secretsFile: paths.secrets,
+    ...probeSupportsProbeKey && (control !== undefined ? existing.probeKey === true : controlSupportsProbeKey) ? { probeKeyFile: paths.probeKey } : {},
     previews: { gatewayPort: ports.gateway },
   }));
 
-  files.push(file(paths.deployer, 0o600, existing.deployer, { token, drainTimeoutMs: 300_000, healthTimeoutMs: 60_000 }, [], { token: "deployer token" }));
+  files.push(file(paths.deployer, 0o600, existing.deployer, { token, drainTimeoutMs: 300_000, healthTimeoutMs: 60_000, ...releaseBranch }, [], { token: "deployer token" }));
   return { ok: true, files };
 }
 
@@ -328,6 +441,8 @@ function describe(change: Change, secrets: FileWrite["secrets"]): string {
   const secret = secrets[change.at];
   if (secret !== undefined) return `added a new ${secret}`;
   if (change.kind === "added") return `added ${change.at} ${JSON.stringify(change.value)}`;
+  if (change.kind === "set") return `set ${change.at} to ${JSON.stringify(change.value)}, from ${JSON.stringify(change.existing)}`;
+  if (change.kind === "removed") return `removed ${change.at}, which was ${JSON.stringify(change.existing)}`;
   if (change.kind === "replaced") return `replaced ${change.at} ${JSON.stringify(change.existing)} with ${JSON.stringify(change.value)}, which follows from this machine's deployer`;
   return `left ${change.at} alone: it is ${JSON.stringify(change.existing)}, and this run would write ${JSON.stringify(change.value)}. Edit the file to change it`;
 }
@@ -389,7 +504,7 @@ export function left(facts: Facts): Item[] {
   });
   const missing = [
     ...facts.role === "control" && !facts.signedIn ? ["the harness's login, with ChatGPT or an OpenAI API key, which the control plane needs before it starts"] : [],
-    ...!claudeNames.some((name) => facts.secretNames.includes(name)) ? ["a Claude token, which `claude setup-token` prints wherever Claude Code runs with a browser, or an Anthropic API key"] : [],
+    ...!claudeGrantNames.some((name) => facts.secretNames.includes(name)) ? ["a Claude token, which `claude setup-token` prints wherever Claude Code runs with a browser, or an Anthropic API key"] : [],
     ...!facts.secretNames.includes("GH_TOKEN") ? ["a GitHub token, fine-grained for all repositories with Administration and Contents read and write"] : [],
     ...!facts.gitKey ? ["a git SSH key, which the installer makes here"] : [],
   ];
@@ -458,10 +573,49 @@ async function tailnet(): Promise<Tailnet> {
   return tailnetDevices(await tailscaleStatus(tailscaleCli()));
 }
 
+async function roleSupportsProbeKey(role: keyof typeof roleLinks, upgrade: boolean): Promise<boolean> {
+  if (upgrade) return true;
+  const link = join(prefix, roleLinks[role]);
+  if (!await system.exists(link)) return true;
+  return system.exists(join(link, "src/node-base/probe-key.ts"));
+}
+
+async function ensureControlProbeKeys(): Promise<void> {
+  const hasControl = await system.exists(paths.controlProbeKey);
+  const hasProbe = await system.exists(paths.probeKey);
+  if (hasControl && hasProbe) {
+    const controlKey = await readProbeKey(paths.controlProbeKey);
+    const probeKey = await readProbeKey(paths.probeKey);
+    if (controlKey !== probeKey) {
+      throw new Error(`${paths.controlProbeKey} and ${paths.probeKey} hold different probe keys. Copy the control plane's key to ${paths.probeKey} (or remove one and rerun) so this machine's probe trusts its control plane`);
+    }
+    return;
+  }
+  const key = hasControl
+    ? await readProbeKey(paths.controlProbeKey)
+    : hasProbe
+      ? await readProbeKey(paths.probeKey)
+      : newProbeKey();
+  if (!hasControl) {
+    await writeProbeKeyFile(paths.controlProbeKey, key);
+    console.log(`wrote ${paths.controlProbeKey}`);
+  }
+  if (!hasProbe) {
+    await writeProbeKeyFile(paths.probeKey, key);
+    console.log(`wrote ${paths.probeKey}`);
+  }
+}
+
 async function write(flags: Flags): Promise<number> {
   const errors: string[] = [];
+  const probeKeySupported = {
+    control: await roleSupportsProbeKey("control", flags.upgrade),
+    probe: await roleSupportsProbeKey("probe", flags.upgrade),
+  };
   const existing: Existing = {
     gitKey: await system.exists(paths.gitKey),
+    probeKey: await system.exists(paths.probeKey),
+    probeKeySupported,
     ...await readJsonFile(paths.control, errors).then((control) => control === undefined ? {} : { control }),
     ...await readJsonFile(paths.controlPlane, errors).then((controlPlane) => controlPlane === undefined ? {} : { controlPlane }),
     ...await readJsonFile(paths.probe, errors).then((probe) => probe === undefined ? {} : { probe }),
@@ -481,6 +635,12 @@ async function write(flags: Flags): Promise<number> {
       return 1;
     }
     if (check.kind === "unchecked") console.log(`--dotfiles ${step.url} is not checked yet: ${check.reason}`);
+  }
+  if (flags.node === undefined) {
+    if (probeKeySupported.control && probeKeySupported.probe) await ensureControlProbeKeys();
+    else console.log("kept release predates probeKeyFile; deploy a newer release (or rerun with --upgrade) and rerun to enable the control-to-probe key");
+  } else if (existing.probeKey === true && !probeKeySupported.probe) {
+    console.log("kept probe release predates probeKeyFile; deploy a newer release (or rerun with --upgrade) and rerun to enable the control-to-probe key");
   }
   for (const f of result.files) if (f.state !== "unchanged") await saveJson(f.path, f.value, { mode: f.mode, mkdir: true });
   console.log(report(result.files));
@@ -536,8 +696,10 @@ async function gather(flags: Flags, manager: PackageManager): Promise<Facts> {
     if (control === undefined) throw new Error(errors.join("; "));
     return { ...common, role: "node", control, joined: flags.join !== undefined };
   }
-  const { callers } = controlFields(await readJson(paths.control), paths.control);
-  if (callers === undefined) throw new Error(`${paths.control} has no callers`);
+  const config = await readJson(paths.control);
+  const { callers } = controlFields(config, paths.control);
+  const shared = isObject(config as Json) && isObject((config as JsonObject).people);
+  if (callers === undefined && !shared) throw new Error(`${paths.control} has no callers`);
   const credentials = await system.read(at.harness).catch(() => undefined);
   const groups = await exec("id", ["-nG", users.probe]).then(({ stdout }) => stdout.trim().split(/\s+/), (): string[] => []);
   const succeeds = (args: string[]) => exec("docker", args, { env: { PATH: servicePath } }).then(() => true, () => false);
@@ -545,21 +707,25 @@ async function gather(flags: Flags, manager: PackageManager): Promise<Facts> {
   const image = await holdsImage(paths.artifacts);
   return {
     ...common, role: "control", signedIn: credentials !== undefined && harnessSignedIn(credentials),
-    admitted: callers.length > 0, docker, dockerGroup: groups.includes("docker"), image,
+    admitted: shared || callers!.length > 0, docker, dockerGroup: groups.includes("docker"), image,
   };
 }
+
+export class JoinRefusedError extends Error {}
 
 /**
  * Sends the join token and this node's deploy key digest to the control plane control-plane.json names, once tailscaled says
  * the endpoint is that tailnet node. The control plane records this node as its own whois of the caller says.
  */
-export async function joinControlPlane(deployer: Pick<WorkerConfig, "controlUrl" | "controlNodeId" | "token">, token: string, whois: Whois): Promise<string> {
+export async function joinControlPlane(deployer: Pick<WorkerConfig, "controlUrl" | "controlNodeId" | "token">, token: string, whois: Whois, onProbeKey?: (key: string) => Promise<void> | void): Promise<string> {
+  let joined: { node: string; probeKey?: unknown };
   try {
-    const joined = await jsonRequest(new URL("v1/join", deployer.controlUrl), "POST", { token, deployKey: tokenDigest(deployer.token) }, null, { id: deployer.controlNodeId, whois }) as { node: string };
-    return joined.node;
+    joined = await jsonRequest(new URL("v1/join", deployer.controlUrl), "POST", { token, deployKey: tokenDigest(deployer.token) }, null, { id: deployer.controlNodeId, whois }) as { node: string; probeKey?: unknown };
   } catch (err) {
-    throw new Error(`the control plane at ${deployer.controlUrl} did not take the join: ${refusal(err) ?? (err as Error).message}`);
+    throw new JoinRefusedError(`the control plane at ${deployer.controlUrl} did not take the join: ${refusal(err) ?? (err as Error).message}`);
   }
+  if (typeof joined.probeKey === "string") await onProbeKey?.(joined.probeKey);
+  return joined.node;
 }
 
 /** The control plane's own words when it refused with `{ "error": string }`. */
@@ -590,14 +756,17 @@ async function registryRefusal(path: string): Promise<string | null> {
   const registry = nodeRegistry({ config: path, home: stateDirs.control, prefix, status: backupStatusFile });
   const versions = { registry: await registry.version(), release: await registry.known(repo) };
   if (schemaStep(versions) !== "refuses") return null;
-  return `the registry is at schema version ${versions.registry}, newer than the ${versions.release ?? 0} migrations this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy`;
+  return `the registry is at ${registryVersion(versions.registry!)}, newer than the ${versions.release === null ? "0 registry migrations" : releaseMigrations(versions.release)} this checkout applies, so its control plane would refuse to start. Install from a newer checkout, or deploy one with nexus deploy`;
 }
 
 /** The steps `install` takes that act on the machine, so the tests can record them. */
 export interface InstallSteps {
   /** Runs a program on this terminal and resolves its exit code. */
   run(program: string, args: readonly string[]): Promise<number>;
-  join(token: string): Promise<void>;
+  /** Joins the control plane; returns true when a new probe key was written and probe config needs a rewrite + restart. */
+  join(token: string): Promise<boolean | void>;
+  /** Stops the control plane, which may still admit them, then deletes the stored logins of each --remove-person. */
+  forget(logins: readonly string[]): Promise<void>;
   credentials(next: Set<FollowUp>): Promise<void>;
   left(): Promise<void>;
 }
@@ -642,15 +811,26 @@ export async function install(flags: Flags, args: readonly string[], steps: Inst
   if (args.filter((arg) => arg.startsWith("--package-manager")).length > 1) throw new Error("--package-manager is install.sh's, which names the one it found");
   try {
     await write([]);
+    // A control plane that still admits the person could finish a nexus login of theirs after the delete and bring the
+    // file back, so forget stops it, and the control installer starts it again on the new people.
+    if (flags.removePerson.length > 0) await steps.forget(flags.removePerson);
     if (flags.node === undefined) await installer("control");
     await installer("probe");
     await installer("deployer", ...flags.node === undefined ? ["control", "probe"] : ["probe"]);
     // Before the credentials' prompts, so a refused token stops the run before the person answers them.
     if (flags.join !== undefined) {
-      await steps.join(flags.join).catch((err: unknown) => {
-        console.error(`install: ${(err as Error).message}`);
-        throw new Error("the configs are written and the probe runs, but the control plane did not take the join. Mint a new token if it said so, then rerun with it");
+      const wroteProbeKey = await steps.join(flags.join).catch((err: unknown) => {
+        const message = (err as Error).message;
+        console.error(`install: ${message}`);
+        if (err instanceof JoinRefusedError) {
+          throw new Error("the configs are written and the probe runs, but the control plane did not take the join. Mint a new token if it said so, then rerun with it");
+        }
+        throw new Error(`the join succeeded, but finishing probe-key setup failed: ${message}`);
       });
+      if (wroteProbeKey === true) {
+        await write([], withoutDotfiles(args));
+        await installer("probe");
+      }
     }
     console.log();
     const next = new Set<FollowUp>();
@@ -679,12 +859,26 @@ function machineSteps(flags: Flags, manager: PackageManager): InstallSteps {
     }),
     async join(token) {
       const deployer = parseWorkerConfig(await readJson(paths.deployer), await readControlPlane(paths.controlPlane));
-      console.log(`joined the control plane as node ${await joinControlPlane(deployer, token, localApiWhois())}. It follows this node's probe from now on`);
+      let wroteProbeKey = false;
+      const name = await joinControlPlane(deployer, token, localApiWhois(), async (key) => {
+        await writeProbeKeyFile(paths.probeKey, key);
+        console.log(`wrote ${paths.probeKey}`);
+        wroteProbeKey = true;
+      });
+      console.log(`joined the control plane as node ${name}. It follows this node's probe from now on`);
+      return wroteProbeKey;
     },
     async credentials(next) {
       const unattended = flags.nonInteractive || !process.stdin.isTTY;
       if (!flags.nonInteractive && !process.stdin.isTTY) console.error("No terminal, so the credentials come from NEXUS_* variables, as deploy/README.md describes, and the rest are skipped.");
       await provision(flags.node === undefined ? "control" : "node", system, unattended ? scripted(process.env) : terminal(), (line) => console.error(line), next);
+    },
+    async forget(logins) {
+      await stopControl(async (args) => (await exec("systemctl", args)).stdout);
+      const { harnessCredentials } = controlFields(await readJson(paths.control), paths.control);
+      if (harnessCredentials === undefined) throw new Error(`${paths.control} has no harness.credentials, beside which each person's stored logins live`);
+      for (const login of logins) console.log(await forgetLogins(personStore(harnessCredentials), login));
+      console.log("When nexus-control restarts on the new people, it archives their open threads, clears their secrets from any running pylons, stops those pylons, and asks probes to forget their tokens. Revoke their tokens at GitHub, Anthropic, and OpenAI too, which Nexus cannot do.");
     },
     async left() {
       console.log(formatLeft(left(await gather(flags, manager))));
@@ -720,7 +914,7 @@ async function main(args: readonly string[]): Promise<number> {
     if (refusal !== null) console.error(`install: ${refusal}`);
     return refusal === null ? 0 : 1;
   }
-  console.error("usage: node src/deploy/setup.ts install|write|signed-in|registry|healthy|rotate claude|github [--node <control device>] [--join <token>] [--admit <device>]... [--add-node <device>=<digest>]... [--peer <device>]... [--dotfiles <git url>] [--non-interactive] [--upgrade] [--package-manager apt|dnf|other], and write also [--github-watch]");
+  console.error("usage: node src/deploy/setup.ts install|write|signed-in|registry|healthy|rotate claude|github [--node <control device>] [--join <token>] [--admit <device>]... [--person <login>=<role>[:<cap>]]... [--remove-person <login>]... [--add-node <device>=<digest>]... [--peer <device>]... [--dotfiles <git url>] [--release-branch <branch>] [--non-interactive] [--upgrade] [--package-manager apt|dnf|other], and write also [--github-watch]");
   return 1;
 }
 

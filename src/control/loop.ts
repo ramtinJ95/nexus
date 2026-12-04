@@ -20,11 +20,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
-import { desiredPhase, type RegistryWrite } from "./reconcile.ts";
+import { desiredPhase, previewHitter, type PreviewHitter, type RegistryWrite } from "./reconcile.ts";
 import { linkedPort } from "../services-file.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import { liveHashOf, type GitIdentity } from "../protocol/spawn.ts";
+import { liveHashOf, ownerBoot, type GitIdentity } from "../protocol/spawn.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import { tick, type TickContext } from "./tick.ts";
 import { type ArtifactId, isImageId, type NodeName, type PylonId } from "../ids.ts";
@@ -33,7 +33,9 @@ import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { pylonLive } from "./live.ts";
 import { gitIdentityOf } from "./project.ts";
-import { freeHeldRoom, wakeShort } from "./placement.ts";
+import { elsewhere, freeHeldRoom, wakeShort } from "./placement.ts";
+import type { HeldFor } from "./placement-model.ts";
+import { pylonCapOf, solo, type People } from "./people.ts";
 import { claudeLaunch } from "./claude-launch.ts";
 import type { Registry } from "./registry.ts";
 import type { PortRange, StoredPylon, Thread } from "./thread-store.ts";
@@ -46,7 +48,7 @@ type LoopRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes
  * the last observation say the node has, to its last ingested observation. `unlisted` names those whose session list
  * this control plane has not written since it started or since they were last left out of `known`.
  */
-export type Ingest = (event: ProbeEvent, node: NodeName, known: ReadonlyMap<PylonId, PylonObservation | "absent">, now: number, unlisted: ReadonlySet<PylonId>) => readonly RegistryWrite[];
+export type Ingest = (event: ProbeEvent, node: NodeName, known: ReadonlyMap<PylonId, PylonObservation | "absent">, now: number, unlisted: ReadonlySet<PylonId>, counts: PreviewHitter) => readonly RegistryWrite[];
 
 /** How often the loop polls unless its options say otherwise. */
 export const tickMs = 5_000;
@@ -57,6 +59,8 @@ export interface LoopOptions {
   /** One client per registry node. */
   probes: readonly ProbeClient[];
   ingest: Ingest;
+  /** Who uses the install, for the cap on how many pylons each person runs at once. Solo when absent, with no cap. */
+  people?: People;
   /** Hears each snapshot a node sends, before it is ingested. */
   onSnapshot?: (node: NodeName, observation: NodeObservation) => void;
   /** The https ports each node's previews are allocated from. */
@@ -72,6 +76,8 @@ export interface LoopOptions {
   reconnectMs?: number;
   /** How long a Claude launch that lost its probe connection waits for the probe to come back. Default 3 minutes. */
   claudeLaunchRetryMs?: number;
+  /** Mints a short-lived read-only GitHub App installation token for cloning private repositories during template builds. */
+  githubAppToken?: (() => Promise<string>) | undefined;
   log?: (message: string) => void;
 }
 
@@ -105,7 +111,11 @@ interface Link {
 }
 
 export function startLoop(options: LoopOptions): Loop {
-  const { registry, ingest, previewPorts } = options;
+  const { registry, ingest, previewPorts, people = solo } = options;
+  const counts = previewHitter(people, (pylonId) => {
+    const pylon = registry.threads.pylon(pylonId);
+    return pylon === undefined ? undefined : registry.threads.thread(pylon.thread)?.owner;
+  });
   const offlineAfterMs = options.offlineAfterMs ?? 30_000;
   const reconnectMs = options.reconnectMs ?? 2_000;
   const silenceMs = options.silenceMs ?? 90_000;
@@ -116,6 +126,11 @@ export function startLoop(options: LoopOptions): Loop {
 
   const links = new Map<NodeName, Link>();
   const followers: Promise<void>[] = [];
+  /**
+   * Counts the pylon saves of every node's ticks and the events every node reports, either of which may start, pause or
+   * delete a pylon, so a pass reads again what runs on the other nodes once it moved.
+   */
+  let moves = 0;
   function followProbe(probe: ProbeClient) {
     const stored = registry.nodes.node(probe.node);
     if (stored === undefined) throw new Error(`probe for ${probe.node}, which the registry does not know`);
@@ -168,7 +183,7 @@ export function startLoop(options: LoopOptions): Loop {
   function withLive(stored: StoredPylon, thread: Thread, link: Link): StoredPylon {
     const nodeObservation = observation(stored.node);
     const observed = nodeObservation?.pylons.find((p) => p.pylonId === stored.pylonId);
-    if (nodeObservation !== null && (observed === undefined || observed.phase === "stopped") && stored.submitted === null) {
+    if (nodeObservation !== null && (observed === undefined || observed.phase === "stopped") && stored.submitted === null && !ownerBoot(stored.boot)) {
       const gitIdentity = gitIdentityOf(registry.projects.project(thread.project)!, options.gitIdentity);
       if (JSON.stringify(gitIdentity) !== JSON.stringify(stored.boot.gitIdentity)) {
         stored = { ...stored, boot: { ...stored.boot, gitIdentity } };
@@ -186,6 +201,9 @@ export function startLoop(options: LoopOptions): Loop {
 
   async function pass(node: NodeName, link: Link) {
     registry.threads.pruneSessions();
+    // What runs on the other nodes, which the node's waiting pylons count against their owners' caps, kept while nothing moved.
+    const others = elsewhere(registry, node);
+    let othersAt = moves;
     for (const thread of freeHeldRoom(registry, node)) log(`${thread}: its review no longer holds its pylon up, since ${node} needs the room`);
     const seen = observation(node);
     const present = [...seen?.pylons.map((p) => p.pylonId) ?? [], ...seen?.previewRoutes.map((r) => r.pylonId) ?? []];
@@ -216,6 +234,7 @@ export function startLoop(options: LoopOptions): Loop {
         }
       }
       const pylon = { ...stored, desired: desiredPhase(thread, registry.now()) };
+      let heldFor: HeldFor | null = null;
       const ctx: TickContext = {
         probe: link.probe,
         observation: nodeObservation,
@@ -228,11 +247,21 @@ export function startLoop(options: LoopOptions): Loop {
             registry.threads.requestDiskDelete(pylonId, thread.id);
           }
           registry.threads.savePylon(p);
+          moves++;
         },
         // A thread retention purged during the tick keeps the phase the tick began with.
         desired: () => { const now = registry.threads.thread(found.thread); return now === undefined ? pylon.desired : desiredPhase(now, registry.now()); },
         sealedBoot: () => registry.threads.sealedBoot(pylonId),
-        noRoom: (observation) => wakeShort(registry, stored, observation),
+        // A wake for reading is Nexus's own short boot to read usage, which the usage backfill weighs for room itself.
+        noRoom: (observation) => {
+          if (othersAt !== moves) {
+            others.forget();
+            othersAt = moves;
+          }
+          const short = wakeShort(registry, stored, observation, pylon.desired === "reading" || !people.shared ? null : { cap: pylonCapOf(people, thread.owner) }, others);
+          heldFor = short?.for ?? null;
+          return short?.why ?? null;
+        },
         initialSession: () => {
           const current = registry.threads.thread(found.thread);
           if (current === undefined || current.status !== "active") return undefined;
@@ -251,6 +280,7 @@ export function startLoop(options: LoopOptions): Loop {
       try {
         if (launches.step(thread, pylonId, nodeObservation, { probe: link.probe, snapshot: (waitMs) => snapshot(link, () => true, waitMs), wake: () => void wake(node) }) === "skip") continue;
         const step = await tick(pylon, ctx);
+        registry.placement.holdFor(pylonId, node, heldFor);
         registry.threads.holdBoot(pylonId, thread.id, step.kind === "wait" && "why" in step ? step.why : null);
         if (step.kind === "fail" && stored.failed !== step.reason) log(`${pylon.pylonId}: the planner gave up: ${step.reason}`);
         // Done for a deleted thread means its node neither has the pylon nor routes a port to it, so nothing serves the ports.
@@ -259,10 +289,10 @@ export function startLoop(options: LoopOptions): Loop {
         log(`${pylon.pylonId}: tick failed: ${(err as Error).message}`);
       }
     }
-    // After the pylons, so a start's spawn never waits behind a build for the node's room.
+    // After the pylons, so a start's spawn waits neither on a build's GitHub token nor behind a build for the node's room.
     for (const template of registry.images.buildingTemplates(node)) {
       try {
-        await tickTemplateBuild(template, { probe: link.probe, observation: observation(node), registry, log });
+        await tickTemplateBuild(template, { probe: link.probe, observation: observation(node), registry, githubAppToken: options.githubAppToken, log });
       } catch (err) {
         log(`${template.id}: template build tick failed: ${(err as Error).message}`);
       }
@@ -335,8 +365,9 @@ export function startLoop(options: LoopOptions): Loop {
             options.onSnapshot?.(node, event.observation);
           }
           if (event.type === "session-event") registry.threads.reportSession(node, event.report);
-          const writes = ingest(event, node, known, registry.now(), new Set([...known.keys()].filter((id) => !listed.has(id))));
+          const writes = ingest(event, node, known, registry.now(), new Set([...known.keys()].filter((id) => !listed.has(id))), counts);
           registry.threads.ingested(current === last ? null : current, writes);
+          moves++;
           link.last = current;
           for (const w of writes) if (w.record === "sessions" || w.record === "sessions-paused") listed.add(w.pylonId);
           reconcilePreviews(node, current, event.type === "snapshot" ? event.observation.pylons : event.type === "pylon" ? [event.pylon] : []);

@@ -9,21 +9,24 @@ import { existsSync } from "node:fs";
 import { once } from "node:events";
 import { until } from "../../test-support/kit.ts";
 import { spawn, spawnSync } from "node:child_process";
-import fs, { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import fs, { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import type { BackendPylon } from "../backend.ts";
-import { createPylonVmBackend, hostNestsKvm, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
+import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, templateGithub, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
+import { networkOptions } from "../../pylon-vm/network.ts";
 import { bootHooks, commitMissing } from "../pylon-boot.ts";
+import { bundlePartsMissing } from "../owner-setup.ts";
 import { launchers } from "../../probe/guest/launchers.ts";
-import { settled, setupExited, type Inspection } from "../../pylon-vm/contracts.ts";
+import { settled, setupExited, type BootSpec, type Inspection } from "../../pylon-vm/contracts.ts";
 import { groupMembers, identityOf } from "../../pylon-vm/identity.ts";
 import { imageEnv, pylonGuest, type Sandbox } from "./pylon-guest.ts";
 import { saveJson } from "../../node-base/json-file.ts";
-import { retryStopDeadlines } from "../../pylon-vm/client.ts";
+import { retryStopDeadlines, scratchSweepAgeMs } from "../../pylon-vm/client.ts";
 import { stateFiles } from "../../pylon-vm/instance-layout.ts";
+import { rotateLog } from "../../pylon-vm/log-rotation.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../ids.ts";
@@ -33,7 +36,6 @@ import { startProbe } from "../../probe/server.ts";
 import { nodeSecrets } from "../../probe/config.ts";
 import { coreOk } from "../fake-guest.ts";
 import { coreCall, noCoreExit } from "../../probe/guest/core.ts";
-import { shellQuote as q } from "../../shell.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import type { TemplateBuildInputs, TemplateManifest } from "../../protocol/images.ts";
 
@@ -115,15 +117,18 @@ const field = (p: BackendPylon | undefined, key: "cause" | "logTail" | "sessions
 
 /**
  * A controller on the instance's control socket, as daemon.ts listens, answering each action from `answer`.
- * It always answers inspect with the instance in `state.current`, booted at `state.bootedAt`, with `state.notAnswering` when set.
+ * It always answers inspect with the instance in `state.current`, booted at `state.bootedAt`, with `state.notAnswering` when set,
+ * and counts the inspects, which `actions` leaves out.
  */
 async function fakeController(dir: string, pylonId: string, answer: (action: Record<string, unknown>) => unknown = () => assert.fail("unexpected action")) {
   const state: { current: string; bootedAt?: string; notAnswering?: { since: string; timeouts: number } } = { current: "running", bootedAt: "2026-10-22T00:00:00Z" };
   const actions: Record<string, unknown>[] = [];
+  let inspects = 0;
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const action = JSON.parse(body) as Record<string, unknown>;
+    if (action.action === "inspect") inspects++;
     try {
       const result = action.action === "inspect"
         ? { name: pylonId, labels: { "nexus.image": image }, status: { name: pylonId, state: state.current, resources: { cpus: 2, memoryGiB: 4 }, ...state.bootedAt === undefined ? {} : { bootedAt: state.bootedAt }, ...state.notAnswering === undefined ? {} : { notAnswering: state.notAnswering } } }
@@ -137,7 +142,7 @@ async function fakeController(dir: string, pylonId: string, answer: (action: Rec
   let closed: Promise<void> | undefined;
   const close = () => closed ??= new Promise<void>((resolve) => server.close(() => resolve()));
   after(close);
-  return { state, actions, close };
+  return { state, actions, inspects: () => inspects, close };
 }
 
 /** The reply to an exec that finished, as the fork's process supervisor gives it. */
@@ -161,6 +166,36 @@ test("an SSH repo on a node without a git SSH key fails as secret-missing and cr
   const boot = bootOf("pylon-ssh", { repo: { kind: "clone", url: "git@github.com:acme/web.git", checkout: { branch: "main", commit: "c0ffee" } } });
   await assert.rejects(backend.ensureRunning(boot, live, signal()), { code: "secret-missing", message: /github\.com:acme\/web\.git over SSH, and this node has no git SSH key/ });
   assert.equal(existsSync(join(instances, "pylon-ssh")), false);
+});
+
+test("a person's pylon on a shared install boots with no SSH key and no SSH remote, though the node has a key", async () => {
+  const keyFile = join(scratch, "id_shared");
+  await writeFile(keyFile, "-----BEGIN OPENSSH PRIVATE KEY-----\nthe node's one key\n");
+  const { backend, instances } = await backendWith({ gitSsh: { privateKeyFile: keyFile, knownHostsFile: keyFile }, secrets: { value: () => "owner-token", names: () => [] } });
+  const owned = { allowedHosts: ["api.github.com", "github.com"], secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"], owner: true as const }] };
+  const sshRepo = { kind: "clone" as const, url: "git@github.com:acme/mono.git", checkout: { branch: "main", commit: "c0ffee" } };
+  for (const owner of ["alice", "bob"]) {
+    await assert.rejects(backend.ensureRunning(bootOf(`pylon-${owner}-ssh`, { network: owned, repo: sshRepo }), live, signal()),
+      { code: "invalid", message: `pylon-${owner}-ssh: git on a shared install goes over HTTPS only, and the project's repoUrl git@github.com:acme/mono.git is SSH, so an admin adds the project again with its https:// URL` });
+    assert.equal(existsSync(join(instances, `pylon-${owner}-ssh`)), false);
+  }
+  await assert.rejects(backend.ensureRunning(bootOf("pylon-alice-dots", { network: owned, dotfiles: { repo: "git@github.com:acme/dotfiles.git", ref: "main" } }), live, signal()),
+    { code: "invalid", message: /the dotfiles repo git@github\.com:acme\/dotfiles\.git is SSH, so an admin sets an https:\/\/ one in control\.json/ });
+  const gitSsh = { privateKeyFile: keyFile, knownHostsFile: keyFile };
+  const ownedSsh = await bootSsh(bootOf("pylon-alice-https", { network: owned }), gitSsh);
+  assert.equal(ownedSsh, null, "an owner's HTTPS boot carries no key and no remote");
+  const spec: BootSpec = { resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: owned.allowedHosts, secrets: {}, ssh: ownedSsh, files: [], hooks: [], publicUrls: {}, hostBridge: null };
+  assert.equal(networkOptions(spec, "pylon-alice-https").ssh, undefined, "so Gondolin opens no SSH egress for it");
+  const solo = await bootSsh(bootOf("pylon-solo-ssh", { repo: sshRepo }), gitSsh);
+  assert.deepEqual(solo, { privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nthe node's one key\n", knownHostsFile: keyFile, remotes: [{ host: "github.com", port: 22, username: "git", repo: "acme/mono.git" }] }, "a solo install's boot keeps the node's key");
+  assert.equal(networkOptions({ ...spec, ssh: solo }, "pylon-solo-ssh").ssh?.credentials?.["github.com"]?.privateKey, solo!.privateKey);
+});
+
+test("only a boot with its owner's logins gets the GitHub guard, with its project's default branch", () => {
+  const owned = { allowedHosts: ["api.github.com", "github.com"], secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"], owner: true as const }] };
+  assert.deepEqual(githubGuardOf({ network: { ...owned, defaultBranch: "trunk" } }), { githubGuard: { defaultBranch: "trunk" } });
+  assert.deepEqual(githubGuardOf({ network: owned }), { githubGuard: { defaultBranch: null } }, "a pylon stored before boots carried the branch refuses every push");
+  assert.deepEqual(githubGuardOf({ network: { allowedHosts: owned.allowedHosts, secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] }], defaultBranch: "main" } }), {}, "a solo install's boot has no guard");
 });
 
 test("the backend tells the probe whether it has a git SSH key, journals events in its state root, and answers NEXUS_API on a socket there", async (t) => {
@@ -222,7 +257,19 @@ test("a secret grant whose value this node lacks fails as secret-missing", async
   assert.equal(existsSync(join(instances, "pylon-sec")), false);
 });
 
-test("a boot granted the ChatGPT token signs pi in after the dotfiles pull, as user, and only such a boot", () => {
+test("a boot reads its pylon's own value before the node's, and keeps it out of the instance directory", async () => {
+  const secrets = { value: (_name: string, pylonId?: PylonId) => pylonId === "pylon-alice" ? "nexus-alice-own-value" : undefined, names: () => [] };
+  const { backend, instances } = await backendWith({ secrets });
+  const grant = { network: { allowedHosts: ["api.stripe.com"], secrets: [{ name: "GH_TOKEN", hosts: ["api.stripe.com"] }] } };
+  // The assets are a bare manifest, so a boot that passes the secret check fails once it reaches Gondolin.
+  await assert.rejects(backend.ensureRunning(bootOf("pylon-alice", grant), live, AbortSignal.timeout(60_000)), (err: { code?: string }) => err.code !== "secret-missing");
+  for (const name of await readdir(join(instances, "pylon-alice"))) {
+    assert.ok(!(await readFile(join(instances, "pylon-alice", name), "utf8").catch(() => "")).includes("nexus-alice-own-value"), `${name} holds alice's value`);
+  }
+  await assert.rejects(backend.ensureRunning(bootOf("pylon-bob", grant), live, signal()), { code: "secret-missing", message: /GH_TOKEN/ }, "alice's value is not bob's");
+});
+
+test("a boot granted the ChatGPT token signs pi and then Codex in after the dotfiles pull, as user, and only such a boot", () => {
   const gitIdentity = { name: "Example Person", email: "person@example.com" };
   const granted = bootHooks(bootOf("pylon-pi", { gitIdentity, network: { allowedHosts: ["api.openai.com"], secrets: [chatgptTokenGrant] } }));
   // The steps after the pull are one hook, which runs them in this order.
@@ -230,13 +277,14 @@ test("a boot granted the ChatGPT token signs pi in after the dotfiles pull, as u
   const order = (hooks: readonly string[], parts: readonly string[]) => parts.map((part) => after(hooks).indexOf(part));
   assert.equal(granted.length, 2);
   assert.match(granted[0]!, /dotfiles: pulled/);
-  const [signIn, git, core] = order(granted, [launchers.pi!.login!, "git config --global user.name", "herdr-core serve"]);
+  const [signIn, codex, git, core] = order(granted, [launchers.pi!.login!, launchers.codex!.login!, "git config --global user.name", "herdr-core serve"]);
   assert.ok(signIn! > -1, "pi signs in after the pull, whose install may replace ~/.pi/agent files");
-  assert.ok(git! > signIn! && core! > git!, "the core starts last");
+  assert.ok(codex! > signIn!, "then Codex, whose ~/.codex/config.toml the pull may replace too");
+  assert.ok(git! > codex! && core! > git!, "the core starts last");
   const ungranted = bootHooks(bootOf("pylon-pi", { gitIdentity }));
   assert.equal(ungranted.length, 2, "a boot without the grant runs the hooks it always ran");
   assert.match(ungranted[0]!, /dotfiles: pulled/);
-  assert.deepEqual(order(ungranted, [launchers.pi!.login!]), [-1]);
+  assert.deepEqual(order(ungranted, [launchers.pi!.login!, launchers.codex!.login!]), [-1, -1]);
   assert.ok(order(ungranted, ["herdr-core serve"])[0]! > order(ungranted, ["git config --global user.name"])[0]!);
 });
 
@@ -477,18 +525,83 @@ test("a PID handed out again, or one from an earlier boot of the host, is a dead
 });
 
 test("a secret update reaches every running pylon's controller, and reports by pylon the ones that fail, not the ones that do not hold it", async () => {
-  const { backend, instances } = await backendWith();
+  const { backend, instances } = await backendWith({ secrets: { value: () => "eyJ.second", names: () => [] } });
   const holder = await fakeController(await leftInstance(instances, "pylon-holds", "running"), "pylon-holds", () => ({ held: true }));
   const other = await fakeController(await leftInstance(instances, "pylon-other", "running"), "pylon-other", () => ({ held: false }));
   await fakeController(await leftInstance(instances, "pylon-failing", "running"), "pylon-failing", () => { throw new Error("Sandbox is stopping, so update-secret waits until it runs again"); });
   const paused = await fakeController(await leftInstance(instances, "pylon-paused", "stopped"), "pylon-paused");
   paused.state.current = "stopped";
-  const failures = await backend.updateSecret("NEXUS_CHATGPT_TOKEN", "eyJ.second", signal());
+  const failures = await backend.updateSecret("NEXUS_CHATGPT_TOKEN", null, signal());
   const update = { action: "update-secret", secret: "NEXUS_CHATGPT_TOKEN", value: "eyJ.second" };
   assert.deepEqual(holder.actions, [{ ...update, name: "pylon-holds" }]);
   assert.deepEqual(other.actions, [{ ...update, name: "pylon-other" }]);
   assert.deepEqual(paused.actions, [], "a paused pylon gets the value when it next boots");
   assert.deepEqual(failures, [{ pylonId: "pylon-failing", reason: "Sandbox is stopping, so update-secret waits until it runs again" }]);
+});
+
+test("a secret update sends each running pylon its own value, and an update for one pylon reaches that pylon alone", async () => {
+  const own: Record<string, string> = { "pylon-alice": "ghp_alice" };
+  const secrets = { value: (_name: string, pylonId?: PylonId) => (pylonId === undefined ? undefined : own[pylonId]) ?? "ghp_node", names: () => ["GH_TOKEN"] };
+  const { backend, instances } = await backendWith({ secrets });
+  const alice = await fakeController(await leftInstance(instances, "pylon-alice", "running"), "pylon-alice", () => ({ held: true }));
+  const bob = await fakeController(await leftInstance(instances, "pylon-bob", "running"), "pylon-bob", () => ({ held: true }));
+  const update = { action: "update-secret", secret: "GH_TOKEN" };
+  assert.deepEqual(await backend.updateSecret("GH_TOKEN", null, signal()), []);
+  assert.deepEqual([alice.actions, bob.actions], [[{ ...update, name: "pylon-alice", value: "ghp_alice" }], [{ ...update, name: "pylon-bob", value: "ghp_node" }]], "the node's new value leaves alice's own in place");
+  own["pylon-alice"] = "ghp_alice2";
+  assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-alice" as PylonId, signal()), []);
+  assert.deepEqual(alice.actions.at(-1), { ...update, name: "pylon-alice", value: "ghp_alice2" });
+  assert.equal(bob.actions.length, 1, "bob's pylon is not touched");
+});
+
+test("an update for one pylon reads that instance alone, with its owner's value, and one absent or with no controller costs no inspect", async () => {
+  const asked: [string | undefined, boolean | undefined][] = [];
+  const secrets = { value: (_name: string, pylonId?: string, owned?: boolean) => (asked.push([pylonId, owned]), "ghp_new"), names: () => ["GH_TOKEN"] };
+  const { backend, instances } = await backendWith({ secrets });
+  const others = await Promise.all(["pylon-other1", "pylon-other2"].map(async (p) => fakeController(await leftInstance(instances, p, "running"), p, () => ({ held: true }))));
+  await leftInstance(instances, "pylon-paused", "stopped");
+  const alice = await fakeController(await leftInstance(instances, "pylon-alice", "running"), "pylon-alice", () => ({ held: true }));
+  for (const pylonId of ["pylon-new", "pylon-paused", "../pylon-alice"]) assert.deepEqual(await backend.updateSecret("GH_TOKEN", pylonId as PylonId, signal()), [], pylonId);
+  assert.deepEqual(asked, [], "no value is read for a pylon with no controller");
+  assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-alice" as PylonId, signal()), []);
+  assert.deepEqual(alice.actions, [{ action: "update-secret", name: "pylon-alice", secret: "GH_TOKEN", value: "ghp_new" }]);
+  assert.deepEqual(asked, [["pylon-alice", true]], "a grant whose value is the owner's never gets the node's");
+  assert.deepEqual(others.map((o) => [o.inspects(), o.actions.length]), [[0, 0], [0, 0]], "no other instance is read or updated");
+  asked.length = 0;
+  await backend.updateSecret("GH_TOKEN", null, signal());
+  assert.deepEqual(asked.sort(), [["pylon-alice", false], ["pylon-other1", false], ["pylon-other2", false]], "a node-wide update reads every running pylon's value as the node's");
+});
+
+test("an update for one pylon reads its value only once its controller answers running, and one whose update fails is reported", async () => {
+  // Read after the inspect, an update that waited on it never sends a value a later update already replaced.
+  const inspectsAtRead: number[] = [];
+  let stopping: Awaited<ReturnType<typeof fakeController>> | undefined;
+  const { backend, instances } = await backendWith({ secrets: { value: () => (inspectsAtRead.push(stopping?.inspects() ?? -1), "ghp_new"), names: () => ["GH_TOKEN"] } });
+  stopping = await fakeController(await leftInstance(instances, "pylon-stopping", "stopping"), "pylon-stopping", () => ({ held: true }));
+  stopping.state.current = "stopping";
+  await fakeController(await leftInstance(instances, "pylon-failing", "running"), "pylon-failing", () => { throw new Error("Sandbox is stopping, so update-secret waits until it runs again"); });
+  assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-stopping" as PylonId, signal()), []);
+  assert.deepEqual([stopping.inspects(), stopping.actions, inspectsAtRead], [1, [], []], "a stopping pylon is inspected, and neither read nor sent a value");
+  stopping.state.current = "running";
+  await backend.updateSecret("GH_TOKEN", "pylon-stopping" as PylonId, signal());
+  assert.deepEqual(inspectsAtRead, [2], "the value is read after the controller answered");
+  assert.deepEqual(await backend.updateSecret("GH_TOKEN", "pylon-failing" as PylonId, signal()), [{ pylonId: "pylon-failing", reason: "Sandbox is stopping, so update-secret waits until it runs again" }]);
+});
+
+test("an update for one pylon whose caller gives up while its controller does not answer reports it at once", async () => {
+  const { backend, instances } = await backendWith({ secrets: { value: () => "ghp_new", names: () => ["GH_TOKEN"] } });
+  const dir = await leftInstance(instances, "pylon-silent", "running");
+  const silent = createServer(() => {});
+  await new Promise<void>((resolve) => silent.listen(join(dir, "control.sock"), resolve));
+  after(() => new Promise<void>((resolve) => {
+    silent.closeAllConnections();
+    silent.close(() => resolve());
+  }));
+  const started = Date.now();
+  const failures = await backend.updateSecret("GH_TOKEN", "pylon-silent" as PylonId, AbortSignal.timeout(50));
+  assert.ok(Date.now() - started < 1000, `the update waited ${Date.now() - started} ms, not the inspect's 1.5 s`);
+  assert.deepEqual(failures.map((f) => f.pylonId), ["pylon-silent"]);
+  assert.match(failures[0]!.reason, /abort/i);
 });
 
 test("a spawn with previews on a node without a preview host fails as invalid and creates nothing", async () => {
@@ -877,6 +990,105 @@ test("a template boot of a scratch pylon is invalid and creates nothing", async 
   assert.equal(existsSync(join(instances, "pylon-scratch-tpl")), false);
 });
 
+test("a first boot whose owner's bundle is not in this node's artifact store is artifact-missing, naming the bundle and the owner, and creates nothing", async () => {
+  const { backend, instances } = await backendWith();
+  const owned = bootOf("pylon-bundle", { ownerSetup: { person: "alice@example.com", files: [], bundle: { id: "bnd-00000000abce", sha256: "0".repeat(64) } } });
+  await assert.rejects(backend.ensureRunning(owned, live, signal()), { code: "artifact-missing", message: `bundle bnd-00000000abce of alice@example.com is not in this node's artifact store ${artifacts}` });
+  assert.equal(existsSync(join(instances, "pylon-bundle")), false);
+});
+
+test("a wake from a disk that recorded its own setup reads none of the owner's bundle, any other wake hands its parts over again, and so does a retry of a wake whose disk lost its copy", async (t) => {
+  const { backend, instances } = await backendWith();
+  const bundle = { id: "bnd-00000000abcf" as const, sha256: "0".repeat(64) };
+  const archive = join(artifacts, bundle.id, "bundle.json.gz");
+  await mkdir(join(artifacts, bundle.id), { recursive: true });
+  await writeFile(archive, "a gzipped bundle");
+  let reads = 0;
+  const original = fs.readFile;
+  t.mock.method(fs, "readFile", (path: unknown, ...rest: unknown[]) => {
+    if (path === archive) reads++;
+    return (original as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
+  });
+  // Stands in for the boot, whose hook runs only in a booted guest: `duringBoot` writes the log once the wake has marked
+  // it, which it does last by reading its rotated copy, so what it writes is this boot's.
+  const hookLine = `own setup: bundle ${bundle.id} of alice@example.com could not be applied: ${bundlePartsMissing}\n`;
+  let duringBoot: { copy: string; write: (log: string) => Promise<void> } | null = null;
+  const originalStat = fs.stat;
+  t.mock.method(fs, "stat", async (path: unknown, ...rest: unknown[]) => {
+    const stats = (originalStat as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
+    await stats.catch(() => {});
+    if (duringBoot !== null && path === duringBoot.copy) {
+      const { write } = duringBoot;
+      duringBoot = null;
+      await write((path as string).slice(0, -".1".length));
+    }
+    return stats;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const woken: [string, number][] = [];
+  for (const [pylonId, setupRecorded] of [["pylon-recorded", true], ["pylon-first-wake", false], ["pylon-settled", undefined]] as const) {
+    const dir = await leftInstance(instances, pylonId, "stopped");
+    await writeFile(join(dir, "status.json"), JSON.stringify({ name: pylonId, state: "stopped", ...setupRecorded === undefined ? {} : { setupRecorded } }));
+    const before = reads;
+    // The assets are a bare manifest, so the boot fails once it reaches Gondolin, after the spec is built.
+    await assert.rejects(backend.ensureRunning(bootOf(pylonId, { ownerSetup: { person: "alice@example.com", files: [], bundle } }), live, AbortSignal.timeout(60_000)));
+    woken.push([pylonId, reads - before]);
+  }
+  assert.deepEqual(woken, [["pylon-recorded", 0], ["pylon-first-wake", 1], ["pylon-settled", 1]]);
+  // A disk whose unpacked copy something inside the pylon removed fails the boot as the hook says, and the same wake
+  // boots once more with the parts. The hook's line from an earlier boot is no reason to, in the log or its rotated copy.
+  // A rotation during the boot copies the log, so its lines are in the copy past the mark and then in the emptied log,
+  // which may grow past the mark again. Here every boot fails at Gondolin.
+  const retried = /wake: the disk holds no unpacked copy of bundle bnd-00000000abcf, so the boot is tried again with its parts/;
+  const rotate = (log: string) => rotateLog(log, { maxBytes: 0, kept: 2 }).then(() => {});
+  const cases = {
+    "pylon-earlier-line": null,
+    "pylon-hook-line": (log: string) => appendFile(log, hookLine),
+    "pylon-rotated-regrown": async (log: string) => {
+      await rotate(log);
+      await appendFile(log, hookLine + "a later line\n".repeat(400));
+    },
+    "pylon-hook-rotated": async (log: string) => {
+      await appendFile(log, hookLine);
+      await rotate(log);
+      await appendFile(log, "a later line\n");
+    },
+  };
+  const outcomes: [string, number, boolean][] = [];
+  for (const [pylonId, write] of Object.entries(cases)) {
+    const dir = await leftInstance(instances, pylonId, "stopped");
+    await writeFile(join(dir, "status.json"), JSON.stringify({ name: pylonId, state: "stopped", setupRecorded: true }));
+    await writeFile(join(dir, "controller.log"), "an earlier boot's line\n".repeat(20) + (write === null ? hookLine : ""));
+    await writeFile(join(dir, "controller.log.1"), hookLine);
+    if (write !== null) duringBoot = { copy: join(dir, "controller.log.1"), write };
+    const before = reads;
+    await assert.rejects(backend.ensureRunning(bootOf(pylonId, { ownerSetup: { person: "alice@example.com", files: [], bundle } }), live, AbortSignal.timeout(60_000)));
+    outcomes.push([pylonId, reads - before, retried.test(await readFile(join(dir, "controller.log"), "utf8"))]);
+  }
+  // A retry's second boot alone reads the parts, and no third boot follows.
+  assert.deepEqual(outcomes, [["pylon-earlier-line", 0, false], ["pylon-hook-line", 1, true], ["pylon-rotated-regrown", 1, true], ["pylon-hook-rotated", 1, true]]);
+});
+
+test("the backend removes an old scratch directory no controller owns as it is created, before any action, and a failed sweep stops none", async () => {
+  const stateRoot = join(scratch, `state-${roots++}`);
+  const left = join(stateFiles(stateRoot).scratch, "0123456789ab");
+  await mkdir(left, { recursive: true, mode: 0o700 });
+  const longAgo = new Date(Date.now() - 2 * scratchSweepAgeMs);
+  await utimes(left, longAgo, longAgo);
+  createPylonVmBackend({ stateRoot, artifacts, secrets: { value: () => undefined, names: () => [] } });
+  await until("the sweep removes the directory", () => !existsSync(left));
+  // A scratch path that is a file fails the sweep's read of it.
+  const broken = join(scratch, `state-${roots++}`);
+  await mkdir(broken, { recursive: true, mode: 0o700 });
+  await writeFile(stateFiles(broken).scratch, "not a directory");
+  const backend = createPylonVmBackend({ stateRoot: broken, artifacts, secrets: { value: () => undefined, names: () => [] } });
+  assert.deepEqual(await backend.list(), []);
+});
+
 test("a template build on an image this node lacks is artifact-missing, and one under 3 GiB is invalid", async () => {
   const { backend, stateRoot } = await backendWith();
   await assert.rejects(backend.buildTemplate("tpl-noimage00000", { ...buildInputs, key: { ...key, image: "img-absent000000" } }, signal()), { code: "artifact-missing", message: /img-absent000000 is not in this node's artifact store/ });
@@ -1140,22 +1352,6 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
   const log = await readFile(join(dir, "controller.log"), "utf8");
   assert.match(log, /controller \d+ started for pylon-retry/);
   assert.ok(log.indexOf("stopped old controller") < log.indexOf("started for pylon-retry"));
-});
-
-test("the backend removes an old scratch directory no controller owns as it is created, before any action, and a failed sweep stops none", async () => {
-  const stateRoot = join(scratch, `state-${roots++}`);
-  const left = join(stateRoot, "tmp", "0123456789ab");
-  await mkdir(left, { recursive: true, mode: 0o700 });
-  const hoursAgo = new Date(Date.now() - 2 * 60 * 60_000);
-  await utimes(left, hoursAgo, hoursAgo);
-  createPylonVmBackend({ stateRoot, artifacts, secrets: { value: () => undefined, names: () => [] } });
-  await until("the sweep removes the directory", () => !existsSync(left));
-  // A scratch path that is a file fails the sweep's read of it.
-  const broken = join(scratch, `state-${roots++}`);
-  await mkdir(broken, { recursive: true, mode: 0o700 });
-  await writeFile(join(broken, "tmp"), "not a directory");
-  const backend = createPylonVmBackend({ stateRoot: broken, artifacts, secrets: { value: () => undefined, names: () => [] } });
-  assert.deepEqual(await backend.list(), []);
 });
 
 test("an ordinary resume reuses a healthy controller and its boot time", async () => {
@@ -1496,6 +1692,31 @@ test("retry records a responsive guest's sessions opened since its last pause", 
   const actions = controller.actions.map((a) => a.action);
   assert.ok(actions.includes("write-files") && actions.indexOf("write-files") < actions.indexOf("stop"), "the checkpoint holds the new session record");
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /sessions: recorded 1 for the wake/);
+});
+
+test("a shared install's build gets the template's held GH_TOKEN or the node's fallback behind a guard that only reads, and any other build gets no secret", () => {
+  const github = { hosts: ["api.github.com", "github.com"], defaultBranch: "trunk" };
+  const nodeOnly = { value: (name: string) => name === "GH_TOKEN" ? "ghp_node_read_only" : "other", names: () => ["GH_TOKEN", "ANTHROPIC_API_KEY"] };
+  assert.deepEqual(templateGithub("tpl-private00000", { github }, nodeOnly), {
+    secrets: { GH_TOKEN: { hosts: ["api.github.com", "github.com"], value: "ghp_node_read_only" } },
+    githubGuard: { defaultBranch: "trunk", readOnly: true },
+  });
+  const withAppToken = {
+    value: (name: string, id?: PylonId | TemplateId) => name === "GH_TOKEN" && id === "tpl-app000000000" ? "ghs_app_readonly" : name === "GH_TOKEN" ? "ghp_node_read_only" : undefined,
+    names: () => ["GH_TOKEN"],
+  };
+  assert.deepEqual(templateGithub("tpl-app000000000", { github }, withAppToken), {
+    secrets: { GH_TOKEN: { hosts: ["api.github.com", "github.com"], value: "ghs_app_readonly" } },
+    githubGuard: { defaultBranch: "trunk", readOnly: true },
+  });
+  assert.deepEqual(templateGithub("tpl-public000000", {}, nodeOnly), { secrets: {} });
+});
+
+test("a build with GH_TOKEN on a node without its value is secret-missing, naming the secret, and boots nothing", async () => {
+  const { backend, stateRoot } = await backendWith();
+  const github = { hosts: ["api.github.com", "github.com"], defaultBranch: "main" };
+  await assert.rejects(backend.buildTemplate("tpl-nosecret0000", { ...buildInputs, github }, signal()), { code: "secret-missing", message: "secret GH_TOKEN is not in this node's secret file, and template tpl-nosecret0000 clones its project's private repository with it" });
+  assert.equal(existsSync(join(stateRoot, "templates")), false, "no build started");
 });
 
 test("directExec falls back transparently to exec when talking to an older controller without direct-exec", async () => {

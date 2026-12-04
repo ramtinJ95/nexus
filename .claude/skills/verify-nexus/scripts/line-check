@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# The live box of docs/multiplayer-plan.md's mp-23: on the stack started with people, sized so two pylons fit, alice
+# runs two and starts a third, and then bob starts one. Both starts are held with the reason `nexus show` gives, bob's
+# naming the memory short and alice's two pylons as what holds it, and bob's boots first once alice archives one of hers,
+# while her third waits on for memory. It boots once bob archives his. Exits 0 only if every step did what it should.
+set -euo pipefail
+V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
+fail() { echo "line check: $*" >&2; exit 1; }
+# Polls a CLI step as $1 every 3 s, for up to $3 s, until jq's filter $4 on its stdout is true.
+until_json() {
+  local who=$1 step=$2 seconds=$3 filter=$4; shift 4
+  for _ in $(seq 1 $((seconds / 3))); do
+    "$V" cli "$step" --as "$who" -- "$@" --json 2>/dev/null | jq -e "$filter" >/dev/null && return 0
+    sleep 3
+  done
+  fail "$step: $filter never held"
+}
+state() { "$V" cli "$2" --as "$1" -- show "$3" --json | jq -r .pylon.actualState; }
+
+export NEXUS_VERIFY_RUN="line-check-$(date +%Y%m%d-%H%M%S)-$$"
+trap '"$V" down >&2 || true' EXIT
+NEXUS_VERIFY_PEOPLE=1 NEXUS_VERIFY_HOLDS=1 "$V" up
+"$V" doctor
+for who in alice bob; do
+  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "line-login-claude-$who" --as "$who" -- login claude >/dev/null
+  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "line-login-github-$who" --as "$who" -- login github >/dev/null
+done
+
+# The probe reports its host's memory, so each pylon is sized for two to fit it and a third not to.
+total=$("$V" cli line-nodes --as alice -- nodes --json | jq -r '.[0].capacity.memoryGiB')
+size=$(jq -n --argjson m "$total" '$m * 0.4 | floor')
+jq -e -n --argjson m "$total" --argjson s "$size" '$s >= 1 and 2 * $s <= $m and 3 * $s > $m' >/dev/null || fail "no whole GiB size fits two pylons and not three in ${total} GiB"
+echo "line check: the node has ${total} GiB of memory, so pylons of ${size} GiB fit two at once"
+start() { "$V" cli "$1" --as "$2" -- start --project spoon --memory "$size" --claude "$3" --json | jq -r .id; }
+
+A1=$(start line-start-a1 alice "line: alice one")
+A2=$(start line-start-a2 alice "line: alice two")
+until_json alice line-running-a1 120 '.pylon.actualState == "running"' show "$A1"
+until_json alice line-running-a2 120 '.pylon.actualState == "running"' show "$A2"
+
+A3=$(start line-start-a3 alice "line: alice three")
+until_json alice line-held-a3 60 '.pylon.held.why | test("^alice@example.com already runs 2 pylons, and may run 2 at once: ")' show "$A3"
+B1=$(start line-start-b1 bob "line: bob one")
+until_json bob line-held-b1 60 '.pylon.held.why | test("so it waits for memory, [0-9.]+ GiB short\\. The room is held by ")' show "$B1"
+held=$("$V" cli line-show-held-b1 --as bob -- show "$B1")
+echo "$held"
+grep -q "^held: .*waits for memory" <<<"$held" || fail "bob's show of $B1 does not say it waits for memory"
+grep -q "^held: .*alice@example.com's $A1 (line: alice one)" <<<"$held" || fail "bob's show of $B1 does not name alice's $A1 as holding the room"
+grep -q "^held: .*alice@example.com's $A2 (line: alice two)" <<<"$held" || fail "bob's show of $B1 does not name alice's $A2 as holding the room"
+"$V" cli line-show-held-a3 --as alice -- show "$A3"
+page=$(curl -fsS "http://127.0.0.1:7471/threads/$B1")
+grep -q "waits for memory, [0-9.]* GiB short" <<<"$page" || fail "the dashboard's page of $B1 does not say it waits for memory"
+echo "line check: the dashboard's page of $B1 says: $(grep -o 'The planner holds its pylon[^<]*' <<<"$page" | head -1)"
+for t in "$A3" "$B1"; do [ "$(state alice "line-state-$t" "$t")" != running ] || fail "$t runs on a node with room for two, which alice's two hold"; done
+
+"$V" cli line-archive-a1 --as alice -- archive "$A1" --json >/dev/null
+until_json bob line-running-b1 180 '.pylon.actualState == "running" and .pylon.held == null' show "$B1"
+[ "$(state alice line-state-a3-after "$A3")" != running ] || fail "alice's third booted beside bob's first, on room for one"
+sleep 15
+[ "$(state alice line-state-a3-later "$A3")" != running ] || fail "alice's third booted while bob's and her second hold the node's room for two"
+until_json alice line-waits-a3 30 '.pylon.held.why | test("so it waits for memory, [0-9.]+ GiB short\\. The room is held by ")' show "$A3"
+"$V" cli line-show-waits-a3 --as alice -- show "$A3"
+[ "$(state alice line-state-a2 "$A2")" = running ] || fail "alice's second pylon stopped, though no running pylon pauses to make room"
+
+"$V" cli line-archive-b1 --as bob -- archive "$B1" --json >/dev/null
+until_json alice line-running-a3 180 '.pylon.actualState == "running" and .pylon.held == null' show "$A3"
+echo "line check: bob's $B1 and alice's third $A3 were both held, bob's for memory naming alice's $A1 and $A2; once alice archived $A1, bob's booted first while hers waited on, and hers booted once bob archived his"

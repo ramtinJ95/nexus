@@ -20,8 +20,7 @@ import type { ThreadDetail, ThreadRow } from "../wire.ts";
 import type { Thread } from "../thread-store.ts";
 import type { AgentView, QueuedThread } from "../../contract/threads.ts";
 import { queuedView } from "../queue.ts";
-import { periods, periodStart, type Period } from "../usage.ts";
-import { breakdowns } from "../../contract/usage.ts";
+import { offeredBreakdowns, periods, periodStart, type Period } from "../usage.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
 import type { Features } from "../features.ts";
 import type { Review } from "../review-model.ts";
@@ -48,11 +47,12 @@ import { healthPage } from "../dashboard/health-page.ts";
 import type { DoctorReport } from "../doctor-model.ts";
 import { threadPage, queuedPage } from "../dashboard/thread-page.ts";
 import { liveStreams, type ItemsOf } from "../dashboard/live-frames.ts";
+import type { SetupStore } from "../setups.ts";
 import type { ApiKit, RouteEntry } from "./kit.ts";
-import { anyAllowed, landing, refusal, refusalOf, type Role } from "./access.ts";
+import { anyAllowed, landing, refusal, type Caller } from "./access.ts";
 import { readHealth } from "./node-routes.ts";
 
-type Caller = { caller: TailnetNodeId; roles: ReadonlySet<Role> };
+type RequestCaller = Caller & { caller: TailnetNodeId };
 
 /** The thread as the list would report it, from its detail, so its state agrees with the rest of the detail. */
 const rowOf = (d: ThreadDetail): ThreadRow => ({ ...d.thread, attention: d.attention, desired: d.desired, pylon: d.pylon, pullRequestNumbers: d.pullRequests.map((pr) => pr.number) });
@@ -66,7 +66,7 @@ function latestOf(d: ThreadDetail, items: readonly Item[]): Latest {
   };
 }
 
-export function dashboardRoutes(kit: ApiKit, options: { features: Features; health(): DoctorReport | null }, nodeHealth: (name: NodeName) => Promise<NodeHealth>): readonly RouteEntry[] {
+export function dashboardRoutes(kit: ApiKit, options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "stored"> }, nodeHealth: (name: NodeName) => Promise<NodeHealth>): readonly RouteEntry[] {
   const { registry, detail } = kit;
   const deploys = (r: Review) => options.features.reviews?.deploys(r) ?? false;
   const live = liveStreams();
@@ -81,7 +81,9 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
    * `now` is when the request came, read before any await, so the render tells time as of then. A render reads each
    * record once however many parts show it (read-once.ts), and the rows of the threads it lists in one read.
    */
-  const context = ({ caller, roles }: Caller, now = Date.now()): Context => {
+  const context = async ({ caller, roles, identity }: RequestCaller, now = Date.now()): Promise<Context> => {
+    const person = kit.personAs({ roles, identity });
+    const claudePromptPrefix = person === null ? null : (await options.setups.stored(person)).claudePromptPrefix ?? null;
     let reviews: readonly Review[] | undefined;
     let prs: ReadonlyMap<ThreadId, number[]> | undefined;
     // The closed threads a page shows are few, so a render reads the rest of them only as counts.
@@ -103,8 +105,9 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     const queuedIn = (project: string) => queued.get(project) ?? [];
     const shown = new Set(threads.map((t) => t.id));
     return {
-      now, caller, deploys, landRefusal: options.features.reviews === null ? "no review loop" : refusal(roles, landing) === null ? null : "not a deployer",
-      answerRefusal: (question) => refusalOf(roles, question),
+      now, caller, shared: kit.shared, viewer: kit.shared ? person : null, claudePromptPrefix, deploys, landRefusal: kit.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(roles, landing) === null ? null : "not a deployer",
+      answerRefusal: (question) => kit.answerRefusalOf({ roles, identity }, question),
+      owns: (id) => kit.owns(id, { roles, identity }),
       projects: registry.projects.projects(), nodes: registry.nodes.nodes(), image: registry.images.currentImage(),
       health: registry.health.healthView(),
       threads, threadsIn: (project) => byProject.get(project) ?? [], queuedIn, pipeline, items,
@@ -143,11 +146,11 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
    * The Cluster page with this node picked: what its probe reads of its host now, or why it could not. The API takes a
    * control report only from the control node, so the node that holds one is the control node.
    */
-  const cluster = async (r: Caller, name: NodeName) => {
+  const cluster = async (r: RequestCaller, name: NodeName) => {
     const refused = refusal(r.roles, readHealth);
     const now = Date.now();
     const health = refused ?? await nodeHealth(name).catch((err: unknown) => err as Error);
-    const c = context(r, now);
+    const c = await context(r, now);
     const control = registry.releases.releaseReports().find((x) => x.role === "control")?.node;
     const reading = (node: NodeName): NodeReading => node === name ? health instanceof Error ? { kind: "failed", error: health.message } : liveReading(health)
       : refused !== null ? { kind: "refused" } : recordedReading(registry.nodeMetrics.nodeMetrics(node, c.now - recentMs, c.now, c.now), c.now);
@@ -181,27 +184,27 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     ["GET", /^\/$/, anyAllowed, async (_, r) => {
       const now = Date.now();
       const peek = await peekOf(r.query.get(peekParam), now);
-      return homePage(context(r, now), {}, peek, r.query.get("card"));
+      return homePage(await context(r, now), {}, peek, r.query.get("card"));
     }],
-    ["GET", /^\/threads\/new$/, anyAllowed, (_, r) => homePage(context(r), { start: { project: r.query.get("project") } })],
-    ["GET", /^\/projects\/new$/, anyAllowed, (_, r) => homePage(context(r), { addProject: true })],
-    ["GET", /^\/usage$/, anyAllowed, (_, r) => {
-      const c = context(r);
+    ["GET", /^\/threads\/new$/, anyAllowed, async (_, r) => homePage(await context(r), { start: { project: r.query.get("project") } })],
+    ["GET", /^\/projects\/new$/, anyAllowed, async (_, r) => homePage(await context(r), { addProject: true })],
+    ["GET", /^\/usage$/, anyAllowed, async (_, r) => {
+      const c = await context(r);
       const query = r.query.get("period") ?? "";
       const period = Object.hasOwn(periods, query) ? query as Period : "7d";
       const project = (r.query.get("project") || null) as ProjectId | null;
-      return ok(usagePage(c, { period, project, report: registry.usage.usageReport({ since: periodStart(period, c.now), project, by: breakdowns }) }));
+      return ok(usagePage(c, { period, project, report: registry.usage.usageReport({ since: periodStart(period, c.now), project, by: offeredBreakdowns(kit.shared) }) }));
     }],
     // The pipeline's items show on the home page's work in flight now, and on their threads.
     ["GET", /^\/pipeline$/, anyAllowed, () => ({ status: 303, headers: { location: "/#in-flight" }, body: "" })],
     ["GET", /^\/cluster$/, anyAllowed, async (_, r) => {
       const first = registry.nodes.nodes()[0];
-      if (first === undefined) return { ...ok(notFound(context(r), "No nodes yet.")), status: 404 };
+      if (first === undefined) return { ...ok(notFound(await context(r), "No nodes yet.")), status: 404 };
       return ok(await cluster(r, first.name));
     }],
-    ["GET", /^\/health$/, anyAllowed, (_, r) => ok(healthPage(context(r), options.health()))],
-    ...(["closed", "quiet"] as const).map((kind): RouteEntry => ["GET", new RegExp(`^\\/threads\\/${kind}$`), anyAllowed, (_, r) => {
-      const c = context(r);
+    ["GET", /^\/health$/, anyAllowed, async (_, r) => ok(healthPage(await context(r), options.health()))],
+    ...(["closed", "quiet"] as const).map((kind): RouteEntry => ["GET", new RegExp(`^\\/threads\\/${kind}$`), anyAllowed, async (_, r) => {
+      const c = await context(r);
       const id = r.query.get("project");
       const project = id === null ? null : registry.projects.project(id as ProjectId);
       if (project === undefined) return { ...ok(notFound(c, `No project ${id!}.`)), status: 404 };
@@ -218,8 +221,8 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
       const thread = registry.threads.thread(m[1]! as ThreadId);
       if (thread === undefined) {
         const queued = registry.queue.queuedThread(m[1]! as ThreadId);
-        if (queued !== undefined && queued.status !== "started") return ok(queuedPage(context(r), queuedView(registry, queued)));
-        return { ...ok(notFound(context(r), `No thread ${m[1]!}.`)), status: 404 };
+        if (queued !== undefined && queued.status !== "started") return ok(queuedPage(await context(r), queuedView(registry, queued)));
+        return { ...ok(notFound(await context(r), `No thread ${m[1]!}.`)), status: 404 };
       }
       // The reply known before this read is a safe watermark even if another turn ends during it. A Claude worker's
       // transcript is as of its last read that reached its end, which holds the reply only if it started after the
@@ -230,7 +233,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
       const d = detail(registry.threads.thread(thread.id)!);
       const t = d.thread;
       const shown = t.status === "deleted" ? null : view;
-      const c = context(r);
+      const c = await context(r);
       const page: ThreadView = {
         d, row: rowOf(d), node: registry.nodes.node(d.pylon.node)!, role: threadRole(registry, t), agent: registry.threads.agent(t),
         usage: registry.usage.usageReport({ since: null, thread: t.id }).total, view: shown, items: itemsFor(t.id, shown), renderedReplyAt: repliedAt,
@@ -247,12 +250,12 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     }],
     ["GET", /^\/nodes\/([^/]+)$/, anyAllowed, async (m, r) => {
       const name = m[1]! as NodeName;
-      if (registry.nodes.node(name) === undefined) return { ...ok(notFound(context(r), `No node ${name}.`)), status: 404 };
+      if (registry.nodes.node(name) === undefined) return { ...ok(notFound(await context(r), `No node ${name}.`)), status: 404 };
       return ok(await cluster(r, name));
     }],
-    ["GET", /^\/assets\/([\w.-]+)$/, anyAllowed, (m, r) => {
+    ["GET", /^\/assets\/([\w.-]+)$/, anyAllowed, async (m, r) => {
       const served = asset(m[1]!);
-      if (served === undefined) return { ...ok(notFound(context(r), `No asset ${m[1]!}.`)), status: 404 };
+      if (served === undefined) return { ...ok(notFound(await context(r), `No asset ${m[1]!}.`)), status: 404 };
       // Pages link each asset with its hash, and a chunk's name has its hash, so neither URL ever changes and the
       // phone keeps it.
       const cache = served.version === null || r.query.get("v") === served.version ? "public, max-age=31536000, immutable" : "no-cache";

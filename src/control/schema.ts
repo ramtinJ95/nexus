@@ -1,13 +1,16 @@
 /**
- * The registry's schema: every migration, in order, under the one user_version that db.ts reads. Each table is made
- * here, so the log stays one ordered history across features. The merge policy holds a change to it as irreversible.
+ * The registry's schema: every migration, in order, in the two lists that db.ts applies. Each table is made here, so
+ * the log stays one ordered history across features. The merge policy holds a change to it as irreversible.
  */
+/** An ordered list of migrations. Each list is applied in order, and none that has shipped is ever edited. */
+export type Migrations = readonly string[];
+
 /**
  * Applied in order. The database's user_version counts the ones already applied. Never edit one that has shipped.
  * From the passkeys' migration on, one that alters and drops no table an earlier migration made applies again unchanged
  * to a registry rewound past it, which schema.test.ts checks.
  */
-export const migrations: readonly string[] = [
+export const migrations: Migrations = [
   `
   CREATE TABLE nodes (
     name TEXT PRIMARY KEY,
@@ -338,6 +341,74 @@ export const migrations: readonly string[] = [
    CREATE INDEX IF NOT EXISTS pylons_node_submitted ON pylons (node, id) WHERE submitted IS NOT NULL;
    CREATE INDEX IF NOT EXISTS threads_status_project ON threads (status, project, created_at, id);
    CREATE INDEX IF NOT EXISTS threads_project_status ON threads (project, status, created_at, id);
+   CREATE INDEX IF NOT EXISTS judgments_thread ON judgments (thread, failure);
+   CREATE INDEX IF NOT EXISTS claude_workers_starting ON claude_workers (thread) WHERE state = 'starting';
+   CREATE INDEX IF NOT EXISTS nodes_tailnet_node_id ON nodes (tailnet_node_id);
+   CREATE INDEX IF NOT EXISTS templates_project ON templates (project, id);
+   CREATE INDEX IF NOT EXISTS thread_archives_unsettled ON thread_archives (archived_at, thread) WHERE usage_settled_at IS NULL;`,
+  // Raises user_version past main's 60 for the multiplayer merge. A deployer from main reads only PRAGMA user_version
+  // and this list's length, so raising it makes that upgrade back up the registry before switching links, refuse
+  // rollback once the release has run, and makes an older control plane refuse the arc-migrated registry instead of
+  // opening tables it does not know. A registry already on the arc applies it as a no-op.
+  `SELECT 1;`,
+];
+
+/**
+ * The multiplayer arc's migrations, which the long-lived `multiplayer` branch appends to in place of `migrations`, so a
+ * merge from main never meets a second migration under the same number. db.ts applies them after `migrations` and
+ * counts them in the registry's arc_schema table, which the first one applied makes. A rewound registry loses that
+ * table, so each one applies again unchanged unless it alters or drops a table an earlier migration made, which
+ * schema.test.ts checks.
+ */
+export const arcMigrations: Migrations = [
+  // Each thread's owner. A thread started before is the operator's, the one person of the install that started it.
+  `ALTER TABLE threads ADD COLUMN owner TEXT NOT NULL DEFAULT 'operator';`,
+  // What each person has seen of a thread someone else owns. The owner's mark stays threads.seen_at, which the thread's
+  // attention reads, so a teammate reading the thread leaves the owner's unread reply unread.
+  `CREATE TABLE IF NOT EXISTS seen_marks (thread TEXT NOT NULL REFERENCES threads (id), person TEXT NOT NULL, seen_at INTEGER, PRIMARY KEY (thread, person)) STRICT;`,
+  // The day sums by the owner of each call's thread as well. A call still recorded sums under its thread's owner, and
+  // what the sums hold of calls no longer recorded, those of deleted threads, under the operator.
+  `CREATE TABLE usage_days_owned (day TEXT NOT NULL, project TEXT NOT NULL, role TEXT NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL, owner TEXT NOT NULL,
+     input INTEGER NOT NULL, output INTEGER NOT NULL, cache_write INTEGER NOT NULL, cache_read INTEGER NOT NULL, calls INTEGER NOT NULL,
+     PRIMARY KEY (day, project, role, agent, model, owner)) STRICT;
+   INSERT INTO usage_days_owned SELECT date(r.at / 1000, 'unixepoch'), r.project, r.role, r.agent, r.model, coalesce(t.owner, 'operator'),
+     sum(r.input), sum(r.output), sum(r.cache_write), sum(r.cache_read), count(*) FROM usage_records r LEFT JOIN threads t ON t.id = r.thread GROUP BY 1, 2, 3, 4, 5, 6;
+   INSERT INTO usage_days_owned SELECT d.day, d.project, d.role, d.agent, d.model, 'operator', d.input - coalesce(o.input, 0), d.output - coalesce(o.output, 0),
+       d.cache_write - coalesce(o.cache_write, 0), d.cache_read - coalesce(o.cache_read, 0), d.calls - coalesce(o.calls, 0)
+     FROM usage_days d LEFT JOIN (SELECT day, project, role, agent, model, sum(input) AS input, sum(output) AS output, sum(cache_write) AS cache_write,
+       sum(cache_read) AS cache_read, sum(calls) AS calls FROM usage_days_owned GROUP BY 1, 2, 3, 4, 5) o USING (day, project, role, agent, model)
+     WHERE d.input <> coalesce(o.input, 0) OR d.output <> coalesce(o.output, 0) OR d.cache_write <> coalesce(o.cache_write, 0)
+       OR d.cache_read <> coalesce(o.cache_read, 0) OR d.calls <> coalesce(o.calls, 0)
+     ON CONFLICT DO UPDATE SET input = input + excluded.input, output = output + excluded.output, cache_write = cache_write + excluded.cache_write,
+       cache_read = cache_read + excluded.cache_read, calls = calls + excluded.calls;
+   DROP TABLE usage_days;
+   ALTER TABLE usage_days_owned RENAME TO usage_days;`,
+  // mp-16: the harness's ChatGPT token is the install's one login, so a pylon booted with its owner's logins, which
+  // only a shared install's start gives, is granted it no more. A boot from before kept the grant, which no probe there
+  // is handed now, so its wake would wait for it for good. Its boot and any spawn it has submitted drop it.
+  `UPDATE pylons SET boot = json_set(boot, '$.network.secrets',
+     json((SELECT json_group_array(json(value)) FROM json_each(boot, '$.network.secrets') WHERE json_extract(value, '$.name') <> 'NEXUS_CHATGPT_TOKEN')))
+     WHERE EXISTS (SELECT 1 FROM json_each(boot, '$.network.secrets') WHERE json_extract(value, '$.owner') = 1)
+       AND EXISTS (SELECT 1 FROM json_each(boot, '$.network.secrets') WHERE json_extract(value, '$.name') = 'NEXUS_CHATGPT_TOKEN');
+   UPDATE pylons SET submitted = json_set(submitted, '$.job.boot.network.secrets',
+     json((SELECT json_group_array(json(value)) FROM json_each(submitted, '$.job.boot.network.secrets') WHERE json_extract(value, '$.name') <> 'NEXUS_CHATGPT_TOKEN')))
+     WHERE submitted IS NOT NULL AND json_extract(submitted, '$.job.kind') = 'spawn'
+       AND EXISTS (SELECT 1 FROM json_each(submitted, '$.job.boot.network.secrets') WHERE json_extract(value, '$.owner') = 1)
+       AND EXISTS (SELECT 1 FROM json_each(submitted, '$.job.boot.network.secrets') WHERE json_extract(value, '$.name') = 'NEXUS_CHATGPT_TOKEN');`,
+  // mp-23: when each pylon's first spawn succeeded. A thread wants a pylon that has never booted until it does, so a start
+  // that waits for room or for its owner's cap is not dropped by the idle rules. Every pylon from before counts as booted,
+  // as of this migration, so its thread keeps today's idle rules.
+  `ALTER TABLE pylons ADD COLUMN booted_at INTEGER;
+   UPDATE pylons SET booted_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000;`,
+  // Indexes for the lookups each loop pass, ingest and dashboard read make by a column other than a table's key, which
+  // otherwise scan the whole table. Applied again, each exists already.
+  `CREATE INDEX IF NOT EXISTS questions_thread ON questions (thread) WHERE thread IS NOT NULL;
+   CREATE INDEX IF NOT EXISTS questions_node ON questions (node) WHERE node IS NOT NULL;
+   CREATE INDEX IF NOT EXISTS pylons_node_id ON pylons (node, id);
+   CREATE INDEX IF NOT EXISTS pylons_node_submitted ON pylons (node, id) WHERE submitted IS NOT NULL;
+   CREATE INDEX IF NOT EXISTS threads_status_project ON threads (status, project, created_at, id);
+   CREATE INDEX IF NOT EXISTS threads_project_status ON threads (project, status, created_at, id);
+   CREATE INDEX IF NOT EXISTS seen_marks_person ON seen_marks (person, thread, seen_at);
    CREATE INDEX IF NOT EXISTS judgments_thread ON judgments (thread, failure);
    CREATE INDEX IF NOT EXISTS claude_workers_starting ON claude_workers (thread) WHERE state = 'starting';
    CREATE INDEX IF NOT EXISTS nodes_tailnet_node_id ON nodes (tailnet_node_id);

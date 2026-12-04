@@ -3,10 +3,11 @@
  * fetch and drop on command.
  */
 import { z } from "zod";
+import { sha256 } from "./fields.ts";
 import type { PylonResources } from "./spawn.ts";
 import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import { compare } from "../util/compare.ts";
-import type { ImageId, NodeName, ProjectId, TemplateId } from "../ids.ts";
+import type { BundleId, ImageId, NodeName, ProjectId, TemplateId } from "../ids.ts";
 
 /**
  * Lives in this repo under images/pylon/ and is sent inline in the build-image job:
@@ -62,6 +63,9 @@ export interface ImageRecipe {
     nodeSha256: string; // of node-v<node>-linux-x64.tar.xz, from that release's SHASUMS256.txt
     claudeCode: string;
     pi: string;
+    codex?: string; // "0.172.0", the Codex CLI. An image built before the pin has none, nor its digests
+    codexSha256?: string; // of @openai/codex's npm tarball, the wrapper that runs the platform's binary
+    codexLinuxX64Sha256?: string; // of @openai/codex's <codex>-linux-x64 npm tarball, which holds that binary
     herdr?: string; // "0.9.5", Herdr before Core. Only an image built before Herdr left the image has it
     herdrSha256?: string; // of herdr-linux-x86_64, that release asset's digest on GitHub. An image built before the pin, or after Herdr left, has none
     herdrCore?: string; // "0.1.20", which every session runs in. An image built before the pin has none, nor its digest
@@ -75,35 +79,59 @@ export interface ImageRecipe {
     ghSha256: string; // of gh_<gh>_linux_amd64.tar.gz, from that release's checksums file
     neovim: string; // "0.12.6". The review-pane Claude Code mod needs 0.10 or later, and bookworm ships 0.7
     neovimSha256: string; // of nvim-linux-x86_64.tar.gz, that release asset's digest on GitHub
+    go?: string; // "1.27.4", Go toolchain (go, gofmt). An image built before the pin has none
+    goSha256?: string; // of go<go>.linux-amd64.tar.gz, from go.dev/dl
+    task?: string; // "3.54.0", go-task runner. An image built before the pin has none
+    taskSha256?: string; // of task_linux_amd64.tar.gz, from that release's task_checksums.txt
+    pnpm?: string; // "12.3.4", pnpm package manager. An image built before the pin has none
   };
 }
+
+const semver = z.string().regex(/^\d+\.\d+\.\d+$/);
+const hexSha256 = sha256;
 
 /** ImageRecipe.pins wherever pins arrive: pins.json, a build-image job's recipe, POST /v1/images, and an image's manifest. */
 export const pinsSchema = z.strictObject({
   debianDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-  node: z.string().regex(/^\d+\.\d+\.\d+$/),
-  nodeSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  node: semver,
+  nodeSha256: hexSha256,
   claudeCode: z.string().min(1),
   pi: z.string().min(1),
+  codex: semver.exactOptional(),
+  codexSha256: hexSha256.exactOptional(),
+  codexLinuxX64Sha256: hexSha256.exactOptional(),
   herdr: z.string().min(1).exactOptional(),
-  herdrSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
-  herdrCore: z.string().regex(/^\d+\.\d+\.\d+$/).exactOptional(),
-  herdrCoreSha256: z.string().regex(/^[0-9a-f]{64}$/).exactOptional(),
+  herdrSha256: hexSha256.exactOptional(),
+  herdrCore: semver.exactOptional(),
+  herdrCoreSha256: hexSha256.exactOptional(),
   piEnv: z.string().min(1),
-  piEnvSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  piEnvSha256: hexSha256,
   gondolin: z.string().min(1),
   alpineKernel: z.string().min(1),
   dotfilesCommon: z.string().min(1),
-  gh: z.string().regex(/^\d+\.\d+\.\d+$/),
-  ghSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  neovim: z.string().regex(/^\d+\.\d+\.\d+$/),
-  neovimSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  gh: semver,
+  ghSha256: hexSha256,
+  neovim: semver,
+  neovimSha256: hexSha256,
+  go: semver.exactOptional(),
+  goSha256: hexSha256.exactOptional(),
+  task: semver.exactOptional(),
+  taskSha256: hexSha256.exactOptional(),
+  pnpm: semver.exactOptional(),
 }) satisfies z.ZodType<ImageRecipe["pins"]>;
 
-/** The pins of a recipe to build: an image built before Herdr Core was pinned may lack it, a build may not, and no build installs Herdr 0.9.5. */
+/** The pins of a recipe to build: an image built before a tool was pinned may lack it, a build may not, and no build installs Herdr 0.9.5. */
 export const buildPinsSchema = pinsSchema.omit({ herdr: true, herdrSha256: true }).extend({
-  herdrCore: z.string().regex(/^\d+\.\d+\.\d+$/),
-  herdrCoreSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  herdrCore: semver,
+  herdrCoreSha256: hexSha256,
+  codex: semver,
+  codexSha256: hexSha256,
+  codexLinuxX64Sha256: hexSha256,
+  go: semver,
+  goSha256: hexSha256,
+  task: semver,
+  taskSha256: hexSha256,
+  pnpm: semver,
 });
 export type BuildPins = z.infer<typeof buildPinsSchema>;
 
@@ -142,8 +170,14 @@ export interface TemplateBuildInputs {
   key: TemplateKey;
   repo: { url: string; branch: string; commit: string };
   preSetup: string | null;
-  allowedHosts: readonly string[]; // no secrets during setup, as in Amp
+  allowedHosts: readonly string[];
   resources: PylonResources;
+  /**
+   * Only on a shared install whose project grants GH_TOKEN: the build sends the node's value to these hosts, behind a
+   * GitHub guard that only reads, so a private repository clones. A build without it gets no secret, as in Amp. An older
+   * probe ignores it and boots the build with no secret and no guard, so its clone fails as before.
+   */
+  github?: { hosts: readonly string[]; defaultBranch: string };
 }
 
 /**
@@ -161,6 +195,16 @@ export interface TemplateManifest {
    */
   sha256?: string;
 }
-export type ArtifactManifest = ImageManifest | TemplateManifest;
+/**
+ * bundle.json in a bundle's artifact directory, beside bundle.json.gz, the gzipped SetupBundle a pylon's boot unpacks.
+ * It names no person, so two people with the same setup share the bytes on a node.
+ */
+export interface BundleManifest {
+  id: BundleId;
+  sha256: string; // of bundle.json.gz
+  bytes: number; // of bundle.json.gz
+  builtAt: string;
+}
+export type ArtifactManifest = ImageManifest | TemplateManifest | BundleManifest;
 /** What a peer sends ahead of an artifact's archive, which always names the sha256 the archive hashes to. */
 export type HashedManifest = ArtifactManifest & { sha256: string };

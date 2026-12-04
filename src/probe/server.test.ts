@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -35,7 +36,7 @@ import { Agent, fetch as undiciFetch } from "undici";
  */
 const ownConnection = new Agent().compose((dispatch) => (options, handler) => dispatch({ ...options, reset: true }, handler));
 const fetch = (url: string, init: Parameters<typeof undiciFetch>[1] = {}) => undiciFetch(url, { ...init, dispatcher: ownConnection });
-import type { ArtifactManifest, HashedManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
+import type { ArtifactManifest, BundleManifest, HashedManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, type FakeTerminal } from "../backends/fake-guest.ts";
 import { ensureCore } from "../guest-contract.ts";
 import { checkoutReader } from "../checkout-files.ts";
@@ -69,7 +70,7 @@ function fakeBackend(guest: Guest | null = null) {
   const offered = new Map<PortableArtifactId, { manifest: HashedManifest; body: string }>();
   const imported = new Map<PortableArtifactId, { manifest: ArtifactManifest; body: string }>();
   /** Each secret update the backend was asked for, and the pylons it then fails to reach. */
-  const secretUpdates: [string, string][] = [];
+  const secretUpdates: [string, PylonId | null][] = [];
   const unreachable: PylonId[] = [];
   const relaunches: boolean[] = [];
   let gate: PromiseWithResolvers<void> | null = null;
@@ -97,8 +98,8 @@ function fakeBackend(guest: Guest | null = null) {
     async buildImage(id, _recipe, on) { calls.push(`build-image ${id} on ${on}`); },
     guest: () => { if (guest === null) throw new Error("this test has no guest"); return guest; },
     gitSsh: false, nestedVirtualization: false, eventJournal: null, hostBridge: null, storage: null, processes: async () => null,
-    async updateSecret(name, value) {
-      secretUpdates.push([name, value]);
+    async updateSecret(name, only) {
+      secretUpdates.push([name, only]);
       return unreachable.map((id) => ({ pylonId: id, reason: "its controller did not answer" }));
     },
     artifacts: {
@@ -164,8 +165,7 @@ test("callers that are not the configured node get 403", async (t) => {
 });
 
 test("the probe trusts the control plane control-plane.json names, and no other", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-control-plane-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-control-plane-", t);
   const moved = "nMOVED" as TailnetNodeId;
   const controlPlaneFile = join(dir, "control-plane.json");
   await writeFile(controlPlaneFile, JSON.stringify({ tailnetNodeId: moved, url: "http://100.64.0.9:7470/" }));
@@ -183,7 +183,7 @@ test("the probe trusts the control plane control-plane.json names, and no other"
 
 test("each route of the table answers only its caller role, and refuses every other caller with 403", async (t) => {
   const { base, probe, callAs } = await setup(t);
-  const params: Record<string, string> = { jobId: "job-x", pylonId: "pylon-x", artifact: image, name: "NOT_A_SECRET" };
+  const params: Record<string, string> = { jobId: "job-x", pylonId: "pylon-x", artifact: image, name: "NOT_A_SECRET", pylon: "pylon-x" };
   const status = async (route: ProbeRoute): Promise<number> => {
     const path = route.path.replace(/\{(\w+)\}/g, (_, key: string) => params[key]!);
     if (route.upgrade !== undefined) {
@@ -200,8 +200,8 @@ test("each route of the table answers only its caller role, and refuses every ot
     return res.status;
   };
   const answered: Record<keyof typeof probeRoutes, number> = {
-    submit: 400, job: 404, observe: 200, command: 409, readGit: 409, stream: 409, manifest: 404, putSecret: 404, putPeers: 400,
-    health: process.platform === "linux" ? 200 : 500, artifactUsage: 200, dropArtifacts: 400, wakeDeployer: 404, fetchArtifact: 400,
+    submit: 400, job: 404, observe: 200, command: 409, readGit: 409, stream: 409, manifest: 404, putSecret: 404, putPylonSecret: 400, dropPylonSecrets: 204, putPeers: 400,
+    health: process.platform === "linux" ? 200 : 500, artifactUsage: 200, dropArtifacts: 400, wakeDeployer: 404, fetchArtifact: 400, putBundle: 400,
   };
   const callers: [CallerRole | null, TailnetNodeId | null][] = [["control-plane", controlPlane], ["peer-probe", peer], [null, "nSTRANGER" as TailnetNodeId], [null, null]];
   for (const [name, route] of Object.entries(probeRoutes) as [keyof typeof probeRoutes, ProbeRoute][]) {
@@ -380,7 +380,7 @@ test("build and drop jobs reach the backend, and one that names a checkpoint or 
   }
   assert.deepEqual(fake.calls, [`drop ${image}`, `build-template ${template}`, `build-image ${image} on ${node}`]);
   const checkpoint = envelope({ kind: "drop-artifact", artifact: "ckpt-unit-1" } as unknown as Job, node, Date.now());
-  assert.deepEqual(await client.submit(checkpoint), { rejected: "invalid", message: "envelope.job.artifact: expected an image or template ID, and no job drops a checkpoint" });
+  assert.deepEqual(await client.submit(checkpoint), { rejected: "invalid", message: "envelope.job.artifact: expected an image, template or bundle ID, and no job drops a checkpoint" });
   const outside = [
     { kind: "drop-artifact", artifact: "tpl-x/../../pylons" },
     { kind: "fetch-artifact", artifact: "img-x/..", from: node, sha256: "0".repeat(64) },
@@ -390,7 +390,7 @@ test("build and drop jobs reach the backend, and one that names a checkpoint or 
   ];
   for (const job of outside) {
     const reply = await client.submit(envelope(job as unknown as Job, node, Date.now()));
-    assert.ok("rejected" in reply && reply.rejected === "invalid" && /^envelope\.job\.[a-z.]+: expected an? (image or template|template|image|artifact) ID/.test(reply.message ?? ""), JSON.stringify(reply));
+    assert.ok("rejected" in reply && reply.rejected === "invalid" && /^envelope\.job\.[a-z.]+: expected an? (image, template or bundle|template|image|artifact) ID/.test(reply.message ?? ""), JSON.stringify(reply));
   }
   assert.equal(fake.calls.length, 3, "nothing outside the store reached the backend");
 });
@@ -417,7 +417,7 @@ test("a peer probe fetches an artifact as its manifest in a header and its archi
   });
   assert.deepEqual([await encodingFor("zstd"), await encodingFor(undefined)], ["zstd", undefined], "the probe compresses only for a peer that asks");
   await assert.rejects(fetchAs("nOTHER" as TailnetNodeId), { code: "forbidden" }, "the fetching probe checks who answered");
-  await assert.rejects(fetchAs(probeNodeId, "tpl-ffffffffffff"), /HTTP 404: this node holds no image or template tpl-ffffffffffff/);
+  await assert.rejects(fetchAs(probeNodeId, "tpl-ffffffffffff"), /HTTP 404: this node holds no image, template or bundle tpl-ffffffffffff/);
   callAs(controlPlane);
   await assert.rejects(fetchAs(probeNodeId), /HTTP 403/, "only a peer probe may copy artifacts");
 });
@@ -438,6 +438,20 @@ test("the control plane reads the manifest of an artifact the node holds, and a 
   assert.equal((await fetch(`${base}/v1/manifests/${built.id}`)).status, 403);
 });
 
+test("the control plane puts a bundle with its manifest, which the node keeps once, and a bundle of other bytes under that ID is refused", async (t) => {
+  const { client, connect, fake, base, callAs } = await setup(t);
+  const archive = Buffer.from("gzipped bundle bytes");
+  const manifest: BundleManifest = { id: "bnd-0123456789ab", sha256: createHash("sha256").update(archive).digest("hex"), bytes: archive.length, builtAt: "2027-01-01T00:00:00.000Z" };
+  await client.putBundle(manifest, archive);
+  assert.deepEqual(fake.imported.get(manifest.id), { manifest, body: archive.toString() });
+  await client.putBundle({ ...manifest, builtAt: "2027-01-02T00:00:00.000Z" }, archive);
+  assert.deepEqual(fake.imported.get(manifest.id)?.manifest, manifest, "a bundle held already stays as it was");
+  await assert.rejects(client.putBundle({ ...manifest, sha256: "f".repeat(64) }, archive), /HTTP 409: this node holds bnd-0123456789ab with sha256/);
+  const unnamed = await fetch(`${base}/v1/bundles/bnd-ffffffffffff`, { method: "PUT", body: archive });
+  assert.equal(unnamed.status, 400, "a put carries its manifest");
+  callAs(peer);
+  await assert.rejects(connect().putBundle(manifest, archive), /refused this caller/, "only the control plane puts a bundle");
+});
 
 test("fetch-artifact imports from the peer probe, and refuses a copy whose sha256 differs from the job's", async (t) => {
   const source = fakeBackend();
@@ -632,9 +646,11 @@ test("a broken pylon's log tail and a failed job's log leave the node with the v
   secrets.hold("NEXUS_CHATGPT_TOKEN", "held-token-value-0123");
   const { base, client, fake } = await setup(t, { secrets });
   assert.equal((await fetch(`${base}/v1/secrets/NEXUS_CHATGPT_TOKEN`, { method: "PUT", body: "held-token-value-0123" })).status, 204);
+  await client.putPylonSecret("pylon-alice" as PylonId, "GH_TOKEN", "opaque-pylon-value-0123");
   const log = [
     "request to api.stripe.com with rk_live_0123456789abcdef failed",
     "pi: refresh with held-token-value-0123",
+    "git push with opaque-pylon-value-0123",
     "guest env GH_TOKEN=GONDOLIN_SECRET_0123456789abcdef0123456789abcdef0123456789abcdef",
     "curl sent 0123456789abcdef0123456789abcdef0123456789abcdef.stripe_key",
     "Error: Guest command got no answer within 13000 ms",
@@ -642,6 +658,7 @@ test("a broken pylon's log tail and a failed job's log leave the node with the v
   const redactedLog = [
     "request to api.stripe.com with [redacted] failed",
     "pi: refresh with [redacted]",
+    "git push with [redacted]",
     "guest env GH_TOKEN=[redacted]",
     "curl sent [redacted].stripe_key",
     "Error: Guest command got no answer within 13000 ms",
@@ -661,8 +678,7 @@ test("a broken pylon's log tail and a failed job's log leave the node with the v
 });
 
 test("node health is the control plane's to read, read-only, with the backend's storage and its pylons' processes", { skip: process.platform !== "linux" && "node health reads Linux's /proc" }, async (t) => {
-  const storage = await mkdtemp(join(tmpdir(), "nexus-storage-"));
-  t.after(() => rm(storage, { recursive: true, force: true }));
+  const storage = await tempDir("nexus-storage-", t);
   const backend: VmBackend = { ...fakeBackend().backend, storage, processes: async () => [{ pylonId, pid: process.pid }] };
   const { base, client, callAs } = await setup(t, { backend });
   const health = await client.health();
@@ -680,8 +696,7 @@ test("node health is the control plane's to read, read-only, with the backend's 
 });
 
 test("the snapshot's capacity and node health report each filesystem Nexus writes to once, the pylons' first, and leave out a path that is absent", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "nexus-watched-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir("nexus-watched-", t);
   const [storage, artifacts] = [join(root, "pylons"), join(root, "artifacts")];
   await Promise.all([mkdir(storage), mkdir(artifacts)]);
   const { client } = await setup(t, { backend: { ...fakeBackend().backend, storage }, watched: [artifacts, join(root, "absent")] });
@@ -708,7 +723,7 @@ test("a held secret from the control plane is held, applied to the running pylon
   fake.unreachable.push("pylon-stuck" as PylonId);
   const put = await fetch(`${base}/v1/secrets/NEXUS_CHATGPT_TOKEN`, { method: "PUT", body: token });
   assert.equal(put.status, 204);
-  assert.deepEqual(fake.secretUpdates, [["NEXUS_CHATGPT_TOKEN", token]]);
+  assert.deepEqual(fake.secretUpdates, [["NEXUS_CHATGPT_TOKEN", null]]);
   assert.equal(secrets.value("NEXUS_CHATGPT_TOKEN"), token, "the backend boots new pylons with it");
   assert.deepEqual(logged, ["pylon-stuck: NEXUS_CHATGPT_TOKEN was not updated: its controller did not answer"]);
   for await (const e of client.observe(AbortSignal.timeout(60_000))) {
@@ -738,6 +753,58 @@ test("a held secret is taken only from the control plane, only under a held name
   assert.equal((await fetch(`${base}/v1/secrets/NEXUS_CHATGPT_TOKEN`)).status, 405);
   assert.deepEqual(fake.secretUpdates, [], "nothing refused reached a pylon");
   assert.deepEqual(secrets.names(), []);
+});
+
+test("two pylons hold their own values under one secret name, an update reaches only its pylon, and neither leaks in observations", async (t) => {
+  const file = parseSecretsEnv("GH_TOKEN=ghp_node\n", []);
+  const [alice, bob, carol] = ["pylon-alice" as PylonId, "pylon-bob" as PylonId, "pylon-carol" as PylonId];
+  const first = nodeSecrets(file);
+  const { client, fake } = await setup(t, { secrets: first });
+  await client.putPylonSecret(alice, "GH_TOKEN", "ghp_alice");
+  await client.putPylonSecret(bob, "GH_TOKEN", "ghp_bob");
+  assert.deepEqual([first.value("GH_TOKEN", alice), first.value("GH_TOKEN", bob)], ["ghp_alice", "ghp_bob"]);
+  assert.equal(first.value("GH_TOKEN", carol), "ghp_node", "a pylon with no value of its own reads the node's");
+  assert.equal(first.value("GH_TOKEN"), "ghp_node");
+  await client.putPylonSecret(alice, "GH_TOKEN", "ghp_alice2");
+  assert.deepEqual([first.value("GH_TOKEN", alice), first.value("GH_TOKEN", bob)], ["ghp_alice2", "ghp_bob"], "bob's value is unchanged");
+  assert.deepEqual(fake.secretUpdates, [["GH_TOKEN", alice], ["GH_TOKEN", bob], ["GH_TOKEN", alice]], "each update reaches its own pylon alone");
+  assert.deepEqual(first.names(), ["GH_TOKEN"], "a pylon's value adds nothing the node reports holding");
+  for await (const e of client.observe(AbortSignal.timeout(60_000))) {
+    assert.ok(!JSON.stringify(e).includes("ghp_alice") && !JSON.stringify(e).includes("ghp_bob"));
+    break;
+  }
+});
+
+test("a pylon's value that its running instance did not take is refused with 503, so the control plane hands it again", async (t) => {
+  const secrets = nodeSecrets({ value: () => undefined, names: () => [] });
+  const { client, fake } = await setup(t, { secrets });
+  const pylon = "pylon-bob" as PylonId;
+  fake.unreachable.push(pylon);
+  await assert.rejects(client.putPylonSecret(pylon, "GH_TOKEN", "ghp_bobUnswapped"), (err: Error) => /503/.test(err.message) && /its running instance was not updated: its controller did not answer/.test(err.message) && !err.message.includes("ghp_bobUnswapped"));
+  assert.equal(secrets.value("GH_TOKEN", pylon, true), "ghp_bobUnswapped", "the next boot reads it all the same");
+  fake.unreachable.length = 0;
+  await client.putPylonSecret(pylon, "GH_TOKEN", "ghp_bobUnswapped");
+});
+
+test("a pylon's value is taken only from the control plane, under a secret name, for a pylon ID, and only as a token, and a refusal never echoes the value", async (t) => {
+  const secrets = nodeSecrets({ value: () => undefined, names: () => [] });
+  const { base, fake, callAs } = await setup(t, { secrets });
+  const put = (name: string, pylon: string, body: string) => fetch(`${base}/v1/secrets/${name}/pylons/${pylon}`, { method: "PUT", body });
+  callAs(peer);
+  assert.equal((await put("GH_TOKEN", "pylon-a", "ghp_peer")).status, 403);
+  callAs(controlPlane);
+  assert.equal((await put("gh-token", "pylon-a", "ghp_x")).status, 400, "a lower-case name");
+  assert.equal((await put("GH_TOKEN", "Pylon_A", "ghp_x")).status, 400, "not a pylon ID");
+  for (const [value, what] of [["", "empty"], ["hunter2".repeat(2341), "over 16 KiB"], ["bad hunter2", "a space"], ["hunter2\nX-Injected: 1", "a newline"]] as const) {
+    const response = await put("GH_TOKEN", "pylon-a", value);
+    assert.equal(response.status, 400, what);
+    assert.doesNotMatch(await response.text(), /hunter2/, `${what}: the refusal echoes the value`);
+  }
+  assert.equal((await fetch(`${base}/v1/secrets/GH_TOKEN/pylons/pylon-a`)).status, 405);
+  assert.deepEqual(fake.secretUpdates, [], "nothing refused reached a pylon");
+  assert.equal(secrets.value("GH_TOKEN", "pylon-a" as PylonId), undefined);
+  assert.equal((await put("GH_TOKEN", "pylon-a", "ghp_x")).status, 204, "a pylon that is not running yet takes its value for its next boot");
+  assert.equal(secrets.value("GH_TOKEN", "pylon-a" as PylonId), "ghp_x");
 });
 
 test("a secret body that is not valid HTTP is answered as malformed, not as too large, and the probe logs why it read none", async (t) => {
@@ -869,10 +936,10 @@ test("malformed commands get 400 and reach no guest", async (t) => {
   const post = (body: unknown) => fetch(`${base}/v1/pylons/${pylonId}/commands`, { method: "POST", body: JSON.stringify(body) }).then((r) => r.status);
   assert.equal(await post({ kind: "exec", argv: ["sleep", "90"], cwd: "/", timeoutMs: 90_000 }), 400);
   assert.equal(await post({ kind: "exec", argv: [], cwd: "/", timeoutMs: 1000 }), 400);
-  assert.equal(await post({ kind: "open-session", harness: "codex", title: "x" }), 400);
+  assert.equal(await post({ kind: "open-session", harness: "nosuchagent", title: "x" }), 400);
   assert.equal(await post({ kind: "open-session", harness: "shell", title: "x", resume: "abc" }), 400);
   assert.equal(await post({ kind: "drop-failed-session" }), 400);
-  assert.equal(await post({ kind: "close-session", terminal: "t1", session: { harness: "codex", harnessSessionId: null, title: null } }), 400);
+  assert.equal(await post({ kind: "close-session", terminal: "t1", session: { harness: "nosuchagent", harnessSessionId: null, title: null } }), 400);
   assert.equal(await post({ kind: "close-session", terminal: "t1", session: { harness: "pi", title: null } }), 400);
   assert.equal(await post({ kind: "reboot" }), 400);
   const send = { kind: "send-claude", session: "0b5e3a52-5d0f-4c1e-9a43-1f2a6c7d8e90", text: "hi" };
@@ -2178,8 +2245,7 @@ test("stalled controller RPCs cannot hold healthy pylon facts or pile up behind 
 });
 
 async function shutdownFile(t: import("node:test").TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-shutdown-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-shutdown-", t);
   return join(dir, "shutdown.json");
 }
 const recordIn = async (file: string): Promise<unknown> => JSON.parse(await readFile(file, "utf8"));
@@ -2393,6 +2459,27 @@ test("a mark goes, from the snapshots and the record, once a spawn of its pylon 
   assert.deepEqual(await marked(), [pylonB], "a pylon listed again has no mark");
 });
 
+test("a pause leaves a pylon's values on its probe, and the control plane's drop forgets them all, for that pylon alone", async (t) => {
+  const secrets = nodeSecrets({ value: () => undefined, names: () => [] });
+  const { client } = await setup(t, { secrets });
+  const other = "pylon-other" as PylonId;
+  await client.putPylonSecret(pylonId, "GH_TOKEN", "ghp_removedPersonsToken");
+  await client.putPylonSecret(pylonId, "CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-removedPersonsToken");
+  await client.putPylonSecret(other, "GH_TOKEN", "ghp_staysWithItsPylon");
+  for (const job of [spawnJob, { kind: "pause", pylonId, checkpoint: "ckpt-unit-1" as CheckpointId }] satisfies Job[]) {
+    const env = envelope(job, node, Date.now());
+    await client.submit(env);
+    assert.equal((await finished(client, env.jobId)).state, "succeeded");
+  }
+  assert.equal(secrets.value("GH_TOKEN", pylonId, true), "ghp_removedPersonsToken", "a stopped pylon's values stay held until the control plane drops them");
+  await client.dropPylonSecrets(pylonId);
+  await client.dropPylonSecrets(pylonId);
+  const standIn = secrets.value("GH_TOKEN", "pylon-never-handed" as PylonId, true);
+  assert.deepEqual([secrets.value("GH_TOKEN", pylonId, true), secrets.value("CLAUDE_CODE_OAUTH_TOKEN", pylonId, true), secrets.value("GH_TOKEN", other, true)],
+    [standIn, standIn, "ghp_staysWithItsPylon"], "the pylon's next boot reads stand-ins, and the other pylon keeps its value");
+  assert.deepEqual(secrets.values(), ["ghp_staysWithItsPylon"], "the probe holds no value of the dropped pylon");
+});
+
 test("spawn with initialSession overlaps Claude startup and the follow-up open-session command joins the in-flight launch", async (t) => {
   const session = "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30";
   const core = fakeCore();
@@ -2444,6 +2531,69 @@ test("spawn with initialSession overlaps Claude startup and the follow-up open-s
   assert.equal(terminalRuns, 1);
   assert.equal(terminalLists, 1, "joined open-session reused the in-flight launch without re-listing terminals");
 });
+
+test("when auth.controlPlaneKey is set, control-plane HTTP and stream calls require the matching Bearer key while peer-probe routes stay unaffected", async (t) => {
+  const probeKey = "a".repeat(64);
+  const guest: Guest = {
+    ...fakeGuest(() => ({ exitCode: 0, output: "" })),
+    async stream(argv, log) { return processStream(argv[0]!, argv.slice(1), log); },
+  };
+  const { probe, base, callAs } = await setup(t, { auth: { controlPlane, controlPlaneKey: probeKey, peers: [peer] } }, guest);
+  const authed = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId, probeKey });
+  const unauthed = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId });
+  const wrongKey = connectProbe(node, "127.0.0.1", probeNodeId, { port: probe.port, whois: async () => probeNodeId, probeKey: "b".repeat(64) });
+
+  // Same tailnet node ID without key (e.g. an ordinary local user on the control plane's machine) is refused with 403 and a distinct key reason.
+  callAs(controlPlane);
+  const missingKeyRes = await fetch(`${base}/v1/jobs/x`);
+  assert.equal(missingKeyRes.status, 403);
+  assert.equal(await missingKeyRes.text(), "caller did not present the probe key this route requires");
+  const wrongKeyRes = await fetch(`${base}/v1/jobs/x`, { headers: { authorization: `Bearer ${"b".repeat(64)}` } });
+  assert.equal(wrongKeyRes.status, 403);
+  assert.equal(await wrongKeyRes.text(), "caller did not present the probe key this route requires");
+  assert.equal((await fetch(`${base}/v1/jobs/x`, { headers: { authorization: `Basic ${probeKey}` } })).status, 403);
+  await assert.rejects(unauthed.job("job-1" as JobId), { code: "forbidden" });
+  await assert.rejects(wrongKey.job("job-1" as JobId), { code: "forbidden" });
+
+  // Matching Bearer key succeeds on HTTP routes.
+  assert.equal(await authed.job("job-1" as JobId), "unknown");
+  const env = envelope(spawnJob, node, Date.now());
+  assert.ok("accepted" in await authed.submit(env));
+  assert.equal((await finished(authed, env.jobId)).state, "succeeded");
+
+  // Stream upgrade requires the matching key too, and rejects unauthenticated or wrong-key callers with 403.
+  await assert.rejects(unauthed.stream(pylonId, ["echo", "hi"]), { code: "forbidden" });
+  await assert.rejects(wrongKey.stream(pylonId, ["echo", "hi"]), { code: "forbidden" });
+  const stream = await authed.stream(pylonId, ["echo", "hi"]);
+  await stream.close();
+  await stream.done;
+
+  // Peer-probe artifact route does not ask for controlPlaneKey.
+  callAs(peer);
+  assert.equal((await fetch(`${base}/v1/artifacts/img-1?sha256=${"0".repeat(64)}`)).status, 404);
+});
+
+test("connectProbe never sends probeKey over HTTP or stream upgrade to a socket whose whois does not match expected", async (t) => {
+  const probeKey = "c".repeat(64);
+  let sawRequest = false;
+  const server = createServer((req, res) => {
+    sawRequest = true;
+    res.writeHead(200).end(req.headers.authorization ?? "");
+  });
+  server.on("upgrade", (_req, socket) => {
+    sawRequest = true;
+    socket.destroy();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const { port } = server.address() as { port: number };
+
+  const client = connectProbe(node, "127.0.0.1", probeNodeId, { port, whois: async () => "nImpostorCNTRL" as TailnetNodeId, probeKey });
+  await assert.rejects(client.job("job-1" as JobId), /expected nPROBE/);
+  await assert.rejects(client.stream(pylonId, ["echo", "hi"]), /expected nPROBE/);
+  assert.equal(sawRequest, false, "no request line or authorization header reached the impostor");
+});
+
 /** A GET on `agent`'s connections, which it keeps alive between requests, with its status. */
 function keptGet(port: number, path: string, agent: HttpAgent, headers: Record<string, string> = {}): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -2468,6 +2618,19 @@ test("the probe asks whois once a connection, and checks the peers the control p
   assert.equal(asked, 2, "the control plane's connection asked for itself");
   assert.equal(await keptGet(probe.port, artifact, agent), 403, "the peer's kept connection is refused at once once the peers drop it");
   assert.equal(asked, 2, "and asked no whois for it");
+});
+
+test("the probe key is checked at every request on a connection whose whois is kept", async (t) => {
+  let asked = 0;
+  const probeKey = "a".repeat(64);
+  const { probe } = await setup(t, { auth: { controlPlane, controlPlaneKey: probeKey, peers: [peer] }, whois: async () => { asked++; return controlPlane; } });
+  const agent = new HttpAgent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  assert.equal(await keptGet(probe.port, "/v1/jobs/x", agent, { authorization: `Bearer ${probeKey}` }), 404);
+  assert.equal(await keptGet(probe.port, "/v1/jobs/x", agent), 403, "no key, no route, though the connection is the control plane's");
+  assert.equal(await keptGet(probe.port, "/v1/jobs/x", agent, { authorization: `Bearer ${"b".repeat(64)}` }), 403);
+  assert.equal(await keptGet(probe.port, "/v1/jobs/x", agent, { authorization: `Bearer ${probeKey}` }), 404);
+  assert.equal(asked, 1);
 });
 
 test("the client's calls share a kept-alive connection, and it checks whois once for it", async (t) => {

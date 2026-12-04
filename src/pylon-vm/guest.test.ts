@@ -7,15 +7,27 @@ const sleeping = (cmd: string) => cmd.startsWith("sleep");
 const holdAll = (vm: Parameters<typeof direct>[0], timeoutMs: number) =>
 	Array.from({ length: 48 }, () => direct(vm, ["sleep", "600"], timeoutMs));
 
-test("a command that waits for a command slot past its budget fails as one that never got a slot, and never reaches the guest", async () => {
+const hang = () => performance.now() + 60_000;
+const settle = (until = hang()) => {
+	assert.ok(performance.now() < until, "60 s of real time only ends a hang");
+	return new Promise((resolve) => setImmediate(resolve));
+};
+
+test("a command that waits for a command slot past its budget fails as one that never got a slot, and never reaches the guest", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	const fake = fakeVm(undefined, undefined, sleeping);
 	const held = holdAll(fake.vm, 60000);
 	for (const command of held) void command.catch(() => {});
-	await assert.rejects(direct(fake.vm, ["true"], 0), (error: Error) => {
+	const refused = assert.rejects(direct(fake.vm, ["true"], 0), (error: Error) => {
 		assert.match(error.message, /^Guest command was not started: no command slot freed within 10000 ms/);
 		assert.doesNotMatch(error.message, /no answer/);
 		return true;
 	});
+	while (fake.commands.length < held.length) await settle();
+	t.mock.timers.tick(9999);
+	await settle();
+	t.mock.timers.tick(1);
+	await refused;
 	assert.equal(fake.commands.filter((cmd) => cmd === "true").length, 0);
 	fake.answer();
 	await Promise.allSettled(held);
@@ -39,8 +51,11 @@ for (const delayedAnswer of [false, true])
 				return result;
 			});
 		}
+		t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 		const stuck = holdAll(fake.vm, 0);
 		const later = direct(fake.vm, ["true"], 30000);
+		while (fake.commands.length < stuck.length) await settle();
+		t.mock.timers.tick(10000);
 		const outcomes = await Promise.allSettled(stuck);
 		for (const outcome of outcomes) assert.match(String((outcome as PromiseRejectedResult).reason), /got no answer within 10000 ms/);
 		assert.equal((await later).exitCode, 0, "the later command got a slot the killed ones gave back");
@@ -53,10 +68,9 @@ for (const delayedAnswer of [false, true])
 			setImmediate(() => answer.resolve());
 		}
 		// A later command needs any free slot, not necessarily this command's slot.
-		await t.waitFor(() => {
-			assert.ok(lines.some((line) => line.startsWith(`guest command ${named} answered and released its slot`)), `the log has its release:\n${lines.join("\n")}`);
-			assert.ok(lines.some((line) => new RegExp(`^guest command g\\d+ killed \\d+ guest processes of .*\\b${named}\\b`).test(line)), `the log has the kill:\n${lines.join("\n")}`);
-		}, { timeout: 60000 });
+		const logged = () => lines.some((line) => line.startsWith(`guest command ${named} answered and released its slot`))
+			&& lines.some((line) => new RegExp(`^guest command g\\d+ killed \\d+ guest processes of .*\\b${named}\\b`).test(line));
+		for (const until = hang(); !logged();) await settle(until).catch(() => assert.fail(`the log has neither its release nor the kill:\n${lines.join("\n")}`));
 	});
 
 test("a command that gets a slot late has only what is left of its deadline, and its error says it may still have run", async (t) => {

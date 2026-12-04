@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { Agent, request } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { TailnetNodeId } from "../../ids.ts";
-import { laptop as alice, testApi } from "../../test-support/api-kit.ts";
+import { alice, testApi } from "../../test-support/api-kit.ts";
 
 /** A GET on `agent`'s connections, which it keeps alive between requests. */
 function get(port: number, path: string, agent: Agent): Promise<number> {
@@ -71,7 +71,7 @@ test("a whois that fails is not kept, so the connection's next request asks agai
     whois: async () => {
       asked++;
       if (failing) throw new Error("tailscaled is restarting");
-      return alice;
+      return { id: alice, user: "alice@example.com", tags: [] };
     },
   });
   const agent = keptAlive(t);

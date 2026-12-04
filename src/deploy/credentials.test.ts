@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { access, appendFile, chmod, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, appendFile, chmod, mkdir, readFile, rename, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { parseConfig } from "../control/main.ts";
 import { harnessModels, openCredentials, requireModel } from "../control/harness/credentials.ts";
-import { claudeNames, harnessSignedIn, heldNames, provision, rotate, scripted, stores, system, type Answers, type FollowUp, type Host } from "./credentials.ts";
-import { agentKinds } from "../protocol/agent-kinds.ts";
+import { harnessSignedIn, heldNames, provision, rotate, scripted, stores, system, type Answers, type FollowUp, type Host } from "./credentials.ts";
 import { heldSecrets } from "../protocol/observations.ts";
-import { snapshot } from "../test-support/kit.ts";
+import { snapshot, tempDir } from "../test-support/kit.ts";
 
 const exec = promisify(execFile);
 const repo = resolve(import.meta.dirname, "../..");
@@ -30,8 +28,7 @@ const accepted = () => new Response(JSON.stringify({ login: "octo-person", id: 1
 
 /** A machine after the role installers ran, under a temporary directory: control.json and probe.json, and secrets.env from the example. */
 async function machine(t: TestContext, role: "control" | "node", scan = githubScan, github: (init: RequestInit) => Promise<Response> = async () => accepted()) {
-  const root = await mkdtemp(join(tmpdir(), "nexus-credentials-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await tempDir("nexus-credentials-", t);
   const at = (path: string) => join(root, path);
   const put = async (path: string, text: string, mode: number) => {
     await mkdir(dirname(at(path)), { recursive: true });
@@ -197,6 +194,18 @@ test("a rerun over credentials already in place asks nothing, runs nothing and c
   }
 });
 
+test("when control.json holds a GitHub App block, provision leaves it alone and never prompts for or adds github.tokenFile", async (t) => {
+  const m = await machine(t, "control");
+  const control = JSON.parse(await readFile(m.at("/etc/nexus/control.json"), "utf8")) as Record<string, unknown>;
+  const { callers: _c, deployers: _d, ...rest } = control;
+  await m.put("/etc/nexus/control.json", `${JSON.stringify({ ...rest, people: { "alice@example.com": "admin" }, github: { appId: "123", clientId: "Iv23liTest", installationId: 42, privateKeyFile: "/etc/nexus/github-app.pem" } })}\n`, 0o644);
+  const said: string[] = [];
+  const next = await provision("control", m.host, scripted({ NEXUS_GH_TOKEN: ghToken, NEXUS_GIT_KEY: "no" }), (line) => said.push(line));
+  assert.equal(next.has("watch"), false, "never asks setup.ts to write github.tokenFile alongside an App block");
+  assert.equal(await m.host.exists(stores.githubWatch.file), false);
+  assert.ok(said.includes("Left GitHub App configuration in /etc/nexus/control.json alone."));
+});
+
 test("a declined or unfinished PR watch is offered again on a rerun, with the GitHub token already in place and nothing rewritten", async (t) => {
   const m = await machine(t, "control");
   const rest = { NEXUS_HARNESS_LOGIN: "skip", NEXUS_CLAUDE_TOKEN: undefined, NEXUS_GIT_KEY: "no" };
@@ -247,8 +256,7 @@ test("a run that fails partway still says what the writes it made need", async (
 });
 
 test("root never follows a symlink when it sets a credential's owner and mode", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-credentials-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-credentials-", t);
   await writeFile(join(dir, "target"), "root's file\n", { mode: 0o600 });
   await symlink(join(dir, "target"), join(dir, "harness-credentials.json"));
   await assert.rejects(system.own(join(dir, "harness-credentials.json"), stores.harness), { code: "ELOOP" });
@@ -488,8 +496,4 @@ test("the harness is signed in when its credentials file holds a login, and a fi
     assert.equal(harnessSignedIn(JSON.stringify(file)), signedIn, JSON.stringify(file));
   }
   assert.throws(() => harnessSignedIn("{ not json"), SyntaxError);
-});
-
-test("claudeNames names the grants that sign Claude Code in, which the deployer reads without the protocol's zod", () => {
-  assert.deepEqual(agentKinds["claude-code"].signIn.grants.map((grant) => grant.name), [...claudeNames]);
 });

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { ports } from "../node-base/node-layout.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 
@@ -374,8 +374,7 @@ main --admit macbook`);
 });
 
 test("only root on a machine with a control plane mints a join token, from the control plane's release", async (t) => {
-  const prefix = await mkdtemp(join(tmpdir(), "nexus-mint-"));
-  t.after(() => rm(prefix, { recursive: true, force: true }));
+  const prefix = await tempDir("nexus-mint-", t);
   const mint = (m: Machine, more = "") => bash(`. "$1/deploy/install.sh"; ${stubs(m)} prefix=${prefix}
 node() { echo "node \${*//"$prefix"/<prefix>}" >&2; }
 main --join-token ${more}`);
@@ -426,7 +425,11 @@ main --check`);
   const ready = await bash(`. "$1/deploy/install.sh"; ${stubs(complete)} ${steps}
 main --check`);
   assert.equal(ready.code, 0, ready.stderr);
-  assert.equal(ready.stdout, "Every prerequisite holds. Nexus is not installed here yet. --check changed nothing.\n");
+  assert.equal(ready.stdout, [
+    "Every prerequisite holds. Nexus is not installed here yet. --check changed nothing.",
+    "Install it for yourself with sudo deploy/install.sh --admit <your Mac's tailnet name>, or as a shared install with sudo deploy/install.sh --person <your tailnet login>=admin.",
+    "",
+  ].join("\n"));
   assert.equal(ready.stderr, "");
 });
 
@@ -443,7 +446,11 @@ test("--check on an installed machine adds its units and what installed.ts finds
 installed_check() { echo "installed_check \${*//$repo/.}" >&2; }
 main --check`);
   assert.equal(healthy.code, 0, healthy.stderr);
-  assert.equal(healthy.stdout, "Every prerequisite holds, and the installed control probe role(s) run as they should. --check changed nothing.\n");
+  assert.equal(healthy.stdout, [
+    "Every prerequisite holds, and the installed control probe role(s) run as they should. --check changed nothing.",
+    "On a shared install, add a person or change one's role or pylon cap with sudo deploy/install.sh --person <tailnet login>=engineer[:<cap>], and take one out with --remove-person <tailnet login>.",
+    "",
+  ].join("\n"));
   const units = { ...installed.units, "nexus-control.service": "inactive", "nexus-backup.service": "failed", "nexus-deployer.service": "inactive" };
   const run = await bash(`. "$1/deploy/install.sh"; ${stubs({ ...installed, units })} ${steps}
 installed_check() { printf -- '- /opt/nexus/current runs %s, and the desired release is %s.\\n    nexus release says where the deploy stands\\0' "$(printf 'a%.0s' {1..40})" "$(printf 'b%.0s' {1..40})"; printf -- '- /etc/nexus/probe.json: invalid.\\n    Correct it\\0'; }
@@ -469,8 +476,7 @@ main --check`);
 });
 
 test("--check runs src/deploy/installed.ts on the prefix and config directory, and says how to see why when it fails", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-check-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-check-", t);
   await mkdir(join(dir, "opt/deployer/roles"), { recursive: true });
   await writeFile(join(dir, "opt/deployer/roles/probe"), "");
   await mkdir(join(dir, "etc"));
@@ -495,8 +501,7 @@ main --check`);
 });
 
 test("every listener on a port is named, so a foreign one beside Nexus's own is a miss", async (t) => {
-  const proc = await mkdtemp(join(tmpdir(), "nexus-proc-"));
-  t.after(() => rm(proc, { recursive: true, force: true }));
+  const proc = await tempDir("nexus-proc-", t);
   await mkdir(join(proc, "11"));
   await writeFile(join(proc, "11/cgroup"), "0::/system.slice/nexus-control.service\n");
   await mkdir(join(proc, "22"));

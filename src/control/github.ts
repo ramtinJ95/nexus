@@ -1,3 +1,5 @@
+import type { People } from "./people.ts";
+
 export interface PullRequest {
   /** owner/repository. */
   repo: string;
@@ -48,6 +50,12 @@ export interface GitHub {
   change(repo: string, base: string, head: string): Promise<ChangedFile[] | null>;
   /** Whether branch `base` has commits that commit `head` lacks, so a merge of `head` would land a combination no check ran. */
   behind(repo: string, base: string, head: string): Promise<boolean>;
+  /** Adds the label `name` to the PR, creating it in the repository first if it has none. Adding it twice is harmless. */
+  label(repo: string, number: number, name: string): Promise<LabelResult>;
+  has(repo: string, commit: string, path: string): Promise<boolean>;
+}
+/** The writes a landing makes, which only a solo install's control plane holds. */
+export interface GitHubLanding {
   /**
    * Merges the PR's base into its branch while its head is still `head`, as GitHub's "Update branch" does. False when
    * GitHub refuses, as for a conflict.
@@ -55,16 +63,13 @@ export interface GitHub {
   update(repo: string, number: number, head: string): Promise<boolean>;
   /** Squash-merges only while the PR's head is still `head`, so it never merges a commit nobody reviewed. */
   merge(repo: string, number: number, head: string): Promise<MergeResult>;
-  /** Adds the label `name` to the PR, creating it in the repository first if it has none. Adding it twice is harmless. */
-  label(repo: string, number: number, name: string): Promise<LabelResult>;
-  has(repo: string, commit: string, path: string): Promise<boolean>;
 }
 
 /**
  * What GitHub last said of the client's token: `refused` for a 401, which an expired or revoked token gets, and
  * otherwise when it expires, as GitHub's github-authentication-token-expiration header gives it, null without one.
  */
-export type TokenAnswer = { kind: "refused" } | { kind: "accepted"; expiresAt: string | null };
+export type TokenAnswer = { kind: "refused"; source?: "app" } | { kind: "accepted"; expiresAt: string | null; source?: "app" };
 
 /** How old the token's last answer may be before `token()` asks GitHub again. */
 const tokenAnswerMaxAgeMs = 60 * 60_000;
@@ -83,17 +88,31 @@ interface Status { id: number; context: string; state: string; target_url: strin
 interface FileEntry { filename: string; previous_filename?: string; patch?: string }
 const changedFile = (f: FileEntry): ChangedFile => ({ path: f.filename, previous: f.previous_filename ?? null, patch: f.patch ?? "" });
 
+export const githubApiHeaders = (token: string, extra?: Record<string, string>): Record<string, string> => ({
+  Authorization: `Bearer ${token}`,
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+  ...extra,
+});
+
+// A token that cannot write gets 403, or 404 for a repository it may only read through a fine-grained grant.
+export const githubDeniedStatus = (status: number) => status === 401 || status === 403 || status === 404;
+
 /**
  * Each resource has its own ETag: a PR's ETag says nothing about its checks or comments. The cache keeps the resources
  * read most recently, and drops a PR's commit resources once its head moves, since nothing reads them again.
  */
-export function githubClient(token: string, request: typeof fetch = fetch, clock: () => number = Date.now): GitHub & { token(): Promise<TokenAnswer> } {
+export function githubClient(
+  token: string | (() => Promise<string>),
+  request: typeof fetch = fetch,
+  clock: () => number = Date.now,
+  tokenStatus?: () => Promise<TokenAnswer>,
+): GitHub & GitHubLanding & { token(): Promise<TokenAnswer> } {
   let answer: { at: number; value: TokenAnswer } | null = null;
   const cache = new Map<string, { etag: string | null; value: unknown; next: string | null }>();
   /** Each open PR's head at its last read, by repository and number. */
   const heads = new Map<string, string>();
   let retryAt = 0;
-  const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
   function limited(response: Response) {
     const retryAfter = response.headers.get("retry-after");
     const exhausted = response.headers.get("x-ratelimit-remaining") === "0";
@@ -110,8 +129,9 @@ export function githubClient(token: string, request: typeof fetch = fetch, clock
   /** No request goes out while a rate limit lasts, and none follows a redirect away from GitHub. */
   async function call(path: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) {
     if (clock() < retryAt) throw Object.assign(new Error("GitHub is waiting for its rate limit"), { code: "rate-limited" });
-    const response = await request(`https://api.github.com${path}`, { ...init, headers: { ...headers, ...init.headers }, signal: AbortSignal.timeout(30_000), redirect: "error" });
-    noteToken(response);
+    const bearer = typeof token === "string" ? token : await token();
+    const response = await request(`https://api.github.com${path}`, { ...init, headers: githubApiHeaders(bearer, init.headers), signal: AbortSignal.timeout(30_000), redirect: "error" });
+    if (tokenStatus === undefined) noteToken(response);
     return response;
   }
   // A 304 or an error other than 401 may leave the header out, so only a 2xx without it says the token has no expiry.
@@ -153,8 +173,7 @@ export function githubClient(token: string, request: typeof fetch = fetch, clock
     if (!response.ok && limited(response)) throw new Error(`GitHub ${what}: HTTP ${response.status}`);
     return { response, reply, message: `GitHub answered ${response.status}${typeof reply.message === "string" ? `: ${reply.message.slice(0, 500)}` : ""}` };
   }
-  // A token that cannot write gets 403, or 404 for a repository it may only read through a fine-grained grant.
-  const denies = (response: Response) => response.status === 401 || response.status === 403 || response.status === 404;
+  const denies = (response: Response) => githubDeniedStatus(response.status);
   async function list<T>(path: string, key?: string): Promise<T[]> {
     const all: T[] = [];
     let next: string | null = `${path}${path.includes("?") ? "&" : "?"}per_page=100`;
@@ -168,6 +187,7 @@ export function githubClient(token: string, request: typeof fetch = fetch, clock
   return {
     /** The token's last answer, asking GitHub's rate limit, which costs none of it, when no call had one in the last hour. */
     async token() {
+      if (tokenStatus !== undefined) return tokenStatus();
       if (answer === null || clock() - answer.at >= tokenAnswerMaxAgeMs) {
         try {
           const response = await call("/rate_limit");
@@ -271,4 +291,17 @@ export function githubClient(token: string, request: typeof fetch = fetch, clock
       throw new Error(`GitHub contents: HTTP ${response.status}`);
     },
   };
+}
+
+/**
+ * The control plane's client, and apart from it the writes a landing makes. A shared install keeps no landing, so
+ * nothing the control plane hands its passes or routes can merge or update a branch.
+ */
+export function controlGitHub(
+  token: string | (() => Promise<string>),
+  people: People,
+  tokenStatus?: () => Promise<TokenAnswer>,
+): { github: GitHub & { token(): Promise<TokenAnswer> }; landing: GitHubLanding | null } {
+  const { update, merge, ...github } = githubClient(token, fetch, Date.now, tokenStatus);
+  return { github, landing: people.shared ? null : { update, merge } };
 }

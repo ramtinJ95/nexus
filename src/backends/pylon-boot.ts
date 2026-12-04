@@ -4,13 +4,16 @@
  * controller (src/pylon-vm/runtime.ts), which runs each as root, and the Docker double runs them in its container.
  */
 import { shellQuote as q } from "../shell.ts";
-import { asUser, coreStartMs, ensureCore } from "../guest-contract.ts";
+import { asUser, coreStartMs, ensureCore, hookFailsBoot } from "../guest-contract.ts";
 import { JobFailure } from "../protocol/jobs.ts";
 import type { PylonId } from "../ids.ts";
-import type { BootInputs, CloneRepo, RepoInit } from "../protocol/spawn.ts";
+import { ownerBoot, type BootInputs, type CloneRepo, type OverlayFile, type RepoInit } from "../protocol/spawn.ts";
 import type { TemplateBuildInputs } from "../protocol/images.ts";
 import { agentKinds, sessionHarnessSchema, type SessionHarness } from "../protocol/agent-kinds.ts";
 import { launchers } from "../probe/guest/launchers.ts";
+import { ownerOnlyNames } from "../protocol/secret-grants.ts";
+import { bundleParts, needsOwnerSetupKeep, ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
+import type { ArtifactDirectory } from "../image/artifacts.ts";
 import { bakedDotfilesDir, checkoutDir, dotfilesDir, home, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 
 /** A login shell as `user`, in `cwd`, as one command string. Both backends run boot commands, and the fork its guest commands, as root. */
@@ -47,26 +50,37 @@ function dotfilesPull(dotfiles: BootInputs["dotfiles"]): string {
 const coreStart = `if ${ensureCore}; then echo 'herdr-core: running'; else echo 'herdr-core: did not start within ${coreStartMs / 1000} s'; fi`;
 
 /**
- * Steps that run one after another in one login shell as user, each in a subshell of its own. A failure is one line
- * and the next step runs, also under a login profile that sets errexit, and the hook exits with the last such
- * failure's code.
+ * Steps that run one after another in one login shell as user, each in a subshell of its own. A step that exits
+ * hookFailsBoot ends the hook at once with that exit, after the line that says why, as a hook of its own would fail the
+ * boot. Any other failure is one line and the next step runs, also under a login profile that sets errexit, and the
+ * hook exits with the last such failure's code.
  */
 function inOrder(steps: readonly { what: string; script: string }[]): string {
   return asUserIn(["set +e", "rc=0", ...steps.map(({ what, script }) =>
-    `(${script}\n); s=$?; if test $s -ne 0; then echo ${q(`${what}: exited`)} "$s"; rc=$s; fi`), "exit $rc"].join("\n"), home);
+    `(${script}\n); s=$?; if test $s -eq ${hookFailsBoot}; then exit $s; elif test $s -ne 0; then echo ${q(`${what}: exited`)} "$s"; rc=$s; fi`), "exit $rc"].join("\n"), home);
 }
 
 /**
- * Every boot's hooks, in order. The agents' logins follow the dotfiles pull, whose install may replace their files,
- * then the git identity, and the core starts last, so its terminals get what they set. Those steps after the pull are
- * one hook, the last, which spares the boot a guest command and a login shell for each, and none of which a template
- * boot's checkout reads, so the controller runs that checkout beside it (src/pylon-vm/runtime.ts).
+ * Every boot's hooks, in order. A copy of the image's own settings and plugin records is kept before the dotfiles pull,
+ * when the owner synced a settings.json or a bundle, and the owner's setup follows the pull, so theirs wins over the
+ * layer's. The agents' logins follow both, whose files may replace theirs, then the git identity, and the core starts
+ * last, so its terminals get what they set. Those steps after the pull are one hook, the last, which spares the boot a
+ * guest command and a login shell for each, and none of which a template boot's checkout reads, so the controller runs
+ * that checkout beside it (src/pylon-vm/runtime.ts).
  */
-export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network">): string[] {
-  const granted = (harness: SessionHarness) => agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name)) ?? false;
+export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network" | "ownerSetup">): string[] {
+  const granted = (harness: SessionHarness) =>
+    agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name && (s.owner !== true || agentKinds[harness].shared))) ?? false;
+  // On a shared install only the owner's own secrets fill `${NAME}` references; on a solo install, where every grant is
+  // the project's (none marked `owner`), project grants satisfy them too. Login grants (`ownerOnlyNames`) never do.
+  const shared = ownerBoot(boot);
+  const ownSecrets = boot.network.secrets.flatMap((grant) => (!shared || grant.owner === true) && !ownerOnlyNames.includes(grant.name) ? [grant.name] : []);
+  const owner = boot.ownerSetup;
   return [
+    ...owner !== undefined && needsOwnerSetupKeep(owner) ? [asUserIn(ownerSetupKeep(), home)] : [],
     dotfilesPull(boot.dotfiles),
     inOrder([
+      ...owner === undefined ? [] : [{ what: "own setup", script: ownerSetupHook(owner, ownSecrets) }],
       ...sessionHarnessSchema.options.flatMap((harness) => {
         const login = launchers[harness]?.login;
         return login !== undefined && granted(harness) ? [{ what: `${harness} login`, script: login }] : [];
@@ -75,6 +89,20 @@ export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "n
       { what: "herdr-core", script: coreStart },
     ]),
   ];
+}
+
+/**
+ * The parts of the owner's bundle that a boot writes before its hooks, from the node's artifact store `store`, which
+ * `where` names. A first boot (`first`) on a node that lacks the bundle fails, naming it. Any other boot on such a node
+ * is handed none, and its hook applies the copy the pylon's disk unpacked.
+ */
+export async function ownerBundleParts(boot: Pick<BootInputs, "ownerSetup">, store: Pick<ArtifactDirectory, "readBundle"> | null, first: boolean, where: string): Promise<OverlayFile[]> {
+  const bundle = boot.ownerSetup?.bundle;
+  if (bundle === undefined) return [];
+  const archive = store === null ? null : await store.readBundle(bundle.id);
+  if (archive !== null) return bundleParts(bundle.id, archive);
+  if (first) throw new JobFailure("artifact-missing", `bundle ${bundle.id} of ${boot.ownerSetup!.person} is not in ${where}`);
+  return [];
 }
 
 /**

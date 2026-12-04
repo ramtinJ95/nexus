@@ -5,7 +5,7 @@ import type { CleanupQuestion } from "./questions.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
-import type { ServerDetail, ThreadDetail, ThreadNeed } from "./wire.ts";
+import type { ServerDetail, ThreadNeed } from "./wire.ts";
 import { personNeeds } from "./work-model.ts";
 import { isOpenStatus } from "./reconcile.ts";
 

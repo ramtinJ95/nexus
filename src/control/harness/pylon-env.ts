@@ -12,7 +12,7 @@ import type { ProbeClient } from "../../protocol/client.ts";
 import type { BridgeTarget } from "./bridge.ts";
 import { readThread } from "./thread-doc.ts";
 
-export type ProbeAddress = Omit<BridgeTarget, "tailscaled">;
+export type ProbeAddress = Omit<BridgeTarget, "tailscaled" | "probeKeyFile">;
 
 export interface PylonLocator<P = Pick<ProbeClient, "stream">> {
   /** Resolves once the pylon runs, with its probe's address and the control plane's client for it. Rejects at the locator's deadline. */
@@ -28,7 +28,7 @@ export interface PylonEnvs {
 
 const bridge = join(import.meta.dirname, "bridge.ts");
 
-export function pylonEnvs(locator: PylonLocator, options: { tailscaled: string; log(message: string): void }): PylonEnvs {
+export function pylonEnvs(locator: PylonLocator, options: { tailscaled: string; probeKeyFile?: string | undefined; log(message: string): void }): PylonEnvs {
   const connections = new Map<PylonId, Connection>();
 
   function connection(pylonId: PylonId): Connection {
@@ -38,7 +38,7 @@ export function pylonEnvs(locator: PylonLocator, options: { tailscaled: string; 
       // pi-env's own 60 s start timeout only begins once this resolves.
       command: async () => {
         const { address } = await locator.awaitRunning(pylonId);
-        const target: BridgeTarget = { ...address, tailscaled: options.tailscaled };
+        const target: BridgeTarget = { ...address, tailscaled: options.tailscaled, ...(options.probeKeyFile === undefined ? {} : { probeKeyFile: options.probeKeyFile }) };
         return [process.execPath, bridge, JSON.stringify(target), pylonId];
       },
       onLog: (text) => options.log(`${pylonId} pi-env: ${text.trimEnd()}`),

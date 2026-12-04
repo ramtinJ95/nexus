@@ -190,7 +190,7 @@ test("--help or -h after a command prints its lines of nexus --help and exits 0 
     + "    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer on Claude Opus 5.5 for the PRs the rule names\n"
     + "    [--rules-file PATH|- | --clear-rules]   the standing rules from a file, or - for stdin, or none\n");
   assert.equal((await s.nexus(["retry", "-h"])).stdout, "  nexus abort|retry|retry-pylon|wake <thread>\n");
-  assert.equal((await s.nexus(["session", "open", "--help"])).stdout, "  nexus session open <thread> [--harness claude-code|pi|shell] [--title T]\n");
+  assert.equal((await s.nexus(["session", "open", "--help"])).stdout, "  nexus session open <thread> [--harness claude-code|pi|codex|shell] [--title T]\n");
   const show = await s.nexus(["show", "--help"]);
   assert.deepEqual([show.code, show.stdout], [0, "  nexus show <thread>                          a thread with its pylon, sessions, previews and outputs\n    thread show <thread> is the same\n"], "help needs no thread");
   assert.deepEqual(s.proxy.connects, [], "no help run sent a request");
@@ -331,9 +331,8 @@ test("each failure has its own exit code, and with --json its error is one JSON 
 test("the URL and the proxy come from the flags, then the environment, then the config file", async (t) => {
   const s = await setup(t);
   const unset = { NEXUS_URL: "", NEXUS_SOCKS: "" };
-  // A GET tries a refused port again for 15 s, and a freed port may be another test's server by then. Port 1 is
-  // privileged, so no test can listen on it.
-  const dead = "http://127.0.0.1:1";
+  // A name that does not resolve fails at once, where a refused port is tried again for 15 s.
+  const dead = "http://a..b:7470";
   const config = join(s.home, ".config", "nexus", "cli.json");
   const none = await s.nexus(["projects"], unset);
   assert.deepEqual([none.code, none.stderr], [64, "nexus: no control plane is set. Run nexus connect <host> with its tailnet name, or give --url or NEXUS_URL\n"], "no URL is built in");

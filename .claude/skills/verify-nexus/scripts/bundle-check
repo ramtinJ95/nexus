@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# The live box of docs/multiplayer-plan.md's mp-20 on the stack's Docker backend. alice syncs a scratch home whose
+# Claude Code has one plugin the stack's image lacks, hello-bundle@alice-verify, which brings hooks, and one skill. alice
+# and bob each start a thread on spoon. Claude Code from the machine that runs this, NEXUS_VERIFY_CLAUDE or `claude` on
+# PATH resolved to its real file, is copied into both containers, and its `claude plugin list --json`, run as user, lists
+# the plugin installed and enabled in alice's pylon and not in bob's. The steps on disk each say what failed: alice's
+# sync prints a bundle ID, her container's log has the unpack line and bob's has none, her installed_plugins.json,
+# known_marketplaces.json and settings.json's enabledPlugins name the plugin and bob's do not, her skill is in place and
+# his is not, and her settings.json keeps the hooks the image's own copy has. The stack's image is not changed, and may
+# have neither the image's marketplaces nor Nexus's hooks. It downloads nothing. Exits 0 only if every step passed.
+set -euo pipefail
+V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
+base="$(cd "$(dirname "$0")/../../../.." && pwd)/.verify/nexus"
+fail() { echo "bundle check: $*" >&2; exit 1; }
+failed=0
+step() { if eval "$2"; then echo "ok: $1"; else echo "bundle check: $1 failed" >&2; failed=1; fi; }
+
+claude="${NEXUS_VERIFY_CLAUDE:-}"
+if [ -z "$claude" ] && command -v claude >/dev/null; then claude=$(readlink -f "$(command -v claude)"); fi
+[ -n "$claude" ] && [ -x "$claude" ] || fail "it needs Claude Code to read each pylon's plugins: set NEXUS_VERIFY_CLAUDE to its executable, or put claude on PATH. It downloads none"
+echo "Claude Code: $claude ($("$claude" --version 2>/dev/null || echo "version unknown"))"
+
+home=$(mktemp -d)
+trap '"$V" down >&2 || true; rm -rf "$home"' EXIT
+plugin="$home/.claude/plugins/cache/alice-verify/hello-bundle/1.0.0"
+mkdir -p "$plugin/.claude-plugin" "$plugin/hooks" "$plugin/bin" "$home/.claude/skills/alice-verify-notes"
+printf '{"name": "hello-bundle", "version": "1.0.0", "description": "a plugin of alice'"'"'s own, which the stack'"'"'s image lacks"}\n' > "$plugin/.claude-plugin/plugin.json"
+# shellcheck disable=SC2016
+printf '{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/hello"}]}]}}\n' > "$plugin/hooks/hooks.json"
+printf '#!/bin/sh\necho hello from alice'"'"'s bundle\n' > "$plugin/bin/hello"
+chmod 755 "$plugin/bin/hello"
+printf -- '---\nname: alice-verify-notes\ndescription: alice'"'"'s own skill\n---\n\nTake notes.\n' > "$home/.claude/skills/alice-verify-notes/SKILL.md"
+jq -n --arg path "$plugin" '{version: 2, plugins: {"hello-bundle@alice-verify": [{scope: "user", installPath: $path, version: "1.0.0", installedAt: "2026-11-01T00:00:00.000Z", lastUpdated: "2026-11-01T00:00:00.000Z"}]}}' > "$home/.claude/plugins/installed_plugins.json"
+printf '{"enabledPlugins": {"hello-bundle@alice-verify": true}}\n' > "$home/.claude/settings.json"
+
+NEXUS_VERIFY_PEOPLE=1 "$V" up
+run=$(cat "$base/current")
+as() { [ "$1" = bob ] && echo "--as bob" || true; }
+for who in alice bob; do
+  # shellcheck disable=SC2046
+  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "bundle-login-claude-$who" $(as "$who") -- login claude >/dev/null
+  # shellcheck disable=SC2046
+  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "bundle-login-github-$who" $(as "$who") -- login github >/dev/null
+done
+
+synced=$(HOME="$home" "$V" cli bundle-sync-alice -- setup sync)
+echo "alice's sync:"
+sed 's/^/  /' <<< "$synced"
+id=$(grep -o 'in bundle bnd-[0-9a-f]\{12\}' <<< "$synced" | awk '{ print $3 }' || true)
+[ -n "$id" ] || fail "alice's sync printed no bundle ID"
+step "alice's sync prints bundle $id" true
+step "alice's sync says her plugin brings hooks" 'grep -qF "claude plugin hello-bundle@alice-verify 1.0.0, brings hooks" <<< "$synced"'
+archive="$base/runs/$run/setups/alice%40example.com.bundles/$id.json.gz"
+step "the control plane keeps her bundle at $archive, mode 600" '[ "$(stat -c %a "$archive" 2>/dev/null)" = 600 ]'
+
+declare -A thread
+for who in alice bob; do
+  # shellcheck disable=SC2046
+  thread[$who]=$("$V" cli "bundle-start-$who" $(as "$who") -- start --project spoon --claude "bundle check: $who's" --json | jq -r .id)
+  echo "$who started ${thread[$who]}"
+done
+running() {
+  local s=""
+  for _ in $(seq 300); do
+    s=$("$V" cli "bundle-show-$1" -- show "${thread[$1]}" --json | jq -r .pylon.actualState)
+    [ "$s" = running ] && return 0
+    sleep 2
+  done
+  fail "$1's pylon is $s, not running"
+}
+running alice
+running bob
+
+declare -A logged
+for who in alice bob; do
+  logged[$who]=$(docker logs "pylon-${thread[$who]}" 2>&1 | grep -o "own setup: .*" || true)
+  echo "$who's boot log: ${logged[$who]:-no own setup line}"
+done
+step "alice's container log has the unpack of her bundle" 'grep -qx "own setup: unpacked bundle $id of alice@example.com ([0-9]* files) in [0-9]* ms" <<< "${logged[alice]}"'
+step "bob's container log has no own setup line" '[ -z "${logged[bob]}" ]'
+
+# Docker execs run as root, and each file is read as a pylon's user would find it, `{}` when it is absent.
+read_json() { docker exec "pylon-${thread[$1]}" sh -c "cat '$2' 2>/dev/null || echo '{}'"; }
+declare -A installed known settings
+for who in alice bob; do
+  installed[$who]=$(read_json "$who" /home/user/.claude/plugins/installed_plugins.json)
+  known[$who]=$(read_json "$who" /home/user/.claude/plugins/known_marketplaces.json)
+  settings[$who]=$(read_json "$who" /home/user/.claude/settings.json)
+done
+at="/home/user/.nexus/own/bundle/$id/plugins/alice-verify"
+echo "alice's installed_plugins.json: $(jq -c '.plugins | map_values(map(.installPath))' <<< "${installed[alice]}")"
+echo "alice's known_marketplaces.json: $(jq -c 'map_values(.installLocation)' <<< "${known[alice]}")"
+echo "alice's settings.json enabledPlugins: $(jq -c '.enabledPlugins' <<< "${settings[alice]}")"
+step "alice's installed_plugins.json installs the plugin from her unpacked bundle" 'jq -e --arg at "$at/hello-bundle" ".plugins[\"hello-bundle@alice-verify\"][0].installPath == \$at" <<< "${installed[alice]}" >/dev/null'
+step "alice's known_marketplaces.json knows alice-verify at her unpacked bundle" 'jq -e --arg at "$at" ".\"alice-verify\".installLocation == \$at and .\"alice-verify\".source.path == \$at" <<< "${known[alice]}" >/dev/null'
+step "alice's settings.json enables the plugin" 'jq -e ".enabledPlugins[\"hello-bundle@alice-verify\"] == true" <<< "${settings[alice]}" >/dev/null'
+step "bob's installed_plugins.json, known_marketplaces.json and settings.json name no plugin of alice's" '! grep -q "alice-verify" <<< "${installed[bob]}${known[bob]}${settings[bob]}"'
+skills=$(for who in alice bob; do docker exec "pylon-${thread[$who]}" sh -c "test -f /home/user/.claude/skills/alice-verify-notes/SKILL.md && echo $who" || true; done)
+step "alice's skill is in her ~/.claude/skills and not in bob's" '[ "$skills" = alice ]'
+
+image_hooks=$(docker exec "pylon-${thread[alice]}" sh -c "cat /home/user/.nexus/own/image/settings.json" | jq -c '.hooks // null')
+echo "the hooks of the image's own settings.json, kept before alice's first boot: $image_hooks"
+[ "$image_hooks" != null ] || echo "note: the stack's image has no hooks in ~/.claude/settings.json, so this run shows only that her bundle added none there; owner-setup.test.ts shows Nexus's own surviving the unpack"
+step "alice's settings.json keeps the image's hooks, and her plugin's stay in its hooks/hooks.json" '[ "$(jq -c ".hooks // null" <<< "${settings[alice]}")" = "$image_hooks" ] && [ "$(jq -c ".hooks // null" <<< "${settings[bob]}")" = "$image_hooks" ] && docker exec "pylon-${thread[alice]}" test -f "$at/hello-bundle/hooks/hooks.json"'
+
+declare -A listed
+for who in alice bob; do
+  docker cp "$claude" "pylon-${thread[$who]}:/usr/local/bin/claude-verify" >/dev/null
+  listed[$who]=$(docker exec --user user --env HOME=/home/user --env DISABLE_AUTOUPDATER=1 --env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 --workdir /home/user \
+    "pylon-${thread[$who]}" timeout 120 /usr/local/bin/claude-verify plugin list --json)
+  echo "$who's claude plugin list --json: $(jq -c 'map({id, enabled})' <<< "${listed[$who]}")"
+done
+step "Claude Code in alice's pylon lists hello-bundle@alice-verify installed and enabled" 'jq -e "any(.[]; .id == \"hello-bundle@alice-verify\" and .enabled == true)" <<< "${listed[alice]}" >/dev/null'
+step "Claude Code in bob's pylon does not list it" 'jq -e "all(.[]; .id != \"hello-bundle@alice-verify\")" <<< "${listed[bob]}" >/dev/null'
+
+[ "$failed" = 0 ] || fail "a step above failed, on run $run"
+echo "bundle check (Docker): alice's pylon alone booted with bundle $id, whose plugin Claude Code lists installed and enabled there and not in bob's, on run $run"

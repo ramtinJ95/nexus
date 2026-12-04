@@ -14,12 +14,12 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { retryable } from "../protocol/jobs.ts";
 import { heldSecrets, logTailBounds } from "../protocol/observations.ts";
-import type { ArtifactId, CheckpointId, JobId, LiveHash, NodeName, PylonId } from "../ids.ts";
+import { isBundleId, type ArtifactId, type CheckpointId, type JobId, type LiveHash, type NodeName, type Person, type PylonId } from "../ids.ts";
 import type { Job, JobEnvelope, JobErrorCode, JobStatus } from "../protocol/jobs.ts";
 import type {
   TerminalStatus, NodeObservation, PausedSession, ProbeEvent, PylonObservation, RunningFacts, SessionFact,
 } from "../protocol/observations.ts";
-import { requiredArtifacts, type BootInputs, type LiveSpec, type PylonSource } from "../protocol/spawn.ts";
+import { nodeGrants, requiredArtifacts, type BootInputs, type LiveSpec, type PylonSource } from "../protocol/spawn.ts";
 import { harnessNamed, type SessionHarness } from "../protocol/agent-kinds.ts";
 
 export type ThreadStatus = "active" | "idle" | "archived" | "deleted";
@@ -38,6 +38,11 @@ export interface ActivityFacts {
   agentTurnRunning: boolean; // the pi-durable turn for this thread, known locally
   lastAgentActivityAt: number; // pi-durable turns, Claude hooks and other observed sessions in `working`
   lastHumanActivityAt: number; // messages, attached terminals, preview hits, dashboard opens
+  /**
+   * Its pylon was made and has never booted, as a start that waits for room or for its owner's cap. Its thread wants it
+   * until it boots, however long that takes with no one active, and the idle rules apply once it has.
+   */
+  awaitingFirstBoot?: boolean;
 }
 
 /**
@@ -61,8 +66,8 @@ export interface ArchiveFacts {
   usageUnread?: string;
 }
 
-/** Amp's numbers. */
-export const idlePolicy = { agentIdleMs: 5 * 60_000, humanIdleMs: 20 * 60_000 } as const;
+/** Idle pause thresholds: 5 minutes after agent activity, 10 minutes after human activity. */
+export const idlePolicy = { agentIdleMs: 5 * 60_000, humanIdleMs: 10 * 60_000 } as const;
 /** How long an archived thread keeps its pylon's disk at least. */
 export const archivedDiskMs = 24 * 60 * 60_000;
 /** An archive's usage not read this long after its archive, a day past its disk's 24 hours, will not be read on its own. */
@@ -103,6 +108,7 @@ export function desiredPhase(a: ActivityFacts & ArchiveFacts, now: number): Desi
     return a.archivedAt !== undefined && now - a.archivedAt >= archivedDiskMs && diskKept(a) === null ? "deleted"
       : a.readingUsage === true ? "reading" : "paused";
   }
+  if (a.awaitingFirstBoot === true) return "running";
   // A preview hit on a paused pylon updates lastHumanActivityAt, which is what wakes it.
   const busy = a.agentTurnRunning || (a.sessionActiveUntil ?? 0) > now || (a.awaitedUntil ?? 0) > now
     || now - a.lastAgentActivityAt < idlePolicy.agentIdleMs
@@ -253,19 +259,23 @@ const planRules: readonly Rule[] = [
   // A running VM ignores its boot inputs, so it needs no artifacts, even after its template is collected.
   (i) => {
     if (i.observed !== "absent" && i.observed.phase === "running") return null;
-    const missing = requiredArtifacts({ ...i.boot, source: bootSource(i) }).find((id) => !i.nodeArtifacts.has(id));
+    // A start, or a move, put the owner's bundle on the node, which the backend checks, and a node's observation may list
+    // it only later. A bundle no other node holds is left to that check, and one another node holds is fetched from it.
+    const missing = requiredArtifacts({ ...i.boot, source: bootSource(i) }).find((id) => !i.nodeArtifacts.has(id) && (!isBundleId(id) || i.holders(id).length > 0));
     if (missing === undefined) return null;
     const from = i.holders(missing)[0];
     if (from === undefined) return fail("artifact-missing", `no online node holds ${missing}`);
-    return submit({ kind: "fetch-artifact", artifact: missing, from, sha256: i.artifactSha256(missing) });
+    const sha256 = isBundleId(missing) ? i.boot.ownerSetup!.bundle!.sha256 : i.artifactSha256(missing);
+    return submit({ kind: "fetch-artifact", artifact: missing, from, sha256 });
   },
   // 7c. A pylon woken for reading needs nothing of `live`, and its probe reports no liveHash for a spawn that did not
   // bring the sessions back, so the spawn once its thread runs again brings them back.
   ({ observed: o, liveHash, desired }) => o !== "absent" && o.phase === "running" && (o.liveHash === liveHash || desired === "reading") ? done : null,
   // 7d. A probe older than a held secret fails the spawn for good, as in a deploy that upgrades the control plane first,
   // and one that has not been handed it yet, as after a restart, would boot a pylon whose first requests are refused.
+  // An owner's grant of the same name is handed for its one pylon, never to the node, so it holds no boot.
   (i) => {
-    const missing = i.boot.network.secrets.find((s) => heldSecrets.includes(s.name) && !i.nodeSecrets.has(s.name));
+    const missing = nodeGrants(i.boot).find((s) => heldSecrets.includes(s.name) && !i.nodeSecrets.has(s.name));
     return missing === undefined ? null : held("held-secret", secretNotHandedOver(i.node, missing.name));
   },
   // 7e. A boot or a wake never commits more memory than its node has. It waits, with no attempt counted, until a pause or a delete frees it.
@@ -380,6 +390,12 @@ export type SessionRow = { id: string; harness: SessionHarness; harnessSessionId
   | { state: "paused"; terminal: string | null; status: null; message: null }
   | { state: "failed"; terminal: string | null; status: null; message: string });
 
+/** Whether a preview hit by `login` on a pylon counts as human activity on its thread. */
+export type PreviewHitter = (pylonId: PylonId, login: string | null) => boolean;
+/** A solo install's operator owns every thread, so every hit counts. A shared install counts its thread's owner's hits alone. */
+export const previewHitter = (people: { shared: boolean }, ownerOf: (pylonId: PylonId) => Person | undefined): PreviewHitter =>
+  people.shared ? (pylonId, login) => login !== null && login === ownerOf(pylonId) : () => true;
+
 /**
  * `node` is the probe the event came from. `known` maps each registry pylon on that node the pass would tick to the
  * last observation ingested for it, or "absent". A deleted or archived thread's pylon that the node neither lists nor
@@ -407,13 +423,15 @@ export type SessionRow = { id: string; harness: SessionHarness; harnessSessionId
  * - A working session is agent activity, unless its harness's hooks report its activity, as Claude Code's do. One of a
  *   harness this build does not know counts. An attached client is human activity. Both are at `now`, the time the
  *   control plane received the event. A preview hit is human activity at its own time.
+ * - A preview hit counts only when `counts` says its login may keep the pylon awake: on a shared install only its
+ *   thread's owner's, as previewHitter builds it, so a teammate browsing a preview leaves the idle clock alone.
  * - A stopped or broken pylon newly marked wakeAfterBoot is agent activity at `now`: the node's shutdown paused it while
  *   it ran, so it runs again for agentIdleMs, resumed from that checkpoint, and then sleeps under the idle policy. An
  *   archived thread ignores activity, so its pylon stays paused. Agent, not human, because a boot is not a person, and
  *   human activity says someone works on the thread. A marked pylon in `unlisted` counts again, so a control plane
  *   that stopped between ingesting the mark and the spawn still wakes it once it starts.
  */
-export function ingest(event: ProbeEvent, node: NodeName, known: ReadonlyMap<PylonId, PylonObservation | "absent">, now: number, unlisted: ReadonlySet<PylonId> = new Set()): readonly RegistryWrite[] {
+export function ingest(event: ProbeEvent, node: NodeName, known: ReadonlyMap<PylonId, PylonObservation | "absent">, now: number, unlisted: ReadonlySet<PylonId> = new Set(), counts: PreviewHitter = () => true): readonly RegistryWrite[] {
   const observed = (pylon: PylonObservation): RegistryWrite[] => {
     const previous = known.get(pylon.pylonId);
     return previous === undefined ? [] : pylonWrites(pylon.pylonId, previous, pylon, now, unlisted.has(pylon.pylonId));
@@ -433,7 +451,7 @@ export function ingest(event: ProbeEvent, node: NodeName, known: ReadonlyMap<Pyl
     }
     case "pylon": return observed(event.pylon);
     case "job": return [{ record: "job", status: event.status }];
-    case "preview-hit": return known.has(event.pylonId) ? [{ record: "activity", pylonId: event.pylonId, human: Date.parse(event.at), agent: null }] : [];
+    case "preview-hit": return known.has(event.pylonId) && counts(event.pylonId, event.login) ? [{ record: "activity", pylonId: event.pylonId, human: Date.parse(event.at), agent: null }] : [];
   }
 }
 

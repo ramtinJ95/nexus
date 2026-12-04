@@ -4,20 +4,18 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { promisify } from "node:util";
-import { chmod, copyFile, mkdtemp, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, copyFile, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { migrations } from "../control/schema.ts";
+import { arcMigrations, migrations } from "../control/schema.ts";
 import { checkoutMerged, command, NotSwitched, ReleaseInstaller, type InstallBoundary } from "./install.ts";
-import { snapshot } from "../test-support/kit.ts";
+import { snapshot, tempDir } from "../test-support/kit.ts";
 import { answerLocalHealth } from "./health.ts";
 
 const commit = "a".repeat(40);
 async function directory(t: TestContext): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-deploy-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-deploy-", t);
   return dir;
 }
 async function fixture(t: TestContext) {
@@ -137,6 +135,33 @@ test("a preparation failure never touches the running release", async (t) => {
   await assert.rejects(installer.install(commit), (error) => error instanceof NotSwitched && /build failed/.test(error.message));
   assert.equal(await readlink(join(prefix, "control-current")), "releases/old");
   assert.equal(await installer.observed(), null);
+});
+
+test("with the release branch multiplayer, a commit on multiplayer installs and a commit only on main is refused", async (t) => {
+  const dir = await directory(t);
+  const remote = join(dir, "remote");
+  const clone = join(dir, "clone");
+  await mkdir(remote);
+  const git = (args: string[]) => command("git", args, remote);
+  await git(["init", "-b", "main"]);
+  await git(["config", "user.name", "Test"]);
+  await git(["config", "user.email", "test@example.com"]);
+  await git(["commit", "--allow-empty", "-m", "initial"]);
+  await git(["checkout", "-b", "multiplayer"]);
+  await git(["commit", "--allow-empty", "-m", "on multiplayer"]);
+  const onMultiplayer = await git(["rev-parse", "HEAD"]);
+  await git(["checkout", "main"]);
+  await git(["commit", "--allow-empty", "-m", "only on main"]);
+  const onlyMain = await git(["rev-parse", "HEAD"]);
+  await checkoutMerged(clone, onMultiplayer, command, remote, "multiplayer");
+  assert.equal(await command("git", ["rev-parse", "HEAD"], clone), onMultiplayer);
+  await command("git", ["fetch", remote, "main"], clone);
+  await assert.rejects(checkoutMerged(clone, onlyMain, command, remote, "multiplayer"), /not an ancestor of origin\/multiplayer/);
+  assert.equal(await command("git", ["rev-parse", "HEAD"], clone), onMultiplayer, "a refused release leaves the checkout as it was");
+  await assert.rejects(checkoutMerged(clone, onMultiplayer, command, remote), /not an ancestor of origin\/main/, "without a release branch the deployer still follows main");
+  for (const branch of ["--upload-pack=evil", "a..b", "x/", "refs/heads/main:refs/heads/x", "release.lock", "x.lock/y"]) {
+    await assert.rejects(checkoutMerged(clone, onMultiplayer, async () => { assert.fail("git must not run"); }, remote, branch), /not a branch name/);
+  }
 });
 
 test("git accepts merged commits, refuses a fetched non-main commit, and rejects revisions before running git", async (t) => {
@@ -354,7 +379,7 @@ test("an install of the control plane by hand refuses a registry newer than the 
   registry.close();
   const refused = await m.run("control", false, "--upgrade");
   assert.notEqual(refused.code, 0);
-  assert.match(refused.stderr, new RegExp(`the registry is at schema version ${migrations.length + 1}, newer than the ${migrations.length} migrations this checkout applies`));
+  assert.match(refused.stderr, new RegExp(`the registry is at schema version ${migrations.length + 1}, newer than the ${migrations.length} registry migrations and ${arcMigrations.length} of the arc's this checkout applies`));
   assert.deepEqual((await m.ran()).filter((line) => /^(install_release|link_release|install_unit|make_state|start_unit)\b/.test(line)), []);
 });
 
@@ -374,6 +399,10 @@ async function startUnit(t: TestContext, answers: string, timeoutMs: number) {
   await writeFile(join(units, "nexus-probe.service"), "[Service]\n");
   await mkdir(shims);
   for (const name of ["systemctl", "journalctl"]) await writeFile(join(shims, name), `#!/bin/sh\necho "${name} $*" >>"${log}"\n`, { mode: 0o755 });
+  if (process.platform !== "linux") {
+    // release.sh runs GNU `mv -T`, which BSD mv on macOS does not support.
+    await writeFile(join(shims, "mv"), '#!/bin/sh\n[ "${1:-}" = "-T" ] && shift\nexec /bin/mv "$@"\n', { mode: 0o755 });
+  }
   const server = createServer((req, res) => { if (!answerLocalHealth(req, res, () => ({ commit: answers }))) res.writeHead(404).end(); });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -385,9 +414,12 @@ async function startUnit(t: TestContext, answers: string, timeoutMs: number) {
 . "$1/deploy/release.sh"
 repo=$1 prefix=$2 unit_dir=$3 service_path=$4 health_timeout_ms=$5 release=test
 start_unit nexus-probe.service "$prefix/active-release" "$6"`;
-  const ran = await promisify(execFile)("bash", ["-c", script, "start_unit", real, prefix, units, `${shims}:${process.env.PATH}`, String(timeoutMs), config], { env: { PATH: `${shims}:${process.env.PATH}` } })
-    .then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }), (error: { code: number; stdout: string; stderr: string }) => error);
-  return { ...ran, active: await readFile(join(prefix, "active-release"), "utf8").catch(() => null), log: await readFile(log, "utf8").catch(() => "") };
+  const start = async () => {
+    const ran = await promisify(execFile)("bash", ["-c", script, "start_unit", real, prefix, units, `${shims}:${process.env.PATH}`, String(timeoutMs), config], { env: { PATH: `${shims}:${process.env.PATH}` } })
+      .then(({ stdout, stderr }) => ({ code: 0, stdout, stderr }), (error: { code: number; stdout: string; stderr: string }) => error);
+    return { ...ran, active: await readFile(join(prefix, "active-release"), "utf8").catch(() => null), log: await readFile(log, "utf8").catch(() => "") };
+  };
+  return { ...await start(), again: start, config };
 }
 
 test("start_unit reports a unit running once it answers its health check with the release's commit", async (t) => {
@@ -396,6 +428,17 @@ test("start_unit reports a unit running once it answers its health check with th
   assert.match(started.stdout, /nexus-probe\.service is running release test/);
   assert.match(started.active ?? "", /^test [0-9a-f]{12} [0-9a-f]{12}\n$/);
   assert.match(started.log, /^systemctl restart nexus-probe\.service$/m);
+});
+
+test("start_unit starts a unit again on the config it last ran, and restarts it once the config changed, as a rerun that adds a person to control.json does", async (t) => {
+  const first = await startUnit(t, commit, 60_000);
+  const same = await first.again();
+  assert.deepEqual(same.log.split("\n").filter((line) => /^systemctl (re)?start /.test(line)), ["systemctl restart nexus-probe.service", "systemctl start nexus-probe.service"]);
+  const config = JSON.parse(await readFile(first.config, "utf8"));
+  await writeFile(first.config, JSON.stringify({ ...config, people: { "alice@example.com": "admin" } }));
+  const changed = await first.again();
+  assert.equal(changed.code, 0, changed.stderr);
+  assert.equal(changed.log.split("\n").filter((line) => /^systemctl (re)?start /.test(line)).at(-1), "systemctl restart nexus-probe.service");
 });
 
 test("start_unit fails a unit systemd calls active whose service never answers health with the release's commit", async (t) => {

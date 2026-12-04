@@ -49,7 +49,10 @@ function fakeProbe() {
     stream: () => Promise.reject(new Error("unused")),
     manifest: () => Promise.reject(new Error("unused")),
     putSecret: () => Promise.reject(new Error("unused")),
+    putPylonSecret: () => Promise.reject(new Error("unused")),
+    dropPylonSecrets: () => Promise.reject(new Error("unused")),
     putPeers: () => Promise.reject(new Error("unused")),
+    putBundle: () => Promise.reject(new Error("unused")),
     health: () => Promise.reject(new Error("unused")),
     artifactUsage: () => Promise.reject(new Error("unused")),
     dropArtifacts: () => Promise.reject(new Error("unused")),
@@ -208,4 +211,70 @@ test("builds of one setup chosen on two nodes in the same millisecond are two re
   assert.deepEqual(s.registry.images.buildingTemplates(peer), [builds[1]]);
   s.registry.images.deleteTemplate(builds[0]!.id);
   assert.deepEqual(s.registry.images.buildingTemplates(peer), [builds[1]], "a retryable failure on one node forgets only that node's build");
+});
+
+test("a build with GH_TOKEN on a node without the value drops its record, so the next start builds again, and its other failures stay", async (t) => {
+  const withToken: BuildingTemplate = { ...building, inputs: { ...building.inputs, repo: { ...building.inputs.repo, url: "https://github.com/acme/private.git" }, github: { hosts: ["api.github.com", "github.com"], defaultBranch: "main" } } };
+  const remote: RemoteProject = { id: project, repoUrl: withToken.inputs.repo.url, defaultBranch: "main", defaultNode: node, resources: building.inputs.resources, allowedHosts: [], secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] }], logins: [], preSetup: null };
+  const missing = "secret GH_TOKEN is not in this node's secret file, and template tpl-aaaaaaaaaaaa clones its project's private repository with it";
+  const run = async (record: BuildingTemplate, code: JobErrorCode, message: string) => {
+    const s = setup(t);
+    s.registry.images.saveTemplate(record);
+    await s.pass();
+    s.fake.fail(s.fake.sent[0]!.jobId, code, message, "");
+    await s.pass();
+    return s;
+  };
+
+  const s = await run(withToken, "secret-missing", missing);
+  assert.deepEqual(s.stored(), []);
+  assert.match(s.logged.join("\n"), /the template build on rj-firebat failed with secret-missing, so the next thread of its setup builds it again: secret GH_TOKEN is not in this node's secret file/);
+  assert.equal(chooseTemplate(remote, key, { branch: "main", commit }, s.stored(), node, [], Date.now(), "shared").kind, "build", "the start after an admin stores the value builds");
+
+  const ssh = await run(building, "secret-missing", "acme.git over SSH, and this node has no git SSH key");
+  assert.deepEqual(ssh.stored().map((r) => r.state), ["failed"], "a build without the grant keeps its failure");
+  const setupFailed = await run(withToken, "setup-failed", "Setup exited 1");
+  assert.deepEqual(setupFailed.stored().map((r) => r.state), ["failed"], "a failed setup with the grant keeps its failure");
+  assert.equal(chooseTemplate(remote, key, { branch: "main", commit }, setupFailed.stored(), node, [], Date.now(), "shared").kind, "fresh");
+});
+
+test("tickTemplateBuild hands a fresh GitHub App token to the probe before submitting and forgets it when done", async (t) => {
+  const withToken: BuildingTemplate = { ...building, githubApp: true, inputs: { ...building.inputs, repo: { ...building.inputs.repo, url: "https://github.com/acme/private.git" }, github: { hosts: ["github.com"], defaultBranch: "main" } } };
+  const s = setup(t);
+  const handed: Array<[string, string, string]> = [];
+  const dropped: string[] = [];
+  let failMint = true;
+  const probe = {
+    ...s.fake.probe,
+    putPylonSecret: async (id: string, name: string, value: string) => { handed.push([id, name, value]); },
+    dropPylonSecrets: async (id: string) => { dropped.push(id); },
+  };
+  const githubAppToken = async () => {
+    if (failMint) throw new Error("temporary 503");
+    return "ghs_app_readonly_123";
+  };
+  const tick = async (artifacts: ImageId[] | readonly (ImageId | typeof withToken.id)[]) => {
+    const observation = testObservation(node, { probeBootId: "boot-1", artifacts: [...artifacts] });
+    for (const record of s.registry.images.buildingTemplates(node)) {
+      await tickTemplateBuild(record, { probe, observation, registry: s.registry, githubAppToken, log: (line) => s.logged.push(line) });
+    }
+  };
+  s.registry.images.saveTemplate(withToken);
+
+  // Transient mint failure retries on the next pass without submitting or failing the record.
+  await tick([image]);
+  assert.equal(s.fake.sent.length, 0);
+  assert.equal(handed.length, 0);
+  assert.equal(s.stored()[0]?.state, "building");
+
+  // Once mint succeeds, token is handed before submit and forgotten when template becomes ready.
+  failMint = false;
+  await tick([image]);
+  assert.deepEqual(handed, [[withToken.id, "GH_TOKEN", "ghs_app_readonly_123"]]);
+  assert.equal(s.fake.sent.length, 1);
+
+  s.fake.succeed(s.fake.sent[0]!.jobId);
+  await tick([image, withToken.id]);
+  assert.equal(s.stored()[0]?.state, "ready");
+  assert.deepEqual(dropped, [withToken.id]);
 });

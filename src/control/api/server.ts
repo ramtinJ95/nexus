@@ -33,8 +33,7 @@ import type { NodeName, TailnetNodeId, ThreadId } from "../../ids.ts";
 import { probeError, type ProbeError } from "../../protocol/http.ts";
 import { runsSealed } from "../locator.ts";
 import type { NodeHealth, ProbeClient } from "../../protocol/client.ts";
-import type { WhoisNode } from "../../node-base/tailscaled.ts";
-import type { Whois } from "../../protocol/http.ts";
+import type { TailnetCaller, TailnetIdentity, WhoisCaller, WhoisNode } from "../../node-base/tailscaled.ts";
 import { joinNode, joinRequestSchema } from "../join.ts";
 import type { Registry } from "../registry.ts";
 import type { JoinedNode } from "../node-store.ts";
@@ -51,7 +50,15 @@ import { serveExec } from "../exec.ts";
 import { refusalStatus } from "../http-error.ts";
 import { Refusal, type RefusalCode, type RefusalKind } from "../refusal.ts";
 import { ok, parse, type ApiKit, type RouteEntry } from "./kit.ts";
-import { admit, anyAllowed, apiAccess, demand, type Policy, type Role } from "./access.ts";
+import { admit, anyAllowed, apiAccess, type Policy, type Role } from "./access.ts";
+import { solo, type People } from "../people.ts";
+import { githubIdentity, type LoginStore } from "../logins.ts";
+import type { ChatgptLogins, GithubLogins } from "../login-flows.ts";
+import type { SetupStore } from "../setups.ts";
+import type { GitIdentity } from "../../protocol/spawn.ts";
+import { loginRoutes } from "./login-routes.ts";
+import { ownRoutes } from "./own-routes.ts";
+import { setupRoutes } from "./setup-routes.ts";
 import { pylonAccess } from "./pylon-access.ts";
 import { eventStreams, maxStreams } from "./sse.ts";
 import { threadViews } from "./thread-view.ts";
@@ -91,10 +98,19 @@ export interface ApiOptions {
   host: string;
   /** 0 picks a free port. */
   port: number;
-  whois: Whois;
+  whois: WhoisCaller;
   allowed: ReadonlySet<TailnetNodeId>;
+  people?: People;
+  logins: LoginStore;
+  setups: SetupStore;
+  /** A shared install's ChatGPT sign-ins. A one-person install has none, as its harness has the install's one login. */
+  chatgpt?: ChatgptLogins;
+  /** A shared install's GitHub App device sign-ins, when control.json configures a GitHub App. */
+  githubLogins?: GithubLogins;
+  /** The git identity GitHub gives for a token, read when a person sets their GitHub login. Tests stand in for GitHub. */
+  githubIdentity?: (token: string) => Promise<GitIdentity>;
   /** `POST /v1/join`, the one route a machine that is no node or caller yet may call. Omitted: no machine can join. */
-  joins?: { whois: WhoisNode; configured: ReadonlySet<TailnetNodeId>; joined(node: JoinedNode): void };
+  joins?: { whois: WhoisNode; configured: ReadonlySet<TailnetNodeId>; probeKey?: string | undefined; joined(node: JoinedNode): void };
   /** Names the API answers to in the Host header. Any other name is a DNS rebinding page on an allowed machine. */
   hostnames: Pick<ReadonlySet<string>, "has">;
   harness: ThreadHarness;
@@ -146,6 +162,9 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
     ...pylonRoutes(kit, options),
     ...imageRoutes(kit, options.features),
     ...doctorRoutes(kit, options),
+    ...loginRoutes(kit, options.logins, options.githubIdentity ?? githubIdentity, options.chatgpt, options.githubLogins),
+    ...ownRoutes(kit, options.people ?? solo, options.logins),
+    ...setupRoutes(kit, options.people ?? solo, options.setups),
   ];
 }
 
@@ -154,7 +173,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   asset(entry);
   const { registry, whois, allowed, hostnames, harness, claude, startThread, wake, probes, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000, callerTtlMs = 15_000 } = options;
   const access = apiAccess(registry, wake, options);
-  const { thread, threadRefusal, guard, current, roleOf, admittable, refusedAs } = access;
+  const { thread, threadRefusal, guard, current, roleOf, refusedAs, enforce } = access;
   const pylon = pylonAccess({ registry, probes, wake, guard, current });
   const { inPylon, whileRunning } = pylon;
   const wakeThread = access.wakeThread;
@@ -198,7 +217,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     ["GET", /^\/v1\/health$/, anyAllowed, () => ok(health())],
     // A device not yet allowed learns the node ID to allow. It learns only its own ID and its own access, which
     // `tailscale status` and a refused request already tell it.
-    ["GET", /^\/v1\/whoami$/, { role: "tailnet" }, (_, { caller, roles }) => ok({ node: caller, allowed: roles.has("allowed"), person: roles.has("person"), deployer: roles.has("deployer") } satisfies Whoami)],
+    ["GET", /^\/v1\/whoami$/, { role: "tailnet" }, (_, r) => ok({ node: r.caller, allowed: r.roles.has("allowed"), person: r.roles.has("person"), deployer: r.roles.has("deployer"), login: access.shared ? access.personAs(r) : null } satisfies Whoami)],
     ...options.joins === undefined ? [] : [joinRoute(options.joins)],
     // A browser's WebSocket cannot read the refusal of an upgrade, so the dashboard's terminal reads it with a GET that
     // does not upgrade. It answers what the upgrade would get, or 426 when the upgrade would be taken.
@@ -213,7 +232,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     return ["POST", /^\/v1\/join$/, { role: "joiner", why: "a token only root on the control plane's machine mints admits the machine that sends it" }, async (_, r) => {
       const node = joinNode(registry, allowed, joins.configured, { id: r.caller, host: r.host! }, parse(joinRequestSchema, await r.body()));
       joins.joined(node);
-      return ok({ node: node.name, tailnetNodeId: node.tailnetNodeId });
+      return ok({ node: node.name, tailnetNodeId: node.tailnetNodeId, ...(joins.probeKey === undefined ? {} : { probeKey: joins.probeKey }) });
     }];
   }
 
@@ -232,7 +251,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
    * are worked out again for each request, so a change to the allowlist, people or keys counts at once. A join's
    * whois is asked each time.
    */
-  const knownCaller = perSocket<TailnetNodeId | null>(callerTtlMs);
+  const knownCaller = perSocket<TailnetCaller | null>(callerTtlMs);
   const callerOfSocket = (req: IncomingMessage) => knownCaller(req.socket, () => callerOf(req, whois));
   /**
    * whois names the machine, not the program, so a web page open on an allowed laptop is that laptop too. It can
@@ -254,12 +273,22 @@ export async function startApi(options: ApiOptions): Promise<Api> {
    * The caller and its roles, once it may reach `policy`'s route, or with none any route, asked under one of the API's
    * names. Every request and upgrade passes here.
    */
-  async function admitted(req: IncomingMessage, policy: Policy | undefined): Promise<{ caller: TailnetNodeId; roles: ReadonlySet<Role>; host: string | null }> {
-    const named = policy?.role === "joiner" ? await callerOf(req, options.joins!.whois) : await callerOfSocket(req).then((id) => id === null ? null : { id, host: null });
-    const roles: ReadonlySet<Role> = named === null ? new Set() : policy?.role === "joiner" ? new Set(["joiner"]) : roleOf(named.id, req.headers.authorization);
+  async function admitted(req: IncomingMessage, policy: Policy | undefined): Promise<{ caller: TailnetNodeId; identity: TailnetIdentity; roles: ReadonlySet<Role>; host: string | null }> {
+    const named: (TailnetCaller & { host: string | null }) | null = policy?.role === "joiner" ? await callerOf(req, options.joins!.whois) : await callerOfSocket(req).then((c) => c === null ? null : { ...c, host: null });
+    const roles: ReadonlySet<Role> = named === null ? new Set() : policy?.role === "joiner" ? new Set(["joiner"]) : roleOf(named.id, named, req.headers.authorization);
     admit(roles, policy, named === null ? () => null : refusedAs(named.id));
     checkHost(req);
-    return { caller: named!.id, roles, host: named!.host };
+    const { id, host, ...identity } = named!;
+    met(id, identity);
+    return { caller: id, identity, roles, host };
+  }
+
+  const owners = new Map<TailnetNodeId, string>();
+  function met(id: TailnetNodeId, { user, tags }: TailnetIdentity) {
+    const owner = user === null ? `no user, tags ${tags.length === 0 ? "none" : tags.join(",")}` : `user ${user}`;
+    if (owners.get(id) === owner) return;
+    owners.set(id, owner);
+    options.log(`api: caller ${id} is ${owner}`);
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -270,7 +299,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
       return m === null ? [] : [{ entry, m }];
     });
     const match = atPath.find(({ entry }) => entry[0] === req.method);
-    const { caller, roles, host } = await admitted(req, (match ?? atPath[0])?.entry[2]);
+    const { caller, identity, roles, host } = await admitted(req, (match ?? atPath[0])?.entry[2]);
     const foreign = foreignSite(req);
     if (foreign !== null && !(path !== null && opensPage(req, path))) throw new Refusal("forbidden", `${path ?? "the API"} does not answer pages from ${foreign}`);
     if (req.method !== "GET") requireJson(req);
@@ -279,9 +308,10 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     if (atPath.length === 0) throw new Refusal("missing", `no route ${path}`, "no-route");
     if (match === undefined) throw new Refusal("method", `${req.method} is not allowed on ${path}`);
     const { entry: [, , policy, route], m } = match;
-    demand(roles, policy, caller);
+    // An owner route's path starts with its thread, which kit.ts's `on` checks.
+    enforce(policy, { caller, identity, roles }, m[1]);
     const url = new URL(req.url ?? "/", "http://nexus");
-    const run = () => route(m, { query: url.searchParams, caller, roles, host, body: (empty) => readJson(req, empty) });
+    const run = () => route(m, { query: url.searchParams, caller, identity, roles, host, body: (empty, limit) => readJson(req, empty, limit) });
     const reply = policy.startsTurn ? await gate.run(async () => run()) : await run();
     if (reply.stream !== undefined) {
       if (foreign !== null) throw new Refusal("forbidden", `${path} streams to no page from ${foreign}`);
@@ -382,14 +412,15 @@ export async function startApi(options: ApiOptions): Promise<Api> {
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     if (execRoute.test(pathOf(req.url) ?? "")) return await upgradeExec(req, socket, head);
-    const { caller, roles } = await admitted(req, attach);
-    demand(roles, attach, caller);
+    const { caller, identity, roles } = await admitted(req, attach);
+    const id = attachRoute.exec(pathOf(req.url)!)![1]!;
+    enforce(attach, { caller, identity, roles }, id);
     if (stopping) throw new Refusal("unavailable", "the control plane is stopping");
     // CORS does not guard a WebSocket handshake, so without this a preview's page could open a terminal from the
     // browser of anyone allowed.
     const foreign = foreignSite(req);
     if (foreign !== null) throw new Refusal("forbidden", `the attach route does not answer pages from ${foreign}`);
-    const { t, pylon, probe, request } = attachable(attachRoute.exec(pathOf(req.url)!)![1]!, new URL(req.url ?? "/", "http://nexus").searchParams, caller);
+    const { t, pylon, probe, request } = attachable(id, new URL(req.url ?? "/", "http://nexus").searchParams, caller);
     if (socket.destroyed) return;
     const stop = new AbortController();
     const handle = { thread: t.id, caller, end: () => stop.abort("deleted" satisfies Ending) };
@@ -411,11 +442,12 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   }
 
   async function upgradeExec(req: IncomingMessage, socket: Duplex, head: Buffer) {
-    const { caller, roles } = await admitted(req, attach);
-    demand(roles, attach, caller);
+    const { caller, identity, roles } = await admitted(req, exec);
+    const id = execRoute.exec(pathOf(req.url)!)![1]!;
+    enforce(exec, { caller, identity, roles }, id);
     const foreign = foreignSite(req);
     if (foreign !== null) throw new Refusal("forbidden", `the exec route does not answer pages from ${foreign}`);
-    const { t, pylon, probe, line } = execable(execRoute.exec(pathOf(req.url)!)![1]!, new URL(req.url ?? "/", "http://nexus").searchParams, caller);
+    const { t, pylon, probe, line } = execable(id, new URL(req.url ?? "/", "http://nexus").searchParams, caller);
     const stop = new AbortController();
     const handle = { thread: t.id, caller, end: () => stop.abort("deleted" satisfies Ending) };
     execs.add(handle);
@@ -531,7 +563,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   };
 }
 
-const attach = { role: "person", action: "attach to a thread's pylon" } satisfies Policy;
+const attach = { role: "owner", action: "attach to a thread's pylon" } satisfies Policy;
+const exec = { role: "owner", action: "run a command in a thread's pylon" } satisfies Policy;
 const execRoute = /^\/v1\/threads\/([^/]+)\/exec$/;
 export const maxExecs = 64;
 export const maxExecsPerCaller = 32;
@@ -561,13 +594,14 @@ function requireJson(req: IncomingMessage) {
   if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") throw new Refusal("unsupported", "requests that change state must have content-type application/json");
 }
 
-async function readJson(req: IncomingMessage, empty?: unknown): Promise<unknown> {
-  const body = await readBody(req);
+async function readJson(req: IncomingMessage, empty?: unknown, limit?: number): Promise<unknown> {
+  const body = await readBody(req, limit);
   if (body === "" && empty !== undefined) return empty;
   try {
     return JSON.parse(body);
-  } catch (err) {
-    throw new Refusal("invalid", `body is not JSON: ${(err as Error).message}`);
+  } catch {
+    // JSON.parse's message quotes the body, which may be a token.
+    throw new Refusal("invalid", "body is not JSON");
   }
 }
 

@@ -1,7 +1,7 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import type { z } from "zod";
 import type { ConversationView } from "@earendil-works/pi-durable";
-import type { ProjectId, ThreadId } from "../ids.ts";
+import type { Person, ProjectId, ThreadId } from "../ids.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { ClaudeConversation } from "../control/claude-transcript.ts";
 import type { Thread } from "../control/thread-store.ts";
@@ -41,6 +41,7 @@ export interface QueuedThread {
   project: ProjectId;
   /** Who queued it, and the thread's startedBy once it starts. */
   startedBy: string;
+  owner: Person;
   /** When it was queued, in Unix milliseconds. */
   createdAt: number;
   /** Archived means cancelled. */
@@ -56,7 +57,7 @@ export interface QueuedThread {
   worker: "harness" | "claude";
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
-  /** The first message, or the Claude prompt as given, without the `/poteto-mode` a start puts in front. */
+  /** The first message, or the Claude prompt as given, without any configured first-prompt prefix a start puts in front. */
   prompt: string | null;
   branch: string | null;
   commit: string | null;

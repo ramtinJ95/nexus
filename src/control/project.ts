@@ -1,9 +1,8 @@
 /** Nexus owns where and with what access: the Project record. Secret values live only on nodes. */
 import { z } from "zod";
 import type { NodeName, ProjectId } from "../ids.ts";
-import { chatgptTokenGrant, type SecretGrant } from "../protocol/secret-grants.ts";
-import { anthropicApiHost } from "../protocol/agent-kinds.ts";
-import type { GitIdentity, PylonResources } from "../protocol/spawn.ts";
+import { anthropicApiHost, chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
+import { ownerBoot, type BootInputs, type GitIdentity, type PylonResources } from "../protocol/spawn.ts";
 
 export interface Project {
   /** Removed from project pickers, not erased: archived history and its project identity remain readable. */
@@ -49,7 +48,7 @@ export interface Project {
   standingRules?: StandingRules | null | undefined;
 }
 /** What `nexus project add` and the dashboard's new-project dialog give a project unless told otherwise. */
-export const defaultProjectResources: Readonly<Project["resources"]> = { cpus: 2, memoryGiB: 4, diskGiB: 10 };
+export const defaultProjectResources: Readonly<Project["resources"]> = { cpus: 2, memoryGiB: 3, diskGiB: 10 };
 export type AutoReviewMode = "review" | "land" | "yolo";
 export interface AutoReview { mode: AutoReviewMode; enabledBy: string }
 /** Whether the setting lands what its reviews approve, which yolo does too. */
@@ -72,9 +71,36 @@ export interface StandingRules { text: string | null; revision: number }
 /** Templates mirror a remote, so they take a project that has one. */
 export type RemoteProject = Project & { repoUrl: string };
 export const hasRemote = (project: Project): project is RemoteProject => project.repoUrl !== null;
-/** What a new thread's pylon is granted: the project's grants, plus the ChatGPT token when the project has the chatgpt login. */
-export function bootSecrets(project: Project): readonly SecretGrant[] {
-  return project.logins.includes("chatgpt") ? [...project.secrets, chatgptTokenGrant] : project.secrets;
+/** What a shared install's pylon gets from its owner beyond its project: the hosts they added, and a grant of each secret they added. */
+export interface OwnerReach { hosts: readonly string[]; secrets: readonly SecretGrant[] }
+/** What an owner adds to a pylon when no one person's own counts, as in the project's placement preview. */
+export const noReach: OwnerReach = { hosts: [], secrets: [] };
+
+/**
+ * What a new thread's pylon is granted: the project's grants, plus the ChatGPT token when the project has the chatgpt
+ * login. With `owner`, on a shared install, the owner's own Claude, GitHub and ChatGPT logins and their own secrets take
+ * the place of any grant a project makes of those names, so no person's edit of a project decides where another
+ * person's token goes. The ChatGPT token there is the owner's own login, never the harness's, which is the install's one.
+ */
+export function bootSecrets(project: Project, owner?: OwnerReach): readonly SecretGrant[] {
+  if (owner === undefined) return project.logins.includes("chatgpt") ? [...project.secrets, chatgptTokenGrant] : project.secrets;
+  const owners = [...Object.values(ownerGrants), ...owner.secrets];
+  return [...project.secrets.filter((grant) => !ownerOnlyNames.includes(grant.name) && !owners.some((own) => own.name === grant.name)), ...owners];
+}
+
+/** Inverse of `bootSecrets`: recovers the owner-added reach from a stored boot so later owner edits do not flag it outdated. */
+export const bootReach = (boot: Pick<BootInputs, "network" | "ownerHosts">): OwnerReach | undefined => !ownerBoot(boot) ? undefined
+  : { hosts: boot.ownerHosts ?? [], secrets: boot.network.secrets.filter((grant) => grant.owner === true && !ownerOnlyNames.includes(grant.name)) };
+/**
+ * What a shared install does with a project's grant of a name its owners bring from their own logins: bootSecrets keeps
+ * it from every pylon, a template build gets only GH_TOKEN, the node's value, and effectiveAllowedHosts still adds its hosts.
+ */
+export function ownerGrantNote(grant: SecretGrant): string | undefined {
+  if (!ownerOnlyNames.includes(grant.name)) return undefined;
+  const hosts = grant.hosts.length === 1 ? grant.hosts[0] : `${grant.hosts.slice(0, -1).join(", ")} and ${grant.hosts.at(-1)}`;
+  const reach = `${hosts} still ${grant.hosts.length === 1 ? "joins" : "join"} the allowlist.`;
+  if (grant.name === githubTokenGrant.name) return `Template builds clone with this project's ${grant.name}, the value each node holds, which should be a read-only token. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though ${reach}`;
+  return `No pylon or template build gets this project's ${grant.name}, and each engineer's pylon uses its owner's own login from nexus login instead, though ${reach}`;
 }
 export type LoginKind = "claude" | "chatgpt";
 
@@ -89,7 +115,8 @@ export const loginHosts: { readonly [K in LoginKind]: readonly string[] } = {
 };
 
 /** The git identity a project's pylons boot with: its own, or else the one the control plane is configured with. */
-export const gitIdentityOf = (project: Pick<Project, "gitIdentity">, configured: GitIdentity | undefined): GitIdentity | undefined => project.gitIdentity ?? configured;
+export const gitIdentityOf = (project: Pick<Project, "gitIdentity">, configured: GitIdentity | undefined): GitIdentity | undefined =>
+  project.gitIdentity ?? configured;
 
 /**
  * project.allowedHosts, plus the host of an HTTPS repoUrl, plus loginHosts for project.logins, plus every

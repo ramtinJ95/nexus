@@ -1,3 +1,4 @@
+import { peopleOf, solo, type People } from "./people.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -9,11 +10,16 @@ import type { Thread } from "./thread-store.ts";
 import type { NodeName, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { AutoReview, SecondReview } from "./project.ts";
 import type { ProjectId } from "../ids.ts";
-import { freeHeldRoom } from "./placement.ts";
+import { freeHeldRoom, wakeShort } from "./placement.ts";
+import { checkRuns } from "./gate.ts";
+import { alice, image as apiImage, observeNode as observeApiNode, sharedProject, testApi } from "../test-support/api-kit.ts";
+import { tailnet } from "../test-support/people.ts";
+import { pylonCapOf } from "./people.ts";
+import type { ImageId, Person } from "../ids.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { ChangedFile, LabelResult, MergeResult, PrSnapshot } from "./github.ts";
 import type { AutomatedMessage } from "./inbox.ts";
-import { holdRule, personOnly, type Hold, type HoldCode } from "./holds.ts";
+import { holdRule, personOnly, remedyOf, waivedName, type Hold, type HoldCode } from "./holds.ts";
 import { reservedNames } from "../contract/reserved.ts";
 import { carryWaiver, headHolds, holdsAt, landPress, secondReviewRule } from "./policy.ts";
 import { landing } from "./dashboard/cards.ts";
@@ -58,7 +64,7 @@ const tempDb = () => join(registries, `${randomUUID()}.db`);
 const previous = "p".repeat(40);
 
 /** `agentState` replaces the fake that reads replies and model failures from the fixture's maps. */
-function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"] } = {}) {
+function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
   const registry = openRegistry(options.path ?? ":memory:");
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   const repo = options.repo ?? "ramtinJ95/nexus";
@@ -147,7 +153,7 @@ function fixture(t: import("node:test").TestContext, options: { path?: string; r
   const woken: ThreadId[] = [];
   const logged: string[] = [];
   const loop = () => reviewLoop({
-    registry, harnessModel: "gpt-6-astra",
+    registry, harnessModel: "gpt-6-astra", people: options.people,
     github: {
       find: async () => [7],
       async poll(_, n) { polls++; onPoll(); if (heldPoll !== null && heldPoll.skip-- <= 0) { heldPoll.entered(); await heldPoll.released; } return structuredClone(read(n)); },
@@ -156,8 +162,10 @@ function fixture(t: import("node:test").TestContext, options: { path?: string; r
       change: async (_, __, head) => changes.has(head) ? changes.get(head)! : files.map((f) => ({ ...f, patch: f.patch && `${f.patch}\n+// ${head}` })),
       has: async (_, __, path) => path === ".nexus/verify" && verifies,
       behind: async (_, __, head) => behind.has(head),
-      async update(_, __, sha) { updates.push(sha); return updateAnswer(sha); },
       async label(_, __, name) { labelCalls.push(name); return labelAnswer(name); },
+    },
+    lands: options.shared ? null : { github: {
+      async update(_, __, sha) { updates.push(sha); return updateAnswer(sha); },
       async merge(_, n, sha) {
         merges.push(sha);
         const answer = mergeAnswer(sha);
@@ -168,14 +176,17 @@ function fixture(t: import("node:test").TestContext, options: { path?: string; r
         }
         return answer;
       },
-    },
+    }, mayLand: (caller) => deployers.has(caller) },
     inbox: async (target, message) => { delivering++; if (held !== null) { held.entered(); await held.released; } if (delivery === "delivered") sent.push({ to: target.id, message }); return delivery; },
     agentState: options.agentState?.(registry) ?? (async (target, since) => ({
       ...heard(target, registry.threads.agent(target).kind === "claude" ? registry.threads.claudeEntries(target.id) : null, since),
       replies: replies.get(target.id) ?? [], failure: failures.get(target.id) ?? null,
     })),
     runs: () => ({
-      checks: {
+      checks: options.gate ? checkRuns({
+        registry, probes: new Map(), wake: () => {},
+        startThread: async () => { const id = add(`th-check-${checkThreads.length + 1}`, false, checkCaller); checkThreads.push(id); return registry.threads.thread(id)!; },
+      }) : {
         async start(builder, __, head, ifRoom) {
           if (checkStartFails) throw new Error("no node took the check pylon");
           if (checkRefused !== null) return { refused: checkRefused, room: false };
@@ -203,8 +214,7 @@ function fixture(t: import("node:test").TestContext, options: { path?: string; r
         discard(id) { archived.push(id); registry.threads.setThreadStatus(id, "archived"); },
       },
     }),
-    release: { self, repo: "ramtinJ95/nexus" },
-    mayLand: (caller) => deployers.has(caller),
+    release: { self, repo: "ramtinJ95/nexus", branch: options.releaseBranch ?? "main" },
     wake: (target) => { woken.push(target.id); },
     log: (message) => { logged.push(message); },
     now: () => clock,
@@ -400,9 +410,7 @@ test("whether a node needs a held builder's room back is asked without reading e
   const f = fixture(t);
   f.tick(Date.now() - idlePolicy.agentIdleMs - 3 * 60_000 - f.now);
   f.registry.threads.recordActivity(f.builder, { agent: f.now - 60_000 });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  await reviewing(f);
   const pylon = f.registry.threads.pylon(f.registry.threads.thread(f.builder)!.pylonId)!;
   const reads: string[] = [];
   const counted = { ...f.registry, threads: { ...f.registry.threads,
@@ -488,18 +496,14 @@ test("a builder's pylon stays up while its reviewer reads a round, so its findin
 
   const ended = fixture(t);
   ended.registry.threads.recordActivity(ended.builder, { agent: ended.now });
-  const endedLoop = ended.loop();
-  await endedLoop.start(ended.builder, { land: null });
-  await endedLoop.poll();
+  await reviewing(ended);
   assert.equal(ended.review().phase.kind, "reviewing");
   assert.equal(ended.registry.threads.thread(ended.builder)!.awaitedUntil, undefined, "a hold that ended by the registry's clock is not shown");
 });
 
 test("rounds that run out, and agents that never answer in the block, end with the person's attention", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 1 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: null, rounds: 1 });
   const reviewer = f.review().reviewer;
   f.reply(reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   await loop.poll();
@@ -507,9 +511,7 @@ test("rounds that run out, and agents that never answer in the block, end with t
   assert.equal(f.registry.threads.threads().find((th) => th.id === f.builder) && (f.registry.threads.events("0", { kinds: ["attention.changed"], thread: f.builder }).at(-1)?.payload.attention), "decision");
 
   const g = fixture(t);
-  const silent = g.loop();
-  await silent.start(g.builder, { land: null });
-  await silent.poll();
+  const silent = await reviewing(g);
   const r = g.review().reviewer;
   for (let i = 0; i < 2; i++) {
     g.reply(r, "I looked and it seems fine.");
@@ -529,9 +531,7 @@ test("rounds that run out, and agents that never answer in the block, end with t
 
 test("a reviewer whose model fails gets its request again after 2, 5 and 10 minutes, under its token and with no reminder, and goes on once it answers", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
   const request = f.sent[0]!.message.text;
   const token = f.review().expect;
@@ -559,9 +559,7 @@ test("a reviewer whose model fails gets its request again after 2, 5 and 10 minu
 
 test("nexus show and the dashboard say the agent's model is failing and when the loop tries again", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.failedTurn(f.review().reviewer, "Request timed out.");
   await loop.poll();
   assert.equal(new Date(f.now).toISOString().slice(11, 19), "00:17:42");
@@ -570,9 +568,7 @@ test("nexus show and the dashboard say the agent's model is failing and when the
 
 test("a model that fails a fifth time in a row ends the review for the person with its last error", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
   for (const error of ["Request timed out.", "Request timed out.", "Request timed out.", "Request timed out.", "529 Overloaded"]) {
     f.failedTurn(reviewer, error);
@@ -587,9 +583,7 @@ test("a model that fails a fifth time in a row ends the review for the person wi
 
 test("a turn with no answer after a model failure gets a reminder, and a Claude builder whose model fails gets its findings again", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
   f.failedTurn(reviewer, "Request timed out.");
   await loop.poll();
@@ -622,11 +616,7 @@ test("a turn with no answer after a model failure gets a reminder, and a Claude 
 
 test("a failed turn whose end is reported twice, by a Claude worker's transcript and later by its hook, counts once", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   const findings = f.sent.at(-1)!;
   f.failedTurn(f.builder, "API Error: Request timed out.");
   await loop.poll();
@@ -641,11 +631,7 @@ test("a failed turn whose end is reported twice, by a Claude worker's transcript
 
 test("a builder whose turn gives an incomplete answer and then fails on its model gets its findings again at the retry", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   const findings = f.sent.at(-1)!;
   f.replies.set(f.builder, [answers(f.review(), [])]);
   f.failedTurn(f.builder, "API Error: Request timed out.");
@@ -665,11 +651,7 @@ test("a builder whose turn gives an incomplete answer and then fails on its mode
 
 test("a builder that answers after a model failure is no longer failing while the loop waits for its push", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   f.failedTurn(f.builder, "API Error: Request timed out.");
   await loop.poll();
   f.tick(2 * 60_000);
@@ -682,11 +664,7 @@ test("a builder that answers after a model failure is no longer failing while th
 
 test("a Claude builder whose turn ends with a background shell running is read from its transcript, though it stays working", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   assert.equal(f.review().phase.kind, "fixing");
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, head: head2 } };
   heldTurn(f, answers(f.review(), [{ id: "F1", action: "fixed", reason: "Added a 5-minute TTL." }]));
@@ -700,11 +678,7 @@ test("a Claude builder whose turn ends with a background shell running is read f
 
 test("a Claude builder whose turn ends with a background shell running and no answer gets a reminder after the grace", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   const sent = f.sent.length;
   heldTurn(f, "Started the tests in the background.");
   await loop.poll();
@@ -724,11 +698,7 @@ test("a Claude builder whose turn ends with a background shell running and no an
 
 test("a Claude builder that starts a newer turn after a held one gets no reminder until that turn ends too", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   const sent = f.sent.length;
   heldTurn(f, "Started the tests in the background.");
   claudeRead(f, [{ kind: "task", at: f.now, toolUseId: "b1", status: "completed", summary: "Background command finished", result: null }], ["session.turn-started"]);
@@ -744,11 +714,7 @@ test("a Claude builder that starts a newer turn after a held one gets no reminde
 
 test("a Claude builder that answers it fixed findings in a turn that has not ended is waited on, and asks the person after the hours", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   const sent = f.sent.length;
   const text = answers(f.review(), [{ id: "F1", action: "fixed", reason: "Added a 5-minute TTL." }]);
   f.replies.set(f.builder, [text]);
@@ -860,10 +826,24 @@ const released = (f: ReturnType<typeof fixture>, commit: string) => {
   healthy(f, commit);
 };
 
-async function approved(f: ReturnType<typeof fixture>, land: string | null) {
+/** A review of the fixture's pull request whose reviewer has its first request. */
+async function reviewing(f: ReturnType<typeof fixture>, options: Parameters<ReturnType<ReturnType<typeof fixture>["loop"]>["start"]>[1] = { land: null }) {
   const loop = f.loop();
-  await loop.start(f.builder, { land });
+  await loop.start(f.builder, options);
   await loop.poll();
+  return loop;
+}
+
+/** A review whose reviewer asked for changes in round 1, so its builder has the findings. */
+async function changesAsked(f: ReturnType<typeof fixture>, options: Parameters<ReturnType<ReturnType<typeof fixture>["loop"]>["start"]>[1] = { land: null }) {
+  const loop = await reviewing(f, options);
+  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
+  await loop.poll();
+  return loop;
+}
+
+async function approved(f: ReturnType<typeof fixture>, land: string | null) {
+  const loop = await reviewing(f, { land });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   return loop;
@@ -903,6 +883,23 @@ test("a landing into a branch other than the release branch merges and lands wit
   assert.deepEqual(f.registry.releases.desiredRelease(), { commit: previous, requestedBy: "person", requestedAt: 1 });
 });
 
+test("a landing follows the configured release branch: into it deploys, into main does not", async (t) => {
+  const into = async (base: string) => {
+    const f = fixture(t, { releaseBranch: "multiplayer" });
+    released(f, previous);
+    f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, base } };
+    await approved(f, "nLAPTOP");
+    assert.deepEqual(f.merges, [head1]);
+    return f;
+  };
+  const release = await into("multiplayer");
+  assert.equal(release.review().phase.kind, "deploying");
+  assert.equal(release.registry.releases.desiredRelease()?.commit, merged);
+  const main = await into("main");
+  assert.deepEqual(main.review().phase, { kind: "landed", commit: merged });
+  assert.deepEqual(main.registry.releases.desiredRelease(), { commit: previous, requestedBy: "person", requestedAt: 1 });
+});
+
 test("a landing into a branch other than the release branch still meets the reserved paths' holds", async (t) => {
   const f = fixture(t);
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, base: "multiplayer" } };
@@ -925,7 +922,7 @@ test("a deploy that fails rolls back to the previous release and tells the perso
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [
     `The deploy of ${merged} failed: node control rolled-back (health check failed).`,
     `Rolled back to the previous release, ${previous}, which every service reports healthy.`,
-    `${merged} is still on the default branch. Revert it before the next deploy only if it caused the failure: a deploy that failed before the release ran, as when the deployer could not reach the control plane, needs no revert.`,
+    `${merged} is still on main. Revert it before the next deploy only if it caused the failure: a deploy that failed before the release ran, as when the deployer could not reach the control plane, needs no revert.`,
   ] });
   assert.throws(() => loop.land(f.builder, "nLAPTOP"), /already merged/, "a merged review cannot land again");
 });
@@ -974,9 +971,7 @@ test("a wake steps only the reviews its thread takes part in, at once", async (t
 
 test("a wake after close steps nothing, as from a check whose stream ends while the control plane stops", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   await loop.close();
   const polls = f.polls;
   await loop.wake(f.builder);
@@ -1016,7 +1011,7 @@ test("landings deploy one at a time: the second merges once the first is healthy
   assert.deepEqual((f.registry.reviews.review(second)!.phase as { reasons: string[] }).reasons, [
     `The deploy of ${merged2} failed: node control rolled-back (health check failed).`,
     `Rolled back to the previous release, ${merged}, which every service reports healthy.`,
-    `${merged2} is still on the default branch. Revert it before the next deploy only if it caused the failure: a deploy that failed before the release ran, as when the deployer could not reach the control plane, needs no revert.`,
+    `${merged2} is still on main. Revert it before the next deploy only if it caused the failure: a deploy that failed before the release ran, as when the deployer could not reach the control plane, needs no revert.`,
   ]);
 });
 
@@ -1268,9 +1263,7 @@ test("a review that ends merged, closed, cancelled by its builder's archive, or 
   ];
   for (const [kind, end] of ends) {
     const f = fixture(t);
-    const loop = f.loop();
-    await loop.start(f.builder, { land: null, rounds: 1 });
-    await loop.poll();
+    const loop = await reviewing(f, { land: null, rounds: 1 });
     const reviewer = f.review().reviewer;
     end(f);
     await loop.poll();
@@ -1295,9 +1288,7 @@ test("a review a new review replaces leaves its reviewer archived, and the new r
 
 test("a reviewer in a turn as its review lands is archived on a later pass, once the turn ends", async (t) => {
   const f = fixture(t, { repo: "acme/shop" });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   const reviewer = f.review().reviewer;
   f.registry.threads.recordActivity(reviewer, { agent: 1, agentTurnRunning: true });
   f.reply(reviewer, verdict(f.review(), {}));
@@ -1336,9 +1327,7 @@ test("a merged review held for the person over its rolled-back deploy archives i
 
 test("a reviewer the person has been to since it started stays open after its review ends", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
   f.registry.threads.recordActivity(reviewer, { human: 2 });
   f.watched("closed");
@@ -1380,11 +1369,7 @@ test("a review's start answers once the review is recorded, and the loop starts 
 
 test("a restart of a review counts the rounds the PR's earlier reviews spent, and only --rounds grants more", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   f.reply(f.builder, answers(f.review(), [{ id: "F1", action: "fixed", reason: "Added a TTL." }]));
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, head: head2 } };
   await loop.poll();
@@ -1510,9 +1495,7 @@ test("a PR runs one review at a time, whichever of its builders starts it, so it
 test("a reviewer whose start keeps failing is tried each pass for 30 minutes, then the review waits on the person", async (t) => {
   const f = fixture(t);
   f.failStart = () => "the harness is unreachable";
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.tick(29 * 60_000);
   await loop.poll();
   assert.equal(f.review().phase.kind, "reviewing", "a failure inside 30 minutes is tried again");
@@ -1525,9 +1508,7 @@ test("a reviewer whose start keeps failing is tried each pass for 30 minutes, th
 test("a reviewer no node has room for waits for room, and starts once a node has it, never on its builder's full node", async (t) => {
   const f = fixture(t);
   f.noRoomStart = () => "no node has room for this pylon: rj-firebat has 30 of 31.2 GiB of memory committed, and the pylon needs 4";
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.tick(29 * 60_000);
   await loop.poll();
   assert.equal(f.review().phase.kind, "reviewing", "a start refused for room waits for it");
@@ -1540,9 +1521,7 @@ test("a reviewer no node has room for waits for room, and starts once a node has
 test("a reviewer no node has room for in 30 minutes waits on the person, with the node's memory as the reason", async (t) => {
   const f = fixture(t);
   f.noRoomStart = () => "no node has room for this pylon: rj-firebat has 30 of 31.2 GiB of memory committed, and the pylon needs 4";
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.tick(31 * 60_000);
   await loop.poll();
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`The reviewer thread ${f.review().reviewer} did not start within 30 minutes: no node has room for this pylon: rj-firebat has 30 of 31.2 GiB of memory committed, and the pylon needs 4.`] });
@@ -1566,9 +1545,7 @@ test("a reviewer thread that a start made before a crash is not started again", 
 test("a review whose reviewer never started spent no round of its PR's", async (t) => {
   const f = fixture(t);
   f.refuseStart = () => "no node has room for this pylon";
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`The reviewer thread ${f.review().reviewer} did not start: no node has room for this pylon.`] });
   f.refuseStart = () => null;
   assert.equal((await loop.start(f.builder, { land: null })).maxRounds, 5);
@@ -1596,9 +1573,7 @@ test("the policy names every condition that fails and every reserved case, and h
     { path: "src/control/schema.ts.bak", previous: null, patch: "" },
   ];
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, body: "Adds a cache." } };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   f.reply(f.review().reviewer, verdict(f.review(), { reserved: [{ case: "cli-breaking", why: "renames --wait" }] }));
   await loop.poll();
   assert.deepEqual(f.merges, []);
@@ -1745,9 +1720,7 @@ test("the policy's review conditions: another model, an approval with no P0 to P
 test("a check that fails after an approval with P3 notes asks the builder to answer only the check, under a new token", async (t) => {
   const f = fixture(t);
   f.check = { kind: "done", passed: false, output: "src/cache.ts(1,1): error TS2322" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { findings: [{ id: "M1", priority: "P3", summary: "Name the constant" }] }));
   await loop.poll();
   assert.equal(f.review().phase.kind, "fixing");
@@ -1767,9 +1740,7 @@ test("a check that fails after an approval with P3 notes asks the builder to ans
 
 test("a description-only fixed answer starts a fresh review at the same head with the new description", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { findings: [{ id: "F1", priority: "P2", summary: "Description lacks screenshots" }] }));
   await loop.poll();
   const body = `${f.snapshot.detail.body}\n\nScreenshots: https://example.com/new-capture.png`;
@@ -1790,9 +1761,7 @@ test("a description-only fixed answer starts a fresh review at the same head wit
 
 test("a description edited beside a push that GitHub shows late gets its round at the pushed head", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { findings: [serious] }));
   await loop.poll();
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, body: "Adds a TTL. F1 fixed." } };
@@ -1809,9 +1778,7 @@ test("a description edited beside a push that GitHub shows late gets its round a
 
 test("a round recorded before description digests keeps the push grace when the description changes", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { findings: [serious] }));
   await loop.poll();
   const { describedFrom: _, ...legacy } = f.review().rounds[0]!;
@@ -1830,9 +1797,7 @@ test("a round recorded before description digests keeps the push grace when the 
 
 test("a description-only fix still waits for the builder's answering turn to end", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { findings: [{ id: "F1", priority: "P2", summary: "Description lacks screenshots" }] }));
   await loop.poll();
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, body: "Screenshots added." } };
@@ -1863,11 +1828,7 @@ test("a changed description cannot replace the new commit a failed check require
 test("commits pushed with answers that fixed nothing still get another round", async (t) => {
   const f = fixture(t);
   f.check = { kind: "done", passed: false, output: "flaky" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), {}));
-  await loop.poll();
+  const loop = await approved(f, null);
   assert.equal(f.review().phase.kind, "fixing");
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, head: head2 } };
   f.reply(f.builder, answers(f.review(), [{ id: "CHECK", action: "rejected", reason: "The check is flaky." }]));
@@ -1906,9 +1867,7 @@ test("a check or live check that cannot check out a commit force-pushed away sta
 
   const g = fixture(t);
   g.check = { kind: "unrunnable", output: gone };
-  const loop = g.loop();
-  await loop.start(g.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(g);
   forcePushed(g);
   g.reply(g.review().reviewer, verdict(g.review(), {}));
   await loop.poll();
@@ -1977,9 +1936,7 @@ test("a check that fails again at a head where it failed before goes to the pers
 test("in a review stored before priorities, a reviewer's repeat approval of an unchanged head costs no round", async (t) => {
   const f = fixture(t);
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 2 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: null, rounds: 2 });
   f.reply(f.review().reviewer, verdict(f.review(), { findings: [serious] }));
   await loop.poll();
   // Before priorities, an approval with a serious finding was stored as an approval.
@@ -2022,9 +1979,7 @@ test("a PR that merged at another head than the approved one is not deployed", a
   const f = fixture(t);
   released(f, previous);
   f.mergeAnswer = () => ({ kind: "refused", message: "unused" });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, state: "merged" }, detail: { ...f.snapshot.detail, head: head2, mergeCommit: merged } };
   await loop.poll();
@@ -2034,9 +1989,7 @@ test("a PR that merged at another head than the approved one is not deployed", a
 
 test("a reviewer a later review replaced is still a reviewer, and an archived builder cannot land", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 1 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: null, rounds: 1 });
   const first = f.review().reviewer;
   f.reply(first, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   await loop.poll();
@@ -2063,9 +2016,7 @@ test("a head with a .nexus/verify lands once its live check passes in a verify p
   const f = fixture(t);
   f.verifies = true;
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, body: "Adds a cache." } };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   f.reply(f.review().reviewer, verdict(f.review(), { notCheckedLive: null }));
   await loop.poll();
   assert.deepEqual(f.merges, [head1]);
@@ -2076,9 +2027,7 @@ test("a head with a .nexus/verify lands once its live check passes in a verify p
 
   const g = fixture(t, { path: ":memory:" });
   g.snapshot = { ...g.snapshot, detail: { ...g.snapshot.detail, body: "Adds a cache." } };
-  const gLoop = g.loop();
-  await gLoop.start(g.builder, { land: "nLAPTOP" });
-  await gLoop.poll();
+  const gLoop = await reviewing(g, { land: "nLAPTOP" });
   g.reply(g.review().reviewer, verdict(g.review(), { notCheckedLive: null }));
   await gLoop.poll();
   assert.deepEqual(g.merges, [], "a head without .nexus/verify still needs the statement");
@@ -2326,10 +2275,8 @@ test("a gate's wait holds neither its own review's steps, nor the person's revie
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken, autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
   f.failStart = (request) => request.model === "claude-opus-5-5" ? "the harness is unreachable" : null;
   f.checkRoom = false;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  assert.equal(checkBeside(f.review()), ", .nexus/check waits for a node to have room for it: no node has room for this pylon: node is overcommitted");
+  const loop = await reviewing(f);
+  assert.equal(checkBeside(f.review()), ", .nexus/check waits to start: no node has room for this pylon: node is overcommitted");
   assert.equal(f.review().second?.kind, "starting");
   f.failStart = () => null;
   f.tick(61_000);
@@ -2417,9 +2364,7 @@ test("a live check held before it tried keeps its place, so a later one the loop
 test("a second reviewer held with its review's first keeps its 30 minutes for after the hold", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken, autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
   f.checkRoom = false;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const auto = await otherBuilder(f, loop, "th-builder-2", 8, "auto");
   await loop.poll();
   assert.equal(reviewOf(f, auto).reviewerStarted, false);
@@ -2464,9 +2409,7 @@ test("a check held beside the reviewer keeps its place in line through the revie
 test("a check beside the reviewer that waits for room keeps its place in line through the reviewer's approval", async (t) => {
   const f = fixture(t);
   f.checkRoom = false;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.tick(1_000);
   const later = await otherBuilder(f, loop, "th-builder-2", 8, "person");
   await loop.poll();
@@ -2541,11 +2484,7 @@ test("the policy reads a live check: a failure holds, a pass needs no statement,
 test("a check run that cannot give a verdict starts again in a fresh check thread", async (t) => {
   const f = fixture(t);
   f.check = { kind: "void" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), {}));
-  await loop.poll();
+  const loop = await approved(f, null);
   assert.equal(f.review().phase.kind, "checking");
   f.check = { kind: "done", passed: true, output: "ok" };
   await loop.poll();
@@ -2556,9 +2495,7 @@ test("a check run that cannot give a verdict starts again in a fresh check threa
 
 test("the check runs beside the reviewer, and the round goes on once both are in, whichever comes first", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   assert.equal(f.review().phase.kind, "reviewing");
   assert.deepEqual(f.review().rounds[0]!.check, { passed: true, output: "ok" }, "the check gave its result before the reviewer");
   assert.deepEqual(f.discarded, f.checkThreads);
@@ -2570,9 +2507,7 @@ test("the check runs beside the reviewer, and the round goes on once both are in
 
   const g = fixture(t);
   g.check = { kind: "running" };
-  const slow = g.loop();
-  await slow.start(g.builder, { land: null });
-  await slow.poll();
+  const slow = await reviewing(g);
   assert.equal(checkBeside(g.review()), `, .nexus/check running at ${head1.slice(0, 12)} in check thread ${g.checkThreads[0]}`);
   g.reply(g.review().reviewer, verdict(g.review(), {}));
   await slow.poll();
@@ -2589,9 +2524,7 @@ test("the check runs beside the reviewer, and the round goes on once both are in
 test("a check that fails beside the reviewer reaches the builder only once the reviewer approves", async (t) => {
   const f = fixture(t);
   f.check = { kind: "done", passed: false, output: "1 test failed" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   assert.equal(f.review().phase.kind, "reviewing", "the reviewer's verdict is still owed");
   assert.deepEqual(f.review().rounds[0]!.check, { passed: false, output: "1 test failed" });
   assert.equal(f.sent.length, 1);
@@ -2605,9 +2538,7 @@ test("a check that fails beside the reviewer reaches the builder only once the r
 test("a reviewer that asks for changes while the check runs stops the check, and the fixed head gets its own", async (t) => {
   const f = fixture(t);
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const first = f.checkThreads[0]!;
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   await loop.poll();
@@ -2627,11 +2558,7 @@ test("a reviewer that asks for changes while the check runs stops the check, and
 
 test("a builder that pushes nothing for the reviewer's changes gets a round at the same head with no second check", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   assert.deepEqual(f.review().rounds[0]!.check, { passed: true, output: "ok" }, "the check finished before the reviewer asked for changes");
   f.reply(f.builder, answers(f.review(), [{ id: "F1", action: "rejected", reason: "The cache is rebuilt on every deploy." }]));
   await loop.poll();
@@ -2645,9 +2572,7 @@ test("a builder that pushes nothing for the reviewer's changes gets a round at t
 test("a check that cannot start beside the reviewer leaves the reviewer's reminders running, and starts once the reviewer approves", async (t) => {
   const f = fixture(t);
   f.checkStartFails = true;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, "I looked and it seems fine.");
   await loop.poll();
   assert.match(f.sent.at(-1)!.message.text, /no nexus-review block/);
@@ -2663,11 +2588,7 @@ test("a check that cannot start beside the reviewer leaves the reviewer's remind
 test("a check start refused once the reviewer approves leaves the review checking, and the next pass starts it and approves", async (t) => {
   const f = fixture(t);
   f.checkRefused = "no image is current yet, so a pylon has nothing to boot";
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), {}));
-  await loop.poll();
+  const loop = await approved(f, null);
   assert.equal(f.review().phase.kind, "checking");
   assert.equal((f.review().phase as { thread: ThreadId | null }).thread, null, "no check thread started");
   assert.deepEqual(f.checkThreads, []);
@@ -2680,9 +2601,7 @@ test("a check start refused once the reviewer approves leaves the review checkin
 test("a check that finished as the reviewer asked for changes keeps its result for a round at the same head", async (t) => {
   const f = fixture(t);
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.check = { kind: "done", passed: true, output: "ok" };
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   await loop.poll();
@@ -2698,9 +2617,7 @@ test("a check that finished as the reviewer asked for changes keeps its result f
 
 test("a head the branch returns to keeps the check an earlier round ran there", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   for (const head of [head2, head1]) {
     f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
     await loop.poll();
@@ -2718,11 +2635,9 @@ test("a head the branch returns to keeps the check an earlier round ran there", 
 test("a check beside the reviewer starts only where a node has room, and otherwise once room frees or the reviewer approves", async (t) => {
   const f = fixture(t);
   f.checkRoom = false;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   assert.deepEqual(f.checkThreads, [], "no check pylon the node cannot hold");
-  assert.equal(checkBeside(f.review()), ", .nexus/check waits for a node to have room for it: no node has room for this pylon: node is overcommitted");
+  assert.equal(checkBeside(f.review()), ", .nexus/check waits to start: no node has room for this pylon: node is overcommitted");
   f.checkRoom = true;
   await loop.poll();
   assert.deepEqual(f.checkIfRoom, [true], "room that frees while the reviewer reads starts the check beside it");
@@ -2745,9 +2660,7 @@ test("a check beside the reviewer starts only where a node has room, and otherwi
 test("a check the pylon cannot run beside the reviewer says so, is not run again after a restart, and goes to the person on the approval", async (t) => {
   const f = fixture(t);
   f.check = { kind: "unrunnable", output: "The repository has no executable .nexus/check at 1." };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  await reviewing(f);
   assert.equal(checkBeside(f.review()), `, .nexus/check could not run at ${head1.slice(0, 12)}`);
   assert.deepEqual(f.discarded, f.checkThreads);
   f.forgetChecks();
@@ -2762,9 +2675,7 @@ test("a check the pylon cannot run beside the reviewer says so, is not run again
 
 test("a check that passed while the reviewer reads says the live check waits for the approval", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   assert.equal(liveNote(f.review()), `no live check yet: it runs at ${head1.slice(0, 12)} once the reviewer approves it`);
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   await loop.poll();
@@ -2778,9 +2689,7 @@ test("a check that passed while the reviewer reads says the live check waits for
 test("a check beside the reviewer is not started for a pull request GitHub says merged, ahead of the PR watch", async (t) => {
   const f = fixture(t);
   f.checkStartFails = true;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.checkStartFails = false;
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, state: "merged" }, detail: { ...f.snapshot.detail, mergeCommit: merged } };
   await loop.poll();
@@ -2791,11 +2700,7 @@ test("a check beside the reviewer is not started for a pull request GitHub says 
 test("a check that failed beside a request for changes reaches the builder with the findings", async (t) => {
   const f = fixture(t);
   f.check = { kind: "done", passed: false, output: "src/cache.ts(1,1): error TS2322" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  await changesAsked(f);
   const text = f.sent.at(-1)!.message.text;
   assert.match(text, /F1 \(P1\)/);
   assert.match(text, /\.nexus\/check also failed at 1{40} while the reviewer read it\. It needs no answer, but fix it in the same push\. Its output:\nsrc\/cache\.ts\(1,1\): error TS2322/);
@@ -2805,9 +2710,7 @@ test("a check that failed beside a request for changes reaches the builder with 
 test("a request for changes stops a check whose pylon has not run it, without starting it", async (t) => {
   const f = fixture(t);
   f.check = { kind: "waiting" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   const stepped = f.steps.length;
   await loop.poll();
@@ -2825,9 +2728,7 @@ test("a review that ends while the reviewer reads throws its check thread away",
   for (const [kind, ending] of endings) {
     const f = fixture(t);
     f.check = { kind: "running" };
-    const loop = f.loop();
-    await loop.start(f.builder, { land: null, rounds: 1 });
-    await loop.poll();
+    const loop = await reviewing(f, { land: null, rounds: 1 });
     assert.equal(f.checkThreads.length, 1, kind);
     await ending(f);
     await loop.poll();
@@ -2839,9 +2740,7 @@ test("a review that ends while the reviewer reads throws its check thread away",
 test("a head that moves while the reviewer and the check run gets its own round and its own check", async (t) => {
   const f = fixture(t);
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, head: head2 } };
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -2857,9 +2756,7 @@ test("a head that moves while the reviewer and the check run gets its own round 
 
 test("a restart while the reviewer reads keeps a check that gave its result, and starts again only one that had not", async (t) => {
   const f = fixture(t);
-  const crashed = f.loop();
-  await crashed.start(f.builder, { land: null });
-  await crashed.poll();
+  await reviewing(f);
   assert.deepEqual(f.review().rounds[0]!.check, { passed: true, output: "ok" });
   f.forgetChecks();
   const restarted = f.loop();
@@ -2870,9 +2767,7 @@ test("a restart while the reviewer reads keeps a check that gave its result, and
 
   const g = fixture(t);
   g.check = { kind: "running" };
-  const lost = g.loop();
-  await lost.start(g.builder, { land: null });
-  await lost.poll();
+  await reviewing(g);
   g.forgetChecks();
   const again = g.loop();
   await again.poll();
@@ -2952,11 +2847,7 @@ test("a PR merged outside the review is held by the policy like this review's ow
   released(f, previous);
   f.files = [{ path: "images/pylon/Dockerfile", previous: null, patch: "@@ -1 +1 @@\n-FROM a\n+FROM b" }];
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), {}));
-  await loop.poll();
+  const loop = await approved(f, "nLAPTOP");
   assert.equal(f.review().phase.kind, "checking");
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, state: "merged" }, detail: { ...f.snapshot.detail, mergeCommit: merged } };
   f.check = { kind: "done", passed: true, output: "ok" };
@@ -2973,11 +2864,7 @@ test("a PR merged outside the review that the policy would have merged deploys",
   const f = fixture(t);
   released(f, previous);
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), {}));
-  await loop.poll();
+  const loop = await approved(f, "nLAPTOP");
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, state: "merged" }, detail: { ...f.snapshot.detail, mergeCommit: merged } };
   f.check = { kind: "done", passed: true, output: "ok" };
   await loop.poll();
@@ -3021,9 +2908,7 @@ async function labelsOnceAcrossRetries(f: ReturnType<typeof fixture>, loop: Retu
 
 test("a reviewer that still requests changes after the last round gets the PR labelled for the person, once across retries", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 1 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: null, rounds: 1 });
   await labelsOnceAcrossRetries(f, loop, () => f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] })),
     "The reviewer still requests changes after 1 rounds, the most this review allows.");
 });
@@ -3031,9 +2916,7 @@ test("a reviewer that still requests changes after the last round gets the PR la
 test("a check that fails after the last round gets the PR labelled for the person, once across retries", async (t) => {
   const f = fixture(t);
   f.check = { kind: "done", passed: false, output: "error" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 1 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: null, rounds: 1 });
   await labelsOnceAcrossRetries(f, loop, () => f.reply(f.review().reviewer, verdict(f.review(), {})), `.nexus/check failed at ${head1} after the last round this review allows.`, "The check's output:\nerror");
 });
 
@@ -3048,9 +2931,7 @@ function legacyReview(f: ReturnType<typeof fixture>, phase: "reviewing" | "fixin
 
 test("a review stored with more rounds reads back capped at 5 with priorities, and stops at round 5 with the label", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   legacyReview(f, "reviewing");
   assert.equal(f.review().maxRounds, 5);
   assert.deepEqual(f.review().rounds[0]!.verdict!.findings.map((x) => [x.id, x.priority]), [["F1", "P1"], ["M1", "P3"]], "serious reads as P1 and minor as P3");
@@ -3063,9 +2944,7 @@ test("a review stored with more rounds reads back capped at 5 with priorities, a
 
 test("a builder that pushes fixes after the last round gets the PR labelled for the person, once across retries", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   legacyReview(f, "fixing");
   await labelsOnceAcrossRetries(f, loop, () => {
     f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, head: head2 } };
@@ -3076,11 +2955,7 @@ test("a builder that pushes fixes after the last round gets the PR labelled for 
 test("a token that cannot label tells the person why, and the loop does not try again", async (t) => {
   const f = fixture(t);
   f.labelAnswer = () => ({ kind: "denied", message: "GitHub answered 403: Resource not accessible by personal access token" });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 1 });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f, { land: null, rounds: 1 });
   const phase = { kind: "needs-person", reasons: [
     "The reviewer still requests changes after 1 rounds, the most this review allows.",
     `Nexus could not add the label "needs human review" to pull request #7 (GitHub answered 403: Resource not accessible by personal access token). Labelling needs a token that may write issues or pull requests, which only the person can grant.`,
@@ -3095,9 +2970,7 @@ test("a token that cannot label tells the person why, and the loop does not try 
 
 test("an approval with only P3 findings goes straight to the check, sending the builder its notes with nothing to answer", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { findings: [{ id: "N1", priority: "P3", where: "src/cache.ts:1", summary: "Name the constant" }] }));
   await loop.poll();
   assert.deepEqual(f.review().phase, { kind: "approved" });
@@ -3114,17 +2987,13 @@ test("an approval with only P3 findings goes straight to the check, sending the 
 
 test("the findings decide the verdict: changes with only P3 findings is an approval, and an approval with a P2 finding requests changes", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [{ id: "N1", priority: "P3", summary: "Name the constant" }] }));
   await loop.poll();
   assert.deepEqual(f.review().phase, { kind: "approved" });
 
   const g = fixture(t);
-  const other = g.loop();
-  await other.start(g.builder, { land: null });
-  await other.poll();
+  const other = await reviewing(g);
   g.reply(g.review().reviewer, verdict(g.review(), { findings: [{ id: "T1", priority: "P2", summary: "No test for the expiry" }] }));
   await other.poll();
   assert.equal(g.review().phase.kind, "fixing");
@@ -3134,9 +3003,7 @@ test("the findings decide the verdict: changes with only P3 findings is an appro
 test("a check that fails again at an earlier head in the last round still gets the PR labelled", async (t) => {
   const f = fixture(t);
   f.check = { kind: "done", passed: false, output: "1 test failed" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 3 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: null, rounds: 3 });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, head: head2 } };
@@ -3158,9 +3025,7 @@ test("a check that fails again at an earlier head in the last round still gets t
 
 test("a reviewer's verdict in the old severity shape still reads: serious blocks as P1, minor is a P3 note", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [{ id: "F1", severity: "serious", summary: "The cache never expires" }, { id: "M1", severity: "minor", summary: "Name the constant" }] }));
   await loop.poll();
   assert.equal(f.review().phase.kind, "fixing");
@@ -3189,9 +3054,7 @@ test("a PR merged or closed outside a review that does not land ends it quietly,
 
   const g = fixture(t);
   g.checkStartFails = true;
-  const loop = g.loop();
-  await loop.start(g.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(g);
   g.checkStartFails = false;
   g.snapshot = { ...g.snapshot, pr: { ...g.snapshot.pr, state: "merged" }, detail: { ...g.snapshot.detail, mergeCommit: merged } };
   g.reply(g.review().reviewer, verdict(g.review(), {}));
@@ -3200,9 +3063,7 @@ test("a PR merged or closed outside a review that does not land ends it quietly,
   assert.deepEqual(g.checkThreads, []);
 
   const h = fixture(t);
-  const silent = h.loop();
-  await silent.start(h.builder, { land: null });
-  await silent.poll();
+  const silent = await reviewing(h);
   h.watched("closed");
   h.reply(h.review().reviewer, "I looked and it seems fine.");
   await silent.poll();
@@ -3214,11 +3075,7 @@ test("a PR merged or closed outside a review that does not land ends it quietly,
   assert.deepEqual(h.review().phase, { kind: "closed" });
 
   const i = fixture(t);
-  const fixing = i.loop();
-  await fixing.start(i.builder, { land: null });
-  await fixing.poll();
-  i.reply(i.review().reviewer, verdict(i.review(), { verdict: "changes", findings: [serious] }));
-  await fixing.poll();
+  const fixing = await changesAsked(i);
   i.snapshot = { ...i.snapshot, pr: { ...i.snapshot.pr, state: "closed" } };
   i.reply(i.builder, answers(i.review(), [{ id: "F1", action: "fixed", reason: "Added a TTL." }]));
   await fixing.poll();
@@ -3249,9 +3106,7 @@ test("a review that lands still sees a merge made outside it through, and a real
   assert.equal(f.review().phase.kind, "deploying", "the landing decides whether the merge deploys");
 
   const g = fixture(t);
-  const silent = g.loop();
-  await silent.start(g.builder, { land: null });
-  await silent.poll();
+  const silent = await reviewing(g);
   g.tick(4 * 60 * 60_000);
   await silent.poll();
   assert.deepEqual(shown(g.review().phase), { kind: "needs-person", reasons: ["The reviewer gave no answer Nexus could read within 3 hours in round 1."] });
@@ -3260,9 +3115,7 @@ test("a review that lands still sees a merge made outside it through, and a real
 
 test("a builder or reviewer thread the person archives or deletes cancels the review, with no label or decision", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   archive(f.registry, f.review().reviewer);
   await loop.poll();
   assert.deepEqual(f.review().phase, { kind: "cancelled", who: "reviewer", status: "archived" });
@@ -3272,11 +3125,7 @@ test("a builder or reviewer thread the person archives or deletes cancels the re
   assert.equal(restarted.phase.kind, "reviewing", "a cancelled review makes way for a new one");
 
   const g = fixture(t);
-  const fixing = g.loop();
-  await fixing.start(g.builder, { land: null });
-  await fixing.poll();
-  g.reply(g.review().reviewer, verdict(g.review(), { verdict: "changes", findings: [serious] }));
-  await fixing.poll();
+  const fixing = await changesAsked(g);
   g.registry.threads.setThreadStatus(g.builder, "deleted");
   await fixing.poll();
   assert.deepEqual(g.review().phase, { kind: "cancelled", who: "builder", status: "deleted" });
@@ -3293,9 +3142,7 @@ test("a builder or reviewer thread the person archives or deletes cancels the re
 
 test("the person cancels a review that is reviewing, fixing or checking, which archives its reviewer and leaves its builder", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
   const cancelled = loop.cancel(f.builder, "nPHONE");
   assert.deepEqual(cancelled.phase, { kind: "cancelled", who: "person", by: "nPHONE" });
@@ -3309,11 +3156,7 @@ test("the person cancels a review that is reviewing, fixing or checking, which a
   assert.equal((await loop.start(f.builder, { land: null })).phase.kind, "reviewing", "a cancelled review makes way for a new one");
 
   const g = fixture(t);
-  const fixing = g.loop();
-  await fixing.start(g.builder, { land: null });
-  await fixing.poll();
-  g.reply(g.review().reviewer, verdict(g.review(), { verdict: "changes", findings: [serious] }));
-  await fixing.poll();
+  const fixing = await changesAsked(g);
   assert.equal(g.review().phase.kind, "fixing");
   assert.match(String(await fixing.start(g.builder, { land: null }).catch((err: Error) => err.message)), new RegExp(`is fixing. Cancel it with nexus review --cancel ${g.builder} to start another$`));
   fixing.cancel(g.builder, "nPHONE");
@@ -3357,11 +3200,7 @@ test("a review that authorized its merge, is deploying or rolling back, or has e
 
 test("the person cancels a review that ended for them, which ends its decision, archives its reviewer and leaves the builder", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 1 });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f, { land: null, rounds: 1 });
   assert.equal(f.review().phase.kind, "needs-person");
   assert.equal(f.registry.threads.attention(f.builder), "decision");
   const sent = f.sent.length;
@@ -3395,11 +3234,7 @@ test("a check thread or verify pylon a pass starts as the person cancels the rev
     const f = fixture(t);
     f.verifies = verifies;
     f.check = { kind: "running" };
-    const loop = f.loop();
-    await loop.start(f.builder, { land: "nLAPTOP" });
-    await loop.poll();
-    f.reply(f.review().reviewer, verdict(f.review(), {}));
-    await loop.poll();
+    const loop = await approved(f, "nLAPTOP");
     // The check runs beside the reviewer, so the pass held here starts the live check once the check passed, or the
     // check again after a run that gave no verdict, and each reads GitHub before it starts its thread.
     f.check = verifies ? { kind: "done", passed: true, output: "ok" } : { kind: "void" };
@@ -3419,9 +3254,7 @@ test("a check thread or verify pylon a pass starts as the person cancels the rev
 
 test("a message a pass was about to send when the person cancelled the review is never sent", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   // The pass reads GitHub once, after the send's attempt is saved and right before the send.
   const held = f.holdPolls(0);
@@ -3438,9 +3271,7 @@ test("a message a pass was about to send when the person cancelled the review is
 
 test("a message that waits to be delivered is not sent once the PR merged, and a PR closed before the landing merges ends closed", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.delivery = "later";
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   await loop.poll();
@@ -3526,9 +3357,7 @@ test("nothing starts on its own without the project's setting, for a thread the 
 test("a branch that conflicts at landing goes back to the builder to rebase, and the rebased head is reviewed again, then lands", async (t) => {
   const f = fixture(t);
   released(f, previous);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   conflicting(f);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -3557,9 +3386,7 @@ test("a branch that conflicts at landing goes back to the builder to rebase, and
 
 test("a builder that cannot rebase, or a conflict after the last round, goes to the person with why", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   conflicting(f);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -3568,9 +3395,7 @@ test("a builder that cannot rebase, or a conflict after the last round, goes to 
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: ["The branch conflicts with main, and the builder did not rebase it: main rewrote the cache this PR adds, so one side has to go."] });
 
   const last = fixture(t, { path: tempDb() });
-  const capped = last.loop();
-  await capped.start(last.builder, { land: "nLAPTOP", rounds: 1 });
-  await capped.poll();
+  const capped = await reviewing(last, { land: "nLAPTOP", rounds: 1 });
   conflicting(last);
   last.reply(last.review().reviewer, verdict(last.review(), {}));
   await capped.poll();
@@ -3594,11 +3419,7 @@ test("a merge GitHub refuses for a conflict it only now reports goes to the buil
   const f = fixture(t);
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, conflict: null } };
   f.mergeAnswer = () => { conflicting(f); return { kind: "refused", message: "GitHub answered 405: Pull Request is not mergeable" }; };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), {}));
-  await loop.poll();
+  await approved(f, "nLAPTOP");
   assert.deepEqual(f.merges, [head1]);
   assert.equal(f.review().phase.kind, "fixing");
   assert.match(f.sent.at(-1)!.message.text, /git rebase origin\/main/);
@@ -3673,11 +3494,7 @@ test("a branch behind its base that GitHub cannot bring up to date goes to the b
 test("a head pushed after the approval gets its own round instead of the person", async (t) => {
   const f = fixture(t);
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), {}));
-  await loop.poll();
+  const loop = await approved(f, "nLAPTOP");
   rebased(f);
   f.check = { kind: "done", passed: true, output: "ok" };
   await loop.poll();
@@ -3689,9 +3506,7 @@ test("a head pushed after the approval gets its own round instead of the person"
 
 test("each landing asks again whether its lander may deploy, and whether the project still lands on its own", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   f.deployers.delete("nLAPTOP");
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -3716,11 +3531,7 @@ test("a review held for the person ends once the person closes its PR or archive
     ["deleted", { kind: "cancelled", who: "builder", status: "deleted" }],
   ] as const) {
     const f = fixture(t);
-    const loop = f.loop();
-    await loop.start(f.builder, { land: null, rounds: 1 });
-    await loop.poll();
-    f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-    await loop.poll();
+    const loop = await changesAsked(f, { land: null, rounds: 1 });
     assert.equal(f.review().phase.kind, "needs-person");
     assert.equal(f.attention().at(-1), "decision");
     if (how === "closed") f.watched("closed");
@@ -3733,9 +3544,7 @@ test("a review held for the person ends once the person closes its PR or archive
 
 test("a held review ends before its label is retried, and one whose PR watch stopped asks GitHub whether its PR closed", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 1 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: null, rounds: 1 });
   f.labelAnswer = () => { throw new Error("GitHub is down"); };
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   await loop.poll();
@@ -3745,11 +3554,7 @@ test("a held review ends before its label is retried, and one whose PR watch sto
   assert.deepEqual(f.review().phase, { kind: "cancelled", who: "builder", status: "archived" });
 
   const g = fixture(t);
-  const held = g.loop();
-  await held.start(g.builder, { land: null, rounds: 1 });
-  await held.poll();
-  g.reply(g.review().reviewer, verdict(g.review(), { verdict: "changes", findings: [serious] }));
-  await held.poll();
+  const held = await changesAsked(g, { land: null, rounds: 1 });
   g.registry.prWatches.savePrWatch(g.builder, { ...g.registry.prWatches.prWatch(g.builder)!, commentWakes: 10 });
   g.snapshot = { ...g.snapshot, pr: { ...g.snapshot.pr, state: "closed" } };
   await held.poll();
@@ -3868,6 +3673,12 @@ test("the person may waive the reserved cases, the reserved paths and a changed 
     assert.notEqual(holdRule(code).why, "", code);
   }
   assert.match(holdRule("claude-approved").why, /stands in for a harness reviewer's approval/);
+  assert.deepEqual(
+    (["check-changed", "verify-changed", "no-second-reviewer", "reserved:secrets", "reserved-path:auth", "loop"] as HoldCode[]).map(waivedName),
+    ["a change to .nexus/check", "a change to .nexus/verify", "a review without its second reviewer", reservedNames.secrets, reservedNames.auth, "loop"],
+    "what the question to the person says each waived hold is about",
+  );
+  assert.deepEqual((["conflict", "not-checked-live", "check-failed"] as HoldCode[]).map(remedyOf), ["rebase", "quote", null], "what a landing does about the one hold its waiver left");
 });
 
 test("a waived landing whose branch conflicts goes back to the builder to rebase, and the rebased head needs the person's waiver again", async (t) => {
@@ -3919,9 +3730,7 @@ test("a waiver covers its hold by code, whatever the hold's text, and the review
 
   const g = fixture(t, { path: ":memory:" });
   g.files = [{ path: "src/control/schema.ts", previous: null, patch: "" }];
-  const gLoop = g.loop();
-  await gLoop.start(g.builder, { land: "nLAPTOP" });
-  await gLoop.poll();
+  const gLoop = await reviewing(g, { land: "nLAPTOP" });
   g.reply(g.review().reviewer, verdict(g.review(), { reserved: [{ case: "irreversible", why: "drops a column" }] }));
   await gLoop.poll();
   const reading = "Always needs the person: anything irreversible, by the reviewer's reading (drops a column).";
@@ -4051,9 +3860,7 @@ test("a Claude builder's answer that only its transcript holds is heard, though 
   });
   claudeWorkerAt(f.registry, f.builder, "started", { session: "s1" });
   observeNode(f.registry, { node, pylons: [runningPylon("pylon-th-builder" as PylonId)] });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
   await fake.harness.startThread({ threadId: reviewer, pylonId: `pylon-${reviewer}` as PylonId });
   fake.transcript(reviewer).messages.push({ role: "assistant", content: [{ type: "text", text: verdict(f.review(), { verdict: "changes", findings: [serious] }) }], stopReason: "stop", timestamp: 1 } as never);
@@ -4076,9 +3883,7 @@ test("a Claude builder's answer that only its transcript holds is heard, though 
 
 test("a builder that sends its answers again with only some of them keeps the others it sent", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
   f.reply(reviewer, verdict(f.review(), { verdict: "changes", findings: [serious, { ...serious, id: "F2", summary: "The cache has no bound" }] }));
   await loop.poll();
@@ -4092,9 +3897,7 @@ test("a builder that sends its answers again with only some of them keeps the ot
 
 test("a harness reviewer that ended no turn since the request is not read", async (t) => {
   const { f, fake, say } = realReads(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
   await fake.harness.startThread({ threadId: reviewer, pylonId: `pylon-${reviewer}` as PylonId });
   for (let i = 0; i < 3; i++) {
@@ -4111,11 +3914,7 @@ test("a harness reviewer that ended no turn since the request is not read", asyn
 
 test("a message a step queued after it read the PR is stamped and sent with no other read in that pass", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   f.reply(f.builder, answers(f.review(), [{ id: "F1", action: "fixed", reason: "Added a TTL." }]));
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, head: head2 } };
   const before = f.polls;
@@ -4127,11 +3926,7 @@ test("a message a step queued after it read the PR is stamped and sent with no o
 
 test("a held review whose PR watch hit its comment cap reads the PR once per PR watch interval", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 1 });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f, { land: null, rounds: 1 });
   assert.equal(f.review().phase.kind, "needs-person");
   f.registry.prWatches.savePrWatch(f.builder, { ...f.registry.prWatches.prWatch(f.builder)!, commentWakes: 10 });
   const before = f.polls;
@@ -4205,9 +4000,7 @@ test("a review that stopped at approval reviews a head pushed after it in a new 
 test("a held review with no round left, or one held with the reviewer's changes open, names the head pushed after it and starts no round", async (t) => {
   const f = fixture(t);
   f.files = [{ path: "src/control/schema.ts", previous: null, patch: "" }];
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP", rounds: 1 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP", rounds: 1 });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: reservedHolds });
@@ -4224,11 +4017,7 @@ test("a held review with no round left, or one held with the reviewer's changes 
   assert.throws(() => loop.land(f.builder, "nLAPTOP", head1), { kind: "conflict" }, "the old head is no longer offered for landing");
 
   const g = fixture(t);
-  const gave = g.loop();
-  await gave.start(g.builder, { land: null });
-  await gave.poll();
-  g.reply(g.review().reviewer, verdict(g.review(), { verdict: "changes", findings: [serious] }));
-  await gave.poll();
+  const gave = await changesAsked(g);
   g.reply(g.builder, answers(g.review(), [{ id: "F1", action: "rejected", reason: "" }]));
   await gave.poll();
   g.reply(g.builder, "I think the cache is fine.");
@@ -4248,9 +4037,7 @@ test("a held review with no round left, or one held with the reviewer's changes 
 
 test("a review held after an approval for a conflict the builder did not rebase, or a check it pushed nothing for, reviews a head pushed after the hold", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   conflicting(f);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -4289,11 +4076,7 @@ const silent = async (f: ReturnType<typeof fixture>, id: ThreadId) => {
 };
 const holds: { kind: string; hold(f: ReturnType<typeof fixture>): Promise<void>; cause: HoldCause; reasons: string[]; landable: boolean; round: boolean }[] = [
   { kind: "rounds", cause: "rounds", reasons: ["The reviewer still requests changes after 1 rounds, the most this review allows."], landable: false, round: false, async hold(f) {
-    const loop = f.loop();
-    await loop.start(f.builder, { land: null, rounds: 1 });
-    await loop.poll();
-    f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-    await loop.poll();
+    await changesAsked(f, { land: null, rounds: 1 });
   } },
   { kind: "gate", cause: "gate", reasons: [`.nexus/check failed at ${head1}, and the builder pushed nothing for it: The test is flaky.`, "The check's output:\n1 test failed"], landable: false, round: true, async hold(f) {
     f.check = { kind: "done", passed: false, output: "1 test failed" };
@@ -4313,9 +4096,7 @@ const holds: { kind: string; hold(f: ReturnType<typeof fixture>): Promise<void>;
     await f.loop().poll();
   } },
   { kind: "agent while reviewing", cause: "agent", reasons: ["The reviewer ended 3 turns in a row without an answer Nexus could read, in round 1."], landable: false, round: false, async hold(f) {
-    const loop = f.loop();
-    await loop.start(f.builder, { land: null });
-    await loop.poll();
+    await reviewing(f);
     await silent(f, f.review().reviewer);
   } },
   { kind: "agent while fixing a gate finding", cause: "agent", reasons: ["The builder ended 3 turns in a row without an answer Nexus could read, in round 1."], landable: false, round: true, async hold(f) {
@@ -4423,9 +4204,7 @@ test("a held review settles on the head GitHub reports when the PR watch read an
   const f = fixture(t);
   const head3 = "3".repeat(40);
   f.files = [{ path: "src/control/schema.ts", previous: null, patch: "" }];
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP", rounds: 1 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP", rounds: 1 });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   pushed(f, head2);
@@ -4477,9 +4256,7 @@ async function waivedThenRebased(t: import("node:test").TestContext, change: Cha
   f.files = migration(240);
   f.changes.set(head1, migration(240));
   f.changes.set(head2, change);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP", rounds });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP", rounds });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: reservedHolds });
@@ -4617,9 +4394,7 @@ test("a review whose rounds ran out, rebased with the same change, stays held at
       f.changes.set(head1, migration(240));
       f.changes.set(head2, [...change]);
       if (check !== undefined) f.check = check;
-      const loop = f.loop();
-      await loop.start(f.builder, { land: null, rounds: 1 });
-      await loop.poll();
+      const loop = await reviewing(f, { land: null, rounds: 1 });
       await hold(f);
       await loop.poll();
       assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons, label: { state: "added" } }, kind);
@@ -4717,9 +4492,7 @@ test("a description that says what could not be checked live only after the appr
   const f = fixture(t);
   f.files = [{ path: "src/control/api/server.ts", previous: null, patch: "" }];
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, body: "Adds a cache." } };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   const reviewer = f.review().reviewer;
   f.reply(reviewer, verdict(f.review(), { notCheckedLive: null }));
   await loop.poll();
@@ -4747,9 +4520,7 @@ test("a description that says what could not be checked live only after the appr
 test("a press whose description still does not say what could not be checked live holds again on the reviewer's answer", async (t) => {
   const f = fixture(t, { repo: "acme/app" });
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, body: "Adds a cache." } };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   f.reply(f.review().reviewer, verdict(f.review(), { notCheckedLive: null }));
   await loop.poll();
   f.reply(f.builder, declined(f.review()));
@@ -4767,9 +4538,7 @@ test("a press whose description still does not say what could not be checked liv
 test("a head no live check ran at, whose description does not say what could not be checked live, goes back to its builder first, and lands through the reviewer's quote of the statement it adds", async (t) => {
   const f = fixture(t, { repo: "acme/app" });
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, body: "Adds a cache." } };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   const reviewer = f.review().reviewer;
   f.reply(reviewer, verdict(f.review(), { notCheckedLive: null }));
   await loop.poll();
@@ -4809,9 +4578,7 @@ test("a head no live check ran at, whose description does not say what could not
 test("a review that stops at approval asks its builder for the statement of what could not be checked live once, whatever the reviewer then quotes", async (t) => {
   const f = fixture(t, { repo: "acme/app" });
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, body: "Adds a cache." } };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const reviewer = f.review().reviewer;
   f.reply(reviewer, verdict(f.review(), { notCheckedLive: null }));
   await loop.poll();
@@ -4954,9 +4721,7 @@ test("a review approved before Nexus recorded its holds reads them at most once 
 test("a pull request retargeted after its approval does not land on it: the landing reviews the head against the new base, or holds for the person with no round left", async (t) => {
   for (const rounds of [5, 1]) {
     const f = fixture(t);
-    const loop = f.loop();
-    await loop.start(f.builder, { land: null, rounds });
-    await loop.poll();
+    const loop = await reviewing(f, { land: null, rounds });
     f.reply(f.review().reviewer, verdict(f.review(), {}));
     await loop.poll();
     assert.deepEqual(f.review().phase, { kind: "approved" });
@@ -4985,11 +4750,7 @@ test("a pull request retargeted after its approval does not land on it: the land
 
 test("fixes pushed to a pull request retargeted meanwhile are reviewed against the new base, not as commits on the old head", async (t) => {
   const f = fixture(t);
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
-  await loop.poll();
+  const loop = await changesAsked(f);
   assert.equal(f.review().phase.kind, "fixing");
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, base: "release" } };
   pushed(f, head2);
@@ -5061,11 +4822,7 @@ test("a round saved before rounds recorded their base never detects a retarget, 
 test("a pull request retargeted and merged outside the review during its checks is not deployed", async (t) => {
   const f = fixture(t);
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), {}));
-  await loop.poll();
+  const loop = await approved(f, "nLAPTOP");
   assert.equal(f.review().phase.kind, "checking");
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, state: "merged" }, detail: { ...f.snapshot.detail, base: "release", mergeCommit: merged } };
   f.check = { kind: "done", passed: true, output: "ok" };
@@ -5121,9 +4878,7 @@ test("a retargeted landing held for the person shows the holds read at the new b
 test("a step that fails the same way every pass is logged once, by its error's name", async (t) => {
   const f = fixture(t);
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   f.check = { kind: "done", passed: true, output: "ok" };
   f.onFiles = () => { throw new Error("GitHub is down"); };
@@ -5134,9 +4889,7 @@ test("a step that fails the same way every pass is logged once, by its error's n
 test("a check that passed keeps its thread until the holds of its head are read", async (t) => {
   const f = fixture(t);
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   f.check = { kind: "done", passed: true, output: "ok" };
   f.onFiles = () => { throw new Error("GitHub is down"); };
@@ -5304,9 +5057,7 @@ test("an approval by a reviewer on the builder's own model offers no Land press,
 test("a reviewer asked to quote is reminded of the nexus-quote block, and a pull request closed meanwhile ends the review", async (t) => {
   const f = fixture(t, { repo: "acme/app" });
   f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, body: "Adds a cache." } };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   f.reply(f.review().reviewer, verdict(f.review(), { notCheckedLive: null }));
   await loop.poll();
   f.reply(f.builder, declined(f.review()));
@@ -5375,9 +5126,7 @@ test("a round asks the person about the holds its head's paths decide as it star
   const f = fixture(t);
   f.files = dockerfile;
   f.check = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   assert.equal(f.review().phase.kind, "reviewing");
   const [question, ...more] = holdQuestions(f);
   assert.deepEqual(more, []);
@@ -5410,9 +5159,7 @@ test("a round asks the person about the holds its head's paths decide as it star
 test("holds known only later ask again: the reviewer's reserved case replaces the open question, and a Land answer on a held review is the Land press", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   const [first] = openHolds(f);
   const cli = { code: "reserved:cli-breaking" as const, text: `${personOnly}${reservedNames["cli-breaking"]}, by the reviewer's reading (it renames a flag).` };
   f.reply(f.review().reviewer, verdict(f.review(), { reserved: [{ case: "cli-breaking", why: "it renames a flag" }] }));
@@ -5436,9 +5183,7 @@ test("holds known only later ask again: the reviewer's reserved case replaces th
 test("a Land answer given before a hold appears does not cover it: the landing holds and asks the whole set again", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const [first] = openHolds(f);
   loop.answerHolds(first!, "Land", "nLAPTOP" as TailnetNodeId);
   f.reply(f.review().reviewer, verdict(f.review(), { reserved: [{ case: "irreversible", why: "it drops a table" }] }));
@@ -5537,9 +5282,7 @@ test("a yolo setting turned on by someone who is not a deployer answers nothing"
 test("Leave it waives nothing, and the review holds for the person without asking the same holds again", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   const [question] = openHolds(f);
   loop.answerHolds(question!, "Leave it", "nLAPTOP" as TailnetNodeId);
   assert.equal(f.review().waiver, null);
@@ -5554,7 +5297,7 @@ test("Leave it waives nothing, and the review holds for the person without askin
 test("a review held for the person before it asked about its holds asks on the next pass, and the land route's waiver answers that question", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = await approved(f, "nLAPTOP");
+  await approved(f, "nLAPTOP");
   assert.equal(f.review().phase.kind, "needs-person");
   f.registry.questions.replaceQuestions(f.builder, "holds-", null);
   assert.deepEqual(holdQuestions(f), [], "as a review held before this change has no question");
@@ -5571,9 +5314,7 @@ test("a review held for the person before it asked about its holds asks on the n
 test("an answer to a question about holds at a head the review left waives nothing", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const [question] = openHolds(f);
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   await loop.poll();
@@ -5589,17 +5330,13 @@ test("an answer to a question about holds at a head the review left waives nothi
 test("a review that cannot land, or ended, asks nothing, and a cancel drops its open question", async (t) => {
   const f = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] as SecretGrant[] });
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  await reviewing(f);
   assert.equal(f.review().reviewerKind, "claude");
   assert.deepEqual(openHolds(f), [], "no press lands what a Claude reviewer approves, so there is nothing to ask");
 
   const g = fixture(t);
   g.files = dockerfile;
-  const gLoop = g.loop();
-  await gLoop.start(g.builder, { land: null });
-  await gLoop.poll();
+  const gLoop = await reviewing(g);
   assert.equal(openHolds(g).length, 1);
   gLoop.cancel(g.builder, "nLAPTOP");
   assert.deepEqual(openHolds(g), []);
@@ -5611,9 +5348,7 @@ test("a waiver given while the reviewer reads carries to a rebase that keeps the
   f.files = migration(240);
   f.changes.set(head1, migration(240));
   f.changes.set(head2, migration(250));
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   const [question] = openHolds(f);
   assert.deepEqual(question!.holds.holds.map((h) => h.text), reservedHolds);
   loop.answerHolds(question!, "Land", "nLAPTOP" as TailnetNodeId);
@@ -5666,11 +5401,7 @@ test("a Land answer to an early question lands a review the live check left with
   f.files = dockerfile;
   f.verifies = true;
   f.live = { kind: "running" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
-  f.reply(f.review().reviewer, verdict(f.review(), {}));
-  await loop.poll();
+  const loop = await approved(f, null);
   assert.equal(f.review().phase.kind, "verifying");
   f.tick(61 * 60_000);
   await loop.poll();
@@ -5691,9 +5422,7 @@ test("a live check that failed after an early question leaves nothing to land, s
   f.files = dockerfile;
   f.verifies = true;
   f.live = { kind: "done", passed: false, output: "broken" };
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null, rounds: 1 });
-  await loop.poll();
+  const loop = await reviewing(f, { land: null, rounds: 1 });
   assert.equal(openHolds(f).length, 1);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -5706,9 +5435,7 @@ test("a live check that failed after an early question leaves nothing to land, s
 test("an early Land asks for the landing of the head it named only: a new head that changes the change stops at approval for the person", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const [question] = openHolds(f);
   loop.answerHolds(question!, "Land", "nLAPTOP" as TailnetNodeId);
   assert.deepEqual(f.review().land, { requestedBy: "nLAPTOP", head: head1, base: "main" }, "the request names the head and base the person saw");
@@ -5730,9 +5457,7 @@ test("an early Land asks for the landing of the head it named only: a new head t
 test("an early Land on a review started with --land keeps its request, and one for a head carries with its waiver to a rebase that keeps the change", async (t) => {
   const g = fixture(t);
   g.files = dockerfile;
-  const gLoop = g.loop();
-  await gLoop.start(g.builder, { land: "nLAPTOP" });
-  await gLoop.poll();
+  const gLoop = await reviewing(g, { land: "nLAPTOP" });
   const [asked] = openHolds(g);
   gLoop.answerHolds(asked!, "Land", "nLAPTOP" as TailnetNodeId);
   assert.deepEqual(g.review().land, { requestedBy: "nLAPTOP" });
@@ -5741,9 +5466,7 @@ test("an early Land on a review started with --land keeps its request, and one f
   f.files = migration(240);
   f.changes.set(head1, migration(240));
   f.changes.set(head2, migration(250));
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const [question] = openHolds(f);
   loop.answerHolds(question!, "Land", "nLAPTOP" as TailnetNodeId);
   await loop.poll();
@@ -5759,9 +5482,7 @@ test("an early Land on a review started with --land keeps its request, and one f
 test("the same holds in another order are the same question, so a Leave it is not asked again", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   f.reply(f.review().reviewer, verdict(f.review(), { reserved: [{ case: "cli-breaking", why: "it renames a flag" }] }));
   await loop.poll();
   const [question] = openHolds(f);
@@ -5775,9 +5496,7 @@ test("the same holds in another order are the same question, so a Leave it is no
 test("a review saved settled while its question was open leaves no question open after the next pass", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   assert.equal(openHolds(f).length, 1);
   f.registry.reviews.saveReview({ ...f.review(), merged, phase: { kind: "landed", commit: merged }, outbox: null });
   await loop.poll();
@@ -5788,9 +5507,7 @@ test("a review saved settled while its question was open leaves no question open
 test("an early Land is for the base it was asked against too: a retarget at the same head stops at approval for the person", async (t) => {
   const f = fixture(t);
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const [question] = openHolds(f);
   loop.answerHolds(question!, "Land", "nLAPTOP" as TailnetNodeId);
   assert.deepEqual(f.review().land, { requestedBy: "nLAPTOP", head: head1, base: "main" });
@@ -5977,25 +5694,19 @@ test("a second reviewer that never answers, answers without the block or whose m
 
 test("a second reviewer whose thread the person archives stops the review for them, and both reviewers go once it lands or is cancelled", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   f.registry.threads.setThreadStatus(secondOf(f.review()).thread, "archived");
   await loop.poll();
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`The second reviewer thread ${secondOf(f.review()).thread} is archived, so the review stopped.`] });
 
   const g = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
-  const cancelling = g.loop();
-  await cancelling.start(g.builder, { land: null });
-  await cancelling.poll();
+  const cancelling = await reviewing(g);
   cancelling.cancel(g.builder, "nLAPTOP");
   assert.deepEqual([g.review().reviewer, secondOf(g.review()).thread].map((id) => g.registry.threads.thread(id)!.status), ["archived", "archived"]);
   assert.equal(secondOf(g.review()).outbox, null);
 
   const h = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
-  const landing = h.loop();
-  await landing.start(h.builder, { land: "nLAPTOP" });
-  await landing.poll();
+  const landing = await reviewing(h, { land: "nLAPTOP" });
   h.reply(h.review().reviewer, verdict(h.review(), {}));
   h.reply(secondOf(h.review()).thread, secondVerdict(h.review(), {}));
   await landing.poll();
@@ -6028,9 +5739,7 @@ test("a review whose rule asks for a second reviewer that no other model can run
 
 test("a stored round of a review with a second reviewer that lacks its verdict has none, so the first reviewer's approval alone does not approve it", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const { secondVerdict: _, ...lost } = f.review().rounds[0]!;
   saveOlder(f, { ...f.review(), rounds: [lost] });
   assert.equal(f.review().rounds[0]!.secondVerdict, null);
@@ -6041,9 +5750,7 @@ test("a stored round of a review with a second reviewer that lacks its verdict h
 
 test("a second reviewer's finding IDs never meet the first's, and the builder can answer every finding of both", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const long = "F".repeat(40);
   const many = (prefix: string) => Array.from({ length: 50 }, (_, i) => ({ ...serious, id: i === 0 ? long : `${prefix}${i}` }));
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [{ ...serious, id: "2-F1" }, ...many("A").slice(1)] }));
@@ -6120,18 +5827,14 @@ test("each pull request a second model caught on 2026-11-04 gets a second review
 
 test("both reviewers get the builder's brief, cut at 8,000 characters, so a change that leaves out what it asked for can be found", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  await reviewing(f);
   const first = f.sent.find((s) => s.to === f.review().reviewer)!.message.text;
   assert.match(first, /The brief the builder was given, which says what the change must do\. .*\n<brief>\nfix it\n<\/brief>/);
   assert.match(f.started[1]!.request.claude!, /<brief>\nfix it\n<\/brief>/, "the second reviewer gets the same brief");
 
   const g = fixture(t, { claudeBuilder: false, secrets: claudeToken });
   g.briefs.set(g.builder, "x".repeat(9_000));
-  const gLoop = g.loop();
-  await gLoop.start(g.builder, { land: null });
-  await gLoop.poll();
+  await reviewing(g);
   assert.equal(g.review().brief, "x".repeat(8_000), "a harness builder's first message, cut at 8,000 characters");
   assert.match(g.started[0]!.request.claude!, new RegExp(`<brief>\\n${"x".repeat(8_000)}\\n</brief>`));
 });
@@ -6151,9 +5854,7 @@ test("a builder's brief is its Claude worker's prompt or its harness conversatio
 test("a pull request that grows into the second reviewer's rule in a fix round, or in a push after approval, gets one from that round on", async (t) => {
   const f = fixture(t, { secondReview: { always: false, lines: 150, reserved: false }, secrets: claudeToken });
   f.files = sized(20, "src/cache.ts");
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   assert.equal(f.review().second, undefined);
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
   await loop.poll();
@@ -6176,11 +5877,7 @@ test("a pull request that grows into the second reviewer's rule in a fix round, 
 
   const g = fixture(t, { secondReview: { always: false, lines: 150, reserved: false }, secrets: claudeToken });
   g.files = sized(20, "src/cache.ts");
-  const pushed = g.loop();
-  await pushed.start(g.builder, { land: null });
-  await pushed.poll();
-  g.reply(g.review().reviewer, verdict(g.review(), {}));
-  await pushed.poll();
+  const pushed = await approved(g, null);
   assert.deepEqual(g.review().phase, { kind: "approved" });
   g.files = sized(200, "src/cache.ts");
   const head3 = "3".repeat(40);
@@ -6196,9 +5893,7 @@ test("a second reviewer a node's probe is too old to start goes to the person at
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   const old = "rj-firebat's probe cannot start a Claude session with a first prompt of 30011 characters, over the 16384 its command line takes, so it needs this release of Nexus on its probe";
   f.refuseStart = (request) => request.model === "claude-opus-5-5" ? old : null;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   await loop.poll();
   assert.deepEqual(f.review().second, { kind: "none", rule: "the project gives every pull request one", why: `its thread cannot start: ${old}` });
 });
@@ -6206,9 +5901,7 @@ test("a second reviewer a node's probe is too old to start goes to the person at
 test("a second reviewer whose start keeps failing other than by a refusal goes the way a refused one does", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   f.failStart = (request) => request.model === "claude-opus-5-5" ? "the harness is unreachable" : null;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", since: 0, tried: 0, why: "the harness is unreachable" });
   f.tick(31 * 60_000);
   await loop.poll();
@@ -6218,9 +5911,7 @@ test("a second reviewer whose start keeps failing other than by a refusal goes t
 test("a second reviewer whose thread does not start yet is tried again each minute, and only after 30 minutes does the review go on without it", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   f.refuseStart = (request) => request.model === "claude-opus-5-5" ? "no node has room for this pylon" : null;
-  const loop = f.loop();
-  await loop.start(f.builder, { land: "nLAPTOP" });
-  await loop.poll();
+  const loop = await reviewing(f, { land: "nLAPTOP" });
   assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", since: 0, tried: 0, why: "no node has room for this pylon" });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -6237,9 +5928,7 @@ test("a second reviewer whose thread does not start yet is tried again each minu
 
   const g = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   g.refuseStart = (request) => request.model === "claude-opus-5-5" ? "no node has room for this pylon" : null;
-  const refused = g.loop();
-  await refused.start(g.builder, { land: "nLAPTOP" });
-  await refused.poll();
+  const refused = await reviewing(g, { land: "nLAPTOP" });
   g.reply(g.review().reviewer, verdict(g.review(), {}));
   // The first reviewer's reply took the clock a minute on.
   for (let minute = 0; minute < 28; minute++) {
@@ -6257,9 +5946,7 @@ test("a second reviewer whose thread does not start yet is tried again each minu
 
 test("a second reviewer is archived once both approve and the review waits on the person, and a new round starts it again", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
-  const loop = f.loop();
-  await loop.start(f.builder, { land: null });
-  await loop.poll();
+  const loop = await reviewing(f);
   const first = secondOf(f.review()).thread;
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   f.reply(first, secondVerdict(f.review(), {}));
@@ -6591,4 +6278,552 @@ test("behind a stopped PR watch, a queued pull request that closed does not hold
   await loop.poll();
   assert.equal(f.registry.prWatches.prWatch(f.builder)!.links.find((l) => l.pr.number === 8)!.pr.state, "open", "the stopped watch still shows #8 open and clean");
   assert.equal(f.review().pr.number, 9, "#9 gets its review though #8 is first in line");
+});
+
+/** What a shared install's review loop throws at a request to land. */
+const landingOff = { name: "Error", code: "landing-off", message: "Nexus never merges on a shared install, so it lands no pull request. An engineer merges it on GitHub" };
+
+test("on a shared install the loop refuses a review start with land, a land, and a Land answer with landing-off, and an approval ends for an engineer to merge on GitHub", async (t) => {
+  const f = fixture(t, { shared: true });
+  f.files = dockerfile;
+  const loop = f.loop();
+  await assert.rejects(loop.start(f.builder, { land: "nLAPTOP" }), landingOff);
+  assert.equal(f.registry.reviews.review(f.builder), null);
+  await loop.start(f.builder, { land: null });
+  await loop.poll();
+  assert.deepEqual(holdQuestions(f), [], "no question asks to land past holds that nothing here lands");
+  f.reply(f.review().reviewer, verdict(f.review(), {}));
+  await loop.poll();
+  assert.deepEqual(f.review().phase, { kind: "approved", onGitHub: true });
+  assert.match(reviewSaid(f.review())[0]!, /: approved, .*, for an engineer to merge on GitHub, since Nexus never merges on a shared install/);
+  assert.throws(() => loop.land(f.builder, "nLAPTOP"), landingOff);
+  f.registry.questions.askQuestion({
+    kind: "holds", id: "holds-rv-old", thread: f.builder, text: "Land?", options: ["Land", "Leave it"], reserved: "image-rebuild", answerer: "deployer", askedAt: 1,
+    holds: { review: f.review().id, head: head1, base: "main", holds: [{ code: "reserved-path:image-rebuild", text: imageHold }] },
+  });
+  assert.throws(() => loop.answerHolds(f.registry.questions.question("holds-rv-old") as never, "Land", "nLAPTOP" as TailnetNodeId), landingOff);
+  await loop.poll();
+  assert.deepEqual([f.merges, f.updates], [[], []]);
+});
+
+test("on a shared install the person's review runs one Claude worker on the default model, owned as the builder is, and no second reviewer joins at any round", async (t) => {
+  const f = fixture(t, { people: peopleOf({ "alice@example.com": "engineer" }), shared: true, secondReview: { always: true }, secrets: claudeToken });
+  const loop = await reviewing(f);
+  assert.deepEqual([f.review().reviewerKind, f.review().models.reviewer, f.review().second], ["claude", "claude-opus-5-5", undefined]);
+  assert.deepEqual(f.started.map((s) => [s.caller, s.owner, s.role, s.request.claude === undefined, s.request.model]), [[reviewerCaller, f.registry.threads.thread(f.builder)!.owner, "reviewer", false, "claude-opus-5-5"]], "one reviewer, a Claude worker the builder's owner owns");
+  assert.deepEqual(f.sent.map((s) => s.to), [], "its first request is its first prompt, so nothing goes through a harness conversation");
+  f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
+  await loop.poll();
+  f.reply(f.builder, answers(f.review(), [{ id: "F1", action: "fixed", reason: "Added a TTL." }]));
+  f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, head: head2 } };
+  await loop.poll();
+  await loop.poll();
+  assert.deepEqual([f.review().rounds.length, f.review().second, f.started.length], [2, undefined, 1], "round 2 asks the same reviewer and starts no second");
+});
+
+test("a solo install with the same project still reviews a Claude builder in the harness, with a second reviewer", async (t) => {
+  const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
+  const loop = await reviewing(f);
+  await loop.poll();
+  assert.deepEqual([f.review().reviewerKind, f.review().models.reviewer, f.review().second?.kind], ["harness", "gpt-6-astra", "claude"]);
+});
+
+test("on a shared install a project's own review and an owed one start none, while the person's starts", async (t) => {
+  for (const people of [solo, peopleOf({ "alice@example.com": "admin" })]) {
+    const f = fixture(t, { people, autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
+    const loop = f.loop();
+    await loop.poll();
+    if (!people.shared) {
+      assert.notEqual(f.registry.reviews.review(f.builder), null, "a solo install starts the review the project owes on its own");
+      continue;
+    }
+    await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
+    f.tick(prWatchMs);
+    await loop.poll();
+    assert.equal(f.registry.reviews.review(f.builder), null, "no review started on its own");
+    assert.deepEqual(f.logged.filter((line) => /review/.test(line)), [], "nothing is logged as a review that will be tried again");
+    await loop.start(f.builder, { land: null });
+    assert.equal(f.review().auto, false, "the person's start is recorded");
+  }
+});
+
+test("on a shared install a project left in land or yolo reviews its pull requests and stops at approval, and yolo answers nothing", async (t) => {
+  for (const mode of ["land", "yolo"] as const) {
+    const f = fixture(t, { shared: true, autoReview: { mode, enabledBy: "nLAPTOP" } });
+    f.files = dockerfile;
+    const loop = f.loop();
+    await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
+    assert.equal(f.review().land, null, `${mode} asks for no landing`);
+    await loop.poll();
+    f.reply(f.review().reviewer, verdict(f.review(), {}));
+    await loop.poll();
+    await loop.poll();
+    assert.deepEqual(f.review().phase, { kind: "approved", onGitHub: true }, mode);
+    assert.deepEqual(holdQuestions(f), [], `${mode} has no question for its setting to answer`);
+    assert.deepEqual([f.merges, f.updates], [[], []], mode);
+  }
+});
+
+test("a landing asked for before the install became shared stops at approval, or, waiting in its merge, short of it with landing-off", async (t) => {
+  const path = tempDb();
+  const f = fixture(t, { path });
+  released(f, previous);
+  await f.loop().start(f.builder, { land: "nLAPTOP" });
+  f.registry.close();
+  const g = fixture(t, { path, shared: true });
+  const loop = g.loop();
+  await loop.poll();
+  g.reply(g.review().reviewer, verdict(g.review(), {}));
+  await loop.poll();
+  assert.deepEqual([g.review().phase, g.review().land], [{ kind: "approved", onGitHub: true }, null], "one still under review stops at approval and asks to land no more");
+  g.watched("merged");
+  g.snapshot = { ...g.snapshot, pr: { ...g.snapshot.pr, state: "merged" }, detail: { ...g.snapshot.detail, mergeCommit: merged } };
+  await loop.poll();
+  assert.deepEqual(g.review().phase, { kind: "merged" }, "an engineer's merge on GitHub ends it");
+
+  const merging = tempDb();
+  const h = fixture(t, { path: merging });
+  released(h, previous);
+  h.snapshot = { ...h.snapshot, pr: { ...h.snapshot.pr, checks: "pending" } };
+  await approved(h, "nLAPTOP");
+  assert.equal(h.review().phase.kind, "merging", "it waits for the pull request's GitHub checks");
+  h.registry.close();
+  const k = fixture(t, { path: merging, shared: true });
+  k.snapshot = { ...k.snapshot, pr: { ...k.snapshot.pr, checks: "passing" } };
+  await k.loop().poll();
+  assert.deepEqual(shown(k.review().phase), { kind: "needs-person", reasons: [`${landingOff.message}.`] });
+  assert.deepEqual([g.merges, g.updates, k.merges, k.updates], [[], [], [], []]);
+  assert.equal(k.registry.releases.desiredRelease()?.commit, previous);
+});
+
+test("on a shared install a yolo project's holds question left from before is withdrawn unanswered, and nothing lands", async (t) => {
+  const path = tempDb();
+  const f = fixture(t, { path, autoReview: { mode: "yolo", enabledBy: "nPHONE" } });
+  f.files = dockerfile;
+  await f.loop().auto(f.registry.threads.thread(f.builder)!, f.pr);
+  await f.loop().poll();
+  const [question] = openHolds(f);
+  assert.ok(question !== undefined && f.review().land !== null, "a solo install asked, and nPHONE, no deployer, left it open");
+  f.registry.close();
+  const g = fixture(t, { path, shared: true, autoReview: { mode: "yolo", enabledBy: "nLAPTOP" } });
+  const loop = g.loop();
+  await loop.poll();
+  assert.equal(g.registry.questions.question(question.id), null, "withdrawn before the yolo answer could take it");
+  assert.equal(g.review().waiver, null);
+  g.reply(g.review().reviewer, verdict(g.review(), {}));
+  await loop.poll();
+  assert.deepEqual(g.review().phase, { kind: "approved", onGitHub: true });
+  assert.deepEqual([g.merges, g.updates, openHolds(g)], [[], [], []]);
+});
+
+test("an approval saved on a solo install says, once the install is shared, that an engineer merges it, and ends when they do", async (t) => {
+  const path = tempDb();
+  const f = fixture(t, { path });
+  await approved(f, null);
+  assert.deepEqual(f.review().phase, { kind: "approved" });
+  f.registry.close();
+  const g = fixture(t, { path, shared: true });
+  const loop = g.loop();
+  await loop.poll();
+  assert.deepEqual([g.review().phase, g.review().land], [{ kind: "approved", onGitHub: true }, null]);
+  assert.match(reviewSaid(g.review())[0]!, /for an engineer to merge on GitHub/);
+  g.watched("merged");
+  g.snapshot = { ...g.snapshot, pr: { ...g.snapshot.pr, state: "merged" }, detail: { ...g.snapshot.detail, mergeCommit: merged } };
+  await loop.poll();
+  assert.deepEqual(g.review().phase, { kind: "merged" });
+  assert.deepEqual([g.merges, g.updates], [[], []]);
+});
+
+const sharedReview = { people: peopleOf({ "alice@example.com": "engineer" }), shared: true, secrets: claudeToken } as const;
+const inLine = "node has 16 of 16 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 4 GiB short. The room is held by alice@example.com's th-builder (th-builder)";
+
+test("on a shared install a review's check whose pylon waits in its node's line says why in the line's words, has no deadline there, and its deadline counts from when it leaves the line", async (t) => {
+  const f = fixture(t, sharedReview);
+  f.check = { kind: "waiting", inLine };
+  const loop = await reviewing(f);
+  assert.equal(checkBeside(f.review()), `, .nexus/check waits to start: ${inLine}`);
+  f.reply(f.review().reviewer, verdict(f.review(), {}));
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "checking");
+  f.tick(90 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "checking", "time in line counts toward no deadline");
+  f.forgetChecks();
+  f.check = { kind: "running" };
+  await loop.poll();
+  await loop.poll();
+  assert.equal(f.checkThreads.length, 2, "a run that gave no verdict starts again in a fresh check thread, which has room now");
+  f.tick(59 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "checking", "the deadline counts from when the pylon left the line");
+  f.tick(2 * 60_000);
+  await loop.poll();
+  assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`.nexus/check gave no verdict within 60 minutes at ${head1}.`] });
+});
+
+/** A shared review whose check runs on the real gate, with the planner's ways to hold its check pylon's boot as loop.ts records them. */
+async function sharedCheck(t: import("node:test").TestContext) {
+  const f = fixture(t, { ...sharedReview, gate: true });
+  const loop = await reviewing(f);
+  const thread = f.checkThreads.at(-1)!;
+  const { pylonId } = f.registry.threads.thread(thread)!;
+  const hold = (as: "cap" | "memory" | null, why: string | null) => {
+    f.registry.placement.holdFor(pylonId, node, as);
+    f.registry.threads.holdBoot(pylonId, thread, why);
+  };
+  const approve = async () => {
+    f.reply(f.review().reviewer, verdict(f.review(), {}));
+    await loop.poll();
+    assert.equal(f.review().phase.kind, "checking");
+  };
+  return { f, loop, hold, approve };
+}
+const capped = "alice@example.com already runs 2 pylons, and may run 2 at once: th-builder (th-builder), th-reviewer (th-reviewer). Archiving one of them frees its place";
+
+test("on a shared install a review's check held for its owner's cap shows the cap's reason, is not handed to the person for the wait, and its 60 minutes count from when the cap frees", async (t) => {
+  const { f, loop, hold, approve } = await sharedCheck(t);
+  hold("cap", capped);
+  await loop.poll();
+  assert.equal(checkBeside(f.review()), `, .nexus/check waits to start: ${capped}`);
+  await approve();
+  f.tick(90 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "checking", "time held for the cap counts toward no deadline");
+  hold(null, null);
+  await loop.poll();
+  f.tick(59 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "checking", "the 60 minutes count from when the cap freed");
+  f.tick(2 * 60_000);
+  await loop.poll();
+  assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`.nexus/check gave no verdict within 60 minutes at ${head1}.`] });
+});
+
+test("on a shared install a review's check whose boot is held for neither memory nor its owner's cap gets its 60 minutes", async (t) => {
+  const { f, loop, hold, approve } = await sharedCheck(t);
+  hold(null, "the spawn has yet to boot it");
+  await loop.poll();
+  assert.equal(checkBeside(f.review()), `, .nexus/check running at ${head1.slice(0, 12)} in check thread ${f.checkThreads[0]}`);
+  await approve();
+  f.tick(61 * 60_000);
+  await loop.poll();
+  assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`.nexus/check gave no verdict within 60 minutes at ${head1}.`] });
+});
+
+test("on a shared install a live check whose verify pylon waits in its node's line says why in the line's words", async (t) => {
+  const f = fixture(t, sharedReview);
+  f.verifies = true;
+  f.live = { kind: "waiting", inLine };
+  const loop = await approved(f, null);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "verifying");
+  assert.equal(liveNote(f.review()), `live check waiting to start its verify pylon: ${inLine}`);
+  f.tick(90 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "verifying", "time in line counts toward no deadline");
+  f.live = { kind: "running" };
+  await loop.poll();
+  assert.match(liveNote(f.review()) ?? "", /^live check running \.nexus\/verify/);
+  f.tick(59 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "verifying", "the deadline counts from when the pylon left the line");
+  f.tick(2 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "needs-person");
+  assert.match(reviewSaidText(f.review()), /needs you: The live check gave no verdict within 60 minutes/);
+});
+
+test("on a shared install no review's start waits behind another review's gate pylon, since the planner's line orders every start", async (t) => {
+  const f = fixture(t, sharedReview);
+  f.checkRoom = false;
+  const loop = await reviewing(f);
+  assert.match(checkBeside(f.review()), /\.nexus\/check waits to start: /, "a check that waited for room before the line took review starts");
+  const other = f.add("th-builder-2", true);
+  const pr = { ...f.pr, number: 8, url: "https://github.com/ramtinJ95/nexus/pull/8" };
+  f.registry.prWatches.savePrWatch(other, { links: [{ pr, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
+  f.others.set(8, { ...f.snapshot, pr: { ...pr }, detail: { ...f.snapshot.detail, head: head2, branch: "th-builder-2" } });
+  await loop.start(other, { land: null });
+  await loop.poll();
+  assert.doesNotMatch(reviewSaidText(reviewOf(f, other)), /waits for th-builder:/);
+  assert.match(checkBeside(reviewOf(f, other)), /\.nexus\/check waits to start: /, "the later review's check tried its own start");
+});
+
+test("on a shared install a reviewer start refused for a reason other than room goes to the person at once", async (t) => {
+  const f = fixture(t, sharedReview);
+  f.refuseStart = () => "branch feature does not exist on the remote of project nexus";
+  await reviewing(f);
+  assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [`The reviewer thread ${f.review().reviewer} did not start: branch feature does not exist on the remote of project nexus.`] });
+});
+
+/**
+ * A review on a shared install whose reviewer was made beside its builder on a node with `committed` of 16 GiB taken,
+ * which holds it in the node's line when the reviewer's 4 GiB do not fit, and whose pylon nothing boots until a test does.
+ */
+async function sharedReviewer(t: import("node:test").TestContext, committed: number) {
+  const login = tailnet.alice.UserProfile!.LoginName as Person;
+  const people = peopleOf({ [login]: "admin" });
+  const s = await testApi(t, { people });
+  s.callAs(alice);
+  assert.equal((await s.call("POST", "/v1/projects", sharedProject)).status, 201);
+  assert.equal((await s.call("POST", "/v1/images", apiImage)).status, 201);
+  s.registry.images.setCurrentImage(apiImage.id as ImageId);
+  observeApiNode(s, "rj-firebat", { total: 16, committed: 4 });
+  const builder = (await s.call("POST", "/v1/threads", { project: "acme", claude: "Alice's work" })).body as Thread;
+  observeApiNode(s, "rj-firebat", { total: 16, committed }, { pylons: [runningPylon(builder.pylonId)] });
+  const pr = testPr({ repo: "acme/repo", number: 7, title: "Add the cache" });
+  s.registry.prWatches.savePrWatch(builder.id, { links: [{ pr, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
+  const snapshot: PrSnapshot = { pr, detail: { head: head1, branch: "feature", base: "main", body: "Adds a cache.", mergeCommit: null }, failures: [], comments: [] };
+  const files: ChangedFile[] = [{ path: "src/cache.ts", previous: null, patch: "@@ -0,0 +1 @@\n+export {};" }];
+  const noRun = { start: async () => ({ refused: "no check in this test", room: false }), step: () => ({ kind: "void" as const }), result: () => null, discard: () => {} };
+  let clock = Date.now();
+  let hearing = () => {};
+  const deps: ReviewDeps = {
+    registry: s.registry, harnessModel: "gpt-6-astra", people, lands: null, startThread: s.startThread, now: () => clock,
+    github: { find: async () => [7], poll: async () => structuredClone(snapshot), files: async () => files, change: async () => files, behind: async () => false, has: async () => false, label: async () => ({ kind: "labelled" }) },
+    inbox: async () => "delivered",
+    agentState: async (target, since) => { hearing(); return { ...heard(target, s.registry.threads.claudeEntries(target.id), since), replies: [], failure: null }; },
+    personWrote: async () => false, brief: async () => null, runs: () => ({ checks: noRun, live: noRun }),
+    release: { self: undefined, repo: "ramtinJ95/nexus", branch: "main" }, wake: () => {}, log: () => {},
+  };
+  let loop = reviewLoop(deps);
+  t.after(() => loop.close());
+  await loop.start(builder.id, { land: null });
+  await loop.poll();
+  const reviewer = s.registry.threads.thread(s.registry.reviews.review(builder.id)!.reviewer)!;
+  const pylon = s.registry.threads.pylon(reviewer.pylonId)!;
+  assert.equal(pylon.bootedAt, undefined, "nothing boots the reviewer's pylon in this test");
+  /** The planner's pass over the reviewer's pylon, which marks it in its node's line while the node has no room for it. */
+  const plan = () => {
+    const short = wakeShort(s.registry, pylon, s.registry.nodes.node(pylon.node)!.observation!, { cap: pylonCapOf(people, login) });
+    s.registry.placement.holdFor(pylon.pylonId, pylon.node, short?.for ?? null);
+    return short?.why ?? null;
+  };
+  plan();
+  return {
+    s, people, login, builder, reviewer, pylon,
+    phase: () => s.registry.reviews.review(builder.id)!.phase,
+    inLine: () => s.registry.placement.inLine(pylon.node).includes(pylon.pylonId),
+    async after(ms: number) { clock += ms; await loop.poll(); },
+    /** What a planner's tick does to a pylon it holds for a reason other than room, as loop.ts does. */
+    holdFor(why: string) { s.registry.placement.holdFor(pylon.pylonId, pylon.node, null); s.registry.threads.holdBoot(pylon.pylonId, reviewer.id, why); },
+    boot() { s.registry.placement.holdFor(pylon.pylonId, pylon.node, null); s.registry.threads.savePylon({ ...s.registry.threads.pylon(pylon.pylonId)!, bootedAt: clock }); },
+    /** The planner gives up on the pylon in a tick that weighed room, which leaves its mark in the line. */
+    fail(why: string) { s.registry.threads.savePylon({ ...s.registry.threads.pylon(pylon.pylonId)!, failed: why }); },
+    /** A restart of the control plane, which loses the line's marks until the planner's first pass makes them again. */
+    restart() { loop.close(); s.registry.placement.holdFor(pylon.pylonId, pylon.node, null); loop = reviewLoop(deps); },
+    plan,
+    /** Runs `then` while the next pass reads what the reviewer did. */
+    whileHearing(then: () => void) { hearing = () => { hearing = () => {}; then(); }; },
+  };
+}
+
+const gaveNoAnswer = { kind: "needs-person", reasons: ["The reviewer gave no answer Nexus could read within 3 hours in round 1."] };
+
+test("on a shared install a reviewer no node has room for is made beside its builder and held in line, and its review is not handed to the person after 30 minutes there", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  assert.equal(r.pylon.node, "rj-firebat", "the reviewer is made beside its builder");
+  assert.equal(r.inLine(), true);
+  assert.match(r.plan() ?? "",
+    new RegExp(`^rj-firebat has 16 of 16 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 4 GiB short\\. The room is held by ${r.login}'s ${r.builder.id}`));
+  await r.after(31 * 60_000);
+  const review = r.s.registry.reviews.review(r.builder.id)!;
+  assert.deepEqual([review.phase.kind, review.reviewerStarted], ["reviewing", true], "its 30 minutes do not run while it waits in line");
+  await r.after(3 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "nor its 3 hours to answer");
+});
+
+test("on a shared install a reviewer whose boot is held for a missing login and never joins the line sends its review to the person after 3 hours", async (t) => {
+  const r = await sharedReviewer(t, 4);
+  r.holdFor("alice has no Claude login");
+  await r.after(60_000);
+  assert.equal(r.inLine(), false);
+  await r.after(3 * 60 * 60_000 - 2 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "inside 3 hours of the request");
+  await r.after(2 * 60_000);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer);
+});
+
+test("on a shared install a reviewer that waits 4 hours in line and boots a minute after it leaves is not handed to the person", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  assert.equal(r.inLine(), true);
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("the spawn has yet to boot it");
+  await r.after(30_000);
+  assert.equal(r.phase().kind, "reviewing", "out of line and not booted yet, its hours count from when it left");
+  await r.after(30_000);
+  r.boot();
+  await r.after(3 * 60 * 60_000 - 2 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "booted, its hours still count from when it left the line");
+  await r.after(2 * 60_000);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer);
+});
+
+test("on a shared install a reviewer that leaves the line after 4 hours and is then held for another reason sends its review to the person 3 hours after it left", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(3 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "3 hours after it left, not over them");
+  await r.after(60_000);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer);
+});
+
+test("on a shared install a reviewer whose pylon the planner gives up on after 4 hours in line sends its review to the person 3 hours after it left", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.fail("the pylon did not boot: the node refused it");
+  assert.equal(r.inLine(), true, "the tick that failed it weighed room and left its mark");
+  await r.after(0);
+  await r.after(3 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "3 hours after it left, not over them");
+  await r.after(60_000);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer);
+});
+
+test("on a shared install a reviewer whose next round's request waits 4 hours while its pylon's wake waits in line is not handed to the person once it is delivered", async (t) => {
+  const f = fixture(t, sharedReview);
+  const loop = await changesAsked(f);
+  const pylon = f.registry.threads.pylon(f.registry.threads.thread(f.review().reviewer)!.pylonId)!;
+  f.registry.placement.holdFor(pylon.pylonId, pylon.node, "memory");
+  f.delivery = "later";
+  f.reply(f.builder, answers(f.review(), [{ id: "F1", action: "fixed", reason: "Added a TTL." }]));
+  f.snapshot = { ...f.snapshot, detail: { ...f.snapshot.detail, head: head2 } };
+  await loop.poll();
+  await loop.poll();
+  assert.deepEqual([f.review().rounds.length, f.review().outbox?.to], [2, "reviewer"], "round 2's request waits for the reviewer's pylon");
+  f.tick(4 * 60 * 60_000);
+  await loop.poll();
+  f.registry.placement.holdFor(pylon.pylonId, pylon.node, null);
+  f.delivery = "delivered";
+  await loop.poll();
+  assert.equal(f.review().outbox, null, "the woken pylon took the request");
+  f.tick(3 * 60 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "reviewing", "its hours count from when it left the line, not from the request");
+  f.tick(60_000);
+  await loop.poll();
+  assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: ["The reviewer gave no answer Nexus could read within 3 hours in round 2."] });
+});
+
+test("on a shared install a reviewer held 4 hours for its owner's cap is not handed to the person when it leaves", async (t) => {
+  const r = await sharedReviewer(t, 4);
+  r.s.registry.placement.holdFor(r.pylon.pylonId, r.pylon.node, "cap");
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("the spawn has yet to boot it");
+  await r.after(0);
+  await r.after(3 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "time held for the cap counts no more than time in line for memory");
+  await r.after(60_000);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer);
+});
+
+test("on a shared install a reviewer the planner puts in line while a pass reads it is not handed to the person in that pass", async (t) => {
+  const r = await sharedReviewer(t, 4);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  observeApiNode(r.s, "rj-firebat", { total: 16, committed: 16 }, { pylons: [runningPylon(r.builder.pylonId)] });
+  r.whileHearing(() => { r.plan(); });
+  await r.after(3 * 60 * 60_000 + 60_000);
+  assert.equal(r.inLine(), true);
+  assert.equal(r.phase().kind, "reviewing", "its hours stop once it is in line, whenever in the pass the planner put it there");
+});
+
+test("on a shared install a restart that loses the line counts no time the reviewer waited in it, and gives it 3 hours from the restart", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.restart();
+  await r.after(0);
+  assert.equal(r.phase().kind, "reviewing", "a pass before the planner's first marks the line again");
+  r.plan();
+  assert.equal(r.inLine(), true, "the planner's first pass marks the line again");
+  await r.after(60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "in line again after the restart");
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(3 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "3 hours after it left the line again");
+  await r.after(60_000);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer);
+});
+
+test("on an install without people the reviewer's 3 hours count from the request, across a restart too", async (t) => {
+  const f = fixture(t);
+  const first = await reviewing(f);
+  f.tick(2 * 60 * 60_000);
+  await first.poll();
+  first.close();
+  const loop = f.loop();
+  t.after(() => loop.close());
+  f.tick(60 * 60_000);
+  await loop.poll();
+  assert.equal(f.review().phase.kind, "reviewing", "3 hours after the request, not over them");
+  f.tick(1);
+  await loop.poll();
+  assert.deepEqual(shown(f.review().phase), gaveNoAnswer);
+});
+
+test("on a shared install a reviewer that left the line 2 hours before a restart and is held for another reason goes to the person 1 hour after the restart", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  r.restart();
+  await r.after(0);
+  assert.equal(r.inLine(), false, "held for its login, the planner puts it in no line");
+  await r.after(60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "3 hours after it left, not over them");
+  await r.after(1);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer, "its hours went on from when it left, not from the restart");
+});
+
+test("on a shared install a reviewer that left the line, waited in it again and stays there across a restart is not handed to the person", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  r.plan();
+  assert.equal(r.inLine(), true);
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  r.restart();
+  await r.after(0);
+  assert.equal(r.phase().kind, "reviewing", "a pass before the planner's first counts no time from when it first left");
+  r.plan();
+  await r.after(4 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "nor any time in line after the restart");
+});
+
+test("on a shared install a review saved without the line's mark counts its reviewer's 3 hours from the restart, once", async (t) => {
+  const r = await sharedReviewer(t, 4);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  const { lineLeft: _, ...unmarked } = r.s.registry.reviews.review(r.builder.id)!;
+  r.s.registry.reviews.saveReview(unmarked);
+  r.restart();
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "4 hours after the request, its hours count from the restart");
+  r.restart();
+  await r.after(60 * 60_000);
+  assert.equal(r.phase().kind, "reviewing", "3 hours after the first restart, not over them");
+  await r.after(1);
+  assert.deepEqual(shown(r.phase()), gaveNoAnswer, "a second restart gives no more hours");
+});
+
+test("on a shared install a reviewer that waits in line again between passes and leaves while a pass reads it gets 3 hours from then", async (t) => {
+  const r = await sharedReviewer(t, 16);
+  await r.after(4 * 60 * 60_000);
+  r.holdFor("alice has no Claude login");
+  await r.after(0);
+  await r.after(2 * 60 * 60_000);
+  r.plan();
+  assert.equal(r.inLine(), true);
+  r.whileHearing(() => { r.holdFor("alice has no Claude login"); });
+  await r.after(2 * 60 * 60_000);
+  assert.equal(r.inLine(), false);
+  assert.equal(r.phase().kind, "reviewing", "the pass saw it in line before it left, so its hours count from then");
 });

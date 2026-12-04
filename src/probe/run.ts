@@ -61,6 +61,8 @@ export interface ProbeDeps {
   initialLaunches?: InitialLaunches;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
   fetchPeer(from: NodeName, artifact: PortableArtifactId, sha256: string, signal: AbortSignal): Promise<ArtifactCopy>;
+  /** Keeps a drop request in flight from deleting the artifact, and waits for a delete of it already running. */
+  hold(artifact: PortableArtifactId): Promise<void>;
 }
 
 /** Owns `tailscale serve --bg --https=<port>` entries. One gateway port on loopback routes by the Host header's port. */
@@ -80,7 +82,7 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
     switch (job.kind) {
       case "spawn":
         for (const grant of job.boot.network.secrets) {
-          if (deps.secrets.value(grant.name) === undefined) throw new JobFailure("secret-missing", `secret ${grant.name} is not in this node's secret file`);
+          if (deps.secrets.value(grant.name, job.pylonId, grant.owner) === undefined) throw new JobFailure("secret-missing", `secret ${grant.name} is not in this node's secret file`);
         }
         // A pylon that is up already holds its overlay.
         if (deps.backend.storage !== null && ["absent", "stopped"].includes(await deps.backend.state(job.pylonId))) await refuseShortDisk(deps.backend.storage, job.boot.resources.diskGiB);
@@ -105,6 +107,7 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
       case "fetch-artifact": {
         const artifact = job.artifact;
         if (!isPortableArtifactId(artifact)) throw new JobFailure("invalid", `${artifact} is a checkpoint, and a checkpoint never leaves its node`);
+        await deps.hold(artifact);
         const held = await deps.backend.artifacts.manifest(artifact);
         if (held !== null) {
           // A template this node built names no sha256 until an export hashes it, so it is exported for that alone.

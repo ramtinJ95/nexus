@@ -1,6 +1,7 @@
 import type { Checkout } from "../protocol/spawn.ts";
 import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import { effectiveAllowedHosts, type Project, type RemoteProject } from "./project.ts";
+import { githubTokenGrant, type SecretGrant } from "../protocol/secret-grants.ts";
 import type { JobEnvelope } from "../protocol/jobs.ts";
 import { isImageId, isTemplateId, type ArtifactId, type ImageId, type NodeName, type PortableArtifactId, type ProjectId, type TemplateId } from "../ids.ts";
 import type { TemplateBuildInputs, TemplateKey } from "../protocol/images.ts";
@@ -35,15 +36,43 @@ export interface ProjectMirror {
   setupInputs(project: RemoteProject, ref: { branch: string } | { commit: string }, signal?: AbortSignal): Promise<SetupInputs | null>;
 }
 
+/** How a template build authenticates to GitHub: solo installs get no grant, shared installs use an explicit project GH_TOKEN, and github-app also synthesizes one for HTTPS github.com repos. */
+export type TemplateAuth = "solo" | "shared" | "github-app";
+export const templateAuth = (shared: boolean, githubApp = false): TemplateAuth => !shared ? "solo" : githubApp ? "github-app" : "shared";
+
+/** True when the project clones from GitHub over HTTPS, so a shared install's GitHub App can supply a read-only clone token. */
+function isGithubHttps(project: Project): boolean {
+  if (project.repoUrl === null) return false;
+  try {
+    const url = new URL(project.repoUrl);
+    return url.protocol === "https:" && url.hostname.toLowerCase() === "github.com";
+  } catch {
+    return false;
+  }
+}
+
+/** The GH_TOKEN grant a shared install's template build clones with, and whether it comes from the GitHub App rather than the node's secret file. */
+const buildGrant = (project: Project, auth: TemplateAuth): { grant: SecretGrant; fromApp: boolean } | undefined => {
+  if (auth === "solo") return undefined;
+  const explicit = project.secrets.find((grant) => grant.name === githubTokenGrant.name);
+  if (explicit !== undefined) return { grant: explicit, fromApp: false };
+  return auth === "github-app" && isGithubHttps(project) ? { grant: { name: githubTokenGrant.name, hosts: ["github.com"] }, fromApp: true } : undefined;
+};
+
 /**
  * sha256 of setupBlob, project.preSetup and effectiveAllowedHosts(project), since the hosts setup can reach change what
  * it can install. The disk size is in it because a template's disk is the pylon's, and a pylon's disk size is fixed
  * once it exists. inputBlobs joins it only when it names a path, so a project that lists no template inputs keeps the
- * keys its templates were built under.
+ * keys its templates were built under. The build's grant joins it by name and hosts, so a build that failed to clone
+ * without it is tried again once the project grants it, and a solo install keeps its keys.
  */
-export function setupHashOf(project: Project, inputs: SetupInputs): string {
+export function setupHashOf(project: Project, inputs: SetupInputs, auth: TemplateAuth = "solo"): string {
   const blobs = inputs.inputBlobs === undefined || Object.keys(inputs.inputBlobs).length === 0 ? {} : { inputBlobs: inputs.inputBlobs };
-  return canonicalSha256({ setupBlob: inputs.setupBlob, preSetup: project.preSetup, allowedHosts: effectiveAllowedHosts(project), diskGiB: project.resources.diskGiB, ...blobs });
+  const grant = buildGrant(project, auth)?.grant;
+  return canonicalSha256({
+    setupBlob: inputs.setupBlob, preSetup: project.preSetup, allowedHosts: effectiveAllowedHosts(project), diskGiB: project.resources.diskGiB, ...blobs,
+    ...grant === undefined ? {} : { buildGrant: { name: grant.name, hosts: grant.hosts } },
+  });
 }
 export function templateIdOf(key: TemplateKey, node: NodeName, startedAt: number): TemplateId {
   return `tpl-${canonicalSha256({ project: key.project, image: key.image, setupHash: key.setupHash, node, startedAt }).slice(0, 12)}`;
@@ -51,11 +80,13 @@ export function templateIdOf(key: TemplateKey, node: NodeName, startedAt: number
 
 /**
  * A building record holds its job's inputs, and the envelope it last sent, saved before the submit as a pylon's is,
- * so a control plane that restarts mid-build asks the probe about it instead of building twice.
+ * so a control plane that restarts mid-build asks the probe about it instead of building twice. `defaultHead` marks a
+ * build a shared install asked for at its default branch's head, the only kind a shared install boots from or waits on.
+ * `githubApp` marks a build whose GH_TOKEN grant was synthesized for the GitHub App rather than taken from the node's secret file.
  */
 export type TemplateRecord =
-  | { id: TemplateId; key: TemplateKey; state: "building"; on: NodeName; inputs: TemplateBuildInputs; submitted: JobEnvelope | null }
-  | { id: TemplateId; key: TemplateKey; state: "ready"; builtOn: NodeName; builtAt: number; commit: string }
+  | { id: TemplateId; key: TemplateKey; state: "building"; on: NodeName; inputs: TemplateBuildInputs; submitted: JobEnvelope | null; defaultHead?: true; githubApp?: true }
+  | { id: TemplateId; key: TemplateKey; state: "ready"; builtOn: NodeName; builtAt: number; commit: string; defaultHead?: true }
   | { id: TemplateId; key: TemplateKey; state: "failed"; on: NodeName; failedAt: number; logTail: string };
 
 type ReadyTemplate = Extract<TemplateRecord, { state: "ready" }>;
@@ -63,7 +94,7 @@ export type BuildingTemplate = Extract<TemplateRecord, { state: "building" }>;
 
 export type TemplateChoice =
   | { kind: "reuse"; template: TemplateId; builtAt: number }
-  | { kind: "build"; template: TemplateId; on: NodeName; inputs: TemplateBuildInputs }
+  | { kind: "build"; template: TemplateId; on: NodeName; inputs: TemplateBuildInputs; githubApp?: true }
   | { kind: "wait"; template: TemplateId } // another thread's build of this key is running on the node
   | { kind: "fresh"; reason: string }; // the last build of this key on the node failed: boot the image and run setup inline
 
@@ -79,10 +110,11 @@ export type ThreadSetup =
  * - building with this key on targetNode: wait.
  * - failed with this key on targetNode: fresh, with its log, so the thread's agent can see and fix the failing setup.
  * - otherwise: build on targetNode, so the first spawn copies nothing. The build checks out `checkout`,
- *   the commit setupInputs resolved for the thread that asked, under a new ID minted from `now`.
+ *   the commit setupInputs resolved for the thread that asked, under a new ID minted from `now`. On a shared install it
+ *   clones with the project's GH_TOKEN grant (or the GitHub App's), as `key` was hashed with `auth` too.
  * reuse and wait return the ID of the record they found.
  */
-export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkout: Checkout, templates: readonly TemplateRecord[], targetNode: NodeName, held: readonly ArtifactId[], now: number): TemplateChoice {
+export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkout: Checkout, templates: readonly TemplateRecord[], targetNode: NodeName, held: readonly ArtifactId[], now: number, auth: TemplateAuth = "solo"): TemplateChoice {
   const records = templates.filter((t) => t.key.project === key.project && t.key.image === key.image && t.key.setupHash === key.setupHash);
   const reusable = records
     .filter((t): t is ReadyTemplate => t.state === "ready" && t.builtOn === targetNode && held.includes(t.id) && now - t.builtAt < templateMaxAgeMs)
@@ -92,6 +124,7 @@ export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkou
   if (building !== undefined) return { kind: "wait", template: building.id };
   const failed = records.find((t): t is Extract<TemplateRecord, { state: "failed" }> => t.state === "failed" && t.on === targetNode);
   if (failed !== undefined) return { kind: "fresh", reason: `the build of template ${failed.id} failed on ${failed.on}: ${failed.logTail}` };
+  const built = buildGrant(project, auth);
   return {
     kind: "build",
     template: templateIdOf(key, targetNode, now),
@@ -102,7 +135,9 @@ export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkou
       preSetup: project.preSetup,
       allowedHosts: effectiveAllowedHosts(project),
       resources: project.resources,
+      ...built === undefined ? {} : { github: { hosts: built.grant.hosts, defaultBranch: project.defaultBranch } },
     },
+    ...built?.fromApp ? { githubApp: true as const } : {},
   };
 }
 

@@ -1,14 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { closeSync, openSync, writeSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { controllerLogLimit, rotateLog } from "./log-rotation.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 test("controller.log rotates at 10 MiB, keeps two old files, and an open writer goes on in the current file", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "nexus-log-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nexus-log-", t);
 	const log = join(dir, "controller.log");
 	assert.deepEqual(controllerLogLimit, { maxBytes: 10 * 2 ** 20, kept: 2 });
 	assert.equal(await rotateLog(log, controllerLogLimit), false, "no log yet");

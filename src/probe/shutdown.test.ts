@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PylonId } from "../ids.ts";
 import { closeProbe, readShutdownRecord, saveShutdownRecord, shutdownPauseMs, systemState, type DrainOutcome, type ShutdownRecord } from "./shutdown.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 /** systemctl as execFile runs it: a nonzero exit rejects, with the stdout on the error. */
 const exits = (code: number, stdout: string) => async () => {
@@ -26,8 +26,7 @@ test("a systemctl that cannot answer gives why, which is never stopping", async 
 });
 
 test("the shutdown record reads back as it was saved, and as empty when there is none", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-shutdown-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-shutdown-", t);
   const path = join(dir, "shutdown.json");
   assert.deepEqual(await readShutdownRecord(path), new Map());
   const record: ShutdownRecord = new Map([["pylon-a" as PylonId, {}], ["pylon-b" as PylonId, { failed: "it did not pause within the shutdown's 150 s" }]]);
@@ -37,8 +36,7 @@ test("the shutdown record reads back as it was saved, and as empty when there is
 });
 
 test("a shutdown record that is not one is refused, naming the file and what is wrong", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-shutdown-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-shutdown-", t);
   const path = join(dir, "shutdown.json");
   const cases: [string, RegExp][] = [
     ["{", /JSON/],
@@ -93,8 +91,7 @@ test("a drain that throws still closes the probe", async () => {
 });
 
 test("the shutdown record is saved into a state directory that does not exist yet", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "nexus-shutdown-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-shutdown-", t);
   const path = join(dir, "state", "shutdown.json");
   await saveShutdownRecord(path, new Map([["pylon-a" as PylonId, {}]]));
   assert.deepEqual(await readShutdownRecord(path), new Map([["pylon-a", {}]]));

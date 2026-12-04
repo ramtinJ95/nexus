@@ -1,10 +1,12 @@
+import { operator, peopleOf } from "../people.ts";
+import { tailnet } from "../../test-support/people.ts";
+import { parseWhois } from "../../node-base/tailscaled.ts";
 import { test, type TestContext } from "node:test";
 import { envelope } from "../reconcile.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { StatementSync } from "node:sqlite";
-import { request } from "node:http";
 import { itemThread, type PipelineItem } from "../pipeline.ts";
 import type { QueuedThread } from "../../contract/threads.ts";
 import type { Thread } from "../thread-store.ts";
@@ -16,7 +18,7 @@ import type { ReviewLoop } from "../review.ts";
 import type { HoldsQuestion } from "../questions.ts";
 import type { Judgment } from "../judgment-store.ts";
 import type { AgentCall } from "../agent-usage.ts";
-import { requestIds, type ImageId, type ItemId, type JobId, type NodeName, type ProjectId, type PylonId, type TailnetNodeId, type ThreadId } from "../../ids.ts";
+import { requestIds, type ImageId, type ItemId, type NodeName, type ProjectId, type PylonId, type TailnetNodeId, type ThreadId } from "../../ids.ts";
 import type { ServiceFact } from "../../protocol/observations.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
 import { recordingHealth, sampleOf } from "../node-metrics.ts";
@@ -24,7 +26,7 @@ import { defaultProjectResources } from "../project.ts";
 import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
 import { parseRecord, transcriptStart, type ClaudeConversation, type ClaudeEntry } from "../claude-transcript.ts";
-import { runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
+import { callText, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
 import { claudeItems, conversationItems, imagePaths } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
 import type { PromptSenders } from "../inbox.ts";
@@ -48,28 +50,10 @@ const project = (id: string) => ({
 const image = testImage();
 const capacity = testCapacity();
 
-interface Reply { status: number; headers: Record<string, string | string[] | undefined>; text: string }
-
 async function setup(t: TestContext, options: TestApiOptions = {}) {
   const api = await testApi(t, { pipeline: true, planning: false, allowed: new Set([laptop]), probes: new Map(), ...options });
   const { registry, fake, startThread } = api;
-  function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
-    return new Promise((resolve, reject) => {
-      const req = request({
-        // The API runs on this event loop, so a pooled socket idle past its keep-alive timeout can be reused before
-        // either side's timer runs, and the server then resets it. A connection per call has nothing to reuse.
-        host: "127.0.0.1", port: api.port, method, path, agent: false,
-        headers: { host: `127.0.0.1:${api.port}`, ...(method === "GET" ? {} : { "content-type": "application/json" }), ...headers },
-      }, (res) => {
-        let text = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk: string) => { text += chunk; });
-        res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, text }));
-      });
-      req.on("error", reject);
-      req.end(body === undefined ? undefined : JSON.stringify(body));
-    });
-  }
+  const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => callText({ host: "127.0.0.1", port: api.port, method, path, body, headers });
   async function start(projectId: string, title: string): Promise<Thread> {
     const res = await call("POST", "/v1/threads", { project: projectId, title });
     assert.equal(res.status, 201, res.text);
@@ -1061,12 +1045,6 @@ test("every page links Needs you with its count in the sidebar, and on a phone f
   }
 });
 
-test("the dashboard has no Passkeys page and links to none", async (t) => {
-  const s = await seeded(t, {});
-  assert.equal((await s.call("GET", "/passkeys")).status, 404);
-  assert.doesNotMatch((await s.call("GET", "/")).text, /passkey/i);
-});
-
 test("a landing shows its steps as the review moves through them, until it lands or ends for the person", async (t) => {
   const s = await seeded(t, landingOptions());
   const fix = await s.start("acme", "Fix checkout");
@@ -1303,6 +1281,7 @@ test("the thread page's sessions open, show in the terminal and close from the p
     'close-session t2 Close the Shell session "shell"? Its terminal closes, and what runs there ends.',
     "open-session shell",
     "open-session pi",
+    "open-session codex",
     "open-session claude-code",
   ]);
   assert.equal((await s.call("POST", `/v1/threads/${worker.id}/archive`)).status, 200);
@@ -1322,7 +1301,7 @@ test("the thread page lists a session of a harness this control plane does not k
   const fix = await s.start("acme", "Fix checkout");
   s.observe(fix);
   s.registry.threads.apply({ record: "sessions", pylonId: fix.pylonId, sessions: [
-    { id: "t1", state: "running", terminal: "t1", harness: "codex" as never, harnessSessionId: null, title: "agent", status: "working", message: null },
+    { id: "t1", state: "running", terminal: "t1", harness: "nosuchagent" as never, harnessSessionId: null, title: "agent", status: "working", message: null },
   ] });
   const res = await s.call("GET", `/threads/${fix.id}`);
   assert.equal(res.status, 200);
@@ -1356,7 +1335,7 @@ test("the thread page shows its pylon, sessions with how to attach, previews as 
   assert.match(sessions, /^Sessions 3 /);
   assert.match(sessions, /Claude Code review working t1 session 5f0c/);
   assert.match(sessions, /pi idle t2 session \/home\/user\/\.pi\/sessions\/a\.jsonl/);
-  assert.match(sessions, /Shell idle t3 Show in terminal Close New shell New pi New Claude Show in terminal attaches the terminal tab to that session alone\. herdr-app shows them all\. Attach from a shell in the pylon hc Copy$/);
+  assert.match(sessions, /Shell idle t3 Show in terminal Close New shell New pi New Codex New Claude Show in terminal attaches the terminal tab to that session alone\. herdr-app shows them all\. Attach from a shell in the pylon hc Copy$/);
 
   const previews = sectionOf(res.text, "previews-h");
   assert.ok(previews.includes('href="https://rj-firebat.tail.ts.net:8443/"'), "a ready preview links to its tailnet HTTPS URL");
@@ -1388,7 +1367,7 @@ test("the inspector's tabs pick the changes, the previews or the pylon, and the 
   assert.ok(regions.includes('id="pane-previews"') && regions.includes('id="pane-pylon"'), "the previews and the pylon refresh with the page");
   assert.match(page, /id="changes-turn"><span class="switch-label">Latest turn<\/span>/);
   assert.ok(!regions.includes('id="pane-changes"') && page.includes(`<section class="ipane" id="pane-changes" aria-labelledby="changes-h" data-thread="${fix.id}">`), "no refresh replaces what the client read");
-  assert.match(page, /<div id="facts" data-live hidden><span data-pylon="running" data-turn="false" data-agent-at="0" data-thread-status="(active|idle)" data-open="true"><\/span><\/div>/, "the client learns when the pylon runs and a turn ends");
+  assert.match(page, /<div id="facts" data-live hidden><span data-pylon="running" data-turn="false" data-agent-at="0" data-thread-status="(active|idle)" data-open="true" data-wakes="true"><\/span><\/div>/, "the client learns when the pylon runs and a turn ends");
   assert.match(page, /<div class="tabs" id="tabs" role="tablist" aria-label="Open views" data-thread="[^"]+"><button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="scroll" data-tab="convo">.*Fix checkout<\/span><\/button><button type="button" class="tab tab-tl" role="tab" aria-selected="false" aria-controls="timeline-view" data-tab="timeline">.*Timeline<\/span><\/button><button type="button" class="tab tab-term" role="tab" aria-selected="false" aria-controls="term-view" data-tab="term"[^>]*>.*Terminal<\/span><\/button><\/div>/, "the conversation is the first tab, and the terminal is one click away beside it");
 });
 
@@ -2035,8 +2014,15 @@ test("/projects/new opens the new-project dialog with the fields of nexus projec
   assert.match(dialog, /<label class="check"><input type="checkbox" name="github"> GitHub access<\/label>/, "GitHub access is off unless asked for");
   assert.deepEqual(JSON.parse(/data-github-grant="([^"]*)"/.exec(dialog)![1]!.replace(/&quot;/g, '"')), githubTokenGrant);
   assert.match(textOf(dialog), /GitHub access sends the node's GH_TOKEN to api\.github\.com and github\.com/);
-  assert.match(textOf(dialog), /Each pylon gets 2 CPUs, 4 GiB of memory and 10 GiB of disk\. nexus project add can set those, allowed hosts, logins and other secrets\./);
+  assert.match(textOf(dialog), /Each pylon gets 2 CPUs, 3 GiB of memory and 10 GiB of disk\. nexus project add can set those, allowed hosts, logins and other secrets\./);
   assert.match(dialog, /<p id="project-error" class="error" role="alert" hidden><\/p>/, "the dialog has a place for the API's refusal");
+});
+
+test("on a shared install the new-project dialog says no pylon gets the GitHub access it offers", async (t) => {
+  const s = await setup(t, { people: peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin" }), whois: async () => ({ id: tailnet.alice.Node.StableID, ...parseWhois(tailnet.alice).identity }) });
+  const dialog = (await s.call("GET", "/projects/new")).text.split('<dialog id="project-dialog"')[1]!.split("</dialog>")[0]!;
+  assert.match(textOf(dialog), /Template builds clone with this project's GH_TOKEN, the value each node holds, which should be a read-only token\. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though api\.github\.com and github\.com still join the allowlist\./);
+  assert.doesNotMatch(textOf(dialog), /GitHub access sends/);
 });
 
 test("the new-project form adds the project nexus project add would, and the API's refusal is its message", async (t) => {
@@ -2051,10 +2037,10 @@ test("the new-project form adds the project nexus project add would, and the API
   assert.deepEqual(JSON.parse(form[1]!.replace(/&quot;/g, '"')), defaultProjectResources, "the resources nexus project add gives");
   const added = await add("acme", node);
   assert.equal(added.status, 201, added.text);
-  assert.deepEqual(JSON.parse(added.text), { ...project("acme"), resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, "the same project as the CLI's defaults");
+  assert.deepEqual(JSON.parse(added.text), { ...project("acme"), resources: { cpus: 2, memoryGiB: 3, diskGiB: 10 } }, "the same project as the CLI's defaults");
   assert.equal(sidebarOf((await s.call("GET", "/")).text).text, "acme main", "the sidebar lists it with its branch");
 
-  const refusal = (res: Reply) => [res.status, (JSON.parse(res.text) as { error: string }).error];
+  const refusal = (res: { status: number; text: string }) => [res.status, (JSON.parse(res.text) as { error: string }).error];
   assert.deepEqual(refusal(await add("acme", node)), [409, "project acme exists"]);
   assert.deepEqual(refusal(await add("beta", "nowhere")), [400, "no node nowhere"]);
 
@@ -2177,7 +2163,10 @@ test("the start dialog picks Claude Code for a prompt unless the reader picks th
   assert.equal(/placeholder="([^"]*)"/.exec(field("model")!)?.[1], defaultClaudeModel, "the model the loop runs unless named");
   assert.doesNotMatch(field("title")!, /required/, "a Claude worker's title defaults to its prompt's first line");
   const claudeFields = textOf(dialog.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!);
-  assert.equal(claudeFields, "Prompt Runs /poteto-mode with this prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
+  assert.equal(claudeFields, "Prompt Sent directly to Claude Code as its first prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  const withPrefix = (await s.call("GET", "/threads/new")).text.split('<dialog id="start-dialog"')[1]!.split("</dialog>")[0]!;
+  assert.equal(textOf(withPrefix.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!), "Prompt Runs /work-mode with this prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
   const harnessFields = dialog.split('<div id="start-harness-fields" hidden>')[1]!.split("</div>")[0]!;
   assert.match(harnessFields, /<input type="checkbox" id="start-planning" name="planning" value="true" disabled> Planning thread/, "the Nexus agent's planning box, sent only once that worker is picked");
 });
@@ -2755,7 +2744,7 @@ test("a harness, a Claude worker and a bare thread each show the conversation, s
   const s = await seeded(t);
   const harness = await s.start("acme", "Harness");
   const claude = await claudeThread(s, [{ kind: "reply", at: 1, text: "Done." }]);
-  const bare = await s.startThread({ request: { project: "acme", title: "Check" }, caller: laptop, role: "check" });
+  const bare = await s.startThread({ request: { project: "acme", title: "Check" }, caller: laptop, owner: operator, role: "check" });
   s.observe(harness, claude, bare);
   /** What the thread page shows of its agent: the conversation region's stream, its text, the run bar and the composer. */
   const agentParts = async (thread: Thread) => {

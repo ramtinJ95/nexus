@@ -1,19 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scriptedModel, scriptedModels } from "./harness/test-fixture.ts";
 import { parseProbeConfig } from "../probe/config.ts";
-import type { NodeName, TailnetNodeId } from "../ids.ts";
+import type { NodeName, Person, TailnetNodeId } from "../ids.ts";
+import { operator, peopleOf, pylonCapOf } from "./people.ts";
 import type { NodeHealth, ProbeClient } from "../protocol/client.ts";
 import { tokenDigest } from "../protocol/deploy.ts";
 import { joinControlPlane } from "../deploy/setup.ts";
 import { call as callJson, tempDir, testObservation, until } from "../test-support/kit.ts";
 import { mintJoinToken } from "./join.ts";
 import { parseConfig, startControlPlane } from "./main.ts";
+import { imageIdOf } from "../protocol/images.ts";
+import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../image/recipe.ts";
+import { formatAgentSetup, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import { defaultHarnessModel } from "../protocol/models.ts";
 import { openRegistry } from "./registry.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
@@ -41,6 +45,31 @@ test("a config without the harness, or with a relative harness path, is refused"
   const { harness, ...rest } = JSON.parse(example);
   assert.throws(() => parseConfig(JSON.stringify(rest)), /harness/);
   assert.throws(() => parseConfig(JSON.stringify({ ...rest, harness: { ...harness, storage: "harness.sqlite" } })), /absolute path/);
+});
+
+test("people makes the install shared, admits by tailnet login alone, and a config with it and callers or deployers fails to load", () => {
+  const { callers, deployers, ...rest } = JSON.parse(example);
+  const people = { "alice@example.com": "admin", "bob@example.com": "engineer" };
+  assert.deepEqual(parseConfig(JSON.stringify({ ...rest, people })).people, people);
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, people, callers })), /people admits callers by tailnet login, so callers must be absent/);
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, people, callers: [], deployers })), /so callers and deployers must be absent/);
+  assert.throws(() => parseConfig(JSON.stringify(rest)), /callers is required without people/, "a solo install still names its callers");
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, people: { operator: "admin" } })), /must be a tailnet login/, "no person can be the operator");
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, people: { "bob@example.com": "engineer" } })), /at least one admin/);
+  assert.equal(parseConfig(JSON.stringify({ ...rest, callers, deployers })).people, undefined, "without people the config parses as before");
+});
+
+test("a person in people may carry a cap on the pylons they run at once, and everyone else runs the default of two", () => {
+  const { callers, deployers, ...rest } = JSON.parse(example);
+  const people = peopleOf(parseConfig(JSON.stringify({ ...rest, people: { "alice@example.com": "admin", "bob@example.com": { role: "engineer", pylonCap: 4 } } })).people);
+  assert.deepEqual([pylonCapOf(people, "alice@example.com" as Person), pylonCapOf(people, "bob@example.com" as Person)],
+    [{ person: "alice@example.com", pylons: 2 }, { person: "bob@example.com", pylons: 4 }]);
+  assert.deepEqual(people.shared && [...people.roles], [["alice@example.com", "admin"], ["bob@example.com", "engineer"]], "a person with a cap keeps their role");
+  assert.equal(pylonCapOf(people, operator), null, "the operator's threads from before people have no cap");
+  assert.equal(pylonCapOf(peopleOf(parseConfig(JSON.stringify({ ...rest, callers, deployers })).people), operator), null, "a solo install has no cap");
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, people: { "alice@example.com": { role: "admin", pylonCap: 0 } } })), /Too small[^\n]*\n[^\n]*people\["alice@example\.com"\]\.pylonCap/);
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, people: { "alice@example.com": { role: "admin", pylons: 3 } } })), /"pylonCap": the number of pylons they may run at once/, "a misspelt field is refused");
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, people: { "bob@example.com": { role: "engineer", pylonCap: 3 } } })), /at least one admin/);
 });
 
 test("no node may be named auto, which start --node auto asks for", () => {
@@ -135,7 +164,7 @@ async function controlPlaneOf(t: import("node:test").TestContext, config: Record
     followed.push([node.name, node.tailnetHost, node.tailnetNodeId]);
     const unused = () => Promise.reject(new Error("unused"));
     return {
-      node: node.name, submit: unused, job: unused, command: unused, stream: unused, manifest: unused, putSecret: unused, health: options.health ?? unused,
+      node: node.name, submit: unused, job: unused, command: unused, stream: unused, manifest: unused, putSecret: unused, putPylonSecret: unused, dropPylonSecrets: unused, putBundle: unused, health: options.health ?? unused,
       // The probe has nothing to clean up.
       artifactUsage: async () => ({ artifacts: [] }), dropArtifacts: unused,
       async wakeDeployer() { wakes.push([node.name, Date.now()]); },
@@ -189,10 +218,10 @@ test("a registry and control.json from before join tokens come up with the same 
   const whoami = [];
   for (const id of ["nLaptopCNTRL", "nControlPlaneCNTRL", "nPeerProbeCNTRL", "nStrangerCNTRL"]) whoami.push((await plane.call(id, "GET", "/v1/whoami")).body);
   assert.deepEqual(whoami, [
-    { node: "nLaptopCNTRL", allowed: true, person: true, deployer: true },
-    { node: "nControlPlaneCNTRL", allowed: true, person: false, deployer: false },
-    { node: "nPeerProbeCNTRL", allowed: false, person: false, deployer: false },
-    { node: "nStrangerCNTRL", allowed: false, person: false, deployer: false },
+    { node: "nLaptopCNTRL", allowed: true, person: true, deployer: true, login: null },
+    { node: "nControlPlaneCNTRL", allowed: true, person: false, deployer: false, login: null },
+    { node: "nPeerProbeCNTRL", allowed: false, person: false, deployer: false, login: null },
+    { node: "nStrangerCNTRL", allowed: false, person: false, deployer: false, login: null },
   ]);
   assert.deepEqual((await plane.call("nLaptopCNTRL", "GET", "/v1/nodes")).body.map((n: { name: string }) => n.name), ["infra-testbench", "rj-firebat"]);
   const report = { role: "probe", commit: null, target: null, state: "pending", reason: null };
@@ -328,4 +357,93 @@ test("a node that joined and was then added to control.json never joins again, a
   assert.deepEqual(await plane.call("nJoinerCNTRL", "POST", "/v1/join", { token, deployKey: tokenDigest("another-token") }), { status: 409, body: { error: "infra-2.example.ts.net is a node in control.json, which sets its deploy key", code: null, retryable: false } });
   assert.equal(registry.nodes.joinToken(tokenDigest(token))?.usedAt, null);
   assert.equal(registry.nodes.joinedNodes()[0]?.deployKey, tokenDigest("joiner-token"), "the refused join replaced nothing");
+});
+
+test("parseConfig accepts a GitHub App block on a shared install (coercing numeric appId) and rejects solo, mixed, or incomplete github configs", () => {
+  const base = JSON.parse(example);
+  const { callers: _c, deployers: _d, ...sharedBase } = base;
+  const shared = { ...sharedBase, people: { "alice@example.com": "admin" } };
+  const parsed = parseConfig(JSON.stringify({
+    ...shared,
+    github: { appId: 123456, clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "/etc/nexus/github-app.pem" },
+  }));
+  assert.deepEqual(parsed.github, { appId: "123456", clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "/etc/nexus/github-app.pem" });
+  assert.throws(() => parseConfig(JSON.stringify({
+    ...base,
+    github: { appId: "123456", clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "/etc/nexus/github-app.pem" },
+  })), /requires people/);
+  assert.throws(() => parseConfig(JSON.stringify({
+    ...shared,
+    github: { tokenFile: "/etc/nexus/github-token", appId: "123456", clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "/etc/nexus/github-app.pem" },
+  })), /invalid control plane config/);
+  assert.throws(() => parseConfig(JSON.stringify({
+    ...shared,
+    github: { appId: "123456", clientId: "Iv23liTest", installationId: 98765, privateKeyFile: "relative.pem" },
+  })), /invalid control plane config/);
+});
+
+test("control.json probeKeyFile distributes the probe key to joining nodes and refuses world-readable key files", async (t) => {
+  const dir = await tempDir("nexus-control-probe-key-");
+  const keyPath = join(dir, "control-probe-key");
+  const key = "d".repeat(64);
+  await writeFile(keyPath, `${key}\n`, { mode: 0o600 });
+
+  const plane = await controlPlaneOf(t, { ...today, probeKeyFile: keyPath });
+  const registry = testRegistry(t, plane.db);
+  const { token } = mintJoinToken(registry);
+  plane.hosts.set("nJoinerCNTRL", "infra-2.example.ts.net");
+  plane.as("nJoinerCNTRL");
+  const deployer = { controlUrl: `http://127.0.0.1:${plane.port}/`, controlNodeId: "nControlPlaneCNTRL", token: "joiner-token" };
+  let received: string | undefined;
+  assert.equal(await joinControlPlane(deployer, token, async () => "nControlPlaneCNTRL" as TailnetNodeId, (k) => { received = k; }), "infra-2");
+  assert.equal(received, key);
+
+  const leaky = join(dir, "world-readable-key");
+  await writeFile(leaky, `${key}\n`, { mode: 0o644 });
+  await chmod(leaky, 0o644);
+  await assert.rejects(controlPlaneOf(t, { ...today, probeKeyFile: leaky }), /mode 644.*chmod o-rwx/);
+});
+
+test("parseConfig accepts an optional absolute agentSetupFile and rejects a relative path", () => {
+  const base = JSON.parse(example);
+  assert.equal(parseConfig(example).agentSetupFile, undefined);
+  assert.equal(
+    parseConfig(JSON.stringify({ ...base, agentSetupFile: "/etc/nexus/agent-setup.json" })).agentSetupFile,
+    "/etc/nexus/agent-setup.json",
+  );
+  assert.throws(
+    () => parseConfig(JSON.stringify({ ...base, agentSetupFile: "agent-setup.json" })),
+    /absolute path/,
+  );
+});
+
+test("startControlPlane builds images using control.json agentSetupFile and refuses a missing or invalid file before starting a build", async (t) => {
+  const dir = await tempDir("nexus-control-agent-setup-", t);
+  const manifestFile = join(dir, "agent-setup.json");
+  const plane = await controlPlaneOf(t, { ...today, deployers: ["nLaptopCNTRL"], agentSetupFile: manifestFile });
+  await until("infra-testbench online", async () => (await plane.call("nLaptopCNTRL", "GET", "/v1/nodes")).body.some((n: { name: string; state: string }) => n.name === "infra-testbench" && n.state === "online"));
+
+  const missing = await plane.call("nLaptopCNTRL", "POST", "/v1/images/build", {});
+  assert.equal(missing.status, 409);
+  assert.ok(missing.body.error.includes(manifestFile), `expected missing error to name ${manifestFile}: ${missing.body.error}`);
+  assert.equal((await plane.call("nLaptopCNTRL", "GET", "/v1/images")).body.operation, null);
+
+  await writeFile(manifestFile, "{broken");
+  const invalid = await plane.call("nLaptopCNTRL", "POST", "/v1/images/build", {});
+  assert.equal(invalid.status, 409);
+  assert.ok(invalid.body.error.includes(manifestFile), `expected invalid error to name ${manifestFile}: ${invalid.body.error}`);
+  assert.equal((await plane.call("nLaptopCNTRL", "GET", "/v1/images")).body.operation, null);
+
+  const custom = formatAgentSetup(parseAgentSetup(JSON.stringify({
+    claude: { marketplaces: [], plugins: [] },
+    pi: { packages: [{ kind: "npm", name: "@example/pi-tool", version: "0.1.0" }], extensions: [], shepherdrProfiles: [] },
+    skills: [],
+  })));
+  await writeFile(manifestFile, custom);
+  const started = await plane.call("nLaptopCNTRL", "POST", "/v1/images/build", {});
+  assert.equal(started.status, 202);
+  const defaultId = imageIdOf(await loadImageRecipe());
+  const expectedId = imageIdOf(await loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: manifestFile }));
+  assert.notEqual(expectedId, defaultId);
+  assert.equal(started.body.image, expectedId);
 });

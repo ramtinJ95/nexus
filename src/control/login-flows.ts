@@ -1,0 +1,268 @@
+/**
+ * Stateful browser / device-flow sign-in services for a shared install: ChatGPT OAuth (one at a time, bound to OpenAI's
+ * fixed loopback redirect) and GitHub App OAuth Device Flow (one per person).
+ */
+import type { AuthInteraction, Credential, CredentialStore } from "@earendil-works/pi-ai";
+import { chatgptRedirect, type ChatgptSignIn, type GithubSignIn } from "../contract/logins.ts";
+import type { Person } from "../ids.ts";
+import type { GitIdentity } from "../protocol/spawn.ts";
+import { serialQueue } from "../single-flight.ts";
+import type { GitHubDeviceFlow } from "./github-app.ts";
+import { harnessModels, loginChatGpt } from "./harness/credentials.ts";
+import { HttpError } from "./http-error.ts";
+import { NoGithubIdentity, type LoginStore } from "./logins.ts";
+import { Refusal } from "./refusal.ts";
+
+export const chatgptSignInMs = 10 * 60_000;
+
+/**
+ * pi-ai's Sign in with ChatGPT for one person, with their device ID: it notifies the URL to approve, then prompts for
+ * the redirect URL and exchanges its code. Tests stand in for it.
+ */
+export type ChatgptSignInFlow = (deviceId: string, interaction: AuthInteraction) => Promise<Credential>;
+
+/** Converts a NoGithubIdentity error to the HTTP status callers expect (400 when GitHub refused the token, 502 when unreachable). */
+export function githubIdentityHttpError(what: string, err: unknown): never {
+  if (!(err instanceof NoGithubIdentity)) throw err;
+  throw new HttpError(err.refused ? 400 : 502, `${what} was not stored: ${err.message}. Its git identity comes from GitHub${err.refused ? "" : ", so try again"}`);
+}
+
+/** pi-ai's flow, run against a store of its own, so the person's file is written only in their turn. */
+const piChatgptSignIn: ChatgptSignInFlow = async (deviceId, interaction) => {
+  let signedIn: Credential | undefined;
+  const scratch: CredentialStore = {
+    read: async () => signedIn,
+    list: async () => [],
+    modify: async (_id, fn) => signedIn = await fn(signedIn) ?? signedIn,
+    delete: async () => { signedIn = undefined; },
+  };
+  const credentials = { store: scratch, deviceId };
+  await loginChatGpt(harnessModels(credentials), credentials, interaction);
+  if (signedIn === undefined) throw new Error("the sign-in stored no credential");
+  return signedIn;
+};
+
+/**
+ * The ChatGPT sign-ins of a shared install. One is pending at a time, because OpenAI returns the browser to one port of
+ * the control plane, which pi-ai opens for it.
+ */
+export interface ChatgptLogins {
+  start(person: Person): Promise<ChatgptSignIn>;
+  finish(person: Person, url: string): Promise<void>;
+  /** The person's ChatGPT login changed outside a sign-in, as at a logout, so their pylons are handed what is left. */
+  changed(person: Person): void;
+  close(): Promise<void>;
+}
+
+interface PendingChatgpt { person: Person; state: string | null; endsAt: number; taken: boolean; stop: AbortController; paste(url: string): void; credential: Promise<Credential>; ended: Promise<void> }
+
+const noSignIn = () => new Refusal("conflict", `you have no ChatGPT sign-in pending. One ends ${chatgptSignInMs / 60_000} minutes after nexus login chatgpt starts it, and once its redirect URL is taken. Run nexus login chatgpt again`);
+/** What failed in an exchange, in words that never quote OpenAI's answer, which pi-ai's message holds. */
+const exchangeFault = (err: unknown) => {
+  const status = /\((\d{3})\)/.exec((err as Error).message)?.[1];
+  return status === undefined ? "the exchange of its code failed" : `OpenAI answered the exchange of its code with ${status}`;
+};
+
+export function chatgptLogins(options: { logins: Pick<LoginStore, "chatgptDevice" | "signedIn">; flow?: ChatgptSignInFlow; changed(person: Person): void; now?: () => number }): ChatgptLogins {
+  const { logins, flow = piChatgptSignIn, changed, now = Date.now } = options;
+  let pending: PendingChatgpt | null = null;
+  let closed = false;
+  const starts = serialQueue();
+
+  async function end(p: PendingChatgpt) {
+    p.stop.abort();
+    await p.ended;
+  }
+
+  async function start(person: Person): Promise<ChatgptSignIn> {
+    if (closed) throw new Refusal("unavailable", "the control plane is shutting down");
+    if (pending !== null && pending.person !== person && !pending.taken && now() < pending.endsAt) {
+      throw new Refusal("conflict", `another person's ChatGPT sign-in is pending on this install until ${new Date(pending.endsAt).toISOString()}. One runs at a time, because OpenAI returns each to the same port of the control plane. Run nexus login chatgpt again then`);
+    }
+    if (pending !== null && pending.taken) throw new Refusal("conflict", "a ChatGPT sign-in on this install is exchanging its code with OpenAI. Run nexus login chatgpt again in a moment");
+    if (pending !== null) await end(pending);
+    const deviceId = await logins.chatgptDevice(person);
+    if (closed) throw new Refusal("unavailable", "the control plane is shutting down");
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), chatgptSignInMs);
+    let paste!: (url: string) => void;
+    const pasted = new Promise<string>((resolve) => { paste = resolve; });
+    let shown!: (url: string) => void;
+    const url = new Promise<string>((resolve) => { shown = resolve; });
+    const credential = flow(deviceId, {
+      signal: stop.signal,
+      notify: (event) => { if (event.type === "auth_url") shown(event.url); },
+      prompt: (prompt) => {
+        if (prompt.type !== "manual_code") return Promise.reject(new Error(`Nexus answers no ${prompt.type} prompt`));
+        const signal = prompt.signal === undefined ? stop.signal : AbortSignal.any([stop.signal, prompt.signal]);
+        if (signal.aborted) return Promise.reject(new Error("the sign-in ended"));
+        return Promise.race([pasted, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("the sign-in ended")), { once: true }))]);
+      },
+    });
+    const p: PendingChatgpt = { person, state: null, endsAt: now() + chatgptSignInMs, taken: false, stop, paste, credential, ended: credential.then(() => {}, () => {}).finally(() => {
+      clearTimeout(timer);
+      if (pending === p) pending = null;
+    }) };
+    pending = p;
+    const approve = await Promise.race([url, credential.then(() => null)]).catch((err: unknown) => {
+      throw new Refusal("unavailable", `the ChatGPT sign-in could not start: ${(err as Error).message}`);
+    });
+    if (approve === null) throw new Refusal("unavailable", "the ChatGPT sign-in ended before it gave a URL");
+    p.state = new URL(approve).searchParams.get("state") ?? "";
+    return { url: approve, endsAt: new Date(p.endsAt).toISOString() };
+  }
+
+  return {
+    start: (person) => starts.run(() => start(person)),
+    async finish(person, pastedUrl) {
+      const p = pending;
+      if (p === null || p.person !== person || p.taken || p.state === null || p.stop.signal.aborted || now() >= p.endsAt) throw noSignIn();
+      let url: URL;
+      try {
+        url = new URL(pastedUrl.trim());
+      } catch {
+        throw new HttpError(400, `paste the whole address your browser shows once you approve, which starts with ${chatgptRedirect}`);
+      }
+      if (`${url.origin}${url.pathname}` !== chatgptRedirect) throw new HttpError(400, `the address must start with ${chatgptRedirect}, where OpenAI sends the browser once you approve`);
+      if (url.searchParams.get("state") !== p.state) throw new HttpError(400, "that address belongs to another sign-in, as its state differs from this one's. Paste the address from the browser that opened the URL nexus login chatgpt printed last. This sign-in is still pending");
+      const error = url.searchParams.get("error");
+      if (error !== null) {
+        p.taken = true;
+        await end(p);
+        throw new HttpError(400, `ChatGPT turned the sign-in down${/^[a-z_]{1,64}$/.test(error) ? ` with ${error}` : ""}, so it ended. Run nexus login chatgpt again`);
+      }
+      if (!url.searchParams.get("code")) throw new HttpError(400, "that address holds no code. Paste the address your browser shows once you approve. This sign-in is still pending");
+      p.taken = true;
+      try {
+        await logins.signedIn(person, () => {
+          p.paste(url.href);
+          return p.credential;
+        });
+      } catch (err) {
+        await end(p);
+        throw new HttpError(502, `the ChatGPT sign-in was not stored: ${exchangeFault(err)}. Run nexus login chatgpt again`);
+      }
+      changed(person);
+    },
+    changed,
+    async close() {
+      closed = true;
+      if (pending !== null) await end(pending);
+      await starts.run(async () => {
+        if (pending !== null) await end(pending);
+      });
+    },
+  };
+}
+
+/**
+ * Per-person GitHub App OAuth Device Flow sign-ins. Unlike ChatGPT, each person may have a pending device flow of
+ * their own at the same time (no shared loopback port). Starting a new sign-in replaces that person's earlier one.
+ */
+export interface GithubLogins {
+  start(person: Person): Promise<GithubSignIn>;
+  poll(person: Person): Promise<{ status: "pending"; intervalSeconds: number } | { status: "complete" }>;
+  /** The person's GitHub login changed outside a sign-in (such as at logout), so their pylons are handed what is left. */
+  changed(person: Person): void;
+  close(): Promise<void>;
+}
+
+interface PendingGithub { deviceCode: string; expiresAtMs: number; intervalSeconds: number; polling: boolean }
+
+const noGithubSignIn = () => new Refusal("conflict", "you have no GitHub sign-in pending. Run nexus login github again");
+
+export function githubLogins(options: {
+  logins: Pick<LoginStore, "setGithubApp">;
+  flow: Pick<GitHubDeviceFlow, "start" | "poll">;
+  githubIdentity: (token: string) => Promise<GitIdentity>;
+  changed(person: Person): void;
+  now?: () => number;
+}): GithubLogins {
+  const { logins, flow, githubIdentity, changed, now = Date.now } = options;
+  const pending = new Map<Person, PendingGithub>();
+  const generation = new Map<Person, number>();
+  let closed = false;
+  const bump = (person: Person) => {
+    const next = (generation.get(person) ?? 0) + 1;
+    generation.set(person, next);
+    return next;
+  };
+
+  return {
+    async start(person) {
+      if (closed) throw new Refusal("unavailable", "the control plane is shutting down");
+      const gen = bump(person);
+      pending.delete(person);
+      let started;
+      try {
+        started = await flow.start();
+      } catch (err) {
+        throw new Refusal("unavailable", `the GitHub sign-in could not start: ${(err as Error).message}`);
+      }
+      if (closed) throw new Refusal("unavailable", "the control plane is shutting down");
+      if (generation.get(person) !== gen) throw noGithubSignIn();
+      pending.set(person, { deviceCode: started.deviceCode, expiresAtMs: started.expiresAtMs, intervalSeconds: started.intervalSeconds, polling: false });
+      return {
+        userCode: started.userCode,
+        verificationUri: started.verificationUri,
+        expiresAt: new Date(started.expiresAtMs).toISOString(),
+        intervalSeconds: started.intervalSeconds,
+      };
+    },
+
+    async poll(person) {
+      const p = pending.get(person);
+      if (p === undefined) throw noGithubSignIn();
+      if (p.polling) return { status: "pending", intervalSeconds: p.intervalSeconds };
+      if (now() >= p.expiresAtMs) {
+        pending.delete(person);
+        throw new Refusal("conflict", "the GitHub sign-in code expired. Run nexus login github again");
+      }
+      p.polling = true;
+      try {
+        let answer;
+        try {
+          answer = await flow.poll(p.deviceCode);
+        } catch (err) {
+          // 503 signals a transient poll hiccup while `pending` stays intact; terminal post-exchange identity errors use 502.
+          throw new HttpError(503, `polling GitHub for the sign-in failed: ${(err as Error).message}`);
+        }
+        if (pending.get(person) !== p) throw noGithubSignIn();
+        if (answer.kind === "pending") return { status: "pending", intervalSeconds: p.intervalSeconds };
+        if (answer.kind === "slow_down") {
+          p.intervalSeconds = answer.intervalSeconds ?? (p.intervalSeconds + 5);
+          return { status: "pending", intervalSeconds: p.intervalSeconds };
+        }
+        if (answer.kind === "failed") {
+          pending.delete(person);
+          throw new HttpError(400, `${answer.why}. Run nexus login github again`);
+        }
+        let identity: GitIdentity;
+        try {
+          identity = await githubIdentity(answer.credential.accessToken);
+        } catch (err) {
+          if (pending.get(person) === p) pending.delete(person);
+          githubIdentityHttpError("the github login", err);
+        }
+        if (pending.get(person) !== p) throw noGithubSignIn();
+        pending.delete(person);
+        await logins.setGithubApp(person, answer.credential, identity);
+        changed(person);
+        return { status: "complete" };
+      } finally {
+        p.polling = false;
+      }
+    },
+
+    changed(person) {
+      bump(person);
+      pending.delete(person);
+      changed(person);
+    },
+
+    async close() {
+      closed = true;
+      pending.clear();
+    },
+  };
+}

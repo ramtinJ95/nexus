@@ -1,4 +1,4 @@
-import type { ItemId, NodeName, ProjectId, TailnetNodeId, ThreadId } from "../../ids.ts";
+import type { ItemId, NodeName, Person, ProjectId, TailnetNodeId, ThreadId } from "../../ids.ts";
 import type { ItemRecord } from "../pipeline-store.ts";
 import type { ServerDetail, ThreadRow } from "../wire.ts";
 import type { Thread, ThreadAgent } from "../thread-store.ts";
@@ -19,7 +19,7 @@ import type { NodePylons } from "../placement.ts";
 import type { HealthSample } from "../node-metrics.ts";
 import type { Period } from "../usage.ts";
 
-export type LandRefusal = "no review loop" | "not a deployer";
+export type LandRefusal = "no review loop" | "not a deployer" | "landing off";
 
 /**
  * What every part of a page reads, read once per render however many parts show it. `now` is read once, so every
@@ -27,6 +27,14 @@ export type LandRefusal = "no review loop" | "not a deployer";
  */
 export interface Context {
   now: number; caller: TailnetNodeId; landRefusal: LandRefusal | null;
+  /** True on a shared install, where each thread has an owner and only pylon agents run work. */
+  shared: boolean;
+  /** On a shared install, the caller's person login (whose threads lists open on), or null for a solo install or a non-person device. */
+  viewer: Person | null;
+  /** The caller's configured Claude Code first-prompt prefix, or null when none is set. */
+  claudePromptPrefix: string | null;
+  /** Whether the viewer owns the thread, so their visit and reads keep its pylon awake. */
+  owns(thread: ThreadId): boolean;
   deploys(review: Review): boolean;
   answerRefusal(question: Question): AnswerRefusal | null;
   projects: readonly Project[];

@@ -10,7 +10,7 @@ import { mutableNetworkOptions } from "./network.ts";
 import { createStandbyPool } from "./standby-pool.ts";
 import { sweepScratch } from "./client.ts";
 import { directory, instanceFiles, stagingDirectory, stateFiles } from "./instance-layout.ts";
-import { qcow2Header, until } from "../test-support/kit.ts";
+import { qcow2Header, tempDir, until } from "../test-support/kit.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import type { BootSpec } from "./contracts.ts";
 
@@ -71,8 +71,7 @@ test("mutableNetworkOptions starts air-gapped and atomically swaps in claimed th
 });
 
 test("standbyPool sweeps stale standby dirs on startup and skips warming when memory is below threshold", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nx-sb-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nx-sb-", t);
 	const stale = join(stateFiles(root).standby, "standby-deadbeef");
 	await mkdir(stale, { recursive: true });
 	await writeFile(join(stale, "junk"), "leftover");
@@ -102,8 +101,7 @@ test("standbyPool sweeps stale standby dirs on startup and skips warming when me
 });
 
 test("sweepScratch preserves the original standby scratch dir recorded on a claimed instance", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nx-sbsw-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nx-sbsw-", t);
 	const dir = directory(root, "instances", "pylon-claimed");
 	await mkdir(dir, { recursive: true, mode: 0o700 });
 	await saveJson(instanceFiles(dir).record, {

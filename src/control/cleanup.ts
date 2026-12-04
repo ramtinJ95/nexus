@@ -3,9 +3,11 @@
  * an item the node's last question did not, so neither the same set nor a smaller one is asked again, whether the
  * person kept it or not, and at most once a day unless a filesystem of the node is low (cleanupDue). Once the person answers Delete, the node's probe deletes the images and templates, which this
  * pass sends it, and the node's deployer the releases, which it asks for when it next reports them (`releases`). Each
- * item is read again before its delete, and one now in use stays, with why, in the answered question.
+ * item is read again before its delete, and one now in use stays, with why, in the answered question. A setup bundle
+ * nothing keeps is dropped without a question (bundleDrops), and one the probe refuses or a failed drop is sent again
+ * on the next pass.
  */
-import type { NodeName, PortableArtifactId } from "../ids.ts";
+import { isBundleId, type BundleId, type NodeName, type Person, type PortableArtifactId } from "../ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { maxDrops, type ArtifactUsage, type DeleteOutcome } from "../protocol/cleanup.ts";
 import { releaseKeeps, type ReleaseInventory } from "../deploy/release-cleanup.ts";
@@ -13,20 +15,27 @@ import { singleFlight } from "../single-flight.ts";
 import { lowDisk } from "../disk-space.ts";
 import type { Registry } from "./registry.ts";
 import type { CleanupQuestion } from "./questions.ts";
-import { artifactKept, bytesText, cleanupCandidates, cleanupDue, cleanupQuestion, grew, itemKey, undeleted, type CleanupItem, type NodeFacts } from "./cleanup-model.ts";
+import { operator, type People } from "./people.ts";
+import { artifactKept, bundleDrops, bytesText, cleanupCandidates, cleanupDue, cleanupQuestion, grew, itemKey, undeleted, type CleanupItem, type NodeFacts } from "./cleanup-model.ts";
 import { isOpenStatus } from "./reconcile.ts";
 
-type CleanupRegistry = Pick<Registry, "questions" | "images" | "nodes" | "projects" | "threads" | "releases">;
+type CleanupRegistry = Pick<Registry, "questions" | "images" | "nodes" | "projects" | "threads" | "releases" | "bundles">;
 
 export const cleanupEveryMs = 60_000;
 
-export function cleanupPass({ registry, probes, log, now = Date.now }: {
-  registry: CleanupRegistry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "artifactUsage" | "dropArtifacts">>; log: (message: string) => void; now?: () => number;
+export function cleanupPass({ registry, probes, people, setups, log, now = Date.now }: {
+  registry: CleanupRegistry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "artifactUsage" | "dropArtifacts">>;
+  people: People; setups: { stored(person: Person): Promise<{ bundle: { id: BundleId } | null }> }; log: (message: string) => void; now?: () => number;
 }) {
+  const heldOn = (node: NodeName) => {
+    const record = registry.nodes.node(node);
+    return record?.state === "online" ? record.observation?.artifacts ?? null : null;
+  };
+
   function factsOf(node: NodeName): NodeFacts {
     const record = registry.nodes.node(node);
     return {
-      held: record?.state === "online" ? record.observation?.artifacts ?? null : null,
+      held: heldOn(node),
       templates: registry.projects.projects({ removed: true }).flatMap((p) => registry.images.templates(p.id)).filter((t) => (t.state === "ready" ? t.builtOn : t.on) === node),
       current: registry.images.currentImage(),
       previous: registry.images.previousImage(),
@@ -94,6 +103,45 @@ export function cleanupPass({ registry, probes, log, now = Date.now }: {
     }
   }
 
+  const currentBundles = async (persons: Iterable<Person>) => new Set((await Promise.all([...persons].map(async (p) => (await setups.stored(p)).bundle?.id))).filter((id) => id !== undefined));
+  /** The people's current bundles, read once a pass for every node and batch, or null outside a pass. */
+  let current: Promise<ReadonlySet<BundleId>> | null = null;
+  const namedBundles = () => new Set<BundleId>(registry.nodes.nodes().flatMap(({ name }) => registry.threads.pylonsWithStatusOn(name)
+    .flatMap(({ pylon, status }) => status === "deleted" || pylon.boot.ownerSetup?.bundle === undefined ? [] : [pylon.boot.ownerSetup.bundle.id])));
+
+  /**
+   * Drops the node's bundles that nothing keeps, a batch at a time. Each batch is chosen and sent under the node's
+   * bundle gate, so no start puts a bundle while a drop reads named bundles or runs, and a start that put one holds the
+   * gate until its pylon names it. A node whose gate a start holds or waits for is tried again next pass. The people's
+   * current bundles are read once a pass, as the first batch to need them asks: a bundle a start put is kept by its
+   * pylon naming it, which each batch reads afresh, so current ones only spare a later start the upload.
+   */
+  async function dropBundles(node: NodeName) {
+    const probe = probes.get(node);
+    if (probe === undefined) return;
+    const listed = heldOn(node)?.filter(isBundleId) ?? [];
+    for (let at = 0; at < listed.length; at += maxDrops) {
+      const release = registry.bundles.drop(node);
+      if (release === null) return;
+      try {
+        current ??= currentBundles(people.shared ? people.roles.keys() : [operator]);
+        const kept = await current;
+        if (heldOn(node) === null) return;
+        const drop = bundleDrops(listed.slice(at, at + maxDrops), { named: namedBundles(), current: kept });
+        if (drop.length === 0) continue;
+        const { outcomes } = await probe.dropArtifacts(drop);
+        const told = drop.flatMap((id) => {
+          const outcome = outcomes[id];
+          if (outcome?.state === "gone") return [];
+          return [`${id} ${outcome === undefined ? "unreported" : outcome.state === "skipped" ? `skipped: ${outcome.reason}` : "deleted"}`];
+        });
+        if (told.length > 0) log(`${node}: bundles nothing names: ${told.join(", ")}`);
+      } finally {
+        release();
+      }
+    }
+  }
+
   /** One node's cleanup. Each step catches its own failure, so a node's error ends neither its next step nor another node's. */
   async function passOn(name: NodeName) {
     try {
@@ -102,11 +150,21 @@ export function cleanupPass({ registry, probes, log, now = Date.now }: {
     } catch (err) {
       log(`${name}: cleanup: ${(err as Error).message}`);
     }
+    try {
+      await dropBundles(name);
+    } catch (err) {
+      log(`${name}: dropping bundles nothing names: ${(err as Error).message}`);
+    }
   }
 
   /** Every node at once, so a slow probe holds up only its own node's cleanup. */
   async function pass() {
-    await Promise.allSettled(registry.nodes.nodes().map(({ name }) => passOn(name)));
+    current = null;
+    try {
+      await Promise.allSettled(registry.nodes.nodes().map(({ name }) => passOn(name)));
+    } finally {
+      current = null;
+    }
   }
   const passes = singleFlight(pass);
 

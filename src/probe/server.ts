@@ -15,12 +15,14 @@ import { pipeline } from "node:stream/promises";
 import { type BackendPylon, type VmBackend } from "../backends/backend.ts";
 import { createInitialLaunches, type ProbeDeps } from "./run.ts";
 import { createJobTable } from "./jobs.ts";
-import { isPortableArtifactId, type JobId, type NodeName, type PylonId, type TailnetNodeId } from "../ids.ts";
+import { isBundleId, isPortableArtifactId, isPylonId, isTemplateId, type JobId, type NodeName, type PylonId, type TailnetNodeId } from "../ids.ts";
+import { maxSecretBytes, secretNamePattern, secretValueFault } from "../protocol/secret-grants.ts";
 import { jobDeadlineMs, JobFailure, type Job } from "../protocol/jobs.ts";
 import { encodeProbeEvent, heldSecrets, type NodeObservation, type ProbeEvent } from "../protocol/observations.ts";
 import { parsePylonCommand, type PylonCommand } from "../protocol/commands.ts";
 import { notAnswering, parseStreamRequest, serveByteStream, streamAnswerMs, streamUpgradeResponse, type ByteStream } from "../protocol/streams.ts";
-import { artifactResponse, fetchArtifact } from "../protocol/artifacts.ts";
+import { artifactResponse, fetchArtifact, sentManifest } from "../protocol/artifacts.ts";
+import type { ArtifactManifest } from "../protocol/images.ts";
 import { dropRequestSchema, type DropRequest } from "../protocol/cleanup.ts";
 import { peersSchema, probeKeepAliveMs, probePort, probeRoutes, routeRole, type CallerRole, type GitReadReply, type ProbeAuthConfig, type ProbeRoute } from "../protocol/routes.ts";
 import type { ParamsOf } from "../util/route-path.ts";
@@ -28,6 +30,7 @@ import { perSocket } from "../util/per-socket.ts";
 import { linkedName, type ServiceName } from "../services-file.ts";
 import type { Whois } from "../protocol/http.ts";
 import { BodyTooLarge, readBody } from "../node-base/request-body.ts";
+import { bearerMatches } from "../node-base/probe-key.ts";
 import { redact } from "./redact.ts";
 import { hostCapacity, readNodeHealth } from "./host.ts";
 import { rawResponse } from "./gateway.ts";
@@ -93,9 +96,6 @@ export interface Probe {
 
 const snapshotIntervalMs = 60_000;
 const healthSampleMs = 1_000;
-const maxSecretBytes = 16_384;
-/** RFC 6750's b64token, the alphabet bearer tokens are written in. */
-const tokenAlphabet = /^[A-Za-z0-9\-._~+/]+=*$/;
 const sum = (pylons: readonly BackendPylon[], resource: keyof NonNullable<BackendPylon["holds"]>) => pylons.reduce((total, p) => total + (p.holds?.[resource] ?? 0), 0);
 
 /** A probe without a preview gateway. An empty set is already converged. */
@@ -130,9 +130,10 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     get: options.previews.get,
   });
   /** What leaves the node in a failure, with every value this probe holds, and what looks like a secret, redacted. */
-  const redacted = (text: string) => redact(text, options.secrets.names().flatMap((name) => options.secrets.value(name) ?? []));
+  const redacted = (text: string) => redact(text, auth.controlPlaneKey === undefined ? options.secrets.values() : [...options.secrets.values(), auth.controlPlaneKey]);
   const pylons = createPylonStates({ backend, log, redacted, changed: () => void publishSnapshot() });
   const serve = previews ?? noPreviews;
+  const cleanup = artifactCleanup(backend.artifacts, log);
   const deps: ProbeDeps = {
     backend,
     secrets: options.secrets,
@@ -144,6 +145,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     initialLaunches: createInitialLaunches(backend, () => void publishSnapshot()),
     node,
     fetchPeer: (from, artifact, sha256, signal) => fetchArtifact(peerAddress(from), artifact, sha256, { whois, peers }, signal),
+    hold: cleanup.hold,
   };
   /** `flushed` settles once the observer's last write has left the probe, or failed to. */
   const observers = new Set<{ write(event: ProbeEvent): void; drop(err: Error): void; flushed(): Promise<void> }>();
@@ -172,7 +174,6 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   }, () => shutdown.signal.aborted);
 
   const watched = options.watched ?? [];
-  const cleanup = artifactCleanup(backend.artifacts, log);
 
   /**
    * Reads run one at a time, so snapshots resolve, and are published, in the order they were read. Otherwise a
@@ -232,6 +233,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       grants: { secrets: options.secrets.names(), gitSsh: backend.gitSsh },
       ...backend.nestedVirtualization ? { nestedVirtualization: true as const } : {},
       longPrompts: true,
+      ownerGrants: true,
       initialLaunch: true,
       heldSecrets,
     };
@@ -276,12 +278,15 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
    * other end never changes while it is open. Whether that node may call a route is checked again for each request.
    */
   const peerOf = perSocket<TailnetNodeId | null>();
-  async function authorized(req: IncomingMessage, role: CallerRole): Promise<boolean> {
+  /** Whether the caller may reach a route of `role`, by the peers, control plane and key it holds at this request. */
+  async function authorized(req: IncomingMessage, role: CallerRole): Promise<"ok" | "node" | "key"> {
     const { remoteAddress, remotePort } = req.socket;
-    if (remoteAddress === undefined || remotePort === undefined) return false;
+    if (remoteAddress === undefined || remotePort === undefined) return "node";
     const caller = await peerOf(req.socket, () => whois(remoteAddress, remotePort));
-    if (caller === null) return false;
-    return role === "control-plane" ? caller === auth.controlPlane : peers.includes(caller);
+    if (caller === null) return "node";
+    if (role !== "control-plane") return peers.includes(caller) ? "ok" : "node";
+    if (caller !== auth.controlPlane) return "node";
+    return auth.controlPlaneKey === undefined || bearerMatches(req.headers.authorization, auth.controlPlaneKey) ? "ok" : "key";
   }
 
   /**
@@ -291,7 +296,9 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   async function routeOf(req: IncomingMessage, path: string, upgrade?: string): Promise<Routed> {
     const role = routeRole(path);
     if (role === undefined) return { status: 404, reason: upgrade === undefined ? `no route ${path}` : `no upgrade route ${path}` };
-    if (!await authorized(req, role)) return { status: 403, reason: "caller is not the tailnet node this route allows" };
+    const authResult = await authorized(req, role);
+    if (authResult === "node") return { status: 403, reason: "caller is not the tailnet node this route allows" };
+    if (authResult === "key") return { status: 403, reason: "caller did not present the probe key this route requires" };
     const noRoute = { status: 404, reason: upgrade === undefined ? `no route ${req.method} ${path}` : `no upgrade route ${path} for ${upgrade}` };
     const at = tablePaths.find(({ pattern }) => pattern.test(path));
     if (at === undefined) return noRoute;
@@ -313,7 +320,29 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     return { name, params };
   }
 
-  const handlers: { [K in HttpRouteName]: (req: IncomingMessage, res: ServerResponse, params: ParamsOf<(typeof probeRoutes)[K]["path"]>) => Promise<unknown> | void } = {
+  /** No reply or log carries the value, so a refusal says what a value must be, never what this one was. Null: refused, and answered. */
+  async function secretValue(req: IncomingMessage, res: ServerResponse): Promise<string | null> {
+    let value: string;
+    try {
+      value = await readBody(req, maxSecretBytes);
+    } catch (err) {
+      if (!(err instanceof BodyTooLarge)) throw err;
+      send(res, 400, `a secret value is at most ${maxSecretBytes} bytes`);
+      return null;
+    }
+    const fault = secretValueFault(value);
+    if (fault === null) return value;
+    send(res, 400, fault);
+    return null;
+  }
+
+  async function applySecret(name: string, only: PylonId | null): Promise<readonly { pylonId: PylonId; reason: string }[]> {
+    const failed = await backend.updateSecret(name, only);
+    for (const { pylonId, reason } of failed) log(`${pylonId}: ${name} was not updated: ${reason}`);
+    return failed;
+  }
+
+  const handlers: { [K in HttpRouteName]: (req: IncomingMessage, res: ServerResponse, params: ParamsOf<(typeof probeRoutes)[K]["path"]>, drop: ReturnType<typeof cleanup.arrived> | null) => Promise<unknown> | void } = {
     async submit(req, res, { jobId }) {
       const reply = jobs.submit(jobId as JobId, await readBody(req));
       return send(res, reply.status, reply.body, "application/json");
@@ -346,27 +375,39 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       return send(res, 200, JSON.stringify({ observedAt: publishedAt! } satisfies GitReadReply), "application/json");
     },
     async manifest(_req, res, { artifact }) {
-      if (!isPortableArtifactId(artifact)) return send(res, 400, `${JSON.stringify(artifact)} is not an image or template ID`);
+      if (!isPortableArtifactId(artifact)) return send(res, 400, `${JSON.stringify(artifact)} is not an image, template or bundle ID`);
       const manifest = await backend.artifacts.manifest(artifact);
       return manifest === null ? send(res, 404, `this node holds no ${artifact}`) : send(res, 200, JSON.stringify(manifest), "application/json");
     },
     async putSecret(req, res, { name }) {
       if (!heldSecrets.includes(name)) return send(res, 404, `${name} is not a secret the control plane hands over`);
-      // No reply or log carries the value, so a refusal says what a value must be, never what this one was.
-      let value: string;
-      try {
-        value = await readBody(req, maxSecretBytes);
-      } catch (err) {
-        if (!(err instanceof BodyTooLarge)) throw err;
-        return send(res, 400, `a secret value is at most ${maxSecretBytes} bytes`);
-      }
-      if (!tokenAlphabet.test(value)) return send(res, 400, "a secret value is a token: letters, digits and -._~+/ with optional = padding");
+      const value = await secretValue(req, res);
+      if (value === null) return;
       const first = !options.secrets.names().includes(name);
       options.secrets.hold(name, value);
-      for (const { pylonId, reason } of await backend.updateSecret(name, value)) log(`${pylonId}: ${name} was not updated: ${reason}`);
+      await applySecret(name, null);
       res.writeHead(204).end();
       // Boots that need it wait for a snapshot that lists it.
       if (first) void publishSnapshot();
+    },
+    async putPylonSecret(req, res, { name, pylon }) {
+      if (!secretNamePattern.test(name)) return send(res, 400, `${JSON.stringify(name)} is not a secret name`);
+      const isTemplate = isTemplateId(pylon);
+      if (!isPylonId(pylon) && !isTemplate) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon or template ID`);
+      const value = await secretValue(req, res);
+      if (value === null) return;
+      options.secrets.holdFor(pylon, name, value);
+      if (isTemplate) return void res.writeHead(204).end();
+      // The pylon's next boot reads the held value, but a running one keeps what it had, so the control plane hands it again.
+      const [failed] = await applySecret(name, pylon);
+      if (failed !== undefined) return send(res, 503, redacted(`${pylon} holds the new ${name}, but its running instance was not updated: ${failed.reason}`));
+      res.writeHead(204).end();
+    },
+    async dropPylonSecrets(_req, res, { pylon }) {
+      if (!isPylonId(pylon) && !isTemplateId(pylon)) return send(res, 400, `${JSON.stringify(pylon)} is not a pylon or template ID`);
+      options.secrets.forget(pylon);
+      log(`forgot every value held for ${pylon}, at the control plane's request`);
+      res.writeHead(204).end();
     },
     async putPeers(req, res) {
       let next: readonly TailnetNodeId[];
@@ -391,7 +432,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     async fetchArtifact(req, res, { artifact: id }) {
       const wanted = new URL(req.url ?? "/", "http://probe").searchParams.get("sha256");
       if (wanted === null) return send(res, 400, "name the sha256 the copy must have, as ?sha256=");
-      if (!isPortableArtifactId(id) || !await backend.artifacts.has(id)) return send(res, 404, `this node holds no image or template ${id}. A checkpoint never leaves its node`);
+      if (!isPortableArtifactId(id) || !await backend.artifacts.has(id)) return send(res, 404, `this node holds no image, template or bundle ${id}. A checkpoint never leaves its node`);
       // The export's manifest, since a template's sha256 is only known once its first export has hashed it.
       const { manifest, stream } = await backend.artifacts.export(id);
       if (manifest.sha256 !== wanted) {
@@ -405,17 +446,49 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       // A failed archive destroys the response, so the peer's copy breaks off instead of ending as if complete.
       return pipeline(body, res).catch((err: Error) => log(`artifact ${id}: ${err.message}`));
     },
+    /**
+     * A start's put of its owner's bundle, before the pylon exists. Held already with the same sha256, it is a no-op; with
+     * another, a conflict. The copy is checked against its manifest's sha256 before it is kept.
+     */
+    async putBundle(req, res, { bundle }) {
+      let manifest: ArtifactManifest;
+      try {
+        manifest = sentManifest(req.headers);
+      } catch (err) {
+        req.resume();
+        return send(res, 400, `a bundle's put carries its manifest: ${(err as Error).message}`);
+      }
+      if (!isBundleId(bundle) || manifest.id !== bundle) {
+        req.resume();
+        return send(res, 400, `the put of ${JSON.stringify(bundle)} carries the manifest of ${manifest.id}, and only a bundle is put`);
+      }
+      // The store imports one write of an ID at a time, so a put beside a fetch of the same bundle waits for it.
+      await cleanup.hold(bundle);
+      const held = await backend.artifacts.manifest(bundle);
+      if (held !== null) {
+        req.resume();
+        return held.sha256 === manifest.sha256 ? void res.writeHead(204).end() : send(res, 409, `this node holds ${bundle} with sha256 ${held.sha256}, not ${manifest.sha256}`);
+      }
+      try {
+        await backend.artifacts.import(manifest, req, shutdown.signal, { onDuplicate: "drain" });
+      } catch (err) {
+        return send(res, 503, `${bundle} was not kept: ${(err as Error).message}`);
+      }
+      log(`artifact ${bundle}: put by the control plane`);
+      void publishSnapshot();
+      return void res.writeHead(204).end();
+    },
     async artifactUsage(_req, res) {
       return send(res, 200, JSON.stringify(await cleanup.usage()), "application/json");
     },
-    async dropArtifacts(req, res) {
+    async dropArtifacts(req, res, _params, drop) {
       let asked: DropRequest;
       try {
         asked = dropRequestSchema.parse(JSON.parse(await readBody(req)));
       } catch (err) {
         return send(res, 400, `a cleanup names the artifacts to delete, as {"drop": [...]}: ${(err as Error).message}`);
       }
-      const outcomes = await cleanup.drop(asked.drop);
+      const outcomes = await drop!.drop(asked.drop);
       void publishSnapshot();
       return send(res, 200, JSON.stringify({ outcomes }), "application/json");
     },
@@ -427,11 +500,17 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     if (answerLocalHealth(req, res, () => ({ commit: runningCommit }))) return;
-    const routed = await routeOf(req, new URL(req.url ?? "/", "http://probe").pathname);
-    if ("status" in routed) return send(res, routed.status, routed.reason);
-    // routeOf reaches an upgrade route only for an upgrade, and gives each route the parameters its path names.
-    const handler = handlers[routed.name as HttpRouteName] as (req: IncomingMessage, res: ServerResponse, params: Readonly<Record<string, string>>) => Promise<unknown> | void;
-    return handler(req, res, routed.params);
+    const path = new URL(req.url ?? "/", "http://probe").pathname;
+    const drop = req.method === probeRoutes.dropArtifacts.method && path === probeRoutes.dropArtifacts.path ? cleanup.arrived() : null;
+    try {
+      const routed = await routeOf(req, path);
+      if ("status" in routed) return send(res, routed.status, routed.reason);
+      // routeOf reaches an upgrade route only for an upgrade, and gives each route the parameters its path names.
+      const handler = handlers[routed.name as HttpRouteName] as (req: IncomingMessage, res: ServerResponse, params: Readonly<Record<string, string>>, drop: ReturnType<typeof cleanup.arrived> | null) => Promise<unknown> | void;
+      return await handler(req, res, routed.params, drop);
+    } finally {
+      drop?.end();
+    }
   }
 
   /** GET /v1/pylons/{id}/stream. The guest process starts before the 101, so a pylon that cannot run it gets an HTTP error instead. */
@@ -547,7 +626,7 @@ const tablePaths = [...new Set(Object.values(probeRoutes).map((route) => route.p
   names: (Object.keys(probeRoutes) as RouteName[]).filter((name) => probeRoutes[name].path === path),
 }));
 /** A method no route of a path serves answers 405, with the entry after the reason, at these paths, and 404 at the others. */
-const notAllowed: Partial<Record<RouteName, string>> = { submit: "", putSecret: "", putPeers: "", wakeDeployer: "", health: ": node health is read-only" };
+const notAllowed: Partial<Record<RouteName, string>> = { submit: "", putSecret: "", putPylonSecret: "", dropPylonSecrets: "", putPeers: "", wakeDeployer: "", putBundle: "", health: ": node health is read-only" };
 
 function send(res: ServerResponse, status: number, body: string, contentType = "text/plain; charset=utf-8") {
   res.writeHead(status, { "content-type": contentType }).end(body);

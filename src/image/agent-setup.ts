@@ -1,8 +1,8 @@
 /**
  * The Mac side of the pylon's agent setup: reads this Mac's Claude Code plugins, skills, pi packages, pi
- * extensions and pi-shepherdr profiles and captures them into images/pylon/agent-setup/manifest.json, which the
- * image build installs.
- *   node src/image/agent-setup.ts [--dry-run] [--leave-out <kind>:<name>]...
+ * extensions and pi-shepherdr profiles and captures them into a manifest file (by default
+ * images/pylon/agent-setup/manifest.json, or --out <path> outside the repository), which the image build installs.
+ *   node src/image/agent-setup.ts [--dry-run] [--out <path>] [--leave-out <kind>:<name>]...
  * It reads ~/.claude, ~/.pi, ~/.agents and the dotfiles repo they link into, asks the remotes what they hold, and
  * writes nothing but the manifest. A thin reader (readMacSetup) collects plain facts and a pure planner
  * (planAgentSetup) holds every policy.
@@ -10,9 +10,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readdir, readFile, readlink, realpath, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, readlink, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, posix, relative, resolve, sep } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { promisify, parseArgs } from "node:util";
 import { z } from "zod";
 import {
@@ -23,6 +23,7 @@ import { output as execOutput } from "../exec.ts";
 import { loadImageRecipe, pylonRecipeDir } from "./recipe.ts";
 import { imageIdOf, type ImageRecipe } from "../protocol/images.ts";
 import { parseJson } from "../parse.ts";
+import { leaveOutKinds, leaveOuts, pluginMarkers, type LeaveOut, type LeaveOutKind } from "../setup-rules.ts";
 
 /** Git blob IDs by POSIX path inside a plugin's directory, as `git ls-tree` prints them. */
 export type PluginFiles = ReadonlyMap<string, string>;
@@ -92,30 +93,9 @@ export interface MacSetup {
   versions: { claudeCode: string; pi: string };
 }
 
-/** Each kind of capability a leave-out names, and its label in the capture's lines. */
-const leaveOutKinds = { "claude-plugin": "claude plugin", "pi-package": "pi package", skill: "skill", "pi-extension": "pi extension", "shepherdr-profile": "shepherdr profile" } as const;
-type LeaveOutKind = keyof typeof leaveOutKinds;
-/** One deliberate leave-out. The capture prints each with its reason, so nothing disappears silently. */
-export interface LeaveOut { kind: LeaveOutKind; name: string; why: string }
-
-/** The settled leave-outs, the only list of them. --leave-out adds to it for one run. */
-export const leaveOuts: readonly LeaveOut[] = [
-  { kind: "claude-plugin", name: "nexus@claude-mods", why: "recursive inside a pylon" },
-  { kind: "pi-package", name: "npm:@ramtinj95/pi-nexus", why: "recursive inside a pylon" },
-  { kind: "skill", name: "anki-cards", why: "Mac-only" },
-  { kind: "skill", name: "voxcraft-remote", why: "Mac-only" },
-  { kind: "skill", name: "macmini-handoff", why: "Mac-only" },
-  { kind: "skill", name: "herdr", why: "drives Herdr 0.9.5, which a pylon does not run" },
-  { kind: "pi-extension", name: "atuin.ts", why: "needs the atuin binary" },
-  { kind: "pi-extension", name: "herdr-agent-state.ts", why: "reports to Herdr 0.9.5, which a pylon does not run" },
-];
-
 export type Capture =
   | { kind: "captured"; setup: AgentSetup; leftOut: readonly LeaveOut[]; notes: readonly string[] }
   | { kind: "refused"; problems: readonly string[] };
-
-/** Claude Code's own markers in a plugin's cache directory, never in a marketplace. */
-const pluginMarkers = new Set([".in_use", ".orphaned_at"]);
 
 /**
  * Pure. Ships every enabled plugin, pi package, loading pi extension, skill and shepherdr profile that `rules` does
@@ -608,7 +588,7 @@ export function captureSummary(capture: Extract<Capture, { kind: "captured" }>, 
     ...(mac.versions.pi === pins.pi ? [] : [`this Mac runs pi ${mac.versions.pi} and the image pins ${pins.pi} (pins.json is yours to change)`]),
   ];
   const rows: [string, readonly string[]][] = [
-    ["dotfiles", [`${setup.dotfiles.url} at ${setup.dotfiles.commit.slice(0, 7)}${evidence}`]],
+    ...(setup.dotfiles === undefined ? [] : [["dotfiles", [`${setup.dotfiles.url} at ${setup.dotfiles.commit.slice(0, 7)}${evidence}`]] as [string, readonly string[]]]),
     ["claude", setup.claude.plugins.map((p) => `${p.id} ${p.version}`)],
     ["skills", [`${setup.skills.length}: ${forHarness("claude")} for Claude Code, ${forHarness("pi")} for pi`]],
     ["pi", [`${setup.pi.packages.length} packages, ${setup.pi.extensions.length} extensions, ${setup.pi.shepherdrProfiles.length} shepherdr profiles`]],
@@ -618,34 +598,98 @@ export function captureSummary(capture: Extract<Capture, { kind: "captured" }>, 
   return rows.flatMap(([label, lines]) => lines.map((line, i) => `  ${(i === 0 ? label : "").padEnd(10)} ${line}\n`)).join("");
 }
 
+export interface AgentSetupArgs {
+  dryRun: boolean;
+  out?: string;
+  leaveOut: LeaveOut[];
+}
+
+export function parseAgentSetupArgs(argv: readonly string[]): AgentSetupArgs {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: {
+      "dry-run": { type: "boolean" },
+      "out": { type: "string" },
+      "leave-out": { type: "string", multiple: true },
+    },
+    strict: true,
+  });
+  if (values.out !== undefined && values.out.trim() === "") {
+    throw new Error("--out takes a file path, such as /etc/nexus/agent-setup.json");
+  }
+  return {
+    dryRun: values["dry-run"] === true,
+    ...(values.out === undefined ? {} : { out: values.out }),
+    leaveOut: (values["leave-out"] ?? []).map(parseLeaveOut),
+  };
+}
+
+export interface WriteCapturedSetupResult {
+  file: string;
+  before: string | null;
+  after: string;
+  written: boolean;
+  message: string;
+}
+
+/**
+ * Compares `manifest` against the target file (either `out` or the repository's manifest under `recipeDir`),
+ * writes it unless unchanged or `dryRun`, and returns the status line.
+ */
+export async function writeCapturedSetup(
+  manifest: string,
+  recipe: ImageRecipe,
+  options: { out?: string; dryRun?: boolean; recipeDir?: string; cwd?: string } = {},
+): Promise<WriteCapturedSetupResult> {
+  const { out, dryRun = false, recipeDir = pylonRecipeDir, cwd = process.cwd() } = options;
+  const file = out === undefined ? join(recipeDir, agentSetupManifest) : resolve(cwd, out);
+  const shown = out === undefined ? relative(cwd, file) : out;
+  const withManifest = (content: string) =>
+    imageIdOf({ ...recipe, files: recipe.files.map((f) => (f.path === agentSetupManifest ? { ...f, content } : f)) });
+  const after = withManifest(manifest);
+  let existing: string | null;
+  if (out === undefined) {
+    existing = recipe.files.find((f) => f.path === agentSetupManifest)?.content ?? null;
+  } else {
+    try {
+      existing = await readFile(file, "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") existing = null;
+      else throw err;
+    }
+  }
+  const before = existing === null ? null : withManifest(existing);
+  if (existing === manifest) {
+    return { file, before, after, written: false, message: `${shown} is unchanged. The image stays ${after}.\n` };
+  }
+  if (dryRun) {
+    const now = before === null ? "" : ` (now ${before})`;
+    return { file, before, after, written: false, message: `Would write ${shown}, which makes the image ${after}${now}. Dry run: wrote nothing.\n` };
+  }
+  if (out !== undefined) await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, manifest);
+  const was = before === null ? "" : ` (was ${before})`;
+  return { file, before, after, written: true, message: `Wrote ${shown}. The image is now ${after}${was}.\n` };
+}
+
 if (import.meta.main) {
-  let values: { "dry-run"?: boolean; "leave-out"?: string[] };
-  let extra: LeaveOut[];
+  let args: AgentSetupArgs;
   try {
-    ({ values } = parseArgs({ options: { "dry-run": { type: "boolean" }, "leave-out": { type: "string", multiple: true } }, strict: true }));
-    extra = (values["leave-out"] ?? []).map(parseLeaveOut);
+    args = parseAgentSetupArgs(process.argv.slice(2));
   } catch (err) {
-    console.error(`${(err as Error).message}\nusage: node src/image/agent-setup.ts [--dry-run] [--leave-out <kind>:<name>]...`);
+    console.error(`${(err as Error).message}\nusage: node src/image/agent-setup.ts [--dry-run] [--out <path>] [--leave-out <kind>:<name>]...`);
     process.exit(64);
   }
   const mac = await readMacSetup(homedir());
-  const capture = planAgentSetup(mac, [...leaveOuts, ...extra]);
+  const capture = planAgentSetup(mac, [...leaveOuts, ...args.leaveOut]);
   if (capture.kind === "refused") {
     process.stderr.write(`${capture.problems.map((p) => `  ${p}\n`).join("")}Wrote nothing: ${capture.problems.length} problems above.\n`);
     process.exit(1);
   }
   const recipe = await loadImageRecipe();
-  const file = join(pylonRecipeDir, agentSetupManifest);
   const manifest = formatAgentSetup(capture.setup);
-  const before = imageIdOf(recipe);
-  const after = imageIdOf({ ...recipe, files: recipe.files.map((f) => (f.path === agentSetupManifest ? { ...f, content: manifest } : f)) });
-  const shown = relative(process.cwd(), file);
-  if (before === after) process.stdout.write(`${shown} is unchanged. The image stays ${before}.\n`);
-  else if (values["dry-run"] === true) process.stdout.write(`Would write ${shown}, which makes the image ${after} (now ${before}). Dry run: wrote nothing.\n`);
-  else {
-    await writeFile(file, manifest);
-    process.stdout.write(`Wrote ${shown}. The image is now ${after} (was ${before}).\n`);
-  }
+  const result = await writeCapturedSetup(manifest, recipe, { ...(args.out === undefined ? {} : { out: args.out }), dryRun: args.dryRun });
+  process.stdout.write(result.message);
   process.stdout.write(captureSummary(capture, mac, recipe.pins));
 }
 

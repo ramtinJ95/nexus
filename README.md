@@ -42,6 +42,16 @@ nexus conversation <the thread ID it printed>
 
 [Install on a new machine](deploy/README.md#install-on-a-new-machine) has the detail, adding more machines among it. [The CLI's contract](docs/cli.md) lists every command. [docs/verification/fresh-install](https://github.com/ramtinJ95/nexus/tree/2c88196d10cd9108d655a05153efa7f72dfdf394/docs/verification/fresh-install) runs this install on two fresh Debian machines with Tailscale faked. A run in a real tailnet is still a step done by hand.
 
+## Shared installs
+
+Nexus also supports a shared install for a team on one tailnet, switched on by installing with `--person <tailnet login>=admin` instead of `--admit <device>`. Without `people` in `control.json`, the install stays single-person and admits devices as above.
+
+On a shared install, callers are identified by their Tailscale user login with an `admin` or `engineer` role, and each thread belongs to the person who started it. Teammates can read each other's threads without waking their pylons, while only the owner may message, attach, or request a review, and an admin may abort, archive, or delete any thread. Threads run only pylon agents (Claude Code or Codex) on each person's own stored credentials (`nexus login`) and synced setup (`nexus setup sync`), over HTTPS with a network-edge GitHub guard that refuses merges, approvals, and pushes to the default branch. Nexus never merges or lands pull requests on a shared install; engineers merge on GitHub. Each person has a cap on running pylons (default two), and starts that do not fit wait in line rather than failing.
+
+Shared installs are covered by unit tests, a local two-person verification stack with Docker pylons, and a single-person rehearsal on a Linux host with VM pylons. Live multi-person acceptance on a shared host with multiple real users, a tagged tailnet node, and live ChatGPT and GitHub App sign-ins has not yet run.
+
+See [A shared install](deploy/README.md#a-shared-install) and [Each person's own tokens](deploy/README.md#each-persons-own-tokens) in the deploy guide for setup and operation.
+
 ## Documentation
 
 - [How Nexus works](https://ramtinj95.github.io/nexus/), a guided tour of its parts and of what one request does on its way through them ([source](docs/tour/README.md))

@@ -15,15 +15,17 @@ import type { NodeName, PylonId, TailnetNodeId } from "../../ids.ts";
 import type { ByteStream } from "../../protocol/streams.ts";
 import { connectProbe } from "../../protocol/client.ts";
 import { localApiWhois } from "../../node-base/tailscaled.ts";
+import { readProbeKey } from "../../node-base/probe-key.ts";
 import { piEnv } from "../../../images/pylon/nexus-contract.ts";
 
-/** How to reach and verify the pylon's probe. `tailscaled` is the control plane's LocalAPI socket. */
+/** How to reach and verify the pylon's probe. `tailscaled` is the control plane's LocalAPI socket. `probeKeyFile` is read by path (never passed as a secret in argv). */
 export interface BridgeTarget {
   node: NodeName;
   host: string;
   port: number;
   nodeId: TailnetNodeId;
   tailscaled: string;
+  probeKeyFile?: string | undefined;
 }
 
 /** Through a login shell, so tool commands see the image's /etc/profile.d PATH and CA settings. */
@@ -35,15 +37,13 @@ if (targetJson === undefined || pylonId === undefined || serveArgs[0] !== "serve
   process.exit(2);
 }
 const target = JSON.parse(targetJson) as BridgeTarget;
-const client = connectProbe(target.node, target.host, target.nodeId, { port: target.port, whois: localApiWhois(target.tailscaled) });
-
-let stream: ByteStream;
-try {
-  stream = await client.stream(pylonId as PylonId, [...daemon, ...serveArgs]);
-} catch (err) {
+function fail(err: unknown): never {
   process.stderr.write(`bridge: ${pylonId} on ${target.node}: ${(err as Error).message}\n`);
   process.exit(1);
 }
+const probeKey = target.probeKeyFile === undefined ? undefined : await readProbeKey(target.probeKeyFile).catch(fail);
+const client = connectProbe(target.node, target.host, target.nodeId, { port: target.port, whois: localApiWhois(target.tailscaled), ...(probeKey === undefined ? {} : { probeKey }) });
+const stream: ByteStream = await client.stream(pylonId as PylonId, [...daemon, ...serveArgs]).catch(fail);
 
 (async () => {
   for await (const chunk of process.stdin as AsyncIterable<Uint8Array>) await stream.write(chunk);

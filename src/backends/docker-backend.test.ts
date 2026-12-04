@@ -12,9 +12,12 @@ import { dockerHostBridge } from "./docker-host-bridge.ts";
 import { dockerServiceGuest } from "./docker-service-guest.ts";
 import { GuestServices } from "../pylon-vm/services.ts";
 import { checkedIn } from "../pylon-vm/guest.ts";
-import type { PylonId } from "../ids.ts";
+import type { BundleId, PylonId } from "../ids.ts";
+import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
+import { gzipSync } from "node:zlib";
 import { coreCall } from "../probe/guest/core.ts";
-import { deadPort, freePort } from "../test-support/kit.ts";
+import { deadPort, freePort, tempDir } from "../test-support/kit.ts";
 import { checkoutDir, home, servicesFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 import { bootHooks, diskSetup, resumeCommands } from "./pylon-boot.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
@@ -150,8 +153,7 @@ test("before a spawn reaches a container, its services, links and preview origin
 
 test("a container's services file is read by its stamp, a missing one declares no services, and one the container cannot read or a failed step fails with the exit code and the output", async (t) => {
   const docker = await fakeDocker(t);
-  const dir = await mkdtemp(join(tmpdir(), "nexus-docker-services-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await tempDir("nexus-docker-services-", t);
   const guest = dockerServiceGuest(pylon);
   t.after(() => guest.close());
   const services = new GuestServices(guest, dir, servicesFile, checkoutDir, "user", {});
@@ -273,6 +275,7 @@ test("a boot runs the boot policy in the container: the hooks on every boot, a n
     pylonId: pylon, image: "img-test00000000", source: { kind: "fresh", preSetup: "make" }, resources: { cpus: 1, memoryGiB: 1, diskGiB: 1 },
     network: { allowedHosts: [], secrets: [] }, repo: { kind: "clone", url: "https://example.com/r.git", checkout: { branch: "main", commit: "c0ffee" } },
     dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, gitIdentity: { name: "Example Person", email: "person@example.com" },
+    ownerSetup: { person: "alice@example.com", files: [{ path: ".claude/CLAUDE.md", content: "alice-wrote-this\n" }] },
   };
   const live = { previews: [], overlay: [] };
   /** The boot policy's commands the container ran since `from` calls, with each resume as `resume` and its commands. */
@@ -287,6 +290,7 @@ test("a boot runs the boot policy in the container: the hooks on every boot, a n
   try {
     await probe().ensureRunning(boot, live, AbortSignal.timeout(60_000));
     assert.deepEqual(await policy(0), [...bootHooks(boot), ...diskSetup(boot).commands].map((command) => [command]), "a new container runs the hooks, then its setup, and no resume");
+    assert.equal(bootHooks(boot).filter((hook) => hook.includes("own setup: applied")).length, 1, "the hooks include the owner's files");
 
     let from = (await docker.calls()).length;
     const stopped = { stdout: JSON.stringify([{ Id: "c1", State: { Status: "exited", StartedAt: "2026-10-27T00:00:00Z", ExitCode: 0 }, Config: { Labels: { "nexus.pylon": pylon } } }]) };
@@ -392,4 +396,18 @@ test("a checkpoint's sessions label is parsed, and one that does not parse is re
 
   await docker.answer({ images: { stdout: "i1\n" }, "image inspect i1": checkpoint(label([{ ...session, harness: "nobody" }])) });
   await assert.rejects(backend.list(), { message: /^label nexus\.sessions\[0\]\.harness: / });
+});
+
+test("the artifact store drops a bundle a start put, with no docker rmi, and still refuses an image", async (t) => {
+  const docker = await fakeDocker(t);
+  const dir = await tempDir("nexus-docker-artifacts-", t);
+  const backend = createDockerBackend({ images, labels: { "nexus.test": "drop" }, artifacts: dir });
+  const archive = gzipSync(JSON.stringify({ files: [] }));
+  const id = "bnd-0123456789ab" as BundleId;
+  await backend.artifacts.import({ id, sha256: createHash("sha256").update(archive).digest("hex"), bytes: archive.length, builtAt: "2027-01-01T00:00:00.000Z" }, Readable.from([archive]), AbortSignal.timeout(60_000));
+  assert.equal(await backend.artifacts.has(id), true);
+  await backend.artifacts.drop(id);
+  assert.equal(await backend.artifacts.has(id), false);
+  assert.deepEqual((await docker.calls()).filter((argv) => argv[0] === "rmi"), []);
+  await assert.rejects(backend.artifacts.drop("img-test00000000"), /configured Docker images/);
 });

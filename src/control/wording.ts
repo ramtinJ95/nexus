@@ -4,6 +4,7 @@
  * that enforces it.
  */
 import type { ServerDetail, ThreadDetail, ThreadNeed, ThreadSaid } from "./wire.ts";
+import { ownerLeftText } from "./people.ts";
 import type { Thread } from "./thread-store.ts";
 import type { BootHold } from "./attention.ts";
 import type { Action } from "./dashboard/contract.ts";
@@ -76,6 +77,7 @@ export const phaseNote = (r: Review) => r.phase.kind === "cancelled" ? r.phase.w
   : r.phase.kind === "merging" && r.phase.waiting !== undefined ? `, waiting while ${r.phase.waiting}`
   : r.phase.kind === "merging" && r.phase.checks !== undefined ? `, waiting for the pull request's GitHub checks to pass since ${new Date(r.phase.checks).toISOString().slice(11, 16)} UTC`
   : r.phase.kind === "needs-person" && r.phase.label ? labelStates[r.phase.label.state]
+  : r.phase.kind === "approved" && r.phase.onGitHub ? ", for an engineer to merge on GitHub, since Nexus never merges on a shared install"
   : `${(r.phase.kind === "reviewing" || r.phase.kind === "fixing" || r.phase.kind === "quoting") && r.phase.failing ? failingNote(r.phase.kind === "fixing" ? "builder" : "reviewer", r.phase.failing) : ""}${r.phase.kind === "reviewing" && r.second?.kind === "claude" && r.second.failing ? failingNote("second reviewer", r.second.failing) : ""}`;
 const failingNote = (who: string, failing: ModelFailure) => `, the ${who}'s model is failing (${failing.count} in a row, last: ${failing.last}), retrying at ${new Date(failing.retryAt).toISOString().slice(11, 16)} UTC`;
 const verdictWord = (v: Verdict | null | undefined) => v === undefined ? "did not review it" : v === null ? "has not answered" : v.verdict === "changes" ? `asks for changes (${v.findings.filter(blocks).map((f) => f.priority).join(", ")})` : "approves";
@@ -112,7 +114,7 @@ export function checkBeside(r: Review): string {
   if (check !== null) return `, .nexus/check ${check.passed ? "passed" : "failed"} at ${head.slice(0, 12)}`;
   if (r.phase.check === undefined) return "";
   if (r.phase.check.unrunnable !== undefined) return `, .nexus/check could not run at ${head.slice(0, 12)}`;
-  if (r.phase.check.room !== undefined) return `, .nexus/check waits for a node to have room for it: ${r.phase.check.refused}`;
+  if (r.phase.check.room !== undefined) return `, .nexus/check waits to start: ${r.phase.check.refused}`;
   if (r.phase.check.refused !== undefined) return `, .nexus/check runs once the reviewer approves, since no node could take it: ${r.phase.check.refused}`;
   return r.phase.check.thread === null ? `, .nexus/check starting at ${head.slice(0, 12)}` : `, .nexus/check running at ${head.slice(0, 12)} in check thread ${r.phase.check.thread}`;
 }
@@ -121,8 +123,8 @@ export function liveNote(r: Review): string | null {
   const round = r.rounds.at(-1)!;
   const head = round.head.slice(0, 12);
   if (r.phase.kind === "verifying") {
-    if (r.phase.thread !== null) return `live check running .nexus/verify at ${head} in verify pylon ${r.phase.thread}`;
-    return r.phase.refused === undefined ? `live check starting at ${head}` : `live check waiting for a node to take its verify pylon: ${r.phase.refused}`;
+    if (r.phase.thread !== null && r.phase.room === undefined) return `live check running .nexus/verify at ${head} in verify pylon ${r.phase.thread}`;
+    return r.phase.refused === undefined ? `live check starting at ${head}` : `live check waiting to start its verify pylon: ${r.phase.refused}`;
   }
   if (round.live?.kind === "absent") return `no live check: ${head} has no .nexus/verify, so the landing reads the pull request's statement of what could not be checked live`;
   if (round.live?.kind === "ran") return `live check ${round.live.passed ? "passed" : "failed"} at ${head}`;
@@ -154,6 +156,7 @@ export function threadSaid(d: Omit<ServerDetail, "said">): ThreadSaid {
     guest: p.notAnswering === undefined ? null : `as its last ${p.notAnswering.timeouts} guest commands got no answer, so messages, files and diffs fail. ${freshVm(t.id)}`,
     disk: d.keptPastDay == null ? null : `${keptPast}, as ${d.keptPastDay}`,
     usage: t.status !== "archived" || t.usageUnread === undefined ? null : `unread, as ${t.usageUnread}, so ${diskGoes(p.actualState === "absent")} without it`,
+    ownerLeft: t.ownerLeft === true ? ownerLeftText(t.owner) : null,
     paused: sessionPaused(t),
     prWatch: prWatchText(d.prWatch),
     review: d.review === null ? null : reviewSaid(d.review),

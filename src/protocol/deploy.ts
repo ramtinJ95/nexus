@@ -2,14 +2,33 @@
  * The wire contract between the deploy worker and the control plane. The bootstrap deployer runs this file without
  * node_modules, from the copy deploy/install-deployer.sh makes, so it imports only builtins.
  */
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 export const fullCommit = /^[0-9a-f]{40}$/;
 export const digestPattern = /^[0-9a-f]{64}$/;
 export const tsNet = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/;
 
+/**
+ * The branch of Nexus's repository an install releases from: control.json's and deployer.json's `releaseBranch`, which
+ * `--release-branch` writes to both. Absent, it is `main`. A name git refuses, or one that could pass as an option, never parses.
+ */
+export const defaultReleaseBranch = "main";
+export const releaseBranchPattern = /^(?!.*\.lock(?:\/|$))[A-Za-z0-9][A-Za-z0-9_-]*(?:[./][A-Za-z0-9][A-Za-z0-9_-]*)*$/;
+/** A release whose worker reads `releaseBranch` and promotes only a worker that does too. The deployer promotes no other while a release branch is set. */
+export const keepsReleaseBranch = true;
+
 /** The deploy key a deployer's token gives: what the control plane keeps and compares a reporter's bearer token against. */
 export const tokenDigest = (token: string): string => createHash("sha256").update(token).digest("hex");
+
+/** Constant-time check that an Authorization header's Bearer token hashes to `expectedDigest` (64 lowercase hex chars). */
+export function bearerDigestMatches(authorization: string | undefined, expectedDigest: string): boolean {
+  if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) return false;
+  const token = authorization.slice(7);
+  if (token === "" || !digestPattern.test(expectedDigest)) return false;
+  const actual = createHash("sha256").update(token).digest();
+  const expected = Buffer.from(expectedDigest, "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
 
 export type Role = "control" | "probe";
 export interface DesiredRelease { commit: string; requestedBy: string; requestedAt: number }

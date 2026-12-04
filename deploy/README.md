@@ -17,7 +17,7 @@ git clone https://github.com/ramtinJ95/nexus.git && cd nexus
 sudo deploy/install.sh --admit <your Mac's tailnet name> [--dotfiles <dotfiles git URL>]
 ```
 
-This installs the control plane, a probe and the deployer on one machine. On each further machine, install only a probe and the deployer, and name the control plane's machine and a join token minted there, as [Add a node](#add-a-node) describes:
+This installs the control plane, a probe and the deployer on one machine, for you alone. For a shared install, name people instead of devices, as [A shared install](#a-shared-install) describes. On each further machine, install only a probe and the deployer, and name the control plane's machine and a join token minted there, as [Add a node](#add-a-node) describes:
 
 ```sh
 sudo deploy/install.sh --join <token> --node <control plane's tailnet name>
@@ -46,13 +46,16 @@ On a machine that already holds `/opt/nexus/releases`, too little memory or disk
 
 `--dotfiles` is optional. Without it, control.json names no dotfiles repository and every pylon keeps the layer the image bakes. With it, the installer runs `git ls-remote` first on the branch control.json names for it, `main` in a new control.json, and writes nothing when git cannot reach it. A rerun with the URL control.json holds checks it again, so once the git SSH key is on GitHub, rerunning with the same `--dotfiles` checks an SSH URL. A rerun with another URL checks nothing and says control.json keeps its own. The config write the installer makes after the credentials step leaves `--dotfiles` out, so it never checks with a key GitHub does not know yet. It checks an HTTPS URL without credentials, so give a private repository's SSH URL. It checks an SSH URL with the machine's git SSH key, which the credentials step makes, so on a first install it says the URL is not checked yet. Unchecked, a wrong URL shows as a failed pull in the pylon boot's log. A probe from before optional dotfiles cannot boot a pylon without them, so take `dotfiles` out of an existing control.json only after every probe is upgraded.
 
+`--release-branch <branch>` is optional too. It names the branch of Nexus's repository the install releases from, and an install without it releases from `main`. The installer writes it as `releaseBranch` to `control.json`, where the control plane resolves `nexus deploy main` to that branch's tip, and to `deployer.json`, where the root deployer refuses a release that is not an ancestor of it. Give the same branch on every machine, `--join` nodes included, because each node's deployer reads only its own `deployer.json`. A node that names another branch refuses every release, and `nexus deploy --wait` shows its reason. A rerun keeps the branch the files hold, so edit both files to change it. A control plane from before `releaseBranch` refuses a `control.json` that has it, and a deployer from before it ignores the key and follows `main`, so name the branch only on a machine whose releases all have it, such as a fresh install from a checkout of that branch.
+
 Then `src/deploy/setup.ts` writes the configs from `tailscale status --json`:
 
 | File | What the installer puts in it |
 | --- | --- |
-| `/etc/nexus/control.json` | This machine as `self`, the first of `nodes` and `imageBuildNode`; its tailnet IP, short and full MagicDNS names in `listen`; its full name as `https.hostname`; the `--admit` devices as `callers` and `deployers`; and this machine's deploy key digest in `deployKeys`. |
-| `/etc/nexus/control-plane.json` | The control plane this machine follows: its stable tailnet node ID as `tailnetNodeId`, and its API's URL as `url`. The probe admits the control plane's calls by that ID, and the deployer asks that URL for the desired release after checking that ID. Root, mode 0644. See [The control plane's identity](#the-control-planes-identity). |
-| `/etc/nexus/probe.json` | This machine's name and tailnet IP, and previews on gateway port 7481. `gitSsh` is added once `/etc/nexus/git_ed25519` exists. |
+| `/etc/nexus/control.json` | This machine as `self`, the first of `nodes` and `imageBuildNode`; its tailnet IP, short and full MagicDNS names in `listen`; its full name as `https.hostname`; the `--admit` devices as `callers` and `deployers`, or the `--person` logins as `people`; this machine's deploy key digest in `deployKeys`; and `probeKeyFile` pointing at `/etc/nexus/control-probe-key`. |
+| `/etc/nexus/control-plane.json` | The control plane this machine follows: its stable tailnet node ID as `tailnetNodeId`, and its API's URL as `url`. The probe admits the control plane's calls by that ID (and the shared probe key when configured), and the deployer asks that URL for the desired release after checking that ID. Root, mode 0644. See [The control plane's identity](#the-control-planes-identity). |
+| `/etc/nexus/probe.json` | This machine's name and tailnet IP, previews on gateway port 7481, and `probeKeyFile` pointing at `/etc/nexus/probe-key` once present. `gitSsh` is added once `/etc/nexus/git_ed25519` exists. |
+| `/etc/nexus/control-probe-key` / `/etc/nexus/probe-key` | The shared bearer key between the control plane and every probe (`root:nexus-control` mode 0640 for `control-probe-key`, `root:nexus` mode 0640 for `probe-key`), preventing ordinary local accounts on the control plane's machine from calling the probe as the control plane. Joining nodes receive `probe-key` automatically from `POST /v1/join`. Workers that joined before this key existed can re-join with a fresh `--join-token`; nodes added with `--add-node` only need `/etc/nexus/probe-key` copied and `sudo deploy/install.sh --node <control>` rerun (which adds `probeKeyFile` and fixes ownership). There is no automated rotation command yet (replace the files on the control plane and each node and restart). Peer-probe artifact fetch routes remain authorized by tailnet node ID alone, and the `nexus` service user on the control machine can read `probe-key`. |
 | `/etc/nexus/deployer.json` | The deployer's token and timeouts. Root, mode 0600. Only the token's SHA-256 digest leaves this file. |
 
 Then it installs the release and the units with `deploy/install-control.sh`, `deploy/install-probe.sh` and `deploy/install-deployer.sh`, and starts the probe and the deployer's timer. The control plane refuses to start before its harness is signed in, so on a first install its unit is left stopped until the next step signs it in.
@@ -127,6 +130,76 @@ The installer writes the new file beside the old one, opened without following a
 
 The deployer never runs this step. `nexus deploy` runs only the role installers, in preparation mode, which read no input and leave every credential alone.
 
+#### Each person's own tokens
+
+A person stores their own Claude token and GitHub token on the control plane with the `nexus` CLI. The installer never asks for these. The Claude token is the one `claude setup-token` prints. Copy it, then:
+
+```sh
+pbpaste | nexus login claude
+pbpaste | nexus login github
+nexus logins
+nexus logout github
+```
+
+`nexus login` reads the token from stdin and refuses a terminal, so the token never shows on screen. `nexus logins` says which kinds are set, and no route or command prints a stored token. Each person's tokens are one file in `people/` beside `harness-credentials.json`, `/var/lib/nexus-control/people/` by default, mode 0600 and owned by `nexus-control`. On an install without `people` in `control.json`, the one person is `operator`, whatever device they call from. Only a person may call these routes, never a node, a pylon or the control plane's own machine, and a person reaches only their own file. The daily backup copies `people/` alongside the rest of the control plane's state.
+
+A person's GitHub token is either a GitHub App OAuth login (preferred on a shared install) or a fine-grained personal access token.
+
+#### GitHub App on a shared install
+
+With a GitHub App configured in `/etc/nexus/control.json`, engineers sign in once in a browser and no long-lived personal access token is stored:
+
+```json
+"github": {
+  "appId": "123456",
+  "clientId": "Iv23li...",
+  "installationId": 98765432,
+  "privateKeyFile": "/etc/nexus/github-app.pem"
+}
+```
+
+Put the App's PEM private key at `/etc/nexus/github-app.pem` owned by `root:nexus-control`, mode `0640`. Register the App with:
+
+- **Device flow:** enabled.
+- **Expire user authorization tokens:** enabled (8-hour user tokens with rotating refresh tokens).
+- **Webhook:** disabled.
+- **Repository permissions:** Contents (read and write), Pull requests (read and write), Metadata (read), Checks (read), and Commit statuses (read). Checks and Commit statuses are required by the PR watch and review loop. Do not request Workflows, Administration, Actions, Secrets, Members, or any organisation permissions.
+
+With `github` configured as an App (shared installs with `people` only):
+
+- The control plane requests 1-hour installation tokens scoped to read access (`contents: read`, `metadata: read`, `checks: read`, `statuses: read`) plus `pull_requests: write` for applying labels — never `contents: write`, so the control plane's API calls cannot push or merge. Because a single App also grants `contents: write` for engineers' user tokens, the PEM key itself could mint wider tokens if read (protect `/etc/nexus/github-app.pem` and backups accordingly; key-level separation would require a second read-only App).
+- Each engineer runs `nexus login github` in a terminal, opens the verification URL in a browser, and enters the one-time code. The control plane stores their rotating refresh token, renews each 8-hour access token within 10 minutes of expiry, and pushes the fresh token live to that person's running pylons (and clears them on logout or permanent refresh failure). If a refresh is permanently refused, `nexus logins` marks `github` as broken until they run `nexus login github` again.
+
+#### Fine-grained personal access tokens (without a GitHub App)
+
+Without a GitHub App in `control.json`, a person's GitHub token is a fine-grained token for the repositories their projects use, with these repository permissions and no others:
+
+- Contents: read and write.
+- Pull requests: read and write.
+- Metadata: read, which GitHub adds.
+
+It must not hold Workflows or Administration. A token with Workflows can push a workflow file, and that workflow then runs on GitHub, past the network guard that refuses merges and approvals at the pylon's edge. Administration can change branch protection and merge rules.
+
+`nexus login github` asks GitHub whose token it is, with one `GET https://api.github.com/user` from the control plane, and keeps that account's git identity beside the token: its name, or its login when it has none, and its public address, or else its `<id>+<login>@users.noreply.github.com` address. A token GitHub refuses is not stored, and neither is one GitHub cannot be asked about, which the command says to try again.
+
+On an install with `people`, every pylon boots with its owner's Claude token as `CLAUDE_CODE_OAUTH_TOKEN` and their GitHub token as `GH_TOKEN`, read when the thread starts, and commits as their GitHub identity. A start whose owner lacks either login is refused and names it. A pylon never falls back to a node's `secrets.env` or a project's grant of `GH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and a project's git identity and `control.json`'s `gitIdentity` are not used. A static token changed later reaches the person's new threads at once and existing pylons once their node's probe restarts, while GitHub App and ChatGPT tokens push live to running pylons on sign-in, renewal, broken refresh, and logout.
+
+#### Each person's ChatGPT login, for Codex
+
+On an install with `people`, a person signs in to ChatGPT once, and their Codex sessions run on their own subscription:
+
+```sh
+nexus login chatgpt
+```
+
+It prints a URL. Open it in a browser and approve. The browser then lands on an address that starts with `http://127.0.0.1:1455/auth/callback` and fails to load, because that port is the control plane's. Paste the whole address back into the command. The control plane runs pi-ai's Sign in with ChatGPT, exchanges the code with OpenAI, and stores the access and refresh tokens in the person's own file, with a device ID of their own that each sign-in sends OpenAI. The refresh token never leaves the control plane.
+
+One sign-in is pending on the install at a time, because OpenAI returns every one to that one port. It ends ten minutes after it starts, once its address is pasted, or when the same person starts another. Another person's start meanwhile is refused and told when the first ends. A paste is refused when it does not start with the callback address, when its `state` is not the pending sign-in's, or when it holds no code, and the sign-in stays pending. A paste from anyone but the person who started it, a second paste, and a paste after the deadline are refused as no sign-in pending. An `error` in the address ends the sign-in.
+
+The control plane refreshes each person's token once it has ten minutes left, in a pass every minute, and hands the new one to every pylon of theirs, running or stopped, until a snapshot shows it in use. Every write of the file syncs it and its directory, so a power loss cannot bring back a refresh token OpenAI already rotated. When OpenAI refuses a refresh with a 4xx, such as `invalid_grant` after a revoke, the login is broken: `nexus logins` shows `broken since <time>, as OpenAI refused to refresh it with <status>`, the person's pylons hold a placeholder that OpenAI refuses as a key in place of the token, so Codex answers `401 Incorrect API key provided`, and a new Codex session is refused and names `nexus login chatgpt`. Signing in again ends it. A refresh that fails for any other reason, such as a timeout or a 5xx, is tried again at the next pass. `nexus logout chatgpt` removes the tokens, keeps the device ID, and hands the pylons the placeholder.
+
+Every pylon started on a shared install carries the grant, so a sign-in after a thread's start reaches its pylon too, and a person without a ChatGPT login starts Claude threads as before. A pylon started before this release has no such grant, and a Codex session in it is refused. pi stays off on a shared install: no pi session opens there, and pi is not signed in. The image installs the Codex CLI at the version `images/pylon/pins.json` pins, with its own sandbox off, since the pylon is the sandbox. On a one-person install Codex runs on the harness's ChatGPT login, as pi does, in a pylon whose project has the `chatgpt` login, and a Codex session in any other pylon is refused and names that login.
+
 The installer ends with what is left and the command for each, in the order to do them. First come the rest of the setup: admitting your Mac or joining the node, the `nexus` CLI on the Mac with `deploy/mac/install` and `nexus connect`, and Docker with buildx for image builds and the probe's access to it. Next comes a rerun for any credential that was skipped. Last comes the first image, which needs the control plane running. A rerun lists only what is still missing, and says `Nothing is left to do.` once that is nothing. The control plane's machine lists the CLI until it holds an image, since the first image is built from the Mac with it, and a node's list leaves the CLI out, as the control plane's names it.
 
 ### Rerun to upgrade, admit or recover
@@ -136,6 +209,27 @@ Every run checks the prerequisites. A rerun keeps each existing config and secre
 A rerun installs no release over one a role already runs, such as one `nexus deploy` installed at `/opt/nexus/control-current` or `/opt/nexus/current`. Such a rerun, such as `--admit <device>` from the install-day checkout, writes the configs, gives the credentials, and starts the release the link points at again on them. It moves neither link, installs no release and no unit file, and prints which commit runs and which the checkout holds, such as `control-current runs <commit>, and this checkout holds <commit>`. This holds for a checkout at the running commit too, since the deployer names its release by the commit and a checkout's release is named by its content, so installing it would build a second copy and restart the role without a drain. A role with no link yet is installed as on a first install.
 
 Each role installer reads its link under the deployer's lock, so a deploy that lands during a rerun is kept too. To install the checkout's release over the one a role runs, rerun with `--upgrade`. This path has none of the deployer's drain, backup or rollback, so use it for recovery, when `nexus deploy` cannot reach a control plane that answers. An install of the control plane refuses, after the configs are written and before its link moves, when the registry's schema version is newer than the migrations the checkout's `src/control/schema.ts` applies, since that control plane would refuse to start, as [A failed deploy past a registry migration](#a-failed-deploy-past-a-registry-migration) describes. A release cut from a checkout with uncommitted changes records no commit in its `release-commit`, so the deployer installs the desired commit over it on its next poll rather than report it healthy at `HEAD`.
+
+### A shared install
+
+`--person <tailnet login>=<role>` names a person, with the role `admin` or `engineer`, and `:<cap>` after the role sets how many pylons they may run at once, two when it is left out. The login is the one `tailscale whois` prints for the person's device, such as `alice@example.com`. A first install for a team names its first admin:
+
+```sh
+sudo deploy/install.sh --person <your tailnet login>=admin
+```
+
+Its `control.json` has `people` and no `callers` or `deployers`, so the control plane is shared from its first start. Grow it from the same machine, one rerun for each change:
+
+```sh
+sudo deploy/install.sh --person bob@example.com=engineer        # adds bob
+sudo deploy/install.sh --person bob@example.com=engineer:3      # lets bob run three pylons
+sudo deploy/install.sh --person bob@example.com=admin           # makes bob an admin, and keeps the cap
+sudo deploy/install.sh --remove-person bob@example.com          # takes bob out
+```
+
+A rerun changes only the people it names and keeps the rest of `people` as it is, a cap included, and it restarts the control plane, which reads `people` when it starts, so the change applies once the rerun ends. The installer refuses, before it changes anything, a run that names a person and `--admit`, a run that would leave no admin, and a person named on an install for one person whose `callers` or `deployers` admit a device, since those devices would lose their access. To make such an install shared anyway, take `callers` and `deployers` out of `control.json` by hand, then rerun with `--person`. An install whose `callers` and `deployers` are empty becomes shared with no hand edit.
+
+`--remove-person` also deletes the person's stored logins, their file in `/var/lib/nexus-control/people/`. It stops the control plane first, so that one still running on the old `people` cannot write the file again, and the rerun then starts it on the new `people`. Until the harness is signed in, it stays stopped. From the restart on they get 403 for every call. When it starts, the control plane archives each of their open threads, including the reviewer, check and verify threads it started for them, and their pylons stop. It hands each of those pylons a placeholder in place of every value of theirs, which takes the values out of a pylon still running, and then tells the probe to forget them. A probe older than this release cannot forget, so it holds only the placeholders. A pylon of theirs that failed while it ran is retried, as `nexus retry` does, so that it pauses. No pylon of theirs is woken again to read its token usage, so the usage of each such thread's last turns is recorded unread, and its disk goes 24 hours after the archive. `nexus show` of such a thread says its owner left `people`, and nobody may wake, message, review or unarchive it. An admin can still read and delete it. Add the person back with `--person` and they own their threads again. They unarchive them, and each boots on the logins they store after their return. Revoke their Claude and GitHub tokens at Anthropic and GitHub too, which Nexus cannot do.
 
 ### Uninstall
 
@@ -202,15 +296,44 @@ nexus release
 nexus release --json
 ```
 
-`main` is resolved by the control plane to GitHub's current `refs/heads/main`. The registry records the full commit, authenticated caller and request time. Each root deployer independently fetches main and verifies the commit is an ancestor before building it. A requested unmerged commit is recorded but fails at the node without changing the running release. The dashboard's node list shows the desired release and each reported component.
+`main` is resolved by the control plane to the current tip on GitHub of the release branch, `releaseBranch` in `control.json`, which is `main` unless `--release-branch` named another. The registry records the full commit, authenticated caller and request time. Each root deployer independently fetches the release branch its own `deployer.json` names, `main` by default, and verifies the commit is an ancestor before building it. A requested unmerged commit is recorded but fails at the node without changing the running release. The dashboard's node list shows the desired release and each reported component.
 
 `--wait` waits up to 30 minutes for healthy reports from every configured node's probe and the control node's control plane, tolerating connection failures while control restarts. A rollback or failure ends the wait with the reason. An offline node remains pending. The control plane alone judges a report stale: its release view shows a report 90 seconds old or older as pending, by its own clock, so a Mac or node whose clock runs ahead still sees a fresh report as healthy. A failure before the link switch leaves the running release as it was, so the worker tries the same request again. That covers a `git fetch` or `npm ci` that fails or times out, a drain refusal, a failed backup and a lost call to the control plane. It reports `pending`, with a reason that names the try, the error and when the next try runs. The wait is 1 minute after the first failure and doubles after each, and the fifth failure reports `failed`. A failure past the switch, a rollback or a failed rollback, and a release the registry refuses fail at once. A failed request is quarantined locally rather than retried every poll. Running `nexus deploy <commit>` again makes a new request, which clears the quarantine for that commit and starts its count again. Requesting a different merged commit works too. A poll stops at the desired request, before it checks health or drains control, when either of two records holds a failure there. Each record names the request by the desired release's `requestedAt`. The report, `/opt/nexus/<role>-deploy-report.json`, holds every failure the worker reported, and the count and time of the next try. The journal, `<role>-deploy.json`, holds only installs that switched the link. A record from before `requestedAt` counts as made for the request desired when the worker reads it. A rolled-back install stays quarantined by its journal, and reports `rolled-back` again with the journal's reason. Manual recovery is preferable to deploying a rollback again without fixing its cause. `nexus deploy --wait` counts a failure only when the control plane received it after the request, so a new request for a failed commit waits for its own reports.
+
+### Upgrading an existing single-person install
+
+Existing single-person installs without `people` in `control.json` keep running as single-person installs after upgrading to a release with shared-install support. Treat the upgrade as one-way:
+
+1. **Plan for a migrating deploy, and verify a backup beforehand.** This release adds a second migration list (`arcMigrations` in `src/control/schema.ts`, tracked in the `arc_schema` table) and appends entry 61 to the main `migrations` list, raising `PRAGMA user_version` from 60 to 61. The deployer from `main` reads `user_version` and the release's main migration count (`src/deploy/worker.ts`, `src/deploy/plan.ts`), so it treats this upgrade as a migrating deploy and runs `nexus-backup.service` before switching links. As a precaution, run and verify a backup on the control plane's machine before deploying, as [Daily backup](#daily-backup) describes:
+
+   ```sh
+   sudo systemctl start nexus-backup
+   sudo node /opt/nexus/control-current/src/control/backup.ts check
+   ```
+
+   If the new release fails its health check after it has migrated the registry, the deployer refuses to roll back and leaves `control-current` on the new release, as [A failed deploy past a registry migration](#a-failed-deploy-past-a-registry-migration) describes. If it fails before migrating the registry, the deployer rolls back as usual. Once the registry is migrated, a control plane from before this release refuses to open it because schema version 61 is newer than its 60 (`src/control/db.ts`); going back requires restoring the backup taken before the upgrade, as [Restore a backup](#restore-a-backup) describes. Backups taken after the upgrade record `people` and `setups` folders in `manifest.json`, which an older release's manifest parser refuses, so keep the pre-upgrade backup until you are sure you will stay forward. Installs already on `multiplayer` apply entry 61 as a no-op.
+
+2. **Deploy, then rebuild and roll out the pylon image.** The pylon image recipe (`images/pylon/`) changes in this release, including updated pins, added tooling, and an empty default `images/pylon/agent-setup/manifest.json`. After `nexus deploy main --wait` reports healthy (and after adding `agentSetupFile` below, if you use one), rebuild and roll out the image:
+
+   ```sh
+   nexus image build --wait
+   nexus image rollout <image ID> --wait
+   ```
+
+3. **Migrate setup that was previously hard-coded in the repository.** Two personal settings moved out of the source tree:
+
+   - **Claude worker first-prompt prefix:** no default skill prefix is hard-coded. Set your own with `nexus setup sync --claude-prefix /<skill>` (which also syncs your Claude and Codex config files, plugins, and skills to new pylons; pass `--claude-prefix ""` to clear it). See [`setup sync`](../docs/cli.md#commands) and [Event stream and Claude workers](../docs/cli.md#event-stream-and-claude-workers).
+   - **External agent-setup image manifest:** `images/pylon/agent-setup/manifest.json` in the repository is now empty by default. If your install bakes pi packages, pi extensions, or pi-shepherdr profiles into the pylon image, capture an external manifest and point `agentSetupFile` in `/etc/nexus/control.json` at it, following the required order in [Build the pylon image](#build-the-pylon-image): deploy this release first while `agentSetupFile` is still absent from `control.json`, then add `agentSetupFile`, restart `nexus-control`, and build and roll out the image. Adding `agentSetupFile` before deploying prevents the older control plane from starting.
 
 ### The deployer's identity
 
 `deploy/install.sh` installs the root `nexus-deployer.service`, its 15-second timer and `nexus-deployer.path` on every machine, records the machine's roles, and puts the SHA-256 digest of the deployer's token in the control plane's `deployKeys`. On the control plane's machine it does this itself. A node's digest arrives with its join, or with `--add-node`. The plaintext token remains only in that node's root-owned, mode-0600 `deployer.json`; never put it in a project's secrets or a pylon. To read a node's digest again, run as root `node --input-type=module -e 'import{readFileSync}from"node:fs";import{createHash}from"node:crypto";console.log(createHash("sha256").update(JSON.parse(readFileSync("/etc/nexus/deployer.json")).token).digest("hex"))'`.
 
 Only the `deployers` in control.json, which `--admit` sets, may change the release. `deployers` missing or empty disables release changes. Never list an infrastructure node as a deployer: the API rejects every configured node and `self` even if listed, and the installer refuses to admit one. The `url` in `control-plane.json` names the control plane's tailnet IP on its own machine and its MagicDNS name on port 7470 elsewhere; that name must be in the control plane's `listen.hostnames`. The worker verifies the endpoint with tailscaled **before sending its token**. Check `nexus release` for fresh reports from every role.
+
+A shared install names its people in place of `callers` and `deployers`: `"people": { "alice@example.com": "admin", "bob@example.com": "engineer" }`, each key the person's tailnet login as `tailscale whois` prints it. The control plane then admits a caller by the login whois names for its device, never by its node ID, and an admin holds what a deployer holds. A tagged device, `self` and every node are never a person, whatever user owns them. A control.json with `people` and either `callers` or `deployers` fails to load, and it must name at least one admin. Each thread records its owner: the person who started it, or on an install without `people` the operator, who owns every thread there. The installer writes `people`, as [A shared install](#a-shared-install) describes, and `--admit` does not apply to it.
+
+On a shared install a pylon booted with its owner's logins has a GitHub guard at its network edge, `src/pylon-vm/github-guard.ts`. Its agent can read, push a branch, open, edit and close pull requests, comment, review with a comment or a change request, file issues and set existing labels. Everything else to `api.github.com`, `github.com` or another `*.github.com` host gets 403, with a body that names `nexus-github-guard` and the reason: a merge, an approving review in any form, a push to the project's default branch, and any route or GraphQL mutation the guard's one allow-list table does not name. It decides by host and request, never by which token the request carries. Each refusal is a line `nexus-github-guard refused <method> <host><path>: <reason>` in the pylon's `controller.log` on its node. A pylon started before Nexus carried its project's default branch in the boot refuses every push, and a new thread gets the guard whole. A solo install's pylons have no guard.
 
 The deployer also starts as soon as the node's probe writes `/var/lib/nexus/deployer-wake`, which `nexus-deployer.path` watches. The control plane asks every probe to write it when the desired release changes and when the control role reports healthy at it, which each probe role waits for, so a deploy does not wait for the next tick of each timer. The probe passes on nothing but the wake: the deployer reads and checks the desired release itself, as on a tick. A start while the deployer runs joins that run, and the timer stays the fallback. A node whose deployer was installed before the path unit has only the timer until `deploy/install.sh` runs on it again.
 
@@ -228,7 +351,7 @@ On failure, or recovery of an interrupted transaction, it restores the old link 
 
 ### A failed deploy past a registry migration
 
-The control plane refuses to open a registry whose schema version, its `user_version`, is newer than the migrations its code applies (`src/control/db.ts`). Every migration raises that version, so a release from before a migration cannot start on the registry after it. Moving the link back after such a deploy fails would only crash-loop the previous release: its control plane exits on start, and systemd starts it again every 5 seconds.
+The control plane refuses to open a registry ahead of it in any migration list it knows (`src/control/db.ts`). Every migration raises its list's version, so a release from before a migration in a list it knows cannot start on the registry after it. Releases from before the `arc_schema` list existed read only `user_version`, and the release that introduced the arc list also raised `user_version` so those older releases refuse the migrated registry too (see [Upgrading an existing single-person install](#upgrading-an-existing-single-person-install)). Moving the link back after such a deploy fails would only crash-loop the previous release: its control plane exits on start, and systemd starts it again every 5 seconds.
 
 The control role's deployer now compares the registry's version, read through a read-only connection, with the migrations in each release's `src/control/schema.ts`:
 
@@ -546,10 +669,14 @@ The control role installs `nexus-backup.timer`, which runs `nexus-backup.service
 | `registry.db` | `db` in `control.json`, `/var/lib/nexus-control/registry.db` | SQLite's `VACUUM INTO` from a read-only connection, so the copy is one consistent snapshot of the live database |
 | `harness.sqlite` | `harness.storage`, `/var/lib/nexus-control/harness.sqlite` | the same |
 | `harness-credentials.json` | `harness.credentials`, `/var/lib/nexus-control/harness-credentials.json` | its bytes as they are |
-| `github-token` | `github.tokenFile`, only when it lies outside `/etc/nexus` | its bytes as they are |
-| `etc/<path>` | every file under `/etc/nexus`: `control.json`, `control-plane.json`, `probe.json`, `deployer.json` with the deployer's token, `secrets.env`, `github-token`, `git_ed25519`, `git_known_hosts` | its bytes as they are |
+| `github-token` / `github-app-key` | `github.tokenFile` or `github.privateKeyFile`, only when it lies outside `/etc/nexus` | its bytes as they are |
+| `people/<path>` | every file under `people` beside `harness.credentials`, `/var/lib/nexus-control/people`, at any depth: each person's logins, hosts and secrets in `<person>.json` | its bytes as they are, the whole folder at one moment |
+| `setups/<path>` | every file under `setups` beside it, `/var/lib/nexus-control/setups`: each person's synced setup in `<person>.json` and their bundle in `<person>.bundles/<id>.json.gz` | the same |
+| `etc/<path>` | every file under `/etc/nexus`: `control.json`, `control-plane.json`, `control-probe-key`, `probe.json`, `probe-key`, `deployer.json` with the deployer's token, `secrets.env`, `github-token`, `github-app.pem`, `git_ed25519`, `git_known_hosts` | its bytes as they are |
 
 After the copies, the run checks each copied database with `PRAGMA integrity_check`, and then writes `manifest.json` last: each file's source path, size, SHA-256, and the source's mode and owner. A directory without a manifest is incomplete, and nothing counts it as a backup. Only once the new backup verifies does the run delete older ones, keeping the newest 7, along with any incomplete directory a crashed run left. A run that fails removes its own directory, leaves the earlier backups as they were, and fails the unit, so `systemctl status nexus-backup` and `journalctl -u nexus-backup` say why. A missing source fails the run, so a control plane that has not started yet, with no registry, has no backup. So does a source that is a link or not a regular file. A service user owns most sources and could swap one for a link to a file only root may read, so each is opened without following a link and read from that open file, and SQLite must hold the same file it was opened as. Copies and their SHA-256 are streamed, so a database past 2 GiB is backed up like any other.
+
+The control plane writes `people` and `setups` while the backup runs, always by writing `<file>.<uuid>.partial` and renaming it over the file, so each file the backup opens is one whole version. A `.partial` is a write in progress and is not copied. The backup walks each folder through its open directories, never following a link, walks it again after copying it, and copies it again when any file was replaced, added or removed meanwhile, so a setup never names a bundle the backup does not hold. A folder that changes during each of three copies fails the run. A folder that is missing is recorded as missing, so an install without it backs up as before. The manifest records each folder's mode and owner, or that it was missing.
 
 The unit is sandboxed. It writes only `/var/backups/nexus`, `/var/lib/nexus-backup`, and `/var/lib/nexus-control`, where a read-only SQLite connection leaves each database's `-wal` and `-shm`. It has no network, no `/home`, its own `/tmp` and no devices beyond the basic ones, and it keeps two capabilities: `CAP_DAC_OVERRIDE` to read the control plane's files and write those beside its databases, and `CAP_CHOWN` to give them to the database's owner, without which the control plane could not open its own registry after a backup of it stopped.
 
@@ -565,7 +692,7 @@ To run a backup now, `sudo systemctl start nexus-backup`.
 
 ### Restore a backup
 
-A restore puts every file of a chosen backup back where the manifest says it came from, with its recorded mode and owner, and replaces each database whole, removing its stale `-wal` and `-shm` first. It writes every file beside its target before it replaces any, so a restore that fails there changes nothing. Files that are not in the backup stay as they are. It refuses a backup that does not verify, and refuses to run while the control plane, the deployer or the backup runs, in their services or their timers, because the deployer can restart the control plane and a backup can prune the one being restored:
+A restore puts every file of a chosen backup back where the manifest says it came from, with its recorded mode and owner, and replaces each database whole, removing its stale `-wal` and `-shm` first. It writes every file beside its target before it replaces any, so a restore that fails there changes nothing. Files that are not in the backup stay as they are, except under `people` and `setups`, which a restore makes exactly what the backup holds, so a person added since the backup keeps no tokens. It writes each folder whole beside the live one as `.people.restore-<uuid>`, with the folder's recorded mode and owner on it and every folder in it, renames the live one aside as `.people.old-<uuid>`, renames the copy in, and removes the old one. A folder the backup records as missing is removed. The control plane's user owns the directory these folders are in, so it could rename what the restore makes there or put a link in its place. The restore therefore makes the staged folder root's alone and refuses it unless the directory it opens is that one, root's and empty, writes into it only through that open directory, and removes an old folder only after taking each directory in it for root, without following a link. A restore that crashes between the two renames leaves no folder, and one that crashes later leaves the old folder aside. Run the same restore again: it first removes every staged or set-aside folder an earlier restore left, then puts the folder back. A restore that fails while it stages removes what it staged and changes nothing. A backup taken before backups held these folders has no record of them, and a restore cannot tell an empty folder from one never copied, so it leaves both as they are and says so. It still removes what an earlier restore that crashed left beside them. It refuses a backup that does not verify, and refuses to run while the control plane, the deployer or the backup runs, in their services or their timers, because the deployer can restart the control plane and a backup can prune the one being restored:
 
 ```sh
 sudo systemctl stop nexus-deployer.timer nexus-deployer.path nexus-deployer.service nexus-backup.timer nexus-backup.service nexus-control.service
@@ -579,28 +706,42 @@ The registry and the conversations come back as they were at the backup, so what
 
 ## Build the pylon image
 
-The image bakes this Mac's Claude Code plugins, skills, pi packages and pi extensions, as `images/pylon/agent-setup/manifest.json` pins them. To refresh them, capture them on the Mac in the nexus checkout, then commit and push the manifest:
+The repository ships an empty `images/pylon/agent-setup/manifest.json` by default, so a fresh install builds a clean base image with no personal setup baked in. Each person delivers their own Claude Code plugins and skills at pylon boot with `nexus setup sync`, without rebuilding the image.
+
+Items that must be installed at image-build time — pi packages (which install from npm on Linux during `docker build`), pi extensions (which depend on those packages and are smoke-tested offline at build time), and pi-shepherdr profiles (which depend on the shepherdr pi package and rewrite `openai-codex/` models for pylons) — can be baked into an install's image through an external manifest file outside the repository.
+
+To capture one on a Mac without committing it to the repository, pass `--out <path>` (`--dry-run` and `--leave-out <kind>:<name>` work alongside it):
 
 ```sh
-node src/image/agent-setup.ts --dry-run
-node src/image/agent-setup.ts
-git commit -m "chore(image): refresh the pylon agent setup" images/pylon/agent-setup/manifest.json && git push
+node src/image/agent-setup.ts --out /path/to/agent-setup.json --dry-run
+node src/image/agent-setup.ts --out /path/to/agent-setup.json
 ```
 
-The capture also takes pi-shepherdr's agent profiles from `~/.pi/agent/shepherdr/profiles/`, so a pylon's shepherdr `reviewer` is the one on this Mac. Like skills, each profile ships from the dotfiles repo, so it must be committed and pushed there. A profile whose `prompt` or `prepare` names a file outside its directory, whose `pi_args` names a path on this Mac, whose `prepare` file, or a module it imports, imports anything but `node:` modules and files in its directory, or that holds a link leading anywhere but a file in its directory cannot ship either. The image build copies a link from the dotfiles checkout, not what it reaches on this Mac.
+The capture also takes pi-shepherdr's agent profiles from `~/.pi/agent/shepherdr/profiles/`. Like skills, each profile ships from the dotfiles repo, so it must be committed and pushed there. A profile whose `prompt` or `prepare` names a file outside its directory, whose `pi_args` names a path on this Mac, whose `prepare` file, or a module it imports, imports anything but `node:` modules and files in its directory, or that holds a link leading anywhere but a file in its directory cannot ship either. The image build copies a link from the dotfiles checkout, not what it reaches on this Mac.
 
 The capture prints what ships and what it leaves out. When something cannot ship, such as a skill not committed and pushed in the dotfiles repo or a plugin older than its marketplace, it writes nothing and says how to fix each problem. `docs/contracts/usage.md` describes it.
 
 The capture leaves the Claude Code and pi pins in `images/pylon/pins.json` alone. When the Mac runs another version, its notes say so, and moving a pin is a separate commit that edits `pins.json`.
 
-Then deploy the commit that carries the manifest with `nexus deploy main --wait`, because the control plane builds the recipe of the release it runs. From a Mac in the control plane's `deployers`, with CLI 0.22.0:
+To use an external manifest, follow this order (required on an existing install running a release from before `agentSetupFile` existed):
+
+1. Stage the manifest file on the control plane's machine where `nexus-control` can read it — for example `/etc/nexus/agent-setup.json`, owned by `root:nexus-control` with mode `0640`.
+2. Deploy a release that supports `agentSetupFile` (`nexus deploy main --wait`) while `agentSetupFile` is still absent from `/etc/nexus/control.json`.
+3. Add `"agentSetupFile": "/etc/nexus/agent-setup.json"` to `/etc/nexus/control.json` and restart `nexus-control` (`sudo systemctl restart nexus-control`).
+4. Build and roll out the image from a Mac in the control plane's `deployers`, with CLI 0.22.0:
 
 ```sh
 nexus image build --wait
 nexus image rollout <image ID> --wait
 ```
 
-`nexus image build` reads `images/pylon/` from the control plane's release and sends a `build-image` job to the probe on the image build node, `imageBuildNode` in `control.json` (`infra-testbench` when omitted). The probe builds with Docker, smoke-boots the result, and publishes it into its store, `/var/lib/nexus/artifacts`. The control plane then reads the image's manifest from the probe and records it, with the release it came from. The command prints the image ID at once, and `--wait` follows the build until it is recorded, about 8 minutes on `infra-testbench`. A recipe that did not change is the image already recorded, and the command reports it as built at once. A build changes nothing that pylons use.
+Do not add `agentSetupFile` to `/etc/nexus/control.json` before deploying a release that supports it: on an older release, the strict config parser rejects the unknown key (`Unrecognized key: "agentSetupFile"`) and `nexus-control` refuses to start, which also takes away the API that `nexus deploy` needs. If that happens, remove `agentSetupFile` from `/etc/nexus/control.json`, run `sudo systemctl start nexus-control`, deploy a release that supports the field with `nexus deploy main --wait`, and then add `agentSetupFile` back and restart `nexus-control`.
+
+After `nexus-control` is running with `agentSetupFile` configured, `nexus image build` reads the file on each build, so later manifest updates need no release deploy or control-plane restart (deploy with `nexus deploy main --wait` only when `images/pylon/` or `pins.json` changes). If `agentSetupFile` is set and the file is missing, unreadable, or invalid, `nexus image build` refuses with a message naming the file before any build job starts; it never falls back to the empty manifest. When `agentSetupFile` is absent, `nexus image build` uses the repository's empty manifest.
+
+An external manifest keeps a setup out of the public repository, not confidential inside the cluster: its content is baked into the image at `/opt/nexus/agent-setup/manifest.json` — so every node that holds the image and every pylon booted from it can read the sources it names — and a build failure's log can show its path, package names, and repository URLs; a file under `/etc/nexus` is covered by the daily backup, and a file elsewhere is not.
+
+`nexus image build` reads `images/pylon/` from the control plane's release (replacing `agent-setup/manifest.json` with `agentSetupFile` when configured) and sends a `build-image` job to the probe on the image build node, `imageBuildNode` in `control.json` (`infra-testbench` when omitted). The probe builds with Docker, smoke-boots the result, and publishes it into its store, `/var/lib/nexus/artifacts`. The control plane then reads the image's manifest from the probe and records it, with the release it came from. The command prints the image ID at once, and `--wait` follows the build until it is recorded, about 8 minutes on `infra-testbench`. A recipe that did not change is the image already recorded, and the command reports it as built at once. A build changes nothing that pylons use.
 
 `nexus image rollout <image>` copies the image to every other online node with a checksum-verified `fetch-artifact` job, and makes it current only once every online node reports holding it, so `--node auto` never meets a current image that a node lacks. A node that cannot fetch it stops the rollout, the error names the node and the probe's reason, and the current image stays as it was. A node that is offline when the rollout begins is skipped, and the control plane sends it the image once it is back online, as it does to a node that joins. Three failed fetches in a row stop it, `nexus doctor`'s `image` check and `nexus image list` say so, and `nexus image rollout <current>` tries again. Copies between the nodes run at about 22 Mbit/s, so a rollout takes minutes. `--wait` follows it like `nexus deploy --wait` and survives a control plane restart.
 

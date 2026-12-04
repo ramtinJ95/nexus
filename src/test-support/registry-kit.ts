@@ -2,11 +2,12 @@
  * The registry's fixtures. A node, the "acme" project, and threads whose pylon clones
  * git@example.com:acme.git. What needs no registry is in kit.ts.
  */
+import { operator } from "../control/people.ts";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { testObservation } from "./kit.ts";
 import { newPylonRecord, type PylonRecord } from "../control/tick.ts";
-import { newThreadId, pylonIdOf, type LiveHash, type NodeName, type ProjectId, type PylonId, type TailnetNodeId, type ThreadId } from "../ids.ts";
+import { newThreadId, pylonIdOf, type LiveHash, type NodeName, type ProjectId, type TailnetNodeId, type ThreadId } from "../ids.ts";
 import type { RemoteProject } from "../control/project.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { WatchedPr } from "../control/pr-watch-store.ts";
@@ -45,7 +46,7 @@ export function testThread(over: Partial<Thread> = {}): Thread {
   const id = over.id ?? newThreadId();
   return {
     seenAt: null, lastReplyAt: null, id, title: "t", project: "acme" as ProjectId, pylonId: pylonIdOf(id), status: "active", conversationId: null,
-    startedBy: "nLAPTOP", createdAt: Date.now(), agentTurnRunning: false, working: false, lastAgentActivityAt: 0, lastHumanActivityAt: Date.now(), ...over,
+    startedBy: "nLAPTOP", owner: operator, createdAt: Date.now(), agentTurnRunning: false, working: false, lastAgentActivityAt: 0, lastHumanActivityAt: Date.now(), ...over,
   };
 }
 
@@ -54,10 +55,12 @@ export interface PylonOptions {
   boot?: Partial<StoredPylon["boot"]>;
   liveHash?: string;
   firstBoot?: PylonRecord["firstBoot"];
+  /** Whether its pylon has booted before, as every pylon an install had when it upgraded. False for a start not yet booted. */
+  booted?: boolean;
 }
 
 /** The thread's new pylon on `node`, booting fresh from a clone of acme's main. */
-export function testPylon(thread: Pick<Thread, "id" | "pylonId">, { node = testNode, boot = {}, liveHash = "hash-1", firstBoot = { kind: "fresh", preSetup: null } }: PylonOptions = {}): StoredPylon {
+export function testPylon(thread: Pick<Thread, "id" | "pylonId">, { node = testNode, boot = {}, liveHash = "hash-1", firstBoot = { kind: "fresh", preSetup: null }, booted = true }: PylonOptions = {}): StoredPylon {
   const { desired: _, ...pylon } = newPylonRecord({
     thread: thread.id, pylonId: thread.pylonId, node, desired: "running",
     boot: {
@@ -69,7 +72,7 @@ export function testPylon(thread: Pick<Thread, "id" | "pylonId">, { node = testN
     live: { previews: [], overlay: [] },
     liveHash: liveHash as LiveHash,
   });
-  return { ...pylon, thread: thread.id };
+  return { ...pylon, thread: thread.id, ...booted && { bootedAt: 0 } };
 }
 
 /** Creates a thread and its pylon. `claudePrompt` makes it a Claude thread whose worker gets that prompt. */

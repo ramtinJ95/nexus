@@ -1,12 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { coreHome, tempDir, unixSockets } from "../test-support/kit.ts";
-import { bootHooks, commitMissing, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
-import { chatgptTokenGrant } from "../protocol/secret-grants.ts";
+import { hookFailsBoot } from "../guest-contract.ts";
+import { bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
+import { launchers } from "../probe/guest/launchers.ts";
+import { chatgptTokenGrant, ownerGrants, type SecretGrant } from "../protocol/secret-grants.ts";
+import { bundleParts } from "./owner-setup.ts";
+import { artifactDirectory, tarCodec } from "../image/artifacts.ts";
 import { bakedDotfilesDir, home } from "../../images/pylon/nexus-contract.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { PylonId } from "../ids.ts";
@@ -56,9 +63,9 @@ test("a fresh clone and a template checkout fetch the pylon's branch and commit,
   await git(work, "commit", "--quiet", "--allow-empty", "-m", "head");
   await git(work, "push", "--quiet", "origin", "HEAD:main");
   const head = await git(work, "rev-parse", "HEAD");
-  // As the media branch that filled the disk: 32 MiB of random bytes that compress to nothing.
+  // As the media branch that filled the disk. Its size does not matter here, only that neither checkout fetches it.
   await git(work, "checkout", "--quiet", "--orphan", "pr-assets");
-  await run("sh", ["-c", `head -c 33554432 /dev/urandom > ${join(work, "assets.bin")}`]);
+  await run("sh", ["-c", `head -c 4096 /dev/urandom > ${join(work, "assets.bin")}`]);
   await git(work, "add", "assets.bin");
   await git(work, "commit", "--quiet", "-m", "assets");
   await git(work, "push", "--quiet", "origin", "HEAD:pr-assets");
@@ -190,29 +197,138 @@ test("every boot starts Herdr Core last, as user and detached, unless one runs",
   assert.equal(await boot(), "herdr-core: running");
   assert.equal(await sh(`test -e ${dir}/setsid`), 1, "a core that runs is not started again");
 });
-test("the steps after the dotfiles pull are one hook that runs each in order and logs a step that failed while running the next", async (t) => {
+
+test("a boot is handed its owner's bundle in parts from the node's store, a first boot on a node without it fails, and a boot with no bundle is handed nothing", async (t) => {
+  const store = artifactDirectory(join(await tempDir("nexus-boot-bundle-", t), "artifacts"), tarCodec);
+  const archive = gzipSync("{}");
+  const bundle = { id: "bnd-0123456789ab" as const, sha256: createHash("sha256").update(archive).digest("hex") };
+  const owned = { ownerSetup: { person: "alice@example.com", files: [], bundle } };
+  await assert.rejects(ownerBundleParts(owned, store, true, "this node's store"), { code: "artifact-missing", message: "bundle bnd-0123456789ab of alice@example.com is not in this node's store" });
+  assert.deepEqual(await ownerBundleParts(owned, store, false, "this node's store"), [], "a wake boots the copy its disk unpacked");
+  await store.import({ ...bundle, bytes: archive.length, builtAt: "2027-01-01T00:00:00.000Z" }, Readable.from([archive]), AbortSignal.timeout(60_000));
+  assert.deepEqual(await ownerBundleParts(owned, store, true, "this node's store"), bundleParts(bundle.id, archive));
+  assert.deepEqual(await ownerBundleParts({}, null, true, "no store"), [], "a solo install's boot has no owner setup and is handed no part");
+});
+
+/**
+ * Git's smart HTTP over git-http-backend, answering 401 unless Basic auth carries `password`, as GitHub does for a
+ * private repository once the edge has swapped a placeholder for the token. Here the edge is left out, so the password is
+ * the placeholder the boot's environment holds.
+ */
+async function privateGitServer(root: string, password: () => string) {
+  const { createServer } = await import("node:http");
+  const { spawn } = await import("node:child_process");
+  const server = createServer((req, res) => {
+    const auth = req.headers.authorization ?? "";
+    if (auth !== `Basic ${Buffer.from(`x-access-token:${password()}`).toString("base64")}`) {
+      res.writeHead(401, { "www-authenticate": 'Basic realm="private"' }).end();
+      return;
+    }
+    const url = new URL(req.url!, "http://localhost");
+    const cgi = spawn("git", ["http-backend"], { env: {
+      ...process.env, GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: "1", REMOTE_USER: "x-access-token", PATH_INFO: url.pathname,
+      QUERY_STRING: url.search.slice(1), REQUEST_METHOD: req.method!, CONTENT_TYPE: req.headers["content-type"] ?? "",
+    } });
+    req.pipe(cgi.stdin);
+    const chunks: Buffer[] = [];
+    cgi.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    cgi.on("close", () => {
+      const out = Buffer.concat(chunks);
+      const split = out.indexOf("\r\n\r\n");
+      const headers = out.subarray(0, split).toString().split("\r\n").map((line) => line.split(": ", 2) as [string, string]);
+      const status = Number(headers.find(([name]) => name.toLowerCase() === "status")?.[1]?.split(" ")[0] ?? 200);
+      res.writeHead(status, Object.fromEntries(headers.filter(([name]) => name.toLowerCase() !== "status"))).end(out.subarray(split + 4));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { server, port: (server.address() as { port: number }).port };
+}
+
+test("a checkout cloned with a build's GH_TOKEN placeholder keeps none, and a pylon booted from it fetches and pushes with its own", { skip: (await sh("test -x \"$(git --exec-path)/git-http-backend\"")) !== 0 && "needs git-http-backend" }, async (t) => {
+  const dir = await tempDir("nexus-pylon-boot-", t);
+  const [root, work, template] = ["root", "work", "template"].map((name) => join(dir, name)) as [string, string, string];
+  await run("git", ["init", "--quiet", "--bare", "--initial-branch=main", join(root, "private.git")]);
+  await run("git", ["clone", "--quiet", join(root, "private.git"), work]);
+  await git(work, "commit", "--quiet", "--allow-empty", "-m", "base");
+  await git(work, "push", "--quiet", "origin", "HEAD:main");
+  const head = await git(work, "rev-parse", "HEAD");
+  let placeholder = "GONDOLIN_SECRET_0123456789abcdef0build";
+  const { server, port } = await privateGitServer(root, () => placeholder);
+  t.after(() => server.close());
+  // As the image's /etc/gitconfig: git asks gh, and gh reads GH_TOKEN, only when the server asks for credentials.
+  const gitconfig = join(dir, "gitconfig");
+  await writeFile(gitconfig, `[credential]\n\thelper = "!f() { test \\"$1\\" = get && echo username=x-access-token && echo password=$GH_TOKEN; }; f"\n[user]\n\tname = t\n\temail = t@t\n`);
+  const boot = (script: string) => run("sh", ["-c", script], { env: { ...process.env, GH_TOKEN: placeholder, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" } }).then(() => 0, (err: { code: number; stderr: string }) => { t.diagnostic(err.stderr); return err.code; });
+  const url = `http://127.0.0.1:${port}/private.git`;
+
+  assert.notEqual(await run("sh", ["-c", `git ls-remote ${url}`], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" } }).then(() => 0, () => 1), 0, "the repository is private");
+  assert.equal(await boot(repoInitCommand({ kind: "clone", url, checkout: { branch: "main", commit: head } }, template)), 0, "the build clones");
+  const config = await readFile(join(template, ".git", "config"), "utf8");
+  assert.equal(await git(template, "remote", "get-url", "origin"), url, "the remote URL holds no credential");
+  assert.ok(!config.includes("GONDOLIN") && !config.includes("x-access-token"), config);
+  assert.equal(await sh(`grep -rl GONDOLIN_SECRET ${join(template, ".git")}`), 1, "no file of the checkout holds the build's placeholder");
+
+  placeholder = "GONDOLIN_SECRET_fedcba98765432100pylon";
+  assert.equal(await boot(`git -C ${template} fetch --quiet origin main`), 0, "a pylon booted from the template fetches with its own placeholder");
+  assert.equal(await boot(`git -C ${template} commit --quiet --allow-empty -m work && git -C ${template} push --quiet origin HEAD:feature`), 0, "and pushes");
+});
+
+/** The script a hook runs as user, as the guest's command supervisor reads it out of `runuser -l user -c`. */
+function userScript(hook: string): string {
+  const prefix = "'runuser' '-l' 'user' '-c' '";
+  assert.ok(hook.startsWith(prefix) && hook.endsWith("'"), hook);
+  return hook.slice(prefix.length, -1).replaceAll("'\\''", "'");
+}
+
+test("pi signs in on the install's ChatGPT grant alone, and Codex on it or on an owner's, and a boot without the grant signs in neither", () => {
+  const logins = { pi: launchers.pi!.login!, codex: launchers.codex!.login! };
+  const signedIn = (secrets: readonly SecretGrant[]) => {
+    const after = userScript(bootHooks({ network: { allowedHosts: [], secrets } }).at(-1)!);
+    return Object.entries(logins).flatMap(([kind, login]) => after.includes(login) ? [kind] : []);
+  };
+  const solo = bootHooks({ network: { allowedHosts: [], secrets: [chatgptTokenGrant] } });
+  const none = bootHooks({ network: { allowedHosts: [], secrets: [] } });
+  assert.deepEqual([solo.length, solo[0]], [2, none[0]], "a boot's logins are in the hook after the dotfiles pull");
+  const after = userScript(solo[1]!);
+  assert.ok(after.indexOf(logins.pi) < after.indexOf(logins.codex) && after.indexOf(logins.codex) < after.indexOf("herdr-core: running"), "pi's login, then Codex's, then the core's start");
+  assert.deepEqual(signedIn([chatgptTokenGrant]), ["pi", "codex"]);
+  assert.deepEqual(signedIn([ownerGrants.chatgpt]), ["codex"]);
+  assert.deepEqual(signedIn([]), []);
+});
+
+test("the steps after the dotfiles pull are one hook that runs each in order, logs a step that failed and runs the next, and ends at once at one that fails the boot", async (t) => {
   // No core runs, and the one it starts fails at once, so the core's step waits it out, here with no sleep, and says so.
   const userHome = await tempDir("nexus-pylon-boot-after-", t);
-  const user = await coreHome(t);
   const bin = join(userHome, "bin");
   await mkdir(bin);
   for (const command of ["setsid", "sleep"]) await writeFile(join(bin, command), `#!/bin/sh\nexit ${command === "setsid" ? 1 : 0}\n`, { mode: 0o755 });
+  const person = "alice@example.com";
   const hooks = bootHooks({
     network: { allowedHosts: [], secrets: [chatgptTokenGrant] },
     gitIdentity: { name: "Alice", email: "alice@example.com" },
+    ownerSetup: { person, files: [{ path: ".claude/CLAUDE.md", content: "mine\n" }] },
   }).map((hook) => hook.replaceAll(home, userHome));
   assert.equal(hooks.length, 2, "the dotfiles pull, then one hook for the rest");
-  // The grant is there, and its placeholder is not, so pi's login fails.
+  // The grant is there, and its placeholder is not, so both logins fail.
   // `errexit` as a login profile may set it.
-  const runAfter = (errexit = false) => run("bash", ["-c", `runuser() { bash ${errexit ? "-ec" : "-c"} "$4"; }; ${hooks[1]!}`], { env: { ...user.env, HOME: userHome, XDG_CONFIG_HOME: join(userHome, ".config"), PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
+  // git writes its global config under XDG_CONFIG_HOME when a config is already there, so HOME alone would let the
+  // hook's git identity step overwrite the name and email of whoever runs the tests.
+  const runAfter = (errexit = false) => run("bash", ["-c", `runuser() { bash ${errexit ? "-ec" : "-c"} "$4"; }; ${hooks[1]!}`], { env: { ...process.env, HOME: userHome, XDG_CONFIG_HOME: join(userHome, ".config"), PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
     .then(({ stdout }) => ({ code: 0, lines: stdout.trim().split("\n") }), (err: { code: number; stdout: string }) => ({ code: err.code, lines: err.stdout.trim().split("\n") }));
 
+  const failed = await runAfter();
+  assert.deepEqual(failed, { code: hookFailsBoot, lines: [`own setup: ~/.claude/CLAUDE.md of ${person} could not be applied: the overlay did not stage it (ENOENT)`] }, "the owner's setup fails the boot, and nothing after it runs");
+
+  await mkdir(join(userHome, ".nexus/own/files/.claude"), { recursive: true });
+  await writeFile(join(userHome, ".nexus/own/files/.claude/CLAUDE.md"), "mine\n");
   const passed = await runAfter();
   assert.equal(passed.code, 1, "the hook exits with the last failed step's code");
-  assert.deepEqual(passed.lines, [
+  assert.match(passed.lines[0]!, /^own setup: applied 1 files of alice@example\.com in \d+ ms$/);
+  assert.deepEqual(passed.lines.slice(1), [
     "pi: NEXUS_CHATGPT_TOKEN is not set, so ~/.pi/agent/auth.json is left as it is", "pi login: exited 1",
+    "codex: NEXUS_CHATGPT_TOKEN is not set, so ~/.codex/config.toml is left as it is", "codex login: exited 1",
     "herdr-core: did not start within 5 s",
   ], "a login that failed is logged, and the steps after it run");
-  assert.deepEqual((await runAfter(true)).lines, passed.lines, "also under a login profile that sets errexit");
+  assert.deepEqual((await runAfter(true)).lines.slice(1), passed.lines.slice(1), "also under a login profile that sets errexit");
   assert.match(await readFile(join(userHome, ".gitconfig"), "utf8"), /name = Alice\n\temail = alice@example\.com/);
 });

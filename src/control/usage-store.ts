@@ -47,12 +47,13 @@ export function usageStore(db: Db, threads: {
    * Each breakdown's grouping, and its order: biggest first, or newest day first. A report over threads reads the
    * calls, and any other the sums per day, which stay few however many calls there are.
    */
-  const groupings: Readonly<Record<Breakdown, { key: string; order: string }>> = {
+  const groupings: Readonly<Record<Breakdown, { key: string; threadKey?: string; order: string }>> = {
+    owner: { key: "owner", threadKey: "(SELECT owner FROM threads WHERE id = thread)", order: "total DESC, key" },
     model: { key: "model", order: "total DESC, key" },
     project: { key: "project", order: "total DESC, key" },
     kind: { key: "agent", order: "total DESC, key" },
     role: { key: "role", order: "total DESC, key" },
-    day: { key: "day", order: "key DESC" },
+    day: { key: "day", threadKey: "date(at / 1000, 'unixepoch')", order: "key DESC" },
   };
   const day = (at: number) => new Date(at).toISOString().slice(0, 10);
   const totalsOf = (r: Row): UsageTotals => {
@@ -159,6 +160,7 @@ export function usageStore(db: Db, threads: {
       const t = threadRecord(thread);
       if (t === undefined) throw new Error(`no thread ${thread} to record usage under`);
       const role = roleOf(t.started_by as string);
+      const owner = t.owner as string;
       const added = { calls: 0, tokens: 0 };
       transaction(() => {
         for (const c of calls) {
@@ -170,9 +172,10 @@ export function usageStore(db: Db, threads: {
           const at = (stored?.at as number | undefined) ?? c.at;
           const key = stored === undefined ? [thread, t.project as string, role, c.agent, c.model] : [thread, stored.project, stored.role, stored.agent, stored.model] as string[];
           sql("INSERT OR REPLACE INTO usage_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(c.id, ...key, at, now.input, now.output, now.cacheWrite, now.cacheRead);
-          sql(`INSERT INTO usage_days VALUES ($day, $project, $role, $agent, $model, $input, $output, $cacheWrite, $cacheRead, $calls)
+          sql(`INSERT INTO usage_days (day, project, role, agent, model, owner, input, output, cache_write, cache_read, calls)
+            VALUES ($day, $project, $role, $agent, $model, $owner, $input, $output, $cacheWrite, $cacheRead, $calls)
             ON CONFLICT DO UPDATE SET input = input + $input, output = output + $output, cache_write = cache_write + $cacheWrite, cache_read = cache_read + $cacheRead, calls = calls + $calls`).run({
-            $day: day(at), $project: key[1]!, $role: key[2]!, $agent: key[3]!, $model: key[4]!, $calls: stored === undefined ? 1 : 0,
+            $day: day(at), $project: key[1]!, $role: key[2]!, $agent: key[3]!, $model: key[4]!, $owner: owner, $calls: stored === undefined ? 1 : 0,
             $input: now.input - was.input, $output: now.output - was.output, $cacheWrite: now.cacheWrite - was.cacheWrite, $cacheRead: now.cacheRead - was.cacheRead,
           });
           if (stored === undefined) added.calls++;
@@ -195,12 +198,13 @@ export function usageStore(db: Db, threads: {
     /** `since` is a UTC day's start, or null for all. */
     usageReport(filter: { since: number | null; project?: ProjectId | null; thread?: ThreadId | null; by?: readonly Breakdown[] }): UsageReport {
       const params = { $since: filter.since === null ? null : day(filter.since), $project: filter.project ?? null, $thread: filter.thread ?? null };
-      const [from, calls, dayOf] = params.$thread === null ? ["usage_days", "coalesce(sum(calls), 0)", "day"] : ["usage_records", "count(*)", "date(at / 1000, 'unixepoch')"];
-      const where = `WHERE ($since IS NULL OR ${dayOf} >= $since) AND ($project IS NULL OR project = $project)${params.$thread === null ? " AND $thread IS NULL" : " AND thread = $thread"}`;
+      const perThread = params.$thread !== null;
+      const [from, calls, dayOf] = perThread ? ["usage_records", "count(*)", groupings.day.threadKey!] : ["usage_days", "coalesce(sum(calls), 0)", groupings.day.key];
+      const where = `WHERE ($since IS NULL OR ${dayOf} >= $since) AND ($project IS NULL OR project = $project)${perThread ? " AND thread = $thread" : " AND $thread IS NULL"}`;
       const by: UsageReport["by"] = {};
       for (const breakdown of filter.by ?? []) {
-        const { key, order } = groupings[breakdown];
-        by[breakdown] = sql(`SELECT ${key === "day" ? dayOf : key} AS key, ${sums(calls)} FROM ${from} ${where} GROUP BY 1 ORDER BY ${order}`)
+        const { key, threadKey, order } = groupings[breakdown];
+        by[breakdown] = sql(`SELECT ${perThread ? threadKey ?? key : key} AS key, ${sums(calls)} FROM ${from} ${where} GROUP BY 1 ORDER BY ${order}`)
           .all(params).map((r) => ({ key: r.key as string, ...totalsOf(r) }));
       }
       return {

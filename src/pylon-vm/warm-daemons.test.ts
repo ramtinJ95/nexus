@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,6 +8,7 @@ import { createWarmDaemonPool } from "./warm-daemons.ts";
 import { directory, instanceFiles, stateFiles } from "./instance-layout.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import { run } from "./client.ts";
+import { tempDir } from "../test-support/kit.ts";
 
 async function waitFor(pred: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
@@ -29,8 +29,7 @@ function pidAlive(pid: number): boolean {
 }
 
 test("warm daemon pool pre-warms daemon.ts, adopts in <50ms with stamped controller.log, replenishes, and cleans up on close", async (t) => {
-	const root = await mkdtemp(join(tmpdir(), "nxw-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
+	const root = await tempDir("nxw-", t);
 	await mkdir(stateFiles(root).kind("instances"), { recursive: true });
 
 	const pool = createWarmDaemonPool({ size: 1 });
@@ -90,8 +89,7 @@ test("warm daemon pool pre-warms daemon.ts, adopts in <50ms with stamped control
 
 test("standby daemon exits cleanly on stdin EOF and on idle timeout without leaving stale processes", async (t) => {
 	// Spawn a lightweight fake daemon script to verify idle self-exit & replenishment deterministically.
-	const dir = await mkdtemp(join(tmpdir(), "nxw-fake-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
+	const dir = await tempDir("nxw-fake-", t);
 	const fakeDaemon = join(dir, "fake-daemon.mjs");
 	await writeFile(
 		fakeDaemon,

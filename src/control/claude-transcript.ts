@@ -54,15 +54,10 @@ export interface TranscriptImage { offset: number; bytes: number; sha256: string
 interface UsageLimit { resetsAt: number | null }
 
 /**
- * The usage limit the newest entry that is not bookkeeping stopped on, or null. Bookkeeping is a turn's duration, a
- * queue operation, a pull request, an unknown record and an info notice, since Claude Code writes "continuing
- * automatically" after the stop.
+ * The error notice the newest entry that is not bookkeeping is, such as a model call that failed for good or a usage
+ * limit, or null. Bookkeeping is a turn's duration, a queue operation, a pull request, an unknown record and an info
+ * notice, since Claude Code writes "continuing automatically" after a usage limit's stop.
  */
-export function usageLimitStop(entries: readonly ClaudeEntry[]): { stoppedAt: number; resetsAt: number | null } | null {
-  const entry = errorStop(entries);
-  return entry?.usageLimit !== undefined ? { stoppedAt: entry.at, resetsAt: entry.usageLimit.resetsAt } : null;
-}
-/** The error notice the newest entry that is not bookkeeping is, such as a model call that failed for good, or null. */
 export function errorStop(entries: readonly ClaudeEntry[]): Extract<ClaudeEntry, { kind: "notice" }> | null {
   const entry = entries.findLast((e) => !bookkeeping.has(e.kind) && !(e.kind === "notice" && e.tone === "info"));
   return entry?.kind === "notice" ? entry : null;
@@ -383,7 +378,7 @@ function userRecord(r: Fields, at: number, where: Where): ClaudeEntry[] {
   if (r.isCompactSummary === true) return [notice(at, "info", "Claude continues from a summary of the earlier conversation")];
   const content = fields(r.message, "message").content;
   // The person's own words are a prompt whatever they hold, so typing a tag such as <bash-input> forges nothing. A slash
-  // command the person typed, such as the worker's first `/poteto-mode` prompt, is recorded in its command form.
+  // command the person typed, such as a slash-command first prompt, is recorded in its command form.
   const from = isFields(r.origin) && r.origin.kind === "human" ? "person" : "other";
   if (typeof content === "string") {
     const text = unpasted(content);

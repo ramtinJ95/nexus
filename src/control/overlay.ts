@@ -6,10 +6,10 @@ import type { NodeName, ProjectId, PylonId } from "../ids.ts";
 import type { ServiceName } from "../services-file.ts";
 import { shellQuote } from "../shell.ts";
 import { chatgptTokenGrant, githubTokenGrant, type SecretGrant } from "../protocol/secret-grants.ts";
-import type { GitIdentity, OverlayFile, RepoInit } from "../protocol/spawn.ts";
+import type { GitIdentity, OverlayFile, OwnerSetup, RepoInit } from "../protocol/spawn.ts";
 import type { LoginKind } from "./project.ts";
 import { block, noChangeAnswer } from "./prompts.ts";
-import { checkoutDir, nexusApi, pylonGuideFile, pylonInfoFile, type PylonInfo } from "../../images/pylon/nexus-contract.ts";
+import { checkoutDir, nexusApi, ownSetupDir, pylonGuideFile, pylonInfoFile, type PylonInfo } from "../../images/pylon/nexus-contract.ts";
 
 export interface PylonOverlay {
   gitIdentity?: GitIdentity | undefined;
@@ -28,10 +28,12 @@ export interface PylonOverlay {
   secrets: readonly SecretGrant[];
   /** The project reviews its builders' pull requests on its own, so a builder whose task needs no change says so in a block Nexus reads. */
   reviewsBuilders: boolean;
+  /** The owner's synced config files, which the overlay stages under ownSetupDir for the boot hook that puts them in place. */
+  ownerSetup?: OwnerSetup | undefined;
 }
 
 /**
- * Renders three files:
+ * Renders three files, and stages the owner's synced files under ownSetupDir:
  * - /etc/profile.d/nexus.sh: NEXUS_PYLON=1, NEXUS_PYLON_ID, NEXUS_THREAD_ID, NEXUS_PROJECT, NEXUS_NODE. NEXUS_API is the
  *   backend's: the in-pylon CLI defaults to the pylon VM's nexusApi, and the Docker double sets its own in the container.
  * - pylonInfoFile: the same facts for `nexus info --json`.
@@ -70,6 +72,7 @@ export function renderOverlay(overlay: PylonOverlay): readonly OverlayFile[] {
     { path: "/etc/profile.d/nexus.sh", mode: 0o644, owner: "root", content: Object.entries(env).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join("") },
     { path: pylonInfoFile, mode: 0o644, owner: "user", content: JSON.stringify(info, null, 2) + "\n" },
     { path: pylonGuideFile, mode: 0o644, owner: "user", content: pylonGuide(overlay) },
+    ...(overlay.ownerSetup?.files ?? []).map(({ path, content }) => ({ path: `${ownSetupDir}/files/${path}` as `/${string}`, mode: 0o644 as const, owner: "user" as const, content })),
   ];
 }
 
@@ -79,14 +82,20 @@ function pylonGuide(o: PylonOverlay): string {
     ? "No previews are published yet. Nexus starts the services .nexus/services.yaml declares and publishes their previews on its own, `nexus services ensure --json` starts them now and prints the URLs, and `nexus preview <port>` publishes a port that is already listening.\n"
     : `Each preview is reachable from the human's tailnet devices:\n\n${list(o.previews.map((p) => `${p.service}: ${p.url}`))}`;
   // From the boot's grants, not the project's logins, as the boot hook that signs pi in reads them too.
-  const chatgpt = o.secrets.some((grant) => grant.name === chatgptTokenGrant.name);
-  const deviceCode = o.logins.filter((login) => !(chatgpt && login === "chatgpt"));
+  // An owner's grant is their own ChatGPT login, which signs in Codex alone, as pi is off on a shared install.
+  const granted = o.secrets.find((grant) => grant.name === chatgptTokenGrant.name);
+  const chatgpt = granted !== undefined && granted.owner !== true;
+  const codex = granted?.owner === true;
+  const deviceCode = o.logins.filter((login) => !(granted !== undefined && login === "chatgpt"));
   const logins = [
-    ...chatgpt ? ["pi is already signed in to ChatGPT as its `openai` provider, so models such as `openai/gpt-6-astra` work without a login. Nexus rewrites that entry of ~/.pi/agent/auth.json on every boot. pi's `openai-codex` provider is not signed in, and needs no `/login`."] : [],
-    ...deviceCode.length === 0 ? [] : [`This project ${chatgpt ? "also " : ""}allows these logins: ${deviceCode.join(", ")}. Sign in with the device-code flow, which shows a code to enter in a browser on another device. A browser-callback login fails, because its callback listens inside this pylon, where that browser cannot reach it.`],
+    ...codex ? ["Codex runs on the ChatGPT login of this pylon's owner, which they sign in to with `nexus login chatgpt`. Its model provider sends `NEXUS_CHATGPT_TOKEN`, a placeholder that is swapped for their token only in requests to api.openai.com, and Nexus rewrites its part of ~/.codex/config.toml on every boot. If Codex answers `401 Incorrect API key provided`, the owner has no ChatGPT login that works, and `nexus logins` says why. pi is off on a shared install, so it is not signed in."] : [],
+    ...chatgpt ? ["pi is already signed in to ChatGPT as its `openai` provider, so models such as `openai/gpt-6-astra` work without a login. Nexus rewrites that entry of ~/.pi/agent/auth.json on every boot. pi's `openai-codex` provider is not signed in, and needs no `/login`.", "Codex runs on the same ChatGPT login. Its model provider sends `NEXUS_CHATGPT_TOKEN`, a placeholder that is swapped for the token only in requests to api.openai.com, and Nexus rewrites its part of ~/.codex/config.toml on every boot."] : [],
+    ...deviceCode.length === 0 ? [] : [`This project ${granted !== undefined ? "also " : ""}allows these logins: ${deviceCode.join(", ")}. Sign in with the device-code flow, which shows a code to enter in a browser on another device. A browser-callback login fails, because its callback listens inside this pylon, where that browser cannot reach it.`],
   ].map((paragraph) => `${paragraph}\n`).join("\n") || "This project has no interactive logins.\n";
   const reviewLogin = chatgpt
     ? "The reviewer runs on pi's `openai` provider, which is signed in here. If it stops on a login or model error anyway, say the review was skipped and why, and go on with the work."
+    : codex
+    ? "pi is off on a shared install, so its `openai` provider is not signed in and the reviewer stops with `Provider is not configured: openai`. Say in your reply and in the pull request that the review was skipped and why, and go on with the work."
     : "This pylon was not granted the ChatGPT token, so pi is not signed in and the reviewer stops with `Provider is not configured: openai`. Say in your reply and in the pull request that the review was skipped and why, and go on with the work. The human can add the `chatgpt` login to the project, which reaches threads started after that.";
   const noChange = !o.reviewsBuilders ? "" : `## When the task needs no change
 

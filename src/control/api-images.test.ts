@@ -3,9 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { startImageRollout } from "./image-rollout.ts";
+import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../image/recipe.ts";
 import { imageIdOf, type ImageRecipe } from "../protocol/images.ts";
 import { parseProbeConfig } from "../probe/config.ts";
-import { testCapacity, testObservation } from "../test-support/kit.ts";
+import { tempDir, testCapacity, testObservation } from "../test-support/kit.ts";
+import { join } from "node:path";
 import type { ImageId, TailnetNodeId } from "../ids.ts";
 import { node, laptop, project, image, testApi, deployment, admitStep } from "../test-support/api-kit.ts";
 
@@ -94,4 +96,39 @@ test("a deployer's image operations answer 200 once done and 202 while running, 
   assert.equal((await s.call("POST", "/v1/images/rollout", { image: "../etc" })).status, 400);
   assert.equal((await s.call("POST", "/v1/images/rollback", {})).status, 409, "no image was current before this one");
   assert.equal((await s.call("PUT", "/v1/images/current", { image: built.id })).status, 405, "no route makes an image current without a rollout");
+});
+
+test("POST /v1/images/build answers 409 naming the file for an external agentSetupFile failure and 500 for an unrelated recipe-load error", async (t) => {
+  const noJobs = () => assert.fail("no job is needed");
+  const missing = join(await tempDir("nexus-api-missing-manifest-", t), "agent-setup.json");
+  const manifestFail = await testApi(t, {
+    deployment,
+    images: (registry) => startImageRollout({
+      registry,
+      probes: new Map([[node, { submit: noJobs, job: noJobs, manifest: async () => null }]]),
+      buildNode: node,
+      recipe: () => loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: missing }),
+      release: null,
+      intervalMs: 600_000,
+      log: () => {},
+    }),
+  });
+  const refused = await manifestFail.call("POST", "/v1/images/build", {});
+  assert.equal(refused.status, 409);
+  assert.ok(refused.body.error.includes(missing), `expected 409 error to name ${missing}: ${refused.body.error}`);
+
+  const unrelatedFail = await testApi(t, {
+    deployment,
+    images: (registry) => startImageRollout({
+      registry,
+      probes: new Map([[node, { submit: noJobs, job: noJobs, manifest: async () => null }]]),
+      buildNode: node,
+      recipe: async () => { throw new Error("unexpected recipe failure"); },
+      release: null,
+      intervalMs: 600_000,
+      log: () => {},
+    }),
+  });
+  const serverErr = await unrelatedFail.call("POST", "/v1/images/build", {});
+  assert.equal(serverErr.status, 500);
 });

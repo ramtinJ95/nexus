@@ -10,7 +10,7 @@ import { standingRulesSender, type StandingRulesStamp } from "./standing-rules.t
 import { Refusal } from "./refusal.ts";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import { desiredPhase, finalCodes, isOpenStatus, maxAttempts, noAttempts, type ActivityFacts, type ArchiveFacts, type FailedAttempt, type RegistryWrite, type ThreadStatus } from "./reconcile.ts";
-import { pylonIdOf, type NodeName, type PylonId, type ThreadId } from "../ids.ts";
+import { pylonIdOf, type NodeName, type Person, type PylonId, type ThreadId } from "../ids.ts";
 import type { JobStatus, Subject } from "../protocol/jobs.ts";
 import { pylonEventSchema, type TerminalStatus, type NodeObservation, type ReportedEvent } from "../protocol/observations.ts";
 import type { ProjectId } from "../ids.ts";
@@ -23,6 +23,7 @@ import type { NodeStore } from "./node-store.ts";
 import type { Placement } from "./placement-model.ts";
 import { upgradeAttempts, upgradeSubmitted } from "./record-upgrade.ts";
 import { removalOf, type Removal, type RetainedThread, type RetentionClock } from "./retention.ts";
+import { ownerLeft, ownerLeftText, solo, type People } from "./people.ts";
 
 /** A thread's own row, without what its sessions and the usage backfill say. */
 export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt"> {
@@ -32,6 +33,8 @@ export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnR
   pylonId: PylonId;
   conversationId: string | null; // set once pi-durable runs the thread's agent
   startedBy: string;
+  /** The person whose thread it is. A reviewer, check or verify thread is its builder's owner's. */
+  owner: Person;
   createdAt: number;
   seenAt: number | null;
   lastReplyAt: number | null;
@@ -44,6 +47,7 @@ export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnR
 }
 
 export interface Thread extends StoredThread, ActivityFacts, ArchiveFacts, ClaudeStop {
+  ownerLeft?: true;
   sessionWaiting?: boolean;
   /** What the most recently waiting session's report said, when it said anything. */
   sessionWaitingMessage?: string;
@@ -108,6 +112,7 @@ function threadRow(r: Row): StoredThread {
     status: r.status as ThreadStatus,
     conversationId: r.conversation_id as string | null,
     startedBy: r.started_by as string,
+    owner: r.owner as Person,
     createdAt: r.created_at as number,
     agentTurnRunning: r.agent_turn_running === 1,
     lastAgentActivityAt: r.last_agent_activity_at as number,
@@ -143,6 +148,7 @@ function pylonRow(r: Row): StoredPylon {
     attempts: json(r.attempts),
     failed: r.failed as string | null,
     retrying: r.retrying === 1,
+    ...r.booted_at == null ? {} : { bootedAt: r.booted_at as number },
   };
 }
 
@@ -187,7 +193,7 @@ export const holding = {
   tables: {
     threads: {}, pylons: byThread, sessions: byPylon, previews: byPylon, outputs: byThread, jobs: { purge: "subject = $pylon" },
     events: { keptOnPurge: "retainEvents keeps the newest 10,000, and deleting a thread's from among them could move the oldest past a cursor, which then reads as expired" },
-    event_receipts: {}, session_activity: byThread, session_order: deleted, session_order_floor: deleted, thread_attention: byThread,
+    event_receipts: {}, session_activity: byThread, session_order: deleted, session_order_floor: deleted, thread_attention: byThread, seen_marks: byThread,
     start_requests: { keptOnPurge: "a repeat of the request ID would start the thread again, and the pipeline would queue its item again" },
     aborted_conversations: { purge: "conversation = $conversation" }, thread_archives: byThread, disk_cleanups: deleted,
   },
@@ -200,6 +206,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   const { setting, setSetting } = db.hold(holding);
   const { node } = nodes;
   let participants: readonly ThreadParticipant[] = [];
+  /** Who may own an open thread, which the control plane sets once at start from control.json's people. */
+  let people: People = solo;
   const reconcile = (thread: ThreadId) => { for (const p of participants) p.reconcile?.(thread); };
   const { addWorker, claudeStops: stopsCut, workerFailed, launching, turnStarted, turnBeat, turnEnded, sessionEnded, pylonStopped, rewindTranscript, ...claude } = claudeWorkerStore(db, {
     reconcile, updateAttention, appendEvent,
@@ -247,6 +255,13 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   const threadRecord = (id: ThreadId) => sql("SELECT * FROM threads WHERE id = ?").get(id);
   const humanActivity = (at: number, id: ThreadId) => sql("UPDATE threads SET last_human_activity_at = max(last_human_activity_at, ?) WHERE id = ?").run(at, id);
   const agentActivity = (at: number, id: ThreadId) => sql("UPDATE threads SET last_agent_activity_at = max(last_agent_activity_at, ?) WHERE id = ?").run(at, id);
+  function markSeen(id: ThreadId, unread: boolean, now = clock(), lastReplyAt?: number | null) {
+    if (!unread && lastReplyAt === null) return;
+    transaction(() => {
+      sql("UPDATE threads SET seen_at = CASE WHEN ? THEN last_reply_at - 1 ELSE max(coalesce(seen_at, 0), min(max(?, coalesce(last_reply_at, 0)), ?)) END WHERE id = ?").run(unread ? 1 : 0, now, lastReplyAt ?? Number.MAX_SAFE_INTEGER, id);
+      updateAttention(id);
+    });
+  }
   const recordReply = (at: number, id: ThreadId) => sql("UPDATE threads SET last_reply_at = max(coalesce(last_reply_at, 0) + 1, coalesce(seen_at, 0) + 1, ?) WHERE id = ?").run(at, id);
 
   function pylon(id: PylonId): StoredPylon | undefined {
@@ -330,6 +345,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       WHERE a.thread IN (SELECT value FROM json_each(?)) AND a.state = 'session.waiting' AND a.started_at IS NOT NULL AND a.updated_at > ? GROUP BY a.thread`)
       .all(ids, clock() - sessionActivityTtlMs).flatMap((r) => ((r.heard as number | null) ?? -Infinity) < (cuts.get(r.thread as ThreadId) ?? -Infinity) ? [] : [[r.thread as ThreadId, r.at as number] as const]));
     const archived = new Map(sql("SELECT * FROM thread_archives WHERE thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => [r.thread as ThreadId, r]));
+    const unbooted = new Set(sql("SELECT thread FROM pylons WHERE booted_at IS NULL AND thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => r.thread as ThreadId));
     const backedUp = backedUpAt();
     const stops = claudeStops(rows.map((r) => r.id as ThreadId).filter((id) => !live.has(id)), cuts);
     const held = rows.map((r) => r.id as ThreadId);
@@ -349,6 +365,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         ...(typeof wait?.message === "string" ? { sessionWaitingMessage: wait.message } : {}),
         ...(starts.length === 0 ? {} : { workingSince: Math.min(...starts) }), ...stops.get(thread.id),
         ...(archive === undefined ? {} : archiveFacts(archive, backedUp)),
+        ...(unbooted.has(thread.id) ? { awaitingFirstBoot: true } : {}),
+        ...(ownerLeft(people, thread.owner) ? { ownerLeft: true } : {}),
       };
     });
     const facts = participants.flatMap((p) => p.facts === undefined ? [] : [p.facts(threads)]);
@@ -433,6 +451,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   }
 
   function setThreadStatus(id: ThreadId, status: ThreadStatus) {
+    const owner = sql("SELECT owner FROM threads WHERE id = ?").get(id)?.owner as Person | undefined;
+    if (isOpenStatus(status) && owner !== undefined && ownerLeft(people, owner)) throw new Refusal("conflict", `thread ${id} cannot open: ${ownerLeftText(owner)}`);
     transaction(() => {
       sql("UPDATE threads SET status = $status, deleted_at = CASE WHEN $status = 'deleted' THEN coalesce(deleted_at, $at) END WHERE id = $id").run({ $status: status, $at: clock(), $id: id });
       if (status === "archived") sql("INSERT INTO thread_archives (thread, archived_at) VALUES (?, ?) ON CONFLICT(thread) DO NOTHING").run(id, clock());
@@ -813,13 +833,13 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       if (pylon.pylonId !== thread.pylonId || pylon.thread !== thread.id) throw new Error(`pylon ${pylon.pylonId} does not belong to thread ${thread.id}`);
       transaction(() => {
         if (queued) for (const p of participants) p.startQueued?.(thread.id, thread.createdAt);
-        sql(`INSERT INTO threads (id, title, project, status, conversation_id, started_by, created_at,
-          agent_turn_running, last_agent_activity_at, last_human_activity_at, placement, setup, standing_rules) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(thread.id, thread.title, thread.project, thread.status, thread.conversationId, thread.startedBy, thread.createdAt,
+        sql(`INSERT INTO threads (id, title, project, status, conversation_id, started_by, owner, created_at,
+          agent_turn_running, last_agent_activity_at, last_human_activity_at, placement, setup, standing_rules) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(thread.id, thread.title, thread.project, thread.status, thread.conversationId, thread.startedBy, thread.owner, thread.createdAt,
           thread.agentTurnRunning ? 1 : 0, thread.lastAgentActivityAt, thread.lastHumanActivityAt, thread.placement === undefined ? null : JSON.stringify(thread.placement),
           thread.setup === undefined ? null : JSON.stringify(thread.setup), thread.standingRules === undefined ? null : JSON.stringify(thread.standingRules));
-        sql(`INSERT INTO pylons (id, thread, node, boot, first_boot, live, live_hash, pauses, submitted, attempts, failed, retrying)
-          VALUES ($id, $thread, $node, $boot, $firstBoot, $live, $liveHash, $pauses, $submitted, $attempts, $failed, $retrying)`).run(pylonParams(pylon));
+        sql(`INSERT INTO pylons (id, thread, node, boot, first_boot, live, live_hash, pauses, submitted, attempts, failed, retrying, booted_at)
+          VALUES ($id, $thread, $node, $boot, $firstBoot, $live, $liveHash, $pauses, $submitted, $attempts, $failed, $retrying, $bootedAt)`).run({ ...pylonParams(pylon), $bootedAt: pylon.bootedAt ?? null });
         if (claude !== undefined) addWorker(thread.id, claude.prompt, claude.model ?? defaultClaudeModel);
         if (key !== undefined) saveStartKey(key, thread.id);
       });
@@ -884,18 +904,29 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     harnessThreads: (): StoredThread[] => sql(`SELECT * FROM threads t WHERE conversation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM claude_workers WHERE thread = t.id)
       AND (status <> 'deleted' OR conversation_id NOT IN (SELECT conversation FROM aborted_conversations)) ORDER BY created_at, id`).all().map(threadRow),
     recordAborted(conversationId: string) { sql("INSERT OR IGNORE INTO aborted_conversations (conversation) VALUES (?)").run(conversationId); },
-    markSeen(id: ThreadId, unread: boolean, now = clock(), lastReplyAt?: number | null) {
+    markSeen,
+    /**
+     * Marks the thread seen or unread for `person`: the owner's mark, or another person's own, which is never past the
+     * newest reply, so the next reply is unread to them as recordReply keeps it for the owner.
+     */
+    markSeenBy(id: ThreadId, person: Person, unread: boolean, now = clock(), lastReplyAt?: number | null) {
+      if (sql("SELECT owner FROM threads WHERE id = ?").get(id)?.owner === person) return markSeen(id, unread, now, lastReplyAt);
       if (!unread && lastReplyAt === null) return;
-      transaction(() => {
-        sql("UPDATE threads SET seen_at = CASE WHEN ? THEN last_reply_at - 1 ELSE max(coalesce(seen_at, 0), min(max(?, coalesce(last_reply_at, 0)), ?)) END WHERE id = ?").run(unread ? 1 : 0, now, lastReplyAt ?? Number.MAX_SAFE_INTEGER, id);
-        updateAttention(id);
-      });
+      sql(`INSERT INTO seen_marks (thread, person, seen_at) SELECT id, $person, CASE WHEN $unread THEN last_reply_at - 1 ELSE min(coalesce(last_reply_at, 0), $through) END FROM threads WHERE id = $id
+        ON CONFLICT (thread, person) DO UPDATE SET seen_at = CASE WHEN $unread THEN excluded.seen_at ELSE max(coalesce(seen_at, 0), excluded.seen_at) END`)
+        .run({ $id: id, $person: person, $unread: unread ? 1 : 0, $through: lastReplyAt ?? Number.MAX_SAFE_INTEGER });
+    },
+    /** What `person` has seen of each thread they do not own and have marked. */
+    seenMarks(person: Person): ReadonlyMap<ThreadId, number | null> {
+      return new Map(sql("SELECT thread, seen_at FROM seen_marks WHERE person = ?").all(person).map((r) => [r.thread as ThreadId, r.seen_at as number | null]));
     },
     // The timestamp also identifies a reply, including two events in one millisecond or a clock correction.
     recordReply(id: ThreadId, at: number) {
       transaction(() => { recordReply(at, id); appendEvent("thread.turn-ended", id, {} , at); updateAttention(id); });
     },
     setThreadStatus,
+    /** Sets who may own an open thread, from control.json's people, before any pass reads or reopens a thread. */
+    admitOwners(next: People) { people = next; },
     /**
      * Removes the deleted thread from the registry: its rows of every table whose holding purges them (db.ts), and its
      * own row last, in one transaction. A thread that is not deleted is left as it is.
@@ -990,6 +1021,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         if (previous === undefined) throw new Error(`no pylon ${saved.pylonId} to save`);
         sql(`UPDATE pylons SET thread = $thread, node = $node, boot = $boot, first_boot = $firstBoot, live = $live,
           live_hash = $liveHash, pauses = $pauses, submitted = $submitted, attempts = $attempts, failed = $failed, retrying = $retrying WHERE id = $id`).run(pylonParams(saved));
+        // Set once, by the save of the first spawn that succeeded, and never undone by a later save of an older copy.
+        if (saved.bootedAt !== undefined) sql("UPDATE pylons SET booted_at = ? WHERE id = ? AND booted_at IS NULL").run(saved.bootedAt, saved.pylonId);
         if (saved.failed !== null && previous.failed !== saved.failed) appendEvent("thread.failed", previous.thread, { message: saved.failed, cause: "pylon" });
         updateAttention(previous.thread);
       });

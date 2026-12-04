@@ -10,7 +10,7 @@
  */
 import { z } from "zod";
 import { named } from "../parse.ts";
-import { isImageId, isNodeName, isPylonId, isTemplateId, type ImageId, type NodeName, type PylonId, type TailnetNodeId, type TemplateId } from "../ids.ts";
+import { isBundleId, isImageId, isNodeName, isPylonId, isTemplateId, type BundleId, type ImageId, type NodeName, type PylonId, type TailnetNodeId, type TemplateId } from "../ids.ts";
 
 export const nodeNameSchema = z.string().pipe(z.custom<NodeName>(isNodeName, {
   error: (issue) => issue.input === "auto"
@@ -25,6 +25,7 @@ export const tailnetNodeIdSchema = z.string()
 
 export const imageId = z.string().pipe(z.custom<ImageId>(isImageId, "expected an image ID"));
 export const templateId = z.string().pipe(z.custom<TemplateId>(isTemplateId, "expected a template ID"));
+export const bundleId = z.string().pipe(z.custom<BundleId>(isBundleId, "expected a bundle ID"));
 
 export const sha256 = z.string().regex(/^[0-9a-f]{64}$/, "expected a hex sha256");
 /** An object, whatever it holds, which the receiver hands on as `T`. */

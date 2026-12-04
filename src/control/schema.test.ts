@@ -1,8 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { migrations } from "./schema.ts";
-import { versionBefore } from "../test-support/schema-kit.ts";
+import { arcMigrations, migrations, type Migrations } from "./schema.ts";
+import { migrate } from "./db.ts";
+import { headHolds } from "./policy.ts";
+import { addThread, seedRegistry, testNode, testReview } from "../test-support/registry-kit.ts";
+import { openRegistry } from "./registry.ts";
+import { operator } from "./people.ts";
+import type { Person, ThreadId } from "../ids.ts";
+import { tempDir } from "../test-support/kit.ts";
+import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 
 const tables = (db: DatabaseSync) => db.prepare("SELECT name, wr FROM pragma_table_list WHERE schema = 'main' AND type = 'table'").all() as { name: string; wr: number }[];
 // The questions migration keeps rowids for the order of questions asked in one millisecond, so a row's rowid is part of it.
@@ -11,24 +21,208 @@ const snapshot = (db: DatabaseSync) => ({
   rows: Object.fromEntries(tables(db).sort((a, b) => a.name.localeCompare(b.name)).map(({ name, wr }) =>
     [name, db.prepare(`SELECT ${wr ? "" : "rowid AS _rowid, "}* FROM "${name}"`).all().map((row) => JSON.stringify(row)).sort()])),
 });
+const userVersion = (db: DatabaseSync) => (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+const arcVersion = (db: DatabaseSync) => (db.prepare("SELECT version FROM arc_schema").get() as { version: number }).version;
 
-test("from the passkeys' migration on, each that alters and drops no earlier table, applied again to the registry it made, changes nothing", () => {
-  const first = versionBefore(/CREATE TABLE IF NOT EXISTS passkeys\b/);
-  const db = new DatabaseSync(":memory:");
+/** A registry made by the main list alone, as a control plane before the arc made it, with no arc_schema table. */
+function mainRegistry(db = new DatabaseSync(":memory:"), list: Migrations = migrations) {
   db.exec("PRAGMA foreign_keys = ON");
+  for (const [version, sql] of list.entries()) db.exec(`BEGIN IMMEDIATE; ${sql}; PRAGMA user_version = ${version + 1}; COMMIT`);
+  return db;
+}
+
+/**
+ * Applies each of `list` to `db` in turn and, from `first` on, applies again each that alters and drops no table an
+ * earlier migration made, asserting it changes nothing. Returns how many it applied again.
+ */
+function reapplies(db: DatabaseSync, list: Migrations, first: number, name: string): number {
   let checked = 0;
-  for (const [version, sql] of migrations.entries()) {
+  for (const [version, sql] of list.entries()) {
     const earlier = new Set(tables(db).map((t) => t.name));
     db.exec(sql);
     const changesEarlier = [...sql.replace(/--.*$/gm, "").matchAll(/\b(?:ALTER|DROP) TABLE (?!IF EXISTS\b)(\w+)/gi)].some((match) => earlier.has(match[1]!));
     if (version < first || changesEarlier) continue;
     const made = snapshot(db);
-    assert.doesNotThrow(() => db.exec(sql), `migration ${version} applies again`);
-    assert.deepEqual(snapshot(db), made, `migration ${version} applied again changes nothing`);
+    assert.doesNotThrow(() => db.exec(sql), `${name} migration ${version} applies again`);
+    assert.deepEqual(snapshot(db), made, `${name} migration ${version} applied again changes nothing`);
     checked++;
   }
+  return checked;
+}
+
+// Test-only arc migrations: one makes a table, one only updates, as most of the arc's will.
+const arcTable = `CREATE TABLE IF NOT EXISTS arc_people (login TEXT PRIMARY KEY, role TEXT NOT NULL) STRICT;
+  INSERT OR IGNORE INTO arc_people (login, role) VALUES ('alice@example.com', 'engineer');`;
+const arcUpdate = `UPDATE arc_people SET role = 'admin' WHERE login = 'alice@example.com';`;
+const mainLater = `CREATE TABLE IF NOT EXISTS main_later (id TEXT PRIMARY KEY) STRICT;`;
+
+test("from the passkeys' migration on, each that alters and drops no earlier table, applied again to the registry it made, changes nothing", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
+  assert.ok(reapplies(db, migrations, versionBefore(/CREATE TABLE IF NOT EXISTS passkeys\b/), "main") > 0, "the rule covers some migration");
+  reapplies(db, arcMigrations, 0, "arc");
   db.close();
-  assert.ok(checked > 0, "the rule covers some migration");
+});
+
+test("with an empty arc list, opening a registry the main list made writes nothing to it", async (t) => {
+  const path = join(await tempDir("nexus-schema-", t), "registry.db");
+  const made = new DatabaseSync(path);
+  made.exec("PRAGMA journal_mode = WAL");
+  mainRegistry(made).close();
+  const before = readFileSync(path);
+  const db = new DatabaseSync(path);
+  const seen = { snapshot: snapshot(db), version: userVersion(db) };
+  migrate(db, { main: migrations, arc: [] });
+  assert.deepEqual({ snapshot: snapshot(db), version: userVersion(db) }, seen);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'arc_schema'").get()!.n, 0, "no arc_schema table");
+  db.close();
+  assert.deepEqual(readFileSync(path), before, "the file is byte for byte the same");
+});
+
+test("a registry that applied an arc migration takes a later main migration, and only that one runs", () => {
+  const db = mainRegistry();
+  migrate(db, { main: migrations, arc: [arcTable, arcUpdate] });
+  assert.equal(arcVersion(db), 2);
+  db.exec("UPDATE arc_people SET role = 'engineer'");
+  migrate(db, { main: [...migrations, mainLater], arc: [arcTable, arcUpdate] });
+  assert.equal(userVersion(db), migrations.length + 1);
+  assert.equal(arcVersion(db), 2);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'main_later'").get()!.n, 1, "the new main migration ran");
+  assert.equal(db.prepare("SELECT role FROM arc_people").get()!.role, "engineer", "the arc's update did not run again");
+  db.close();
+});
+
+test("a registry at the main list's end takes a later arc migration, and only that one runs", () => {
+  const db = mainRegistry();
+  migrate(db, { main: migrations, arc: [arcTable] });
+  assert.equal(arcVersion(db), 1);
+  db.exec("DELETE FROM arc_people");
+  migrate(db, { main: migrations, arc: [arcTable, arcUpdate] });
+  assert.equal(userVersion(db), migrations.length);
+  assert.equal(arcVersion(db), 2);
+  assert.deepEqual(db.prepare("SELECT * FROM arc_people").all(), [], "the arc's first migration did not run again");
+  db.close();
+});
+
+test("a registry ahead of either list is refused, and nothing is written first", () => {
+  const ahead = mainRegistry();
+  ahead.exec(`PRAGMA user_version = ${migrations.length + 1}`);
+  assert.throws(() => migrate(ahead, { main: migrations, arc: [arcTable] }), { message: `the registry is at schema version ${migrations.length + 1}, newer than this control plane's ${migrations.length}` });
+  assert.equal(ahead.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'arc_schema'").get()!.n, 0);
+  ahead.close();
+  const arcAhead = mainRegistry(new DatabaseSync(":memory:"), migrations.slice(0, -1));
+  migrate(arcAhead, { main: migrations.slice(0, -1), arc: [arcTable, arcUpdate] });
+  assert.throws(() => migrate(arcAhead, { main: migrations, arc: [arcTable] }), { message: "the registry is at arc schema version 2, newer than this control plane's 1" });
+  assert.equal(userVersion(arcAhead), migrations.length - 1, "the main list's newer migration did not run");
+  arcAhead.close();
+});
+
+test("the arc's first migration gives every thread that came before it the operator as its owner", async (t) => {
+  const dir = await tempDir("nexus-owner-", t);
+  const path = join(dir, "registry.db");
+  const before = openRegistry(path);
+  const old = addThread(seedRegistry(before), { thread: { owner: "someone@example.com" as Person } });
+  before.close();
+  rewindTo(path, migrations.length);
+  const rewound = new DatabaseSync(path);
+  assert.equal(rewound.prepare("SELECT count(*) AS n FROM pragma_table_info('threads') WHERE name = 'owner'").get()!.n, 0, "a registry from before the arc has no owner");
+  rewound.close();
+  const after = openRegistry(path);
+  t.after(() => after.close());
+  assert.equal(after.threads.thread(old.id)?.owner, operator);
+});
+
+test("the arc's owner migration sums each day's usage by the owner of each call's thread, and a call no longer recorded under the operator", async (t) => {
+  const path = join(await tempDir("nexus-usage-owner-", t), "registry.db");
+  const before = seedRegistry(openRegistry(path));
+  const alice = "alice@example.com" as Person;
+  const bob = "bob@example.com" as Person;
+  const call = (id: string, input: number) => ({ id, agent: "pi" as const, model: "gpt-6-astra", at: Date.UTC(2026, 10, 1), input, output: 1, cacheWrite: 0, cacheRead: 0 });
+  const [a, b, purged] = [alice, bob, bob].map((owner) => addThread(before, { thread: { owner } }).id) as [ThreadId, ThreadId, ThreadId];
+  before.usage.recordUsage(a, [call("a1", 10), call("a2", 20)]);
+  before.usage.recordUsage(b, [call("b1", 100)]);
+  before.usage.recordUsage(purged, [call("p1", 1000)]);
+  const total = before.usage.usageReport({ since: null }).total;
+  before.close();
+  const db = new DatabaseSync(path);
+  const owned = arcMigrations.findIndex((sql) => sql.includes("usage_days_owned"));
+  db.exec(`BEGIN; DELETE FROM usage_records WHERE thread = '${purged}';
+    CREATE TABLE usage_days_was (day TEXT NOT NULL, project TEXT NOT NULL, role TEXT NOT NULL, agent TEXT NOT NULL, model TEXT NOT NULL,
+      input INTEGER NOT NULL, output INTEGER NOT NULL, cache_write INTEGER NOT NULL, cache_read INTEGER NOT NULL, calls INTEGER NOT NULL,
+      PRIMARY KEY (day, project, role, agent, model)) STRICT;
+    INSERT INTO usage_days_was SELECT day, project, role, agent, model, sum(input), sum(output), sum(cache_write), sum(cache_read), sum(calls) FROM usage_days GROUP BY 1, 2, 3, 4, 5;
+    DROP TABLE usage_days; ALTER TABLE usage_days_was RENAME TO usage_days; ALTER TABLE pylons DROP COLUMN booted_at; UPDATE arc_schema SET version = ${owned}; COMMIT`);
+  db.close();
+  const after = openRegistry(path);
+  t.after(() => after.close());
+  const report = after.usage.usageReport({ since: null, by: ["owner"] });
+  assert.deepEqual(report.total, total, "the migration keeps every call's tokens");
+  assert.deepEqual(report.by.owner!.map((r) => [r.key, r.input, r.calls]), [[operator, 1000, 1], [bob, 100, 1], [alice, 30, 2]]);
+});
+
+test("the merge policy holds a change inside the arc list as irreversible, even one that names no table", async (t) => {
+  const dir = await tempDir("nexus-schema-diff-", t);
+  const declaration = "export const arcMigrations: Migrations = [\n";
+  const shipped = readFileSync(new URL("./schema.ts", import.meta.url), "utf8");
+  assert.ok(shipped.includes(declaration));
+  // The arc's own migrations name tables, which the diff's context would show, so the list starts empty here.
+  const source = shipped.slice(0, shipped.indexOf(declaration) + declaration.length) + shipped.slice(shipped.indexOf("\n];", shipped.indexOf(declaration)) + 1);
+  const withArc = (...entries: string[]) => source.replace(declaration, declaration + entries.join(""));
+  const first = "  `UPDATE threads SET title = title;`,\n";
+  const long = "  // A long one.\n  `UPDATE threads\n     SET title = title\n     WHERE 1;`,\n";
+  // git's own hunk header, which GitHub's patch carries too, is the nearest line before the hunk that starts a declaration.
+  const patch = (before: string, after: string) => {
+    writeFileSync(join(dir, "a.ts"), before);
+    writeFileSync(join(dir, "b.ts"), after);
+    try {
+      execFileSync("git", ["diff", "--no-index", "--no-color", "a.ts", "b.ts"], { cwd: dir, encoding: "utf8" });
+    } catch (err) {
+      const out = (err as { stdout: string }).stdout;
+      return out.slice(out.indexOf("@@"));
+    }
+    throw new Error("the files do not differ");
+  };
+  const review = testReview();
+  for (const [what, before, after] of [["the arc's first migration", source, withArc(first)], ["a migration after a long one", withArc(long), withArc(long, first)]] as const) {
+    const diff = patch(before, after);
+    assert.doesNotMatch(diff, /CREATE|ALTER|DROP/, what);
+    const codes = headHolds({ review, deploys: true, files: [{ path: "src/control/schema.ts", previous: null, patch: diff }] }).map((h) => h.code);
+    assert.ok(codes.includes("reserved-path:irreversible"), `${what} is held: ${diff.split("\n")[0]}`);
+  }
+});
+
+test("the arc's boot migration counts every pylon an install had as booted, so its thread keeps the idle rules", async (t) => {
+  const path = join(await tempDir("nexus-schema-boot-", t), "registry.db");
+  const before = openRegistry(path);
+  seedRegistry(before, { nodes: [testNode] });
+  const thread = addThread(before, { booted: false });
+  before.close();
+  const db = new DatabaseSync(path);
+  const boot = arcMigrations.findIndex((sql) => sql.includes("booted_at"));
+  db.exec(`BEGIN; ALTER TABLE pylons DROP COLUMN booted_at; UPDATE arc_schema SET version = ${boot}; COMMIT`);
+  db.close();
+  const after = openRegistry(path);
+  t.after(() => after.close());
+  assert.notEqual(after.threads.pylon(thread.pylonId)!.bootedAt, undefined);
+  assert.equal(after.threads.thread(thread.id)!.awaitingFirstBoot, undefined);
+});
+
+test("the lookups the arc's index migration serves read their indexes, with no sort, rather than whole tables", () => {
+  const db = new DatabaseSync(":memory:");
+  migrate(db);
+  // As thread-store.ts asks them, whose plans these were made for.
+  const plans = {
+    "SELECT t.* FROM thread_archives a CROSS JOIN threads t ON t.id = a.thread WHERE t.status = 'archived' AND a.usage_settled_at IS NULL ORDER BY a.archived_at, a.thread":
+      ["SCAN a USING INDEX thread_archives_unsettled", "SEARCH t USING INDEX sqlite_autoindex_threads_1 (id=?)"],
+    "SELECT * FROM pylons WHERE node = ? AND submitted IS NOT NULL AND json_extract(submitted, '$.job.kind') = 'spawn' ORDER BY id":
+      ["SEARCH pylons USING INDEX pylons_node_submitted (node=?)"],
+    "SELECT 1 FROM pylons WHERE node = ? AND submitted IS NOT NULL LIMIT 1": ["SEARCH pylons USING INDEX pylons_node_submitted (node=?)"],
+    "SELECT record FROM questions WHERE thread = ?": ["SEARCH questions USING INDEX questions_thread (thread=?)"],
+    "SELECT thread, seen_at FROM seen_marks WHERE person = ?": ["SEARCH seen_marks USING COVERING INDEX seen_marks_person (person=?)"],
+    "SELECT name FROM nodes WHERE tailnet_node_id = ?": ["SEARCH nodes USING INDEX nodes_tailnet_node_id (tailnet_node_id=?)"],
+  };
+  for (const [sql, plan] of Object.entries(plans)) assert.deepEqual(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((p) => p.detail), plan, sql);
+  db.close();
 });
 
 test("the lookups the index migration serves read their indexes, with no sort, rather than whole tables", () => {
@@ -46,4 +240,58 @@ test("the lookups the index migration serves read their indexes, with no sort, r
   };
   for (const [sql, plan] of Object.entries(plans)) assert.deepEqual(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((p) => p.detail), plan, sql);
   db.close();
+});
+
+test("main at 60, synced multiplayer at 60 with arc 6, and pre-sync multiplayer at 59 with arc 6 all upgrade cleanly and raise user_version past main", () => {
+  const preSyncMain = versionBefore(/CREATE INDEX IF NOT EXISTS questions_thread\b/);
+  const mainAtMerge = preSyncMain + 1;
+  const mainOnly = { main: migrations.slice(0, mainAtMerge), arc: [] as Migrations };
+
+  // Single-person install from main: user_version 60, no arc_schema table. Upgrading applies the arc migrations and
+  // raises user_version past main so a main control plane refuses the migrated registry instead of half-running on it.
+  const solo = mainRegistry(new DatabaseSync(":memory:"), mainOnly.main);
+  assert.equal(userVersion(solo), mainAtMerge);
+  assert.equal(solo.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'arc_schema'").get()!.n, 0);
+  migrate(solo);
+  assert.equal(userVersion(solo), migrations.length);
+  assert.equal(arcVersion(solo), arcMigrations.length);
+  assert.throws(
+    () => migrate(solo, mainOnly),
+    { message: `the registry is at schema version ${migrations.length}, newer than this control plane's ${mainAtMerge}` },
+    "an older main control plane refuses the migrated registry",
+  );
+  solo.close();
+
+  // Synced multiplayer install: user_version 60 plus arc 6. Raising user_version leaves tables, indexes, and rows intact.
+  const synced = new DatabaseSync(":memory:");
+  synced.exec("PRAGMA foreign_keys = ON");
+  migrate(synced, { main: mainOnly.main, arc: arcMigrations.slice(0, 6) });
+  assert.equal(userVersion(synced), mainAtMerge);
+  assert.equal(arcVersion(synced), 6);
+  const syncedBefore = snapshot(synced);
+  migrate(synced);
+  assert.equal(userVersion(synced), migrations.length);
+  assert.equal(arcVersion(synced), arcMigrations.length);
+  assert.deepEqual(snapshot(synced), syncedBefore, "raising user_version over synced arc 6 changes no tables or rows");
+  assert.throws(() => migrate(synced, mainOnly), { message: `the registry is at schema version ${migrations.length}, newer than this control plane's ${mainAtMerge}` });
+  synced.close();
+
+  // Pre-sync multiplayer install: user_version 59 plus arc 6. Entry 60's CREATE INDEX IF NOT EXISTS statements and the
+  // subsequent user_version bump both apply as no-ops alongside the arc's index migration.
+  const preSync = new DatabaseSync(":memory:");
+  preSync.exec("PRAGMA foreign_keys = ON");
+  migrate(preSync, { main: migrations.slice(0, preSyncMain), arc: arcMigrations.slice(0, 6) });
+  assert.equal(userVersion(preSync), preSyncMain);
+  assert.equal(arcVersion(preSync), 6);
+  const preSyncBefore = snapshot(preSync);
+  migrate(preSync, { main: mainOnly.main, arc: arcMigrations.slice(0, 6) });
+  assert.equal(userVersion(preSync), mainAtMerge);
+  assert.equal(arcVersion(preSync), 6);
+  assert.deepEqual(snapshot(preSync), preSyncBefore, "entry 60 over arc 6 is a no-op");
+  migrate(preSync);
+  assert.equal(userVersion(preSync), migrations.length);
+  assert.equal(arcVersion(preSync), arcMigrations.length);
+  assert.deepEqual(snapshot(preSync), preSyncBefore, "upgrading pre-sync 59 plus arc 6 to head changes no tables or rows");
+  assert.throws(() => migrate(preSync, mainOnly), { message: `the registry is at schema version ${migrations.length}, newer than this control plane's ${mainAtMerge}` });
+  preSync.close();
 });

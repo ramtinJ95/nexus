@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { fullCommit } from "../protocol/deploy.ts";
 import { inlinePromptChars, maxOpenPromptChars, maxPromptChars as maxPersonPromptChars } from "../protocol/commands.ts";
 import type { HarnessHost } from "./harness/host.ts";
-import { chooseTemplate, setupHashOf, type ProjectMirror, type SetupInputs, type ThreadSetup } from "./templates.ts";
-import { bootSecrets, effectiveAllowedHosts, gitIdentityOf, hasRemote, withHttpsHosts, type Project, type RemoteProject } from "./project.ts";
+import { chooseTemplate, setupHashOf, templateAuth, type ProjectMirror, type SetupInputs, type ThreadSetup } from "./templates.ts";
+import { bootSecrets, effectiveAllowedHosts, gitIdentityOf, hasRemote, withHttpsHosts, type OwnerReach, type Project, type RemoteProject } from "./project.ts";
 import type { PylonOverlay } from "./overlay.ts";
-import { liveHashOf, minPylonMemoryGiB, minPylonMemoryReason, type BootInputs, type RepoInit } from "../protocol/spawn.ts";
-import { newThreadId, pylonIdOf, type ImageId, type NodeName, type ProjectId, type TemplateId } from "../ids.ts";
+import { liveHashOf, minPylonMemoryGiB, minPylonMemoryReason, type BootInputs, type Checkout, type OwnerSetup, type RepoInit } from "../protocol/spawn.ts";
+import { newThreadId, pylonIdOf, type ImageId, type NodeName, type Person, type ProjectId, type TemplateId } from "../ids.ts";
 import { newPylonRecord, type PylonRecord } from "./tick.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import { memoryShort, namedDiskShort, placeAuto, placeNear } from "./placement.ts";
@@ -16,47 +16,75 @@ import { pylonLive } from "./live.ts";
 import type { Registry } from "./registry.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
+import { pylonAgentsOnly, solo, type People } from "./people.ts";
+import type { OwnerLogins } from "./owner-logins.ts";
+import type { BundleDelivery, FrozenBundle, FrozenSetup, SetupStore } from "./setups.ts";
 
-type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement">;
+type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles">;
 
 /** A start's request ID with a hash of what it asks for, so a repeat of the ID with another body is told apart. */
 export const startKey = (requestId: string, fields: unknown): StartKey => ({ requestId, body: createHash("sha256").update(JSON.stringify(fields)).digest("hex") });
 
-/** The skill a Claude worker's first prompt runs, put in front unless the thread is a reviewer or the prompt already starts with it. */
-const claudeSkill = "/poteto-mode";
-const startsWithSkill = new RegExp(`^${claudeSkill}(?:\\s|$)`);
-const claudePromptOf = ({ request, role }: Pick<Start, "request" | "role">) =>
-  request.claude === undefined || role === "reviewer" || startsWithSkill.test(request.claude) ? request.claude : `${claudeSkill} ${request.claude}`;
+/** Puts the owner's configured Claude first-prompt prefix in front unless none is set, the thread is a reviewer, or the prompt already starts with it. */
+export function claudePromptOf({ request, role }: Pick<Start, "request" | "role">, prefix: string | null): string | undefined {
+  if (request.claude === undefined || prefix === null || role === "reviewer") return request.claude;
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escaped}(?:\\s|$)`).test(request.claude) ? request.claude : `${prefix} ${request.claude}`;
+}
+
+/** Checks that a Claude worker's first prompt fits, with its optional prefix and the project's standing rules. */
+function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "role">, claudePrompt: string | undefined, prefix: string | null, rules: ReturnType<typeof standingRulesFor>) {
+  if (claudePrompt === undefined) return;
+  // A reviewer's first request carries the pull request's description and the builder's brief, which Nexus does not
+  // bound, so it may be as long as an open session takes. The probe hands one past the command line's room in a file.
+  const maxPromptChars = start.role === "reviewer" ? maxOpenPromptChars : maxPersonPromptChars;
+  const added = prefix !== null && claudePrompt !== start.request.claude ? ` including ${prefix}` : "";
+  if (claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `Claude prompt${added} exceeds ${maxPromptChars} characters`, "too-long");
+  if (withStandingRules(claudePrompt, rules).length > maxPromptChars) {
+    throw new Refusal("invalid", `Claude prompt${added} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
+  }
+}
+
+/** A check or verify thread runs commands in its pylon and has no agent, so only another role's start talks to one. */
+const hasConversation = (role: Start["role"]): role is Exclude<Start["role"], "check" | "verify"> => role !== "check" && role !== "verify";
+
+/** What a pylon keeps for life of its owner's setup as their start read it: the files and the bundle's ID and sha256, or nothing when they synced neither. */
+function ownerSetupOf(owner: Person, setup: FrozenSetup | null): Pick<BootInputs, "ownerSetup"> {
+  if (setup === null || (setup.files.length === 0 && setup.bundle === null)) return {};
+  return { ownerSetup: { person: owner, files: setup.files, ...setup.bundle === null ? {} : { bundle: { id: setup.bundle.id, sha256: setup.bundle.sha256 } } } };
+}
+
+/** What a shared install's refusal of a start on the Nexus agent names, by the thread's role. */
+const harnessStarts = {
+  builder: "A start must name a pylon agent, and a message brief is the Nexus agent's first message",
+  planning: "A planning thread runs on the Nexus agent, so it cannot start",
+  reviewer: "A reviewer on the Nexus agent cannot start",
+} as const;
 
 /** The inputs placement weighs, shared by a start and the read-only project preview. */
-export function placementNeed(project: Project, request: Pick<StartRequest, "branch" | "commit" | "resources">, image: BootInputs["image"], dotfiles: PylonOverlay["dotfiles"]) {
+export function placementNeed(project: Project, request: Pick<StartRequest, "branch" | "commit" | "resources">, image: BootInputs["image"], dotfiles: PylonOverlay["dotfiles"], owner?: OwnerReach, ownerSetup?: OwnerSetup) {
   const branch = request.branch ?? project.defaultBranch;
   const repo: RepoInit = hasRemote(project)
     ? { kind: "clone", url: project.repoUrl, checkout: { branch, commit: request.commit ?? `origin/${branch}` } }
     : { kind: "empty", branch };
-  return { image, resources: resourcesOf(request.resources, project), network: bootNetwork(project, dotfiles?.repo), repo, dotfiles };
+  return { image, resources: resourcesOf(request.resources, project), network: { ...bootNetwork(project, dotfiles?.repo, owner), defaultBranch: project.defaultBranch }, repo, dotfiles, ...ownerSetup === undefined ? {} : { ownerSetup } };
 }
 
 /**
  * What a start refuses before it places anything, which a queued start is checked against when it is queued too. A
- * Claude prompt must fit the pylon's open-session prompt, its project's standing rules included.
+ * Claude prompt must fit the pylon's open-session prompt, its project's standing rules included. On a shared install a
+ * thread with a conversation must run a pylon agent, since the harness would run it on the install's one model login.
  */
-export function checkStart(registry: ThreadsRegistry, start: Pick<Start, "request" | "role">): Project {
+export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, prefix: string | null = null): Project {
   const { request } = start;
-  const claudePrompt = claudePromptOf(start);
-  // A reviewer's first request carries the pull request's description and the builder's brief, which Nexus does not
-  // bound, so it may be as long as an open session takes. The probe hands one past the command line's room in a file.
-  const maxPromptChars = start.role === "reviewer" ? maxOpenPromptChars : maxPersonPromptChars;
-  if (claudePrompt !== undefined && claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `Claude prompt${claudePrompt.startsWith(claudeSkill) ? ` including ${claudeSkill}` : ""} exceeds ${maxPromptChars} characters`);
+  if (people.shared && request.claude === undefined && hasConversation(start.role)) throw pylonAgentsOnly(harnessStarts[start.role]);
+  const claudePrompt = claudePromptOf(start, prefix);
   const project = registry.projects.project(request.project as ProjectId);
   if (project === undefined) throw new Refusal("missing", `no project ${request.project}`);
   if (project.removed !== undefined) throw new Refusal("conflict", `project ${project.id} is removed; its history is read-only`);
   const { memoryGiB } = resourcesOf(request.resources, project);
   if (memoryGiB < minPylonMemoryGiB) throw new Refusal("invalid", `the pylon would get ${memoryGiB} GiB, but ${minPylonMemoryReason}`);
-  const rules = standingRulesFor(project, start);
-  if (claudePrompt !== undefined && withStandingRules(claudePrompt, rules).length > maxPromptChars) {
-    throw new Refusal("invalid", `Claude prompt${claudePrompt.startsWith(claudeSkill) ? ` including ${claudeSkill}` : ""} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
-  }
+  checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start));
   if (request.node !== undefined && request.node !== "auto" && registry.nodes.node(request.node as NodeName) === undefined) throw new Refusal("invalid", `no node ${request.node}`);
   if (!hasRemote(project) && request.commit !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, so it has no commit to check out`);
   return project;
@@ -69,18 +97,31 @@ export const resourcesOf = (size: StartRequest["resources"], project: Pick<Proje
 });
 
 /**
- * The network a pylon boots with: its project's hosts and secrets. Every boot pulls the dotfiles through the
+ * The network a pylon boots with: its project's hosts and secrets, and with `owner` its owner's logins and own secrets
+ * in place of the project's grants of those names, and its owner's own hosts. Every boot pulls the dotfiles through the
  * allowlist. A template build pulls none, so their host stays out of the setup hash.
  */
-export const bootNetwork = (project: Project, dotfilesRepo: string | undefined): BootInputs["network"] => ({
-  allowedHosts: withHttpsHosts(effectiveAllowedHosts(project), dotfilesRepo === undefined ? [] : [dotfilesRepo]), secrets: bootSecrets(project),
-});
+export function bootNetwork(project: Project, dotfilesRepo: string | undefined, owner?: OwnerReach): BootInputs["network"] {
+  const secrets = bootSecrets(project, owner);
+  const hosts = owner === undefined ? effectiveAllowedHosts(project) : [...effectiveAllowedHosts(project), ...owner.hosts, ...secrets.flatMap((grant) => grant.hosts)];
+  return { allowedHosts: withHttpsHosts(hosts, dotfilesRepo === undefined ? [] : [dotfilesRepo]), secrets };
+}
 
-/** What the mirror read for the thread's ref, or why the thread boots fresh without a template. */
-type SetupRead = { project: RemoteProject; inputs: SetupInputs } | { fresh: string };
+/**
+ * What the mirror read for the thread's ref, or why the thread boots fresh without a template. `build` is the checkout
+ * a template build of this setup runs at, the thread's own commit when absent.
+ */
+type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout } | { fresh: string };
 
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void }) {
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake } = options;
+/**
+ * `owners` gives a shared install's starts their owner's logins and git identity, and must be given with a shared
+ * `people`. A solo install boots with the project's grants, the node's values and the configured git identity, while
+ * reading the operator's synced setup from `setups` and putting its bundle through `bundles`.
+ */
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined }) {
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, owners, setups, bundles = owners, githubApp = false } = options;
+  if (people.shared && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
+  const auth = templateAuth(people.shared, githubApp);
 
   /** A branch the start names and the remote does not have refuses the start, since the pylon's checkout of it would fail. */
   async function readSetup(project: Project, request: StartRequest, branch: string): Promise<SetupRead> {
@@ -100,6 +141,26 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
   }
 
   /**
+   * On a shared install a template is built only at the default branch's head, so the only code that runs on a disk
+   * another person's pylon boots from is merged code. A thread whose setup differs from the default branch's boots fresh.
+   * Templates built before the install was shared are passed by, since their build may have run any branch.
+   */
+  async function sharedBuild(project: Project, read: SetupRead, request: StartRequest, branch: string, headRead: Promise<SetupInputs | null> | null): Promise<SetupRead> {
+    if (!people.shared || "fresh" in read) return read;
+    const { defaultBranch } = project;
+    if (branch === defaultBranch && request.commit === undefined) return { ...read, build: { branch, commit: read.inputs.commit } };
+    let head: SetupInputs | null;
+    try {
+      head = await (headRead ?? mirror.setupInputs(read.project, { branch: defaultBranch }));
+    } catch (err) {
+      return { fresh: `the control plane could not read .nexus/setup at ${defaultBranch}, the only branch a template is built from on a shared install: ${(err as Error).message}` };
+    }
+    if (head === null) return { fresh: `the remote has no branch ${defaultBranch}, the only branch a template is built from on a shared install` };
+    if (setupHashOf(read.project, head, auth) !== setupHashOf(read.project, read.inputs, auth)) return { fresh: `its setup differs from ${defaultBranch}'s, and on a shared install a template is built only from ${defaultBranch}` };
+    return { ...read, build: { branch: defaultBranch, commit: head.commit } };
+  }
+
+  /**
    * The pylon boots from a template of its setup that its node holds, or fresh. A template boot checks out the commit
    * the setup was read at, so a branch that moved since cannot give the pylon a .nexus/setup its template did not run.
    * A build this start asks for is recorded here, synchronously with the choice, so a concurrent start of the same
@@ -111,8 +172,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     });
     if ("fresh" in read) return fresh(read.fresh);
     const { project: remote, inputs } = read;
-    const key = { project: remote.id, image, setupHash: setupHashOf(remote, inputs) };
-    const choice = chooseTemplate(remote, key, { branch, commit: inputs.commit }, registry.images.templates(remote.id), node, registry.nodes.node(node)?.observation?.artifacts ?? [], now);
+    const key = { project: remote.id, image, setupHash: setupHashOf(remote, inputs, auth) };
+    const templates = registry.images.templates(remote.id).filter((t) => !people.shared || t.state === "failed" || t.defaultHead === true);
+    const choice = chooseTemplate(remote, key, read.build ?? { branch, commit: inputs.commit }, templates, node, registry.nodes.node(node)?.observation?.artifacts ?? [], now, auth);
     switch (choice.kind) {
       case "reuse": return {
         setup: { how: "template", template: choice.template, builtAt: choice.builtAt, commit: inputs.commit },
@@ -120,33 +182,68 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         repo: { kind: "clone", url: remote.repoUrl, checkout: { branch, commit: inputs.commit } },
       };
       case "build":
-        registry.images.saveTemplate({ id: choice.template, key, state: "building", on: choice.on, inputs: choice.inputs, submitted: null });
+        registry.images.saveTemplate({ id: choice.template, key, state: "building", on: choice.on, inputs: choice.inputs, submitted: null, ...people.shared ? { defaultHead: true as const } : {}, ...choice.githubApp ? { githubApp: true as const } : {} });
         return fresh(`no template of this setup is on ${node} yet`, choice.template);
       case "wait": return fresh(`template ${choice.template} of this setup is still building on ${node}`, choice.template);
       case "fresh": return fresh(choice.reason);
     }
   }
 
+  /**
+   * The read of the default branch's head that sharedBuild will make for this start, begun beside readSetup's read of
+   * the thread's own ref, or null when sharedBuild needs no such read. Settles even when no one awaits it.
+   */
+  function headReadFor(project: Project, request: StartRequest, branch: string): Promise<SetupInputs | null> | null {
+    if (!people.shared || !hasRemote(project) || (branch === project.defaultBranch && request.commit === undefined)) return null;
+    if (request.commit !== undefined && !fullCommit.test(request.commit)) return null;
+    const read = mirror.setupInputs(project, { branch: project.defaultBranch });
+    read.catch(() => {});
+    return read;
+  }
+
+  /**
+   * Whether `node` holds `bundle` for good: it is online and listed the bundle in its last snapshot, and a pylon there
+   * whose thread is not deleted names it. An offline node's snapshot is stale, and its bundle may have gone meanwhile. The start that saved that pylon put the bundle under the node's bundle gate, which held the
+   * probe against any drop in flight, and a cleanup drops no bundle a pylon names, so no drop sent before or since
+   * removes it. Called under the node's bundle gate.
+   */
+  function bundleHeld(node: NodeName, bundle: FrozenBundle): boolean {
+    const record = registry.nodes.node(node);
+    if (record?.state !== "online" || record.observation?.artifacts.includes(bundle.id) !== true) return false;
+    return registry.threads.pylonsWithStatusOn(node).some(({ pylon, status }) => status !== "deleted"
+      && pylon.boot.ownerSetup?.bundle?.id === bundle.id && pylon.boot.ownerSetup.bundle.sha256 === bundle.sha256);
+  }
+
   /** The conversation is created before the registry row, as HarnessHost.startThread requires. */
   return async function startThread(start: Start): Promise<Thread> {
-    const { request, caller, role, queued, key } = start;
-    const project = checkStart(registry, start);
+    const { request, caller, owner, role, queued, key } = start;
+    checkStart(registry, start, people);
+    // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
+    const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
+    const ownerSetup = ownerLogins?.setup ?? (setups === undefined ? null : await setups.frozen(owner));
+    const prefix = ownerSetup?.claudePromptPrefix ?? null;
+    // Re-check synchronously after reading logins/setup so a project removal or edit during the await is observed before
+    // placing the pylon and reserving the project.
+    const project = checkStart(registry, start, people, prefix);
     // Decided once from the project as read now, so the thread records the rules its first message carries.
     const rules = standingRulesFor(project, start);
-    const prompt = claudePromptOf(start);
+    const prompt = claudePromptOf(start, prefix);
     const claudePrompt = prompt === undefined ? undefined : withStandingRules(prompt, rules);
     const named = request.node !== undefined && request.node !== "auto";
     const image = registry.images.currentImage();
     if (image === null) throw new Refusal("conflict", "no image is current yet, so a pylon has nothing to boot");
     const branch = request.branch ?? project.defaultBranch;
+    const bootOwnerSetup = ownerSetupOf(owner, ownerSetup);
     // The repository as a fresh boot makes it. setUp pins a template boot's commit, and the pylon's boot freezes either.
-    const need = placementNeed(project, request, image, dotfiles);
+    const need = placementNeed(project, request, image, dotfiles, ownerLogins?.reach, bootOwnerSetup.ownerSetup);
     const { repo: freshRepo, network, resources } = need;
     const id = queued ?? start.id ?? newThreadId();
     const pylonId = pylonIdOf(id);
+    // On a shared install a start no node has room for now waits in its node's line, a review's beside its builder too.
+    const waits = people.shared;
     const placement: Placement = named ? { how: "named", node: request.node as NodeName }
-      : request.node === "auto" || (request.near === undefined && project.defaultNode === "auto") ? placeAuto(registry, need)
-      : request.near !== undefined ? placeNear(registry, need, request.near, request.ifRoom === true)
+      : request.node === "auto" || (request.near === undefined && project.defaultNode === "auto") ? placeAuto(registry, need, waits)
+      : request.near !== undefined ? placeNear(registry, need, request.near, request.ifRoom === true, waits)
       : { how: "default", node: project.defaultNode as NodeName };
     const { node } = placement;
     // An older probe refuses a first prompt past the command line's room, and its worker would stay failed, so the start
@@ -157,29 +254,58 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can start a Claude session with a first prompt of ${claudePrompt.length} characters is unknown`)
         : new Refusal("conflict", `${node}'s probe cannot start a Claude session with a first prompt of ${claudePrompt.length} characters, over the ${inlinePromptChars} its command line takes, so it needs this release of Nexus on its probe`, "probe-too-old");
     }
+    if (people.shared && observed?.ownerGrants !== true) {
+      throw observed == null
+        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it keeps an owner's logins from its secret file is unknown`)
+        : new Refusal("conflict", `${node}'s probe would boot an owner's logins from its secret file when it was not handed them, so on a shared install it needs this release of Nexus on its probe`, "probe-too-old");
+    }
+    // `ownerGrants` rules out pre-merge `main` probes, and `initialLaunch` reached `multiplayer` in #774 (after
+    // setup-file application landed in #736), so requiring both guarantees the probe applies synced setup files.
+    if ((bootOwnerSetup.ownerSetup?.files.length ?? 0) > 0 && (observed?.ownerGrants !== true || observed?.initialLaunch !== true)) {
+      throw observed == null
+        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can apply ${owner}'s synced setup files is unknown`)
+        : new Refusal("conflict", `${node}'s probe cannot apply ${owner}'s synced setup files, so it needs this release of Nexus on its probe`, "probe-too-old");
+    }
     // `auto` passes such a node by, and a review's start beside its builder goes there all the same.
     const short = named || placement.how === "default" ? namedDiskShort(registry, node, resources) : null;
     if (short !== null) throw new Refusal("conflict", `${node} ${short}`);
     // A start beside a node that no node had room for is placed there only when no node could ever take it.
     const tight = placement.how !== "auto" ? memoryShort(registry, node, need) : null;
-    if (tight !== null) throw tight.frees ? new NoRoom("conflict", `${node} ${tight.why}`) : new Refusal("conflict", `${node} ${tight.why}`);
+    if (tight !== null && !(tight.frees && waits)) throw tight.frees ? new NoRoom("conflict", `${node} ${tight.why}`) : new Refusal("conflict", `${node} ${tight.why}`);
     const release = registry.placement.reserve(pylonId, node, resources);
     const releaseProject = registry.projects.reserveStart(project.id);
+    let releaseBundles = () => {};
+    // A handoff of the owner's values this start began, which the probe is asked to forget should the start fail.
+    let handoff: Promise<void> | null = null;
+    let saved = false;
     try {
       // A template's disk is its project's size, and a pylon's disk size is fixed once it exists.
       const disk: SetupRead | null = resources.diskGiB === project.resources.diskGiB ? null
         : { fresh: `the start asked for a ${resources.diskGiB} GiB disk, and this project's templates have ${project.resources.diskGiB} GiB` };
+      const bundle = ownerSetup?.bundle ?? null;
+      if (bundle !== null && bundles === undefined) throw new Error("a start with a setup bundle needs a bundle delivery");
+      if (bundle !== null) releaseBundles = await registry.bundles.hold(node);
+      // The bundle put, the reads of the setup and the handoff run side by side, and all of them before the conversation
+      // exists, so a node that cannot take the owner's bundle refuses the start first. A put of a start refused later
+      // leaves the bundle on the node, where it is only content another start may use. The cleanup drops no bundle on the
+      // node from the put until the pylon's row names it. A node that holds the bundle for good is not sent it again.
+      const put = bundle === null || bundleHeld(node, bundle) ? null : bundles!.putBundle(node, owner, bundle);
       // Another disk uses no template, but still waits on the read of a branch the start names, since the read is what
       // refuses one the remote does not have.
-      const fetched = disk === null || request.branch !== undefined ? await readSetup(project, request, branch) : null;
-      const read: SetupRead = disk ?? fetched!;
+      const reads = disk === null || request.branch !== undefined;
+      const headRead = disk === null && reads ? headReadFor(project, request, branch) : null;
+      const setupRead = reads ? readSetup(project, request, branch) : null;
+      // Before the pylon's row exists, so no pass of the loop spawns it first. One that fails is handed on the node's next snapshot.
+      if (ownerLogins !== null) handoff = owners!.hand(node, pylonId, owner, ownerLogins.owned);
+      const [fetched] = await Promise.all([setupRead, put, handoff]);
+      const read: SetupRead = disk ?? await sharedBuild(project, fetched!, request, branch, headRead);
 
-      const conversationId = request.claude === undefined && role !== "check" && role !== "verify" ? await harness.startThread({ threadId: id, pylonId }) : null;
+      const conversationId = request.claude === undefined && hasConversation(role) ? await harness.startThread({ threadId: id, pylonId }) : null;
       const now = registry.now();
       const { setup, firstBoot, repo } = setUp(project, read, freshRepo, image, branch, node, now);
-      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: gitIdentityOf(project, gitIdentity), network, repo, dotfiles };
+      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: ownerLogins?.identity ?? gitIdentityOf(project, gitIdentity), network, ...ownerLogins === null ? {} : { ownerHosts: ownerLogins.reach.hosts }, ...bootOwnerSetup, repo, dotfiles };
       const t: Thread = {
-        id, title: request.title, project: project.id, pylonId, status: "active", conversationId: conversationId === null ? null : String(conversationId), startedBy: caller, createdAt: now,
+        id, title: request.title, project: project.id, pylonId, status: "active", conversationId: conversationId === null ? null : String(conversationId), startedBy: caller, owner, createdAt: now,
         // Starting a thread is human activity, so its pylon is wanted at once.
         agentTurnRunning: false, working: false, lastAgentActivityAt: 0, lastHumanActivityAt: now, seenAt: null, lastReplyAt: null, placement, setup,
         ...rules?.carriedBy == null ? {} : { standingRulesRevision: rules.revision },
@@ -194,12 +320,18 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         liveHash: liveHashOf(live),
       });
       registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model } }, queued: queued !== undefined, key });
+      saved = true;
       wake(node);
-      return t;
+      // As the registry reads it back: its pylon has not booted yet.
+      return { ...t, awaitingFirstBoot: true };
     } finally {
       // Once the pylon's row exists, placement counts it from there.
       release();
       releaseProject();
+      releaseBundles();
+      // Once the handoff has settled, so the probe forgets what it sent rather than receive it after, and before the start
+      // settles, so a retry of a queued start, which reuses its pylon ID, never hands values this forget would drop.
+      if (!saved && handoff !== null) await handoff.catch(() => {}).then(() => owners!.forget(node, pylonId));
     }
   };
 }

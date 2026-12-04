@@ -1,0 +1,104 @@
+{
+  "slice": "mp-35",
+  "box": "mp-35 Perf: boot on the verify stack, base against head. The stack's project is public, so this shows only that the change costs a boot nothing there.",
+  "probe": "NEXUS_VERIFY_PEOPLE=1 node scripts/mp-probe.ts boot, each side from its own worktree, with NEXUS_VERIFY_BASE=nexus-verify-base:pylon",
+  "machine": "Nexus pylon pylon-th-3d1e2f0edd99 on node rj-firebat, 4 CPU, 7.8 GiB, no /dev/kvm, Docker in the pylon started as .nexus/verify starts it",
+  "shared": "Both sides run with people. The stack's project grants no GH_TOKEN and its template builds on the Docker backend, which gives a build no secret, so the timed boot takes the same path at head as at base. The VM backend's build, which the slice changes, does not run here.",
+  "order": "alternating, base first",
+  "boot": {
+    "limit": "none named. The box asks only whether the change costs a boot anything on the stack",
+    "baseMedianMs": 2634.3,
+    "headMedianMs": 2637,
+    "baseRangeMs": [
+      2608.4,
+      2890.5
+    ],
+    "headRangeMs": [
+      2620.7,
+      2654.4
+    ],
+    "verdict": "head median +0.1% against base median, inside base range",
+    "runs": [
+      {
+        "order": 1,
+        "side": "base",
+        "revision": "68a4c059",
+        "bootMs": 2608.4,
+        "template": "tpl-164c359e7ff4",
+        "failed": 0
+      },
+      {
+        "order": 2,
+        "side": "head",
+        "revision": "c66ab0a5",
+        "bootMs": 2654.4,
+        "template": "tpl-714307a02c89",
+        "failed": 0
+      },
+      {
+        "order": 3,
+        "side": "base",
+        "revision": "68a4c059",
+        "bootMs": 2890.5,
+        "template": "tpl-f16807caf943",
+        "failed": 0
+      },
+      {
+        "order": 4,
+        "side": "head",
+        "revision": "c66ab0a5",
+        "bootMs": 2641.6,
+        "template": "tpl-3b8a6bba82b3",
+        "failed": 0
+      },
+      {
+        "order": 5,
+        "side": "base",
+        "revision": "68a4c059",
+        "bootMs": 2617.2,
+        "template": "tpl-8e0d68827b4c",
+        "failed": 0
+      },
+      {
+        "order": 6,
+        "side": "head",
+        "revision": "c66ab0a5",
+        "bootMs": 2620.7,
+        "template": "tpl-ce252de7cf15",
+        "failed": 0
+      },
+      {
+        "order": 7,
+        "side": "base",
+        "revision": "68a4c059",
+        "bootMs": 2634.3,
+        "template": "tpl-c7302c334ffb",
+        "failed": 0
+      },
+      {
+        "order": 8,
+        "side": "head",
+        "revision": "c66ab0a5",
+        "bootMs": 2625.5,
+        "template": "tpl-1fe57f88b3c1",
+        "failed": 0
+      },
+      {
+        "order": 9,
+        "side": "base",
+        "revision": "68a4c059",
+        "bootMs": 2647.7,
+        "template": "tpl-90c7aae45920",
+        "failed": 0
+      },
+      {
+        "order": 10,
+        "side": "head",
+        "revision": "c66ab0a5",
+        "bootMs": 2637,
+        "template": "tpl-632c869f82b6",
+        "failed": 0
+      }
+    ]
+  }
+}

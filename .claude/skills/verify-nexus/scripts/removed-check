@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# The live box of docs/multiplayer-plan.md's mp-30. On the stack started with people, alice and bob each sign in with
+# made-up tokens and start a thread, and the probe holds bob's values for his pylon. Then the stack does what
+# deploy/install.sh --remove-person bob does: bob's stored logins go and the control plane starts again on people
+# without him, while the probe and the pylons run on. It passes when, within 60 seconds of that restart, bob's pylon is
+# paused, alice's `nexus show` of his thread says his login left people, the probe says it holds no value for his pylon,
+# alice's thread still runs, and her unarchive of his thread is refused saying why. Exits 0 only if every step held.
+set -euo pipefail
+V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
+base="$(cd "$(dirname "$0")/../../../.." && pwd)/.verify/nexus"
+fail() { echo "removed check: $*" >&2; exit 1; }
+as() { [ "$1" = bob ] && echo "--as bob" || true; }
+
+trap '"$V" down >&2 || true' EXIT
+NEXUS_VERIFY_PEOPLE=1 "$V" up
+run=$(cat "$base/current")
+log="$base/runs/$run/stack.log"
+pid=$(jq -r .pid "$base/runs/$run/state.json")
+
+val() { eval "printf '%s' \"\${${1}_${2}}\""; }
+for who in alice bob; do
+  # shellcheck disable=SC2046
+  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "rc-login-claude-$who" $(as "$who") -- login claude >/dev/null
+  # shellcheck disable=SC2046
+  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "rc-login-github-$who" $(as "$who") -- login github >/dev/null
+  # shellcheck disable=SC2046
+  tid=$("$V" cli "rc-start-$who" $(as "$who") -- start --project spoon --claude "removed check: $who's" --json | jq -r .id)
+  eval "thread_$who=\$tid"
+  echo "$who started $(val thread "$who")"
+done
+bob_pylon="pylon-$thread_bob"
+
+state() { "$V" cli "rc-$1-$2" -- show "$(val thread "$2")" --json 2>/dev/null | jq -r "$3" || true; }
+for who in alice bob; do
+  s=""
+  for _ in $(seq 150); do s=$(state running "$who" .pylon.actualState); [ "$s" = running ] && break; sleep 2; done
+  [ "$s" = running ] || fail "$who's pylon is $s, not running"
+done
+grep -q "probe: holds GH_TOKEN for $bob_pylon" "$log" || fail "the probe never held bob's GitHub token for $bob_pylon"
+echo "both pylons run, and the probe holds bob's values for $bob_pylon"
+
+kill -USR2 "$pid"
+signalled=$(date +%s)
+for _ in $(seq 60); do grep -q "control plane: restarted on people without bob" "$log" && break; sleep 1; done
+grep -q "control plane: restarted on people without bob" "$log" || fail "the control plane did not restart without bob"
+grep "control plane: deleted bob@example.com's stored logins" "$log" >/dev/null || fail "bob's stored logins were not deleted"
+echo "the control plane restarted on people without bob, $(( $(date +%s) - signalled )) s after the signal"
+
+archived="" pylon="" said="" dropped=""
+while [ $(( $(date +%s) - signalled )) -le 60 ]; do
+  shown=$("$V" cli rc-show-bob -- show "$thread_bob" --json 2>/dev/null || true)
+  archived=$(jq -r '.thread.status // empty' <<< "$shown" 2>/dev/null || true)
+  pylon=$(jq -r '.pylon.actualState // empty' <<< "$shown" 2>/dev/null || true)
+  said=$(jq -r '.said.ownerLeft // empty' <<< "$shown" 2>/dev/null || true)
+  dropped=$(grep -c "probe: holds no value for $bob_pylon" "$log" || true)
+  [ "$archived" = archived ] && [ "$pylon" = paused ] && [ -n "$said" ] && [ "$dropped" != 0 ] && break
+  sleep 2
+done
+took=$(( $(date +%s) - signalled ))
+echo "after ${took} s: bob's thread is ${archived:-unread}, his pylon ${pylon:-unread}, the probe's drops for $bob_pylon: ${dropped:-0}"
+[ "$archived" = archived ] || fail "bob's thread is ${archived:-unread} after ${took} s, not archived"
+[ "$pylon" = paused ] || fail "bob's pylon is ${pylon:-unread} after ${took} s, not paused"
+[ "$dropped" != 0 ] || fail "the probe did not say it holds no value for $bob_pylon within ${took} s"
+grep -q "bob@example.com is no longer in control.json's people" <<< "$said" || fail "nexus show does not say bob left people: ${said:-nothing}"
+
+text=$("$V" cli rc-show-bob-text -- show "$thread_bob")
+grep "^archived: its owner bob@example.com is no longer in control.json's people" <<< "$text" || fail "nexus show's text does not give the reason"
+[ "$(state after alice .pylon.actualState)" = running ] || fail "alice's pylon stopped too"
+[ "$(state after alice .thread.status)" = active ] || fail "alice's thread was archived too"
+
+code=0
+"$V" cli rc-unarchive-bob -- unarchive "$thread_bob" --json >/dev/null 2>&1 || code=$?
+refused=$(grep -o '{"error".*}' "$(ls "$base/evidence/$run"/*-rc-unarchive-bob.stderr | tail -1)" | tail -1)
+echo "alice's unarchive of bob's thread: exit $code $refused"
+[ "$code" = 5 ] || fail "the unarchive exited $code, not 5, a conflict"
+grep -q "nobody may unarchive a thread now: its owner bob@example.com is no longer in control.json's people" <<< "$refused" || fail "the refusal does not say why"
+echo "removed check: within ${took} s of the restart without bob, his pylon is paused, nexus show names his login as gone from people, the probe holds no value for $bob_pylon, alice's thread runs on, and an unarchive is refused saying why"

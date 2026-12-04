@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { Guest } from "../../backends/backend.ts";
 import type { agentKinds, SessionHarness } from "../../protocol/agent-kinds.ts";
-import { defaultClaudeModel } from "../../protocol/models.ts";
+import { defaultClaudeModel, defaultHarnessModel } from "../../protocol/models.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import { shellQuote as q } from "../../shell.ts";
 import { callTimeoutMs, onClaudeTranscript } from "../../guest-contract.ts";
@@ -80,11 +80,143 @@ const piChatgptLogin = [
   `print("pi: signed in to ChatGPT as its openai provider")`,
 ].join("\n");
 
+/** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. */
+export const codexModel = defaultHarnessModel.modelId;
+
+const codexSessionLabel = "codex.session_id";
+const claudeSessionLabel = "claude.session_id";
+/**
+ * The session ID in the JSON a SessionStart hook reads on its stdin, as a shell substitution: jq where the image has it,
+ * else Python without site.py, either far quicker to start than Node.
+ */
+const hookSessionId = `$(if command -v jq >/dev/null 2>&1; then jq -r .session_id; else python3 -S -c 'import json,sys;print(json.load(sys.stdin)["session_id"],end="")'; fi)`;
+
+/**
+ * Codex's SessionStart hook, which it runs as a session takes its first prompt: labels its terminal with the session,
+ * which `codex resume` takes. Outside a Herdr Core terminal it does nothing.
+ */
+const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${codexSessionLabel}=${hookSessionId}" >/dev/null 2>&1; exit 0`;
+
+/**
+ * Writes Nexus's part of ~/.codex/config.toml between marker lines, keeping the rest of the file, and drops the keys and
+ * tables of the same names from the rest, which TOML would refuse twice. It reads the file as TOML does, so a line
+ * inside a multi-line string or array is never taken for a key or a table, and a table is known by its name however it
+ * is quoted or commented. Codex then reads a file that changed and holds the person's own TOML, and one it refuses is
+ * put back as it was. Codex takes the chatgpt
+ * login's placeholder as an API key, which the host swaps for the real token toward api.openai.com only, so it never
+ * signs in and never refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
+ */
+const codexLogin = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const dir = path.join(process.env.HOME, ".codex");
+const file = path.join(dir, "config.toml");
+if (!process.env.${chatgptTokenGrant.name}) {
+  console.log("codex: ${chatgptTokenGrant.name} is not set, so ~/.codex/config.toml is left as it is");
+  process.exit(1);
+}
+let text = null;
+try {
+  text = fs.readFileSync(file, "utf8");
+} catch (error) {
+  if (error.code !== "ENOENT") {
+    console.log("codex: ~/.codex/config.toml cannot be read, so it is left as it is");
+    process.exit(1);
+  }
+}
+const begin = "# >>> nexus", end = "# <<< nexus";
+const ownKeys = new Set(["model", "model_provider", "check_for_update_on_startup"]);
+const ownTables = new Set(["model_providers.nexus-chatgpt", ${JSON.stringify(`projects.${checkoutDir}`)}]);
+function tableName(line) {
+  const inner = line.replace(/#[^"']*$/, "").trim().replace(/^\[\[?/, "").replace(/\]\]?$/, "");
+  const parts = [];
+  let part = "", quote = null;
+  for (const c of inner) {
+    if (quote !== null) { if (c === quote) quote = null; else part += c; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === ".") { parts.push(part.trim()); part = ""; }
+    else part += c;
+  }
+  parts.push(part.trim());
+  return parts.join(".");
+}
+let multiline = null, depth = 0;
+function scan(line) {
+  for (let i = 0; i < line.length;) {
+    if (multiline !== null) {
+      const close = line.indexOf(multiline, i);
+      if (close < 0) return;
+      i = close + 3;
+      multiline = null;
+      continue;
+    }
+    const c = line[i];
+    if (c === "#") return;
+    if (line.startsWith('"""', i) || line.startsWith("'''", i)) { multiline = line.slice(i, i + 3); i += 3; continue; }
+    if (c === '"') { i++; while (i < line.length && line[i] !== '"') i += line[i] === "\\" ? 2 : 1; i++; continue; }
+    if (c === "'") { const close = line.indexOf("'", i + 1); i = close < 0 ? line.length : close + 1; continue; }
+    if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") depth--;
+    i++;
+  }
+}
+const kept = [];
+let inBlock = false, skippingTable = false, droppingKey = false, rootTable = true;
+for (const line of (text ?? "").split("\n")) {
+  const top = multiline === null && depth === 0;
+  if (top && line.startsWith(begin)) { inBlock = true; continue; }
+  if (top && line.startsWith(end)) { inBlock = false; continue; }
+  if (inBlock) continue;
+  if (top) {
+    droppingKey = false;
+    if (/^\s*\[/.test(line)) {
+      rootTable = false;
+      skippingTable = ownTables.has(tableName(line));
+    } else if (rootTable) {
+      const key = /^\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*=/.exec(line);
+      droppingKey = key !== null && ownKeys.has(key[1] ?? key[2] ?? key[3]);
+    }
+  }
+  scan(line);
+  if (!skippingTable && !droppingKey) kept.push(line);
+}
+const rest = kept.join("\n").trim();
+const head = [begin + ": written at every boot, so an edit inside is lost", 'model = "${codexModel}"', 'model_provider = "nexus-chatgpt"', "check_for_update_on_startup = false", end];
+const tail = [begin, "[model_providers.nexus-chatgpt]", 'name = "ChatGPT via the Nexus edge"', 'base_url = "https://${chatgptTokenGrant.hosts[0]}/v1"',
+  'env_key = "${chatgptTokenGrant.name}"', 'wire_api = "responses"', "requires_openai_auth = false", "",
+  ${JSON.stringify(`[projects."${checkoutDir}"]`)}, 'trust_level = "trusted"', "",
+  "[[hooks.SessionStart]]", "[[hooks.SessionStart.hooks]]", 'type = "command"', "command = '''" + ${JSON.stringify(labelCodexSession)} + "'''", end];
+const put = (content) => {
+  fs.writeFileSync(file + ".nexus-tmp", content, { mode: 0o600 });
+  fs.renameSync(file + ".nexus-tmp", file);
+};
+const content = [...head, ...rest === "" ? [] : ["", rest], "", ...tail, ""].join("\n");
+// A file already as this boot would write it was written and read by Codex at an earlier boot, and a file with nothing
+// of the person's holds only Nexus's part, so neither starts Codex, which takes about 100 ms, to read it.
+if (content !== text) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  put(content);
+  if (rest !== "") {
+    try {
+      execFileSync("codex", ["features", "list"], { stdio: "ignore", timeout: 30000 });
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        put(text);
+        console.log("codex: Codex refuses ~/.codex/config.toml with Nexus's part in it, so the file is left as it was");
+        process.exit(1);
+      }
+    }
+  }
+}
+console.log("codex: its model provider sends ${chatgptTokenGrant.name}, so it runs on the ChatGPT login");
+`;
+
 /**
  * Claude's SessionStart hook: labels its terminal with the session it runs, as it starts and after a /clear or a
  * /resume, under the label shepherdr uses. Outside a Herdr Core terminal it does nothing.
  */
-export const labelClaudeSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "claude.session_id=$(if command -v jq >/dev/null 2>&1; then jq -r .session_id; else python3 -S -c 'import json,sys;print(json.load(sys.stdin)["session_id"],end="")'; fi)" >/dev/null 2>&1; exit 0`;
+export const labelClaudeSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${claudeSessionLabel}=${hookSessionId}" >/dev/null 2>&1; exit 0`;
 
 const claudeHook = (command: string) => [{ hooks: [{ type: "command", command }] }];
 
@@ -99,7 +231,7 @@ const table = {
     flags: ["--permission-mode", "bypassPermissions"],
     modelFlag: "--model",
     sessionFlags: ["--session-id", "--resume"],
-    sessionLabel: "claude.session_id",
+    sessionLabel: claudeSessionLabel,
     hooks: (receipt) => ["--settings", JSON.stringify({ hooks: { SessionStart: claudeHook(labelClaudeSession), ...receipt === undefined ? {} : { UserPromptSubmit: claudeHook(receipt) } } })],
     seed: seedClaude,
     oneTerminal: true,
@@ -116,6 +248,18 @@ const table = {
     sessionLabel: "pi.session_file",
     login: `python3 -S -c ${q(piChatgptLogin)}`,
     oneTerminal: false,
+  },
+  // Codex names a session only as it takes its first prompt, through the SessionStart hook its login writes, so an
+  // unprompted session comes back fresh. Its own sandbox is off, because the pylon is the sandbox.
+  codex: {
+    kind: "codex",
+    resume: async (_guest, id) => ({ args: ["resume", id], hasHistory: true }),
+    fresh: () => [],
+    flags: ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"],
+    sessionFlags: ["resume"],
+    sessionLabel: codexSessionLabel,
+    login: `node -e ${q(codexLogin)}`,
+    oneTerminal: true,
   },
   shell: null,
 } satisfies { [H in SessionHarness]: LauncherOf<H> };
