@@ -12,7 +12,8 @@ import { bundleParts, guideImport, ownerSetupHook, ownerSetupKeep } from "./owne
 import { bundleIdOf, canonicalBundle } from "../setup-bundle.ts";
 import type { SetupBundle } from "../contract/setup.ts";
 import { bootHooks } from "./pylon-boot.ts";
-import { ownerGrants } from "../protocol/secret-grants.ts";
+import { claudeGrants, githubTokenGrant, ownerGrants } from "../protocol/secret-grants.ts";
+import { home as pylonHomeDir, ownSetupDir } from "../../images/pylon/nexus-contract.ts";
 
 const imageSettings = { hooks: { Stop: [{ matcher: "", hooks: [{ type: "command", command: "/usr/local/bin/nexus-claude-hook session.turn-ended" }] }] }, enabledPlugins: { "shepherdr@pstack": true }, theme: "dark", model: "opus" };
 const setup: OwnerSetup = {
@@ -333,4 +334,46 @@ test("on a clean base image without plugin records, a bundle unpacks plugins, Cl
   const settings = JSON.parse(await pylon.read(".claude/settings.json"));
   assert.deepEqual(settings.hooks, imageSettings.hooks, "Nexus hooks are preserved");
   assert.equal(settings.enabledPlugins["hello@alice-tools"], true);
+});
+
+test("on a solo boot, project secret grants fill synced settings and Codex http_headers references while shared boots keep filling owner grants only", async (t) => {
+  const soloFiles: OwnerSetup["files"] = [
+    { path: ".claude/settings.json", content: JSON.stringify({ env: { STRIPE_KEY: "${STRIPE_KEY}", WHERE: "${HOME}", GH: "${GH_TOKEN}" } }) },
+    { path: ".codex/config.toml", content: '[mcp_servers.stripe.http_headers]\nAuthorization = "Bearer ${STRIPE_KEY}"\n' },
+  ];
+  const soloOwner: OwnerSetup = { person: "operator", files: soloFiles };
+  const soloNetwork = {
+    allowedHosts: ["api.stripe.com"],
+    secrets: [githubTokenGrant, claudeGrants[0]!, { name: "STRIPE_KEY", hosts: ["api.stripe.com"] }],
+  };
+  const soloHooks = bootHooks({ network: soloNetwork, ownerSetup: soloOwner });
+  assert.match(soloHooks[2]!, /"secrets":\["STRIPE_KEY"\]/, "solo boot fills non-login project grants only");
+
+  // Run the actual keep and own-setup commands produced by bootHooks against a temp home, observing the files a pylon gets.
+  const pylon = await pylonHome(t, soloFiles);
+  const runHook = (hook: string, env: Record<string, string>) => {
+    const rewritten = hook.replaceAll(ownSetupDir, pylon.own).replaceAll(pylonHomeDir, pylon.home);
+    return spawnSync("bash", ["-c", `runuser() { bash -c "$4"; }; ${rewritten}`], { env: { PATH: process.env.PATH!, ...env }, encoding: "utf8" });
+  };
+  assert.equal(runHook(soloHooks[0]!, {}).status, 0);
+  // In the final hook, replace the herdr-core check with a no-op since no core runs in this unit test.
+  const applyOnly = soloHooks[2]!.replace(/if .*?herdr-core: did not start.*?; fi/, "true");
+  const booted = runHook(applyOnly, { STRIPE_KEY: "GONDOLIN_SECRET_stripe01", GH_TOKEN: "GONDOLIN_SECRET_gh01" });
+  assert.equal(booted.status, 0, `${booted.stdout}\n${booted.stderr}`);
+
+  const settings = JSON.parse(await pylon.read(".claude/settings.json"));
+  assert.deepEqual(settings.env, { STRIPE_KEY: "GONDOLIN_SECRET_stripe01", WHERE: "${HOME}", GH: "${GH_TOKEN}" });
+  assert.equal(await pylon.read(".codex/config.toml"), '[mcp_servers.stripe.http_headers]\nAuthorization = "Bearer GONDOLIN_SECRET_stripe01"\n');
+
+  const missingPlaceholder = runHook(applyOnly, {});
+  assert.equal(missingPlaceholder.status, hookFailsBoot);
+  assert.match(missingPlaceholder.stdout, /own setup: ~\/\.claude\/settings\.json of operator could not be applied: this boot has no placeholder for its secret STRIPE_KEY/);
+
+  // A shared boot still fills only owner: true grants, never a project grant.
+  const sharedNetwork = {
+    allowedHosts: [],
+    secrets: [ownerGrants.claude, ownerGrants.github, { name: "MCP_TOKEN", hosts: ["mcp.example.com"], owner: true as const }, { name: "STRIPE_KEY", hosts: ["api.stripe.com"] }],
+  };
+  const sharedHooks = bootHooks({ network: sharedNetwork, ownerSetup: setup });
+  assert.match(sharedHooks[2]!, /"secrets":\["MCP_TOKEN"\]/, "shared boot leaves project grants out of synced file expansion");
 });
