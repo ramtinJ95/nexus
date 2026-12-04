@@ -121,7 +121,7 @@ test("no node, pylon or the control plane reaches a setup, and a solo install st
   }
 });
 
-test("claudePromptPrefix is validated on sync and omitted when null", async (t) => {
+test("claudePromptPrefix is validated on sync, preserved when omitted by an older CLI, and cleared only on explicit null", async (t) => {
   const s = await shared(t);
   for (const bad of ["", " /work-mode", "/work-mode ", "/work\nmode", `ghp_${"a".repeat(36)}`]) {
     const r = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: bad });
@@ -131,9 +131,15 @@ test("claudePromptPrefix is validated on sync and omitted when null", async (t) 
   assert.equal(set.status, 200);
   assert.equal(set.body.claudePromptPrefix, "/work-mode");
   assert.equal((await s.call("GET", "/v1/own/setup")).body.claudePromptPrefix, "/work-mode");
+  // An older CLI omits claudePromptPrefix from the PUT body; the server keeps the stored prefix.
+  const olderCli = await s.call("PUT", "/v1/own/setup", sync);
+  assert.equal(olderCli.status, 200);
+  assert.equal(olderCli.body.claudePromptPrefix, "/work-mode");
+  assert.equal((await s.call("GET", "/v1/own/setup")).body.claudePromptPrefix, "/work-mode");
   const cleared = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: null });
   assert.equal(cleared.status, 200);
   assert.equal("claudePromptPrefix" in cleared.body, false);
+  assert.equal("claudePromptPrefix" in (await s.call("GET", "/v1/own/setup")).body, false);
 });
 
 test("a bundle is stored gzipped under its person by its ID, and a sync names it, so the person and an admin see its plugins and skills and never a file", async (t) => {

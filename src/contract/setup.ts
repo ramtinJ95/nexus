@@ -51,7 +51,7 @@ export function isSetupPath(path: string): boolean {
 export interface SetupUpload { path: string; content: string }
 /** A key the capture left out of a file, and why. Never its value. */
 export interface SetupKeyLeftOut { path: string; key: string; why: string }
-/** `bundle` names one the person put before the sync, or is null when they have no plugins or skills. `claudePromptPrefix`, when set, is placed in front of each Claude Code worker's first prompt unless it is a reviewer or already starts with it. */
+/** `bundle` names one the person put before the sync, or is null when they have no plugins or skills. `claudePromptPrefix`, when set, is placed in front of each Claude Code worker's first prompt unless it is a reviewer or already starts with it; omitting it keeps the stored prefix and `null` clears it. */
 export interface SetupSync { files: readonly SetupUpload[]; leftOut: readonly SetupKeyLeftOut[]; bundle: BundleRef | null; claudePromptPrefix?: string | null }
 /**
  * What is stored for a person, as every route answers it: no file's content. `changedAt` is when a sync last changed

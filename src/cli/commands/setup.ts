@@ -68,13 +68,14 @@ export const setupCommands: Readonly<Record<string, Command>> = {
           chosenPrefix = trimmed;
         }
       }
-      // Read existing setup (for any stored prefix to preserve) and own secrets (on a shared install; solo installs have none).
-      const [shown, listed] = await Promise.allSettled([request(api, setupRoutes.show, {}), request(api, ownRoutes.list, {})]);
-      if (shown.status === "rejected") throw shown.reason;
+      // Read own secrets on a shared install before opening local files; solo installs have none (`solo-install`).
       let secrets = new Set<string>();
-      if (listed.status === "fulfilled") secrets = new Set(listed.value.secrets.map((s) => s.name));
-      else if (!(listed.reason instanceof CliError && listed.reason.code === "solo-install")) throw listed.reason;
-      const claudePromptPrefix = chosenPrefix === undefined ? shown.value.claudePromptPrefix ?? null : chosenPrefix;
+      try {
+        const own = await request(api, ownRoutes.list, {});
+        secrets = new Set(own.secrets.map((s) => s.name));
+      } catch (err) {
+        if (!(err instanceof CliError && err.code === "solo-install")) throw err;
+      }
       const [read, packed] = await Promise.all([readSetup(home), readBundle(home, secrets)]);
       const scrubbed = read.kind === "read" ? scrubSetup(read.files, secrets) : read;
       const problems = [...scrubbed.kind === "refused" ? scrubbed.problems : [], ...packed.kind === "refused" ? packed.problems : []];
@@ -95,7 +96,7 @@ export const setupCommands: Readonly<Record<string, Command>> = {
       // The bundle first, so the files' sync names one the control plane already holds.
       const put = empty ? null : await request(api, setupRoutes.bundle, { body: packed.bundle });
       const bundle = put === null ? null : { id: put.id, ...bundleSummary(packed.bundle, packed.leftOut), leftOut: packed.leftOut };
-      const stored = await request(api, setupRoutes.sync, { body: { ...files, bundle, ...claudePromptPrefix === null ? {} : { claudePromptPrefix } } });
+      const stored = await request(api, setupRoutes.sync, { body: { ...files, bundle, ...chosenPrefix === undefined ? {} : { claudePromptPrefix: chosenPrefix } } });
       const replaced = scrubbed.replaced.length === 0 ? [] : ["Replaced by the name of your secret:", ...scrubbed.replaced.map((r) => `  ~/${r.path} ${r.key}: \${${r.secret}}`)];
       const unbundled = bundle === null && packed.leftOut.length > 0 ? ["No plugin or skill was bundled. Left out:", ...packed.leftOut.map(leftOutLine)] : [];
       return { json: { ...stored, replaced: scrubbed.replaced }, text: ["Synced. A running pylon keeps the setup it started with.", storedText(stored), ...replaced, ...unbundled].join("\n") };

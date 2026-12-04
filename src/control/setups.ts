@@ -43,9 +43,10 @@ export interface SetupStore {
   /** Keeps `bundle`, whose ID is `id`, under the person until a sync names another. Holding it already is a no-op. */
   putBundle(person: Person, bundle: SetupBundle, id: BundleId): Promise<{ bytes: number }>;
   /**
-   * Takes the place of what the person had. A file whose content is unchanged keeps its time. Refused when its bundle
-   * is one the person does not hold, and their other bundles go once it is written. A sync of no files and no bundle
-   * removes the person's file.
+   * Takes the place of what the person had. A file whose content is unchanged keeps its time. Omitting
+   * `claudePromptPrefix` keeps the stored prefix; an explicit `null` clears it. Refused when its bundle is one the
+   * person does not hold, and their other bundles go once it is written. A sync leaving no files, no bundle and no
+   * prefix removes the person's file.
    */
   sync(person: Person, sync: Omit<SetupSync, "bundle"> & { bundle: StoredBundle | null }, now: number): Promise<void>;
 }
@@ -151,10 +152,11 @@ export function setupStore(dir: string): SetupStore {
         return { bytes: gz.length };
       });
     },
-    sync: (person, { files, leftOut, bundle, claudePromptPrefix = null }, now) => locks.write(person, async () => {
+    sync: (person, { files, leftOut, bundle, claudePromptPrefix }, now) => locks.write(person, async () => {
       if (bundle !== null && await archive(person, bundle.id) === null) throw bundleNotHeld(person, bundle.id);
-      const before = (await read(person)).files;
-      const prefix = claudePromptPrefix ?? null;
+      const prior = await read(person);
+      const before = prior.files;
+      const prefix = claudePromptPrefix === undefined ? (prior.claudePromptPrefix ?? null) : claudePromptPrefix;
       const stored: Stored = {
         files: Object.fromEntries(files.map(({ path, content }) => [path, { content, changedAt: before[path]?.content === content ? before[path].changedAt : now }])),
         leftOut: [...leftOut],
