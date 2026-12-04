@@ -49,11 +49,11 @@ two=$("$V" cli drop-start-two -- start --project spoon --claude "bundle drop che
 until_state "$two" running
 echo "alice's bundles: $first for $one, $second for $two"
 echo "the node holds: $(held)"
-step "the node holds both bundles after both starts" '[ "$(held)" = "$(printf "%s\n" "$first" "$second" | sort | paste -sd " ")" ]'
+step "the node holds both bundles after both starts" '[ "$(held)" = "$(printf "%s\n" "$first" "$second" | sort | paste -sd " " -)" ]'
 
 sleep $((pass_s + 15))
 echo "after a cleanup pass, the node holds: $(held)"
-step "both bundles stay through a cleanup pass while a pylon names each" '[ "$(held)" = "$(printf "%s\n" "$first" "$second" | sort | paste -sd " ")" ]'
+step "both bundles stay through a cleanup pass while a pylon names each" '[ "$(held)" = "$(printf "%s\n" "$first" "$second" | sort | paste -sd " " -)" ]'
 
 "$V" cli drop-delete-one -- delete "$one" --json | jq -c '{id, status}'
 deleted_at=$(date +%s)

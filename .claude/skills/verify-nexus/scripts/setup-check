@@ -38,19 +38,21 @@ synced=$(HOME="$home" "$V" cli setup-sync-alice -- setup sync --json)
 echo "alice's sync: $(jq -c '{files: [.files[] | {path, bytes}], leftOut: [.leftOut[] | .key]}' <<< "$synced")"
 jq -e '[.files[].path] == [".claude/CLAUDE.md", ".claude/rules/style.md", ".claude/settings.json"] and [.leftOut[].key] == ["hooks"]' <<< "$synced" >/dev/null || fail "alice's sync did not store her three files with hooks left out"
 file="$base/runs/$run/setups/alice%40example.com.json"
-[ "$(stat -c %a "$file")" = 600 ] || fail "alice's setup file $file is mode $(stat -c %a "$file"), not 600"
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+[ "$(mode_of "$file")" = 600 ] || fail "alice's setup file $file is mode $(mode_of "$file"), not 600"
 
-declare -A thread
+val() { eval "printf '%s' \"\${${1}_${2}}\""; }
 for who in alice bob; do
   # shellcheck disable=SC2046
-  thread[$who]=$("$V" cli "setup-start-$who" $(as "$who") -- start --project spoon --claude "setup sync: $who's" --json | jq -r .id)
-  echo "$who started ${thread[$who]}"
+  tid=$("$V" cli "setup-start-$who" $(as "$who") -- start --project spoon --claude "setup sync: $who's" --json | jq -r .id)
+  eval "thread_$who=\$tid"
+  echo "$who started $(val thread "$who")"
 done
 
 running() {
   local s=""
   for _ in $(seq 300); do
-    s=$("$V" cli "setup-show-$1" -- show "${thread[$1]}" --json | jq -r .pylon.actualState)
+    s=$("$V" cli "setup-show-$1" -- show "$(val thread "$1")" --json | jq -r .pylon.actualState)
     [ "$s" = running ] && return 0
     sleep 2
   done
@@ -59,31 +61,31 @@ running() {
 running alice
 running bob
 
-declare -A memory
 for who in alice bob; do
   # shellcheck disable=SC2046
-  memory[$who]=$("$V" cli "setup-memory-$who" $(as "$who") -- exec "${thread[$who]}" "cat /home/user/.claude/CLAUDE.md 2>/dev/null; ls -R /home/user/.nexus/own 2>/dev/null || true")
+  m=$("$V" cli "setup-memory-$who" $(as "$who") -- exec "$(val thread "$who")" "cat /home/user/.claude/CLAUDE.md 2>/dev/null; ls -R /home/user/.nexus/own 2>/dev/null || true")
+  eval "memory_$who=\$m"
 done
-echo "alice's ~/.claude/CLAUDE.md: $(head -3 <<< "${memory[alice]}" | tr '\n' '|')"
-[ "$(head -1 <<< "${memory[alice]}")" = "@~/.nexus/PYLON.md" ] || fail "alice's CLAUDE.md does not keep the pylon guide's import first"
-grep -qxF -- "$line" <<< "${memory[alice]}" || fail "alice's pylon booted without her CLAUDE.md line"
-if grep -qF -e "$line" -e "files" <<< "${memory[bob]}"; then fail "bob's pylon holds alice's line or staged files"; fi
+echo "alice's ~/.claude/CLAUDE.md: $(head -3 <<< "$memory_alice" | tr '\n' '|')"
+[ "$(head -1 <<< "$memory_alice")" = "@~/.nexus/PYLON.md" ] || fail "alice's CLAUDE.md does not keep the pylon guide's import first"
+grep -qxF -- "$line" <<< "$memory_alice" || fail "alice's pylon booted without her CLAUDE.md line"
+if grep -qF -e "$line" -e "files" <<< "$memory_bob"; then fail "bob's pylon holds alice's line or staged files"; fi
 echo "alice's pylon has her line in ~/.claude/CLAUDE.md, and bob's has neither her line nor staged files"
 
-rules=$("$V" cli setup-rules-alice -- exec "${thread[alice]}" "cat /home/user/.claude/rules/style.md; node -e 'const s = require(\"/home/user/.claude/settings.json\"); console.log(s.model, JSON.stringify(s.hooks ?? null))'")
+rules=$("$V" cli setup-rules-alice -- exec "$thread_alice" "cat /home/user/.claude/rules/style.md; node -e 'const s = require(\"/home/user/.claude/settings.json\"); console.log(s.model, JSON.stringify(s.hooks ?? null))'")
 echo "alice's rules and settings: $(tr '\n' '|' <<< "$rules")"
 grep -qxF "Prefer short sentences." <<< "$rules" || fail "alice's pylon has no rules/style.md"
 grep -q "^sonnet " <<< "$rules" || fail "alice's settings.json does not have her model"
 if grep -q '"Stop":\[\]' <<< "$rules"; then fail "alice's settings.json took her own hooks"; fi
 
 # A Docker pylon's boot hooks print to the container's own log.
-declare -A applied
 for who in alice bob; do
-  applied[$who]=$(docker logs "pylon-${thread[$who]}" 2>&1 | grep -o "own setup: .*" || true)
-  echo "$who's boot log: ${applied[$who]:-no own setup line}"
+  a=$(docker logs "pylon-$(val thread "$who")" 2>&1 | grep -o "own setup: .*" || true)
+  eval "applied_$who=\$a"
+  echo "$who's boot log: ${a:-no own setup line}"
 done
-grep -qx "own setup: applied 3 files of alice@example.com in [0-9]* ms" <<< "${applied[alice]}" || fail "no boot of alice's pylon applied her three files"
-[ -z "${applied[bob]}" ] || fail "a boot of bob's pylon ran the own setup hook"
+grep -qx "own setup: applied 3 files of alice@example.com in [0-9]* ms" <<< "$applied_alice" || fail "no boot of alice's pylon applied her three files"
+[ -z "$applied_bob" ] || fail "a boot of bob's pylon ran the own setup hook"
 
 bobs=$("$V" cli setup-show-bob --as bob -- setup show --json)
 jq -e '.person == "bob@example.com" and .files == []' <<< "$bobs" >/dev/null || fail "bob's setup show lists something"

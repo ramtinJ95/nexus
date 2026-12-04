@@ -47,19 +47,19 @@ import { idlePolicy } from "../../../../src/control/reconcile.ts";
 import { openRegistry } from "../../../../src/control/registry.ts";
 import { nodeSecrets, type NodeSecrets } from "../../../../src/probe/config.ts";
 import { NoGithubIdentity } from "../../../../src/control/logins.ts";
-import type { ChatgptSignInFlow } from "../../../../src/control/api/login-routes.ts";
+import type { ChatgptSignInFlow } from "../../../../src/control/login-flows.ts";
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import type { GitIdentity } from "../../../../src/protocol/spawn.ts";
 import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/probe/fake-tailscale.ts";
 import { startProbe } from "../../../../src/probe/server.ts";
-import type { ImageId, NodeName, Person, ProjectId, PylonId, TailnetNodeId } from "../../../../src/ids.ts";
+import type { ImageId, NodeName, Person, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../../../src/ids.ts";
 import { operator } from "../../../../src/control/people.ts";
 import { defaultReleaseBranch } from "../../../../src/protocol/deploy.ts";
 import { probePort } from "../../../../src/protocol/routes.ts";
 import { testPylon, testThread } from "../../../../src/test-support/registry-kit.ts";
 import { tailnet, type WhoisAnswer } from "../../../../src/test-support/people.ts";
 import { forgetLogins } from "../../../../src/deploy/setup.ts";
-import { personStore } from "../../../../src/deploy/credentials.ts";
+import { personStore } from "../../../../src/node-base/people-layout.ts";
 import type { ImageManifest } from "../../../../src/protocol/images.ts";
 import { githubStandIn } from "./github-stand-in.ts";
 import type { Project } from "../../../../src/control/project.ts";
@@ -171,7 +171,7 @@ async function buildImage() {
   await writeFile(join(dir, "Dockerfile"), [
     ...base === undefined ? [
       "FROM node:24-bookworm-slim",
-      "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tini python3 git procps && rm -rf /var/lib/apt/lists/*",
+      "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tini python3 git procps jq && rm -rf /var/lib/apt/lists/*",
       "RUN useradd --create-home --shell /bin/bash user",
     ] : [`FROM ${base}`],
     "RUN install -d -o user -g user /home/user /home/user/workspace",
@@ -244,7 +244,7 @@ const chatgptAccess = async (store: CredentialStore) => {
  * that pylon would boot with: its name, the pylon, and the first 12 hex digits of the value's SHA-256, never the value.
  */
 function pylonValuesLogged(secrets: NodeSecrets): NodeSecrets {
-  const held = new Map<PylonId, Map<string, string>>();
+  const held = new Map<PylonId | TemplateId, Map<string, string>>();
   return { ...secrets, holdFor(pylonId, name, value) {
     log(`probe: holds ${name} for ${pylonId}, sha256 ${createHash("sha256").update(value).digest("hex").slice(0, 12)}`);
     held.set(pylonId, (held.get(pylonId) ?? new Map<string, string>()).set(name, value));

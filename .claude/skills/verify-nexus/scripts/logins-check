@@ -29,10 +29,12 @@ ours() { jq -c '{person, claude: .set.claude, github: .set.github}' <<<"$1"; }
 "$V" cli logins-alice-text -- logins
 
 file="$dir/people/alice%40example.com.json"
-echo "store: $(stat -c '%A %a %U:%G %n' "$dir/people" "$file" | tr '\n' ';')"
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+owner_of() { stat -c %U "$1" 2>/dev/null || stat -f %Su "$1"; }
+echo "store: $({ stat -c '%A %a %U:%G %n' "$dir/people" "$file" 2>/dev/null || stat -f '%Sp %Lp %Su:%Sg %N' "$dir/people" "$file"; } | tr '\n' ';')"
 echo "control plane runs as: $(ps -o user= -p "$(state pid)")"
-[ "$(stat -c %a "$file")" = 600 ] || fail "$file is mode $(stat -c %a "$file")"
-[ "$(stat -c %U "$file")" = "$(ps -o user= -p "$(state pid)" | tr -d ' ')" ] || fail "$file is not owned by the control plane's user"
+[ "$(mode_of "$file")" = 600 ] || fail "$file is mode $(mode_of "$file")"
+[ "$(owner_of "$file")" = "$(ps -o user= -p "$(state pid)" | tr -d ' ')" ] || fail "$file is not owned by the control plane's user"
 [ "$(ls "$dir/people")" = "alice%40example.com.json" ] || fail "the store holds $(ls "$dir/people")"
 [ "$(jq -r .claude "$file")" = "$token" ] || fail "alice's file does not hold the token she piped in"
 

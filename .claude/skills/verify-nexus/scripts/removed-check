@@ -17,19 +17,20 @@ run=$(cat "$base/current")
 log="$base/runs/$run/stack.log"
 pid=$(jq -r .pid "$base/runs/$run/state.json")
 
-declare -A thread
+val() { eval "printf '%s' \"\${${1}_${2}}\""; }
 for who in alice bob; do
   # shellcheck disable=SC2046
   printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "rc-login-claude-$who" $(as "$who") -- login claude >/dev/null
   # shellcheck disable=SC2046
   printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "rc-login-github-$who" $(as "$who") -- login github >/dev/null
   # shellcheck disable=SC2046
-  thread[$who]=$("$V" cli "rc-start-$who" $(as "$who") -- start --project spoon --claude "removed check: $who's" --json | jq -r .id)
-  echo "$who started ${thread[$who]}"
+  tid=$("$V" cli "rc-start-$who" $(as "$who") -- start --project spoon --claude "removed check: $who's" --json | jq -r .id)
+  eval "thread_$who=\$tid"
+  echo "$who started $(val thread "$who")"
 done
-bob_pylon="pylon-${thread[bob]}"
+bob_pylon="pylon-$thread_bob"
 
-state() { "$V" cli "rc-$1-$2" -- show "${thread[$2]}" --json 2>/dev/null | jq -r "$3" || true; }
+state() { "$V" cli "rc-$1-$2" -- show "$(val thread "$2")" --json 2>/dev/null | jq -r "$3" || true; }
 for who in alice bob; do
   s=""
   for _ in $(seq 150); do s=$(state running "$who" .pylon.actualState); [ "$s" = running ] && break; sleep 2; done
@@ -47,7 +48,7 @@ echo "the control plane restarted on people without bob, $(( $(date +%s) - signa
 
 archived="" pylon="" said="" dropped=""
 while [ $(( $(date +%s) - signalled )) -le 60 ]; do
-  shown=$("$V" cli rc-show-bob -- show "${thread[bob]}" --json 2>/dev/null || true)
+  shown=$("$V" cli rc-show-bob -- show "$thread_bob" --json 2>/dev/null || true)
   archived=$(jq -r '.thread.status // empty' <<< "$shown" 2>/dev/null || true)
   pylon=$(jq -r '.pylon.actualState // empty' <<< "$shown" 2>/dev/null || true)
   said=$(jq -r '.said.ownerLeft // empty' <<< "$shown" 2>/dev/null || true)
@@ -62,13 +63,13 @@ echo "after ${took} s: bob's thread is ${archived:-unread}, his pylon ${pylon:-u
 [ "$dropped" != 0 ] || fail "the probe did not say it holds no value for $bob_pylon within ${took} s"
 grep -q "bob@example.com is no longer in control.json's people" <<< "$said" || fail "nexus show does not say bob left people: ${said:-nothing}"
 
-text=$("$V" cli rc-show-bob-text -- show "${thread[bob]}")
+text=$("$V" cli rc-show-bob-text -- show "$thread_bob")
 grep "^archived: its owner bob@example.com is no longer in control.json's people" <<< "$text" || fail "nexus show's text does not give the reason"
 [ "$(state after alice .pylon.actualState)" = running ] || fail "alice's pylon stopped too"
 [ "$(state after alice .thread.status)" = active ] || fail "alice's thread was archived too"
 
 code=0
-"$V" cli rc-unarchive-bob -- unarchive "${thread[bob]}" --json >/dev/null 2>&1 || code=$?
+"$V" cli rc-unarchive-bob -- unarchive "$thread_bob" --json >/dev/null 2>&1 || code=$?
 refused=$(grep -o '{"error".*}' "$(ls "$base/evidence/$run"/*-rc-unarchive-bob.stderr | tail -1)" | tail -1)
 echo "alice's unarchive of bob's thread: exit $code $refused"
 [ "$code" = 5 ] || fail "the unarchive exited $code, not 5, a conflict"

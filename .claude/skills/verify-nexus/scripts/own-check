@@ -34,19 +34,21 @@ mine=$("$V" cli own-alice -- own --json)
 echo "alice's own: $(jq -c . <<< "$mine")"
 jq -e --arg h "$host" '.hosts == [$h] and .secrets == [{name: "MCP_TOKEN", hosts: [$h]}]' <<< "$mine" >/dev/null || fail "alice's own does not list $host and MCP_TOKEN"
 file="$base/runs/$run/people/alice%40example.com.json"
-[ "$(stat -c %a "$file")" = 600 ] || fail "alice's store file $file is mode $(stat -c %a "$file"), not 600"
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+[ "$(mode_of "$file")" = 600 ] || fail "alice's store file $file is mode $(mode_of "$file"), not 600"
 
-declare -A thread
+val() { eval "printf '%s' \"\${${1}_${2}}\""; }
 for who in alice bob; do
   # shellcheck disable=SC2046
-  thread[$who]=$("$V" cli "own-start-$who" $(as "$who") -- start --project spoon --claude "own hosts and secrets: $who's" --json | jq -r .id)
-  echo "$who started ${thread[$who]}"
+  tid=$("$V" cli "own-start-$who" $(as "$who") -- start --project spoon --claude "own hosts and secrets: $who's" --json | jq -r .id)
+  eval "thread_$who=\$tid"
+  echo "$who started $(val thread "$who")"
 done
 
 running() {
   local s=""
   for _ in $(seq 300); do
-    s=$("$V" cli "own-show-$1" -- show "${thread[$1]}" --json | jq -r .pylon.actualState)
+    s=$("$V" cli "own-show-$1" -- show "$(val thread "$1")" --json | jq -r .pylon.actualState)
     [ "$s" = running ] && return 0
     sleep 2
   done
@@ -55,20 +57,20 @@ running() {
 running alice
 running bob
 
-declare -A guide
 for who in alice bob; do
   # shellcheck disable=SC2046
-  guide[$who]=$("$V" cli "own-guide-$who" $(as "$who") -- exec "${thread[$who]}" "cat /home/user/.nexus/PYLON.md")
+  g=$("$V" cli "own-guide-$who" $(as "$who") -- exec "$(val thread "$who")" "cat /home/user/.nexus/PYLON.md")
+  eval "guide_$who=\$g"
 done
-grep -qxF -- "- $host" <<< "${guide[alice]}" || fail "alice's pylon booted without $host in its allowlist"
-grep -qxF -- "- MCP_TOKEN: $host" <<< "${guide[alice]}" || fail "alice's pylon booted without MCP_TOKEN for $host"
-if grep -qF -e "$host" -e MCP_TOKEN <<< "${guide[bob]}"; then fail "bob's pylon booted with alice's host or secret"; fi
+grep -qxF -- "- $host" <<< "$guide_alice" || fail "alice's pylon booted without $host in its allowlist"
+grep -qxF -- "- MCP_TOKEN: $host" <<< "$guide_alice" || fail "alice's pylon booted without MCP_TOKEN for $host"
+if grep -qF -e "$host" -e MCP_TOKEN <<< "$guide_bob"; then fail "bob's pylon booted with alice's host or secret"; fi
 echo "alice's pylon booted with $host and MCP_TOKEN: $host, and bob's with neither"
 
 log="$base/runs/$run/stack.log"
 held=$(grep -o "probe: holds MCP_TOKEN for pylon-[a-z0-9-]*, sha256 [0-9a-f]*" "$log" | sort -u)
 echo "the probe holds: $(tr '\n' ';' <<< "$held")"
-[ "$held" = "probe: holds MCP_TOKEN for pylon-${thread[alice]}, sha256 $(sha "$value")" ] || fail "the probe holds MCP_TOKEN for a pylon other than alice's, or not her value"
+[ "$held" = "probe: holds MCP_TOKEN for pylon-${thread_alice}, sha256 $(sha "$value")" ] || fail "the probe holds MCP_TOKEN for a pylon other than alice's, or not her value"
 
 code=0
 "$V" cli own-people-bob --as bob -- people >/dev/null 2>&1 || code=$?
