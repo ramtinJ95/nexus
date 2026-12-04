@@ -698,20 +698,23 @@ The capture prints what ships and what it leaves out. When something cannot ship
 
 The capture leaves the Claude Code and pi pins in `images/pylon/pins.json` alone. When the Mac runs another version, its notes say so, and moving a pin is a separate commit that edits `pins.json`.
 
-To use an external manifest, install it on the control plane's machine where `nexus-control` can read it — for example `/etc/nexus/agent-setup.json`, owned by `root:nexus-control` with mode `0640` (which daily backups under `/etc/nexus` include automatically) — and name it in `/etc/nexus/control.json`:
+To use an external manifest, follow this order (required on an existing install running a release from before `agentSetupFile` existed):
 
-```json
-"agentSetupFile": "/etc/nexus/agent-setup.json"
-```
-
-Restart `nexus-control` once after editing `control.json`. After that, `nexus image build` reads the file on each build, so updating the manifest file needs no release deploy or control-plane restart. If `agentSetupFile` is set and the file is missing, unreadable, or invalid, `nexus image build` refuses with a message naming the file before any build job starts; it never falls back to the empty manifest. When `agentSetupFile` is absent, `nexus image build` uses the repository's empty manifest.
-
-To build and roll out the image (after `nexus deploy main --wait` if you changed `images/pylon/` or `pins.json`), run from a Mac in the control plane's `deployers`, with CLI 0.22.0:
+1. Stage the manifest file on the control plane's machine where `nexus-control` can read it — for example `/etc/nexus/agent-setup.json`, owned by `root:nexus-control` with mode `0640`.
+2. Deploy a release that supports `agentSetupFile` (`nexus deploy main --wait`) while `agentSetupFile` is still absent from `/etc/nexus/control.json`.
+3. Add `"agentSetupFile": "/etc/nexus/agent-setup.json"` to `/etc/nexus/control.json` and restart `nexus-control` (`sudo systemctl restart nexus-control`).
+4. Build and roll out the image from a Mac in the control plane's `deployers`, with CLI 0.22.0:
 
 ```sh
 nexus image build --wait
 nexus image rollout <image ID> --wait
 ```
+
+Do not add `agentSetupFile` to `/etc/nexus/control.json` before deploying a release that supports it: on an older release, the strict config parser rejects the unknown key (`Unrecognized key: "agentSetupFile"`) and `nexus-control` refuses to start, which also takes away the API that `nexus deploy` needs. If that happens, remove `agentSetupFile` from `/etc/nexus/control.json`, run `sudo systemctl start nexus-control`, deploy a release that supports the field with `nexus deploy main --wait`, and then add `agentSetupFile` back and restart `nexus-control`.
+
+After `nexus-control` is running with `agentSetupFile` configured, `nexus image build` reads the file on each build, so later manifest updates need no release deploy or control-plane restart (deploy with `nexus deploy main --wait` only when `images/pylon/` or `pins.json` changes). If `agentSetupFile` is set and the file is missing, unreadable, or invalid, `nexus image build` refuses with a message naming the file before any build job starts; it never falls back to the empty manifest. When `agentSetupFile` is absent, `nexus image build` uses the repository's empty manifest.
+
+An external manifest keeps a setup out of the public repository, not confidential inside the cluster: its content is baked into the image at `/opt/nexus/agent-setup/manifest.json` — so every node that holds the image and every pylon booted from it can read the sources it names — and a build failure's log can show its path, package names, and repository URLs; a file under `/etc/nexus` is covered by the daily backup, and a file elsewhere is not.
 
 `nexus image build` reads `images/pylon/` from the control plane's release (replacing `agent-setup/manifest.json` with `agentSetupFile` when configured) and sends a `build-image` job to the probe on the image build node, `imageBuildNode` in `control.json` (`infra-testbench` when omitted). The probe builds with Docker, smoke-boots the result, and publishes it into its store, `/var/lib/nexus/artifacts`. The control plane then reads the image's manifest from the probe and records it, with the release it came from. The command prints the image ID at once, and `--wait` follows the build until it is recorded, about 8 minutes on `infra-testbench`. A recipe that did not change is the image already recorded, and the command reports it as built at once. A build changes nothing that pylons use.
 
