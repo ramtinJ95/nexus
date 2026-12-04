@@ -212,10 +212,10 @@ Each role installer reads its link under the deployer's lock, so a deploy that l
 
 ### A shared install
 
-`--person <tailnet login>=<role>` names a person, with the role `admin` or `engineer`, and `:<cap>` after the role sets how many pylons they may run at once, two when it is left out. The login is the one `tailscale whois` prints for the person's device, such as `alice@example.com`. A first install for a team names its first admin and the release branch:
+`--person <tailnet login>=<role>` names a person, with the role `admin` or `engineer`, and `:<cap>` after the role sets how many pylons they may run at once, two when it is left out. The login is the one `tailscale whois` prints for the person's device, such as `alice@example.com`. A first install for a team names its first admin:
 
 ```sh
-sudo deploy/install.sh --person <your tailnet login>=admin --release-branch multiplayer
+sudo deploy/install.sh --person <your tailnet login>=admin
 ```
 
 Its `control.json` has `people` and no `callers` or `deployers`, so the control plane is shared from its first start. Grow it from the same machine, one rerun for each change:
@@ -300,6 +300,31 @@ nexus release --json
 
 `--wait` waits up to 30 minutes for healthy reports from every configured node's probe and the control node's control plane, tolerating connection failures while control restarts. A rollback or failure ends the wait with the reason. An offline node remains pending. The control plane alone judges a report stale: its release view shows a report 90 seconds old or older as pending, by its own clock, so a Mac or node whose clock runs ahead still sees a fresh report as healthy. A failure before the link switch leaves the running release as it was, so the worker tries the same request again. That covers a `git fetch` or `npm ci` that fails or times out, a drain refusal, a failed backup and a lost call to the control plane. It reports `pending`, with a reason that names the try, the error and when the next try runs. The wait is 1 minute after the first failure and doubles after each, and the fifth failure reports `failed`. A failure past the switch, a rollback or a failed rollback, and a release the registry refuses fail at once. A failed request is quarantined locally rather than retried every poll. Running `nexus deploy <commit>` again makes a new request, which clears the quarantine for that commit and starts its count again. Requesting a different merged commit works too. A poll stops at the desired request, before it checks health or drains control, when either of two records holds a failure there. Each record names the request by the desired release's `requestedAt`. The report, `/opt/nexus/<role>-deploy-report.json`, holds every failure the worker reported, and the count and time of the next try. The journal, `<role>-deploy.json`, holds only installs that switched the link. A record from before `requestedAt` counts as made for the request desired when the worker reads it. A rolled-back install stays quarantined by its journal, and reports `rolled-back` again with the journal's reason. Manual recovery is preferable to deploying a rollback again without fixing its cause. `nexus deploy --wait` counts a failure only when the control plane received it after the request, so a new request for a failed commit waits for its own reports.
 
+### Upgrading an existing single-person install
+
+Existing single-person installs without `people` in `control.json` keep running as single-person installs after upgrading to a release with shared-install support. Plan the upgrade as one-way:
+
+1. **Back up before deploying.** This release adds a second migration list (`arcMigrations` in `src/control/schema.ts`, tracked in the `arc_schema` table) while leaving `PRAGMA user_version` unchanged. Those migrations alter existing tables (`threads`, `pylons`, and `usage_days`, which gains an `owner` column in its primary key). Because `user_version` does not increase, the pre-upgrade deployer worker on an older `main` release treats this deploy as non-migrating and does not run `nexus-backup.service` automatically before switching. Run and verify a backup on the control plane's machine first, as [Daily backup](#daily-backup) describes:
+
+   ```sh
+   sudo systemctl start nexus-backup
+   sudo node /opt/nexus/control-current/src/control/backup.ts check
+   ```
+
+   Once this release starts healthy and promotes its own deployer worker, the worker checks both `user_version` and `arc_schema` (`src/deploy/plan.ts`, `src/deploy/worker.ts`) and refuses to deploy or automatically roll back to any release from before `arcMigrations`. If the first deploy fails its health check before the new worker is promoted, the older worker does not refuse rollback, and the older control plane checks only `user_version` and can start against incompatible migrated tables. Going back past this release therefore requires restoring the pre-upgrade backup by hand, as [A failed deploy past a registry migration](#a-failed-deploy-past-a-registry-migration) and [Restore a backup](#restore-a-backup) describe. Backups taken after this release also record `people` and `setups` folders in `manifest.json`, which an older release's manifest parser refuses, so keep the pre-upgrade backup until you are sure you will stay forward.
+
+2. **Deploy, then rebuild and roll out the pylon image.** The pylon image recipe (`images/pylon/`) changes in this release, including updated pins, added tooling, and an empty default `images/pylon/agent-setup/manifest.json`. After `nexus deploy main --wait` reports healthy (and after adding `agentSetupFile` below, if you use one), rebuild and roll out the image:
+
+   ```sh
+   nexus image build --wait
+   nexus image rollout <image ID> --wait
+   ```
+
+3. **Migrate setup that was previously hard-coded in the repository.** Two personal settings moved out of the source tree:
+
+   - **Claude worker first-prompt prefix:** no default skill prefix is hard-coded. Set your own with `nexus setup sync --claude-prefix /<skill>` (which also syncs your Claude and Codex config files, plugins, and skills to new pylons; pass `--claude-prefix ""` to clear it). See [`setup sync`](../docs/cli.md#commands) and [Event stream and Claude workers](../docs/cli.md#event-stream-and-claude-workers).
+   - **External agent-setup image manifest:** `images/pylon/agent-setup/manifest.json` in the repository is now empty by default. If your install bakes pi packages, pi extensions, or pi-shepherdr profiles into the pylon image, capture an external manifest and point `agentSetupFile` in `/etc/nexus/control.json` at it, following the required order in [Build the pylon image](#build-the-pylon-image): deploy this release first while `agentSetupFile` is still absent from `control.json`, then add `agentSetupFile`, restart `nexus-control`, and build and roll out the image. Adding `agentSetupFile` before deploying prevents the older control plane from starting.
+
 ### The deployer's identity
 
 `deploy/install.sh` installs the root `nexus-deployer.service`, its 15-second timer and `nexus-deployer.path` on every machine, records the machine's roles, and puts the SHA-256 digest of the deployer's token in the control plane's `deployKeys`. On the control plane's machine it does this itself. A node's digest arrives with its join, or with `--add-node`. The plaintext token remains only in that node's root-owned, mode-0600 `deployer.json`; never put it in a project's secrets or a pylon. To read a node's digest again, run as root `node --input-type=module -e 'import{readFileSync}from"node:fs";import{createHash}from"node:crypto";console.log(createHash("sha256").update(JSON.parse(readFileSync("/etc/nexus/deployer.json")).token).digest("hex"))'`.
@@ -326,7 +351,7 @@ On failure, or recovery of an interrupted transaction, it restores the old link 
 
 ### A failed deploy past a registry migration
 
-The control plane refuses to open a registry whose schema version, its `user_version`, is newer than the migrations its code applies (`src/control/db.ts`). Every migration raises that version, so a release from before a migration cannot start on the registry after it. Moving the link back after such a deploy fails would only crash-loop the previous release: its control plane exits on start, and systemd starts it again every 5 seconds.
+The control plane refuses to open a registry whose schema version, its `user_version` or `arc_schema` version, is newer than the migrations its code applies (`src/control/db.ts`). Every migration raises its list's version, so a release from before a migration cannot start on the registry after it. Moving the link back after such a deploy fails would only crash-loop the previous release: its control plane exits on start, and systemd starts it again every 5 seconds.
 
 The control role's deployer now compares the registry's version, read through a read-only connection, with the migrations in each release's `src/control/schema.ts`:
 

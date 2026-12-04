@@ -427,7 +427,7 @@ main --check`);
   assert.equal(ready.code, 0, ready.stderr);
   assert.equal(ready.stdout, [
     "Every prerequisite holds. Nexus is not installed here yet. --check changed nothing.",
-    "Install it for yourself with sudo deploy/install.sh --admit <your Mac's tailnet name>, or as a shared install with sudo deploy/install.sh --person <your tailnet login>=admin --release-branch multiplayer.",
+    "Install it for yourself with sudo deploy/install.sh --admit <your Mac's tailnet name>, or as a shared install with sudo deploy/install.sh --person <your tailnet login>=admin.",
     "",
   ].join("\n"));
   assert.equal(ready.stderr, "");
