@@ -141,7 +141,7 @@ cli() {
   local command=(env "NEXUS_VERIFY_AS=$person" "NEXUS_URL=$url" NEXUS_SOCKS=none node "$repo/src/cli/nexus.ts" "$@")
   # A command that needs a terminal, such as attach, runs on a pty, whose one stream the step records as its stdout.
   if [ -n "$tty" ]; then
-    local cmd="stty cols 120 rows 40; $(printf '%q ' "${command[@]}")"
+    local cmd; cmd="stty cols 120 rows 40; $(printf '%q ' "${command[@]}")"
     if [ "$(uname -s)" = Darwin ]; then record "$run" "$step" script -q /dev/null sh -c "$cmd"
     else record "$run" "$step" script -qefc "$cmd" /dev/null; fi
   else record "$run" "$step" "${command[@]}"; fi

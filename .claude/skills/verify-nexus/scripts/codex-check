@@ -89,7 +89,7 @@ stack() {
 
   for who in bob alice; do
     # shellcheck disable=SC2046
-    local tid=$("$V" cli "cc-start-$who" $(as "$who") -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
+    local tid; tid=$("$V" cli "cc-start-$who" $(as "$who") -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
     if [ "$who" = alice ]; then thread_alice=$tid; else thread_bob=$tid; fi
   done
   pass "bob, with no ChatGPT login, starts a Claude thread, $thread_bob"
@@ -169,7 +169,7 @@ stack_real() {
   for who in alice bob; do
     local as=""; [ "$who" = bob ] && as="--as bob"
     # shellcheck disable=SC2086
-    local tid=$("$V" cli "cr-start-$who" $as -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
+    local tid; tid=$("$V" cli "cr-start-$who" $as -- start --project spoon --claude "codex check: $who's" --json | jq -r .id)
     if [ "$who" = alice ]; then thread_alice=$tid; else thread_bob=$tid; fi
   done
   local placeholder held
