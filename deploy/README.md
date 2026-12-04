@@ -681,28 +681,39 @@ The registry and the conversations come back as they were at the backup, so what
 
 ## Build the pylon image
 
-The image bakes this Mac's Claude Code plugins, skills, pi packages and pi extensions, as `images/pylon/agent-setup/manifest.json` pins them. To refresh them, capture them on the Mac in the nexus checkout, then commit and push the manifest:
+The repository ships an empty `images/pylon/agent-setup/manifest.json` by default, so a fresh install builds a clean base image with no personal setup baked in. Each person delivers their own Claude Code plugins and skills at pylon boot with `nexus setup sync`, without rebuilding the image.
+
+Items that must be installed at image-build time — pi packages (which install from npm on Linux during `docker build`), pi extensions (which depend on those packages and are smoke-tested offline at build time), and pi-shepherdr profiles (which depend on the shepherdr pi package and rewrite `openai-codex/` models for pylons) — can be baked into an install's image through an external manifest file outside the repository.
+
+To capture one on a Mac without committing it to the repository, pass `--out <path>` (`--dry-run` and `--leave-out <kind>:<name>` work alongside it):
 
 ```sh
-node src/image/agent-setup.ts --dry-run
-node src/image/agent-setup.ts
-git commit -m "chore(image): refresh the pylon agent setup" images/pylon/agent-setup/manifest.json && git push
+node src/image/agent-setup.ts --out /path/to/agent-setup.json --dry-run
+node src/image/agent-setup.ts --out /path/to/agent-setup.json
 ```
 
-The capture also takes pi-shepherdr's agent profiles from `~/.pi/agent/shepherdr/profiles/`, so a pylon's shepherdr `reviewer` is the one on this Mac. Like skills, each profile ships from the dotfiles repo, so it must be committed and pushed there. A profile whose `prompt` or `prepare` names a file outside its directory, whose `pi_args` names a path on this Mac, whose `prepare` file, or a module it imports, imports anything but `node:` modules and files in its directory, or that holds a link leading anywhere but a file in its directory cannot ship either. The image build copies a link from the dotfiles checkout, not what it reaches on this Mac.
+The capture also takes pi-shepherdr's agent profiles from `~/.pi/agent/shepherdr/profiles/`. Like skills, each profile ships from the dotfiles repo, so it must be committed and pushed there. A profile whose `prompt` or `prepare` names a file outside its directory, whose `pi_args` names a path on this Mac, whose `prepare` file, or a module it imports, imports anything but `node:` modules and files in its directory, or that holds a link leading anywhere but a file in its directory cannot ship either. The image build copies a link from the dotfiles checkout, not what it reaches on this Mac.
 
 The capture prints what ships and what it leaves out. When something cannot ship, such as a skill not committed and pushed in the dotfiles repo or a plugin older than its marketplace, it writes nothing and says how to fix each problem. `docs/contracts/usage.md` describes it.
 
 The capture leaves the Claude Code and pi pins in `images/pylon/pins.json` alone. When the Mac runs another version, its notes say so, and moving a pin is a separate commit that edits `pins.json`.
 
-Then deploy the commit that carries the manifest with `nexus deploy main --wait`, because the control plane builds the recipe of the release it runs. From a Mac in the control plane's `deployers`, with CLI 0.22.0:
+To use an external manifest, install it on the control plane's machine where `nexus-control` can read it — for example `/etc/nexus/agent-setup.json`, owned by `root:nexus-control` with mode `0640` (which daily backups under `/etc/nexus` include automatically) — and name it in `/etc/nexus/control.json`:
+
+```json
+"agentSetupFile": "/etc/nexus/agent-setup.json"
+```
+
+Restart `nexus-control` once after editing `control.json`. After that, `nexus image build` reads the file on each build, so updating the manifest file needs no release deploy or control-plane restart. If `agentSetupFile` is set and the file is missing, unreadable, or invalid, `nexus image build` refuses with a message naming the file before any build job starts; it never falls back to the empty manifest. When `agentSetupFile` is absent, `nexus image build` uses the repository's empty manifest.
+
+To build and roll out the image (after `nexus deploy main --wait` if you changed `images/pylon/` or `pins.json`), run from a Mac in the control plane's `deployers`, with CLI 0.22.0:
 
 ```sh
 nexus image build --wait
 nexus image rollout <image ID> --wait
 ```
 
-`nexus image build` reads `images/pylon/` from the control plane's release and sends a `build-image` job to the probe on the image build node, `imageBuildNode` in `control.json` (`infra-testbench` when omitted). The probe builds with Docker, smoke-boots the result, and publishes it into its store, `/var/lib/nexus/artifacts`. The control plane then reads the image's manifest from the probe and records it, with the release it came from. The command prints the image ID at once, and `--wait` follows the build until it is recorded, about 8 minutes on `infra-testbench`. A recipe that did not change is the image already recorded, and the command reports it as built at once. A build changes nothing that pylons use.
+`nexus image build` reads `images/pylon/` from the control plane's release (replacing `agent-setup/manifest.json` with `agentSetupFile` when configured) and sends a `build-image` job to the probe on the image build node, `imageBuildNode` in `control.json` (`infra-testbench` when omitted). The probe builds with Docker, smoke-boots the result, and publishes it into its store, `/var/lib/nexus/artifacts`. The control plane then reads the image's manifest from the probe and records it, with the release it came from. The command prints the image ID at once, and `--wait` follows the build until it is recorded, about 8 minutes on `infra-testbench`. A recipe that did not change is the image already recorded, and the command reports it as built at once. A build changes nothing that pylons use.
 
 `nexus image rollout <image>` copies the image to every other online node with a checksum-verified `fetch-artifact` job, and makes it current only once every online node reports holding it, so `--node auto` never meets a current image that a node lacks. A node that cannot fetch it stops the rollout, the error names the node and the probe's reason, and the current image stays as it was. A node that is offline when the rollout begins is skipped, and the control plane sends it the image once it is back online, as it does to a node that joins. Three failed fetches in a row stop it, `nexus doctor`'s `image` check and `nexus image list` say so, and `nexus image rollout <current>` tries again. Copies between the nodes run at about 22 Mbit/s, so a rollout takes minutes. `--wait` follows it like `nexus deploy --wait` and survives a control plane restart.
 
