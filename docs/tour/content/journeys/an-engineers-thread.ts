@@ -97,6 +97,7 @@ export const anEngineersThread: Journey = {
         {
           from: "setups",
           to: "probe",
+          label: "the owner's bundle",
           does: "Puts the owner's bundle on the node. It goes to the node's probe, the agent on each machine."
         },
         {
@@ -150,7 +151,7 @@ export const anEngineersThread: Journey = {
       id: "the-boot",
       label: "Boot",
       title: "The pylon boots as its owner",
-      lead: "The boot differs from a single-person install in three ways: no SSH key, a GitHub guard, and the owner's setup. Then **Claude Code** starts in a terminal, on the owner's own login.",
+      lead: "The boot differs from a single-person install in two ways: no SSH key and a GitHub guard. It unpacks the owner's setup over the image, then **Claude Code** starts in a terminal, on the owner's own login.",
       calls: [
         {
           from: "reconciler",

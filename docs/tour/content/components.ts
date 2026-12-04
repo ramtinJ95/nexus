@@ -151,10 +151,10 @@ export const components: Record<string, Component> = {
     group: "control",
     at: [3.45, 0.65],
     caption: "Synced config · bundles",
-    only: "multiplayer",
     summary:
-      "Holds what `nexus setup sync` uploads: an engineer's Claude and Codex config files, without credentials, and a bundle of their plugins and skills. It puts the bundle on the node before the pylon exists, and a pylon keeps the setup it started with.",
-    paths: ["src/control/setups.ts", "src/control/api/setup-routes.ts", "src/setup-bundle.ts"]
+      "Holds what `nexus setup sync` uploads: Claude and Codex config files without credentials, a bundle of plugins and skills, and an optional Claude first-prompt prefix. It puts the bundle on the node before the pylon exists, and a pylon keeps the setup it started with.",
+    paths: ["src/control/setups.ts", "src/control/api/setup-routes.ts", "src/setup-bundle.ts"],
+    inMultiplayer: "Keeps a separate setup and bundle for each person."
   },
   probe: {
     name: "Probe",
@@ -178,7 +178,7 @@ export const components: Record<string, Component> = {
       "What the probe drives to make, pause and delete pylons. Each VM has a controller process of its own, so a pylon survives a restart of the probe. The backend also enforces which hosts a pylon may reach and swaps placeholders for secrets at the network edge. A Docker backend stands in for it in tests.",
     paths: ["src/backends/backend.ts", "src/backends/pylon-vm", "src/pylon-vm"],
     inMultiplayer:
-      "Boots a pylon with no SSH key, with the GitHub guard in its boot spec, and with its owner's setup unpacked over the image."
+      "Boots a pylon with no SSH key and with the GitHub guard in its boot spec."
   },
   previews: {
     name: "Previews",
@@ -361,6 +361,20 @@ export const edges: Edge[] = [
     label: "commands · terminals",
     transport: "HTTP, and a byte stream on an upgraded connection",
     code: { path: "src/control/api/pylon-access.ts", symbol: "pylonAccess" }
+  },
+  {
+    from: "api",
+    to: "setups",
+    label: "setup sync",
+    transport: "in-process",
+    code: { path: "src/control/api/setup-routes.ts", symbol: "setupRoutes" }
+  },
+  {
+    from: "setups",
+    to: "probe",
+    label: "setup bundle",
+    transport: "HTTP PUT",
+    code: { path: "src/control/setups.ts", symbol: "bundleDelivery" }
   },
   {
     from: "threads",
@@ -661,14 +675,6 @@ export const edges: Edge[] = [
     only: "multiplayer"
   },
   {
-    from: "api",
-    to: "setups",
-    label: "setup sync",
-    transport: "in-process",
-    code: { path: "src/control/api/setup-routes.ts", symbol: "setupRoutes" },
-    only: "multiplayer"
-  },
-  {
     from: "threads",
     to: "logins",
     label: "the owner's logins",
@@ -698,14 +704,6 @@ export const edges: Edge[] = [
     label: "refresh tokens",
     transport: "HTTPS",
     code: { path: "src/control/github-app.ts", symbol: "githubDeviceFlow" },
-    only: "multiplayer"
-  },
-  {
-    from: "setups",
-    to: "probe",
-    label: "the owner's bundle",
-    transport: "HTTP PUT",
-    code: { path: "src/control/setups.ts", symbol: "bundleDelivery" },
     only: "multiplayer"
   },
   {
