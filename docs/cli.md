@@ -195,7 +195,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `secret set <NAME> <host>...` | `PUT /v1/own/secrets/<NAME>` with `{"value": string, "hosts": string[]}`, the value read from stdin. A terminal's stdin is refused, so the value never shows. The value takes the probe's rules, at most 16384 bytes of letters, digits and `-._~+/` with optional `=` padding, and 1 to 16 hosts, none of them `github.com` or `api.github.com`, or 400. A name `nexus login` gives a pylon, `ANTHROPIC_API_KEY` or `NEXUS_CHATGPT_TOKEN` answers 400. A person adds at most 32, and one more answers 409. No refusal repeats the value | `Own` |
 | `secret remove <NAME>` | `DELETE /v1/own/secrets/<NAME>`. One that is not there stays absent | `Own` |
 | `people` | `GET /v1/people`, which only an admin may read, so an engineer gets 403 and exit code 3 | `PeopleAdded`, each person in `people` with their role and what `Own` shows of them |
-| `setup sync` | `GET /v1/own/setup` and `GET /v1/own` first, then `PUT /v1/own/setup/bundle` with the bundle of plugins and skills it packed, when it packed any, and `PUT /v1/own/setup` with the files it read and scrubbed and the bundle's ID, in place of what was stored. A file it cannot send refuses the whole sync before either PUT, with exit code 64 | `SetupStored`, with `replaced`: each `{ path, key, secret }` whose value became `${secret}` |
+| `setup sync [--claude-prefix PREFIX]` | `GET /v1/own/setup` and `GET /v1/own` first (ignoring `solo-install` on a solo install), then `PUT /v1/own/setup/bundle` with the bundle of plugins and skills it packed, when it packed any, and `PUT /v1/own/setup` with the files it read and scrubbed, the bundle's ID, and the optional Claude first-prompt prefix (`--claude-prefix ""` clears it; omitting keeps the stored prefix), in place of what was stored. A file it cannot send refuses the whole sync before either PUT, with exit code 64 | `SetupStored`, with `replaced`: each `{ path, key, secret }` whose value became `${secret}` |
 | `setup show [<person>]` | `GET /v1/own/setup`, or `GET /v1/people/<person>/setup`, which only an admin may read, so an engineer gets 403 and exit code 3 | `SetupStored` |
 
 `Own` and `PeopleAdded`, which `own`, `host`, `secret` and `people` print with `--json`:
@@ -231,19 +231,21 @@ interface BundlePlugin { id: string; version: string; hooks?: true; needs?: read
 interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: readonly string[]; codexSkills?: readonly string[]; leftOut: readonly BundleLeftOut[] }
 /**
  * What is stored for a person, as every route answers it: no file's content. `changedAt` is when a sync last changed
- * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's.
+ * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's. `claudePromptPrefix` is omitted
+ * when none is configured.
  */
 interface SetupStored {
   person: string;
   files: readonly { path: string; bytes: number; changedAt: number }[];
   leftOut: readonly SetupKeyLeftOut[];
   bundle: (BundleRef & { bytes: number }) | null;
+  claudePromptPrefix?: string;
 }
 ```
 
 These commands need more explanation:
 
-- `setup sync` runs on the engineer's own machine, macOS or Linux, and reads only the files `nexus setup sync --help` lists, from `setupFiles` in `src/contract/setup.ts`: `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, each `.md` file under `~/.claude/rules`, `~/.codex/config.toml` and `~/.codex/AGENTS.md`. It never opens a credentials file, and refuses a listed file that links to one. It leaves the keys `setupLeftOut` names out of `settings.json`, such as `hooks` and `apiKeyHelper`, and prints each with why. A value that looks like a secret, by a token's shape or by a key such as `MCP_TOKEN` or `apiKey` over one unbroken token, becomes `${NAME}` when `NAME` is the key and one of the caller's own secrets. Each boot of their pylons fills it with that boot's placeholder. Any other secret refuses the sync, naming the file and the key, never the value. Each file is at most 1 MiB, the overlay's limit, and one sync carries at most 1 MiB. A pylon started after the sync boots with the files, applied after the common dotfiles, so they win over the layer's. `settings.json` is merged over the image's own, and Nexus's hooks stay. `CLAUDE.md` keeps the line that imports the pylon guide. A running pylon keeps the files it started with, and a template is built without anyone's. On a solo install each route answers 409 with code `solo-install`, and exit code 5.
+- `setup sync` runs on the person's own machine, macOS or Linux, on both single-person and shared installs, and reads only the files `nexus setup sync --help` lists, from `setupFiles` in `src/contract/setup.ts`: `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, each `.md` file under `~/.claude/rules` and `~/.claude/commands`, `~/.codex/config.toml` and `~/.codex/AGENTS.md`. It never opens a credentials file, and refuses a listed file that links to one. It leaves the keys `setupLeftOut` names out of `settings.json`, such as `hooks` and `apiKeyHelper`, and prints each with why. On a shared install, a value that looks like a secret, by a token's shape or by a key such as `MCP_TOKEN` or `apiKey` over one unbroken token, becomes `${NAME}` when `NAME` is the key and one of the caller's own secrets. Each boot of their pylons fills it with that boot's placeholder. Any other secret refuses the sync, naming the file and the key, never the value. Each file is at most 1 MiB, the overlay's limit, and one sync carries at most 1 MiB. A pylon started after the sync boots with the files, applied after the common dotfiles, so they win over the layer's. `settings.json` is merged over the image's own, and Nexus's hooks stay. `CLAUDE.md` keeps the line that imports the pylon guide. A running pylon keeps the files it started with, and a template is built without anyone's. `--claude-prefix PREFIX` stores an optional prefix put in front of each Claude Code worker's first prompt (except reviewers and prompts that already start with it); pass `--claude-prefix ""` to clear it, or omit the flag to keep the stored prefix. On a solo install the setup is stored under `operator`.
 
 - `setup sync` also packs the Claude Code plugins the engineer enabled and the skills in `~/.claude/skills` into one bundle, whose ID `bnd-<12 hex>` is the hash of its content, so the same setup gives the same ID on any machine. It reads only `~/.claude/plugins/installed_plugins.json`, `enabledPlugins` and `skillOverrides` of `~/.claude/settings.json`, each enabled plugin's folder, which must be under `~/.claude/plugins`, and each folder of `~/.claude/skills` that holds a `SKILL.md`. The image's leave-out rules apply, as to the image's own setup, so `nexus@claude-mods` and a Mac-only skill such as `anki-cards` stay out, and a skill `skillOverrides` turns `off` too. A bundle carries text only: each file that is not UTF-8 text is left out and printed by its path, and a plugin whose own manifest names such a file says so in its line, since it may not work in a pylon. The secret test runs over every file, and any secret refuses the sync, even one under the name of the engineer's own secret, since a bundle carries no `${NAME}`. A bundle carries at most 16 MiB of text in 4096 files. The sync prints the bundle's ID, its plugins, which of them bring hooks, its skills and what it left out, and `setup show` prints them too, never a file's content. No route hands a bundle's content back: only the control plane reads it, to put it on the node of each pylon its person starts after the sync. The pylon's first boot unpacks it under `~/.nexus/own/bundle/<id>/`, and every boot enables its plugins and puts its skills in `~/.claude/skills` beside the image's. A bundled marketplace with the name of one of the image's replaces it whole. A plugin's own hooks run, and Nexus's own stay, since Claude Code runs a plugin's hooks beside those of `settings.json`.
 
@@ -1222,7 +1224,7 @@ interface QueuedThread {
   worker: "harness" | "claude";
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
-  /** The first message, or the Claude prompt as given, without the `/poteto-mode` a start puts in front. */
+  /** The first message, or the Claude prompt as given, without any configured first-prompt prefix a start puts in front. */
   prompt: string | null;
   branch: string | null;
   commit: string | null;
@@ -1900,7 +1902,7 @@ interface PipelineItem {
   worker: "harness" | "claude";
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
-  /** The first message, or the Claude prompt without `/poteto-mode`. */
+  /** The first message, or the Claude prompt without any configured first-prompt prefix. */
   brief: string | null;
   /** The thread it became, queued or started, or null before it is queued. */
   thread: ThreadId | null;

@@ -42,16 +42,33 @@ test("alice syncs her setup, sees each key left out and each secret named, and b
   for (const run of [unmapped, synced]) assert.ok(!`${run.stdout}${run.stderr}`.includes(value) && !`${run.stdout}${run.stderr}`.includes("sk-ant"), "no output holds a value");
 });
 
-test("setup sync's help lists every file it reads, and a solo install refuses both commands before a file is read", async (t) => {
+test("setup sync's help lists every file it reads, and a solo install syncs files, bundles and --claude-prefix under operator", async (t) => {
   const s = await setup(t);
   const help = (await s.nexus(["setup", "sync", "--help"])).stdout;
   for (const file of setupFiles) assert.ok(help.includes(`~/${file.path}`), file.path);
+  assert.ok(help.includes("--claude-prefix"), help);
+
+  assert.equal((await s.nexus(["setup", "show"])).stdout, "operator has no setup stored. Run nexus setup sync on their own machine\n");
   await put(s.home, ".claude/CLAUDE.md", "solo\n");
-  for (const args of [["setup", "sync"], ["setup", "show"]]) {
-    const solo = await s.nexus(args);
-    assert.equal(solo.code, 5, args.join(" "));
-    assert.match(solo.stderr, /a solo install keeps no setup of one person's/);
-  }
+  await put(s.home, ".claude/skills/teach/SKILL.md", "teach\n");
+
+  const synced = await s.nexus(["setup", "sync", "--claude-prefix", "/work-mode"]);
+  assert.equal(synced.code, 0, synced.stderr);
+  assert.match(synced.stdout, /The setup of operator, which each of their pylons gets from its start:\nClaude first-prompt prefix: \/work-mode\n/);
+  assert.ok(synced.stdout.includes("~/.claude/CLAUDE.md"), synced.stdout);
+  assert.ok(synced.stdout.includes("  skill teach"), synced.stdout);
+
+  // Re-running setup sync without --claude-prefix preserves the stored prefix.
+  const resynced = await s.nexus(["setup", "sync"]);
+  assert.equal(resynced.code, 0, resynced.stderr);
+  assert.equal((await s.json(["setup", "show"])).claudePromptPrefix, "/work-mode");
+
+  // Passing --claude-prefix "" clears the prefix while keeping the rest of the setup.
+  const cleared = await s.nexus(["setup", "sync", "--claude-prefix", ""]);
+  assert.equal(cleared.code, 0, cleared.stderr);
+  const after = await s.json(["setup", "show"]);
+  assert.equal("claudePromptPrefix" in after, false);
+  assert.deepEqual(after.files.map((f: { path: string }) => f.path), [".claude/CLAUDE.md"]);
 });
 
 test("alice's sync packs her plugins and skills into one bundle and prints its ID, the plugins that bring hooks, and each item left out by path, as show does", async (t) => {

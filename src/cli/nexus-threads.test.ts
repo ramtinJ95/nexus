@@ -565,7 +565,7 @@ test("send, start and item add take a message from stdin or a file as written, a
   assert.deepEqual(s.fake.calls.at(-1)?.slice(1, 3), [started.id, awkward.slice(0, -1)], "start --message-file - sends stdin as the first message");
   assert.match((await s.nexus(["start", "--project", "acme", "--message-file", file])).stdout, /\nSent the first message\.\n/, "the text says a message from a file was sent");
   const claude: Thread = await s.json(["start", "--project", "acme", "--title", "c", "--claude-file", file]);
-  assert.equal(s.registry.threads.claudeWorker(claude.id)?.prompt, `/poteto-mode ${awkward.trim()}`, "start --claude-file reads the prompt from the file");
+  assert.equal(s.registry.threads.claudeWorker(claude.id)?.prompt, awkward.trim(), "start --claude-file reads the prompt from the file");
 
   await s.nexus(["project", "edit", "acme", "--pipeline", "approve"]);
   const item = await s.json(["item", "add", "--project", "acme", "--message-file", file]);

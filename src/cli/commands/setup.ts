@@ -1,10 +1,10 @@
 import { ownRoutes } from "../../contract/own.ts";
 import { maxBundleBodyChars, maxSetupBytes, setupFiles, setupRoutes, type BundleLeftOut, type SetupStored } from "../../contract/setup.ts";
 import { bundleSummary, largestFiles } from "../../setup-bundle.ts";
-import { scrubSetup } from "../../setup-scrub.ts";
+import { claudePrefixFault, scrubSetup } from "../../setup-scrub.ts";
 import { readBundle, readSetup } from "../setup-capture.ts";
-import { UsageError } from "../transport.ts";
-import { request, table, type Command } from "../kit.ts";
+import { CliError, UsageError } from "../transport.ts";
+import { request, str, table, type Command } from "../kit.ts";
 
 const listHelp = setupFiles.map((file) => `      ~/${file.path}${"folder" in file ? "/**/*.md" : ""}: ${file.what}`);
 
@@ -26,36 +26,55 @@ function bundleText(bundle: NonNullable<SetupStored["bundle"]>): string[] {
 }
 
 function storedText(stored: SetupStored): string {
-  if (stored.files.length === 0 && stored.bundle === null) return `${stored.person} has no setup stored. Run nexus setup sync on their own machine`;
+  if (stored.files.length === 0 && stored.bundle === null && stored.claudePromptPrefix === undefined) {
+    return `${stored.person} has no setup stored. Run nexus setup sync on their own machine`;
+  }
   const files = stored.files.length === 0 ? [] : [table(["Path", "Bytes", "Changed"], stored.files.map((f) => [`~/${f.path}`, String(f.bytes), new Date(f.changedAt).toISOString()])).trimEnd()];
   const leftOut = stored.leftOut.length === 0 ? [] : ["Left out:", ...stored.leftOut.map((l) => `  ~/${l.path} ${l.key}: ${l.why}`)];
-  return [`The setup of ${stored.person}, which each of their pylons gets from its start:`, ...files, ...leftOut, ...stored.bundle === null ? [] : bundleText(stored.bundle)].join("\n");
+  const prefix = stored.claudePromptPrefix === undefined ? [] : [`Claude first-prompt prefix: ${stored.claudePromptPrefix}`];
+  return [`The setup of ${stored.person}, which each of their pylons gets from its start:`, ...prefix, ...files, ...leftOut, ...stored.bundle === null ? [] : bundleText(stored.bundle)].join("\n");
 }
 
 export const setupCommands: Readonly<Record<string, Command>> = {
   "setup sync": {
     help: [
-      "  nexus setup sync",
+      "  nexus setup sync [--claude-prefix PREFIX]",
       "    upload your own config files, which each pylon of yours gets from its start, in place of what you stored before.",
       "    It reads these files of your home and nothing else, so it never reads a credentials file:",
       ...listHelp,
-      "    A secret value in them is replaced by ${NAME}, NAME being one of your own secrets (nexus secret set); any other refuses the upload.",
+      "    On a shared install, a secret value in them is replaced by ${NAME}, NAME being one of your own secrets (nexus secret set);",
+      "    any other secret refuses the upload.",
       "    It also packs the Claude Code plugins you enabled, the skills in ~/.claude/skills, and the Codex skills in",
       "    ~/.codex/skills and ~/.agents/skills into one bundle, which your pylons enable beside the image's own. It reads",
       "    ~/.claude/plugins/installed_plugins.json, ~/.claude/settings.json and those plugins' and skills' folders. A file",
-      "    that is not text is left out, and any secret in their files refuses the upload, one of your own secrets too",
+      "    that is not text is left out, and any secret in their files refuses the upload, one of your own secrets too.",
+      "    --claude-prefix sets a prefix placed in front of each Claude Code worker's first prompt (except reviewers and",
+      "    prompts that already start with it); pass \"\" to clear it. Omitting the flag keeps the prefix already stored",
     ],
     args: [0, 0],
-    async run(api, _, __, ___, { io }) {
+    options: { "claude-prefix": { type: "string" } },
+    async run(api, _, values, __, { io }) {
       const home = io.env.HOME;
       if (home === undefined || home === "") throw new UsageError("nexus setup sync reads your home folder, and HOME is not set");
-      // Both asked before any file is read, so a solo install refuses first, and by the setup's refusal, since the
-      // secrets' route refuses one too.
+      const rawPrefix = str(values, "claude-prefix");
+      let chosenPrefix: string | null | undefined;
+      if (rawPrefix !== undefined) {
+        const trimmed = rawPrefix.trim();
+        if (trimmed === "") {
+          chosenPrefix = null;
+        } else {
+          const fault = claudePrefixFault(trimmed);
+          if (fault !== null) throw new UsageError(`--claude-prefix: ${fault}`);
+          chosenPrefix = trimmed;
+        }
+      }
+      // Read existing setup (for any stored prefix to preserve) and own secrets (on a shared install; solo installs have none).
       const [shown, listed] = await Promise.allSettled([request(api, setupRoutes.show, {}), request(api, ownRoutes.list, {})]);
       if (shown.status === "rejected") throw shown.reason;
-      if (listed.status === "rejected") throw listed.reason;
-      const own = listed.value;
-      const secrets = new Set(own.secrets.map((s) => s.name));
+      let secrets = new Set<string>();
+      if (listed.status === "fulfilled") secrets = new Set(listed.value.secrets.map((s) => s.name));
+      else if (!(listed.reason instanceof CliError && listed.reason.code === "solo-install")) throw listed.reason;
+      const claudePromptPrefix = chosenPrefix === undefined ? shown.value.claudePromptPrefix ?? null : chosenPrefix;
       const [read, packed] = await Promise.all([readSetup(home), readBundle(home, secrets)]);
       const scrubbed = read.kind === "read" ? scrubSetup(read.files, secrets) : read;
       const problems = [...scrubbed.kind === "refused" ? scrubbed.problems : [], ...packed.kind === "refused" ? packed.problems : []];
@@ -76,14 +95,14 @@ export const setupCommands: Readonly<Record<string, Command>> = {
       // The bundle first, so the files' sync names one the control plane already holds.
       const put = empty ? null : await request(api, setupRoutes.bundle, { body: packed.bundle });
       const bundle = put === null ? null : { id: put.id, ...bundleSummary(packed.bundle, packed.leftOut), leftOut: packed.leftOut };
-      const stored = await request(api, setupRoutes.sync, { body: { ...files, bundle } });
+      const stored = await request(api, setupRoutes.sync, { body: { ...files, bundle, ...claudePromptPrefix === null ? {} : { claudePromptPrefix } } });
       const replaced = scrubbed.replaced.length === 0 ? [] : ["Replaced by the name of your secret:", ...scrubbed.replaced.map((r) => `  ~/${r.path} ${r.key}: \${${r.secret}}`)];
       const unbundled = bundle === null && packed.leftOut.length > 0 ? ["No plugin or skill was bundled. Left out:", ...packed.leftOut.map(leftOutLine)] : [];
       return { json: { ...stored, replaced: scrubbed.replaced }, text: ["Synced. A running pylon keeps the setup it started with.", storedText(stored), ...replaced, ...unbundled].join("\n") };
     },
   },
   "setup show": {
-    help: ["  nexus setup show [<person>]", "    the files of your setup that are stored, by path, size and time, never their content; an admin may name any person"],
+    help: ["  nexus setup show [<person>]", "    the files of your setup that are stored, by path, size and time, never their content; on a shared install an admin may name any person"],
     args: [0, 1],
     async run(api, [person]) {
       const stored = person === undefined ? await request(api, setupRoutes.show, {}) : await request(api, setupRoutes.person, { person });
