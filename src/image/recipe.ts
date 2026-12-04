@@ -42,25 +42,35 @@ export interface LoadImageRecipeOptions {
   agentSetupFile?: string | undefined;
 }
 
+/** External agent-setup manifest could not be read or failed validation. */
+export class AgentSetupFileError extends Error {
+  readonly file: string;
+  constructor(file: string, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "AgentSetupFileError";
+    this.file = file;
+  }
+}
+
 /** Reads and validates an external agent-setup manifest, naming the file in every failure. */
 async function readAgentSetupFile(file: string): Promise<string> {
   let facts;
   try {
     facts = await stat(file);
   } catch (err) {
-    throw new Error(`agent setup manifest ${file}: ${(err as Error).message}`);
+    throw new AgentSetupFileError(file, `agent setup manifest ${file}: ${(err as Error).message}`, { cause: err });
   }
-  if (!facts.isFile()) throw new Error(`agent setup manifest ${file} is not a regular file`);
+  if (!facts.isFile()) throw new AgentSetupFileError(file, `agent setup manifest ${file} is not a regular file`);
   let content: string;
   try {
     content = await readFile(file, "utf8");
   } catch (err) {
-    throw new Error(`agent setup manifest ${file}: ${(err as Error).message}`);
+    throw new AgentSetupFileError(file, `agent setup manifest ${file}: ${(err as Error).message}`, { cause: err });
   }
   try {
     parseAgentSetup(content);
   } catch (err) {
-    throw new Error(`invalid agent setup manifest ${file}: ${(err as Error).message}`);
+    throw new AgentSetupFileError(file, `invalid agent setup manifest ${file}: ${(err as Error).message}`, { cause: err });
   }
   return content;
 }

@@ -6,7 +6,7 @@ import { join, relative, sep } from "node:path";
 import { agentSetupManifest, formatAgentSetup, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import { imageIdOf } from "../protocol/images.ts";
 import { tempDir } from "../test-support/kit.ts";
-import { loadImageRecipe, pylonRecipeDir, recipePaths } from "./recipe.ts";
+import { AgentSetupFileError, loadImageRecipe, pylonRecipeDir, recipePaths } from "./recipe.ts";
 
 const repo = join(import.meta.dirname, "../..");
 
@@ -71,26 +71,26 @@ test("an external agentSetupFile replaces agent-setup/manifest.json with mode 06
   assert.notEqual(imageIdOf(withUpdated), imageIdOf(defaultRecipe));
 });
 
-test("a missing, non-regular, unreadable, or invalid external agentSetupFile fails naming the file and never falls back to the empty manifest", async (t) => {
+test("a missing, non-regular, unreadable, or invalid external agentSetupFile throws AgentSetupFileError naming the file, while unrelated recipe errors do not", async (t) => {
   const dir = await tempDir("nexus-bad-manifest-", t);
   const missing = join(dir, "missing.json");
   await assert.rejects(
     loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: missing }),
-    (err: Error) => err.message.includes(missing),
+    (err: unknown) => err instanceof AgentSetupFileError && err.file === missing && err.message.includes(missing),
   );
 
   const sub = join(dir, "a-dir");
   await mkdir(sub);
   await assert.rejects(
     loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: sub }),
-    (err: Error) => err.message.includes(sub) && /not a regular file/.test(err.message),
+    (err: unknown) => err instanceof AgentSetupFileError && err.file === sub && err.message.includes(sub) && /not a regular file/.test(err.message),
   );
 
   const badJson = join(dir, "bad-json.json");
   await writeFile(badJson, "{");
   await assert.rejects(
     loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: badJson }),
-    (err: Error) => err.message.includes(badJson),
+    (err: unknown) => err instanceof AgentSetupFileError && err.file === badJson && err.message.includes(badJson),
   );
 
   const badSchema = join(dir, "bad-schema.json");
@@ -102,7 +102,7 @@ test("a missing, non-regular, unreadable, or invalid external agentSetupFile fai
   }));
   await assert.rejects(
     loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: badSchema }),
-    (err: Error) => err.message.includes(badSchema) && /dotfiles\.commit/.test(err.message),
+    (err: unknown) => err instanceof AgentSetupFileError && err.file === badSchema && err.message.includes(badSchema) && /dotfiles\.commit/.test(err.message),
   );
 
   if (process.getuid?.() !== 0) {
@@ -111,7 +111,13 @@ test("a missing, non-regular, unreadable, or invalid external agentSetupFile fai
     t.after(() => chmod(unreadable, 0o600).catch(() => {}));
     await assert.rejects(
       loadImageRecipe(pylonRecipeDir, recipePaths, { agentSetupFile: unreadable }),
-      (err: Error) => err.message.includes(unreadable),
+      (err: unknown) => err instanceof AgentSetupFileError && err.file === unreadable && err.message.includes(unreadable),
     );
   }
+
+  // Unrelated recipe-load failures stay plain errors, never AgentSetupFileError.
+  await assert.rejects(
+    loadImageRecipe(join(dir, "no-such-recipe-dir"), recipePaths),
+    (err: unknown) => err instanceof Error && !(err instanceof AgentSetupFileError),
+  );
 });

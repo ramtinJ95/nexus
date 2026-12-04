@@ -298,6 +298,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const images = services.start(startImageRollout({
     registry, probes: probeMap, buildNode: config.imageBuildNode,
     recipe: () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile }),
+    agentSetupFile: config.agentSetupFile,
     release: runningCommit,
   }));
   const inbox = agentInbox({ registry, harness, probes: probeMap, wake: wakeThread, log });

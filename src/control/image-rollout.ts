@@ -15,6 +15,7 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { imageIdOf, type ImageManifest, type ImageRecipe } from "../protocol/images.ts";
+import { AgentSetupFileError } from "../image/recipe.ts";
 import type { ImageId, NodeName, TailnetNodeId } from "../ids.ts";
 import type { Job } from "../protocol/jobs.ts";
 import type { ProbeError } from "../protocol/http.ts";
@@ -66,6 +67,8 @@ export interface ImageRolloutOptions {
   buildNode: NodeName;
   /** The recipe of the release the control plane runs. */
   recipe(): Promise<ImageRecipe>;
+  /** External agent-setup manifest path, when configured in control.json. */
+  agentSetupFile?: string | undefined;
   /** That release's full commit, which a build records, or null when it is unknown. */
   release: string | null;
   intervalMs?: number;
@@ -119,10 +122,14 @@ export function startImageRollout(options: ImageRolloutOptions): ImageRollout {
       try {
         recipe = await options.recipe();
       } catch (err) {
-        return (err as Error).message;
+        if (err instanceof AgentSetupFileError) return err.message;
+        throw err;
       }
       const id = imageIdOf(recipe);
-      return id === operation.image ? { kind: "build-image", image: id, recipe } : `the control plane now runs another release, whose recipe is ${id}`;
+      if (id === operation.image) return { kind: "build-image", image: id, recipe };
+      return options.agentSetupFile === undefined
+        ? `the recipe changed since the build was asked for: the control plane now runs another release, whose recipe is ${id}`
+        : `the recipe changed since the build was asked for, to ${id} (the control plane may run another release, or external manifest ${options.agentSetupFile} changed)`;
     }
     return fetchJob(operation.image, node) ?? "no online node holds it";
   }
@@ -302,8 +309,8 @@ export function startImageRollout(options: ImageRolloutOptions): ImageRollout {
       try {
         recipe = await options.recipe();
       } catch (err) {
-        if (err instanceof Refusal) throw err;
-        throw new Refusal("conflict", (err as Error).message);
+        if (err instanceof AgentSetupFileError) throw new Refusal("conflict", err.message);
+        throw err;
       }
       const image = imageIdOf(recipe);
       const same = running("build", image);
