@@ -302,16 +302,16 @@ nexus release --json
 
 ### Upgrading an existing single-person install
 
-Existing single-person installs without `people` in `control.json` keep running as single-person installs after upgrading to a release with shared-install support. Plan the upgrade as one-way:
+Existing single-person installs without `people` in `control.json` keep running as single-person installs after upgrading to a release with shared-install support. Treat the upgrade as one-way:
 
-1. **Back up before deploying.** This release adds a second migration list (`arcMigrations` in `src/control/schema.ts`, tracked in the `arc_schema` table) while leaving `PRAGMA user_version` unchanged. Those migrations alter existing tables (`threads`, `pylons`, and `usage_days`, which gains an `owner` column in its primary key). Because `user_version` does not increase, the pre-upgrade deployer worker on an older `main` release treats this deploy as non-migrating and does not run `nexus-backup.service` automatically before switching. Run and verify a backup on the control plane's machine first, as [Daily backup](#daily-backup) describes:
+1. **Plan for a migrating deploy, and verify a backup beforehand.** This release adds a second migration list (`arcMigrations` in `src/control/schema.ts`, tracked in the `arc_schema` table) and appends entry 61 to the main `migrations` list, raising `PRAGMA user_version` from 60 to 61. The deployer from `main` reads `user_version` and the release's main migration count (`src/deploy/worker.ts`, `src/deploy/plan.ts`), so it treats this upgrade as a migrating deploy and runs `nexus-backup.service` before switching links. As a precaution, run and verify a backup on the control plane's machine before deploying, as [Daily backup](#daily-backup) describes:
 
    ```sh
    sudo systemctl start nexus-backup
    sudo node /opt/nexus/control-current/src/control/backup.ts check
    ```
 
-   Once this release starts healthy and promotes its own deployer worker, the worker checks both `user_version` and `arc_schema` (`src/deploy/plan.ts`, `src/deploy/worker.ts`) and refuses to deploy or automatically roll back to any release from before `arcMigrations`. If the first deploy fails its health check before the new worker is promoted, the older worker does not refuse rollback, and the older control plane checks only `user_version` and can start against incompatible migrated tables. Going back past this release therefore requires restoring the pre-upgrade backup by hand, as [A failed deploy past a registry migration](#a-failed-deploy-past-a-registry-migration) and [Restore a backup](#restore-a-backup) describe. Backups taken after this release also record `people` and `setups` folders in `manifest.json`, which an older release's manifest parser refuses, so keep the pre-upgrade backup until you are sure you will stay forward.
+   If the new release fails its health check after it has migrated the registry, the deployer refuses to roll back and leaves `control-current` on the new release, as [A failed deploy past a registry migration](#a-failed-deploy-past-a-registry-migration) describes. If it fails before migrating the registry, the deployer rolls back as usual. Once the registry is migrated, a control plane from before this release refuses to open it because schema version 61 is newer than its 60 (`src/control/db.ts`); going back requires restoring the backup taken before the upgrade, as [Restore a backup](#restore-a-backup) describes. Backups taken after the upgrade record `people` and `setups` folders in `manifest.json`, which an older release's manifest parser refuses, so keep the pre-upgrade backup until you are sure you will stay forward. Installs already on `multiplayer` apply entry 61 as a no-op.
 
 2. **Deploy, then rebuild and roll out the pylon image.** The pylon image recipe (`images/pylon/`) changes in this release, including updated pins, added tooling, and an empty default `images/pylon/agent-setup/manifest.json`. After `nexus deploy main --wait` reports healthy (and after adding `agentSetupFile` below, if you use one), rebuild and roll out the image:
 
@@ -351,7 +351,7 @@ On failure, or recovery of an interrupted transaction, it restores the old link 
 
 ### A failed deploy past a registry migration
 
-The control plane refuses to open a registry whose schema version, its `user_version` or `arc_schema` version, is newer than the migrations its code applies (`src/control/db.ts`). Every migration raises its list's version, so a release from before a migration cannot start on the registry after it. Moving the link back after such a deploy fails would only crash-loop the previous release: its control plane exits on start, and systemd starts it again every 5 seconds.
+The control plane refuses to open a registry ahead of it in any migration list it knows (`src/control/db.ts`). Every migration raises its list's version, so a release from before a migration in a list it knows cannot start on the registry after it. Releases from before the `arc_schema` list existed read only `user_version`, and the release that introduced the arc list also raised `user_version` so those older releases refuse the migrated registry too (see [Upgrading an existing single-person install](#upgrading-an-existing-single-person-install)). Moving the link back after such a deploy fails would only crash-loop the previous release: its control plane exits on start, and systemd starts it again every 5 seconds.
 
 The control role's deployer now compares the registry's version, read through a read-only connection, with the migrations in each release's `src/control/schema.ts`:
 
