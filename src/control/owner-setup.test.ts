@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
-import { image, node, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
+import { image, node, observeNode, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
 import { bootHooks } from "../backends/pylon-boot.ts";
@@ -263,6 +263,7 @@ test("a start on a node gone offline puts alice's bundle though its last snapsho
 test("on a solo install, operator's synced files, bundle and Claude prefix reach the pylon's boot and first prompt", async (t) => {
   const s = await testApi(t);
   await seedApi(s);
+  observeNode(s, node, { total: 64, committed: 0 });
   const put = await s.call("PUT", "/v1/own/setup/bundle", bundle);
   assert.equal(put.status, 200, JSON.stringify(put.body));
   const ref = { id: put.body.id, plugins: [{ id: "hello@alice-tools", version: "1.0.0" }], skills: [], leftOut: [] };
@@ -304,4 +305,35 @@ test("on a shared install, a person's configured Claude prefix applies only to t
   const his = await s.start(tailnet.bob);
   assert.equal(s.registry.threads.claudeWorker(hers.id as ThreadId)?.prompt, "/work-mode work on it");
   assert.equal(s.registry.threads.claudeWorker(his.id as ThreadId)?.prompt, "work on it");
+});
+
+test("a files-only sync on a solo install refuses a probe without ownerGrants with probe-too-old, while a start with no synced files still works", async (t) => {
+  const s = await testApi(t);
+  await seedApi(s);
+  observeNode(s, node, { total: 64, committed: 0 });
+  const { ownerGrants: _, ...olderProbe } = s.registry.nodes.node(node)!.observation!;
+  s.registry.threads.ingested(olderProbe, []);
+
+  const empty = await s.call("POST", "/v1/threads", { project: "acme", title: "Nothing synced", claude: "work" });
+  assert.equal(empty.status, 201, "a start with nothing synced keeps working against an old probe");
+
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  const prefixOnly = await s.call("POST", "/v1/threads", { project: "acme", title: "Prefix only", claude: "work" });
+  assert.equal(prefixOnly.status, 201, "a prefix-only sync sends no files to the probe and keeps working");
+
+  assert.equal((await s.call("PUT", "/v1/own/setup", sync)).status, 200);
+  const beforeCount = s.registry.threads.threads().length;
+  const refused = await s.call("POST", "/v1/threads", { project: "acme", title: "Files only", claude: "work" });
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, "probe-too-old");
+  assert.match(refused.body.error, /cannot apply operator's synced setup files/);
+  assert.equal(s.registry.threads.threads().length, beforeCount, "the refused start created no thread");
+
+  const autoRefused = await s.call("POST", "/v1/threads", { project: "acme", title: "Files auto", claude: "work", node: "auto" });
+  assert.equal(autoRefused.status, 409, JSON.stringify(autoRefused.body));
+  assert.match(autoRefused.body.error, /cannot apply synced setup files/);
+
+  observeNode(s, node, { total: 64, committed: 0 });
+  const upgraded = await s.call("POST", "/v1/threads", { project: "acme", title: "Upgraded probe", claude: "work" });
+  assert.equal(upgraded.status, 201, JSON.stringify(upgraded.body));
 });

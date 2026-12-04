@@ -5,7 +5,7 @@ import type { HarnessHost } from "./harness/host.ts";
 import { chooseTemplate, setupHashOf, templateAuth, type ProjectMirror, type SetupInputs, type ThreadSetup } from "./templates.ts";
 import { bootSecrets, effectiveAllowedHosts, gitIdentityOf, hasRemote, withHttpsHosts, type OwnerReach, type Project, type RemoteProject } from "./project.ts";
 import type { PylonOverlay } from "./overlay.ts";
-import { liveHashOf, minPylonMemoryGiB, minPylonMemoryReason, type BootInputs, type Checkout, type RepoInit } from "../protocol/spawn.ts";
+import { liveHashOf, minPylonMemoryGiB, minPylonMemoryReason, type BootInputs, type Checkout, type OwnerSetup, type RepoInit } from "../protocol/spawn.ts";
 import { newThreadId, pylonIdOf, type ImageId, type NodeName, type Person, type ProjectId, type TemplateId } from "../ids.ts";
 import { newPylonRecord, type PylonRecord } from "./tick.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
@@ -62,12 +62,12 @@ const harnessStarts = {
 } as const;
 
 /** The inputs placement weighs, shared by a start and the read-only project preview. */
-export function placementNeed(project: Project, request: Pick<StartRequest, "branch" | "commit" | "resources">, image: BootInputs["image"], dotfiles: PylonOverlay["dotfiles"], owner?: OwnerReach) {
+export function placementNeed(project: Project, request: Pick<StartRequest, "branch" | "commit" | "resources">, image: BootInputs["image"], dotfiles: PylonOverlay["dotfiles"], owner?: OwnerReach, ownerSetup?: OwnerSetup) {
   const branch = request.branch ?? project.defaultBranch;
   const repo: RepoInit = hasRemote(project)
     ? { kind: "clone", url: project.repoUrl, checkout: { branch, commit: request.commit ?? `origin/${branch}` } }
     : { kind: "empty", branch };
-  return { image, resources: resourcesOf(request.resources, project), network: { ...bootNetwork(project, dotfiles?.repo, owner), defaultBranch: project.defaultBranch }, repo, dotfiles };
+  return { image, resources: resourcesOf(request.resources, project), network: { ...bootNetwork(project, dotfiles?.repo, owner), defaultBranch: project.defaultBranch }, repo, dotfiles, ...ownerSetup === undefined ? {} : { ownerSetup } };
 }
 
 /**
@@ -231,8 +231,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const image = registry.images.currentImage();
     if (image === null) throw new Refusal("conflict", "no image is current yet, so a pylon has nothing to boot");
     const branch = request.branch ?? project.defaultBranch;
+    const bootOwnerSetup = ownerSetupOf(owner, ownerSetup);
     // The repository as a fresh boot makes it. setUp pins a template boot's commit, and the pylon's boot freezes either.
-    const need = placementNeed(project, request, image, dotfiles, ownerLogins?.reach);
+    const need = placementNeed(project, request, image, dotfiles, ownerLogins?.reach, bootOwnerSetup.ownerSetup);
     const { repo: freshRepo, network, resources } = need;
     const id = queued ?? start.id ?? newThreadId();
     const pylonId = pylonIdOf(id);
@@ -255,6 +256,11 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       throw observed == null
         ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it keeps an owner's logins from its secret file is unknown`)
         : new Refusal("conflict", `${node}'s probe would boot an owner's logins from its secret file when it was not handed them, so on a shared install it needs this release of Nexus on its probe`, "probe-too-old");
+    }
+    if ((bootOwnerSetup.ownerSetup?.files.length ?? 0) > 0 && observed?.ownerGrants !== true) {
+      throw observed == null
+        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can apply ${owner}'s synced setup files is unknown`)
+        : new Refusal("conflict", `${node}'s probe cannot apply ${owner}'s synced setup files, so it needs this release of Nexus on its probe`, "probe-too-old");
     }
     // `auto` passes such a node by, and a review's start beside its builder goes there all the same.
     const short = named || placement.how === "default" ? namedDiskShort(registry, node, resources) : null;
@@ -293,7 +299,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       const conversationId = request.claude === undefined && hasConversation(role) ? await harness.startThread({ threadId: id, pylonId }) : null;
       const now = registry.now();
       const { setup, firstBoot, repo } = setUp(project, read, freshRepo, image, branch, node, now);
-      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: ownerLogins?.identity ?? gitIdentityOf(project, gitIdentity), network, ...ownerLogins === null ? {} : { ownerHosts: ownerLogins.reach.hosts }, ...ownerSetupOf(owner, ownerSetup), repo, dotfiles };
+      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: ownerLogins?.identity ?? gitIdentityOf(project, gitIdentity), network, ...ownerLogins === null ? {} : { ownerHosts: ownerLogins.reach.hosts }, ...bootOwnerSetup, repo, dotfiles };
       const t: Thread = {
         id, title: request.title, project: project.id, pylonId, status: "active", conversationId: conversationId === null ? null : String(conversationId), startedBy: caller, owner, createdAt: now,
         // Starting a thread is human activity, so its pylon is wanted at once.
