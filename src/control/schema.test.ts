@@ -242,31 +242,56 @@ test("the lookups the index migration serves read their indexes, with no sort, r
   db.close();
 });
 
-test("a main registry at schema version 60 and a pre-sync multiplayer registry at 59 with arc 6 both open under the merged lists", () => {
-  // Single-person install from main: user_version 60, no arc_schema table. Keeping main's index migration as entry 60
-  // lets existing main installs open instead of being refused as newer than this control plane.
-  const solo = mainRegistry(new DatabaseSync(":memory:"), migrations.slice(0, 60));
-  solo.exec("PRAGMA user_version = 60");
+test("main at 60, synced multiplayer at 60 with arc 6, and pre-sync multiplayer at 59 with arc 6 all upgrade cleanly and raise user_version past main", () => {
+  const preSyncMain = versionBefore(/CREATE INDEX IF NOT EXISTS questions_thread\b/);
+  const mainAtMerge = preSyncMain + 1;
+  const mainOnly = { main: migrations.slice(0, mainAtMerge), arc: [] as Migrations };
+
+  // Single-person install from main: user_version 60, no arc_schema table. Upgrading applies the arc migrations and
+  // raises user_version past main so a main control plane refuses the migrated registry instead of half-running on it.
+  const solo = mainRegistry(new DatabaseSync(":memory:"), mainOnly.main);
+  assert.equal(userVersion(solo), mainAtMerge);
   assert.equal(solo.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'arc_schema'").get()!.n, 0);
   migrate(solo);
   assert.equal(userVersion(solo), migrations.length);
   assert.equal(arcVersion(solo), arcMigrations.length);
+  assert.throws(
+    () => migrate(solo, mainOnly),
+    { message: `the registry is at schema version ${migrations.length}, newer than this control plane's ${mainAtMerge}` },
+    "an older main control plane refuses the migrated registry",
+  );
   solo.close();
 
-  // Shared install from multiplayer before this sync: user_version 59 plus arc 6. Entry 60's CREATE INDEX IF NOT EXISTS
-  // statements run as a no-op alongside the arc's index migration.
-  const shared = new DatabaseSync(":memory:");
-  shared.exec("PRAGMA foreign_keys = ON");
-  migrate(shared, { main: migrations.slice(0, 59), arc: arcMigrations.slice(0, 6) });
-  assert.equal(userVersion(shared), 59);
-  assert.equal(arcVersion(shared), 6);
-  const before = snapshot(shared);
-  migrate(shared, { main: migrations.slice(0, 60), arc: arcMigrations.slice(0, 6) });
-  assert.equal(userVersion(shared), 60);
-  assert.equal(arcVersion(shared), 6);
-  assert.deepEqual(snapshot(shared), before, "entry 60 over arc 6 is a no-op");
-  migrate(shared);
-  assert.equal(userVersion(shared), migrations.length);
-  assert.equal(arcVersion(shared), arcMigrations.length);
-  shared.close();
+  // Synced multiplayer install: user_version 60 plus arc 6. Raising user_version leaves tables, indexes, and rows intact.
+  const synced = new DatabaseSync(":memory:");
+  synced.exec("PRAGMA foreign_keys = ON");
+  migrate(synced, { main: mainOnly.main, arc: arcMigrations.slice(0, 6) });
+  assert.equal(userVersion(synced), mainAtMerge);
+  assert.equal(arcVersion(synced), 6);
+  const syncedBefore = snapshot(synced);
+  migrate(synced);
+  assert.equal(userVersion(synced), migrations.length);
+  assert.equal(arcVersion(synced), arcMigrations.length);
+  assert.deepEqual(snapshot(synced), syncedBefore, "raising user_version over synced arc 6 changes no tables or rows");
+  assert.throws(() => migrate(synced, mainOnly), { message: `the registry is at schema version ${migrations.length}, newer than this control plane's ${mainAtMerge}` });
+  synced.close();
+
+  // Pre-sync multiplayer install: user_version 59 plus arc 6. Entry 60's CREATE INDEX IF NOT EXISTS statements and the
+  // subsequent user_version bump both apply as no-ops alongside the arc's index migration.
+  const preSync = new DatabaseSync(":memory:");
+  preSync.exec("PRAGMA foreign_keys = ON");
+  migrate(preSync, { main: migrations.slice(0, preSyncMain), arc: arcMigrations.slice(0, 6) });
+  assert.equal(userVersion(preSync), preSyncMain);
+  assert.equal(arcVersion(preSync), 6);
+  const preSyncBefore = snapshot(preSync);
+  migrate(preSync, { main: mainOnly.main, arc: arcMigrations.slice(0, 6) });
+  assert.equal(userVersion(preSync), mainAtMerge);
+  assert.equal(arcVersion(preSync), 6);
+  assert.deepEqual(snapshot(preSync), preSyncBefore, "entry 60 over arc 6 is a no-op");
+  migrate(preSync);
+  assert.equal(userVersion(preSync), migrations.length);
+  assert.equal(arcVersion(preSync), arcMigrations.length);
+  assert.deepEqual(snapshot(preSync), preSyncBefore, "upgrading pre-sync 59 plus arc 6 to head changes no tables or rows");
+  assert.throws(() => migrate(preSync, mainOnly), { message: `the registry is at schema version ${migrations.length}, newer than this control plane's ${mainAtMerge}` });
+  preSync.close();
 });

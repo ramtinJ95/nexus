@@ -346,6 +346,11 @@ export const migrations: Migrations = [
    CREATE INDEX IF NOT EXISTS nodes_tailnet_node_id ON nodes (tailnet_node_id);
    CREATE INDEX IF NOT EXISTS templates_project ON templates (project, id);
    CREATE INDEX IF NOT EXISTS thread_archives_unsettled ON thread_archives (archived_at, thread) WHERE usage_settled_at IS NULL;`,
+  // Raises user_version past main's 60 for the multiplayer merge. A deployer from main reads only PRAGMA user_version
+  // and this list's length, so raising it makes that upgrade back up the registry before switching links, refuse
+  // rollback once the release has run, and makes an older control plane refuse the arc-migrated registry instead of
+  // opening tables it does not know. A registry already on the arc applies it as a no-op.
+  `SELECT 1;`,
 ];
 
 /**
