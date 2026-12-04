@@ -7,18 +7,17 @@
 set -u
 cli() { ${NEXUS_CLI:-nexus} "$@"; }
 cd "${TMPDIR:-/tmp}" || exit 2
-key_of() { printf '%s' "$1" | tr -c 'A-Za-z0-9_' '_'; }
+declare -A last
 # The newest reply without its tool calls, its records and the lines Nexus quoted to it.
 tail_of() { cli conversation "$1" --last 1 2>/dev/null | grep -v '^\[tool\]\|^\[record\]\|^>' | sha256sum | cut -c1-16; }
 working() { cli show "$1" 2>/dev/null | grep -q "^status: .*agent working"; }
-for t in "$@"; do eval "last_$(key_of "$t")=\$(tail_of \"\$t\")"; done
+for t in "$@"; do last[$t]=$(tail_of "$t"); done
 for _ in $(seq 180); do
   sleep 30
   for t in "$@"; do
     working "$t" && continue
     now=$(tail_of "$t")
-    prev=$(eval "printf '%s' \"\${last_$(key_of "$t")}\"")
-    if [ "$now" != "$prev" ]; then echo "WHY: $t ended a turn with a new message"; exit 0; fi
+    if [ "$now" != "${last[$t]}" ]; then echo "WHY: $t ended a turn with a new message"; exit 0; fi
   done
 done
 echo "WHY: timeout after 90 minutes"
