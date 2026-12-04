@@ -11,7 +11,7 @@
 import { operator, solo, type People, type Starter } from "./people.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
 import { singleFlight } from "../single-flight.ts";
-import { newItemId, requestIds, type ItemId, type ProjectId, type ThreadId } from "../ids.ts";
+import { newItemId, requestIds, type ItemId, type Person, type ProjectId, type ThreadId } from "../ids.ts";
 import { Refusal } from "./refusal.ts";
 import { queuedView, refusedRetryMs, waitOf, type ThreadQueue } from "./queue.ts";
 import { settled, trackStep, type Review } from "./review-model.ts";
@@ -213,12 +213,14 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
       // Read the owner's configured prefix before re-checking and queuing synchronously so no await sits between
       // checking cancellation (or other guards) and inserting the queued record.
       let prefix: string | null = null;
+      let prefixOwner: Person | undefined;
       if (candidate.request.claude !== undefined && setups !== undefined) {
+        prefixOwner = starterOf(candidate).owner;
         try {
-          prefix = (await setups.stored(starterOf(candidate).owner)).claudePromptPrefix ?? null;
+          prefix = (await setups.stored(prefixOwner)).claudePromptPrefix ?? null;
         } catch (err) {
           const current = registry.pipeline.item(candidate.id);
-          if (current === undefined || itemThread(registry, current.id) !== null || unqueued(registry, current) !== null) continue;
+          if (current === undefined || itemThread(registry, current.id) !== null || unqueued(registry, current) !== null || starterOf(current).owner !== prefixOwner) continue;
           const message = (err as Error).message;
           if (current.lastError !== message) log(`pipeline item ${current.id} was not queued: ${message}`);
           const { refused: _, ...rest } = current;
@@ -228,10 +230,12 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
       }
       const item = registry.pipeline.item(candidate.id);
       if (item === undefined || itemThread(registry, item.id) !== null || unqueued(registry, item) !== null) continue;
+      const starter = starterOf(item);
+      if (prefixOwner !== undefined && starter.owner !== prefixOwner) continue;
       if (item.refused !== undefined && Date.now() - item.refused.at < refusedRetryMs) continue;
       const after = item.after.map((id) => itemThread(registry, id)!);
       try {
-        queue.addWithPrefix(item.request, item.message, after, starterOf(item), prefix, startKey(requestIds.pipeline(item.id), { request: item.request, message: item.message, after }));
+        queue.addWithPrefix(item.request, item.message, after, starter, prefix, startKey(requestIds.pipeline(item.id), { request: item.request, message: item.message, after }));
         queuedAny = true;
         if (item.lastError !== null || item.refused !== undefined) {
           const { refused: _, ...rest } = item;

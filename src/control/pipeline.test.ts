@@ -11,8 +11,9 @@ import { testPr, testReview } from "../test-support/registry-kit.ts";
 import { personPhase, type Phase } from "./review-model.ts";
 import type { StartRequest } from "./start-request.ts";
 import { threadServices } from "./thread-services.ts";
-import type { ItemId, NodeName, ProjectId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { ItemId, NodeName, Person, ProjectId, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { PipelineSetting } from "./project.ts";
+import type { SetupStore } from "./setups.ts";
 import { tempDir, testImage } from "../test-support/kit.ts";
 import { maxPromptChars } from "../protocol/commands.ts";
 
@@ -21,7 +22,7 @@ const image = testImage({ id: "img-000000000000", sha256: "0".repeat(64) });
 const laptop = "nLAPTOP";
 const dir = await tempDir("nexus-pipeline-");
 
-function fixture(t: import("node:test").TestContext, setting: PipelineSetting | null = { autoStart: true }, path = ":memory:") {
+function fixture(t: import("node:test").TestContext, setting: PipelineSetting | null = { autoStart: true }, path = ":memory:", customSetups?: Pick<SetupStore, "stored" | "frozen">) {
   const registry = openRegistry(path);
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
@@ -32,7 +33,7 @@ function fixture(t: import("node:test").TestContext, setting: PipelineSetting | 
   }
   const fake = fakeHarness();
   let claudePromptPrefix: string | null = null;
-  const setups = {
+  const setups = customSetups ?? {
     stored: async () => ({ files: [], leftOut: [], bundle: null, ...claudePromptPrefix === null ? {} : { claudePromptPrefix } }),
     frozen: async () => ({ files: [], bundle: null, claudePromptPrefix }),
   };
@@ -285,4 +286,89 @@ test("pipeline admission checks the owner's configured prefix, and a prefix set 
   await f.queue.poll();
   assert.equal(phase(r, second), "held: did not start: Claude prompt including /work-mode exceeds 16384 characters");
   assert.ok(r.queue.queuedThread(thread(r, second))!.refused !== undefined, "queued record is marked refused");
+});
+
+test("a pipeline pass skips an item whose starter changed while its prefix read was in flight, and queues it with the new owner's prefix on the next pass", async (t) => {
+  const ownerA = "alice@example.com" as Person;
+  const ownerB = "bob@example.com" as Person;
+  const prefixes = new Map<Person, string | null>([[ownerA, null], [ownerB, "/b"]]);
+  const storedCalls: Person[] = [];
+  let gate: { entered: PromiseWithResolvers<void>; release: PromiseWithResolvers<void>; fail?: Error } | null = null;
+  const setups: Pick<SetupStore, "stored" | "frozen"> = {
+    stored: async (person) => {
+      storedCalls.push(person);
+      if (gate !== null && person === ownerA) {
+        const current = gate;
+        gate = null;
+        current.entered.resolve();
+        await current.release.promise;
+        if (current.fail !== undefined) throw current.fail;
+      }
+      const prefix = prefixes.get(person) ?? null;
+      return { files: [], leftOut: [], bundle: null, ...prefix === null ? {} : { claudePromptPrefix: prefix } };
+    },
+    frozen: async (person) => ({ files: [], bundle: null, claudePromptPrefix: prefixes.get(person) ?? null }),
+  };
+  const f = fixture(t, { autoStart: true }, ":memory:", setups);
+  const r = f.registry;
+  // Fits with ownerB's "/b " (3 chars) but exceeds maxPromptChars with ownerA's "/long-prefix-a " (15 chars).
+  const brief = "x".repeat(maxPromptChars - 3);
+
+  const id = (await f.items.add(f.request("Owner changes during read", { claude: brief }), null, [], { caller: "alice-laptop", owner: ownerA })).id;
+  prefixes.set(ownerA, "/long-prefix-a");
+  storedCalls.length = 0;
+
+  const readGate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+  t.after(() => readGate.release.resolve());
+  gate = readGate;
+  const firstPass = f.items.poll();
+  await readGate.entered.promise;
+
+  // Owner B approves the item while owner A's prefix read is in flight.
+  f.setPipeline({ autoStart: false });
+  f.items.approve(id, { caller: "bob-laptop", owner: ownerB });
+
+  readGate.release.resolve();
+  await firstPass;
+
+  assert.equal(itemThread(r, id), null, "nothing is queued in that pass with the previous owner's prefix");
+  assert.equal(r.pipeline.item(id)!.refused, undefined, "the previous owner's prefix does not mark the item refused");
+  assert.equal(r.pipeline.item(id)!.lastError, null, "the skip records no lastError");
+  assert.deepEqual(storedCalls, [ownerA]);
+
+  // The next pass reads owner B's prefix and queues (and starts) the item under owner B.
+  await f.items.poll();
+  assert.deepEqual(storedCalls, [ownerA, ownerB]);
+  const tid = itemThread(r, id);
+  assert.notEqual(tid, null, "the next pass queues the item with the new owner's prefix");
+  assert.equal(r.queue.queuedThread(tid!)?.owner, ownerB);
+  await f.queue.poll();
+  assert.equal(r.threads.claudeWorker(tid!)?.prompt, `/b ${brief}`);
+
+  // If the previous owner's setup read rejects after the starter changed, that error is not saved either.
+  f.setPipeline({ autoStart: true });
+  prefixes.set(ownerA, null);
+  const id2 = (await f.items.add(f.request("Read fails after owner change", { claude: "short brief" }), null, [], { caller: "alice-laptop", owner: ownerA })).id;
+  const failGate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), fail: new Error("owner A setup broken") };
+  t.after(() => failGate.release.resolve());
+  gate = failGate;
+  const failingPass = f.items.poll();
+  await failGate.entered.promise;
+
+  f.setPipeline({ autoStart: false });
+  f.items.approve(id2, { caller: "bob-laptop", owner: ownerB });
+
+  failGate.release.resolve();
+  await failingPass;
+
+  assert.equal(itemThread(r, id2), null);
+  assert.equal(r.pipeline.item(id2)!.lastError, null, "another owner's setup read error is not saved on the item");
+  assert.equal(r.pipeline.item(id2)!.refused, undefined);
+
+  await f.items.poll();
+  const tid2 = itemThread(r, id2);
+  assert.notEqual(tid2, null);
+  assert.equal(r.queue.queuedThread(tid2!)?.owner, ownerB);
+  await f.queue.poll();
+  assert.equal(r.threads.claudeWorker(tid2!)?.prompt, "/b short brief");
 });
