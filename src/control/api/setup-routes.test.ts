@@ -90,7 +90,7 @@ test("an upload the capture would not send is refused by name, and stores nothin
   assert.deepEqual((await s.call("GET", "/v1/own/setup")).body.files, []);
 });
 
-test("no node, pylon or the control plane reaches a setup, and a solo install refuses every route with solo-install", async (t) => {
+test("no node, pylon or the control plane reaches a setup, and a solo install stores its setup under operator", async (t) => {
   const s = await shared(t);
   await s.call("PUT", "/v1/own/setup", sync);
   const routes = [["GET", "/v1/own/setup"], ["PUT", "/v1/own/setup"], ["PUT", "/v1/own/setup/bundle"], ["GET", `/v1/people/${encodeURIComponent(alice)}/setup`]] as const;
@@ -103,11 +103,37 @@ test("no node, pylon or the control plane reaches a setup, and a solo install re
   assert.equal((await s.call("GET", "/v1/own/setup")).body.files.length, 2, "no device changed alice's");
 
   const solo = await shared(t, {});
-  for (const [method, path] of routes) {
-    const r = await solo.call(method, path, path.endsWith("/bundle") ? bundle : method === "PUT" ? sync : undefined);
-    assert.equal(r.status, 409, `${method} ${path}`);
-    assert.equal(r.body.code, "solo-install");
+  assert.deepEqual((await solo.call("GET", "/v1/own/setup")).body, { person: "operator", files: [], leftOut: [], bundle: null });
+  const put = await solo.call("PUT", "/v1/own/setup/bundle", bundle);
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  const synced = await solo.call("PUT", "/v1/own/setup", { ...sync, bundle: refOf(put.body.id), claudePromptPrefix: "/work-mode" });
+  assert.equal(synced.status, 200, JSON.stringify(synced.body));
+  assert.equal(synced.body.person, "operator");
+  assert.equal(synced.body.claudePromptPrefix, "/work-mode");
+  assert.deepEqual(synced.body.bundle, { ...refOf(put.body.id), bytes: put.body.bytes });
+  assert.equal((await solo.call("GET", "/v1/people/operator/setup")).status, 200);
+  const other = await solo.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup`);
+  assert.equal(other.status, 404);
+  assert.match(other.body.error, /this install is solo, whose one person is operator/);
+  for (const device of [tailnet.node, controlAsAlice]) {
+    solo.as(device);
+    for (const [method, path] of routes) assert.equal((await solo.call(method, path, method === "PUT" ? { files: [], leftOut: [], bundle: null } : undefined)).status, 403, `solo ${device.Node.StableID} ${method} ${path}`);
   }
+});
+
+test("claudePromptPrefix is validated on sync and omitted when null", async (t) => {
+  const s = await shared(t);
+  for (const bad of ["", " /work-mode", "/work-mode ", "/work\nmode", `ghp_${"a".repeat(36)}`]) {
+    const r = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: bad });
+    assert.equal(r.status, 400, JSON.stringify({ bad, body: r.body }));
+  }
+  const set = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" });
+  assert.equal(set.status, 200);
+  assert.equal(set.body.claudePromptPrefix, "/work-mode");
+  assert.equal((await s.call("GET", "/v1/own/setup")).body.claudePromptPrefix, "/work-mode");
+  const cleared = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: null });
+  assert.equal(cleared.status, 200);
+  assert.equal("claudePromptPrefix" in cleared.body, false);
 });
 
 test("a bundle is stored gzipped under its person by its ID, and a sync names it, so the person and an admin see its plugins and skills and never a file", async (t) => {

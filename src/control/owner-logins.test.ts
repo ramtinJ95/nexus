@@ -166,7 +166,7 @@ const perHandoff = Object.keys(ownerGrants).length;
 /** A registry of `rows`, each a pylon with its thread, as the handoffs read the pylons on a node. */
 const threadsOf = (rows: readonly { pylon: unknown; thread: { status: string; owner: Person } }[]) =>
   ({ threads: { pylonsWithThreadsOn: () => rows, pylonsWithStatusOn: () => rows.map(({ pylon, thread }) => ({ pylon, status: thread.status })) } }) as never;
-const noSetups = { frozen: async () => ({ files: [], bundle: null }), bundleArchive: async () => null };
+const noSetups = { frozen: async () => ({ files: [], bundle: null, claudePromptPrefix: null }), bundleArchive: async () => null };
 
 /** ownerLogins over one pylon of bob's on one node, whose login reads wait for `gate` while it is set. */
 function onePylon() {

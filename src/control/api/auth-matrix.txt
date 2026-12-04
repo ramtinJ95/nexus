@@ -141,10 +141,10 @@ deployer PUT /v1/own/secrets/MCP_TOKEN -> 409 a solo install keeps no hosts or s
 deployer DELETE /v1/own/secrets/MCP_TOKEN -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
 deployer POST /v1/own -> 405 POST is not allowed on /v1/own
 deployer GET /v1/people -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-deployer GET /v1/own/setup -> 409 a solo install keeps no setup of one person's. Its one person's own config goes into the common dotfiles layer, which control.json's dotfiles names
-deployer PUT /v1/own/setup -> 409 a solo install keeps no setup of one person's. Its one person's own config goes into the common dotfiles layer, which control.json's dotfiles names
-deployer PUT /v1/own/setup/bundle -> 409 a solo install keeps no setup of one person's. Its one person's own config goes into the common dotfiles layer, which control.json's dotfiles names
-deployer GET /v1/people/alice%40example.com/setup -> 409 a solo install keeps no setup of one person's. Its one person's own config goes into the common dotfiles layer, which control.json's dotfiles names
+deployer GET /v1/own/setup -> 200
+deployer PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "codexSkills"?: [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "claudePromptPrefix"?: string or null} and nothing else
+deployer PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "codexSkills"?: [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
+deployer GET /v1/people/alice%40example.com/setup -> 404 no person alice@example.com; this install is solo, whose one person is operator
 deployer GET / -> 200
 deployer GET /threads/new -> 200
 deployer GET /projects/new -> 200
@@ -309,10 +309,10 @@ person PUT /v1/own/secrets/MCP_TOKEN -> 409 a solo install keeps no hosts or sec
 person DELETE /v1/own/secrets/MCP_TOKEN -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
 person POST /v1/own -> 405 POST is not allowed on /v1/own
 person GET /v1/people -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-person GET /v1/own/setup -> 409 a solo install keeps no setup of one person's. Its one person's own config goes into the common dotfiles layer, which control.json's dotfiles names
-person PUT /v1/own/setup -> 409 a solo install keeps no setup of one person's. Its one person's own config goes into the common dotfiles layer, which control.json's dotfiles names
-person PUT /v1/own/setup/bundle -> 409 a solo install keeps no setup of one person's. Its one person's own config goes into the common dotfiles layer, which control.json's dotfiles names
-person GET /v1/people/alice%40example.com/setup -> 409 a solo install keeps no setup of one person's. Its one person's own config goes into the common dotfiles layer, which control.json's dotfiles names
+person GET /v1/own/setup -> 200
+person PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "codexSkills"?: [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "claudePromptPrefix"?: string or null} and nothing else
+person PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "codexSkills"?: [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
+person GET /v1/people/alice%40example.com/setup -> 404 no person alice@example.com; this install is solo, whose one person is operator
 person GET / -> 200
 person GET /threads/new -> 200
 person GET /projects/new -> 200
@@ -1446,8 +1446,8 @@ shared engineer DELETE /v1/own/secrets/MCP_TOKEN -> 200
 shared engineer POST /v1/own -> 405 POST is not allowed on /v1/own
 shared engineer GET /v1/people -> 403 caller may not list each person's hosts and secrets: only an admin may
 shared engineer GET /v1/own/setup -> 200
-shared engineer PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null} and nothing else
-shared engineer PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
+shared engineer PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "codexSkills"?: [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "claudePromptPrefix"?: string or null} and nothing else
+shared engineer PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "codexSkills"?: [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
 shared engineer GET /v1/people/alice%40example.com/setup -> 403 caller may not read a person's setup: only an admin may
 shared engineer DELETE /v1/threads/{alice's thread} -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com or an admin may delete a thread
 shared admin attach to bob's thread -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may attach to a thread's pylon
@@ -1486,7 +1486,7 @@ shared admin DELETE /v1/own/secrets/MCP_TOKEN -> 200
 shared admin POST /v1/own -> 405 POST is not allowed on /v1/own
 shared admin GET /v1/people -> 200
 shared admin GET /v1/own/setup -> 200
-shared admin PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null} and nothing else
-shared admin PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
+shared admin PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "codexSkills"?: [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "claudePromptPrefix"?: string or null} and nothing else
+shared admin PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "codexSkills"?: [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
 shared admin GET /v1/people/alice%40example.com/setup -> 200
 shared admin DELETE /v1/threads/{bob's thread} -> 200
