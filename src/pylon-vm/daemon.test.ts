@@ -152,9 +152,12 @@ test("a controller removes its scratch directory before its controller.pid when 
 
 test("a controller boots with its scratch directory as its TMPDIR, removes it when it stops, and nothing of the TMPDIR it inherited", async (t) => {
 	const c = await controller(t);
-	assert.match(c.log(), new RegExp(` boot tmpdir ${RegExp.escape(c.scratch)}\n`), "the controller booted with a TMPDIR other than its scratch directory");
+	// Close comes once the controller's stderr is read to its end, so the log holds its boot line by then.
+	const closed = once(c.child, "close");
 	assert.equal((await c.post(JSON.stringify({ action: "stop", name }))).ok, true);
 	assert.equal(await c.exited, 0);
+	await closed;
+	assert.match(c.log(), new RegExp(` boot tmpdir ${RegExp.escape(c.scratch)}\n`), "the controller booted with a TMPDIR other than its scratch directory");
 	assert.equal(existsSync(join(c.runnerTmp, "runner.txt")), true, "a stopped controller removed a file in the TMPDIR it inherited");
 	assert.equal(existsSync(c.scratch), false, "a stopped controller left its scratch directory");
 });
