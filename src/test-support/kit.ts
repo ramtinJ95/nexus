@@ -4,13 +4,14 @@
  */
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { rmSync } from "node:fs";
 import fs, { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import { connect, createServer as createTcpServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, type TestContext } from "node:test";
+import type { TestContext } from "node:test";
 import type { ImageManifest } from "../protocol/images.ts";
 import type { ImageId, NodeName, PylonId } from "../ids.ts";
 import type { NodeCapacity, NodeObservation, PylonObservation } from "../protocol/observations.ts";
@@ -62,10 +63,19 @@ export async function deadPort(t: Pick<TestContext, "after">): Promise<number> {
   return holder.localPort!;
 }
 
-/** A new directory under the system's temporary one, removed with all it holds once `t` ends. Without `t`, it goes once the test that makes it ends, or the file's tests when made outside any test. */
+/** The directories `tempDir` made with no test to own them, removed as the process exits. */
+const unowned = new Set<string>();
+process.on("exit", () => { for (const dir of unowned) rmSync(dir, { recursive: true, force: true }); });
+
+/**
+ * A new directory under the system's temporary one, removed with all it holds once `t` ends. Without `t`, it goes as
+ * the process exits. node:test runs a file's top-level after hooks each time the tests it holds so far end, which a
+ * top-level await between tests makes come before the file's last test.
+ */
 export async function tempDir(prefix: string, t?: Pick<TestContext, "after">): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
-  (t?.after.bind(t) ?? after)(() => rm(dir, { recursive: true, force: true }));
+  if (t === undefined) unowned.add(dir);
+  else t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
 
