@@ -4,6 +4,7 @@ import type { ImageId, JobId, NodeName, ProjectId, PylonId, TailnetNodeId, Threa
 import type { ReleaseReport } from "../protocol/deploy.ts";
 import type { DiskFact } from "../protocol/observations.ts";
 import { testCapacity } from "../test-support/kit.ts";
+import { releasePins } from "../image/recipe.ts";
 import { doctorReport, type DoctorFacts } from "./doctor.ts";
 import type { Check, Status } from "./doctor-model.ts";
 import type { ImageFetch } from "./image-store.ts";
@@ -21,6 +22,7 @@ const none = { pylons: 0, cpus: 0, memoryGiB: 0 };
 const pylonsDisk = { paths: ["/var/lib/nexus/pylons", "/var/lib/nexus"], totalGiB: 500, freeGiB: 300, pylons: true as const };
 const controlDisk = { paths: ["/var/lib/nexus-control"], totalGiB: 100, freeGiB: 60 };
 const current = "img-0123456789ab" as ImageId;
+const pins = await releasePins();
 
 function nodeOf(name: NodeName, over: Partial<NodeSummary> = {}): NodeSummary {
   return {
@@ -51,6 +53,7 @@ function healthy(over: Partial<DoctorFacts> = {}): DoctorFacts {
     keptArchives: [],
     unreviewed: [],
     image: { current, holders: [node, peer], fetches: [] },
+    pins: { release: pins, overrides: {} },
     ...over,
   };
 }
@@ -72,7 +75,7 @@ test("a healthy install passes every check, the control plane's first and then e
   assert.equal(r.at, iso(now));
   assert.equal(r.status, "ok");
   assert.deepEqual(r.checks.map((c) => [c.node, c.name, c.status]), [
-    [null, "release", "ok"], [null, "event-loop", "ok"], [null, "backup", "ok"], [null, "login", "ok"], [null, "github-token", "ok"], [null, "certificate", "ok"], [null, "archived-disks", "ok"], [null, "unreviewed-prs", "ok"],
+    [null, "release", "ok"], [null, "event-loop", "ok"], [null, "backup", "ok"], [null, "login", "ok"], [null, "github-token", "ok"], [null, "certificate", "ok"], [null, "archived-disks", "ok"], [null, "unreviewed-prs", "ok"], [null, "image-pins", "ok"],
     [node, "online", "ok"], [node, "release", "ok"], [node, "disk", "ok"], [node, "pylons", "ok"], [node, "tailnet-key", "ok"], [node, "image", "ok"],
     [peer, "online", "ok"], [peer, "release", "ok"], [peer, "disk", "ok"], [peer, "pylons", "ok"], [peer, "tailnet-key", "ok"], [peer, "image", "ok"],
   ]);
@@ -276,4 +279,11 @@ test("a node's image check is ok while it holds the current image or none is cur
   expect(lacking([fetch({ state: "failed", failures: 3, failedAt: now, reason })]), peer, "image", "warn", new RegExp(`${lacks}3 fetches of it in a row failed, the last with backend: the copy hashes to 0000, so it was thrown away\\. nexus image rollout ${current} tries again$`));
   expect(lacking([fetch({ state: "failed", failures: 1, failedAt: now, reason: "sha256 is not 64 hex digits" })]), peer, "image", "warn", new RegExp(`${lacks}Its probe refused the fetch of it as invalid: sha256 is not 64 hex digits\\. nexus image rollout ${current} tries again$`));
   expect(lacking([fetch({ image: "img-000000000001" as ImageId, state: "failed", failures: 3, reason })]), peer, "image", "warn", /The control plane sends it a fetch-artifact job on its next pass$/);
+});
+
+test("the image-pins check names each pin control.json overrides, and says the transcript parser was written against the release's Claude Code", () => {
+  expect(healthy(), null, "image-pins", "ok", /^control\.json sets no imagePins/);
+  expect(healthy({ pins: { release: pins, overrides: { pnpm: "13.0.0" } } }), null, "image-pins", "ok", new RegExp(`^control\\.json's imagePins overrides this release's pins with pnpm 13\\.0\\.0 over ${pins.pnpm}$`));
+  expect(healthy({ pins: { release: pins, overrides: { claudeCode: "9.9.9", pnpm: "13.0.0" } } }), null, "image-pins", "ok",
+    new RegExp(`claudeCode 9\\.9\\.9 over ${pins.claudeCode}, pnpm 13\\.0\\.0 over ${pins.pnpm}\\. This release's transcript parser was written against Claude Code ${pins.claudeCode}, so token usage and activity may read wrong from another$`));
 });

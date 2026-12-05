@@ -751,6 +751,18 @@ Only callers in `deployers` may build, roll out or roll back, as with `nexus dep
 
 Running and paused pylons keep the image they booted from, because their disks are overlays on its root filesystem, and nothing removes an image from a node. Only a pylon that boots fresh, from a new thread, uses the new current image. Archive and unarchive does not move a pylon to the new image, because the wake resumes its own disk.
 
+### Override a tool's pins
+
+`imagePins` in `/etc/nexus/control.json` replaces pins of `images/pylon/pins.json` in each image build, so an install moves to a newer Claude Code without a commit to the repository:
+
+```json
+"imagePins": { "claudeCode": "2.2.0" }
+```
+
+Each tool's pins form a group, such as a version and the digests that check its download, which `pinGroups` in `src/protocol/images.ts` lists, and an override of one pin of a group must give every pin of it. Codex's group is `codex`, `codexSha256` and `codexLinuxX64Sha256`, so overriding `codex` and `codexSha256` alone makes `nexus-control` refuse to start and name `codexLinuxX64Sha256`. The overridden pins change the image ID, and the build's smoke boot checks the installed versions against them, as it does against `pins.json`. `nexus doctor`'s `image-pins` check names each override. When `claudeCode` is one of them, it also says that the release's transcript parser was written against the Claude Code in its `pins.json`, so check token usage and activity after you roll out an image with another.
+
+`imagePins` follows the same order as `agentSetupFile`: deploy a release that supports it first, then add it and restart `nexus-control`, then build and roll out the image. Remove it before a rollback to a release from before it, or `nexus-control` refuses to start.
+
 ### Docker access for the image build node's probe
 
 The build runs inside the probe, as the system user `nexus`, which has only the `kvm` group. The Docker step needs the Docker daemon, and membership of the `docker` group is equivalent to root on that node, so a compromised probe would control the node. This is the person's decision. To allow builds, run once on the image build node:
