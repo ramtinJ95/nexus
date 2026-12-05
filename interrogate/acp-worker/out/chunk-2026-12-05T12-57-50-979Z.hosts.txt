@@ -1,0 +1,8 @@
+hosts looked up:
+  allowed aicode.googleapis.com (named by agy)
+  allowed api.anthropic.com (named by agy)
+  allowed daily-cloudcode-pa.googleapis.com (named by agy)
+  REFUSED lh3.googleusercontent.com (not in agy binary)
+  allowed play.googleapis.com (named by agy)
+  allowed www.googleapis.com (named by agy)
+agy log lines with 403 or "blocked by policy": 1

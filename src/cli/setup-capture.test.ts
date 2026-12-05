@@ -5,6 +5,9 @@ import { dirname, join } from "node:path";
 import { tempDir } from "../test-support/kit.ts";
 import { readBundle, readSetup, type SetupIo } from "./setup-capture.ts";
 import { bundleIdOf } from "../setup-bundle.ts";
+import { leaveOuts, type LeaveOut } from "../setup-rules.ts";
+
+const withAnki: readonly LeaveOut[] = [...leaveOuts, { kind: "skill", name: "anki-cards", why: "Mac-only" }];
 
 /** Every token file of Claude Code and Codex, mode 000, so a read of one fails, besides the call it records. */
 const credentials = [".claude/.credentials.json", ".codex/auth.json", ".codex/.credentials.json", ".claude.json"];
@@ -145,9 +148,9 @@ async function pluginHome(t: import("node:test").TestContext) {
   return engineer;
 }
 
-test("the bundle holds the enabled plugins and the skills, and leaves out what the image's rules name, a skill turned off and each file that is not text, by path", async (t) => {
+test("the bundle holds the enabled plugins and the skills, and leaves out what the rules name, a skill turned off and each file that is not text, by path", async (t) => {
   const { home, io, calls } = await pluginHome(t);
-  const packed = await readBundle(home, new Set(), io);
+  const packed = await readBundle(home, new Set(), withAnki, io);
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
   assert.deepEqual(packed.bundle.plugins, [{ id: "hello@alice-tools", version: "1.0.0" }]);
@@ -171,11 +174,24 @@ test("the bundle holds the enabled plugins and the skills, and leaves out what t
   assert.ok(opened.every((c) => /^(?:(?:read|list) \.claude\/(plugins\/installed_plugins\.json|settings\.json|skills|plugins\/cache\/alice-tools\/hello\/|skills\/teach)|list \.(?:codex|agents)\/skills$)/.test(c)), opened.join("\n"));
 });
 
+test("Nexus's own leave-outs alone pack a skill a person's config would leave out", async (t) => {
+  const { home, io } = await pluginHome(t);
+  const packed = await readBundle(home, new Set(), leaveOuts, io);
+  assert.equal(packed.kind, "packed", JSON.stringify(packed));
+  if (packed.kind !== "packed") return;
+  assert.deepEqual(packed.bundle.skills, ["anki-cards", "teach"]);
+  assert.ok(packed.bundle.files.some((f) => f.path === "skills/anki-cards/SKILL.md"));
+  assert.deepEqual(packed.leftOut.filter((l) => l.path === undefined), [
+    { what: "claude plugin nexus@claude-mods", why: "recursive inside a pylon" },
+    { what: "skill quiet", why: "skillOverrides turns it off" },
+  ]);
+});
+
 test("the same setup gives the same bundle ID however its folders list their files", async (t) => {
   const { home, io } = await pluginHome(t);
-  const first = await readBundle(home, new Set(), io);
-  const again = await readBundle(home, new Set(), io);
-  const reversed = await readBundle(home, new Set(), { ...io, readdir: (async (path: string) => (await readdir(path)).reverse()) as SetupIo["readdir"] });
+  const first = await readBundle(home, new Set(), leaveOuts, io);
+  const again = await readBundle(home, new Set(), leaveOuts, io);
+  const reversed = await readBundle(home, new Set(), leaveOuts, { ...io, readdir: (async (path: string) => (await readdir(path)).reverse()) as SetupIo["readdir"] });
   assert.ok(first.kind === "packed" && again.kind === "packed" && reversed.kind === "packed");
   assert.equal(bundleIdOf(again.bundle), bundleIdOf(first.bundle));
   assert.equal(bundleIdOf(reversed.bundle), bundleIdOf(first.bundle));
@@ -191,7 +207,7 @@ test("the reader reads in parallel, at most 32 calls at once, and answers the sa
   await put(`${pluginDir}/a.env`, "API_TOKEN=opaque-private-value-1\n");
   await put(".claude/skills/teach/notes/z.yaml", "password: opaque-private-value-2\n");
   const plainSetup = await readSetup(home, io);
-  const plainBundle = await readBundle(home, new Set(), io);
+  const plainBundle = await readBundle(home, new Set(), leaveOuts, io);
   assert.equal(plainSetup.kind === "refused" ? plainSetup.problems.length : 0, 3, JSON.stringify(plainSetup));
   assert.equal(plainBundle.kind === "refused" ? plainBundle.problems.length : 0, 2, JSON.stringify(plainBundle));
 
@@ -209,7 +225,7 @@ test("the reader reads in parallel, at most 32 calls at once, and answers the sa
   }])) as unknown as SetupIo;
   for (let i = 0; i < 3; i++) {
     assert.deepEqual(await readSetup(home, jittered), plainSetup);
-    assert.deepEqual(await readBundle(home, new Set(), jittered), plainBundle);
+    assert.deepEqual(await readBundle(home, new Set(), leaveOuts, jittered), plainBundle);
   }
   assert.ok(most > 1 && most <= 32, `${most} calls were in flight at once`);
 });
@@ -218,7 +234,7 @@ test("a secret in a plugin's or skill's file refuses the bundle, naming the file
   const { home, io, put } = await pluginHome(t);
   await put(`${pluginDir}/.mcp.json`, JSON.stringify({ mcpServers: { hello: { env: { MCP_TOKEN: "alice-mcp-made-up-0000", DOCS_API_KEY: "docs-made-up-0000" } } } }));
   await put(".claude/skills/teach/notes/one.md", `export GH=${github}\n`);
-  const refused = await readBundle(home, new Set(["MCP_TOKEN"]), io);
+  const refused = await readBundle(home, new Set(["MCP_TOKEN"]), leaveOuts, io);
   assert.deepEqual(refused, { kind: "refused", problems: [
     `~/${pluginDir}/.mcp.json: mcpServers.hello.env.MCP_TOKEN holds what looks like a secret, and a plugin's or a skill's files carry none, not even one of yours. Remove it from the file`,
     `~/${pluginDir}/.mcp.json: mcpServers.hello.env.DOCS_API_KEY holds what looks like a secret, and a plugin's or a skill's files carry none, not even one of yours. Remove it from the file`,
@@ -232,7 +248,7 @@ test("a skill whose SKILL.md is a link out of its folder is left out whole, sinc
   await put(".claude/skills/outside/notes.md", "outside\n");
   await symlink(join(home, ".claude/CLAUDE.md"), join(home, ".claude/skills/outside/SKILL.md"));
   await put(".claude/CLAUDE.md", "mine\n");
-  const packed = await readBundle(home, new Set(), io);
+  const packed = await readBundle(home, new Set(), withAnki, io);
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
   assert.deepEqual(packed.bundle.skills, ["teach"]);
@@ -248,7 +264,7 @@ test("a value under a secret's key in a plugin's .env, YAML or shell file refuse
   await put(`${pluginDir}/lib/ask.ts`, "const token = crypto.randomUUID();\n");
   await put(`${pluginDir}/short.env`, "PASSWORD=hunter2\nAPI_TOKEN=${API_TOKEN}\n");
   await put(`${pluginDir}/pin.yaml`, "password: abc123\npin_secret: 1234\n");
-  const refused = await readBundle(home, new Set(), io);
+  const refused = await readBundle(home, new Set(), leaveOuts, io);
   assert.deepEqual(refused.kind === "refused" ? refused.problems : refused, [
     `~/${pluginDir}/.env: line 1 holds what looks like a secret under API_TOKEN. Remove it from the file`,
     `~/${pluginDir}/bin/run.sh: line 1 holds what looks like a secret under SECRET. Remove it from the file`,
@@ -264,7 +280,7 @@ test("a link to a file inside its folder is followed, one to a folder or outside
   await symlink("hello", join(home, pluginDir, "bin/hi"));
   await symlink(join(home, ".claude/skills/teach/notes"), join(home, pluginDir, "notes"));
   await symlink(join(home, ".claude/CLAUDE.md"), join(home, pluginDir, "memory.md"));
-  const packed = await readBundle(home, new Set(), io);
+  const packed = await readBundle(home, new Set(), leaveOuts, io);
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
   assert.deepEqual(packed.bundle.files.find((f) => f.path.endsWith("bin/hi")), { path: "plugins/alice-tools/hello/bin/hi", content: "#!/bin/sh\necho hello\n", executable: true });
@@ -274,7 +290,7 @@ test("a link to a file inside its folder is followed, one to a folder or outside
   ]);
   await symlink(join(home, ".claude/.credentials.json"), join(home, pluginDir, "token.json"));
   await put(".claude/skills/linked/SKILL.md", "linked\n");
-  const refused = await readBundle(home, new Set(), io);
+  const refused = await readBundle(home, new Set(), leaveOuts, io);
   assert.equal(refused.kind, "refused");
   assert.match(refused.kind === "refused" ? refused.problems.join("\n") : "", /token\.json is a link through .*\.credentials\.json, a credentials file/);
 });
@@ -285,11 +301,11 @@ test("a plugin installed outside ~/.claude/plugins and a bundle over its limit a
   installed.plugins["hello@alice-tools"][0].installPath = join(home, "elsewhere/hello");
   await put("elsewhere/hello/README.md", "hello\n");
   await put(".claude/plugins/installed_plugins.json", JSON.stringify(installed));
-  assert.deepEqual(await readBundle(home, new Set(), io), { kind: "refused", problems: [`claude plugin hello@alice-tools: its installPath ${join(home, "elsewhere/hello")} is not a folder under ~/.claude/plugins, which is all nexus setup sync reads of a plugin`] });
+  assert.deepEqual(await readBundle(home, new Set(), leaveOuts, io), { kind: "refused", problems: [`claude plugin hello@alice-tools: its installPath ${join(home, "elsewhere/hello")} is not a folder under ~/.claude/plugins, which is all nexus setup sync reads of a plugin`] });
 
   const big = await pluginHome(t);
   for (let i = 0; i < 5; i++) await big.put(`.claude/skills/teach/big-${i}.md`, "x".repeat(3_400_000));
-  const over = await readBundle(big.home, new Set(), big.io);
+  const over = await readBundle(big.home, new Set(), leaveOuts, big.io);
   assert.equal(over.kind, "refused");
   assert.match(over.kind === "refused" ? over.problems[0]! : "", /^the bundle is 170\d{5} bytes of files, over the 16777216 a bundle carries\. The largest files are ~\/\.claude\/skills\/teach\/big-/);
 });
@@ -306,7 +322,7 @@ test("codex skills are packed from ~/.codex/skills and ~/.agents/skills, skippin
   await put(".agents/skills/anki-cards/SKILL.md", "mac only\n");
   await put(".agents/skills/not-a-skill/README.md", "no SKILL.md\n");
 
-  const packed = await readBundle(home, new Set(), io);
+  const packed = await readBundle(home, new Set(), withAnki, io);
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
   assert.deepEqual(packed.bundle.plugins, []);
@@ -321,7 +337,7 @@ test("codex skills are packed from ~/.codex/skills and ~/.agents/skills, skippin
   assert.deepEqual(packed.leftOut, [{ what: "codex skill anki-cards", why: "Mac-only" }]);
 
   await put(".agents/skills/agents-only/notes.md", `export GH=${github}\n`);
-  const refused = await readBundle(home, new Set(), io);
+  const refused = await readBundle(home, new Set(), withAnki, io);
   assert.equal(refused.kind, "refused");
   assert.match(refused.kind === "refused" ? refused.problems.join("\n") : "", /~\/\.agents\/skills\/agents-only\/notes\.md: line 1 holds what looks like a token/);
 });
@@ -336,7 +352,7 @@ test("a Stow-managed skill directory whose SKILL.md and sibling files are symlin
   await symlink(join(home, "dotfiles/skills/stowed/notes/extra.md"), join(home, ".agents/skills/stowed/notes/extra.md"));
   await symlink(join(home, "dotfiles/other/secret.md"), join(home, ".agents/skills/stowed/escaped.md"));
 
-  const packed = await readBundle(home, new Set(), io);
+  const packed = await readBundle(home, new Set(), leaveOuts, io);
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
   assert.deepEqual(packed.bundle.codexSkills, ["stowed"]);
