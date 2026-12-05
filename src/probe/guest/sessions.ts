@@ -804,7 +804,8 @@ const statusWords: Readonly<Record<string, TerminalStatus>> = { working: "workin
 function liveTerminal(t: Terminal): LiveTerminal | null {
   const label = t.labels[harnessLabel];
   const labelled = label !== undefined && isHarness(label) ? label : undefined;
-  if (label !== undefined && labelled === undefined && t.argv.length === 1 && restoredShell.test(t.argv[0]!)) return null;
+  const idleRestoredShell = t.argv.length === 1 && restoredShell.test(t.argv[0]!) && t.foreground?.argv.length === 1 && t.foreground.argv[0] === t.argv[0];
+  if (label !== undefined && labelled === undefined && idleRestoredShell) return null;
   const started = labelled === undefined ? null : launchers[labelled];
   if (started !== null && t.pid === null) return null;
   const launch = started === null ? undefined : [t.argv, t.foreground?.argv ?? []].find((argv) => launches(argv, started));

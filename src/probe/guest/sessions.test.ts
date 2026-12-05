@@ -1162,6 +1162,11 @@ test("a wake starts no recorded session of a harness this pylon has no definitio
   const facts = await sessionFacts(guest);
   assert.deepEqual(facts.map((f) => [f.state, f.harness, f.title]), [["running", "shell", "sh"], ["failed", "node-repl", "repl"]]);
   assert.equal(new Set(facts.map((f) => f.id)).size, facts.length, "no two facts share an ID");
+
+  // Typed into that shell by a probe that had its definition, the agent runs on, and no wake removes it.
+  const running = core.add({ argv: ["/bin/bash"], keep: true, labels: { "nexus.title": "repl", "nexus.harness": "node-repl" }, foreground: { argv: ["node", "repl.js"], cwd: "/home/user", name: "node" } });
+  await relaunchSessions(guest, unlocked);
+  assert.ok(core.terminals.some((t) => t.address === running.address), "the wake left the running agent's terminal");
 });
 
 test("attached terminals are the core's viewers, which pgrep counts, and a count pgrep did not give rejects", async () => {
