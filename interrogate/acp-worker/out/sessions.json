@@ -1,0 +1,14 @@
+{
+  "first": {
+    "sessionId": "e0ea2c98-6ee7-4513-b2ee-749a0328c94b",
+    "runName": "tool-2026-12-05T12-51-02-022Z",
+    "cwd": "/home/user/acp-work"
+  },
+  "setmodel": {
+    "sessionId": "2fc7ab31-bb7b-4cf2-bf47-b79d32ee9ae4",
+    "runName": "setmodel-2026-12-05T13-01-25-779Z",
+    "cwd": "/home/user/acp-work",
+    "from": "gemini-4-neon-high",
+    "to": "claude-sonnet-5-5-low"
+  }
+}
