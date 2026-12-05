@@ -184,7 +184,7 @@ test("git accepts merged commits, refuses a fetched non-main commit, and rejects
   await assert.rejects(checkoutMerged(clone, unmerged, command, remote), /not an ancestor of origin\/main/);
   assert.equal(await command("git", ["rev-parse", "HEAD"], clone), merged);
   for (const revision of ["main", "--upload-pack=evil", "../elsewhere", "a".repeat(39)]) {
-    await assert.rejects(checkoutMerged(clone, revision, async () => { assert.fail("git must not run"); }), /full lower-case commit hash/);
+    await assert.rejects(checkoutMerged(clone, revision, async () => { assert.fail("git must not run"); }, remote), /full lower-case commit hash/);
   }
 });
 
