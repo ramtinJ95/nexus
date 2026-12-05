@@ -186,6 +186,10 @@ export interface Existing {
   origin?: string;
 }
 
+/** Whether this run writes a new control.json or a new deployer.json, which name the checkout's origin. */
+export const writesOrigin = (flags: Pick<Flags, "node">, existing: Pick<Existing, "control" | "deployer">): boolean =>
+  (flags.node === undefined && existing.control === undefined) || existing.deployer === undefined;
+
 export interface FileWrite {
   path: string;
   mode: number;
@@ -380,8 +384,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
   }
   if (flags.dotfiles?.startsWith("https://") && !URL.canParse(flags.dotfiles)) errors.push(`--dotfiles ${flags.dotfiles}: not a valid https:// URL`);
   if (flags.releaseBranch !== undefined && !releaseBranchPattern.test(flags.releaseBranch)) errors.push(`--release-branch ${flags.releaseBranch}: not a branch name`);
-  const writesOrigin = (control === undefined && existing.control === undefined) || existing.deployer === undefined;
-  if (writesOrigin && existing.origin !== undefined && !releaseRepositoryPattern.test(existing.origin)) {
+  if (writesOrigin(flags, existing) && existing.origin !== undefined && !releaseRepositoryPattern.test(existing.origin)) {
     errors.push(`this checkout's origin is ${existing.origin}, and the install releases from it. The deployer fetches it as root with no credentials, so make it the repository's GitHub HTTPS URL with git remote set-url origin https://github.com/<owner>/<repository>.git, then rerun`);
   }
 
@@ -631,7 +634,7 @@ async function write(flags: Flags): Promise<number> {
     control: await roleSupportsProbeKey("control", flags.upgrade),
     probe: await roleSupportsProbeKey("probe", flags.upgrade),
   };
-  const existing: Existing = {
+  const onDisk = {
     gitKey: await system.exists(paths.gitKey),
     probeKey: await system.exists(paths.probeKey),
     probeKeySupported,
@@ -639,8 +642,8 @@ async function write(flags: Flags): Promise<number> {
     ...await readJsonFile(paths.controlPlane, errors).then((controlPlane) => controlPlane === undefined ? {} : { controlPlane }),
     ...await readJsonFile(paths.probe, errors).then((probe) => probe === undefined ? {} : { probe }),
     ...await readJsonFile(paths.deployer, errors).then((deployer) => deployer === undefined ? {} : { deployer }),
-    origin: await checkoutOrigin(),
   };
+  const existing: Existing = { ...onDisk, ...writesOrigin(flags, onDisk) ? { origin: await checkoutOrigin() } : {} };
   const result = errors.length > 0 ? { ok: false as const, errors } : setup(await tailnet(), flags, existing, randomBytes(32).toString("hex"));
   if (!result.ok) {
     for (const error of result.errors) console.error(`install: ${error}`);
