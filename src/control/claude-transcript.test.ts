@@ -158,6 +158,9 @@ test("the session metadata Claude Code writes again on each save gives no entrie
     { type: "worktree-state", worktreeSession: { path: "/tmp/wt" }, sessionId },
     { type: "frame-link", artifactCount: 1, sessionId, timestamp: "2026-10-26T02:00:00.000Z" },
     { type: "history-suppression", sessionId, cause: "migration" }, { type: "bridge-session", sessionId, bridgeSessionId: "", lastSequenceNum: 0 },
+    // Claude Code 2.1.337 writes these three beside each call to the model.
+    { type: "api-request-route", provider: "anthropic", credential: "login", sessionId }, { type: "tools-used", tools: ["Bash"], sessionId },
+    { type: "data-flow-records", v: 1, sessionId, records: [{ response_id: "msg_1", listed: ["msg_0"] }] },
   ];
   for (const record of metadata) assert.deepEqual(parseRecord(JSON.stringify(record)), [], record.type);
 });
