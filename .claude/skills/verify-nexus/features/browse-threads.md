@@ -21,7 +21,7 @@ A user finds threads and the state of their pylons from the terminal or the dash
 Preconditions:
 
 - The baseline from the index holds.
-- Two threads exist and run: `browse: alpha` (`TA`) and `browse: beta` (`TB`), both started with `$V cli … start --project spoon --title … --json` right before this feature. A thread pauses after 20 minutes without human activity and 5 without agent activity, and then its `desired` reads `paused`.
+- Two threads exist and run: `browse: alpha` (`TA`) and `browse: beta` (`TB`), both started with `$V cli … start --project spoon --title … --json` right before this feature. A thread pauses after 10 minutes without human activity and 5 without agent activity, and then its `desired` reads `paused`.
 
 - **List threads.** Run `$V cli browse-threads -- threads --json`. It holds rows for `TA` and `TB`. Each row has `desired` `running` and `pylon.actualState` `running`, on node `verify-node`.
 - **One project.** Run `$V cli browse-project -- threads --project spoon --json`, which returns the same rows. Then run `$V cli browse-project-none -- threads --project nope --json`. Exit 0, and stdout is `[]`.
@@ -39,7 +39,7 @@ Preconditions:
 
 ## Gotchas
 
-- The overview and the sidebar both link each thread. The sidebar link's name adds its state and age, such as `running browse: alpha now`. The `role=link[name="<title>"]` selector above matched only the overview's link, but a looser match, such as Playwright's `getByRole` with that name, finds both. Scope it as `#overview >> role=link[name="…"]` if a click is ambiguous, from a page that shows the overview, with `By project` picked.
+- The overview and the sidebar both link each thread. The sidebar link's name adds its state and age, such as `agent idle browse: alpha now`. The `role=link[name="<title>"]` selector above matched only the overview's link, but a looser match, such as Playwright's `getByRole` with that name, finds both. Scope it as `#overview >> role=link[name="…"]` if a click is ambiguous, from a page that shows the overview, with `By project` picked.
 - The browser remembers folded projects in `localStorage`, across pages and later features. Leave every folder open at the end, or a later recipe finds the sidebar's threads hidden.
 - The sidebar filter is client-side. It hides rows without a request, so prove it with a snapshot, not a network log.
 - The CLI's `threads` leaves out deleted threads unless `--all` is given. The dashboard keeps them: archived and deleted threads are counted together in each project's closed line on the overview and in the sidebar, such as `1 archived, 2 deleted`, which links to the project's closed page, `/threads/closed?project=<project>`, that lists them 100 to a page.
