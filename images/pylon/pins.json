@@ -2,7 +2,7 @@
   "debianDigest": "sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc",
   "node": "26.13.0",
   "nodeSha256": "d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d959e997",
-  "claudeCode": "2.1.321",
+  "claudeCode": "2.1.337",
   "pi": "1.5.0",
   "codex": "0.172.0",
   "codexSha256": "40777b4155e19f2625bc39a74a94d7d24f84efe006dbdcc4a83fab25de8d7e79",
