@@ -5,7 +5,8 @@
  * domain types below. The control plane reads through `parseProbeEvent`, and the probe writes through `encodeProbeEvent`.
  */
 import { z } from "zod";
-import { agentKinds, sessionHarnessSchema, type SessionHarness } from "./agent-kinds.ts";
+import { sessionHarnessSchema } from "./agent-kinds.ts";
+import { harnesses, type SessionHarness } from "./harnesses.ts";
 import { asSent, parse, parseJson, unchecked } from "../parse.ts";
 import type { ArtifactId, CheckpointId, ImageId, LiveHash, NodeName, PylonId } from "../ids.ts";
 import { pylonIdField, pylonIdSchema, sha256 } from "./fields.ts";
@@ -209,7 +210,7 @@ export type ProbeEvent =
   | { type: "preview-hit"; pylonId: PylonId; service: string; at: string; login: string | null };
 
 /** The secrets whose values the control plane holds and hands to every probe, which no node's secret file may set. */
-export const heldSecrets: readonly string[] = [...new Set(Object.values(agentKinds).flatMap((kind) => kind.signIn?.held ? kind.signIn.grants.map((grant) => grant.name) : []))];
+export const heldSecrets: readonly string[] = [...new Set(Object.values(harnesses).flatMap((kind) => kind.signIn?.held ? kind.signIn.grants.map((grant) => grant.name) : []))];
 
 /**
  * The probe-to-control contract this probe speaks, sent with every snapshot. The control plane refuses a snapshot below

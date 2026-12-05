@@ -25,7 +25,8 @@ import { nonEmpty, parseJson } from "../../parse.ts";
 import { shellQuote } from "../../shell.ts";
 import { boundedMap } from "../../bounded-map.ts";
 import { claudeCode, launchers, type Launcher } from "./launchers.ts";
-import { agentKinds, claudeSessionId, sessionHarnessSchema, type SessionHarness } from "../../protocol/agent-kinds.ts";
+import { claudeSessionId, sessionHarnessSchema } from "../../protocol/agent-kinds.ts";
+import { harnesses, harnessIds, type SessionHarness } from "../../protocol/harnesses.ts";
 import { callTimeoutMs, coreStartMs, coreViewer, ensureCore } from "../../guest-contract.ts";
 import { core, CoreError, noCore, type Terminal } from "./core.ts";
 import { checkoutDir, claudeLaunchesDir, home, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
@@ -94,7 +95,7 @@ function agentLabels(agent: Launcher, harness: SessionHarness, title: string, ar
  * terminal drops it.
  */
 const launchArgv = (agent: Launcher, args: readonly string[]) =>
-  ["env", "-u", "CLAUDE_CODE_SESSION_ID", "-u", "CLAUDECODE", "bash", "-lc", 'exec "$0" "$@"', agent.kind, ...args];
+  ["env", "-u", "CLAUDE_CODE_SESSION_ID", "-u", "CLAUDECODE", "bash", "-lc", 'exec "$0" "$@"', agent.command, ...args];
 
 /**
  * Whether `argv` is a launch of `agent`, or its login shell, which the launch's env execs. A launch's argv stays the
@@ -145,7 +146,7 @@ type InPlace = Pick<SessionRecord, "harness" | "cwd" | "harnessSessionId">;
 function notInPlace(t: Terminal, session: InPlace): string | null {
   const agent = launchers[session.harness];
   const sessionLabel = agent?.sessionLabel;
-  if (sessionLabel === undefined) return `${agentKinds[session.harness].label} has no session label to check a terminal by`;
+  if (sessionLabel === undefined) return `${harnesses[session.harness].label} has no session label to check a terminal by`;
   if (session.harnessSessionId === null) return "the session's ID is not known";
   const shell = t.argv.length === 1 && restoredShell.test(t.argv[0]!) ? t.argv[0] : null;
   const foreground = t.foreground?.argv ?? [];
@@ -200,7 +201,7 @@ async function resumeInPlace(guest: Guest, address: string, session: InPlace & S
   for (const deadline = Date.now() + agentStartTimeoutMs; ; await delay(25)) {
     const t = await core(guest, "terminal.get", { terminal: address });
     if (t.state !== "live" || liveTerminal(t) !== null) break;
-    if (Date.now() >= deadline) throw new Error(`the shell at ${address} did not run the ${agentKinds[session.harness].label} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
+    if (Date.now() >= deadline) throw new Error(`the shell at ${address} did not run the ${harnesses[session.harness].label} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
   }
   await awaitReady(guest, agent, session.harness, address);
   return { terminal: address };
@@ -233,13 +234,13 @@ async function awaitReady(guest: Guest, agent: Launcher, harness: SessionHarness
   try {
     const waited = await core(guest, "terminal.wait", { terminal, timeout: agentStartTimeoutMs / 1000 }, agentStartTimeoutMs + callTimeoutMs);
     if (waited.reason !== "exit") return;
-    failure = `${agentKinds[harness].label} exited${waited.exit_code == null ? "" : ` with ${waited.exit_code}`} as it started`;
+    failure = `${harnesses[harness].label} exited${waited.exit_code == null ? "" : ` with ${waited.exit_code}`} as it started`;
   } catch (err) {
     if (agent.oneTerminal) {
       // Its label names the harness from the start, so only its foreground says whether the agent got as far as running.
       const running = await core(guest, "terminal.get", { terminal }).then((t) => t.state === "live" && harnessOf(t.foreground?.argv ?? []) === harness, () => null);
       if (running === true) return;
-      if (running === null) throw new LaunchStalled(`${agentKinds[harness].label} launch stalled: ${(err as Error).message}; attach before starting another session`, terminal);
+      if (running === null) throw new LaunchStalled(`${harnesses[harness].label} launch stalled: ${(err as Error).message}; attach before starting another session`, terminal);
     }
     failure = (err as Error).message;
   }
@@ -289,7 +290,7 @@ async function promptedLaunch(guest: Guest, agent: Launcher, harness: SessionHar
     await awaitSubmission(guest, earlier, launchDir, " before the probe lost the launch");
     return earlier;
   }
-  const { label } = agentKinds[harness];
+  const { label } = harnesses[harness];
   const { args, hasHistory } = await launchArgs(guest, agent, { ...session, resume: id }, `mkdir -p ${launchDir} && touch ${launchDir}/submitted`);
   if (hasHistory) throw new Error(`${label} session ${id} already has a transcript, so its first prompt went in before this launch, which started nothing. Attach to check before starting another session`);
   let address: string;
@@ -456,7 +457,7 @@ async function resumeOf(guest: Guest, session: string, model: string | undefined
   const file = await readSessionsFile(guest);
   const r = [...file?.sessions ?? [], ...file?.failed.map((f) => f.record) ?? []].find((r) => r.harness === "claude-code" && r.harnessSessionId === session);
   const kept = model ?? r?.model;
-  return { harness: "claude-code" as const, title: r?.title ?? agentKinds["claude-code"].label, cwd: r?.cwd ?? checkoutDir, resume: session, ...(kept === undefined ? {} : { model: kept }) };
+  return { harness: "claude-code" as const, title: r?.title ?? harnesses["claude-code"].label, cwd: r?.cwd ?? checkoutDir, resume: session, ...(kept === undefined ? {} : { model: kept }) };
 }
 
 /**
@@ -778,7 +779,7 @@ interface LiveTerminal {
 /** The harness a command line runs. An agent Nexus has no launcher for reads as a shell. An agent run by node, such as pi, shows its script as the second argument. */
 function harnessOf(argv: readonly string[]): SessionHarness {
   const names = argv.slice(0, 2).map((arg) => arg.split("/").at(-1));
-  return sessionHarnessSchema.options.find((h) => launchers[h] !== null && names.includes(launchers[h].kind)) ?? "shell";
+  return harnessIds.find((h) => launchers[h] !== null && names.includes(launchers[h].command)) ?? "shell";
 }
 
 /**
@@ -811,7 +812,7 @@ function liveTerminal(t: Terminal): LiveTerminal | null {
   return {
     terminal: t.address,
     harness,
-    title: t.labels[titleLabel] ?? t.name ?? agentKinds[harness].label,
+    title: t.labels[titleLabel] ?? t.name ?? harnesses[harness].label,
     cwd: t.foreground?.cwd ?? t.cwd,
     harnessSessionId: sessionLabelled || args.session,
     status: t.status === null ? "unknown" : statusWords[t.status.state] ?? "unknown",

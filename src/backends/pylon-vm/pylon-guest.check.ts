@@ -38,7 +38,7 @@ import { unstamped } from "../../pylon-vm/controller-log.ts";
 import { envelope } from "../../control/reconcile.ts";
 import { snapshot } from "../../control/tick.ts";
 import { sessionFacts } from "../../probe/guest/sessions.ts";
-import type { SessionHarness } from "../../protocol/agent-kinds.ts";
+import type { SessionHarness } from "../../protocol/harnesses.ts";
 import { launchers } from "../../probe/guest/launchers.ts";
 import { loginHosts } from "../../control/project.ts";
 import { type BootInputs, type LiveSpec, type OverlayFile } from "../../protocol/spawn.ts";
@@ -214,7 +214,7 @@ try {
   for (const record of file.sessions as { terminal: string; harness: SessionHarness }[]) {
     const agent = launchers[record.harness];
     if (agent === null) continue;
-    assert.ok(await agentRuns(record.terminal, agent.kind), `${record.harness}'s terminal ${record.terminal} runs its agent`);
+    assert.ok(await agentRuns(record.terminal, agent.command), `${record.harness}'s terminal ${record.terminal} runs its agent`);
   }
   const again = await visit(web.httpsPort);
   assert.deepEqual(answer(again), [200, expected], "the wake started the service again");

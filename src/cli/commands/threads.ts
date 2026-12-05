@@ -10,6 +10,7 @@ import { type Values, type Api, type Command, type Io, type Result, str, request
 import { thenWatch, watchOf, watchOptions } from "./watch.ts";
 import { detailText, portsText, listingText, changesText, queuedTable, queuedText, threadsText } from "../thread-text.ts";
 import { needsPerson } from "../../contract/attention.ts";
+import { harnessIds } from "../../protocol/harnesses.ts";
 import type { ReplyOf } from "../../contract/route.ts";
 
 function portArg(given: string): number {
@@ -253,8 +254,7 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
     },
   },
   "session open": {
-    // The harnesses sessionHarnessSchema names, written out so this module loads no zod. A test holds them equal.
-    help: ["  nexus session open <thread> [--harness claude-code|pi|codex|shell] [--title T]"],
+    help: [`  nexus session open <thread> [--harness ${harnessIds.join("|")}] [--title T]`],
     thread: true,
     args: [1, 1],
     options: { harness: { type: "string" }, title: { type: "string" } },

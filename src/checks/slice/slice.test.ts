@@ -46,7 +46,7 @@ import { renderOverlay } from "../../control/overlay.ts";
 import { type BootInputs, type CloneRepo, type OverlayFile, type PreviewAssignment } from "../../protocol/spawn.ts";
 import type { ProjectId } from "../../ids.ts";
 import { sessionFacts } from "../../probe/guest/sessions.ts";
-import type { SessionHarness } from "../../protocol/agent-kinds.ts";
+import type { SessionHarness } from "../../protocol/harnesses.ts";
 import { freePort } from "../../test-support/kit.ts";
 import { checkoutDir, dotfilesDir, pylonInfoFile, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
 import { asUserIn } from "../../backends/pylon-boot.ts";
