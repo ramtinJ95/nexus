@@ -214,7 +214,15 @@ function thisMac(): MacSetup {
 }
 
 const ramtinMode = parseLeaveOut("skill:ramtin-mode");
-const plan = (mac: MacSetup, extra: readonly LeaveOut[] = [ramtinMode]): Capture => planAgentSetup(mac, [...leaveOuts, ...extra]);
+const operatorLeaveOuts: readonly LeaveOut[] = [
+  { kind: "skill", name: "anki-cards", why: "Mac-only" },
+  { kind: "skill", name: "voxcraft-remote", why: "Mac-only" },
+  { kind: "skill", name: "macmini-handoff", why: "Mac-only" },
+  { kind: "skill", name: "herdr", why: "drives Herdr 0.9.5, which a pylon does not run" },
+  { kind: "pi-extension", name: "atuin.ts", why: "needs the atuin binary" },
+  { kind: "pi-extension", name: "herdr-agent-state.ts", why: "reports to Herdr 0.9.5, which a pylon does not run" },
+];
+const plan = (mac: MacSetup, extra: readonly LeaveOut[] = [ramtinMode]): Capture => planAgentSetup(mac, [...leaveOuts, ...operatorLeaveOuts, ...extra]);
 const captured = (capture: Capture) => {
   assert.equal(capture.kind, "captured", capture.kind === "refused" ? capture.problems.join("\n") : "");
   return capture as Extract<Capture, { kind: "captured" }>;
@@ -501,7 +509,7 @@ async function piCapture(files: Record<string, string | { link: string }>): Prom
     dotfiles: { ...mac.dotfiles, root: join(home, "dotfiles"), tracked: new Set(tracked), changed: new Set() },
     claude: { plugins: [], marketplaces: [], skills: [], skillsOff: new Set() },
     pi: await readPiSetup(home),
-  }, leaveOuts);
+  }, [...leaveOuts, ...operatorLeaveOuts]);
 }
 async function scratchHome(files: Record<string, string | { link: string }>): Promise<string> {
   const home = await realpath(await tempDir("agent-setup-home-"));

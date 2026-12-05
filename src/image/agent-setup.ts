@@ -4,7 +4,8 @@
  * images/pylon/agent-setup/manifest.json, or --out <path> outside the repository), which the image build installs.
  *   node src/image/agent-setup.ts [--dry-run] [--out <path>] [--leave-out <kind>:<name>]...
  * It reads ~/.claude, ~/.pi, ~/.agents and the dotfiles repo they link into, asks the remotes what they hold, and
- * writes nothing but the manifest. A thin reader (readMacSetup) collects plain facts and a pure planner
+ * writes nothing but the manifest. It leaves out Nexus's own clients, each entry of `leaveOut` in the CLI config,
+ * cli.json, and each --leave-out. A thin reader (readMacSetup) collects plain facts and a pure planner
  * (planAgentSetup) holds every policy.
  */
 import { execFile } from "node:child_process";
@@ -23,7 +24,8 @@ import { output as execOutput } from "../exec.ts";
 import { loadImageRecipe, pylonRecipeDir } from "./recipe.ts";
 import { imageIdOf, type ImageRecipe } from "../protocol/images.ts";
 import { parseJson } from "../parse.ts";
-import { leaveOutKinds, leaveOuts, pluginMarkers, type LeaveOut, type LeaveOutKind } from "../setup-rules.ts";
+import { leaveOutKinds, pluginMarkers, type LeaveOut, type LeaveOutKind } from "../setup-rules.ts";
+import { configuredLeaveOuts } from "../cli/config.ts";
 
 /** Git blob IDs by POSIX path inside a plugin's directory, as `git ls-tree` prints them. */
 export type PluginFiles = ReadonlyMap<string, string>;
@@ -681,7 +683,7 @@ if (import.meta.main) {
     process.exit(64);
   }
   const mac = await readMacSetup(homedir());
-  const capture = planAgentSetup(mac, [...leaveOuts, ...args.leaveOut]);
+  const capture = planAgentSetup(mac, [...await configuredLeaveOuts(process.env), ...args.leaveOut]);
   if (capture.kind === "refused") {
     process.stderr.write(`${capture.problems.map((p) => `  ${p}\n`).join("")}Wrote nothing: ${capture.problems.length} problems above.\n`);
     process.exit(1);
