@@ -5,7 +5,7 @@ import { bundleNotHeld, type SetupStore } from "../setups.ts";
 import { isBundleId, type Person } from "../../ids.ts";
 import {
   maxBundleBodyChars, maxBundleFiles, maxBundleBytes, maxClaudePrefixChars, maxSetupBytes, maxSetupFiles, setupRoutes as routes,
-  type BundleFile, type BundleLeftOut, type BundleRef, type SetupBundle, type SetupKeyLeftOut, type SetupStored, type SetupSync, type SetupUpload,
+  type BundleFile, type BundleLeftOut, type BundleRef, type BundleSkills, type SetupBundle, type SetupKeyLeftOut, type SetupStored, type SetupSync, type SetupUpload,
 } from "../../contract/setup.ts";
 import { bundleFaults, bundleIdOf, bundleSummary } from "../../setup-bundle.ts";
 import { claudePrefixFault, uploadFaults } from "../../setup-scrub.ts";
@@ -14,10 +14,25 @@ import { adminPolicy, ownPolicy, type Caller } from "./access.ts";
 
 const isText = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
 
+/** Each harness's skills, whose harnesses bundleFaults checks, or a sync's against the bundle it names. */
+const isSkills = (value: unknown): value is BundleSkills =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+  && Object.entries(value).every(([harness, list]) => isText(harness, 64) && Array.isArray(list) && list.every((skill) => isText(skill, 256)));
+
+/**
+ * A CLI before 0.100.0 lists Claude Code's skills as an array and Codex's as `codexSkills`. Its upload is refused with
+ * what to do, not with the shape this control plane reads, which would read as the CLI's fault.
+ */
+function refuseOldCli(value: unknown): void {
+  if (typeof value === "object" && value !== null && (Array.isArray((value as { skills?: unknown }).skills) || Object.hasOwn(value, "codexSkills"))) {
+    throw new HttpError(400, "this CLI is older than this control plane's Nexus 0.100.0, whose bundle lists each harness's skills under skills. Run git pull in the nexus checkout, then deploy/mac/install");
+  }
+}
+
 function bundleRefOf(value: unknown): BundleRef | null | undefined {
   if (value === null) return null;
-  if (!isStrictObject(value, ["id", "plugins", "skills", "leftOut"], ["codexSkills"]) || !isBundleId(value.id) || !Array.isArray(value.plugins) || !Array.isArray(value.skills)) return undefined;
-  if (value.codexSkills !== undefined && (!Array.isArray(value.codexSkills) || !value.codexSkills.every((skill) => isText(skill, 256)))) return undefined;
+  refuseOldCli(value);
+  if (!isStrictObject(value, ["id", "plugins", "skills", "leftOut"]) || !isBundleId(value.id) || !Array.isArray(value.plugins) || !isSkills(value.skills)) return undefined;
   const leftOk = (l: unknown): l is BundleLeftOut =>
     isStrictObject(l, ["what", "why"], ["path"]) && isText(l.what, 512) && isText(l.why, 512) && (l.path === undefined || isText(l.path, 1024));
   if (!Array.isArray(value.leftOut) || value.leftOut.length > maxBundleFiles || !value.leftOut.every(leftOk)) return undefined;
@@ -35,7 +50,7 @@ function syncOf(body: unknown): SetupSync {
   const ref = bundleRefOf(bundle);
   const prefixOk = claudePromptPrefix === undefined || claudePromptPrefix === null || isText(claudePromptPrefix, maxClaudePrefixChars);
   if (!Array.isArray(files) || !files.every(fileOk) || !Array.isArray(leftOut) || leftOut.length > 64 || !leftOut.every(leftOk) || ref === undefined || !prefixOk) {
-    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": [...], "codexSkills"?: [...], "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "claudePromptPrefix"?: string or null} and nothing else');
+    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": {"<harness>": [string, ...], ...}, "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "claudePromptPrefix"?: string or null} and nothing else');
   }
   return { files, leftOut, bundle: ref, ...claudePromptPrefix === undefined ? {} : { claudePromptPrefix: claudePromptPrefix as string | null } };
 }
@@ -44,10 +59,10 @@ function bundleOf(body: unknown): SetupBundle {
   const pluginOk = (p: unknown) => isStrictObject(p, ["id", "version"]) && isText(p.id, 256) && isText(p.version, 256);
   const fileOk = (f: unknown): f is BundleFile =>
     isStrictObject(f, ["path", "content"], ["executable"]) && (f.executable === undefined || f.executable === true) && isText(f.path, 1024) && isText(f.content, maxBundleBytes);
-  if (!isStrictObject(body, ["plugins", "skills", "files"], ["codexSkills"]) || !Array.isArray(body.plugins) || !body.plugins.every(pluginOk) || !Array.isArray(body.skills) || !body.skills.every((skill) => isText(skill, 256))
-    || (body.codexSkills !== undefined && (!Array.isArray(body.codexSkills) || !body.codexSkills.every((skill) => isText(skill, 256))))
+  refuseOldCli(body);
+  if (!isStrictObject(body, ["plugins", "skills", "files"]) || !Array.isArray(body.plugins) || !body.plugins.every(pluginOk) || !isSkills(body.skills)
     || !Array.isArray(body.files) || !body.files.every(fileOk)) {
-    throw new HttpError(400, 'the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": [string, ...], "codexSkills"?: [string, ...], "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else');
+    throw new HttpError(400, 'the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": {"<harness>": [string, ...], ...}, "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else');
   }
   return body as unknown as SetupBundle;
 }
@@ -78,7 +93,7 @@ export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, peo
       const ref = sync.bundle;
       const held = ref === null ? null : await store.bundle(person, ref.id);
       if (ref !== null && held === null) throw bundleNotHeld(person, ref.id);
-      if (ref !== null && !isDeepStrictEqual({ plugins: ref.plugins, skills: ref.skills, ...(ref.codexSkills === undefined ? {} : { codexSkills: ref.codexSkills }) }, bundleSummary(held!.bundle, ref.leftOut))) {
+      if (ref !== null && !isDeepStrictEqual({ plugins: ref.plugins, skills: ref.skills }, bundleSummary(held!.bundle, ref.leftOut))) {
         throw new HttpError(400, `the setup was not stored: its plugins and skills are not those of bundle ${ref.id}`);
       }
       await store.sync(person, { ...sync, bundle: ref === null ? null : { ...ref, bytes: held!.bytes, sha256: held!.sha256 } }, kit.registry.now());

@@ -22,8 +22,17 @@ import { Refusal } from "./refusal.ts";
 
 /** What is kept of the person's bundle beside its archive: what they are shown, and the archive's size and sha256. */
 type StoredBundle = BundleRef & { bytes: number; sha256: string };
+/** A bundle stored before 0.100.0 lists Claude Code's skills as an array, and Codex's as `codexSkills`. */
+type OldStoredBundle = Omit<StoredBundle, "skills"> & { skills: readonly string[]; codexSkills?: readonly string[] };
 /** A person stored before bundles has no `bundle`; one stored before prefixes has no `claudePromptPrefix`. */
-type Stored = { files: Record<string, { content: string; changedAt: number }>; leftOut: SetupKeyLeftOut[]; bundle?: StoredBundle | null; claudePromptPrefix?: string | null };
+type Stored = { files: Record<string, { content: string; changedAt: number }>; leftOut: SetupKeyLeftOut[]; bundle?: StoredBundle | OldStoredBundle | null; claudePromptPrefix?: string | null };
+
+/** The stored bundle as a person is shown it, each harness's skills under its ID, whenever it was stored. */
+function shownBundle({ sha256: _, ...bundle }: StoredBundle | OldStoredBundle): BundleRef & { bytes: number } {
+  if (!Array.isArray(bundle.skills)) return bundle as BundleRef & { bytes: number };
+  const { skills, codexSkills = [], ...ref } = bundle as Omit<OldStoredBundle, "sha256">;
+  return { ...ref, skills: { ...skills.length > 0 ? { "claude-code": skills } : {}, ...codexSkills.length > 0 ? { codex: codexSkills } : {} } };
+}
 
 interface HeldBundle { bundle: SetupBundle; bytes: number; sha256: string }
 /** The bundle a setup names, without its archive, which is read only when a node needs it put. */
@@ -111,7 +120,7 @@ export function setupStore(dir: string): SetupStore {
   return {
     async stored(person) {
       const { files, leftOut, bundle, claudePromptPrefix } = await read(person);
-      const shown = bundle == null ? null : (({ sha256: _, ...rest }) => rest)(bundle);
+      const shown = bundle == null ? null : shownBundle(bundle);
       return {
         files: Object.entries(files).map(([path, { content, changedAt }]) => ({ path, bytes: bytes(content), changedAt })).sort((a, b) => compare(a.path, b.path)),
         leftOut,

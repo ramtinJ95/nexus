@@ -149,3 +149,18 @@ test("a settings.json that is not a JSON object is refused before upload, and th
     "~/.claude/CLAUDE.md holds what looks like a token",
   ]);
 });
+
+test("a JSON file of another harness's config folder is walked by key as Claude Code's settings are, with none of its keys left out", () => {
+  const settings = JSON.stringify({ hooks: {}, env: { DOCS_API_KEY: "opaque-private-value-123456" } });
+  const result = scrubSetup([{ path: ".agent/settings.json", content: settings }], new Set());
+  assert.equal(result.kind, "refused");
+  if (result.kind !== "refused") return;
+  assert.deepEqual(result.problems, [
+    "~/.agent/settings.json: env.DOCS_API_KEY holds what looks like a secret, and you have no secret DOCS_API_KEY. Add it with nexus secret set DOCS_API_KEY <host>... and sync again, or remove it from the file",
+  ]);
+  const mapped = scrubSetup([{ path: ".agent/settings.json", content: settings }], new Set(["DOCS_API_KEY"]));
+  assert.equal(mapped.kind, "scrubbed");
+  if (mapped.kind !== "scrubbed") return;
+  assert.deepEqual(JSON.parse(mapped.files[0]!.content), { hooks: {}, env: { DOCS_API_KEY: "${DOCS_API_KEY}" } });
+  assert.deepEqual(mapped.leftOut, []);
+});

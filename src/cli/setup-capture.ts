@@ -4,14 +4,16 @@
  * keeps them in the Keychain), ~/.codex/auth.json, which holds Codex's API key or ChatGPT tokens, and
  * ~/.codex/.credentials.json, where Codex keeps MCP servers' OAuth tokens when it has no keyring. A listed path that is a
  * link to one of those is refused by its real path, which is resolved without opening the file. readBundle packs the
- * plugins and skills Claude Code has under ~/.claude/plugins and ~/.claude/skills, and reads nothing else there.
+ * plugins Claude Code has under ~/.claude/plugins and each harness's skills from the folders skillFolders names, and
+ * reads nothing else there.
  */
 import type { Stats } from "node:fs";
 import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
-import { isSetupPath, maxSetupFileBytes, maxSetupFiles, setupFiles, type BundleFile, type BundleLeftOut, type SetupBundle, type SetupUpload } from "../contract/setup.ts";
+import { harnesses } from "../protocol/harnesses.ts";
+import { isSetupPath, maxSetupFileBytes, maxSetupFiles, setupFiles, skillFolders, type BundleFile, type BundleLeftOut, type SetupBundle, type SetupUpload, type SkillHarness } from "../contract/setup.ts";
 import { pluginMarkers, type LeaveOut } from "../setup-rules.ts";
-import { bundleName, bundleTooLarge, canonicalBundle, largestFiles, pluginLabel, pluginParts } from "../setup-bundle.ts";
+import { bundleName, bundleTooLarge, canonicalBundle, largestFiles, pluginLabel, pluginParts, skillLabel } from "../setup-bundle.ts";
 import { bundleSecrets } from "../setup-scrub.ts";
 import { compare } from "../util/compare.ts";
 
@@ -84,9 +86,12 @@ function credentialLinkFault(displayPath: string, hops: readonly string[] | null
   return through === undefined ? null : `${displayPath} is a link through ${through}, a credentials file, which nexus setup sync never reads`;
 }
 
+/** The harnesses' config folders, each the top folder of a path setupFiles lists, such as ~/.claude and ~/.codex. */
+const agentDirNames = [...new Set(setupFiles.map((file) => file.path.split("/")[0]!))];
+
 async function resolveAgentDirs(home: string, io: SetupIo): Promise<{ real: string; name: string }[]> {
   const dirs: { real: string; name: string }[] = [];
-  for (const name of [".claude", ".codex"]) {
+  for (const name of agentDirNames) {
     try {
       dirs.push({ real: await io.realpath(join(home, name)), name });
     } catch (err) {
@@ -184,16 +189,15 @@ type Found =
   | { left: BundleLeftOut }
   | { problem: string }
   | { plugin: { id: string; version: string } }
-  | { listed: "skills" | "codexSkills"; name: string };
+  | { listed: SkillHarness; name: string };
 
 /**
- * Packs the Claude Code plugins and skills and Codex skills of the home at `home` into one bundle. It reads only
+ * Packs the Claude Code plugins and each harness's skills of the home at `home` into one bundle. It reads only
  * ~/.claude/plugins/installed_plugins.json's user-scope entries, ~/.claude/settings.json's `enabledPlugins` and
- * `skillOverrides`, each enabled plugin's installPath, which must be under ~/.claude/plugins, each entry of
- * ~/.claude/skills that holds a SKILL.md, and each entry of ~/.codex/skills and ~/.agents/skills that holds a
- * SKILL.md (~/.codex/skills takes precedence on name collision). A link is followed to a file inside its plugin's or
- * skill's folder, and one through a credentials file refuses the bundle. Each plugin and skill that `rules` names is
- * left out, and so is each file that is not text. Every file is put to the secret test with the names of the person's
+ * `skillOverrides`, each enabled plugin's installPath, which must be under ~/.claude/plugins, and each entry that holds
+ * a SKILL.md of the folders skillFolders names for a harness, the first folder that holds a name winning. A link is
+ * followed to a file inside its plugin's or skill's folder, and one through a credentials file refuses the bundle. Each
+ * plugin and skill that `rules` names is left out, and so is each file that is not text. Every file is put to the secret test with the names of the person's
  * own secrets `secrets`, and any secret refuses the bundle, naming the file and the key. Lists every problem rather than
  * the first.
  */
@@ -322,25 +326,19 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, rul
     return roots;
   }
 
-  async function packSkillGroup(opts: {
-    roots: readonly string[];
-    bundleDir: string;
-    labelPrefix: string;
-    agentName: string;
-    listed: "skills" | "codexSkills";
-    disabled?: ReadonlySet<string>;
-  }): Promise<Found[]> {
+  async function packSkillGroup(harness: SkillHarness, disabled?: ReadonlySet<string>): Promise<Found[]> {
+    const bundleDir = `skills/${harness}`;
     const seen = new Set<string>();
     /** Each skill's packing, begun only once every root is checked, so none fails while nothing awaits it. */
     const packing: (() => Found[] | Promise<Found[]>)[] = [];
     async function packSkill(real: string, rootRel: string, name: string, what: string): Promise<Found[]> {
-      const packed = await pack(real, real, `${opts.bundleDir}/${name}`, `${rootRel}/${name}`, what, new Set(), await skillRoots(real));
-      if (!packed.some((f) => "file" in f && f.file.path === `${opts.bundleDir}/${name}/SKILL.md`)) {
-        return [...packed.filter((f) => !("file" in f)), { left: { what, why: `its SKILL.md was left out, and ${opts.agentName} loads no skill without one` } }];
+      const packed = await pack(real, real, `${bundleDir}/${name}`, `${rootRel}/${name}`, what, new Set(), await skillRoots(real));
+      if (!packed.some((f) => "file" in f && f.file.path === `${bundleDir}/${name}/SKILL.md`)) {
+        return [...packed.filter((f) => !("file" in f)), { left: { what, why: `its SKILL.md was left out, and ${harnesses[harness].label} loads no skill without one` } }];
       }
-      return [...packed, { listed: opts.listed, name }];
+      return [...packed, { listed: harness, name }];
     }
-    for (const rootRel of opts.roots) {
+    for (const rootRel of skillFolders[harness].read) {
       let entries: string[] = [];
       try {
         entries = (await io.readdir(join(home, rootRel))).sort();
@@ -368,9 +366,9 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, rul
         }
         if (real === undefined) continue;
         seen.add(name);
-        const what = `${opts.labelPrefix} ${name}`;
+        const what = `${skillLabel(harness)} ${name}`;
         const left = rule("skill", name);
-        const turnedOff = opts.disabled?.has(name) === true;
+        const turnedOff = disabled?.has(name) === true;
         if (left !== undefined || turnedOff || !bundleName.test(name)) {
           packing.push(() => [{ left: { what, why: left?.why ?? (turnedOff ? "skillOverrides turns it off" : "its name is not a folder's name a pylon can make") } }]);
           continue;
@@ -383,19 +381,18 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, rul
 
   const found = (await Promise.all([
     ...Object.entries(record(installed.plugins)).sort(([a], [b]) => compare(a, b)).map(([id, installs]) => packPlugin(id, installs)),
-    packSkillGroup({ roots: [".claude/skills"], bundleDir: "skills", labelPrefix: "skill", agentName: "Claude Code", listed: "skills", disabled: off }),
-    packSkillGroup({ roots: [".codex/skills", ".agents/skills"], bundleDir: "codex-skills", labelPrefix: "codex skill", agentName: "Codex", listed: "codexSkills" }),
+    // Claude Code's skillOverrides turns its own skills off.
+    ...(Object.keys(skillFolders) as SkillHarness[]).map((harness) => packSkillGroup(harness, harness === "claude-code" ? off : undefined)),
   ])).flat();
   const files = found.flatMap((f) => "file" in f ? [f.file] : []);
   const leftOut = found.flatMap((f) => "left" in f ? [f.left] : []);
-  const listedAs = (list: "skills" | "codexSkills") => found.flatMap((f) => "listed" in f && f.listed === list ? [f.name] : []);
+  const listedAs = (harness: SkillHarness) => found.flatMap((f) => "listed" in f && f.listed === harness ? [f.name] : []);
   problems.push(...found.flatMap((f) => "problem" in f ? [f.problem] : []));
 
   problems.push(...bundleSecrets(files.map((f) => ({ path: `~/${f.source}`, content: f.content })), secrets));
   const bundle = canonicalBundle({
     plugins: found.flatMap((f) => "plugin" in f ? [f.plugin] : []),
-    skills: listedAs("skills"),
-    codexSkills: listedAs("codexSkills"),
+    skills: Object.fromEntries((Object.keys(skillFolders) as SkillHarness[]).map((harness) => [harness, listedAs(harness)])),
     files: files.map(({ source: _, ...file }) => file),
   });
   const large = bundleTooLarge(bundle);

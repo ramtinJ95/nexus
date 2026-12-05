@@ -224,7 +224,8 @@ function walkToml(content: string, visit: (at: string, key: string, value: strin
 
 /**
  * Pure. Leaves the keys setupLeftOut names out of ~/.claude/settings.json, and replaces or refuses every secret in every
- * file. `secrets` is the names of the person's own secrets. Lists every problem rather than the first.
+ * file, each value of a `.json` file, which must be a JSON object, by its key. `secrets` is the names of the person's
+ * own secrets. Lists every problem rather than the first.
  */
 export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<string>): Scrubbed {
   const problems: string[] = [];
@@ -244,14 +245,14 @@ export function scrubSetup(files: readonly SetupUpload[], secrets: ReadonlySet<s
   };
 
   const scrubbed = files.map(({ path, content }): SetupUpload => {
-    if (path === ".claude/settings.json") {
+    if (path.endsWith(".json")) {
       const parsed = parseJsonObject(content);
       if (!parsed.ok) {
         problems.push(`~/${path} is ${parsed.reason}`);
         return { path, content };
       }
       const kept = Object.fromEntries(Object.entries(parsed.value).filter(([key]) => {
-        const why = Object.hasOwn(setupLeftOut, key) ? setupLeftOut[key] : undefined;
+        const why = path === ".claude/settings.json" && Object.hasOwn(setupLeftOut, key) ? setupLeftOut[key] : undefined;
         if (why !== undefined) leftOut.push({ path, key, why });
         return why === undefined;
       }));

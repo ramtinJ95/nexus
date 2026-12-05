@@ -154,14 +154,14 @@ test("the bundle holds the enabled plugins and the skills, and leaves out what t
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
   assert.deepEqual(packed.bundle.plugins, [{ id: "hello@alice-tools", version: "1.0.0" }]);
-  assert.deepEqual(packed.bundle.skills, ["teach"]);
+  assert.deepEqual(packed.bundle.skills, { "claude-code": ["teach"] });
   assert.deepEqual(packed.bundle.files.map((f) => [f.path, f.executable === true]), [
     ["plugins/alice-tools/hello/.claude-plugin/plugin.json", false],
     ["plugins/alice-tools/hello/.mcp.json", false],
     ["plugins/alice-tools/hello/bin/hello", true],
     ["plugins/alice-tools/hello/hooks/hooks.json", false],
-    ["skills/teach/SKILL.md", false],
-    ["skills/teach/notes/one.md", false],
+    ["skills/claude-code/teach/SKILL.md", false],
+    ["skills/claude-code/teach/notes/one.md", false],
   ]);
   assert.deepEqual(packed.leftOut, [
     { what: "claude plugin hello@alice-tools", path: "bin/server", why: "it is not UTF-8 text, and a bundle carries text only" },
@@ -179,8 +179,8 @@ test("Nexus's own leave-outs alone pack a skill a person's config would leave ou
   const packed = await readBundle(home, new Set(), leaveOuts, io);
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
-  assert.deepEqual(packed.bundle.skills, ["anki-cards", "teach"]);
-  assert.ok(packed.bundle.files.some((f) => f.path === "skills/anki-cards/SKILL.md"));
+  assert.deepEqual(packed.bundle.skills, { "claude-code": ["anki-cards", "teach"] });
+  assert.ok(packed.bundle.files.some((f) => f.path === "skills/claude-code/anki-cards/SKILL.md"));
   assert.deepEqual(packed.leftOut.filter((l) => l.path === undefined), [
     { what: "claude plugin nexus@claude-mods", why: "recursive inside a pylon" },
     { what: "skill quiet", why: "skillOverrides turns it off" },
@@ -251,8 +251,8 @@ test("a skill whose SKILL.md is a link out of its folder is left out whole, sinc
   const packed = await readBundle(home, new Set(), withAnki, io);
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
-  assert.deepEqual(packed.bundle.skills, ["teach"]);
-  assert.ok(!packed.bundle.files.some((f) => f.path.startsWith("skills/outside/")));
+  assert.deepEqual(packed.bundle.skills, { "claude-code": ["teach"] });
+  assert.ok(!packed.bundle.files.some((f) => f.path.startsWith("skills/claude-code/outside/")));
   assert.deepEqual(packed.leftOut.filter((l) => l.what === "skill outside").map((l) => l.why).at(-1), "its SKILL.md was left out, and Claude Code loads no skill without one");
 });
 
@@ -326,13 +326,12 @@ test("codex skills are packed from ~/.codex/skills and ~/.agents/skills, skippin
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
   assert.deepEqual(packed.bundle.plugins, []);
-  assert.deepEqual(packed.bundle.skills, []);
-  assert.deepEqual(packed.bundle.codexSkills, ["agents-only", "codex-only", "shared"]);
+  assert.deepEqual(packed.bundle.skills, { codex: ["agents-only", "codex-only", "shared"] });
   assert.deepEqual(packed.bundle.files, [
-    { path: "codex-skills/agents-only/SKILL.md", content: "agents only\n" },
-    { path: "codex-skills/codex-only/SKILL.md", content: "codex only\n" },
-    { path: "codex-skills/codex-only/scripts/run.sh", content: "#!/bin/sh\necho ok\n", executable: true },
-    { path: "codex-skills/shared/SKILL.md", content: "from codex\n" },
+    { path: "skills/codex/agents-only/SKILL.md", content: "agents only\n" },
+    { path: "skills/codex/codex-only/SKILL.md", content: "codex only\n" },
+    { path: "skills/codex/codex-only/scripts/run.sh", content: "#!/bin/sh\necho ok\n", executable: true },
+    { path: "skills/codex/shared/SKILL.md", content: "from codex\n" },
   ]);
   assert.deepEqual(packed.leftOut, [{ what: "codex skill anki-cards", why: "Mac-only" }]);
 
@@ -355,10 +354,10 @@ test("a Stow-managed skill directory whose SKILL.md and sibling files are symlin
   const packed = await readBundle(home, new Set(), leaveOuts, io);
   assert.equal(packed.kind, "packed", JSON.stringify(packed));
   if (packed.kind !== "packed") return;
-  assert.deepEqual(packed.bundle.codexSkills, ["stowed"]);
+  assert.deepEqual(packed.bundle.skills, { codex: ["stowed"] });
   assert.deepEqual(packed.bundle.files, [
-    { path: "codex-skills/stowed/SKILL.md", content: "stowed skill\n" },
-    { path: "codex-skills/stowed/notes/extra.md", content: "extra\n" },
+    { path: "skills/codex/stowed/SKILL.md", content: "stowed skill\n" },
+    { path: "skills/codex/stowed/notes/extra.md", content: "extra\n" },
   ]);
   assert.equal(packed.leftOut.length, 1);
   assert.equal(packed.leftOut[0]!.path, "escaped.md");

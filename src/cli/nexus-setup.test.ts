@@ -42,6 +42,30 @@ test("alice syncs her setup, sees each key left out and each secret named, and b
   for (const run of [unmapped, synced]) assert.ok(!`${run.stdout}${run.stderr}`.includes(value) && !`${run.stdout}${run.stderr}`.includes("sk-ant"), "no output holds a value");
 });
 
+test("setup sync reads the same files of the four built-in harnesses as before their definitions held the list, and its help lists them as before", async (t) => {
+  const before = [
+    { path: ".claude/CLAUDE.md", what: "Claude Code's memory for every project" },
+    { path: ".claude/settings.json", what: "Claude Code's settings, less the keys setupLeftOut names" },
+    { path: ".claude/rules", what: "Claude Code's rules, each .md file under the folder", folder: true },
+    { path: ".claude/commands", what: "Claude Code's custom slash commands, each .md file under the folder", folder: true },
+    { path: ".codex/config.toml", what: "Codex's config" },
+    { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" },
+  ];
+  assert.deepEqual(setupFiles, before);
+  const s = await setup(t);
+  const help = (await s.nexus(["setup", "sync", "--help"])).stdout;
+  assert.ok(help.includes([
+    "    It reads these files of your home and nothing else, so it never reads a credentials file:",
+    "      ~/.claude/CLAUDE.md: Claude Code's memory for every project",
+    "      ~/.claude/settings.json: Claude Code's settings, less the keys setupLeftOut names",
+    "      ~/.claude/rules/**/*.md: Claude Code's rules, each .md file under the folder",
+    "      ~/.claude/commands/**/*.md: Claude Code's custom slash commands, each .md file under the folder",
+    "      ~/.codex/config.toml: Codex's config",
+    "      ~/.codex/AGENTS.md: Codex's instructions for every project",
+    "    On a shared install,",
+  ].join("\n")), help);
+});
+
 test("setup sync's help lists every file it reads, and a solo install syncs files, bundles and --claude-prefix under operator", async (t) => {
   const s = await setup(t);
   const help = (await s.nexus(["setup", "sync", "--help"])).stdout;
@@ -51,12 +75,14 @@ test("setup sync's help lists every file it reads, and a solo install syncs file
   assert.equal((await s.nexus(["setup", "show"])).stdout, "operator has no setup stored. Run nexus setup sync on their own machine\n");
   await put(s.home, ".claude/CLAUDE.md", "solo\n");
   await put(s.home, ".claude/skills/teach/SKILL.md", "teach\n");
+  await put(s.home, ".agents/skills/grill/SKILL.md", "grill\n");
 
   const synced = await s.nexus(["setup", "sync", "--claude-prefix", "/work-mode"]);
   assert.equal(synced.code, 0, synced.stderr);
   assert.match(synced.stdout, /The setup of operator, which each of their pylons gets from its start:\nClaude first-prompt prefix: \/work-mode\n/);
   assert.ok(synced.stdout.includes("~/.claude/CLAUDE.md"), synced.stdout);
-  assert.ok(synced.stdout.includes("  skill teach"), synced.stdout);
+  assert.ok(synced.stdout.includes("  skill teach\n  codex skill grill\n"), synced.stdout);
+  assert.deepEqual((await s.json(["setup", "show"])).bundle.skills, { "claude-code": ["teach"], codex: ["grill"] });
 
   // Re-running setup sync without --claude-prefix preserves the stored prefix.
   const resynced = await s.nexus(["setup", "sync"]);
@@ -134,5 +160,5 @@ test("a skill is bundled until leaveOut in the CLI config names it, and then the
   const listed = "  skill teach\nLeft out of the bundle:\n  skill anki-cards: Mac-only\n";
   assert.ok(left.stdout.includes(listed), left.stdout);
   assert.ok((await s.nexus(["setup", "show"])).stdout.includes(listed));
-  assert.deepEqual((await s.json(["setup", "show"])).bundle.skills, ["teach"]);
+  assert.deepEqual((await s.json(["setup", "show"])).bundle.skills, { "claude-code": ["teach"] });
 });

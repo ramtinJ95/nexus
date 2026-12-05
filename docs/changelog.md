@@ -2,6 +2,10 @@
 
 What each version of the API contract and the Mac `nexus` CLI changed, newest first. The top entry is the version in [`src/version.ts`](../src/version.ts), which `nexus --version` prints and the control plane reports. The CLI refuses a control plane older than `minControlVersion` in [`src/cli/config.ts`](../src/cli/config.ts), except in the commands [Version skew](cli.md#version-skew) names, so an entry says what an older control plane does only while that floor is below it, and raising the floor deletes those notes. [`src/docs.test.ts`](../src/docs.test.ts) checks both.
 
+## 0.100.0
+
+A bundle's `skills`, in `PUT /v1/own/setup/bundle` and in the `bundle` of `PUT /v1/own/setup` and `SetupStored`, is now each harness's skills under its ID, `{"claude-code": [...], "codex": [...]}`, a harness with none left out, and its files are at `skills/<harness>/<name>/`. Before, `skills` was Claude Code's list and `codexSkills` Codex's. The files `nexus setup sync` reads are now each harness definition's `setup.files`, the same six as before. The control plane refuses an upload of the old shape with 400, `this CLI is older than this control plane's Nexus 0.100.0`, and what to run. A setup stored before shows its bundle in the new shape, and a pylon boots with it as before until the next sync. A control plane older than 0.100.0 refuses a bundle from this CLI with 400, and `nexus setup sync` then uploads nothing.
+
 ## 0.99.0
 
 A landing of a pull request of Nexus's own repository into another branch than `main`, the branch the deployer releases from, now ends `landed` at its merge with no deploy, and leaves the desired release as it was. Its `merging` phase has no `previous`, and it waits behind no other landing, nor holds one. Before, it went to `deploying` and set its merge as the desired release, which the deployer refuses since the commit is not on `main`, and every other landing waited behind that failed deploy. The reserved paths' holds and the second reviewer still apply to it, as [the design's landing](design.md#the-review-loop-and-landing) describes. The CLI reads no new field.

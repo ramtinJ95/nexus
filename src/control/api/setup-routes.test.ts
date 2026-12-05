@@ -25,16 +25,16 @@ const sync = {
 };
 const bundle = {
   plugins: [{ id: "hello@alice-tools", version: "1.0.0" }],
-  skills: ["teach"],
+  skills: { "claude-code": ["teach"] },
   files: [
     { path: "plugins/alice-tools/hello/.claude-plugin/plugin.json", content: '{"name": "hello"}\n' },
     { path: "plugins/alice-tools/hello/bin/run", content: "#!/bin/sh\n", executable: true as const },
     { path: "plugins/alice-tools/hello/hooks/hooks.json", content: '{"hooks": {}}\n' },
-    { path: "skills/teach/SKILL.md", content: `${line}\n` },
+    { path: "skills/claude-code/teach/SKILL.md", content: `${line}\n` },
   ],
 };
 const leftOut = [{ what: "claude plugin hello@alice-tools", path: "docs/shot.jpg", why: "it is not UTF-8 text, and a bundle carries text only" }];
-const refOf = (id: string) => ({ id, plugins: [{ id: "hello@alice-tools", version: "1.0.0", hooks: true }], skills: ["teach"], leftOut });
+const refOf = (id: string) => ({ id, plugins: [{ id: "hello@alice-tools", version: "1.0.0", hooks: true }], skills: { "claude-code": ["teach"] }, leftOut });
 
 async function shared(t: Parameters<typeof testApi>[0], options: { people?: typeof people } = { people }) {
   const store = join(dir, randomUUID());
@@ -158,7 +158,7 @@ test("a bundle is stored gzipped under its person by its ID, and a sync names it
   const admin = await s.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup`);
   assert.deepEqual(admin.body.bundle, synced.body.bundle, "an admin sees its ID and lists");
 
-  assert.equal((await s.call("PUT", "/v1/own/setup", { ...sync, bundle: { ...refOf(put.body.id), skills: [] } })).status, 400, "the lists are the held bundle's");
+  assert.equal((await s.call("PUT", "/v1/own/setup", { ...sync, bundle: { ...refOf(put.body.id), skills: {} } })).status, 400, "the lists are the held bundle's");
   s.as(tailnet.bob);
   const named = await s.call("PUT", "/v1/own/setup", { ...sync, bundle: refOf(put.body.id) });
   assert.equal(named.status, 409, "bob may not name a bundle only alice holds");
@@ -166,9 +166,9 @@ test("a bundle is stored gzipped under its person by its ID, and a sync names it
   assert.equal((await s.call("GET", "/v1/own/setup")).body.bundle, null);
 
   s.as(tailnet.alice);
-  const other = { ...bundle, skills: [], files: bundle.files.filter((f) => !f.path.startsWith("skills/")) };
+  const other = { ...bundle, skills: {}, files: bundle.files.filter((f) => !f.path.startsWith("skills/")) };
   const next = await s.call("PUT", "/v1/own/setup/bundle", other);
-  assert.equal((await s.call("PUT", "/v1/own/setup", { ...sync, bundle: { ...refOf(next.body.id), skills: [] } })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { ...sync, bundle: { ...refOf(next.body.id), skills: {} } })).status, 200);
   assert.deepEqual(await readdir(join(s.store, `${encodeURIComponent(alice)}.bundles`)), [`${next.body.id}.json.gz`], "a sync removes the bundle it no longer names");
   for (const body of s.bodies) assert.ok(!body.includes(line) && !body.includes("#!/bin/sh"), `${body.slice(0, 200)} holds no content`);
 });
@@ -187,7 +187,7 @@ test("a bundle the capture would not send is refused by name, and stores nothing
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/a.bin`, content: "a\0b" }] }, /a\.bin is not UTF-8 text/);
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/x.sh`, content: `TOKEN=ghp_${"a".repeat(36)}\n` }] }, /x\.sh: line 1 holds what looks like a token/);
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/.mcp.json`, content: '{"env": {"API_TOKEN": "opaque-private-value-123456"}}' }] }, /\.mcp\.json: env\.API_TOKEN holds what looks like a secret/);
-  await refused({ ...bundle, files: bundle.files.filter((f) => f.path !== "skills/teach/SKILL.md") }, /skill teach has no SKILL\.md/);
+  await refused({ ...bundle, files: bundle.files.filter((f) => f.path !== "skills/claude-code/teach/SKILL.md") }, /skill teach has no SKILL\.md/);
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/.env`, content: "PASSWORD=hunter2\n" }] }, /\.env: line 1 holds what looks like a secret under PASSWORD/);
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/pin.yaml`, content: "pin_secret: 1234\n" }] }, /pin\.yaml: line 1 holds what looks like a secret under pin_secret/);
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/x.sh`, content: "x", executable: false }] }, /the body must be/);
@@ -197,18 +197,17 @@ test("a bundle the capture would not send is refused by name, and stores nothing
   await assert.rejects(readdir(join(s.store, `${encodeURIComponent(alice)}.bundles`)), /ENOENT/);
 });
 
-test("a bundle with codexSkills and custom Claude commands is accepted and validated on upload and sync", async (t) => {
+test("a bundle with Codex skills and custom Claude commands is accepted and validated on upload and sync", async (t) => {
   const s = await shared(t);
   const codexBundle = {
     plugins: [],
-    skills: [],
-    codexSkills: ["grilling"],
-    files: [{ path: "codex-skills/grilling/SKILL.md", content: "grill\n" }],
+    skills: { codex: ["grilling"] },
+    files: [{ path: "skills/codex/grilling/SKILL.md", content: "grill\n" }],
   };
   const put = await s.call("PUT", "/v1/own/setup/bundle", codexBundle);
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.equal(put.body.id, bundleIdOf(codexBundle));
-  const codexRef = { id: put.body.id, plugins: [], skills: [], codexSkills: ["grilling"], leftOut: [] };
+  const codexRef = { id: put.body.id, plugins: [], skills: { codex: ["grilling"] }, leftOut: [] };
   const synced = await s.call("PUT", "/v1/own/setup", {
     files: [{ path: ".claude/commands/review.md", content: "review\n" }],
     leftOut: [],
@@ -217,12 +216,34 @@ test("a bundle with codexSkills and custom Claude commands is accepted and valid
   assert.equal(synced.status, 200, JSON.stringify(synced.body));
   assert.deepEqual(synced.body.bundle, { ...codexRef, bytes: put.body.bytes });
 
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: { ...codexRef, codexSkills: [] } })).status, 400);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: { ...codexRef, skills: {} } })).status, 400);
   const noSkillMd = await s.call("PUT", "/v1/own/setup/bundle", { ...codexBundle, files: [] });
   assert.equal(noSkillMd.status, 400);
   assert.match(noSkillMd.body.error, /codex skill grilling has no SKILL\.md/);
-  const personal = { plugins: [], skills: [], codexSkills: ["anki-cards"], files: [{ path: "codex-skills/anki-cards/SKILL.md", content: "x\n" }] };
+  const personal = { plugins: [], skills: { codex: ["anki-cards"] }, files: [{ path: "skills/codex/anki-cards/SKILL.md", content: "x\n" }] };
   const personalPut = await s.call("PUT", "/v1/own/setup/bundle", personal);
   assert.equal(personalPut.status, 200, "a person's own leave-out is theirs to apply, and the control plane cannot see it");
   assert.equal(personalPut.body.id, bundleIdOf(personal));
+});
+
+test("a bundle of a CLI before 0.100.0, or a sync that names one, is refused with what to run, and one of a harness no pylon takes skills of is refused by name", async (t) => {
+  const s = await shared(t);
+  const older = /this CLI is older than this control plane's Nexus 0\.100\.0, whose bundle lists each harness's skills under skills\. Run git pull in the nexus checkout, then deploy\/mac\/install/;
+  const oldBundles = [
+    { plugins: [], skills: ["teach"], files: [{ path: "skills/teach/SKILL.md", content: "x\n" }] },
+    { plugins: [], skills: [], codexSkills: ["grilling"], files: [{ path: "codex-skills/grilling/SKILL.md", content: "x\n" }] },
+  ];
+  for (const old of oldBundles) {
+    const r = await s.call("PUT", "/v1/own/setup/bundle", old);
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.match(r.body.error, older);
+  }
+  const oldRef = { id: bundleIdOf(bundle), plugins: [], skills: [], codexSkills: ["grilling"], leftOut: [] };
+  const synced = await s.call("PUT", "/v1/own/setup", { ...sync, bundle: oldRef });
+  assert.equal(synced.status, 400, JSON.stringify(synced.body));
+  assert.match(synced.body.error, older);
+
+  const pi = await s.call("PUT", "/v1/own/setup/bundle", { plugins: [], skills: { pi: ["teach"] }, files: [{ path: "skills/pi/teach/SKILL.md", content: "x\n" }] });
+  assert.equal(pi.status, 400, JSON.stringify(pi.body));
+  assert.match(pi.body.error, /it lists skills of pi, which is no harness whose skills a pylon takes, those of claude-code, codex/);
 });
