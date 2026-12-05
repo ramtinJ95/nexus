@@ -117,3 +117,22 @@ test("alice's sync packs her plugins and skills into one bundle and prints its I
   assert.equal((await s.json(["setup", "show"])).bundle.id, bundle[1], "a refused sync keeps the bundle stored before");
   assert.ok(!refused.stdout.includes(value));
 });
+
+test("a skill is bundled until leaveOut in the CLI config names it, and then the sync and show list it as left out, with why", async (t) => {
+  const s = await setup(t);
+  await put(s.home, ".claude/skills/teach/SKILL.md", "teach\n");
+  await put(s.home, ".claude/skills/anki-cards/SKILL.md", "anki\n");
+
+  const bundled = await s.nexus(["setup", "sync"]);
+  assert.equal(bundled.code, 0, bundled.stderr);
+  assert.ok(bundled.stdout.includes("  skill anki-cards\n  skill teach\n"), bundled.stdout);
+  assert.ok(!bundled.stdout.includes("Left out of the bundle:"), bundled.stdout);
+
+  await put(s.home, ".config/nexus/cli.json", JSON.stringify({ leaveOut: [{ kind: "skill", name: "anki-cards", why: "Mac-only" }] }));
+  const left = await s.nexus(["setup", "sync"]);
+  assert.equal(left.code, 0, left.stderr);
+  const listed = "  skill teach\nLeft out of the bundle:\n  skill anki-cards: Mac-only\n";
+  assert.ok(left.stdout.includes(listed), left.stdout);
+  assert.ok((await s.nexus(["setup", "show"])).stdout.includes(listed));
+  assert.deepEqual((await s.json(["setup", "show"])).bundle.skills, ["teach"]);
+});

@@ -103,6 +103,27 @@ test("the attach settings retired in 0.9.0 are unknown keys of the config file, 
   assert.deepEqual([attach.code, attach.stderr], [64, "nexus: attach needs a terminal, and stdin or stdout is not one\n"]);
 });
 
+test("each leaveOut entry of the config file is a kind, a name and a why, refused by field otherwise, and connect keeps the file's leaveOut", async (t) => {
+  const s = await setup(t);
+  const env = { NEXUS_URL: "", NEXUS_SOCKS: "" };
+  const config = join(s.home, ".config", "nexus", "cli.json");
+  await mkdir(join(s.home, ".config", "nexus"), { recursive: true });
+  await writeFile(config, JSON.stringify({ leaveOut: [{ kind: "plugin", name: "anki-cards", why: "", extra: true }, "anki-cards"] }));
+  const bad = await s.nexus(["projects"], env);
+  assert.deepEqual([bad.code, bad.stderr], [64, `nexus: ${config} is not a CLI config: ${[
+    'config.leaveOut.0.kind: Invalid option: expected one of "claude-plugin"|"pi-package"|"skill"|"pi-extension"|"shepherdr-profile"',
+    "config.leaveOut.0.why: Too small: expected string to have >=1 characters",
+    'config.leaveOut.0: Unrecognized key: "extra"',
+    "config.leaveOut.1: Invalid input: expected object, received string",
+  ].join("; ")}\n`]);
+
+  const leaveOut = [{ kind: "skill", name: "anki-cards", why: "Mac-only" }];
+  await writeFile(config, JSON.stringify({ leaveOut }));
+  const connected = await s.nexus(["connect", s.localUrl, "--socks", "none"], env);
+  assert.equal(connected.code, 0, connected.stderr);
+  assert.deepEqual(JSON.parse(await readFile(config, "utf8")), { leaveOut, url: s.localUrl, socks: "none" });
+});
+
 test("connect finds the API on the dashboard's HTTPS port, saves it, and the next command uses it", async (t) => {
   const s = await setup(t, { https: true });
   await until("the API serves TLS", () => s.httpsPort() !== undefined);

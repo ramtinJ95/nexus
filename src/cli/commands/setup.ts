@@ -3,6 +3,7 @@ import { maxBundleBodyChars, maxSetupBytes, setupFiles, setupRoutes, type Bundle
 import { bundleSummary, largestFiles } from "../../setup-bundle.ts";
 import { claudePrefixFault, scrubSetup } from "../../setup-scrub.ts";
 import { readBundle, readSetup } from "../setup-capture.ts";
+import { configuredLeaveOuts } from "../config.ts";
 import { CliError, UsageError } from "../transport.ts";
 import { request, str, table, type Command } from "../kit.ts";
 
@@ -48,6 +49,7 @@ export const setupCommands: Readonly<Record<string, Command>> = {
       "    ~/.codex/skills and ~/.agents/skills into one bundle, which your pylons enable beside the image's own. It reads",
       "    ~/.claude/plugins/installed_plugins.json, ~/.claude/settings.json and those plugins' and skills' folders. A file",
       "    that is not text is left out, and any secret in their files refuses the upload, one of your own secrets too.",
+      "    The plugins and skills that leaveOut in the CLI config names stay out, beside Nexus's own clients.",
       "    --claude-prefix sets a prefix placed in front of each Claude Code worker's first prompt (except reviewers and",
       "    prompts that already start with it); pass \"\" to clear it. Omitting the flag keeps the prefix already stored",
     ],
@@ -76,7 +78,8 @@ export const setupCommands: Readonly<Record<string, Command>> = {
       } catch (err) {
         if (!(err instanceof CliError && err.code === "solo-install")) throw err;
       }
-      const [read, packed] = await Promise.all([readSetup(home), readBundle(home, secrets)]);
+      const rules = await configuredLeaveOuts(io.env);
+      const [read, packed] = await Promise.all([readSetup(home), readBundle(home, secrets, rules)]);
       const scrubbed = read.kind === "read" ? scrubSetup(read.files, secrets) : read;
       const problems = [...scrubbed.kind === "refused" ? scrubbed.problems : [], ...packed.kind === "refused" ? packed.problems : []];
       if (scrubbed.kind === "refused" || packed.kind === "refused") {

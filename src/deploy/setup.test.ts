@@ -106,6 +106,25 @@ test("--release-branch names the branch in control.json and deployer.json, and a
   assert.equal(refused.ok, false);
 });
 
+test("a new install names its checkout's origin as releaseRepository in control.json and deployer.json, and a rerun adds it to neither", () => {
+  const fork = "https://github.com/someone/nexus.git";
+  const written = files(run(["--admit", "Ramtins-MacBook-Pro"], { ...fresh, origin: fork }));
+  assert.equal(parseConfig(JSON.stringify(value(written, paths.control))).releaseRepository, fork);
+  assert.equal(value(written, paths.deployer).releaseRepository, fork);
+  const node = files(run(["--node", "rj-firebat"], { ...fresh, origin: fork }, nodeTailnet));
+  assert.equal(value(node, paths.deployer).releaseRepository, fork, "a joined node's deployer names it too");
+  const before = files(run(["--admit", "Ramtins-MacBook-Pro"]));
+  assert.equal(parseConfig(JSON.stringify(value(before, paths.control))).releaseRepository, "https://github.com/ramtinJ95/nexus.git", "a control.json without the key releases from Nexus's own repository");
+  const rerun = files(run(["--admit", "Ramtins-MacBook-Pro"], { ...onDisk(before), origin: fork }));
+  assert.equal("releaseRepository" in value(rerun, paths.control), false, "a release from before the key would refuse to start on it");
+  assert.equal("releaseRepository" in value(rerun, paths.deployer), false);
+  for (const origin of ["git@github.com:someone/nexus.git", "https://gitlab.com/someone/nexus.git", "https://token@github.com/someone/nexus.git", "/srv/nexus.git"]) {
+    const refused = run(["--admit", "Ramtins-MacBook-Pro"], { ...fresh, origin });
+    assert.ok(!refused.ok && refused.errors.some((e) => e.includes(`origin is ${origin}`)), origin);
+    assert.equal(run(["--admit", "Ramtins-MacBook-Pro"], { ...onDisk(before), origin }).ok, true, "a rerun writes no origin, so it checks none");
+  }
+});
+
 test("a node rerun keeps a control plane URL the person set, since the remote port is not this machine's to know", () => {
   const first = onDisk(files(run(["--node", "rj-firebat"], fresh, nodeTailnet)));
   const controlPlane = { ...(first.controlPlane as Record<string, Json>), url: "http://rj-firebat.tail1234.ts.net:7471/" };

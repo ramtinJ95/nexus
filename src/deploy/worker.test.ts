@@ -53,6 +53,10 @@ test("worker config bounds drain and health and takes the control plane from con
   for (const patch of [{ healthTimeoutMs: 0 }, { drainTimeoutMs: -1 }, { token: "" }]) assert.throws(() => parseWorkerConfig({ ...deployer, ...patch }, control));
   assert.equal(parseWorkerConfig({ ...deployer, releaseBranch: "multiplayer" }, control).releaseBranch, "multiplayer");
   for (const releaseBranch of [7, "", "-x", "a..b"]) assert.throws(() => parseWorkerConfig({ ...deployer, releaseBranch }, control), /releaseBranch/);
+  assert.equal(parseWorkerConfig({ ...deployer, releaseRepository: "https://github.com/someone/nexus.git" }, control).releaseRepository, "https://github.com/someone/nexus.git");
+  for (const releaseRepository of [7, "", "--upload-pack=x", "ext::sh -c x", "git@github.com:someone/nexus.git", "https://github.com/someone/nexus.git?x"]) {
+    assert.throws(() => parseWorkerConfig({ ...deployer, releaseRepository }, control), /releaseRepository/);
+  }
 });
 
 test("wait outcome trusts the view's health from every role, whatever the caller's clock, and detects rollback and supersession", () => {
