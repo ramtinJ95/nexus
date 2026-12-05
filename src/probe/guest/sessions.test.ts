@@ -1146,9 +1146,11 @@ test("a sessions file a probe of contract 1 wrote under herdrPane and inPane is 
 });
 
 test("a wake starts no recorded session of a harness this pylon has no definition of, and lists it as failed under its own harness", async () => {
-  const shell = { terminal: "t1", harness: "shell", title: "sh", cwd: "/home/user", harnessSessionId: null };
-  const repl = { terminal: "t2", harness: "node-repl", title: "repl", cwd: "/home/user", harnessSessionId: null };
   const core = fakeCore();
+  // The shell Core gave in place of the agent in its kept terminal, which is no session of its own.
+  core.add({ argv: ["/bin/bash"], keep: true, labels: { "nexus.title": "repl", "nexus.harness": "node-repl" }, foreground: { argv: ["/bin/bash"], cwd: "/home/user", name: "bash" } });
+  const repl = { terminal: core.terminals[0]!.address, harness: "node-repl", title: "repl", cwd: "/home/user", harnessSessionId: null };
+  const shell = { terminal: "t9", harness: "shell", title: "sh", cwd: "/home/user", harnessSessionId: null };
   const guest = pylon(core, { file: JSON.stringify({ version: 2, recordedAt: "2027-01-01T00:00:00Z", sessions: [shell, repl], failed: [] }) });
   const why = 'this pylon has no definition of harness "node-repl", so its wake does not start the session';
   for (const wake of ["first", "second"]) {
@@ -1157,7 +1159,9 @@ test("a wake starts no recorded session of a harness this pylon has no definitio
     assert.equal(core.terminals.length, 1, `the ${wake} wake started only the shell`);
     assert.deepEqual(lastFile(guest).failed, [{ record: repl, inTerminal: false, message: why }], `the ${wake} wake keeps the record as it was`);
   }
-  assert.deepEqual((await sessionFacts(guest)).map((f) => [f.state, f.harness, f.title]), [["running", "shell", "sh"], ["failed", "node-repl", "repl"]]);
+  const facts = await sessionFacts(guest);
+  assert.deepEqual(facts.map((f) => [f.state, f.harness, f.title]), [["running", "shell", "sh"], ["failed", "node-repl", "repl"]]);
+  assert.equal(new Set(facts.map((f) => f.id)).size, facts.length, "no two facts share an ID");
 });
 
 test("attached terminals are the core's viewers, which pgrep counts, and a count pgrep did not give rejects", async () => {

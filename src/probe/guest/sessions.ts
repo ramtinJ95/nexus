@@ -797,12 +797,14 @@ const statusWords: Readonly<Record<string, TerminalStatus>> = { working: "workin
  * launch when the launch was typed into a shell (resumeInPlace). Any other terminal runs what its foreground does, such
  * as a Claude a person started in a shell. One labelled as an agent's that runs a shell is null: what is left of the
  * agent once Core gave its kept terminal a shell in its place (spikes/herdr-core, restart-kept), which is no session,
- * and is never typed into as the agent. So is one with no process, whose agent Core lost and has not yet given a
+ * and is never typed into as the agent. That holds too for an agent this pylon has no definition of, whose record the
+ * wake keeps as failed. So is one with no process, whose agent Core lost and has not yet given a
  * shell in its place, though Core lists it with the agent's launch as its argv until then.
  */
 function liveTerminal(t: Terminal): LiveTerminal | null {
   const label = t.labels[harnessLabel];
   const labelled = label !== undefined && isHarness(label) ? label : undefined;
+  if (label !== undefined && labelled === undefined && t.argv.length === 1 && restoredShell.test(t.argv[0]!)) return null;
   const started = labelled === undefined ? null : launchers[labelled];
   if (started !== null && t.pid === null) return null;
   const launch = started === null ? undefined : [t.argv, t.foreground?.argv ?? []].find((argv) => launches(argv, started));
