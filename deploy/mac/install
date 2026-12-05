@@ -21,15 +21,17 @@ ln -sf "$repo/deploy/mac/nexus" "$bin/nexus"
 case ":$PATH:" in
   *":$bin:"*) ;;
   *)
+    now="export PATH=\"$bin:\$PATH\""
     shell=${SHELL:-}
     case ${shell##*/}:$system in
-      fish:*) add="fish_add_path $bin" ;;
-      zsh:*) add="echo 'export PATH=\"$bin:\$PATH\"' >> ~/.zprofile" ;;
-      bash:Darwin) add="echo 'export PATH=\"$bin:\$PATH\"' >> ~/.bash_profile" ;;
-      bash:*) add="echo 'export PATH=\"$bin:\$PATH\"' >> ~/.bashrc" ;;
-      *) add="echo 'export PATH=\"$bin:\$PATH\"' >> ~/.profile" ;;
+      fish:*) add="fish_add_path $bin" now= ;;
+      zsh:*) add="echo '$now' >> ~/.zprofile" ;;
+      bash:Darwin) add="echo '$now' >> ~/.bash_profile" ;;
+      bash:*) add="echo '$now' >> ~/.bashrc" ;;
+      *) add="echo '$now' >> ~/.profile" ;;
     esac
-    echo "$bin is not on PATH. Add it to your shell's profile, such as with: $add" ;;
+    echo "$bin is not on PATH. Add it to your shell's profile, such as with: $add"
+    if [ -n "$now" ]; then echo "The profile applies to the next shell. For this one, run: $now"; fi ;;
 esac
 shell=${SHELL:-}
 case ${shell##*/}:$system in
