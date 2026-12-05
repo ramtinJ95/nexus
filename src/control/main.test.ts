@@ -127,16 +127,16 @@ test("continuing after a usage limit is off unless the config turns it on", () =
   assert.throws(() => parseConfig(JSON.stringify({ ...config, resumeAfterUsageLimit: "yes" })), /invalid control plane config/);
 });
 
-test("the image build node defaults to infra-testbench even when it is not a node, and one given must be a configured node", () => {
+test("the image build node defaults to the node self names, and one given must be a configured node", () => {
   const config = JSON.parse(example);
-  assert.equal(parseConfig(example).imageBuildNode, "infra-testbench");
-  const elsewhere = config.nodes.filter((n: { name: string }) => n.name !== "infra-testbench");
-  const parsed = parseConfig(JSON.stringify({ ...config, nodes: elsewhere }));
-  assert.equal(parsed.imageBuildNode, "infra-testbench");
+  const [control, peer] = config.nodes;
+  const parsed = parseConfig(JSON.stringify({ ...config, nodes: [peer, control] }));
+  assert.equal(parsed.imageBuildNode, "rj-firebat");
   assert.deepEqual(parseConfig(JSON.stringify(parsed)), parsed, "a parsed config reads back as itself");
-  const node = config.nodes[0].name;
-  assert.equal(parseConfig(JSON.stringify({ ...config, imageBuildNode: node })).imageBuildNode, node);
+  assert.equal(parseConfig(JSON.stringify({ ...config, imageBuildNode: "infra-testbench" })).imageBuildNode, "infra-testbench");
   assert.throws(() => parseConfig(JSON.stringify({ ...config, imageBuildNode: "elsewhere" })), /imageBuildNode elsewhere is not one of the nodes/);
+  assert.throws(() => parseConfig(JSON.stringify({ ...config, nodes: [peer] })), /imageBuildNode is required when self is not one of the nodes/);
+  assert.equal(parseConfig(JSON.stringify({ ...config, nodes: [peer], imageBuildNode: "infra-testbench" })).imageBuildNode, "infra-testbench");
 });
 
 /** A control plane as `main` starts it, on loopback, with a fake tailscaled and a fake probe for each node it follows. */
