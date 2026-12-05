@@ -195,6 +195,33 @@
         "owner": "operator",
         "role": "reviewer"
       },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
+      },
       "initialSession": {
         "harness": "claude-code",
         "title": "Review of #7: Fix the checkout",
@@ -228,6 +255,33 @@
         "caller": "nexus-review",
         "owner": "operator",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000003",
+        "threadId": "th-000000000003",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
       },
       "initialSession": {
         "harness": "claude-code",
@@ -443,6 +497,33 @@
         "caller": "nexus-review",
         "owner": "operator",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
       },
       "initialSession": {
         "harness": "claude-code",
@@ -660,6 +741,33 @@
         "owner": "operator",
         "role": "reviewer"
       },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
+      },
       "initialSession": {
         "harness": "claude-code",
         "title": "Review of #7: Fix the checkout",
@@ -693,6 +801,33 @@
         "caller": "nexus-review",
         "owner": "operator",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000003",
+        "threadId": "th-000000000003",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
       },
       "initialSession": {
         "harness": "claude-code",
@@ -908,6 +1043,33 @@
         "caller": "nexus-review",
         "owner": "operator",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
       },
       "initialSession": {
         "harness": "claude-code",
@@ -1926,6 +2088,29 @@
         "owner": "operator",
         "role": "reviewer"
       },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        }
+      },
       "initialSession": null,
       "open-session": []
     },
@@ -1944,6 +2129,33 @@
         "caller": "nexus-review",
         "owner": "operator",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000003",
+        "threadId": "th-000000000003",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
       },
       "initialSession": {
         "harness": "claude-code",
@@ -2173,6 +2385,29 @@
         "owner": "operator",
         "role": "reviewer"
       },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        }
+      },
       "initialSession": null,
       "open-session": []
     },
@@ -2387,6 +2622,29 @@
         "owner": "operator",
         "role": "reviewer"
       },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        }
+      },
       "initialSession": null,
       "open-session": []
     },
@@ -2405,6 +2663,33 @@
         "caller": "nexus-review",
         "owner": "operator",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000003",
+        "threadId": "th-000000000003",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
       },
       "initialSession": {
         "harness": "claude-code",
@@ -2633,6 +2918,29 @@
         "caller": "nexus-review",
         "owner": "operator",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        }
       },
       "initialSession": null,
       "open-session": []
@@ -2876,6 +3184,36 @@
         "caller": "nexus-review",
         "owner": "alice@example.com",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.github.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "example.com",
+          "github.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "https://github.com/ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
       },
       "initialSession": {
         "harness": "claude-code",
@@ -3135,6 +3473,36 @@
         "owner": "alice@example.com",
         "role": "reviewer"
       },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.github.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "example.com",
+          "github.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "https://github.com/ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
+      },
       "initialSession": {
         "harness": "claude-code",
         "title": "Review of #7: Fix the checkout",
@@ -3392,6 +3760,36 @@
         "caller": "nexus-review",
         "owner": "alice@example.com",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.github.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "example.com",
+          "github.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "https://github.com/ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
       },
       "initialSession": {
         "harness": "claude-code",
@@ -3651,6 +4049,36 @@
         "owner": "alice@example.com",
         "role": "reviewer"
       },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.anthropic.com",
+          "api.github.com",
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "example.com",
+          "github.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "https://github.com/ramtin/dotfiles.git",
+          "ref": "main"
+        },
+        "claude": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        }
+      },
       "initialSession": {
         "harness": "claude-code",
         "title": "Review of #7: Fix the checkout",
@@ -3870,6 +4298,28 @@
         "owner": "operator",
         "role": "reviewer"
       },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        }
+      },
       "initialSession": null,
       "open-session": []
     },
@@ -4078,6 +4528,28 @@
         "owner": "operator",
         "role": "reviewer"
       },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        }
+      },
       "initialSession": null,
       "open-session": []
     },
@@ -4281,6 +4753,28 @@
         "caller": "nexus-review",
         "owner": "operator",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        }
       },
       "initialSession": null,
       "open-session": []
@@ -4489,6 +4983,28 @@
         "caller": "nexus-review",
         "owner": "operator",
         "role": "reviewer"
+      },
+      "pylon.json": {
+        "pylonId": "pylon-th-000000000002",
+        "threadId": "th-000000000002",
+        "project": "acme",
+        "node": "rj-firebat",
+        "api": "http://nexus.pylon",
+        "allowedHosts": [
+          "api.openai.com",
+          "api.stripe.com",
+          "auth.openai.com",
+          "chatgpt.com",
+          "registry.npmjs.org"
+        ],
+        "previews": [],
+        "logins": [
+          "chatgpt"
+        ],
+        "dotfiles": {
+          "repo": "git@github.com:ramtin/dotfiles.git",
+          "ref": "main"
+        }
       },
       "initialSession": null,
       "open-session": []

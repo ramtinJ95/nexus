@@ -8,7 +8,8 @@ import { agentSetupManifest, formatAgentSetup, parseAgentSetup } from "../../ima
 import { harnesses, type HarnessDefinition } from "../protocol/harnesses.ts";
 import { imageIdOf, imagePinsSchema } from "../protocol/images.ts";
 import { tempDir } from "../test-support/kit.ts";
-import { AgentSetupFileError, harnessInstallFile, harnessInstallScript, loadImageRecipe, pylonRecipeDir, recipePaths } from "./recipe.ts";
+import { deniedEntry } from "../protocol/models.ts";
+import { AgentSetupFileError, harnessInstallFile, harnessInstallScript, loadImageRecipe, managedSettingsPath, pylonRecipeDir, readClaudeManagedSettings, recipePaths } from "./recipe.ts";
 
 const repo = join(import.meta.dirname, "../..");
 
@@ -145,6 +146,40 @@ test("imagePins that names one pin of a tool's group must give every pin of it, 
   assert.match(partial.error!.message, /overriding codex needs every pin of its group, codex, codexSha256, codexLinuxX64Sha256, so it also needs codexLinuxX64Sha256/);
   assert.ok(imagePinsSchema.safeParse({ codex: "0.200.0", codexSha256: digest, codexLinuxX64Sha256: digest }).success);
   assert.equal(imagePinsSchema.safeParse({ herdr: "0.9.5" }).success, false, "a pin no build installs");
+});
+
+test("a model is denied when its ID, with or without claude-, starts with an entry followed by its end, - or [, in any case", () => {
+  for (const model of ["fable", "Fable", "Fable[1m]", " fable[1m] ", "claude-fable-5-2", "CLAUDE-FABLE-5-2[1m]", "claude-fable-5-1"]) assert.equal(deniedEntry(["fable"], model), "fable", model);
+  for (const model of ["claude-opus-5-5", "opus", "claude-sonnet-5-5[1m]", "haiku", "fabled-model", "claude-fabled", "claude-opus-fable"]) assert.equal(deniedEntry(["fable"], model), undefined, model);
+  assert.equal(["fable"].includes("claude-fable-5-2"), false, "a lookup of the exact ID would let claude-fable-5-2 through");
+  for (const model of ["claude-fable-5-2", "CLAUDE-FABLE-5-2", "claude-fable-5-2[1m]"]) assert.equal(deniedEntry(["claude-fable-5-2"], model), "claude-fable-5-2", model);
+  for (const model of ["claude-fable-5-20", "claude-fable-5-1", "fable-5-2", "fable"]) assert.equal(deniedEntry(["claude-fable-5-2"], model), undefined, model);
+  assert.equal(deniedEntry(["opus.5"], "opus-5"), undefined, "an entry is text, not a pattern");
+  for (const model of ["fable", "claude-fable-5-2", "Fable[1m]"]) assert.equal(deniedEntry([], model), undefined, `{} denies no model: ${model}`);
+});
+
+test("an install without claudeManagedSettingsFile refuses by the repository's managed settings exactly the models it refused before", async () => {
+  const { content, policy } = await readClaudeManagedSettings();
+  assert.equal(policy.file, join(pylonRecipeDir, managedSettingsPath));
+  assert.equal(content, await readFile(join(pylonRecipeDir, managedSettingsPath), "utf8"));
+  for (const model of ["claude-fable-5-1", "CLAUDE-FABLE-5-2[1m]", "fable", "Fable", " fable[1m] ", "claude-fable-5-2", "Fable[1m]"]) assert.notEqual(deniedEntry(policy.deniedModels, model), undefined, model);
+  for (const model of ["claude-opus-5-5", "opus", "claude-sonnet-5-5[1m]", "haiku", "fabled-model", "claude-opus-fable"]) assert.equal(deniedEntry(policy.deniedModels, model), undefined, model);
+});
+
+test("claudeManagedSettingsFile replaces the repository's managed settings in the recipe, and a file that is not managed settings refuses naming it", async (t) => {
+  const dir = await tempDir("nexus-managed-settings-", t);
+  const empty = join(dir, "empty.json");
+  await writeFile(empty, "{}\n");
+  const read = await readClaudeManagedSettings(empty);
+  assert.deepEqual(read, { content: "{}\n", policy: { file: empty, deniedModels: [] } });
+  const recipe = await loadImageRecipe(undefined, undefined, { claudeManagedSettings: read.content });
+  assert.deepEqual(recipe.files.find((f) => f.path === managedSettingsPath), { path: managedSettingsPath, mode: 0o644, content: "{}\n" });
+  assert.notEqual(imageIdOf(recipe), imageIdOf(await loadImageRecipe()));
+  for (const [name, content, why] of [["broken.json", "{", /is not JSON/], ["string.json", '{"deniedModels": "fable"}', /invalid Claude Code managed settings/], ["blank.json", '{"deniedModels": [""]}', /invalid Claude Code managed settings/]] as const) {
+    await writeFile(join(dir, name), content);
+    await assert.rejects(readClaudeManagedSettings(join(dir, name)), (err: Error) => why.test(err.message) && err.message.includes(join(dir, name)), name);
+  }
+  await assert.rejects(readClaudeManagedSettings(join(dir, "missing.json")), /ENOENT.*missing\.json/);
 });
 
 /**

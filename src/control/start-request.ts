@@ -2,6 +2,7 @@
 import type { NodeName, Person, ThreadId } from "../ids.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { Role } from "./agent-protocol.ts";
+import type { Effort } from "../protocol/roles.ts";
 
 /**
  * What starts a thread. `claude` makes it a Claude worker with that first prompt. `node` names a node, or is `auto`
@@ -21,6 +22,7 @@ export interface StartKey { requestId: string; body: string }
  * A start: the request, who asks, the person who owns the thread, and the role the thread takes. A reviewer's Claude prompt goes as written, where any
  * other gets the owner's configured Claude first-prompt prefix in front, if any. A check or verify thread has no agent, since it needs only its pylon. Only a
  * builder gets the project's standing rules. `queued` is the queued record the start starts, which gives the thread its
- * ID, `id` an ID the caller recorded the thread by before it started, and `key` is stored with the thread.
+ * ID, `id` an ID the caller recorded the thread by before it started, and `key` is stored with the thread. `effort` is
+ * the one the thread's seat names, which its Claude worker runs at, and none leaves the owner's synced effort.
  */
-export interface Start { request: StartRequest; caller: string; owner: Person; role: Role; queued?: ThreadId | undefined; id?: ThreadId | undefined; key?: StartKey | undefined }
+export interface Start { request: StartRequest; caller: string; owner: Person; role: Role; queued?: ThreadId | undefined; id?: ThreadId | undefined; key?: StartKey | undefined; effort?: Effort | undefined }

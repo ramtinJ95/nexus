@@ -51,6 +51,8 @@ export interface DoctorFacts {
   image: { current: ImageId | null; holders: readonly NodeName[]; fetches: readonly ImageFetch[] };
   /** This release's images/pylon/pins.json, and control.json's imagePins that image builds merge over it. */
   pins: { release: BuildPins; overrides: ImagePins };
+  /** The managed settings file a start refuses models by, and the ID of the image this control plane's recipe builds now, or why it could not be read. */
+  claudeModels: { file: string; recipe: ImageId | { unreadable: string } };
 }
 
 const minute = 60_000;
@@ -283,6 +285,19 @@ function imagePins(f: DoctorFacts): Verdict {
   return ok(`control.json's imagePins overrides this release's pins with ${named.join(", ")}${parser}`);
 }
 
+/**
+ * Whether the current image holds the managed settings a start refuses models by. The image holds what its recipe held,
+ * so an image built from another recipe may deny Claude Code other models than a start refuses, until a build and rollout.
+ */
+function claudeModels(f: DoctorFacts): Verdict {
+  const { file, recipe } = f.claudeModels;
+  const { current } = f.image;
+  if (current === null) return ok(`no image is current, and the next build installs ${file}, which a start refuses models by`);
+  if (typeof recipe !== "string") return warn(`the image recipe could not be read (${recipe.unreadable}), so whether the current image ${current} holds ${file}, which a start refuses models by, is unknown`);
+  if (current === recipe) return ok(`the current image ${current} was built from this control plane's recipe, so its Claude Code denies the models ${file} denies, which a start refuses`);
+  return warn(`the current image ${current} was not built from this control plane's recipe, ${recipe}, so its Claude Code may deny other models than ${file}, which a start refuses by. nexus image build, then nexus image rollout, makes them one`);
+}
+
 const nodeChecks: Readonly<Record<NodeCheckName, (n: NodeSummary, f: DoctorFacts) => Verdict>> = {
   online,
   release: (n, f) => release(f.release.nodes.find((r) => r.node === n.name && r.role === "probe"), f.release.desired, f.now),
@@ -301,6 +316,7 @@ const controlChecks: Readonly<Record<ControlCheckName, (f: DoctorFacts) => Verdi
   "archived-disks": archivedDisks,
   "unreviewed-prs": unreviewedPrs,
   "image-pins": imagePins,
+  "claude-models": claudeModels,
 };
 
 /** Every check, the control plane's first and then each node's. */

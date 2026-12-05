@@ -7,8 +7,10 @@ import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentSetupManifest, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import { compare } from "../util/compare.ts";
-import { harnesses, type HarnessDefinition } from "../protocol/harnesses.ts";
+import { z } from "zod";
 import { buildPinsSchema, type BuildPins, type ImagePins, type ImageRecipe } from "../protocol/images.ts";
+import type { ClaudeModelPolicy } from "../protocol/models.ts";
+import { harnesses, type HarnessDefinition } from "../protocol/harnesses.ts";
 import { shellQuote } from "../shell.ts";
 
 export const pylonRecipeDir = fileURLToPath(new URL("../../images/pylon/", import.meta.url));
@@ -39,9 +41,14 @@ export const recipePaths = [
   "rootfs-init-extra.sh",
 ];
 
+/** Claude Code's managed settings in the recipe, which the image installs as claudeManagedSettings. */
+export const managedSettingsPath = "claude-managed-settings.json";
+
 export interface LoadImageRecipeOptions {
   /** Replaces agent-setup/manifest.json in the recipe with this file outside the repository. */
   agentSetupFile?: string | undefined;
+  /** Replaces managedSettingsPath in the recipe with this content, which control.json's claudeManagedSettingsFile held. */
+  claudeManagedSettings?: string | undefined;
   /** Replaces these pins of pins.json. */
   imagePins?: ImagePins | undefined;
 }
@@ -77,6 +84,25 @@ async function readAgentSetupFile(file: string): Promise<string> {
     throw new AgentSetupFileError(file, `invalid agent setup manifest ${file}: ${(err as Error).message}`, { cause: err });
   }
   return content;
+}
+
+const managedSettingsSchema = z.looseObject({ deniedModels: z.array(z.string().min(1)).optional() });
+
+/**
+ * The Claude Code managed settings the install's images hold, read once as the control plane starts: control.json's
+ * claudeManagedSettingsFile, or else the repository's. Image builds install its content, and a start refuses a Claude
+ * worker's model by its deniedModels.
+ */
+export async function readClaudeManagedSettings(file: string = join(pylonRecipeDir, managedSettingsPath)): Promise<{ content: string; policy: ClaudeModelPolicy }> {
+  const content = await readFile(file, "utf8");
+  let parsed;
+  try {
+    parsed = managedSettingsSchema.safeParse(JSON.parse(content));
+  } catch (err) {
+    throw new Error(`Claude Code managed settings ${file} is not JSON: ${(err as Error).message}`);
+  }
+  if (!parsed.success) throw new Error(`invalid Claude Code managed settings ${file}:\n${z.prettifyError(parsed.error)}`);
+  return { content, policy: { file, deniedModels: parsed.data.deniedModels ?? [] } };
 }
 
 /** The recipe file that the Dockerfile's harness step runs, which loadImageRecipe renders rather than reads. */
@@ -140,7 +166,7 @@ export async function loadImageRecipe(
   paths: readonly string[] = recipePaths,
   options: LoadImageRecipeOptions = {},
 ): Promise<ImageRecipe & { pins: BuildPins }> {
-  const { agentSetupFile, imagePins } = options;
+  const { agentSetupFile, claudeManagedSettings, imagePins } = options;
   if (agentSetupFile !== undefined && !paths.includes(agentSetupManifest)) {
     throw new Error(`agent setup manifest ${agentSetupFile} cannot replace ${agentSetupManifest}: recipe paths omit it`);
   }
@@ -148,6 +174,10 @@ export async function loadImageRecipe(
   for (const path of paths) {
     if (agentSetupFile !== undefined && path === agentSetupManifest) {
       files.push({ path, mode: 0o644, content: await readAgentSetupFile(agentSetupFile) });
+      continue;
+    }
+    if (claudeManagedSettings !== undefined && path === managedSettingsPath) {
+      files.push({ path, mode: 0o644, content: claudeManagedSettings });
       continue;
     }
     const from = join(dir, path);

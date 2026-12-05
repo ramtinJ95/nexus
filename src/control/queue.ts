@@ -11,7 +11,7 @@
  * a review's gate pylon waits for room (`gateAhead`), so the gate gets the room that frees first, and its record says so.
  */
 import { operator, solo, type People, type Starter } from "./people.ts";
-import { defaultClaudeModel } from "../protocol/models.ts";
+import { defaultClaudeModel, type ClaudeModelPolicy } from "../protocol/models.ts";
 import { newThreadId, requestIds, type ThreadId } from "../ids.ts";
 import { singleFlight } from "../single-flight.ts";
 import { Refusal } from "./refusal.ts";
@@ -110,9 +110,11 @@ export function threadQueue(options: {
   gate: { run<T>(action: () => Promise<T>): Promise<T> };
   log?: (message: string) => void;
   people?: People | undefined;
+  /** The install's denied Claude models, which a start is refused by when it is queued. */
+  models?: ClaudeModelPolicy | undefined;
   setups?: Pick<SetupStore, "stored"> | undefined;
 }): ThreadQueue {
-  const { registry, startThread, send, gate, log = () => {}, people = solo, setups } = options;
+  const { registry, startThread, send, gate, log = () => {}, people = solo, models, setups } = options;
   const starting = new Map<ThreadId, Promise<Thread>>();
 
   function queued(id: ThreadId): QueuedRecord {
@@ -183,7 +185,7 @@ export function threadQueue(options: {
   function addWithPrefix(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, prefix: string | null, key?: StartKey): QueuedRecord {
     const broken = brokenRule(startRules, { ...request, message });
     if (broken !== undefined) throw new Refusal("invalid", broken);
-    const project = checkStart(registry, { request, role: "builder" }, people, prefix);
+    const project = checkStart(registry, { request, role: "builder" }, people, models, prefix);
     const ids = [...new Set(after)] as ThreadId[];
     for (const id of ids) {
       const t = registry.threads.thread(id);

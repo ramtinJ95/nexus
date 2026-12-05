@@ -7,8 +7,18 @@ import { loginHosts, type Project } from "./project.ts";
 import { renderOverlay } from "./overlay.ts";
 import type { LiveSpec } from "../protocol/spawn.ts";
 import type { Preview, StoredPylon } from "./thread-store.ts";
+import { pylonInfoFile, type PylonInfo } from "../../images/pylon/nexus-contract.ts";
 
-export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node" | "boot">, project: Project, previews: readonly Preview[]): LiveSpec {
+/**
+ * The seat that a pylon's start wrote to its pylon.json, which every later render carries, so the seat stays as the
+ * thread started. A pylon started without one has none.
+ */
+export function seatOf(live: LiveSpec): PylonInfo["claude"] {
+  const info = live.overlay.find((file) => file.path === pylonInfoFile);
+  return info === undefined ? undefined : (JSON.parse(info.content) as PylonInfo).claude;
+}
+
+export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node" | "boot">, project: Project, previews: readonly Preview[], claude: PylonInfo["claude"]): LiveSpec {
   return {
     previews: previews.map(({ service, httpsPort }) => ({ service, httpsPort })),
     overlay: renderOverlay({
@@ -25,6 +35,7 @@ export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node"
       gitIdentity: pylon.boot.gitIdentity,
       reviewsBuilders: project.autoReview != null,
       ownerSetup: pylon.boot.ownerSetup,
+      claude,
     }),
   };
 }

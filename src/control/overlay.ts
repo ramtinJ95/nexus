@@ -30,6 +30,8 @@ export interface PylonOverlay {
   reviewsBuilders: boolean;
   /** The owner's synced config files, which the overlay stages under ownSetupDir for the boot hook that puts them in place. */
   ownerSetup?: OwnerSetup | undefined;
+  /** The model and effort the seat of the pylon's Claude worker named, which every Claude launch in the pylon seeds. */
+  claude?: PylonInfo["claude"] | undefined;
 }
 
 /**
@@ -67,6 +69,7 @@ export function renderOverlay(overlay: PylonOverlay): readonly OverlayFile[] {
     previews: overlay.previews,
     logins: overlay.logins,
     ...overlay.dotfiles === undefined ? {} : { dotfiles: overlay.dotfiles },
+    ...overlay.claude === undefined ? {} : { claude: overlay.claude },
   };
   return [
     { path: "/etc/profile.d/nexus.sh", mode: 0o644, owner: "root", content: Object.entries(env).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join("") },
