@@ -203,7 +203,7 @@ format: JSON
 
 The expiry is an RFC 3339 time with nanoseconds. It was 2.6 hours in the past when the spike read it, so the access token had expired. `id_token_email` holds the account's email address. After a refresh, the access token was 260 characters long.
 
-`auth_method` is `"consumer"`. `node placeholder/auth-method.mjs` prints the value only because it is a literal of the binary, which holds it 168 times. So the value names the kind of sign-in, not the account. A boot script has to write it.
+`auth_method` is `"consumer"`. `node placeholder/sign-in-kind.mjs` prints the value only because it is a literal of the binary, which holds it 168 times. So the value names the kind of sign-in, not the account. A boot script has to write it.
 
 `placeholder/write-test-file.mjs <home> <shape> <source>` writes a test file into a fresh home and prints only its key names. `placeholder/models.sh <home> <label>` runs `agy models` there through the proxy. These are the shapes the spike tried, each with the real file's current access token:
 
@@ -273,7 +273,7 @@ Gondolin swaps a placeholder in request headers, Basic auth included, toward the
 
 ### 3. Sign-in and refresh without `agy`
 
-`node placeholder/login-link.mjs` starts `agy acp --login` in an empty home, reads the link, and stops it:
+`node placeholder/sign-in-link.mjs` starts `agy acp --login` in an empty home, reads the link, and stops it:
 
 ```
 endpoint: https://accounts.google.com/o/oauth2/auth
