@@ -138,7 +138,7 @@ test("start --claude queues a poteto worker without sending a harness message", 
   const s = await setup(t);
   const thread = await s.json(["start", "--project", "acme", "--claude", "/poteto-mode fix it"]);
   assert.equal(thread.conversationId, null);
-  assert.deepEqual(s.registry.threads.claudeWorker(thread.id), { model: "claude-opus-5-5", prompt: "/poteto-mode fix it", state: "pending", session: null });
+  assert.deepEqual(s.registry.threads.claudeWorker(thread.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "/poteto-mode fix it", state: "pending", session: null });
   assert.equal((await s.nexus(["start", "--project", "acme", "--claude", "fix", "--message", "also fix"])).code, 64);
 });
 
@@ -148,7 +148,7 @@ test("show exposes the registry's failed worker and its selected model", async (
   const message = "Claude launch did not complete: agent executable missing";
   claudeWorkerAt(s.registry, thread.id, "failed", { message });
   const detail = await s.json(["show", thread.id]);
-  assert.deepEqual(detail.claudeWorker, { state: "failed", model: "claude-sonnet-5-5", session: "launch", message });
+  assert.deepEqual(detail.claudeWorker, { harness: "claude-code", state: "failed", model: "claude-sonnet-5-5", session: "launch", message });
   assert.equal(detail.attention, "failed");
   assert.deepEqual(detail.sessions, []);
   const text = (await s.nexus(["show", thread.id])).stdout;
