@@ -10,12 +10,14 @@ import { once } from "node:events";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import type { Thread } from "../control/thread-store.ts";
 import { claudeWorkerAt } from "../test-support/registry-kit.ts";
 import type { TailnetNodeId } from "../ids.ts";
 import { transcriptStart, type ClaudeEntry } from "../control/claude-transcript.ts";
 import { tempDir, until } from "../test-support/kit.ts";
 import { cli, node, setup, at, claudeWatched } from "../test-support/cli-kit.ts";
+import { watchCommands } from "./commands/watch.ts";
 
 /** The JSON lines a watch prints, one at a time. */
 function watchLines(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: readonly string[], interval = 50) {
@@ -35,7 +37,9 @@ async function within<T>(work: Promise<T>, missing: (waited: string) => string):
 function jsonLines(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: readonly string[], parse: (line: string) => any = JSON.parse) {
   const child = spawn(process.execPath, [cli, ...args], { env: s.env() });
   t.after(() => { child.kill(); });
+  let stdout = "";
   let stderr = "";
+  child.stdout.on("data", (chunk) => { stdout += chunk; });
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const exit = once(child, "exit") as Promise<[number | null, NodeJS.Signals | null]>;
@@ -67,7 +71,20 @@ function jsonLines(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: r
     rest: (what: string) => upTo(what, null),
     /** The code and signal the command exits with. */
     exited: () => within(exit, (waited) => `${args[0]} did not exit ${waited}. stderr: ${stderr}`),
+    stdout: () => stdout,
+    stderr: () => stderr,
   };
+}
+
+/**
+ * One whole run of the CLI. It runs as a child, not in this process as the kit's runs do, so a run that never ends
+ * fails the wait for it, and the test's end kills it rather than leave it to keep this process alive.
+ */
+async function ran(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: readonly string[]) {
+  const run = jsonLines(t, s, args, (line) => line);
+  await run.rest("end of its output");
+  const [code] = await run.exited();
+  return { code, stdout: run.stdout(), stderr: run.stderr() };
 }
 
 /** An entry as pi-durable serves it, holding one user message. */
@@ -364,7 +381,7 @@ test("watch ends with the API's exit code when it refuses the stream", async (t)
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--title", "x"]);
   s.callAs("nSTRANGER" as TailnetNodeId);
-  const res = await within(s.nexus(["watch", thread.id, "--json", "--interval", "50"]), (waited) => `the refused watch did not end ${waited}`);
+  const res = await ran(t, s, ["watch", thread.id, "--json", "--interval", "50"]);
   assert.equal(res.code, 3, res.stderr);
   assert.equal(JSON.parse(res.stderr).kind, "refused");
 });
@@ -439,12 +456,12 @@ test("send --watch prints the run from the sent message on, though the reply cam
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--message", "hi"]);
   const release = s.fake.holdWatches();
-  const sent = s.nexus(["send", thread.id, "Count the lines", "--watch", "--interval", "50"]);
+  const sent = ran(t, s, ["send", thread.id, "Count the lines", "--watch", "--interval", "50"]);
   await until("the message reached the agent", async () => s.fake.transcript(thread.id).messages.length === 2);
   answered(s, thread.id, "hello.py has 3 lines.");
   s.registry.threads.recordReply(thread.id, Date.UTC(2026, 10, 9));
   release();
-  const res = await within(sent, (waited) => `send --watch did not end ${waited}`);
+  const res = await sent;
   assert.equal(res.code, 0, res.stderr);
   assert.equal(res.stdout, `Sent to ${thread.id}.\n> Count the lines\nhello.py has 3 lines.\n-- active, pylon unknown\n-- It replied.\n`);
 });
@@ -496,11 +513,11 @@ test("conversation --last prints only the newest reply, and --last N the newest 
 
 test("start --watch follows the first message's run until it replies, and needs a first message to wait for", async (t) => {
   const s = await setup(t);
-  assert.equal((await s.nexus(["start", "--project", "acme", "--title", "quiet", "--watch"])).code, 64);
+  assert.equal((await ran(t, s, ["start", "--project", "acme", "--title", "quiet", "--watch"])).code, 64);
   assert.equal((await s.nexus(["start", "--project", "acme", "--message", "hi", "--interval", "50"])).code, 64);
   assert.deepEqual(await s.json(["threads"]), [], "a bad flag starts nothing");
   const release = s.fake.holdWatches();
-  const started = s.nexus(["start", "--project", "acme", "--message", "Count the lines", "--watch", "--interval", "50"]);
+  const started = ran(t, s, ["start", "--project", "acme", "--message", "Count the lines", "--watch", "--interval", "50"]);
   let id = "";
   await until("the thread started", async () => {
     id = (await s.json(["threads"]))[0]?.id ?? "";
@@ -509,7 +526,7 @@ test("start --watch follows the first message's run until it replies, and needs 
   answered(s, id, "hello.py has 3 lines.");
   s.registry.threads.recordReply(id as never, Date.UTC(2026, 10, 9));
   release();
-  const res = await within(started, (waited) => `start --watch did not end ${waited}`);
+  const res = await started;
   assert.equal(res.code, 0, res.stderr);
   assert.match(res.stdout, /^Started th-[0-9a-f]+ on acme: Count the lines\nSent the first message\.\n> Count the lines\nhello\.py has 3 lines\.\n-- active, pylon unknown\n-- It replied\.\n$/);
 });
@@ -617,6 +634,154 @@ test("watch --until-idle waits while the person's message answers the dead turn,
   assert.equal(printed.at(-1), "-- Its turn died, and Nexus does not resume it: You wrote to it since, and no turn started within 10 minutes.");
 });
 
+/** A Claude worker's thread as a fake API's detail reads it: its turn died at 900, and its reply came at 1,000. */
+const ordered = {
+  thread: "th-ordered",
+  died: { at: 900, cause: "model-error", reason: "API Error: 529 Overloaded" },
+  waiting: { state: "waiting", turn: 900, count: 1, from: 0, due: 0 },
+  person: { state: "person", turn: 900, count: 3, why: "it died three times in a row" },
+};
+const orderedDetail = ({ reply = 1_000 as number | null, died = null as object | null, resume = ordered.waiting as object, working = false, deleted = false } = {}) => ({
+  thread: { id: ordered.thread, status: deleted ? "deleted" : "active", working, ...working ? { sessionTurnRunning: true } : {}, ...died === null ? {} : { turnDied: died } },
+  pylon: { actualState: "running", failed: null }, ports: [], agent: null, claudeWorker: { state: "started" },
+  questions: [], attention: null, lastReplyAt: reply, resume,
+});
+
+/**
+ * `watch --until-idle` in this process against a fake API, for orders of events the real API cannot be made to give:
+ * a read of the thread's detail that answers after one sent later, or a stream frame that comes after the run's end
+ * was read. `detail` answers the nth read of the detail, and `conversation` each read of the transcript. `frame` sends
+ * the stream a frame. The thread reads deleted once the test ends, and every held answer comes then, so the watch ends.
+ */
+function fakeWatch(t: TestContext, detail: (n: number) => unknown, conversation: () => unknown = () => undefined) {
+  const printed: string[] = [];
+  const waits: { wanted: (line: string) => boolean; resolve: () => void }[] = [];
+  const output = new Writable({
+    write(chunk, _encoding, done) {
+      for (const line of String(chunk).split("\n").filter((l) => l !== "")) {
+        printed.push(line);
+        for (const wait of waits.filter((w) => w.wanted(line))) wait.resolve();
+      }
+      done();
+    },
+  });
+  let reads = 0;
+  let over = false;
+  const holds: (() => void)[] = [];
+  const api = async (_method: string, path: string) => {
+    if (path.endsWith("/conversation")) {
+      await conversation();
+      return { kind: "claude", session: "s1", entries: [], dropped: 0, working: false, readAt: 2_000 };
+    }
+    return over ? orderedDetail({ deleted: true }) : await detail(++reads);
+  };
+  const frame = { reset: false, session: "s1", entries: [], dropped: 0, working: false };
+  let send: (frame: unknown) => Promise<void> = async () => { throw new Error("the stream has not opened"); };
+  const follow = async (_path: string, onEvent: (data: unknown) => void | Promise<void>, signal: AbortSignal) => {
+    send = async (data) => { await onEvent(data); };
+    await onEvent({ ...frame, reset: true });
+    await once(signal, "abort");
+  };
+  const code = watchCommands.watch!.run(api as never, [ordered.thread], { interval: "10", "until-idle": true }, follow as never, { io: { stdout: output } } as never) as Promise<number>;
+  t.after(async () => {
+    over = true;
+    for (const release of holds.splice(0)) release();
+    await within(code.catch(() => {}), (waited) => `the watch did not end after the test ${waited}`);
+  });
+  return {
+    printed,
+    /** A promise that settles once `release` is called, or once the test ends. */
+    hold() {
+      const held = Promise.withResolvers<void>();
+      holds.push(held.resolve);
+      return held;
+    },
+    printedLine: (what: string, wanted: (line: string) => boolean) => within(new Promise<void>((resolve) => {
+      if (printed.some(wanted)) resolve();
+      else waits.push({ wanted, resolve });
+    }), (waited) => `the watch printed no ${what} ${waited}. It printed:\n${printed.join("\n")}`),
+    sendFrame: () => send(frame),
+    code: () => within(code, (waited) => `the watch did not end ${waited}. It printed:\n${printed.join("\n")}`),
+  };
+}
+
+const diesWaiting = (line: string) => line.startsWith("-- Its turn died:") && line.endsWith("Waiting for Nexus to resume it");
+const handedOver = "-- Its turn died, and Nexus does not resume it: it died three times in a row";
+
+test("watch --until-idle exits 12 on a dead turn Nexus gives the person, though the stream's frame after the run's end prints before the poll reads the death", async (t) => {
+  let frameSent = false;
+  // Only the run end's read shows the death, until the frame that follows it has printed.
+  const w = fakeWatch(t, (n) => n === 1 ? orderedDetail({ reply: null }) : n === 2 ? orderedDetail() : orderedDetail({ died: ordered.died, resume: frameSent ? ordered.person : ordered.waiting }));
+  await w.printedLine("line that it waits for Nexus to resume the turn", diesWaiting);
+  await w.sendFrame();
+  frameSent = true;
+  assert.equal(await w.code(), 12, w.printed.join("\n"));
+  assert.equal(w.printed.at(-1), handedOver);
+});
+
+test("watch --until-idle exits 12 on a dead turn Nexus gives the person, though a poll sent before the run's end was read answers after it", async (t) => {
+  const pollSent = Promise.withResolvers<void>();
+  let released = false;
+  // Read 3 is the poll after the reply, sent before the transcript's read and answered once the watch waits on the
+  // death. Read 4 is the run end's. The death goes to the person only once read 3 answered.
+  const w = fakeWatch(t, async (n) => {
+    if (n === 1) return orderedDetail({ reply: null });
+    if (n === 2) return orderedDetail();
+    if (n === 3) {
+      pollSent.resolve();
+      await late.promise;
+      return orderedDetail();
+    }
+    return orderedDetail({ died: ordered.died, resume: released ? ordered.person : ordered.waiting });
+  }, () => pollSent.promise);
+  const late = w.hold();
+  await w.printedLine("line that it waits for Nexus to resume the turn", diesWaiting);
+  released = true;
+  late.resolve();
+  assert.equal(await w.code(), 12, w.printed.join("\n"));
+  assert.equal(w.printed.at(-1), handedOver);
+});
+
+test("watch --until-idle waits on a turn that started, though the run end's read of the reply answers after a poll that saw it start", async (t) => {
+  const second = { ...ordered.died, at: 1_900 };
+  // Read 3 is the run end's, held until polls sent after it saw the next turn working. Then that turn dies and Nexus
+  // gives its resume to the person, which ends the wait with 12. Ending at read 3's reply would exit 0.
+  const w = fakeWatch(t, async (n) => {
+    if (n === 1) return orderedDetail({ reply: null });
+    if (n === 2) return orderedDetail();
+    if (n === 3) {
+      await settled.promise;
+      return orderedDetail();
+    }
+    if (n === 4) return orderedDetail({ working: true });
+    if (n === 5) {
+      settled.resolve();
+      return orderedDetail({ working: true });
+    }
+    return orderedDetail({ reply: 2_000, died: second, resume: { ...ordered.person, turn: 1_900 } });
+  });
+  const settled = w.hold();
+  assert.equal(await w.code(), 12, w.printed.join("\n"));
+  assert.equal(w.printed.at(-1), handedOver);
+});
+
+test("watch --until-idle exits 12 on a dead turn Nexus gives the person, though the run end's read fails after a poll saw it", async (t) => {
+  // Read 3 is the run end's, which fails once polls sent after it saw the death handed to the person.
+  const w = fakeWatch(t, async (n) => {
+    if (n === 1) return orderedDetail({ reply: null });
+    if (n === 2) return orderedDetail();
+    if (n === 3) {
+      await failing.promise;
+      throw new Error("the control plane went away");
+    }
+    if (n === 5) failing.resolve();
+    return orderedDetail({ died: ordered.died, resume: ordered.person });
+  });
+  const failing = w.hold();
+  assert.equal(await w.code(), 12, w.printed.join("\n"));
+  assert.equal(w.printed.at(-1), handedOver);
+});
+
 test("watch --until-idle exits 12 when a Claude turn died and Nexus gave its resume to the person", async (t) => {
   const s = await setup(t);
   const handed = (thread: string) => s.registry.threads.saveClaudeResume(thread as never, { state: "person", turn: Date.parse(at(3)), count: 3, why: "it died three times in a row" });
@@ -655,9 +820,9 @@ test("watch --until-idle ends on what the thread's detail says, though the conve
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--message", "hi"]);
   s.fake.holdWatches();
-  const watch = s.nexus(["watch", thread.id, "--until-idle", "--interval", "50"]);
+  const watch = ran(t, s, ["watch", thread.id, "--until-idle", "--interval", "50"]);
   await until("the watch asked for the stream", async () => s.fake.calls.some(([call, id]) => call === "watch" && id === thread.id));
   s.fake.park(thread.id, 1);
-  const res = await within(watch, (waited) => `watch --until-idle did not end ${waited}`);
+  const res = await watch;
   assert.deepEqual([res.code, res.stdout], [10, `-- 1 parked tasks hold the run, which \`nexus retry ${thread.id}\` retries\n`]);
 });
