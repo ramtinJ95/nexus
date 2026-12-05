@@ -325,6 +325,35 @@ test("a boot runs the boot policy in the container: the hooks on every boot, a n
   }
 });
 
+test("a boot that carries harness definitions labels its container with them, which a probe that restarts reads back", async (t) => {
+  const docker = await fakeDocker(t, { images: { stdout: "nexus-test\n" } });
+  t.after(() => execFileAsync("pkill", ["-f", join(docker.root, "pi-sandbox")]).catch(() => undefined));
+  t.after(() => rm(join(tmpdir(), "nexus-docker-services", pylon), { recursive: true, force: true }));
+  const harnesses = {
+    "node-repl": {
+      label: "Node REPL", menu: { text: "New Node REPL", place: 9 }, activity: "herdr", signIn: null,
+      session: { command: "node", flags: [], oneTerminal: false, prompt: false }, setup: { files: [] }, shared: false, install: { kind: "none" },
+    },
+  } as const;
+  const boot: BootInputs = {
+    pylonId: pylon, image: "img-test00000000", source: { kind: "fresh", preSetup: null }, resources: { cpus: 1, memoryGiB: 1, diskGiB: 1 },
+    network: { allowedHosts: [], secrets: [] }, repo: { kind: "clone", url: "https://example.com/r.git", checkout: { branch: "main", commit: "c0ffee" } }, harnesses,
+  };
+  const booted = createDockerBackend({ images });
+  try {
+    await booted.ensureRunning(boot, { previews: [], overlay: [] }, AbortSignal.timeout(60_000));
+    const label = (await docker.calls()).find((argv) => argv[0] === "run")!.find((arg) => arg.startsWith("nexus.harnesses="))!;
+    const [name, value] = [label.slice(0, label.indexOf("=")), label.slice(label.indexOf("=") + 1)];
+    await docker.answer({ ps: { stdout: "c1\n" }, "container inspect c1": running("c1", { "nexus.pylon": pylon, [name]: value }) });
+    assert.deepEqual(await createDockerBackend({ images }).guest(pylon).harnesses!(), harnesses);
+    await docker.answer({ ps: { stdout: "c1\n" }, "container inspect c1": running("c1", { "nexus.pylon": pylon }) });
+    assert.deepEqual(await createDockerBackend({ images }).guest(pylon).harnesses!(), {}, "a container booted with no definitions has none");
+  } finally {
+    await docker.answer({});
+    await booted.ensureDeleted(pylon, AbortSignal.timeout(60_000));
+  }
+});
+
 test("a spawn for reading leaves a checkpoint's relaunch mark, and the pause after it keeps the sessions that checkpoint carried, recording none", async (t) => {
   const paused = Buffer.from(JSON.stringify([{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "sh" }])).toString("base64url");
   const labels = { "nexus.pylon": pylon, "nexus.image": "img-test00000000", "nexus.booted-from": "ckpt-a-1", "nexus.checkpoint": "ckpt-a-1", "nexus.sessions": paused };

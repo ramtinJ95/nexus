@@ -39,6 +39,7 @@ import { installFileCommand, shellQuote as q } from "../shell.ts";
 import type { BootInputs, LiveSpec, OverlayFile } from "../protocol/spawn.ts";
 import { type BundleId, type CheckpointId, type ImageId, isImageId, isTemplateId, type PortableArtifactId, type PylonId, type TemplateId } from "../ids.ts";
 import { pausedSessionsSchema, type PausedSession } from "../protocol/observations.ts";
+import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { publicUrls } from "../public-urls.ts";
 import { diskBytes } from "../node-base/disk-bytes.ts";
 import { finishRelaunch, pauseSessions, type PylonLog, type RelaunchMark } from "../probe/guest/session-wake.ts";
@@ -51,6 +52,8 @@ const decoded = (labels: Record<string, string>): readonly PausedSession[] | nul
   const sessions = labels[label.sessions] ?? "";
   return sessions === "" ? null : parseJson(pausedSessionsSchema, Buffer.from(sessions, "base64url").toString("utf8"), `label ${label.sessions}`);
 };
+/** The harness definitions of control.json that the pylon's boot carried, which its container and every checkpoint of it keep. */
+const harnessesLabel = "nexus.harnesses";
 const savedImage = "image.tar";
 const setupLimitMs = 20 * 60_000;
 /** A pylon's controller gives each boot hook as long. */
@@ -326,6 +329,11 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
         const service = parse(configSchema.shape.services, { [name]: decl }, "service-start")[name]!;
         return settled(await supervised(pylonId, (services) => services.adHoc(name, service)), () => supervised(pylonId, (services) => services.operate("status")));
       },
+      async harnesses() {
+        const found = await container(pylonId);
+        const kept = found === null ? undefined : labelsOf(found)[harnessesLabel];
+        return kept === undefined ? {} : parseJson(harnessDefinitionsSchema, Buffer.from(kept, "base64url").toString("utf8"), `label ${harnessesLabel}`);
+      },
       linkPort: (port) => supervised(pylonId, (services) => services.attach(port)),
       unlinkPort: (port) => supervised(pylonId, (services) => services.detach(port)),
       previewOrigin(service) {
@@ -440,6 +448,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
         "--label", `${label.pylon}=${boot.pylonId}`,
         "--label", `${label.image}=${boot.image}`,
         "--label", `${label.bootedFrom}=${bootedFrom ?? ""}`,
+        ...boot.harnesses === undefined ? [] : ["--label", `${harnessesLabel}=${Buffer.from(JSON.stringify(boot.harnesses)).toString("base64url")}`],
         ...scope.flatMap(([k, v]) => ["--label", `${k}=${v}`]),
         ...(options.hostBridgePort === undefined ? [] : dockerBridgeRunArgs(options.hostBridgePort)),
         from, "sleep", "infinity",

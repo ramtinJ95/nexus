@@ -10,7 +10,7 @@ import { anyAllowed, type Caller } from "./access.ts";
 import { Refusal } from "../refusal.ts";
 import type { LoginStore } from "../logins.ts";
 import { ownerGrants } from "../../protocol/secret-grants.ts";
-import { harnesses, isHarness, unknownHarness, type SessionHarness } from "../../protocol/harnesses.ts";
+import { unknownHarness, withBuiltIns, type HarnessDefinition, type HarnessId } from "../../protocol/harnesses.ts";
 import { pylonRoutes as routes, type ImageSource, type OpenedSession } from "../../contract/pylon.ts";
 import { changesBaseSchema, checkoutPath, diffPaths, imageSourceSchema, previewSchema, sessionSchema } from "../../contract/pylon-parse.ts";
 
@@ -102,8 +102,8 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins }: { previewPort
    * project's chatgpt login brings, and on a shared install its owner's, which a pylon started before Codex came to the
    * install lacks. pi is off on a shared install. Only the owner opens a session, so the refusal speaks to them.
    */
-  async function refuseUnsigned(t: Thread, harness: SessionHarness): Promise<void> {
-    if (shared && !harnesses[harness].shared) throw new Refusal("forbidden", `${harnesses[harness].label} is off on a shared install, so no ${harness} session opens there. Open a Codex or Claude Code session instead`, "pylon-agents-only");
+  async function refuseUnsigned(t: Thread, harness: HarnessId, definition: HarnessDefinition): Promise<void> {
+    if (shared && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${harness} session opens there. Open a Codex or Claude Code session instead`, "pylon-agents-only");
     if (harness !== "codex") return;
     const grant = registry.threads.pylon(t.pylonId)?.boot.network.secrets.find((s) => s.name === ownerGrants.chatgpt.name);
     if (!shared) {
@@ -123,8 +123,11 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins }: { previewPort
    */
   async function openSession(t: Thread, body: unknown): Promise<OpenedSession> {
     const { harness, title = harness } = parse(sessionSchema, body);
-    if (!isHarness(harness)) throw new HttpError(400, unknownHarness(harness));
-    await refuseUnsigned(t, harness);
+    // The pylon runs the definitions its boot carries, from control.json as its thread started.
+    const known = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses);
+    const definition = known[harness];
+    if (definition === undefined) throw new HttpError(400, unknownHarness(harness, known));
+    await refuseUnsigned(t, harness, definition);
     const { terminal } = await pylonCommand(t, { kind: "open-session", harness, title });
     return { terminal, harness, title };
   }

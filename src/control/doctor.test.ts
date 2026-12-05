@@ -9,6 +9,7 @@ import { doctorReport, type DoctorFacts } from "./doctor.ts";
 import type { Check, Status } from "./doctor-model.ts";
 import type { ImageFetch } from "./image-store.ts";
 import type { NodeSummary } from "./wire.ts";
+import type { HarnessDefinition } from "../protocol/harnesses.ts";
 
 const now = Date.parse("2026-11-01T12:00:00Z");
 const iso = (at: number) => new Date(at).toISOString();
@@ -55,6 +56,7 @@ function healthy(over: Partial<DoctorFacts> = {}): DoctorFacts {
     image: { current, holders: [node, peer], fetches: [] },
     pins: { release: pins, overrides: {} },
     claudeModels: { file: "/etc/nexus/claude-managed-settings.json", recipe: current },
+    harnesses: {},
     ...over,
   };
 }
@@ -76,7 +78,7 @@ test("a healthy install passes every check, the control plane's first and then e
   assert.equal(r.at, iso(now));
   assert.equal(r.status, "ok");
   assert.deepEqual(r.checks.map((c) => [c.node, c.name, c.status]), [
-    [null, "release", "ok"], [null, "event-loop", "ok"], [null, "backup", "ok"], [null, "login", "ok"], [null, "github-token", "ok"], [null, "certificate", "ok"], [null, "archived-disks", "ok"], [null, "unreviewed-prs", "ok"], [null, "image-pins", "ok"], [null, "claude-models", "ok"],
+    [null, "release", "ok"], [null, "event-loop", "ok"], [null, "backup", "ok"], [null, "login", "ok"], [null, "github-token", "ok"], [null, "certificate", "ok"], [null, "archived-disks", "ok"], [null, "unreviewed-prs", "ok"], [null, "image-pins", "ok"], [null, "claude-models", "ok"], [null, "harnesses", "ok"],
     [node, "online", "ok"], [node, "release", "ok"], [node, "disk", "ok"], [node, "pylons", "ok"], [node, "tailnet-key", "ok"], [node, "image", "ok"],
     [peer, "online", "ok"], [peer, "release", "ok"], [peer, "disk", "ok"], [peer, "pylons", "ok"], [peer, "tailnet-key", "ok"], [peer, "image", "ok"],
   ]);
@@ -289,6 +291,21 @@ test("the claude-models check warns while the current image was built from anoth
   expect(healthy({ claudeModels: { file, recipe: other } }), null, "claude-models", "warn", new RegExp(`^the current image ${current} was not built from this control plane's recipe, ${other}, .* nexus image build, then nexus image rollout, makes them one$`));
   expect(healthy({ claudeModels: { file, recipe: { unreadable: "ENOENT" } } }), null, "claude-models", "warn", /^the image recipe could not be read \(ENOENT\)/);
   expect(healthy({ image: { current: null, holders: [], fetches: [] }, claudeModels: { file, recipe: other } }), null, "claude-models", "ok", /^no image is current, and the next build installs/);
+});
+
+test("the harnesses check lists the hosts each definition adds to egress, and names one the current image may not hold", () => {
+  const base: HarnessDefinition = { label: "Tool", menu: { text: "New Tool", place: 9 }, activity: "herdr", signIn: null, session: { command: "tool", flags: [], oneTerminal: false, prompt: false }, setup: { files: [] }, shared: false, install: { kind: "none" } };
+  const keyed = { ...base, signIn: { grants: [{ name: "TOOL_KEY", hosts: ["api.tool.example", "auth.tool.example"] }], held: false } };
+  const npm = { ...base, install: { kind: "npm" as const, package: "@example/tool", version: "1.2.3", sha256: "a".repeat(64) } };
+  const recipe = "img-fedcba987654" as ImageId;
+  const built = (image: ImageId | { unreadable: string }) => ({ claudeModels: { file: "/etc/nexus/claude-managed-settings.json", recipe: image } });
+  expect(healthy(), null, "harnesses", "ok", /^control\.json defines no harnesses/);
+  expect(healthy({ ...built(recipe), harnesses: { repl: base, tool: keyed } }), null, "harnesses", "ok",
+    /^control\.json defines repl, tool\. repl signs in nowhere; tool's key adds api\.tool\.example, auth\.tool\.example to egress wherever it is granted$/);
+  expect(healthy({ harnesses: { tool: npm } }), null, "harnesses", "ok", /^control\.json defines tool\. tool signs in nowhere/);
+  expect(healthy({ ...built(recipe), harnesses: { tool: npm } }), null, "harnesses", "warn",
+    /the current image img-0123456789ab is not img-fedcba987654, the image this control plane's recipe builds with them, so it may not hold tool\. nexus image build --wait builds it/);
+  expect(healthy({ ...built({ unreadable: "ENOENT" }), harnesses: { tool: npm } }), null, "harnesses", "warn", /whether the current image holds tool is unknown, as the image recipe could not be read \(ENOENT\)/);
 });
 
 test("the image-pins check names each pin control.json overrides, and says the transcript parser was written against the release's Claude Code", () => {

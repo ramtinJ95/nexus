@@ -57,6 +57,8 @@ import { usageBackfill } from "./usage-backfill.ts";
 import { startImageRollout } from "./image-rollout.ts";
 import { loadImageRecipe, readClaudeManagedSettings, releasePins } from "../image/recipe.ts";
 import { imageIdOf, imagePinsSchema } from "../protocol/images.ts";
+import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
+import { withBuiltIns } from "../protocol/harnesses.ts";
 import { runningCommit } from "../deploy/health.ts";
 import { tokenHandoff } from "./chatgpt-token.ts";
 import { antigravityLoginFile, antigravityLogins } from "./antigravity-login.ts";
@@ -137,6 +139,8 @@ const configSchema = z.strictObject({
   /** Type "continue" into a Claude worker that stopped on its usage limit, once the limit resets. Off unless set. */
   resumeAfterUsageLimit: z.boolean().default(false),
   imagePins: imagePinsSchema.optional(),
+  /** Harness definitions beside the built-ins, by ID, with data fields only. A thread's pylon runs those set at its start, once the image installs them. */
+  harnesses: harnessDefinitionsSchema.optional(),
   /** External agent-setup manifest file read in place of images/pylon/agent-setup/manifest.json on image builds. */
   agentSetupFile: absolutePath.optional(),
   /** A Markdown file whose text takes the built-in "Review before a pull request" section's place in every pylon's PYLON.md. Read once on startup. */
@@ -315,7 +319,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
 
   const gate = turnGate(() => isDraining(registry.releases.drain(), registry.now()));
   const harness = gateTurns(rawHarness, gate);
-  const recipe = () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile, claudeManagedSettings: claudeManaged.content, imagePins: config.imagePins });
+  const recipe = () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile, claudeManagedSettings: claudeManaged.content, imagePins: config.imagePins, harnesses: config.harnesses });
   const images = services.start(startImageRollout({
     registry, probes: probeMap, buildNode: config.imageBuildNode,
     recipe,
@@ -339,7 +343,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const threads = services.start(threadServices({
     registry, harness, mirror, dotfiles: config.dotfiles, gitIdentity: config.gitIdentity, wake, gate, log,
     queue: github !== null, planning: { replies: agents.replies }, people, models: claudeManaged.policy, owners: owners ?? undefined, setups, bundles,
-    githubApp: appInstallation !== null, guide,
+    githubApp: appInstallation !== null, guide, harnesses: config.harnesses,
   }));
   const { startThread, queue, pipeline, planning } = threads.api;
   const deployment = { self: config.self.tailnetNodeId, deployers: new Set(config.deployers ?? []), keys: config.deployKeys ?? {} };
@@ -387,6 +391,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     tailnet: async () => parseTailscaleStatus(await localApiStatus(tailscaled)),
     pins,
     claudeModels: { file: claudeManaged.policy.file, recipe: async () => imageIdOf(await recipe()) },
+    harnesses: config.harnesses ?? {},
   });
   // An archived disk kept for its usage goes once a backup that began after its read verified.
   services.start({ everyMs: 60_000, poll: () => readBackupStatus(backupStatusFile).then((s) => {
@@ -412,6 +417,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     ...githubAppLogins === undefined ? {} : { githubLogins: githubAppLogins },
     ...antigravity === undefined ? {} : { antigravity },
     setups,
+    harnessDefinitions: withBuiltIns(config.harnesses),
     ...githubIdentity === undefined ? {} : { githubIdentity },
     joins: {
       whois: localApiWhoisNode(tailscaled),

@@ -150,7 +150,13 @@ export type HarnessId = string;
 export const harnessIdPattern = /^[a-z][a-z0-9-]{0,39}$/;
 export const isHarness = (id: HarnessId): id is SessionHarness => Object.hasOwn(harnesses, id);
 export const isWorkerHarness = (id: HarnessId): id is WorkerHarness => isHarness(id) && "worker" in harnesses[id];
-export const unknownHarness = (id: HarnessId) => `no harness is named ${JSON.stringify(id)}. The harnesses are ${harnessIds.join(", ")}`;
+/**
+ * The definitions a pylon runs by: the built-ins, and those `harnesses` in control.json adds, which its boot carries. A
+ * definition there has data fields only, as harnessDefinitionsSchema (agent-kinds.ts) parses it.
+ */
+export type HarnessDefinitions = Readonly<Record<HarnessId, HarnessDefinition>>;
+export const withBuiltIns = (added: HarnessDefinitions = {}): HarnessDefinitions => ({ ...harnesses, ...added });
+export const unknownHarness = (id: HarnessId, known: HarnessDefinitions = harnesses) => `no harness is named ${JSON.stringify(id)}. The harnesses are ${Object.keys(known).join(", ")}`;
 
 /** The definition an observation or a stored row names, which can be one this build does not know, as a newer probe's. */
 export function harnessNamed(name: HarnessId): HarnessDefinition | undefined {

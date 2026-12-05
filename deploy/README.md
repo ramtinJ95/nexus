@@ -816,6 +816,26 @@ Claude Code denies a model its managed settings deny without an error, and runs 
 
 `nexus-control` reads the file when it starts. It refuses to start when the file is missing, is not JSON, or holds a `deniedModels` that is not a list of names. After you edit the file, restart `nexus-control`, then build and roll out the image. Until the new image is current, a start refuses by the new file while pylons run the old one. `nexus doctor`'s `claude-models` check warns while the current image was not built from the control plane's recipe, which holds the file. The key follows the same order as `agentSetupFile`: deploy a release that supports it first, then add it and restart `nexus-control`, then build and roll out the image. Remove it before a rollback to a release from before it, or `nexus-control` refuses to start.
 
+### Add a harness
+
+`harnesses` in `/etc/nexus/control.json` adds agent programs beside the built-in ones (`claude-code`, `pi`, `codex` and `shell`), each under an ID of lowercase letters, digits and hyphens that no built-in has:
+
+```json
+"harnesses": {
+  "node-repl": {
+    "label": "Node REPL",
+    "session": { "command": "node" },
+    "install": { "kind": "none" }
+  }
+}
+```
+
+A definition takes the fields of a built-in one in `src/protocol/harnesses.ts` that are data. `install` is `none` for a program the image already has, `npm` with a `version` and the tarball's `sha256`, or `archive` with an https `url`, its `sha256` and the `bin` inside it. `signIn` names the grants whose variables sign the agent in, and a `login` of `claude` or `chatgpt` when one of those flows signs it in. `shared` defaults to false, which keeps the harness from people on a shared install. What is code stays a built-in's, so `nexus-control` refuses to start on a definition with a `recipe` or a `pin` install, an npm install with no digest, another `login`, `"prompt": true`, a `worker` or no `session`.
+
+The image installs each definition, so the image ID changes: restart `nexus-control`, then build and roll out the image. A thread's pylon runs the definitions set when the thread started, so `nexus session open <thread> --harness node-repl` works in a thread started after the restart. `nexus doctor`'s `harnesses` check warns while the current image is not the one this control plane's recipe builds with them, and lists the hosts each definition's sign-in adds to egress. A definition's hosts widen egress with no pull request, so no review holds them, and a shared install needs its own rule for who may add one before it uses `harnesses`.
+
+`harnesses` follows the same order as `imagePins`: deploy a release that supports it first, and remove it before a rollback to a release from before it.
+
 ### Docker access for the image build node's probe
 
 The build runs inside the probe, as the system user `nexus`, which has only the `kvm` group. The Docker step needs the Docker daemon, and membership of the `docker` group is equivalent to root on that node, so a compromised probe would control the node. This is the person's decision. To allow builds, run once on the image build node:

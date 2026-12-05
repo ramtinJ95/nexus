@@ -12,6 +12,7 @@ import { attachedTerminals, closeSession, dropFailedSession, interruptClaude, La
 import { claudeTextProblem } from "../../protocol/agent-kinds.ts";
 import { deniedEntry } from "../../protocol/models.ts";
 import type { Guest } from "../../backends/backend.ts";
+import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import { coreError, coreOk, fakeCore, fakeGuest, launchedProgram, sessionsFileReply, shellWords, slowStart, stillStarting, type ExecReply, type FakeCore, type FakeTerminal } from "../../backends/fake-guest.ts";
 import { shellQuote } from "../../shell.ts";
 import { coreViewer, ensureCore } from "../../guest-contract.ts";
@@ -1224,6 +1225,22 @@ test("a wake starts no recorded session of a harness this pylon has no definitio
   const running = core.add({ argv: ["/bin/bash"], keep: true, labels: { "nexus.title": "repl", "nexus.harness": "node-repl" }, foreground: { argv: ["node", "repl.js"], cwd: "/home/user", name: "node" } });
   await relaunchSessions(guest, unlocked);
   assert.ok(core.terminals.some((t) => t.address === running.address), "the wake left the running agent's terminal");
+});
+
+test("a session of a harness control.json added, which the pylon's boot carried, is recorded, relaunched and listed as that harness", async () => {
+  const core = fakeCore();
+  const nodeRepl: HarnessDefinition = { label: "Node REPL", menu: { text: "New Node REPL", place: 9 }, activity: "herdr", signIn: null, session: { command: "node", flags: [], oneTerminal: false, prompt: false }, setup: { files: [] }, shared: false, install: { kind: "none" } };
+  const guest: Guest = Object.assign(pylon(core), { harnesses: async () => ({ "node-repl": nodeRepl }) });
+  const opened = await openSession(guest, { harness: "node-repl", title: "repl", cwd: "/home/user" });
+  assert.deepEqual(program(core.terminals[0]!), ["node"], "its command, with no arguments of its own");
+  assert.deepEqual((await sessionFacts(guest)).map((f) => [f.terminal, f.harness, f.title]), [[opened, "node-repl", "repl"]]);
+  assert.deepEqual((await recordSessions(guest))?.map((r) => [r.harness, r.title]), [["node-repl", "repl"]], "a pause records it under its own harness");
+
+  // The wake's core gives the kept terminal a shell in the agent's place, and the relaunch starts the agent again.
+  Object.assign(core.terminals[0]!, { argv: ["/bin/bash"], foreground: { argv: ["/bin/bash"], cwd: "/home/user", name: "bash" } });
+  const outcomes = await relaunchSessions(guest, unlocked);
+  assert.deepEqual(outcomes.map((o) => [o.record.harness, o.result]), [["node-repl", "relaunched"]]);
+  assert.deepEqual((await sessionFacts(guest)).map((f) => [f.state, f.harness, f.title]), [["running", "node-repl", "repl"]], "it comes back as node-repl, not as a shell");
 });
 
 test("attached terminals are the core's viewers, which pgrep counts, and a count pgrep did not give rejects", async () => {

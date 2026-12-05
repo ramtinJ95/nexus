@@ -5,6 +5,7 @@
  */
 import { connect } from "node:tls";
 import type { ImageId, TailnetNodeId } from "../ids.ts";
+import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { LoginState } from "./harness/credentials.ts";
 import type { AntigravityLogin } from "../contract/logins.ts";
 import { singleFlight } from "../single-flight.ts";
@@ -41,6 +42,8 @@ export interface DoctorSources {
   pins: DoctorFacts["pins"];
   /** The managed settings file a start refuses models by, and the ID of the image this control plane's recipe builds now, which holds it. */
   claudeModels: { file: string; recipe(): Promise<ImageId> };
+  /** control.json's harness definitions. */
+  harnesses: HarnessDefinitions;
   clock?: () => number;
 }
 
@@ -73,7 +76,7 @@ export async function runDoctor(s: DoctorSources): Promise<DoctorReport> {
     nodes: records.map((record) => nodeSummary(s.registry, record)),
     release: releaseView(s.registry, s.self, now),
     controlNode: s.registry.nodes.nodeByTailnetId(s.self)?.name ?? null,
-    loop: s.loop(), backup, login, ...antigravity === undefined ? {} : { antigravity }, certificate, github, tailnet, pins: s.pins, claudeModels: { file: s.claudeModels.file, recipe },
+    loop: s.loop(), backup, login, ...antigravity === undefined ? {} : { antigravity }, certificate, github, tailnet, pins: s.pins, claudeModels: { file: s.claudeModels.file, recipe }, harnesses: s.harnesses,
     tokenProjects: s.registry.projects.projects().filter((p) => bootSecrets(p).some((grant) => grant.name === chatgptTokenGrant.name)).map((p) => p.id),
     // A pylon its node does not list has no disk to keep, as one whose disk was deleted before disks waited for their usage.
     keptArchives: s.registry.threads.keptArchives().filter((t) => {

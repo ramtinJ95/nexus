@@ -28,6 +28,7 @@ import { retryStopDeadlines, scratchSweepAgeMs } from "../../pylon-vm/client.ts"
 import { stateFiles } from "../../pylon-vm/instance-layout.ts";
 import { rotateLog } from "../../pylon-vm/log-rotation.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
+import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../ids.ts";
 import type { BrokenCause, ProbeEvent } from "../../protocol/observations.ts";
@@ -865,6 +866,17 @@ test("a spawn of a running pylon applies the preview URLs, and finishes a relaun
 
   await backend.ensureRunning(bootOf("pylon-wake"), previews, signal());
   assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "direct-exec", "write-files", "public-urls"], "the relaunch ran once");
+});
+
+test("a spawn keeps the harness definitions its boot carries beside the sidecar, where a probe that restarts reads them", async () => {
+  const { backend, stateRoot, instances } = await backendWith();
+  const dir = await leftInstance(instances, "pylon-defs", "running");
+  await fakeController(dir, "pylon-defs", (action) => action.action === "write-files" || action.action === "public-urls" ? {} : assert.fail(`unexpected ${action.action}`));
+  const nodeRepl: HarnessDefinition = { label: "Node REPL", menu: { text: "New Node REPL", place: 9 }, activity: "herdr", signIn: null, session: { command: "node", flags: [], oneTerminal: false, prompt: false }, setup: { files: [] }, shared: false, install: { kind: "none" } };
+  assert.deepEqual(await backend.guest("pylon-defs" as PylonId).harnesses!(), {}, "a pylon whose boot carried none has none");
+  await backend.ensureRunning(bootOf("pylon-defs", { harnesses: { "node-repl": nodeRepl } }), { previews: [], overlay: [] }, signal());
+  const restarted = createPylonVmBackend({ stateRoot, artifacts, secrets: { value: () => undefined, names: () => [] } });
+  assert.deepEqual(await restarted.guest("pylon-defs" as PylonId).harnesses!(), { "node-repl": nodeRepl });
 });
 
 test("a spawn for reading leaves the relaunch a wake left pending, with the paused list, and the next spawn finishes it", async () => {

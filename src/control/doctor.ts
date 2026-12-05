@@ -8,6 +8,7 @@ import { diskText, keptFreeGiB, lowDisk } from "../disk-space.ts";
 import { keptPastDay, settleFailuresFail, settleOverdueMs, type ActivityFacts, type ArchiveFacts } from "./reconcile.ts";
 import type { ReleaseReport, ReleaseView } from "../protocol/deploy.ts";
 import type { BuildPins, ImagePins } from "../protocol/images.ts";
+import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { LoginState } from "./harness/credentials.ts";
 import type { AntigravityLogin } from "../contract/logins.ts";
 import { antigravityTokenGrant } from "../protocol/secret-grants.ts";
@@ -57,6 +58,8 @@ export interface DoctorFacts {
   pins: { release: BuildPins; overrides: ImagePins };
   /** The managed settings file a start refuses models by, and the ID of the image this control plane's recipe builds now, or why it could not be read. */
   claudeModels: { file: string; recipe: ImageId | { unreadable: string } };
+  /** control.json's harness definitions, which the image of claudeModels.recipe installs. */
+  harnesses: HarnessDefinitions;
 }
 
 const minute = 60_000;
@@ -312,6 +315,30 @@ function claudeModels(f: DoctorFacts): Verdict {
   return warn(`the current image ${current} was not built from this control plane's recipe, ${recipe}, so its Claude Code may deny other models than ${file}, which a start refuses by. nexus image build, then nexus image rollout, makes them one`);
 }
 
+/**
+ * Each definition of control.json, with the hosts its sign-in adds to its pylons' egress, which no review sees, and the
+ * ones the current image may not hold: those it installs, when the current image is not the one this control plane's
+ * recipe builds, which installs them.
+ */
+function harnessDefinitions(f: DoctorFacts): Verdict {
+  const added = f.harnesses;
+  const ids = Object.keys(added);
+  if (ids.length === 0) return ok("control.json defines no harnesses, so pylons run the built-in ones only");
+  const hosts = ids.map((id) => {
+    const reach = [...new Set(added[id]!.signIn?.grants.flatMap((grant) => grant.hosts) ?? [])];
+    return reach.length === 0 ? `${id} signs in nowhere` : `${id}'s key adds ${reach.join(", ")} to egress wherever it is granted`;
+  }).join("; ");
+  const installed = ids.filter((id) => added[id]!.install.kind !== "none");
+  const { current } = f.image;
+  const { recipe } = f.claudeModels;
+  const defines = `control.json defines ${ids.join(", ")}`;
+  if (installed.length === 0 || (current !== null && recipe === current)) return ok(`${defines}. ${hosts}`);
+  const named = installed.join(", ");
+  if (typeof recipe !== "string") return warn(`${defines}, and whether the current image holds ${named} is unknown, as the image recipe could not be read (${recipe.unreadable}). ${hosts}`);
+  if (current === null) return warn(`${defines}, and no image is current, so no pylon holds ${named}. nexus image build --wait builds ${recipe}, and nexus image rollout ${recipe} makes it current. ${hosts}`);
+  return warn(`${defines}, and the current image ${current} is not ${recipe}, the image this control plane's recipe builds with them, so it may not hold ${named}. nexus image build --wait builds it, and nexus image rollout ${recipe} makes it current. ${hosts}`);
+}
+
 const nodeChecks: Readonly<Record<NodeCheckName, (n: NodeSummary, f: DoctorFacts) => Verdict>> = {
   online,
   release: (n, f) => release(f.release.nodes.find((r) => r.node === n.name && r.role === "probe"), f.release.desired, f.now),
@@ -332,6 +359,7 @@ const controlChecks: Readonly<Record<ControlCheckName, (f: DoctorFacts) => Verdi
   "unreviewed-prs": unreviewedPrs,
   "image-pins": imagePins,
   "claude-models": claudeModels,
+  harnesses: harnessDefinitions,
 };
 
 /** Every check, the control plane's first and then each node's. */

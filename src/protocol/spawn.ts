@@ -3,14 +3,14 @@ import { z } from "zod";
 import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import type { BundleId, CheckpointId, ImageId, LiveHash, PortableArtifactId, PylonId, TemplateId } from "../ids.ts";
 import type { SecretGrant } from "./secret-grants.ts";
+import type { HarnessDefinitions } from "./harnesses.ts";
+import type { PylonResources } from "./images.ts";
 
 export const gitIdentitySchema = z.strictObject({
   name: z.string().trim().min(1).refine((s) => !/[\x00-\x1f\x7f]/.test(s), "must be a single line"),
   email: z.email(),
 });
 export type GitIdentity = z.infer<typeof gitIdentitySchema>;
-
-export interface PylonResources { cpus: number; memoryGiB: number; diskGiB: number }
 
 /**
  * The least memory a pylon VM boots with, which the pylon-vm backend enforces and the API refuses below. Measured in
@@ -58,6 +58,11 @@ export interface BootInputs {
   repo: RepoInit; // set up on template and fresh boots only
   /** Pulled on every boot. Absent, a boot keeps the image's baked layer. */
   dotfiles?: { repo: string; ref: string } | undefined;
+  /**
+   * The definitions control.json's `harnesses` added when the pylon's thread started, which its probe runs sessions by
+   * beside the built-ins. Absent when it added none. The backend keeps them, as a pause, a list and a probe restart have no boot.
+   */
+  harnesses?: HarnessDefinitions | undefined;
 }
 
 /**

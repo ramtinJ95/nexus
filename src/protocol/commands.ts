@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { reservedPortMessage, reservedPorts } from "./ports.ts";
 import { claudeSessionId, claudeTextProblem, harnessIdSchema, maxOpenPromptChars } from "./agent-kinds.ts";
-import { harnesses, harnessIds, isHarness, isWorkerHarness, takesOf, unknownHarness, type SessionHarness, type WorkerHarness } from "./harnesses.ts";
+import { harnesses, harnessIds, isHarness, isWorkerHarness, takesOf, unknownHarness, type HarnessDefinitions, type HarnessId, type WorkerHarness } from "./harnesses.ts";
 export { maxOpenPromptChars };
 import { asSent, nonEmpty, parseJson, unchecked } from "../parse.ts";
 import type { ServiceFact, SessionIdentity } from "./observations.ts";
@@ -22,7 +22,7 @@ import type { ServiceFact, SessionIdentity } from "./observations.ts";
 export type PylonCommand =
   /** When the timeout passes, the probe calls pi-sandbox's exec-kill and returns exitCode null. Timeout at most 60 s. */
   | { kind: "exec"; argv: readonly string[]; cwd: string; timeoutMs: number }
-  | { kind: "open-session"; harness: SessionHarness; title: string; resume?: string; prompt?: string; model?: string }
+  | { kind: "open-session"; harness: HarnessId; title: string; resume?: string; prompt?: string; model?: string }
   /**
    * `session` is who the control plane last saw in the terminal, so a terminal that runs another session since a wake
    * is left open. None for a terminal no observation has listed yet, such as one opened a moment ago.
@@ -135,10 +135,10 @@ const openSessionSchema = z.looseObject({
   kind: z.literal("open-session"), title: nonEmpty, harness: harnessIdSchema,
   resume: nonEmpty.exactOptional(), prompt: nonEmpty.max(maxOpenPromptChars).exactOptional(), model: nonEmpty.max(200).exactOptional(),
 });
-function untaken(harness: SessionHarness, sent: z.infer<typeof openSessionSchema>): string[] {
-  const takes = takesOf(harnesses[harness]);
+function untaken(harness: HarnessId, known: HarnessDefinitions, sent: z.infer<typeof openSessionSchema>): string[] {
+  const takes = takesOf(known[harness]!);
   const onlyFor = (field: "prompt" | "model") =>
-    `command.${field}: only a ${harnessIds.filter((h) => takesOf(harnesses[h])[field]).map((h) => harnesses[h].label).join(" or ")} session takes it`;
+    `command.${field}: only a ${Object.values(known).filter((d) => takesOf(d)[field]).map((d) => d.label).join(" or ")} session takes it`;
   return [
     ...sent.resume !== undefined && !takes.resume ? [`command.resume: a ${harness} session has nothing to resume`] : [],
     ...sent.prompt !== undefined && !takes.prompt ? [onlyFor("prompt")] : [],
@@ -180,16 +180,25 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("unlink-port"), port }),
 ]) satisfies z.ZodType<Exclude<PylonCommand, { kind: "open-session" }> | z.infer<typeof openSessionSchema>>;
 
+/** Whether `body` is an open-session command, the one command that needs the pylon's harness definitions to parse. */
+export function opensSession(body: string): boolean {
+  try {
+    return (JSON.parse(body) as { kind?: unknown } | null)?.kind === "open-session";
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The probe's side of POST /v1/pylons/{id}/commands. Throws with a message for a 400. A pylon that is
- * not running gets a 409, which the client reports as not-running.
+ * The probe's side of POST /v1/pylons/{id}/commands, for a pylon that runs the harnesses `known`. Throws with a message
+ * for a 400. A pylon that is not running gets a 409, which the client reports as not-running.
  */
-export function parsePylonCommand(body: string): PylonCommand {
+export function parsePylonCommand(body: string, known: HarnessDefinitions = harnesses): PylonCommand {
   const command = parseJson(asSent(pylonCommandSchema), body, "command");
   if (command.kind !== "open-session") return command;
   const { harness } = command;
-  if (!isHarness(harness)) throw new Error(`command.harness: ${unknownHarness(harness)}`);
-  const refused = untaken(harness, command);
+  if (!Object.hasOwn(known, harness)) throw new Error(`command.harness: ${unknownHarness(harness, known)}`);
+  const refused = untaken(harness, known, command);
   if (refused.length > 0) throw new Error(refused.join("; "));
   return { ...command, harness };
 }

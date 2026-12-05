@@ -17,6 +17,7 @@ import type { CheckpointId, ImageId, NodeName, PortableArtifactId, PylonId, Temp
 import type { BrokenCause, GuestNotAnswering, PausedSession, ServiceFact } from "../protocol/observations.ts";
 import type { ByteStream } from "../protocol/streams.ts";
 import type { BootInputs, LiveSpec, OverlayFile } from "../protocol/spawn.ts";
+import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { ServiceDecl, ServiceName } from "../services-file.ts";
 import type { ArtifactManifest, HashedManifest, ImageRecipe, TemplateBuildInputs } from "../protocol/images.ts";
 import type { ImportOptions } from "../image/artifacts.ts";
@@ -120,6 +121,11 @@ export interface Guest {
    * paused. It throws only on a fault, such as a status it cannot read.
    */
   previewOrigin(service: string): PreviewOrigin | { unavailable: string };
+  /**
+   * The harness definitions control.json added that the pylon's boot carried, which its backend keeps from its first
+   * spawn on, so a pause or a probe restart still knows them. A guest without it, as a test's, runs the built-ins only.
+   */
+  harnesses?(): Promise<HarnessDefinitions>;
 }
 
 export type PreviewOrigin = `http://127.0.0.1:${number}`;
