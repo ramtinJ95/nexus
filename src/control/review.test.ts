@@ -1388,6 +1388,19 @@ test("a review's start answers once the review is recorded, and the loop starts 
   assert.deepEqual(f.statuses(), ["active", "active"]);
 });
 
+test("a review's reviewers start at the effort their seats name even when the project's Claude grant went away after the review began", async (t) => {
+  const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
+  const loop = f.loop();
+  const starting = Promise.withResolvers<void>();
+  f.onStart = () => starting.promise;
+  await loop.start(f.builder, { land: "nLAPTOP" });
+  f.registry.projects.editProject(f.registry.threads.thread(f.builder)!.project, (p) => ({ ...p, secrets: [] }));
+  starting.resolve();
+  await loop.poll();
+  await loop.poll();
+  assert.deepEqual(f.started.map((s) => [s.request.title.split(" ")[0], s.effort]), [["Review", "high"], ["Second", "high"]]);
+});
+
 test("a restart of a review counts the rounds the PR's earlier reviews spent, and only --rounds grants more", async (t) => {
   const f = fixture(t);
   const loop = await changesAsked(f);
@@ -5596,18 +5609,18 @@ test("each builder model gets the same first and second reviewer", () => {
   ];
   for (const [builder, first, second] of table) {
     const reviewer = reviewerFor(builder, claudeToken, "gpt-6-astra");
-    assert.deepEqual(reviewer, { claude: !builder.claude, model: first, effort: "high" }, builder.model);
-    assert.deepEqual(secondReviewerFor([builder.model, first], claudeToken), { model: second, effort: "high" }, builder.model);
+    assert.deepEqual(reviewer, { claude: !builder.claude, model: first }, builder.model);
+    assert.deepEqual(secondReviewerFor([builder.model, first], claudeToken), { model: second }, builder.model);
   }
 });
 
 test("the second reviewer always runs Opus, even when another participant does, or refuses without a token", () => {
-  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5", effort: "high" });
-  assert.deepEqual(secondReviewerFor(["claude-fable-5-1", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5", effort: "high" });
-  assert.deepEqual(secondReviewerFor(["opus", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5", effort: "high" }, "a builder alias does not exclude Opus");
-  assert.deepEqual(secondReviewerFor(["claude-opus-5-5[1m]", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5", effort: "high" });
+  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
+  assert.deepEqual(secondReviewerFor(["claude-fable-5-1", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
+  assert.deepEqual(secondReviewerFor(["opus", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" }, "a builder alias does not exclude Opus");
+  assert.deepEqual(secondReviewerFor(["claude-opus-5-5[1m]", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
   assert.match((secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], []) as { why: string }).why, /harness runs only claude-opus-5-5 and gpt-6-astra, and the project grants no Claude token/);
-  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "claude-opus-5-5"], claudeToken), { model: "claude-opus-5-5", effort: "high" });
+  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "claude-opus-5-5"], claudeToken), { model: "claude-opus-5-5" });
 });
 
 test("a second reviewer reads the same change beside the first, unaware of it, and the round approves only once both approve", async (t) => {

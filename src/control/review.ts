@@ -172,24 +172,24 @@ ${why === null ? "" : `${why.text}\n`}Land waives these at ${at}, and at a rebas
  * The reviewer's kind and model from the install's default seats: on a solo install another model family than the
  * builder's where one can run, or why none can, and on a shared install Claude on the owner's login.
  */
-export function reviewerFor(builder: { claude: boolean; model: string }, secrets: readonly SecretGrant[], harnessModel: string, people: People = solo): { claude: boolean; model: string; effort?: Effort | undefined } | { why: string } {
+export function reviewerFor(builder: { claude: boolean; model: string }, secrets: readonly SecretGrant[], harnessModel: string, people: People = solo): { claude: boolean; model: string } | { why: string } {
   const noClaude = `no reviewer on another model can run for this thread: its agent runs ${builder.model} in the harness, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`), or start the builder as a Claude worker`;
   const agents: Runnable = {
     nexus: people.shared ? { why: "a shared install's Nexus agent runs no person's work" } : { model: harnessModel },
     "claude-code": people.shared || grantsClaude(secrets) ? { model: defaultClaudeModel } : { why: noClaude },
   };
   const seat = resolveRoles(rolesOf(people), agents, { agent: builder.claude ? "claude-code" : "nexus", model: builder.model }).reviewer;
-  return "why" in seat ? seat : { claude: seat.agent === "claude-code", model: seat.model, effort: seat.effort };
+  return "why" in seat ? seat : { claude: seat.agent === "claude-code", model: seat.model };
 }
 
 /**
  * The second reviewer is an independent Claude read on the default model, even when another participant runs it.
  * `taken` serves only the no-token refusal message.
  */
-export function secondReviewerFor(taken: readonly string[], secrets: readonly SecretGrant[]): { model: string; effort?: Effort | undefined } | { why: string } {
+export function secondReviewerFor(taken: readonly string[], secrets: readonly SecretGrant[]): { model: string } | { why: string } {
   const none = { why: `the harness runs only ${taken.join(" and ")}, and the project grants no Claude token for a Claude worker. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`)` };
   const seat = resolveRoles(soloRoles, { nexus: none, "claude-code": grantsClaude(secrets) ? { model: defaultClaudeModel } : none }).secondReviewer;
-  return "why" in seat ? seat : { model: seat.model, effort: seat.effort };
+  return "why" in seat ? seat : { model: seat.model };
 }
 
 export function reviewLoop(deps: ReviewDeps) {
@@ -1323,12 +1323,17 @@ export function reviewLoop(deps: ReviewDeps) {
     const agent = registry.threads.agent(builder);
     return { claude: agent.kind === "claude", model: agent.kind === "claude" ? agent.worker.model ?? defaultClaudeModel : deps.harnessModel };
   };
-  const secretsOf = (builder: Thread) => registry.projects.project(builder.project)!.secrets;
   /**
-   * The effort a reviewer's resolved seat names. It is resolved again when the reviewer's thread starts, not stored with
-   * the review, so every reviewer starts at the effort the install's seats name now.
+   * The effort the install's seats name for `builder`'s first and second reviewer, read when a reviewer's thread starts
+   * rather than stored with the review. Every agent counts as one that can run, since the review settled that when it began.
    */
-  const effortOf = (seat: { effort?: Effort | undefined } | { why: string }) => "why" in seat ? undefined : seat.effort;
+  const reviewerEfforts = (builder: Thread): { reviewer: Effort | undefined; second: Effort | undefined } => {
+    const runnable: Runnable = { nexus: { model: deps.harnessModel }, "claude-code": { model: defaultClaudeModel } };
+    const seat = builderSeat(builder);
+    const { reviewer } = resolveRoles(rolesOf(people), runnable, { agent: seat.claude ? "claude-code" : "nexus", model: seat.model });
+    const { secondReviewer: second } = resolveRoles(soloRoles, runnable);
+    return { reviewer: "why" in reviewer ? undefined : reviewer.effort, second: "why" in second ? undefined : second.effort };
+  };
   /**
    * A reviewer's thread on `model`, started near the builder with its first request: a Claude worker's first prompt,
    * or else the harness reviewer's first message, which its review sends.
@@ -1356,7 +1361,7 @@ export function reviewLoop(deps: ReviewDeps) {
         return { ...freed, since: now(), ...freed.second?.kind === "starting" && { second: { ...freed.second, since: now() } } };
       }
       try {
-        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, effortOf(reviewerFor(builderSeat(builder), secretsOf(builder), deps.harnessModel, people)), r.reviewerKind === "claude", r.asked, r.reviewer);
+        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, reviewerEfforts(builder).reviewer, r.reviewerKind === "claude", r.asked, r.reviewer);
       } catch (err) {
         // A start refused for room waits for it, as one that failed otherwise does.
         if (err instanceof Refusal && !(err instanceof NoRoom)) return toPerson(r, "thread", `The reviewer thread ${r.reviewer} did not start: ${err.message}.`);
@@ -1388,7 +1393,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const asked = reviewerRequest(r, { ...detail, head: round.head, base: round.base ?? detail.base }, expect, second.model, ofReleaseRepo(r));
     const builder = registry.threads.thread(r.builder)!;
     try {
-      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, effortOf(secondReviewerFor([], secretsOf(builder))), true, asked);
+      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, reviewerEfforts(builder).second, true, asked);
       return { ...r, second: { kind: "claude", rule: second.rule, thread: thread.id, model: second.model, expect, asked, since: now(), nudges: 0, outbox: null } };
     } catch (err) {
       // A start fails before it records the thread, so trying again later starts none twice.
