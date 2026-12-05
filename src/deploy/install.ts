@@ -7,7 +7,6 @@ import { deployJournal, roleLinks, rootPath } from "../node-base/node-layout.ts"
 import { defaultReleaseBranch, fullCommit, releaseBranchPattern, type Role } from "../protocol/deploy.ts";
 
 const exec = promisify(execFile);
-export const repository = "https://github.com/ramtinJ95/nexus.git";
 
 /** No inherited credentials, git configuration or npm configuration crosses the process boundary. */
 export async function command(program: string, args: readonly string[], cwd: string, timeoutMs = 300_000): Promise<string> {
@@ -21,7 +20,7 @@ export async function command(program: string, args: readonly string[], cwd: str
 export type Command = typeof command;
 
 /** The caller supplies a private, root-owned directory, never a person's checkout. */
-export async function checkoutMerged(directory: string, commit: string, run: Command = command, remote = repository, branch = defaultReleaseBranch): Promise<void> {
+export async function checkoutMerged(directory: string, commit: string, run: Command, remote: string, branch = defaultReleaseBranch): Promise<void> {
   if (!fullCommit.test(commit)) throw new Error("release must be a full lower-case commit hash");
   if (!releaseBranchPattern.test(branch)) throw new Error(`release branch ${JSON.stringify(branch)} is not a branch name`);
   await mkdir(directory, { recursive: true, mode: 0o700 });

@@ -42,8 +42,7 @@ import { claudeConversations } from "./claude-conversation.ts";
 import { threadServices } from "./thread-services.ts";
 import { projectMirror } from "./mirror.ts";
 import { checkRuns, verifyGate } from "./gate.ts";
-import { repository } from "../deploy/install.ts";
-import { defaultReleaseBranch, digestPattern, releaseBranchPattern, tsNet } from "../protocol/deploy.ts";
+import { defaultReleaseBranch, defaultReleaseRepository, digestPattern, releaseBranchPattern, releaseRepositoryPattern, tsNet } from "../protocol/deploy.ts";
 import { prWatcher } from "./pr-watch.ts";
 import { prWatchMs } from "./pr-watch-model.ts";
 import { builderNudger } from "./nudge.ts";
@@ -79,9 +78,6 @@ const port = z.int().min(1).max(65_535);
 /** Clear of every port in the node layout. */
 export const defaultPreviewPorts = { first: 10200, last: 10999 } as const;
 
-/** Where Docker access was first verified. It need not be one of the nodes: its builds then fail as offline. */
-export const defaultImageBuildNode = "infra-testbench" as NodeName;
-
 const configSchema = z.strictObject({
   db: z.string().min(1).transform(controlPath),
   https: z.strictObject({ hostname: z.string().regex(tsNet) }).optional(),
@@ -108,8 +104,8 @@ const configSchema = z.strictObject({
     tailnetHost: z.string().min(1),
     tailnetNodeId: tailnetNodeIdSchema,
   })).min(1),
-  /** Where `nexus image build` builds. */
-  imageBuildNode: nodeNameSchema.default(defaultImageBuildNode),
+  /** Where `nexus image build` builds. Absent, the control plane's own node, the entry of `nodes` that `self` names. */
+  imageBuildNode: nodeNameSchema.optional(),
   /** Other tailnet nodes, such as your laptop and phone, whose callers may use the API. Required without `people`, refused with it. */
   callers: z.array(tailnetNodeIdSchema).optional(),
   deployers: z.array(tailnetNodeIdSchema).optional(),
@@ -120,6 +116,7 @@ const configSchema = z.strictObject({
   probeKeyFile: absolutePath.optional(),
   /** The branch `nexus deploy main` resolves, which each node's deployer.json must name too. */
   releaseBranch: z.string().regex(releaseBranchPattern).default(defaultReleaseBranch),
+  releaseRepository: z.string().regex(releaseRepositoryPattern).default(defaultReleaseRepository),
   /** The common dotfiles layer every new pylon pulls on boot. Absent, pylons keep the image's baked layer. */
   dotfiles: z.strictObject({ repo: gitUrl, ref: z.string().min(1) }).optional(),
   harness: z.strictObject({
@@ -141,7 +138,7 @@ const configSchema = z.strictObject({
   /** External agent-setup manifest file read in place of images/pylon/agent-setup/manifest.json on image builds. */
   agentSetupFile: absolutePath.optional(),
 });
-export type ControlPlaneConfig = z.infer<typeof configSchema>;
+export type ControlPlaneConfig = z.infer<typeof configSchema> & { imageBuildNode: NodeName };
 
 export async function readConfig(path: string): Promise<ControlPlaneConfig> {
   try {
@@ -156,8 +153,9 @@ export function parseConfig(text: string): ControlPlaneConfig {
   if (!result.success) throw new Error(`invalid control plane config:\n${z.prettifyError(result.error)}`);
   const names = result.data.nodes.map((n) => n.name);
   if (new Set(names).size !== names.length) throw new Error(`invalid control plane config: node names repeat: ${names.join(", ")}`);
-  const { imageBuildNode } = result.data;
-  if (imageBuildNode !== defaultImageBuildNode && !names.includes(imageBuildNode)) throw new Error(`invalid control plane config: imageBuildNode ${imageBuildNode} is not one of the nodes`);
+  const imageBuildNode = result.data.imageBuildNode ?? result.data.nodes.find((n) => n.tailnetNodeId === result.data.self.tailnetNodeId)?.name;
+  if (imageBuildNode === undefined) throw new Error("invalid control plane config: imageBuildNode is required when self is not one of the nodes");
+  if (!names.includes(imageBuildNode)) throw new Error(`invalid control plane config: imageBuildNode ${imageBuildNode} is not one of the nodes`);
   if (result.data.https && !result.data.listen.hostnames.includes(result.data.https.hostname)) throw new Error("https.hostname must be in listen.hostnames");
   const { people, callers, deployers } = result.data;
   if (people === undefined && callers === undefined) throw new Error("invalid control plane config: callers is required without people");
@@ -166,7 +164,7 @@ export function parseConfig(text: string): ControlPlaneConfig {
   if (people === undefined && result.data.github !== undefined && "appId" in result.data.github) {
     throw new Error("invalid control plane config: github App configuration requires people (a shared install)");
   }
-  return result.data;
+  return { ...result.data, imageBuildNode };
 }
 
 export interface ControlPlane {
@@ -332,7 +330,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     brief: agents.brief,
     personWrote: agents.personWrote,
     runs: (ended) => ({ checks: checkRuns({ ...checkRunDeps, ended }), live: checkRuns({ ...checkRunDeps, gate: verifyGate, ended }) }),
-    release: { self: config.self.tailnetNodeId, repo: githubRepo(repository)!, branch: config.releaseBranch },
+    release: { self: config.self.tailnetNodeId, repo: githubRepo(config.releaseRepository)!, branch: config.releaseBranch },
     lands: landing && { github: landing, mayLand: (caller) => isDeployer(registry, deployment, caller as TailnetNodeId) },
     people,
     wake: wakeThread,
@@ -383,7 +381,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     features: { reviews, queue, pipeline, planning, cleanup, images, usageBackfill: backfill, doctor },
     startThread,
     gate,
-    deployment: { ...deployment, releaseBranch: config.releaseBranch },
+    deployment: { ...deployment, releaseBranch: config.releaseBranch, releaseRepository: config.releaseRepository },
     registry, whois: localApiWhoisCaller(tailscaled), host: config.listen.host, port: config.listen.port,
     allowed: new Set([config.self.tailnetNodeId, ...config.callers ?? []]),
     people,

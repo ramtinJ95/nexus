@@ -14,6 +14,13 @@ export const tsNet = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/;
  */
 export const defaultReleaseBranch = "main";
 export const releaseBranchPattern = /^(?!.*\.lock(?:\/|$))[A-Za-z0-9][A-Za-z0-9_-]*(?:[./][A-Za-z0-9][A-Za-z0-9_-]*)*$/;
+/**
+ * The repository an install releases from: control.json's and deployer.json's `releaseRepository`, which the installer
+ * takes from its checkout's `origin`. Absent, it is Nexus's own. Root's deployer fetches it with no credentials, so it is
+ * a GitHub HTTPS URL with nothing but an owner and a name, which no option or other transport passes as.
+ */
+export const defaultReleaseRepository = "https://github.com/ramtinJ95/nexus.git";
+export const releaseRepositoryPattern = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 /** A release whose worker reads `releaseBranch` and promotes only a worker that does too. The deployer promotes no other while a release branch is set. */
 export const keepsReleaseBranch = true;
 

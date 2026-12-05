@@ -15,54 +15,22 @@ import { pipeOutput, type OpenPipe } from "../pipe.ts";
 import { claudeSessionId } from "../protocol/agent-kinds.ts";
 import { onClaudeTranscript } from "../guest-contract.ts";
 import { claudeProjects, unpasted } from "../../images/pylon/nexus-contract.ts";
+import type { PromptSource, TranscriptImage, WorkerEntry } from "../contract/worker-entry.ts";
 
-/**
- * Who a prompt came from: the person, a slash command, or something else, such as a plugin. A finished background
- * task is a `task` entry and a `!` shell command a `tool` entry, not prompts.
- */
-export type PromptSource = "person" | "command" | "other";
-
-export type ClaudeEntry =
-  | { kind: "prompt"; at: number; text: string; from: PromptSource; images?: TranscriptImage[] }
-  | { kind: "reply"; at: number; text: string }
-  /** `input` is the call's arguments, each string cut to its limit. */
-  | { kind: "tool"; at: number; id: string; name: string; input: Record<string, unknown> }
-  | { kind: "result"; at: number; toolUseId: string; output: string; isError: boolean; images?: TranscriptImage[] }
-  /**
-   * A background subagent or shell finished, as Claude's `<task-notification>` says. `toolUseId` is the call that
-   * started it. `result` is a subagent's final answer, which a shell's notification does not carry.
-   */
-  | { kind: "task"; at: number; toolUseId: string | null; status: string; summary: string; result: string | null }
-  /** A prompt typed while Claude was busy joins its queue, and leaves it when Claude takes it. `text` is null when the record names none. */
-  | { kind: "queue"; at: number; op: string; text: string | null }
-  /** Such as an interrupted turn, a model error or a compaction. `usageLimit` marks the error a usage limit stopped the turn with, and when the limit resets, if Claude Code said. */
-  | { kind: "notice"; at: number; tone: "info" | "error"; text: string; usageLimit?: UsageLimit }
-  | { kind: "turn"; at: number; durationMs: number }
-  /**
-   * Claude opened a pull request. Claude Code writes the record again each time it saves the session's metadata, so
-   * one pull request gives many entries, which a client shows once. `repository` is the project's GitHub repository
-   * and `url` the pull request `number` of it there, since the guest writes the record.
-   */
-  | { kind: "pull-request"; at: number; number: number; url: string; repository: string }
-  /** A record the parser does not know, kept visible. `summary` is a short, cut rendering of it. */
-  | { kind: "record"; at: number | null; type: string; summary: string };
-
-/** Where an image block's bytes are: the transcript record that holds it, by byte offset, length and SHA-256, and its place among that record's image blocks. */
-export interface TranscriptImage { offset: number; bytes: number; sha256: string; index: number }
-
-/** `resetsAt` is in Unix milliseconds, null when Claude Code did not say. */
-interface UsageLimit { resetsAt: number | null }
+export type { PromptSource, TranscriptImage } from "../contract/worker-entry.ts";
+/** The name `WorkerEntry` had before any worker but Claude Code wrote entries. */
+export type ClaudeEntry = WorkerEntry;
 
 /**
  * The error notice the newest entry that is not bookkeeping is, such as a model call that failed for good or a usage
- * limit, or null. Bookkeeping is a turn's duration, a queue operation, a pull request, an unknown record and an info
+ * limit, or null. Bookkeeping is a turn's duration, a queue operation, a prompt's token counts, a pull request, an unknown record and an info
  * notice, since Claude Code writes "continuing automatically" after a usage limit's stop.
  */
 export function errorStop(entries: readonly ClaudeEntry[]): Extract<ClaudeEntry, { kind: "notice" }> | null {
   const entry = entries.findLast((e) => !bookkeeping.has(e.kind) && !(e.kind === "notice" && e.tone === "info"));
   return entry?.kind === "notice" ? entry : null;
 }
-const bookkeeping = new Set<ClaudeEntry["kind"]>(["turn", "queue", "pull-request", "record"]);
+const bookkeeping = new Set<ClaudeEntry["kind"]>(["turn", "queue", "usage", "pull-request", "record"]);
 
 /** What `GET /v1/threads/<id>/conversation` answers for a Claude worker thread. */
 export interface ClaudeConversation {

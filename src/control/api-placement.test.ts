@@ -418,6 +418,7 @@ test("a queued pipeline item's reason names the nearest shortage for its actual 
   s.registry.nodeMetrics.recordHealthSample("a", { at: Date.now(), values: { memAvailable: 6 } });
   const added = await s.call("POST", "/v1/items", { project: "acme", title: "Larger than default", message: "Build it", resources: { memoryGiB: 8 } });
   assert.equal(added.status, 201);
+  await s.queue!.poll();
   const item = (await s.call("GET", `/v1/items/${added.body.id}`)).body;
   assert.equal(item.phase.kind, "queued");
   assert.match(item.phase.why, /nearest node: a needs 3 GiB more memory/);
