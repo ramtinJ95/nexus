@@ -20,7 +20,7 @@ import type {
   TerminalStatus, NodeObservation, PausedSession, ProbeEvent, PylonObservation, RunningFacts, SessionFact,
 } from "../protocol/observations.ts";
 import { nodeGrants, requiredArtifacts, type BootInputs, type LiveSpec, type PylonSource } from "../protocol/spawn.ts";
-import { harnessNamed, type SessionHarness } from "../protocol/agent-kinds.ts";
+import { harnessNamed, type SessionHarness } from "../protocol/harnesses.ts";
 
 export type ThreadStatus = "active" | "idle" | "archived" | "deleted";
 export const openStatuses = ["active", "idle"] as const satisfies readonly ThreadStatus[];

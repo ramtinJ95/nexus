@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { NodeName, ProjectId } from "../ids.ts";
 import { anthropicApiHost, chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
 import { ownerBoot, type BootInputs, type GitIdentity, type PylonResources } from "../protocol/spawn.ts";
+import type { HarnessLogin } from "../protocol/harnesses.ts";
 
 export interface Project {
   /** Removed from project pickers, not erased: archived history and its project identity remain readable. */
@@ -102,7 +103,7 @@ export function ownerGrantNote(grant: SecretGrant): string | undefined {
   if (grant.name === githubTokenGrant.name) return `Template builds clone with this project's ${grant.name}, the value each node holds, which should be a read-only token. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though ${reach}`;
   return `No pylon or template build gets this project's ${grant.name}, and each engineer's pylon uses its owner's own login from nexus login instead, though ${reach}`;
 }
-export type LoginKind = "claude" | "chatgpt";
+export type LoginKind = HarnessLogin;
 
 /**
  * One table of the hosts each interactive login needs. Evidence: S2 and S5, and for Claude Code the required hosts

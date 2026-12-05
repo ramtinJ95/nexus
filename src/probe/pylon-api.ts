@@ -15,6 +15,7 @@ import type { PortLinks } from "./run.ts";
 import { addOutput, listOutputs, OutputRefused } from "./guest/outputs.ts";
 import { serviceDecl, serviceName, type ParsesTo, type ServiceDecl, type ServiceName } from "../services-file.ts";
 import type { PreviewAssignment } from "../protocol/spawn.ts";
+import { harnessLogins } from "../protocol/harnesses.ts";
 import type { PylonId } from "../ids.ts";
 import { pylonEventSchema, type DeclaredOutput, type PylonEvent, type ServiceFact } from "../protocol/observations.ts";
 import { parseJson } from "../parse.ts";
@@ -29,7 +30,7 @@ const pylonInfoSchema = z.strictObject({
   api: z.string(),
   allowedHosts: z.array(z.string()),
   previews: z.array(z.strictObject({ service: z.string(), url: z.string() })),
-  logins: z.array(z.enum(["claude", "chatgpt"])),
+  logins: z.array(z.enum(harnessLogins)),
   dotfiles: z.strictObject({ repo: z.string(), ref: z.string() }).exactOptional(),
 });
 true satisfies ParsesTo<typeof pylonInfoSchema, PylonInfo>;
