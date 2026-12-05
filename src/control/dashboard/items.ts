@@ -205,7 +205,7 @@ export function claudeItems({ entries, working }: ClaudeConversation, questions:
         else tool.task = entry;
         break;
       }
-      case "queue": break;
+      case "queue": case "usage": break;
       case "notice": items.push({ kind: "notice", text: entry.text, tone: entry.tone === "error" ? "bad" : "muted" }); break;
       case "turn":
         turn = [];
@@ -216,6 +216,7 @@ export function claudeItems({ entries, working }: ClaudeConversation, questions:
         pullRequests.add(entry.url);
         break;
       case "record": items.push({ kind: "notice", text: `Claude Code wrote a ${entry.type} record: ${entry.summary}`, tone: "muted" }); break;
+      default: entry satisfies never;
     }
   }
   if (working) for (const tool of turn) if (tool.result.state === "none") tool.result = { state: "running", output: "" };
