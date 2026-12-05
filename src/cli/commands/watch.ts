@@ -120,9 +120,9 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   let printed: number[] | null = null;
   let shown: string | null = null;
   let liveShown: string | null = null;
-  /** The newest of the detail's reads by when each was sent, and how many were sent. */
-  let latest: { sent: number; detail: ThreadDetail } | null = null;
-  let detailsSent = 0;
+  /** The newest of the detail's reads by the order they were sent in, and how many were sent. */
+  let latest: { order: number; detail: ThreadDetail } | null = null;
+  let detailReads = 0;
   let streamed: View | null = null;
   let transcript: Transcript | "none" | null = null;
   /** What of the transcript is printed, so each entry prints once across reconnects. */
@@ -271,9 +271,9 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
    * started. So a caller reads `latest` once the read is done, as another read may have answered meanwhile.
    */
   async function readDetail() {
-    const sent = ++detailsSent;
+    const order = ++detailReads;
     const read = await request(api, threadRoutes.show, { thread: id });
-    if (latest === null || sent > latest.sent) latest = { sent, detail: read };
+    if (latest === null || order > latest.order) latest = { order, detail: read };
   }
 
   /** The route reads a Claude transcript first, waiting a while, so this reads until a read began after the reply was recorded. */
