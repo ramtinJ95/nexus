@@ -30,6 +30,8 @@ export interface PylonOverlay {
   reviewsBuilders: boolean;
   /** The owner's synced config files, which the overlay stages under ownSetupDir for the boot hook that puts them in place. */
   ownerSetup?: OwnerSetup | undefined;
+  /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
+  guide?: string | undefined;
 }
 
 /**
@@ -41,8 +43,9 @@ export interface PylonOverlay {
  *   commit and publish from it, which hosts it can reach and that everything else is blocked, the names and hosts
  *   of its secrets, its preview URLs, that work survives sleep only on disk, how to declare
  *   outputs, that pi is signed in to ChatGPT when the pylon was granted the ChatGPT token, that other logins use
- *   the device-code flow (S5: the browser callback listens inside the guest), and that Claude Code has a shepherdr
- *   reviewer check its diff before a pull request, which runs only when pi is signed in, and the shell pitfalls
+ *   the device-code flow (S5: the browser callback listens inside the guest), whether a pi agent it starts can run on
+ *   pi's `openai` provider, how to review a diff before a pull request (control.json's guideFile, or by default a
+ *   shepherdr reviewer in Claude Code), and the shell pitfalls
  *   (`pkill -f` matching its own command, Claude Code refusing a leading `sleep`) that agents otherwise repeat. In a
  *   project that reviews its builders' pull requests on its own, it also shows the block a builder ends with when its
  *   task needs no change.
@@ -76,6 +79,10 @@ export function renderOverlay(overlay: PylonOverlay): readonly OverlayFile[] {
   ];
 }
 
+const builtInReview = `## Review before a pull request
+
+This is for Claude Code, whose shepherdr mod gives it the \`mcp__shepherdr__agents\` tool. Before you open a pull request or push to one, have a shepherdr \`reviewer\` check the diff. Spawn it with \`agent_type: "reviewer"\`, a \`label\` that names its tab, such as \`review\`, the pull request's base branch as \`base\`, and a message that says what the change is for. The reviewer is a read-only pi worker in a new Herdr Core terminal of this pylon, on the model the person's \`reviewer\` profile names. Fix the findings you accept. Then say in your reply, and in the pull request, which findings you accepted and which you rejected, and why. Without the tool, say the review was skipped.`;
+
 function pylonGuide(o: PylonOverlay): string {
   const list = (items: readonly string[]): string => items.map((item) => `- ${item}\n`).join("");
   const previews = o.previews.length === 0
@@ -93,10 +100,11 @@ function pylonGuide(o: PylonOverlay): string {
     ...deviceCode.length === 0 ? [] : [`This project ${granted !== undefined ? "also " : ""}allows these logins: ${deviceCode.join(", ")}. Sign in with the device-code flow, which shows a code to enter in a browser on another device. A browser-callback login fails, because its callback listens inside this pylon, where that browser cannot reach it.`],
   ].map((paragraph) => `${paragraph}\n`).join("\n") || "This project has no interactive logins.\n";
   const reviewLogin = chatgpt
-    ? "The reviewer runs on pi's `openai` provider, which is signed in here. If it stops on a login or model error anyway, say the review was skipped and why, and go on with the work."
+    ? "A pi agent you start runs on pi's `openai` provider, which is signed in here. If it stops on a login or model error anyway, say in your reply and in the pull request what was skipped and why, and go on with the work."
     : codex
-    ? "pi is off on a shared install, so its `openai` provider is not signed in and the reviewer stops with `Provider is not configured: openai`. Say in your reply and in the pull request that the review was skipped and why, and go on with the work."
-    : "This pylon was not granted the ChatGPT token, so pi is not signed in and the reviewer stops with `Provider is not configured: openai`. Say in your reply and in the pull request that the review was skipped and why, and go on with the work. The human can add the `chatgpt` login to the project, which reaches threads started after that.";
+    ? "pi is off on a shared install, so its `openai` provider is not signed in and a pi agent you start on it stops with `Provider is not configured: openai`. Say in your reply and in the pull request what was skipped and why, and go on with the work."
+    : "This pylon was not granted the ChatGPT token, so pi is not signed in and a pi agent you start on its `openai` provider stops with `Provider is not configured: openai`. Say in your reply and in the pull request what was skipped and why, and go on with the work. The human can add the `chatgpt` login to the project, which reaches threads started after that.";
+  const review = `${(o.guide ?? builtInReview).replace(/^\s*\n/, "").trimEnd()}\n\n`;
   const noChange = !o.reviewsBuilders ? "" : `## When the task needs no change
 
 This project reviews its builders' pull requests on its own. If you check and find that your task needs no change, as when another thread already did it, open no pull request and end your final answer with this block. Nexus then archives this thread and starts the threads queued after it.
@@ -149,13 +157,9 @@ nexus output list
 ## Logins
 
 ${logins}
-## Review before a pull request
-
-This is for Claude Code, whose shepherdr mod gives it the \`mcp__shepherdr__agents\` tool. Before you open a pull request or push to one, have a shepherdr \`reviewer\` check the diff. Spawn it with \`agent_type: "reviewer"\`, a \`label\` that names its tab, such as \`review\`, the pull request's base branch as \`base\`, and a message that says what the change is for. The reviewer is a read-only pi worker in a new Herdr Core terminal of this pylon, on the model the person's \`reviewer\` profile names. Fix the findings you accept. Then say in your reply, and in the pull request, which findings you accepted and which you rejected, and why. Without the tool, say the review was skipped.
-
 ${reviewLogin}
 
-${noChange}## Shell
+${review}${noChange}## Shell
 
 \`pkill -f\` and \`pgrep -f\` also match the shell that runs them, so \`pkill -f\` kills the command it is in. Stop a process by a PID you saved, or with a bracket pattern such as \`pkill -f '[s]tack.ts'\`, which cannot match its own text, in a command that names \`stack.ts\` nowhere else. Claude Code alone refuses a command that starts with a long \`sleep\`, so to wait there, loop on the condition (\`until <check>; do sleep 2; done\`) or run the command in the background.
 

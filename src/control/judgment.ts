@@ -190,10 +190,12 @@ export function judgmentPass(options: {
   wake(node: NodeName): void;
   /** On a shared install, what puts the owner's bundle on the node a pylon moves to. */
   owners?: BundleDelivery | null;
+  /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
+  guide?: string | undefined;
   log?: (message: string) => void;
   now?: () => number;
 }) {
-  const { registry, harness, probes, wake, owners = null, log = (message: string) => console.error(message), now = Date.now } = options;
+  const { registry, harness, probes, wake, owners = null, guide, log = (message: string) => console.error(message), now = Date.now } = options;
   /** The last error each thread's judgments hit, so a pass logs one only when it changes. */
   const errors = new Map<ThreadId, string>();
 
@@ -351,7 +353,7 @@ export function judgmentPass(options: {
   /** The record once Nexus moved the pylon and retried it there, and the move. A fresh boot, since templates stay on their node. */
   function moved(j: Judgment, verdict: Verdict, pylon: StoredPylon, to: Extract<Move, { to: NodeName }>, on: "verdict" | "answer"): { next: Judgment; act: () => void; nodes: NodeName[] } {
     const project = registry.projects.project(registry.threads.thread(j.thread)!.project)!;
-    const live = pylonLive({ ...pylon, node: to.to }, project, []);
+    const live = pylonLive({ ...pylon, node: to.to }, project, [], guide);
     const setup: ThreadSetup = { how: "fresh", reason: `the pylon moved from ${pylon.node} after it failed there, and templates stay on the node that built them` };
     return {
       next: { ...j, phase: { kind: "done", verdict, outcome: { kind: "moved", from: pylon.node, to: to.to, on } } },

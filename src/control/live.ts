@@ -8,7 +8,7 @@ import { renderOverlay } from "./overlay.ts";
 import type { LiveSpec } from "../protocol/spawn.ts";
 import type { Preview, StoredPylon } from "./thread-store.ts";
 
-export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node" | "boot">, project: Project, previews: readonly Preview[]): LiveSpec {
+export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node" | "boot">, project: Project, previews: readonly Preview[], guide: string | undefined): LiveSpec {
   return {
     previews: previews.map(({ service, httpsPort }) => ({ service, httpsPort })),
     overlay: renderOverlay({
@@ -25,6 +25,7 @@ export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node"
       gitIdentity: pylon.boot.gitIdentity,
       reviewsBuilders: project.autoReview != null,
       ownerSetup: pylon.boot.ownerSetup,
+      guide,
     }),
   };
 }

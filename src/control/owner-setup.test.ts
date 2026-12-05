@@ -68,7 +68,7 @@ test("a pylon keeps the files of its start for life, as the loop renders its ove
   const { pylonId } = await s.start(tailnet.alice);
   await s.call("PUT", "/v1/own/setup", { files: [{ path: ".claude/CLAUDE.md", content: "a later sync\n" }], leftOut: [], bundle: null });
   const pylon = s.registry.threads.pylon(pylonId)!;
-  const again = pylonLive(pylon, s.registry.projects.project("acme" as ProjectId)!, []);
+  const again = pylonLive(pylon, s.registry.projects.project("acme" as ProjectId)!, [], undefined);
   assert.deepEqual(again.overlay, pylon.live.overlay, "the loop's render matches the start's, so it sends the pylon nothing new");
   assert.ok(JSON.stringify(again).includes(line) && !JSON.stringify(again).includes("a later sync"));
 });
