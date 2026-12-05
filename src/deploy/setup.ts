@@ -20,7 +20,7 @@ import { personFileName, personLoginPattern, personRoles, personStore, type Pers
 import { parseWorkerConfig, readControlPlane, type WorkerConfig } from "./control-plane.ts";
 import { parseSecretsFile } from "../node-base/secrets-env.ts";
 import { DeployHttpError, jsonRequest, urlHost } from "./http.ts";
-import { digestPattern, releaseBranchPattern, tokenDigest, tsNet } from "../protocol/deploy.ts";
+import { digestPattern, releaseBranchPattern, releaseRepositoryPattern, tokenDigest, tsNet } from "../protocol/deploy.ts";
 import { readJson, saveJson } from "../node-base/json-file.ts";
 import { controlFields, listenAddress } from "../node-base/node-config.ts";
 import { isImageId } from "../ids.ts";
@@ -180,7 +180,11 @@ export function merge(existing: Json, generated: Json, changes: Change[], at = "
   return existing;
 }
 
-export interface Existing { control?: Json; controlPlane?: Json; probe?: Json; deployer?: Json; gitKey: boolean; probeKey?: boolean; probeKeySupported?: { control: boolean; probe: boolean } }
+export interface Existing {
+  control?: Json; controlPlane?: Json; probe?: Json; deployer?: Json; gitKey: boolean; probeKey?: boolean; probeKeySupported?: { control: boolean; probe: boolean };
+  /** The installer checkout's `origin`, which a new control.json and a new deployer.json name as `releaseRepository`. */
+  origin?: string;
+}
 
 export interface FileWrite {
   path: string;
@@ -376,11 +380,17 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
   }
   if (flags.dotfiles?.startsWith("https://") && !URL.canParse(flags.dotfiles)) errors.push(`--dotfiles ${flags.dotfiles}: not a valid https:// URL`);
   if (flags.releaseBranch !== undefined && !releaseBranchPattern.test(flags.releaseBranch)) errors.push(`--release-branch ${flags.releaseBranch}: not a branch name`);
+  const writesOrigin = (control === undefined && existing.control === undefined) || existing.deployer === undefined;
+  if (writesOrigin && existing.origin !== undefined && !releaseRepositoryPattern.test(existing.origin)) {
+    errors.push(`this checkout's origin is ${existing.origin}, and the install releases from it. The deployer fetches it as root with no credentials, so make it the repository's GitHub HTTPS URL with git remote set-url origin https://github.com/<owner>/<repository>.git, then rerun`);
+  }
 
   if (errors.length > 0) return { ok: false, errors };
 
   const token = typeof deployerOnDisk?.token === "string" ? deployerOnDisk.token : newToken;
   const releaseBranch = flags.releaseBranch === undefined ? {} : { releaseBranch: flags.releaseBranch };
+  // Only a new file names the origin, as with imageBuildNode: a release from before the key would refuse or ignore it.
+  const releaseRepository = existing.origin === undefined ? {} : { releaseRepository: existing.origin };
   const controlId = control?.id ?? self.id;
   const files: FileWrite[] = [];
 
@@ -396,7 +406,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
       self: { tailnetNodeId: self.id },
       nodes: [nodeEntry(self), ...addNodes.map((a) => nodeEntry(a.node))],
       // Only a new config names this machine: an existing one without it keeps building on the schema's default node.
-      ...existing.control === undefined ? { imageBuildNode: self.name } : {},
+      ...existing.control === undefined ? { imageBuildNode: self.name, ...releaseRepository } : {},
       ...shared || naming ? {} : { callers: admitted.map((d) => d.id), deployers: admitted.map((d) => d.id) },
       deployKeys: Object.fromEntries([[self.id, tokenDigest(token)], ...addNodes.map((a) => [a.node.id, a.digest])]),
       ...controlSupportsProbeKey && probeSupportsProbeKey ? { probeKeyFile: paths.controlProbeKey } : {},
@@ -433,7 +443,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
     previews: { gatewayPort: ports.gateway },
   }));
 
-  files.push(file(paths.deployer, 0o600, existing.deployer, { token, drainTimeoutMs: 300_000, healthTimeoutMs: 60_000, ...releaseBranch }, [], { token: "deployer token" }));
+  files.push(file(paths.deployer, 0o600, existing.deployer, { token, drainTimeoutMs: 300_000, healthTimeoutMs: 60_000, ...releaseBranch, ...existing.deployer === undefined ? releaseRepository : {} }, [], { token: "deployer token" }));
   return { ok: true, files };
 }
 
@@ -606,6 +616,15 @@ async function ensureControlProbeKeys(): Promise<void> {
   }
 }
 
+/** The URL of `origin` in the checkout the installer runs from, which the person owns and root reads. */
+async function checkoutOrigin(): Promise<string> {
+  const env = { PATH: process.env.PATH ?? "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+  const { stdout } = await exec("git", ["-c", `safe.directory=${repo}`, "remote", "get-url", "origin"], { cwd: repo, env }).catch((err: unknown) => {
+    throw new Error(`the install releases from this checkout's origin, which git could not read: ${(err as { stderr?: string }).stderr?.trim() || String(err)}`);
+  });
+  return stdout.trim();
+}
+
 async function write(flags: Flags): Promise<number> {
   const errors: string[] = [];
   const probeKeySupported = {
@@ -620,6 +639,7 @@ async function write(flags: Flags): Promise<number> {
     ...await readJsonFile(paths.controlPlane, errors).then((controlPlane) => controlPlane === undefined ? {} : { controlPlane }),
     ...await readJsonFile(paths.probe, errors).then((probe) => probe === undefined ? {} : { probe }),
     ...await readJsonFile(paths.deployer, errors).then((deployer) => deployer === undefined ? {} : { deployer }),
+    origin: await checkoutOrigin(),
   };
   const result = errors.length > 0 ? { ok: false as const, errors } : setup(await tailnet(), flags, existing, randomBytes(32).toString("hex"));
   if (!result.ok) {
