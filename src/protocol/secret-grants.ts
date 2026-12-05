@@ -41,6 +41,12 @@ export const chatgptTokenGrant: SecretGrant = { name: "NEXUS_CHATGPT_TOKEN", hos
 export const claudeGrantNames = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
 export const claudeGrants: readonly SecretGrant[] = claudeGrantNames.map((name) => ({ name, hosts: [anthropicApiHost] }));
 /**
+ * The sign-ins that are code, by the ID a harness's `signIn.login` names. Each is the person login of that name, which
+ * `nexus login <flow>` runs. A harness that names none signs in with a key, which `nexus login <harness>` stores.
+ */
+export const signInFlows = ["claude", "chatgpt"] as const;
+export type SignInFlow = (typeof signInFlows)[number];
+/**
  * What a pylon of a shared install is granted from its owner's logins, and what a project there can no longer grant.
  * ANTHROPIC_API_KEY is a Claude credential the node's secret file may hold, so a project cannot grant it either. Every
  * such pylon carries the chatgpt grant, so a sign-in after its start still reaches it.
