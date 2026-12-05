@@ -656,7 +656,7 @@ for (const debug of ["exec", undefined])
 			syncBuiltinESMExports();
 		});
 		await assert.rejects(run(root, { action: "start", name: "pylon-debug", boot: spec }), /spawn refused/);
-		const expected: NodeJS.ProcessEnv = { TMPDIR: scratchDirectory(root, dir) };
+		const expected: NodeJS.ProcessEnv = {};
 		for (const key of ["PATH", "HOME", "XDG_CACHE_HOME"]) if (process.env[key]) expected[key] = process.env[key];
 		if (debug !== undefined) expected.GONDOLIN_DEBUG = debug;
 		assert.deepEqual(env, expected);
