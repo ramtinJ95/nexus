@@ -128,8 +128,8 @@ export function startImageRollout(options: ImageRolloutOptions): ImageRollout {
       const id = imageIdOf(recipe);
       if (id === operation.image) return { kind: "build-image", image: id, recipe };
       return options.agentSetupFile === undefined
-        ? `the recipe changed since the build was asked for: the control plane now runs another release, whose recipe is ${id}`
-        : `the recipe changed since the build was asked for, to ${id} (the control plane may run another release, or external manifest ${options.agentSetupFile} changed)`;
+        ? `the recipe changed since the build was asked for, to ${id} (the control plane may run another release, or control.json's imagePins changed)`
+        : `the recipe changed since the build was asked for, to ${id} (the control plane may run another release, control.json's imagePins changed, or external manifest ${options.agentSetupFile} changed)`;
     }
     return fetchJob(operation.image, node) ?? "no online node holds it";
   }
