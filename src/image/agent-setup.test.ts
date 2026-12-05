@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, copyFile, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
@@ -694,6 +694,31 @@ esac
   assert.deepEqual(Object.keys(settings), ["hooks"], "settings.json is created with only Nexus's hooks");
   const installed = Object.entries(settings.hooks).flatMap(([hook, entries]) => entries.flatMap((entry) => entry.hooks.map((h) => `${hook} ${h.command}`)));
   assert.deepEqual(installed, claudeHooks.map(([hook, kind]) => `${hook} /usr/local/bin/nexus-claude-hook ${kind}`));
+});
+
+test("the plugins Claude Code ships with are no part of the installed layout, and any other unlisted plugin still fails the check", async (t) => {
+  const root = await tempDir("agent-setup-builtin-", t);
+  const setup = join(root, "setup");
+  await mkdir(setup);
+  for (const file of ["install.ts", "manifest.ts"]) await copyFile(join(pylonRecipeDir, "agent-setup", file), join(setup, file));
+  const home = join(root, "home");
+  await mkdir(home, { recursive: true });
+  await mkdir(join(root, "bin"));
+  const builtin = { id: "cc-plugin-verbs@builtin", version: "unknown", scope: "user", enabled: true };
+  const stray = { id: "stray@somewhere", version: "1.0.0", scope: "user", enabled: true };
+  const empty = JSON.stringify({ plugins: [], claudeSkills: [], piSkills: [], piExtensions: [], piPackages: [], shepherdrProfiles: [] });
+  const checkWith = async (listed: unknown[]) => {
+    await writeFile(join(root, "bin", "claude"), `#!/bin/sh\necho '${JSON.stringify(listed)}'\n`);
+    await writeFile(join(root, "bin", "pi"), `#!/bin/sh\necho "No API key found"\n`);
+    for (const tool of ["claude", "pi"]) await chmod(join(root, "bin", tool), 0o755);
+    return spawnSync(process.execPath, [join(setup, "install.ts"), "check", empty], { env: { ...process.env, HOME: home, PATH: `${join(root, "bin")}:${process.env.PATH}` }, encoding: "utf8" });
+  };
+  const shipped = await checkWith([builtin]);
+  assert.equal(shipped.stdout, "ok\n");
+  assert.equal(shipped.status, 0);
+  const other = await checkWith([builtin, stray]);
+  assert.equal(other.stdout, "unexpected Claude plugin stray@somewhere 1.0.0 enabled\n");
+  assert.equal(other.status, 1);
 });
 
 test("agent-setup CLI flags accept --out alongside --dry-run and --leave-out and refuse an empty --out", () => {
