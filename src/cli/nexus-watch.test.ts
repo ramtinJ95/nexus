@@ -22,6 +22,9 @@ function watchLines(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: 
   return jsonLines(t, s, ["watch", ...args, "--json", "--interval", String(interval)]);
 }
 
+/** How long a wait for a line of output takes to fail. It only ends a hang: a loaded suite can take seconds over what takes milliseconds alone. */
+const hangMs = 60_000;
+
 /** The JSON lines a run of the CLI prints, one at a time, or its text lines with `parse` as given. */
 function jsonLines(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: readonly string[], parse: (line: string) => any = JSON.parse) {
   const child = spawn(process.execPath, [cli, ...args], { env: s.env() });
@@ -29,21 +32,31 @@ function jsonLines(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: r
   let stderr = "";
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  /**
+   * The lines up to and with the first that `wanted` takes, or with `wanted` null every line until the output ends.
+   * A wait that misses its line fails naming `what` it waited for.
+   */
+  async function upTo(what: string, wanted: ((line: any) => boolean) | null): Promise<any[]> {
+    const timeout = AbortSignal.timeout(hangMs);
+    const raw: string[] = [];
+    const read: any[] = [];
+    const missed = (how: string) => `${args[0]} ${how}. It printed meanwhile:\n${raw.join("\n")}\nstderr: ${stderr}`;
+    for (;;) {
+      const line = await Promise.race([lines.next(), once(timeout, "abort").then(() => assert.fail(missed(`printed no ${what} within ${hangMs / 1000} s`)))]);
+      if (line.done) {
+        assert.ok(wanted === null, missed(`ended before it printed ${what}`));
+        return read;
+      }
+      raw.push(line.value);
+      read.push(parse(line.value));
+      if (wanted?.(read.at(-1)) === true) return read;
+    }
+  }
   return {
     child,
-    async next(): Promise<any> {
-      // The deadline only ends a hang: a loaded suite can take seconds over what takes milliseconds alone.
-      const timeout = AbortSignal.timeout(60_000);
-      const line = await Promise.race([lines.next(), once(timeout, "abort").then(() => assert.fail(`no line from ${args[0]}. stderr: ${stderr}`))]);
-      assert.ok(!line.done, `${args[0]} ended early. stderr: ${stderr}`);
-      return parse(line.value);
-    },
-    /** Every line left until the output ends. */
-    async rest(): Promise<any[]> {
-      const left = [];
-      for (let line = await lines.next(); !line.done; line = await lines.next()) left.push(parse(line.value));
-      return left;
-    },
+    next: async (what = "line"): Promise<any> => (await upTo(what, () => true))[0],
+    upTo: (what: string, wanted: (line: any) => boolean) => upTo(what, wanted),
+    rest: (what: string) => upTo(what, null),
   };
 }
 
@@ -227,8 +240,9 @@ test("watch opens a dropped stream again, reports the outage once, and prints th
   const tried = s.proxy.connects.length;
   await until("the watch retried a few times", () => s.proxy.connects.length >= tried + 6);
   await restart();
-  let back = await watch.next();
-  for (; back.type === "error"; back = await watch.next()) errors.push(back);
+  const since = await watch.upTo("state after the outage", (line) => line.type !== "error");
+  errors.push(...since.slice(0, -1));
+  const back = since.at(-1);
   assert.ok(errors.every((e) => e.type === "error" && e.kind === "unreachable"), JSON.stringify(errors));
   assert.equal(new Set(errors.map((e) => e.message)).size, errors.length, "each message is reported once, whichever source failed with it");
   assert.deepEqual(back, state, "the state again says the control plane is back");
@@ -270,11 +284,11 @@ test("watch follows a Claude worker's transcript: the entries whole, then each n
   c.report("session.turn-ended");
   const texts: string[] = [];
   let idle = false;
-  while (texts.length < 4 || !idle) {
-    const line = await watch.next();
+  await watch.upTo("fourth entry and the idle state", (line) => {
     if (line.type === "claude-entry") texts.push(line.text);
     idle ||= line.type === "state" && line.run === "idle";
-  }
+    return texts.length >= 4 && idle;
+  });
   assert.deepEqual(texts, ["[tool error] wc: hello.py: No such file", "There is no hello.py.", "[pull request] Opened pull request #7: https://github.com/octocat/Spoon-Knife/pull/7", ""],
     "a pull request Claude Code names again prints nothing the second time");
 
@@ -282,14 +296,12 @@ test("watch follows a Claude worker's transcript: the entries whole, then each n
   await restart();
   await appendFile(c.transcript, jsonl({ ...claudeRecords.reply, timestamp: at(7), message: { model: "claude-opus-5-5", content: [{ type: "text", text: "Done." }] } }));
   c.report("session.turn-ended");
-  let line = await watch.next();
-  for (; line.type !== "claude-entry"; line = await watch.next()) assert.notEqual(line.type, "claude-reset", "a reconnect prints no entry again");
-  assert.equal(line.text, "Done.", "only the entry Claude wrote since");
+  const since = await watch.upTo("entry Claude wrote since", (line) => line.type === "claude-entry");
+  assert.ok(!since.some((line) => line.type === "claude-reset"), "a reconnect prints no entry again");
+  assert.equal(since.at(-1).text, "Done.", "only the entry Claude wrote since");
 
   await s.json(["delete", c.thread.id]);
-  for (let line = await watch.next(); ; line = await watch.next()) {
-    if (line.type === "state" && line.status === "deleted") break;
-  }
+  await watch.upTo("deleted state", (line) => line.type === "state" && line.status === "deleted");
   assert.deepEqual(await exited, [0, null]);
 });
 
@@ -311,11 +323,9 @@ test("watch prints one new entry past the kept 3,000 of a Claude transcript, acr
   const first = await watch.next();
   assert.deepEqual([first.type, first.entries.length, first.dropped], ["claude-reset", 3000, 0]);
   const next = async (what: string) => {
-    for (;;) {
-      const line = await watch.next();
-      assert.notEqual(line.type, "claude-reset", what);
-      if (line.type === "claude-entry") return line.entry;
-    }
+    const since = await watch.upTo("new entry", (line) => line.type === "claude-entry");
+    assert.ok(!since.some((line) => line.type === "claude-reset"), what);
+    return since.at(-1).entry;
   };
 
   read([prompt(3000)]);
@@ -333,15 +343,12 @@ test("watch prints one new entry past the kept 3,000 of a Claude transcript, acr
 test("watch's text says a Claude transcript was replaced only when it printed some of it, not when the worker's first session starts", async (t) => {
   const s = await setup(t);
   const c = await claudeWatched(t, s, false);
-  const child = spawn(process.execPath, [cli, "watch", c.thread.id, "--interval", "50"], { env: s.env() });
-  t.after(() => { child.kill(); });
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  assert.equal((await lines.next()).value, "-- active, pylon running");
+  const watch = jsonLines(t, s, ["watch", c.thread.id, "--interval", "50"], (line) => line);
+  assert.equal(await watch.next(), "-- active, pylon running");
   await writeFile(c.transcript, jsonl(claudeRecords.prompt));
   claudeWorkerAt(s.registry, c.thread.id, "started", { session: "s1" });
   c.report("session.turn-started");
-  const printed: string[] = [];
-  while (!printed.includes("> Count the lines of hello.py")) printed.push((await lines.next()).value as string);
+  const printed = await watch.upTo("line > Count the lines of hello.py", (line) => line === "> Count the lines of hello.py");
   assert.ok(!printed.some((line) => line.includes("replaced")), printed.join("\n"));
 });
 
@@ -369,10 +376,7 @@ test("a bare thread has no conversation to print, send to or watch", async (t) =
   const printed = [await watch.next()];
   const exited = once(watch.child, "exit");
   await s.json(["delete", bare.id]);
-  for (let line = await watch.next(); ; line = await watch.next()) {
-    printed.push(line);
-    if (line.type === "state" && line.status === "deleted") break;
-  }
+  printed.push(...await watch.upTo("deleted state", (line) => line.type === "state" && line.status === "deleted"));
   assert.deepEqual((await exited)[0], 0);
   assert.deepEqual(printed.map((l) => `${l.type} ${l.status ?? ""}`), ["reset ", "state active", "live ", "state deleted"], "a bare thread's watch prints its state and an empty conversation, and ends once it is deleted");
 });
@@ -419,9 +423,9 @@ test("send --watch --json prints the send's reply as one line, then the watch st
 
   s.fake.transcript(thread.id).docs["pi.live"] = streaming("Counting");
   s.fake.commit(thread.id);
-  for (let line = await next(); line.type !== "state" || line.run !== "working"; line = await next());
+  await sending.upTo("working state", (line) => line.type === "state" && line.run === "working");
   answered(s, thread.id, "hello.py has 3 lines.");
-  for (let line = await next(); line.type !== "entry"; line = await next());
+  await sending.upTo("answer's entry", (line) => line.type === "entry");
   s.registry.threads.recordReply(thread.id, Date.UTC(2026, 10, 9));
   assert.deepEqual(await exited, [0, null]);
 });
@@ -443,7 +447,7 @@ test("send --watch prints the run from the sent message on, though the reply cam
 test("watch --until-idle exits 10 when the run parks, 12 when the thread asks the person, and 11 when the worker fails", async (t) => {
   const s = await setup(t);
   const firstState = async (watch: ReturnType<typeof watchLines>) => {
-    for (let line = await watch.next(); line.type !== "state"; line = await watch.next());
+    await watch.upTo("first state", (line) => line.type === "state");
   };
 
   const parks: Thread = await s.json(["start", "--project", "acme", "--message", "hi"]);
@@ -525,18 +529,17 @@ async function claudeTurn(t: TestContext, s: Awaited<ReturnType<typeof setup>>, 
   before(c.thread.id);
   const watch = watchLines(t, s, [c.thread.id, "--until-idle"]);
   const exited = once(watch.child, "exit");
-  for (let line = await watch.next(); line.type !== "live"; line = await watch.next());
+  await watch.upTo("first live event", (line) => line.type === "live");
   c.report("session.turn-started", Date.parse(at(2)));
-  for (let line = await watch.next(); line.type !== "state" || line.run !== "working"; line = await watch.next());
+  await watch.upTo("working state", (line) => line.type === "state" && line.run === "working");
 
   const release = c.holdReads();
   await appendFile(c.transcript, jsonl(...records));
   c.report("session.turn-ended", Date.parse(at(4)));
-  const lines = [];
-  for (let line = await watch.next(); line.type !== "state" || line.run !== "idle"; line = await watch.next()) lines.push(line);
+  const lines = await watch.upTo("idle state", (line) => line.type === "state" && line.run === "idle");
   release();
   await then(c);
-  lines.push(...await watch.rest());
+  lines.push(...await watch.rest("rest of the run and the end of the output"));
   return { texts: lines.flatMap((l) => l.type === "claude-entry" && l.text !== "" ? [l.text] : []), code: (await exited)[0] };
 }
 
@@ -569,20 +572,15 @@ async function claudeDeath(t: TestContext, s: Awaited<ReturnType<typeof setup>>,
   const watch = jsonLines(t, s, ["watch", c.thread.id, "--until-idle", "--interval", "50"], (line) => line);
   const exited = once(watch.child, "exit");
   const printed: string[] = [];
-  const upTo = async (wanted: (line: string) => boolean) => {
-    for (let line = await watch.next(); ; line = await watch.next()) {
-      printed.push(line);
-      if (wanted(line)) return;
-    }
-  };
-  await upTo((line) => line.includes("pylon running"));
+  const upTo = async (what: string, wanted: (line: string) => boolean) => { printed.push(...await watch.upTo(what, wanted)); };
+  await upTo("line with pylon running", (line) => line.includes("pylon running"));
   c.report("session.turn-started", Date.parse(at(2)));
-  await upTo((line) => line.endsWith("agent working"));
+  await upTo("line ending agent working", (line) => line.endsWith("agent working"));
   await appendFile(c.transcript, jsonl(modelError));
   c.report("session.turn-ended", Date.parse(at(4)));
-  await upTo((line) => line.startsWith("-- Its turn died:") && line.endsWith("Waiting for Nexus to resume it"));
+  await upTo("line -- Its turn died: ... Waiting for Nexus to resume it", (line) => line.startsWith("-- Its turn died:") && line.endsWith("Waiting for Nexus to resume it"));
   await act(c);
-  printed.push(...await watch.rest());
+  printed.push(...await watch.rest("line that ends the wait, and the end of the output"));
   return { printed, code: (await exited)[0] };
 }
 
@@ -643,13 +641,13 @@ test("watch --until-idle prints a pi reply whose commits its stream missed befor
   const thread: Thread = await s.json(["start", "--project", "acme", "--message", "hi"]);
   const watch = watchLines(t, s, [thread.id, "--until-idle"]);
   const exited = once(watch.child, "exit");
-  for (let line = await watch.next(); line.type !== "live"; line = await watch.next());
+  await watch.upTo("first live event", (line) => line.type === "live");
   s.fake.holdCommits();
   s.fake.transcript(thread.id).docs["pi.live"] = streaming("Counting");
   s.fake.commit(thread.id);
   answered(s, thread.id, "hello.py has 3 lines.");
   s.registry.threads.recordReply(thread.id, Date.UTC(2026, 10, 9));
-  const entries = (await watch.rest()).filter((l) => l.type === "entry").map((l) => l.text);
+  const entries = (await watch.rest("reply's entry and the end of the output")).filter((l) => l.type === "entry").map((l) => l.text);
   assert.deepEqual(entries, ["hello.py has 3 lines."]);
   assert.deepEqual(await exited, [0, null]);
 });
