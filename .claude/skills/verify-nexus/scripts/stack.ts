@@ -27,6 +27,9 @@
  * With NEXUS_VERIFY_IDLE=<seconds>, an idle pylon pauses after that many seconds without its agent or its person, in place
  * of the control plane's 5 and 20 minutes, so a check that needs a paused pylon does not wait 20 minutes for one.
  *
+ * With NEXUS_VERIFY_HARNESSES=<json>, control.json's `harnesses` is that JSON. SIGUSR1 restarts the probe on a new
+ * Docker backend, as a probe restart on a node does, while the pylons run on.
+ *
  * Everything Docker holds for the run carries the label nexus.verify=<run>. The process writes <runDir>/state.json
  * once a thread can be started, and closes the probe and the control plane on SIGTERM or SIGINT. Containers
  * outlive it, as pylons outlive a probe. `verify-nexus down` removes them.
@@ -52,6 +55,7 @@ import type { CredentialStore } from "@earendil-works/pi-ai";
 import type { GitIdentity } from "../../../../src/protocol/spawn.ts";
 import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/probe/fake-tailscale.ts";
 import { startProbe } from "../../../../src/probe/server.ts";
+import { harnessDefinitionsSchema } from "../../../../src/protocol/agent-kinds.ts";
 import type { ImageId, NodeName, Person, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../../../src/ids.ts";
 import { operator } from "../../../../src/control/people.ts";
 import { defaultReleaseBranch, defaultReleaseRepository } from "../../../../src/protocol/deploy.ts";
@@ -389,7 +393,7 @@ for (const [listen, answer] of [[ports.bob, tailnet.bob], [ports.node, tailnet.n
 }
 const serve = fakeTailscale();
 
-const probe = await startProbe({
+const startStackProbe = () => startProbe({
   node, host: "127.0.0.1", port: ports.probe,
   auth: { controlPlane: controlPlaneId, peers: [] },
   whois: async () => controlPlaneId,
@@ -398,8 +402,14 @@ const probe = await startProbe({
   log: (message) => log(`probe: ${message}`),
   previews: { gatewayPort: ports.gateway, routesFile: join(runDir, "preview-routes.json"), tailscale: serve.cli, get: viaGateway(() => `http://127.0.0.1:${ports.gateway}`).get },
 });
+let probe = await startStackProbe();
 closers.push(() => probe.close());
 log(`probe ${node} on 127.0.0.1:${probe.port}, boot ${probe.bootId}`);
+process.on("SIGUSR1", () => void (async () => {
+  await probe.close();
+  probe = await startStackProbe();
+  log(`probe: restarted, boot ${probe.bootId}`);
+})().catch((err: unknown) => log(`probe: the restart failed: ${(err as Error).stack}`)));
 
 // The Docker image, current. A rollout needs a deployer, and the stack lists none.
 const manifest: ImageManifest = {
@@ -458,6 +468,7 @@ const startStackControlPlane = async (people: Record<string, PersonEntry>) => st
   previewPorts: { first: 10200, last: 10299 },
   resumeAfterUsageLimit: false,
   ...guideFile !== undefined && { guideFile },
+  ...process.env.NEXUS_VERIFY_HARNESSES !== undefined && { harnesses: harnessDefinitionsSchema.parse(JSON.parse(process.env.NEXUS_VERIFY_HARNESSES)) },
 }, scriptedModels(), {
   githubIdentity: verifyGithubIdentity,
   // With NEXUS_VERIFY_CHATGPT=real, a sign-in and its refresh go to OpenAI, for an operator with a real account.
