@@ -55,7 +55,8 @@ import { deadTurnResumer } from "./resume.ts";
 import { usageCounter } from "./usage-counter.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { startImageRollout } from "./image-rollout.ts";
-import { loadImageRecipe } from "../image/recipe.ts";
+import { loadImageRecipe, releasePins } from "../image/recipe.ts";
+import { imagePinsSchema } from "../protocol/images.ts";
 import { runningCommit } from "../deploy/health.ts";
 import { chatgptTokenHandoff } from "./chatgpt-token.ts";
 import { ownerLogins } from "./owner-logins.ts";
@@ -136,6 +137,7 @@ const configSchema = z.strictObject({
     .default(defaultPreviewPorts),
   /** Type "continue" into a Claude worker that stopped on its usage limit, once the limit resets. Off unless set. */
   resumeAfterUsageLimit: z.boolean().default(false),
+  imagePins: imagePinsSchema.optional(),
   /** External agent-setup manifest file read in place of images/pylon/agent-setup/manifest.json on image builds. */
   agentSetupFile: absolutePath.optional(),
 });
@@ -298,7 +300,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const harness = gateTurns(rawHarness, gate);
   const images = services.start(startImageRollout({
     registry, probes: probeMap, buildNode: config.imageBuildNode,
-    recipe: () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile }),
+    recipe: () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile, imagePins: config.imagePins }),
     agentSetupFile: config.agentSetupFile,
     release: runningCommit,
   }));
@@ -354,6 +356,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners: bundles }) });
   const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, people, setups, log }) });
   const startedAt = Date.now();
+  const pins = { release: await releasePins(), overrides: config.imagePins ?? {} };
   const loopDelay = services.start(loopWatch());
   const doctor = () => runDoctor({
     registry, self: config.self.tailnetNodeId, startedAt, loop: loopDelay.late,
@@ -363,6 +366,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     certificate: async () => config.https ? servedCertificate(config.listen.host === "0.0.0.0" ? "127.0.0.1" : config.listen.host === "::" ? "::1" : config.listen.host, ports.dashboard, config.https.hostname) : { kind: "none" },
     githubToken: async () => github === null ? { kind: "none" } : github.token(),
     tailnet: async () => parseTailscaleStatus(await localApiStatus(tailscaled)),
+    pins,
   });
   // An archived disk kept for its usage goes once a backup that began after its read verified.
   services.start({ everyMs: 60_000, poll: () => readBackupStatus(backupStatusFile).then((s) => {

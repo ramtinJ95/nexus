@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentSetupManifest, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import { compare } from "../util/compare.ts";
-import { buildPinsSchema, type BuildPins, type ImageRecipe } from "../protocol/images.ts";
+import { buildPinsSchema, type BuildPins, type ImagePins, type ImageRecipe } from "../protocol/images.ts";
 
 export const pylonRecipeDir = fileURLToPath(new URL("../../images/pylon/", import.meta.url));
 
@@ -40,6 +40,8 @@ export const recipePaths = [
 export interface LoadImageRecipeOptions {
   /** Replaces agent-setup/manifest.json in the recipe with this file outside the repository. */
   agentSetupFile?: string | undefined;
+  /** Replaces these pins of pins.json. */
+  imagePins?: ImagePins | undefined;
 }
 
 /** External agent-setup manifest could not be read or failed validation. */
@@ -75,13 +77,18 @@ async function readAgentSetupFile(file: string): Promise<string> {
   return content;
 }
 
-/** `paths` under `dir` sorted by path, each executable when its owner may execute it, as git checks it out, and pins.json parsed. */
+/** pins.json as this release ships it. */
+export async function releasePins(dir: string = pylonRecipeDir): Promise<BuildPins> {
+  return buildPinsSchema.parse(JSON.parse(await readFile(join(dir, "pins.json"), "utf8")));
+}
+
+/** `paths` under `dir` sorted by path, each executable when its owner may execute it, as git checks it out, and pins.json parsed with `imagePins` over it. */
 export async function loadImageRecipe(
   dir: string = pylonRecipeDir,
   paths: readonly string[] = recipePaths,
   options: LoadImageRecipeOptions = {},
 ): Promise<ImageRecipe & { pins: BuildPins }> {
-  const { agentSetupFile } = options;
+  const { agentSetupFile, imagePins } = options;
   if (agentSetupFile !== undefined && !paths.includes(agentSetupManifest)) {
     throw new Error(`agent setup manifest ${agentSetupFile} cannot replace ${agentSetupManifest}: recipe paths omit it`);
   }
@@ -96,5 +103,5 @@ export async function loadImageRecipe(
     files.push({ path, mode: ((await stat(from)).mode & 0o100) === 0 ? 0o644 : 0o755, content: await readFile(from, "utf8") });
   }
   files.sort((a, b) => compare(a.path, b.path));
-  return { files, pins: buildPinsSchema.parse(JSON.parse(await readFile(join(dir, "pins.json"), "utf8"))) };
+  return { files, pins: buildPinsSchema.parse({ ...JSON.parse(await readFile(join(dir, "pins.json"), "utf8")), ...imagePins }) };
 }

@@ -37,14 +37,14 @@ Global flags work before or after any command name. Precedence per setting is Fl
 - `nexus unpreview <thread> <port>` — unpublishes a linked port (waking; declared/ad-hoc service previews require editing their declaration).
 
 ### Sessions, Attach & Exec
-- `nexus session open <thread> [--harness claude-code|pi|shell] [--title T]` — opens a Herdr Core terminal in the checkout (default `claude-code`; waits up to 120s; waking).
+- `nexus session open <thread> [--harness claude-code|pi|codex|shell] [--title T]` — opens a Herdr Core terminal in the checkout (default `claude-code`; waits up to 120s; waking).
 - `nexus session close <thread> <terminal|id>` — closes a running terminal or clears a failed session record.
 - `nexus attach <thread>` — interactive WebSocket terminal to the pylon's Herdr Core (human-gated TTY; waking).
 - `nexus exec <thread> <line>` — pipes stdin/stdout to `sh -c <line>` in a running pylon and exits with its code (`<line>` is one argument).
 
 ### Starting, Messaging & Lifecycle
 - `nexus start [--project P] [--title T] [--message M | --message-file PATH|- | --claude PROMPT | --claude-file PATH|- [--model ID]] [--node N|auto] [--branch B] [--commit C] [--cpus n] [--memory GiB] [--disk GiB] [--after THREAD[,THREAD...]] [--request-id ID] [--plan] [--watch [--interval MS]]`
-  - `--claude` defaults to `claude-opus-5-5` (Fable models are rejected) and prefixes `/poteto-mode` when absent.
+  - `--claude` runs `claude-opus-5-5` unless `--model` names another (Fable models are rejected). It puts the owner's first-prompt prefix, set with `nexus setup sync --claude-prefix`, in front of the prompt when one is set and the prompt does not already start with it.
   - `--plan` creates a harness planning thread (pair with `--message`, standalone without `--claude` or `--after`).
   - `--after` queues start until predecessors' PRs merge (standalone without `--watch`).
   - `--request-id` makes retries idempotent.

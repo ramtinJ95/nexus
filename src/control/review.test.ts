@@ -20,7 +20,7 @@ import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { ChangedFile, LabelResult, MergeResult, PrSnapshot } from "./github.ts";
 import type { AutomatedMessage } from "./inbox.ts";
 import { holdRule, personOnly, remedyOf, waivedName, type Hold, type HoldCode } from "./holds.ts";
-import { reservedNames } from "../contract/reserved.ts";
+import { reservedCases, reservedNames } from "../contract/reserved.ts";
 import { carryWaiver, headHolds, holdsAt, landPress, secondReviewRule } from "./policy.ts";
 import { landing } from "./dashboard/cards.ts";
 import { checkBeside, liveNote, phaseNote, reviewSaid, roundNote } from "./wording.ts";
@@ -49,6 +49,9 @@ import { desiredPhase, idlePolicy } from "./reconcile.ts";
 import type { CheckState } from "./gate.ts";
 import type { Start, StartRequest } from "./start-request.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
+import { releasePins } from "../image/recipe.ts";
+
+const pins = { release: await releasePins(), overrides: {} };
 
 /** The lines the API words a review in. */
 const reviewSaidText = (r: Review) => reviewSaid(r).join("\n");
@@ -403,6 +406,23 @@ test("a Claude builder's PR gets a harness reviewer, and findings, fixes and new
   assert.deepEqual(f.registry.threads.events("0", { kinds: ["review.changed"] }).map((e) => [(e.payload.phase as { kind: string }).kind, e.payload.round]),
     [["reviewing", 1], ["fixing", 1], ["reviewing", 2], ["checking", 2], ["approved", 2]]);
   assert.equal(f.registry.threads.thread(f.builder)!.lastHumanActivityAt, 1, "nothing in the loop is human activity");
+});
+
+test("both reviewers of another repository are told of five reserved cases, and of Nexus's own of all eight", async (t) => {
+  const nexusOnly = ["tailnet", "image-rebuild", "cli-breaking"] as const;
+  for (const repo of ["ramtinJ95/nexus", "verify/spoon"]) {
+    const f = fixture(t, { repo, secondReview: { always: true }, secrets: claudeToken });
+    const loop = f.loop();
+    await loop.start(f.builder, { land: null });
+    await loop.poll();
+    const second = f.review().second;
+    assert.equal(second?.kind, "claude");
+    for (const asked of [f.review().asked, second.asked]) {
+      const told = reservedCases.filter((c) => asked.includes(reservedNames[c]) && asked.includes(`"${c}"`));
+      assert.deepEqual(told, repo === "verify/spoon" ? reservedCases.filter((c) => !nexusOnly.includes(c as never)) : reservedCases, `${repo}'s reviewer names each case and offers its ID`);
+      assert.equal(asked.includes("A pylon image rebuild is"), repo !== "verify/spoon");
+    }
+  }
 });
 
 test("whether a node needs a held builder's room back is asked without reading every pylon the node ever had", async (t) => {
@@ -5988,7 +6008,7 @@ const github8 = (f: ReturnType<typeof fixture>, over: Partial<PrSnapshot["pr"]>,
   f.others.set(8, { ...s, pr: { ...s.pr, ...over }, detail: { ...s.detail, head } });
 };
 const doctorOf = (f: ReturnType<typeof fixture>) => runDoctor({
-  registry: f.registry, self, clock: () => f.now, startedAt: f.now, loop: () => ({ slowest: { overMs: 60_000, p99Ms: 3, maxMs: 40, busy: 0.05 }, minutes: 5 }),
+  registry: f.registry, self, clock: () => f.now, startedAt: f.now, pins, loop: () => ({ slowest: { overMs: 60_000, p99Ms: 3, maxMs: 40, busy: 0.05 }, minutes: 5 }),
   backupStatus: async () => "missing", login: async () => ({ provider: "openai", modelId: "gpt-6-astra", credential: null, offered: [], refresh: { ok: true } }),
   certificate: async () => ({ kind: "none" }), githubToken: async () => ({ kind: "none" }),
   tailnet: async () => parseTailscaleStatus(JSON.stringify({ Self: null, Peer: {} })),
