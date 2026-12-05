@@ -104,7 +104,6 @@ export const takesOf = ({ session }: HarnessDefinition) =>
 export type HarnessId = string;
 export const harnessIdPattern = /^[a-z][a-z0-9-]{0,39}$/;
 export const isHarness = (id: HarnessId): id is SessionHarness => Object.hasOwn(harnesses, id);
-/** Why `id` is refused, naming the harnesses there are. */
 export const unknownHarness = (id: HarnessId) => `no harness is named ${JSON.stringify(id)}. The harnesses are ${harnessIds.join(", ")}`;
 
 /** The definition an observation or a stored row names, which can be one this build does not know, as a newer probe's. */

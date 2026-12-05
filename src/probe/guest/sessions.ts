@@ -36,7 +36,6 @@ const agentStartTimeoutMs = 30_000;
 /** What ~/.nexus/sessions.json holds for each session. The checkpoint carries the file. */
 export interface SessionRecord {
   terminal: string;
-  /** One this pylon has no definition of lists as it is, and no wake starts it. */
   harness: HarnessId;
   title: string;
   cwd: string;
@@ -618,7 +617,6 @@ export async function relaunchSessions(guest: Guest, lock: ClaudeSessionLock): P
   return lock(records.flatMap((r) => launcherFor(r.harness)?.oneTerminal && r.harnessSessionId !== null ? [r.harnessSessionId] : []), () => relaunch(guest, file, records));
 }
 
-/** The launcher of a recorded harness. A shell has none, and neither has a harness this pylon has no definition of. */
 const launcherFor = (harness: HarnessId): Launcher | null => isHarness(harness) ? launchers[harness] : null;
 
 /** Runs `work` while no other work holds any of `claudeSessions`, and holds them until it settles. */

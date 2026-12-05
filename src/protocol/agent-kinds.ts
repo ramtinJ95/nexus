@@ -15,7 +15,6 @@ export const claudeSessionId = /^[A-Za-z0-9-]{1,200}$/;
  */
 export const maxOpenPromptChars = 131_072;
 
-/** A harness ID by its pattern. Whether a definition has it is checked where the definitions are. */
 export const harnessIdSchema = z.string().regex(harnessIdPattern, "expected a harness ID: lowercase letters, digits and hyphens, starting with a letter");
 
 /**

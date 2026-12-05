@@ -133,7 +133,6 @@ const openSessionSchema = z.looseObject({
   kind: z.literal("open-session"), title: nonEmpty, harness: harnessIdSchema,
   resume: nonEmpty.exactOptional(), prompt: nonEmpty.max(maxOpenPromptChars).exactOptional(), model: nonEmpty.max(200).exactOptional(),
 });
-/** Names each open-session field `harness` does not take, and why, as a parse names a field. */
 function untaken(harness: SessionHarness, sent: z.infer<typeof openSessionSchema>): string[] {
   const takes = takesOf(harnesses[harness]);
   const onlyFor = (field: "prompt" | "model") =>
@@ -174,8 +173,8 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
 ]) satisfies z.ZodType<Exclude<PylonCommand, { kind: "open-session" }> | z.infer<typeof openSessionSchema>>;
 
 /**
- * The probe's side of POST /v1/pylons/{id}/commands. Throws with a message for a 400, as for a session of a harness
- * the pylon has no definition of. A pylon that is not running gets a 409, which the client reports as not-running.
+ * The probe's side of POST /v1/pylons/{id}/commands. Throws with a message for a 400. A pylon that is
+ * not running gets a 409, which the client reports as not-running.
  */
 export function parsePylonCommand(body: string): PylonCommand {
   const command = parseJson(asSent(pylonCommandSchema), body, "command");
