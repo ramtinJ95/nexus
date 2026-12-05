@@ -127,16 +127,16 @@ test("continuing after a usage limit is off unless the config turns it on", () =
   assert.throws(() => parseConfig(JSON.stringify({ ...config, resumeAfterUsageLimit: "yes" })), /invalid control plane config/);
 });
 
-test("the image build node defaults to infra-testbench even when it is not a node, and one given must be a configured node", () => {
+test("the image build node defaults to the node self names, and one given must be a configured node", () => {
   const config = JSON.parse(example);
-  assert.equal(parseConfig(example).imageBuildNode, "infra-testbench");
-  const elsewhere = config.nodes.filter((n: { name: string }) => n.name !== "infra-testbench");
-  const parsed = parseConfig(JSON.stringify({ ...config, nodes: elsewhere }));
-  assert.equal(parsed.imageBuildNode, "infra-testbench");
+  const [control, peer] = config.nodes;
+  const parsed = parseConfig(JSON.stringify({ ...config, nodes: [peer, control] }));
+  assert.equal(parsed.imageBuildNode, "rj-firebat");
   assert.deepEqual(parseConfig(JSON.stringify(parsed)), parsed, "a parsed config reads back as itself");
-  const node = config.nodes[0].name;
-  assert.equal(parseConfig(JSON.stringify({ ...config, imageBuildNode: node })).imageBuildNode, node);
+  assert.equal(parseConfig(JSON.stringify({ ...config, imageBuildNode: "infra-testbench" })).imageBuildNode, "infra-testbench");
   assert.throws(() => parseConfig(JSON.stringify({ ...config, imageBuildNode: "elsewhere" })), /imageBuildNode elsewhere is not one of the nodes/);
+  assert.throws(() => parseConfig(JSON.stringify({ ...config, nodes: [peer] })), /imageBuildNode is required when self is not one of the nodes/);
+  assert.equal(parseConfig(JSON.stringify({ ...config, nodes: [peer], imageBuildNode: "infra-testbench" })).imageBuildNode, "infra-testbench");
 });
 
 /** A control plane as `main` starts it, on loopback, with a fake tailscaled and a fake probe for each node it follows. */
@@ -156,8 +156,8 @@ async function controlPlaneOf(t: import("node:test").TestContext, config: Record
 
   const followed: [string, string, string][] = [];
   const peers = new Map<string, readonly string[]>();
-  /** Each node whose deployer the control plane woke, with when. */
-  const wakes: [string, number][] = [];
+  /** Each node whose deployer the control plane woke. */
+  const wakes: string[] = [];
   /** Each pylon whose git the control plane asked its probe to read again. */
   const gitReads: string[] = [];
   const probe = (node: { name: NodeName; tailnetHost: string; tailnetNodeId: TailnetNodeId }): ProbeClient => {
@@ -167,7 +167,7 @@ async function controlPlaneOf(t: import("node:test").TestContext, config: Record
       node: node.name, submit: unused, job: unused, command: unused, stream: unused, manifest: unused, putSecret: unused, putPylonSecret: unused, dropPylonSecrets: unused, putBundle: unused, health: options.health ?? unused,
       // The probe has nothing to clean up.
       artifactUsage: async () => ({ artifacts: [] }), dropArtifacts: unused,
-      async wakeDeployer() { wakes.push([node.name, Date.now()]); },
+      async wakeDeployer() { wakes.push(node.name); },
       // Older than any snapshot the fake sends, so the read waits for none.
       async readGit(pylonId) { gitReads.push(pylonId); return "2000-01-01T00:00:00.000Z"; },
       async putPeers(list) {
@@ -234,19 +234,15 @@ test("a registry and control.json from before join tokens come up with the same 
 test("a new desired release wakes every node's deployer within seconds, and so does the control role healthy at it", async (t) => {
   const plane = await controlPlaneOf(t, today);
   const commit = "c".repeat(40);
-  const asked = Date.now();
   assert.equal((await plane.call("nLaptopCNTRL", "PUT", "/v1/release", { commit })).status, 200);
-  await until("both deployers are woken", () => plane.wakes.length === 2, 10_000);
-  assert.deepEqual(plane.wakes.map(([node]) => node).sort(), ["infra-testbench", "rj-firebat"]);
-  assert.ok(Math.max(...plane.wakes.map(([, at]) => at)) - asked < 5_000, "well before a 15-second timer tick, let alone two");
+  assert.deepEqual(plane.wakes.toSorted(), ["infra-testbench", "rj-firebat"], "woken by the time the release is answered, so by no timer tick");
 
   const report = (role: string, state: string, token: string, node = "nPeerProbeCNTRL") => plane.call(node, "POST", "/v1/deployer/report", { role, commit, target: commit, state, reason: null }, { authorization: `Bearer ${token}` });
   assert.equal((await report("probe", "waiting-for-control", "bench-token")).status, 200);
   assert.equal((await report("control", "installing", "firebat-token", "nControlPlaneCNTRL")).status, 200);
+  assert.equal(plane.wakes.length, 2, "a report that unblocks no deployer wakes none");
   assert.equal((await report("control", "healthy", "firebat-token", "nControlPlaneCNTRL")).status, 200);
-  await until("both deployers are woken again", () => plane.wakes.length === 4, 10_000);
-  await new Promise((resolve) => setTimeout(resolve, 1_500));
-  assert.equal(plane.wakes.length, 4, "a report that unblocks no deployer wakes none");
+  assert.deepEqual(plane.wakes.slice(2).toSorted(), ["infra-testbench", "rj-firebat"], "woken again by the time the healthy report is answered");
 });
 
 test("a builder's turn end, from its Claude session or from the harness, has its pylon's git read again for the PR watch", async (t) => {

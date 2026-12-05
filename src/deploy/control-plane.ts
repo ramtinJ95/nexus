@@ -13,7 +13,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import { readJson, saveJson } from "../node-base/json-file.ts";
 import { tailnetNodeIdPattern } from "../node-base/tailscaled.ts";
 import { configFiles, unitNames } from "../node-base/node-layout.ts";
-import { digestPattern, releaseBranchPattern } from "../protocol/deploy.ts";
+import { digestPattern, releaseBranchPattern, releaseRepositoryPattern } from "../protocol/deploy.ts";
 
 export interface ControlPlane { tailnetNodeId: string; url: string }
 
@@ -30,6 +30,8 @@ export interface WorkerConfig {
    * branch decides what root installs, so the control plane must not be the one to name it.
    */
   releaseBranch?: string;
+  /** The repository releases are fetched from, or absent for Nexus's own. Root-owned for the same reason as the branch. */
+  releaseRepository?: string;
 }
 export function parseWorkerConfig(deployer: unknown, control: ControlPlane): WorkerConfig {
   const v = deployer as WorkerConfig;
@@ -37,9 +39,11 @@ export function parseWorkerConfig(deployer: unknown, control: ControlPlane): Wor
       !Number.isInteger(v.drainTimeoutMs) || v.drainTimeoutMs < 0 || v.drainTimeoutMs > 600_000 ||
       !Number.isInteger(v.healthTimeoutMs) || v.healthTimeoutMs < 1000 || v.healthTimeoutMs > 60_000) throw new Error("invalid deployer.json");
   if (v.releaseBranch !== undefined && (typeof v.releaseBranch !== "string" || !releaseBranchPattern.test(v.releaseBranch))) throw new Error("invalid deployer.json: releaseBranch is not a branch name");
+  if (v.releaseRepository !== undefined && (typeof v.releaseRepository !== "string" || !releaseRepositoryPattern.test(v.releaseRepository))) throw new Error("invalid deployer.json: releaseRepository is not a GitHub HTTPS URL");
   return {
     controlUrl: control.url, controlNodeId: control.tailnetNodeId, token: v.token, drainTimeoutMs: v.drainTimeoutMs, healthTimeoutMs: v.healthTimeoutMs,
     ...v.releaseBranch === undefined ? {} : { releaseBranch: v.releaseBranch },
+    ...v.releaseRepository === undefined ? {} : { releaseRepository: v.releaseRepository },
   };
 }
 
