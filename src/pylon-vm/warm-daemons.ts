@@ -7,7 +7,6 @@ import type { BootSpec } from "./contracts.ts";
 /** Payload written to a standby daemon's stdin when it is adopted for an instance launch. */
 export interface AdoptPayload {
 	dir: string;
-	tmpdir: string;
 	spec: BootSpec;
 	env: Record<string, string>;
 }

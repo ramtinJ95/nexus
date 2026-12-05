@@ -18,7 +18,10 @@ import { tempDir } from "../test-support/kit.ts";
 const name = "pylon-t1";
 const spec = { resources: { cpus: 1, memoryGiB: 1 }, allowedHosts: [], secrets: {}, ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null };
 
-/** The real daemon.ts over an instance directory, with fake-runtime.ts in place of the VM, and its scratch directory made as a launch makes it. */
+/**
+ * The real daemon.ts over an instance directory, with fake-runtime.ts in place of the VM, and its scratch directory made as a launch makes it.
+ * Its TMPDIR is the runner's own, a directory that holds a file of the runner's.
+ */
 async function launched(t: TestContext, instance = name, holdChmod = false) {
 	const root = await tempDir("nxd-", t);
 	const dir = directory(root, "instances", instance);
@@ -28,22 +31,23 @@ async function launched(t: TestContext, instance = name, holdChmod = false) {
 	const scratch = scratchDirectory(root, dir);
 	await privateDirectory(scratch);
 	await writeFile(join(scratch, "overlay.qcow2"), "overlay");
+	const runnerTmp = await tempDir("nxd-runner-", t);
+	await writeFile(join(runnerTmp, "runner.txt"), "the runner's");
 	const child = spawn(
 		process.execPath,
 		["--import", fileURLToPath(new URL("./fake-runtime.ts", import.meta.url)), fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir],
-		// TMPDIR is the scratch directory, as a launch sets it: the controller removes its TMPDIR when it stops, so it must never be the runner's.
-		{ stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, TMPDIR: scratch, NEXUS_TEST_HOLD_CHMOD: holdChmod ? "1" : "" } },
+		{ stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, TMPDIR: runnerTmp, NEXUS_TEST_HOLD_CHMOD: holdChmod ? "1" : "" } },
 	);
 	t.after(() => child.kill("SIGKILL"));
 	let log = "";
 	child.stderr.setEncoding("utf8").on("data", (chunk: string) => (log += chunk));
 	child.stdin.end(JSON.stringify(spec));
 	const exited = once(child, "exit").then(([code]) => code as number | null);
-	return { dir, scratch, child, exited, log: () => log };
+	return { dir, scratch, runnerTmp, child, exited, log: () => log };
 }
 
 async function controller(t: TestContext, instance = name) {
-	const { dir, scratch, child, exited, log } = await launched(t, instance);
+	const { dir, scratch, runnerTmp, child, exited, log } = await launched(t, instance);
 	const post = (body: string) =>
 		new Promise<{ ok: boolean; error?: string; result?: { status: { state: string } } }>((accept, reject) => {
 			const req = http.request({ socketPath: join(dir, "control.sock"), agent: false, method: "POST", path: "/" }, (res) => {
@@ -77,7 +81,7 @@ async function controller(t: TestContext, instance = name) {
 		if (!refused) break;
 		if (Date.now() > deadline) throw new Error(`controller did not listen within 30 s:\n${log()}`);
 	}
-	return { dir, scratch, child, exited, post, inspect, failAccept, log };
+	return { dir, scratch, runnerTmp, child, exited, post, inspect, failAccept, log };
 }
 
 test("the controller logs each server error after it listens, and keeps serving", async (t) => {
@@ -144,6 +148,15 @@ test("a controller removes its scratch directory before its controller.pid when 
 	assert.equal(await unreported.exited, 1);
 	assert.equal(existsSync(unreported.scratch), false, "a controller that could not record its failed boot left its scratch directory");
 	assert.equal(existsSync(join(unreported.dir, "controller.pid")), false);
+});
+
+test("a controller boots with its scratch directory as its TMPDIR, removes it when it stops, and nothing of the TMPDIR it inherited", async (t) => {
+	const c = await controller(t);
+	assert.match(c.log(), new RegExp(` boot tmpdir ${RegExp.escape(c.scratch)}\n`), "the controller booted with a TMPDIR other than its scratch directory");
+	assert.equal((await c.post(JSON.stringify({ action: "stop", name }))).ok, true);
+	assert.equal(await c.exited, 0);
+	assert.equal(existsSync(join(c.runnerTmp, "runner.txt")), true, "a stopped controller removed a file in the TMPDIR it inherited");
+	assert.equal(existsSync(c.scratch), false, "a stopped controller left its scratch directory");
 });
 
 test("a controller whose shutdown fails, and the report of it too, still closes and removes its scratch directory and controller.pid", async (t) => {
