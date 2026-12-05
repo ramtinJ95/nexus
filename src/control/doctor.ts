@@ -7,6 +7,7 @@ import type { ImageId, NodeName, ProjectId, ThreadId } from "../ids.ts";
 import { diskText, keptFreeGiB, lowDisk } from "../disk-space.ts";
 import { keptPastDay, settleFailuresFail, settleOverdueMs, type ActivityFacts, type ArchiveFacts } from "./reconcile.ts";
 import type { ReleaseReport, ReleaseView } from "../protocol/deploy.ts";
+import type { BuildPins, ImagePins } from "../protocol/images.ts";
 import type { LoginState } from "./harness/credentials.ts";
 import type { BackupStatusRead } from "./backup-status.ts";
 import type { NodeSummary } from "./wire.ts";
@@ -48,6 +49,8 @@ export interface DoctorFacts {
   unreviewed: readonly { thread: ThreadId; title: string; pr: number; why: string }[];
   /** The current image, the nodes whose last observation lists it, online or not, and the fetches the image worker keeps of it. */
   image: { current: ImageId | null; holders: readonly NodeName[]; fetches: readonly ImageFetch[] };
+  /** This release's images/pylon/pins.json, and control.json's imagePins that image builds merge over it. */
+  pins: { release: BuildPins; overrides: ImagePins };
 }
 
 const minute = 60_000;
@@ -272,6 +275,14 @@ function unreviewedPrs(f: DoctorFacts): Verdict {
   return warn(f.unreviewed.map((u) => `pull request #${u.pr} of ${u.thread} (${u.title}) is open, and ${u.why}`).join("; "));
 }
 
+function imagePins(f: DoctorFacts): Verdict {
+  const { release, overrides } = f.pins;
+  const named = Object.entries(overrides).map(([pin, value]) => `${pin} ${value} over ${release[pin as keyof BuildPins]}`);
+  if (named.length === 0) return ok("control.json sets no imagePins, so image builds take every pin from this release's images/pylon/pins.json");
+  const parser = overrides.claudeCode === undefined ? "" : `. This release's transcript parser was written against Claude Code ${release.claudeCode}, so token usage and activity may read wrong from another`;
+  return ok(`control.json's imagePins overrides this release's pins with ${named.join(", ")}${parser}`);
+}
+
 const nodeChecks: Readonly<Record<NodeCheckName, (n: NodeSummary, f: DoctorFacts) => Verdict>> = {
   online,
   release: (n, f) => release(f.release.nodes.find((r) => r.node === n.name && r.role === "probe"), f.release.desired, f.now),
@@ -289,6 +300,7 @@ const controlChecks: Readonly<Record<ControlCheckName, (f: DoctorFacts) => Verdi
   certificate,
   "archived-disks": archivedDisks,
   "unreviewed-prs": unreviewedPrs,
+  "image-pins": imagePins,
 };
 
 /** Every check, the control plane's first and then each node's. */
