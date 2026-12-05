@@ -29,6 +29,7 @@ import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId } from "../id
 import type { ServiceFact } from "../protocol/observations.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { ByteStream } from "../protocol/streams.ts";
+import { defaultReleaseRepository } from "../protocol/deploy.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { testCertificate } from "../test-certificate.ts";
 import { runningPylon, tempDir, testCapacity, testImage, testObservation } from "./kit.ts";
@@ -142,10 +143,11 @@ export async function socksProxy(t: TestContext, reply: number | "close" = 0, po
 }
 
 /** `https` also serves the API over TLS on a port of its own, as the dashboard's port, with a certificate for `apiName`. */
-/** What `nexus deploy main` resolves to in the CLI tests, by the branch the control plane releases from. */
+/** What `nexus deploy main` resolves to in the CLI tests, by the branch the control plane releases from, in Nexus's own repository and in any other. */
 export const branchTips: Readonly<Record<string, string>> = { main: "a".repeat(40), multiplayer: "c".repeat(40) };
+export const forkTips: Readonly<Record<string, string>> = { main: "d".repeat(40) };
 
-export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins } = {}) {
+export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cli-"));
   const certificate = setupOptions.https === true ? await testCertificate(dir, apiName) : null;
   /** What the node's probe answers a guest command with. Tests replace it. */
@@ -174,8 +176,9 @@ export async function setup(t: TestContext, setupOptions: { queue?: boolean; htt
     ...setupOptions.logins === undefined ? {} : { logins: setupOptions.logins },
     ...setupOptions.githubLogins === undefined ? {} : { githubLogins: setupOptions.githubLogins },
     deployment: {
-      self: "nFIREBAT" as TailnetNodeId, deployers: new Set([laptop]), keys: {}, resolveMain: async (branch) => branchTips[branch]!,
+      self: "nFIREBAT" as TailnetNodeId, deployers: new Set([laptop]), keys: {}, resolveMain: async (branch, remote) => (remote === defaultReleaseRepository ? branchTips : forkTips)[branch]!,
       ...setupOptions.releaseBranch === undefined ? {} : { releaseBranch: setupOptions.releaseBranch },
+      ...setupOptions.releaseRepository === undefined ? {} : { releaseRepository: setupOptions.releaseRepository },
     },
     ...certificate === null ? {} : { https: { port: 0, certificate: async () => certificate } },
     allowed: new Set([laptop, phone]),

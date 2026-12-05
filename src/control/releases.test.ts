@@ -19,3 +19,19 @@ test("deploy main resolves the tip of exactly the release branch, and names a br
   assert.equal(await resolveMain("multiplayer", remote), multiplayer);
   await assert.rejects(resolveMain("release", remote), /has no branch release/);
 });
+
+test("deploy main resolves the tip of the release repository it is given, so a fork deploys from itself", async (t) => {
+  const dir = await tempDir("nexus-releases-fork-", t);
+  const git = (...args: string[]) => command("git", args, dir);
+  const commit = (message: string) => git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-C", "work", "commit", "-q", "--allow-empty", "-m", message);
+  await git("init", "-q", "-b", "main", "work");
+  await commit("upstream");
+  await git("clone", "-q", "--bare", "work", "upstream.git");
+  await commit("only in the fork");
+  await git("clone", "-q", "--bare", "work", "fork.git");
+  const upstream = await git("-C", "upstream.git", "rev-parse", "main");
+  const fork = await git("-C", "fork.git", "rev-parse", "main");
+  assert.notEqual(fork, upstream);
+  assert.equal(await resolveMain("main", `${dir}/fork.git`), fork);
+  assert.equal(await resolveMain("main", `${dir}/upstream.git`), upstream);
+});

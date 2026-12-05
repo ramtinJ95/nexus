@@ -23,7 +23,7 @@ import { CliError } from "./transport.ts";
 import type { Api, Result } from "./kit.ts";
 import { answeredText, pressOf } from "./commands/release.ts";
 import { version } from "../version.ts";
-import { branchTips, node, laptop, image, setup, timeless } from "../test-support/cli-kit.ts";
+import { branchTips, forkTips, node, laptop, image, setup, timeless } from "../test-support/cli-kit.ts";
 import { localTime } from "./kit.ts";
 
 const commands = await allCommands();
@@ -46,6 +46,7 @@ function confirmingTerminal(answer: string | null, isTTY = true) {
 test("deploy main names the tip of the branch the control plane releases from", async (t) => {
   assert.equal((await (await setup(t)).json(["deploy", "main"])).desired.commit, branchTips.main, "an install with no release branch resolves main");
   assert.equal((await (await setup(t, { releaseBranch: "multiplayer" })).json(["deploy", "main"])).desired.commit, branchTips.multiplayer);
+  assert.equal((await (await setup(t, { releaseRepository: "https://github.com/someone/nexus.git" })).json(["deploy", "main"])).desired.commit, forkTips.main, "a fork resolves its own main");
 });
 
 test("deploy and release use the shared release view and wait for both roles", async (t) => {

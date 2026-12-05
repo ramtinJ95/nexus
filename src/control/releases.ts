@@ -1,7 +1,7 @@
 import type { NexusEvent } from "./events.ts";
 import type { Registry } from "./registry.ts";
 import type { ReleaseView } from "../protocol/deploy.ts";
-import { command, repository } from "../deploy/install.ts";
+import { command } from "../deploy/install.ts";
 import { commitSchema } from "../contract/release-parse.ts";
 
 type ReleasesRegistry = Pick<Registry, "releases" | "nodes">;
@@ -29,8 +29,8 @@ export function wakesDeployers(registry: { releases: Pick<Registry["releases"], 
   return desired !== undefined || (role === "control" && state === "healthy" && commit === registry.releases.desiredRelease()?.commit);
 }
 
-/** The tip of `branch` on GitHub, which `nexus deploy main` names. */
-export async function resolveMain(branch: string, remote = repository): Promise<string> {
+/** The tip of `branch` of control.json's `releaseRepository`, which `nexus deploy main` names. */
+export async function resolveMain(branch: string, remote: string): Promise<string> {
   const ref = `refs/heads/${branch}`;
   // ls-remote matches the pattern against the end of each ref, so refs/heads/x/refs/heads/main matches too.
   const result = await command("git", ["ls-remote", remote, ref], "/tmp", 10_000);
