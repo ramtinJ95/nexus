@@ -42,8 +42,7 @@ import { claudeConversations } from "./claude-conversation.ts";
 import { threadServices } from "./thread-services.ts";
 import { projectMirror } from "./mirror.ts";
 import { checkRuns, verifyGate } from "./gate.ts";
-import { repository } from "../deploy/install.ts";
-import { defaultReleaseBranch, digestPattern, releaseBranchPattern, tsNet } from "../protocol/deploy.ts";
+import { defaultReleaseBranch, defaultReleaseRepository, digestPattern, releaseBranchPattern, releaseRepositoryPattern, tsNet } from "../protocol/deploy.ts";
 import { prWatcher } from "./pr-watch.ts";
 import { prWatchMs } from "./pr-watch-model.ts";
 import { builderNudger } from "./nudge.ts";
@@ -117,6 +116,7 @@ const configSchema = z.strictObject({
   probeKeyFile: absolutePath.optional(),
   /** The branch `nexus deploy main` resolves, which each node's deployer.json must name too. */
   releaseBranch: z.string().regex(releaseBranchPattern).default(defaultReleaseBranch),
+  releaseRepository: z.string().regex(releaseRepositoryPattern).default(defaultReleaseRepository),
   /** The common dotfiles layer every new pylon pulls on boot. Absent, pylons keep the image's baked layer. */
   dotfiles: z.strictObject({ repo: gitUrl, ref: z.string().min(1) }).optional(),
   harness: z.strictObject({
@@ -330,7 +330,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     brief: agents.brief,
     personWrote: agents.personWrote,
     runs: (ended) => ({ checks: checkRuns({ ...checkRunDeps, ended }), live: checkRuns({ ...checkRunDeps, gate: verifyGate, ended }) }),
-    release: { self: config.self.tailnetNodeId, repo: githubRepo(repository)!, branch: config.releaseBranch },
+    release: { self: config.self.tailnetNodeId, repo: githubRepo(config.releaseRepository)!, branch: config.releaseBranch },
     lands: landing && { github: landing, mayLand: (caller) => isDeployer(registry, deployment, caller as TailnetNodeId) },
     people,
     wake: wakeThread,
@@ -381,7 +381,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     features: { reviews, queue, pipeline, planning, cleanup, images, usageBackfill: backfill, doctor },
     startThread,
     gate,
-    deployment: { ...deployment, releaseBranch: config.releaseBranch },
+    deployment: { ...deployment, releaseBranch: config.releaseBranch, releaseRepository: config.releaseRepository },
     registry, whois: localApiWhoisCaller(tailscaled), host: config.listen.host, port: config.listen.port,
     allowed: new Set([config.self.tailnetNodeId, ...config.callers ?? []]),
     people,

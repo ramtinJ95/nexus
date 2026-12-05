@@ -54,7 +54,7 @@ import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/probe/fake-
 import { startProbe } from "../../../../src/probe/server.ts";
 import type { ImageId, NodeName, Person, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../../../src/ids.ts";
 import { operator } from "../../../../src/control/people.ts";
-import { defaultReleaseBranch } from "../../../../src/protocol/deploy.ts";
+import { defaultReleaseBranch, defaultReleaseRepository } from "../../../../src/protocol/deploy.ts";
 import { probePort } from "../../../../src/protocol/routes.ts";
 import { testPylon, testThread } from "../../../../src/test-support/registry-kit.ts";
 import { tailnet, type WhoisAnswer } from "../../../../src/test-support/people.ts";
@@ -446,6 +446,7 @@ const startStackControlPlane = async (people: Record<string, PersonEntry>) => st
   nodes: [{ name: node, tailnetHost: "127.0.0.1", tailnetNodeId: probeId }],
   imageBuildNode: node,
   releaseBranch: defaultReleaseBranch,
+  releaseRepository: defaultReleaseRepository,
   ...shared ? { people }
     : { callers: [tailnet.alice.Node.StableID, tailnet.bob.Node.StableID] },
   // Over HTTPS with the stand-in, so a review's check, which goes only to a node that can boot it, needs no git SSH key.
