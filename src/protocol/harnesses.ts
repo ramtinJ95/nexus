@@ -119,7 +119,16 @@ export const harnessLogins: readonly [HarnessLogin, ...HarnessLogin[]] = [...new
 export const takesOf = ({ session }: HarnessDefinition) =>
   ({ resume: session !== null, prompt: session?.prompt === true, model: session?.modelFlag !== undefined });
 
+/**
+ * A harness's ID as the wire and a stored record carry it: an open string, which only a place that holds the
+ * definitions checks against them, so a record of one this build lacks still reads.
+ */
+export type HarnessId = string;
+export const harnessIdPattern = /^[a-z][a-z0-9-]{0,39}$/;
+export const isHarness = (id: HarnessId): id is SessionHarness => Object.hasOwn(harnesses, id);
+export const unknownHarness = (id: HarnessId) => `no harness is named ${JSON.stringify(id)}. The harnesses are ${harnessIds.join(", ")}`;
+
 /** The definition an observation or a stored row names, which can be one this build does not know, as a newer probe's. */
-export function harnessNamed(name: string): HarnessDefinition | undefined {
-  return Object.hasOwn(harnesses, name) ? harnesses[name as SessionHarness] : undefined;
+export function harnessNamed(name: HarnessId): HarnessDefinition | undefined {
+  return isHarness(name) ? harnesses[name] : undefined;
 }

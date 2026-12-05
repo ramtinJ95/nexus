@@ -3,7 +3,7 @@
  * Code session ID and typed text must pass. Each kind's definition is in harnesses.ts.
  */
 import { z } from "zod";
-import { harnessIds } from "./harnesses.ts";
+import { harnessIdPattern } from "./harnesses.ts";
 
 /** A Claude Code session ID as Nexus takes one: it names the session's transcript file and its launch directory. */
 export const claudeSessionId = /^[A-Za-z0-9-]{1,200}$/;
@@ -15,7 +15,7 @@ export const claudeSessionId = /^[A-Za-z0-9-]{1,200}$/;
  */
 export const maxOpenPromptChars = 131_072;
 
-export const sessionHarnessSchema = z.enum(harnessIds);
+export const harnessIdSchema = z.string().regex(harnessIdPattern, "expected a harness ID: lowercase letters, digits and hyphens, starting with a letter");
 
 /**
  * Why `text` cannot be typed into Claude Code's prompt exactly as it is, for a person to act on, or null. A newline

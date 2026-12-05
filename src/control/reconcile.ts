@@ -20,7 +20,7 @@ import type {
   TerminalStatus, NodeObservation, PausedSession, ProbeEvent, PylonObservation, RunningFacts, SessionFact,
 } from "../protocol/observations.ts";
 import { nodeGrants, requiredArtifacts, type BootInputs, type LiveSpec, type PylonSource } from "../protocol/spawn.ts";
-import { harnessNamed, type SessionHarness } from "../protocol/harnesses.ts";
+import { harnessNamed, type HarnessId } from "../protocol/harnesses.ts";
 
 export type ThreadStatus = "active" | "idle" | "archived" | "deleted";
 export const openStatuses = ["active", "idle"] as const satisfies readonly ThreadStatus[];
@@ -385,7 +385,7 @@ export type RegistryWrite =
  * back from the last wake (SessionFact). `status` is null where the observation has none, so the row keeps the
  * status it last had.
  */
-export type SessionRow = { id: string; harness: SessionHarness; harnessSessionId: string | null; title: string | null } & (
+export type SessionRow = { id: string; harness: HarnessId; harnessSessionId: string | null; title: string | null } & (
   | { state: "running"; terminal: string; status: TerminalStatus; message: null }
   | { state: "paused"; terminal: string | null; status: null; message: null }
   | { state: "failed"; terminal: string | null; status: null; message: string });
