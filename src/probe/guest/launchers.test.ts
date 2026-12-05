@@ -5,6 +5,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { tempDir } from "../../test-support/kit.ts";
+import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { codexModel, launchers } from "./launchers.ts";
 
 const run = promisify(execFile);
@@ -41,6 +42,19 @@ test("Codex's boot login writes its provider, trust and session hook between mar
   assert.equal(count('env_key = "NEXUS_CHATGPT_TOKEN"'), 1);
   assert.equal(count("[[hooks.SessionStart]]"), 1);
   assert.ok(!once.includes("made-up-placeholder"), "the file names the variable, never its value");
+});
+
+test("pi's boot login trusts the checkout in trust.json, keeps every other decision, and gives the same file at every boot", async (t) => {
+  const home = await tempDir("nexus-pi-login-", t);
+  const file = join(home, ".pi", "agent", "trust.json");
+  await mkdir(join(home, ".pi", "agent"), { recursive: true });
+  await writeFile(file, JSON.stringify({ "/elsewhere": false, [checkoutDir]: false }));
+  const login = () => run("bash", ["-c", launchers.pi!.login!], { env: { ...process.env, HOME: home, NEXUS_CHATGPT_TOKEN: "made-up-placeholder" } });
+  assert.match((await login()).stdout, /pi: trusts the checkout/);
+  const once = await readFile(file, "utf8");
+  assert.deepEqual(JSON.parse(once), { "/elsewhere": false, [checkoutDir]: true }, "the checkout is trusted and another path's decision stays");
+  await login();
+  assert.equal(await readFile(file, "utf8"), once, "a second boot gives the same file");
 });
 
 test("Codex's boot login has Codex read only a config.toml that changed and holds the person's own TOML", async (t) => {

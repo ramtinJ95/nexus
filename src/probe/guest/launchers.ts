@@ -51,7 +51,8 @@ type LauncherOf<H extends SessionHarness> = Takes<H>["resume"] extends false ? n
 /**
  * Sets pi's `openai` entry in ~/.pi/agent/auth.json, keeping every other provider's, to a ChatGPT sign-in whose access
  * token is the chatgpt login's placeholder, which the host swaps for the real token toward api.openai.com only. With no
- * refresh token and an expiry in 2100, pi never tries a refresh.
+ * refresh token and an expiry in 2100, pi never tries a refresh. It then trusts the checkout in ~/.pi/agent/trust.json,
+ * so a pi that starts there asks nothing first.
  */
 const piChatgptLogin = [
   "import json,os,sys",
@@ -61,23 +62,37 @@ const piChatgptLogin = [
   "if not a:",
   ` print(${JSON.stringify(`pi: ${chatgptTokenGrant.name} is not set, so ~/.pi/agent/auth.json is left as it is`)})`,
   " sys.exit(1)",
-  "auth={}",
-  "try:",
-  " with open(f,'r',encoding='utf-8') as fh: auth=json.load(fh)",
-  "except FileNotFoundError: pass",
-  "except Exception: auth=None",
-  "if not isinstance(auth,dict):",
-  ` print("pi: ~/.pi/agent/auth.json is not a readable JSON object, so it is left as it is")`,
-  " sys.exit(1)",
+  "def load(f):",
+  " try:",
+  "  with open(f,'r',encoding='utf-8') as fh: v=json.load(fh)",
+  " except FileNotFoundError: return {}",
+  " except Exception: v=None",
+  " if not isinstance(v,dict):",
+  "  print('pi: ~/.pi/agent/'+os.path.basename(f)+' is not a readable JSON object, so it is left as it is')",
+  "  sys.exit(1)",
+  " return v",
+  "def put(f,v):",
+  " os.makedirs(d,mode=0o700,exist_ok=True)",
+  " os.chmod(d,0o700)",
+  " tmp=f+'.nexus-tmp'",
+  " fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)",
+  " with os.fdopen(fd,'w',encoding='utf-8') as fh: fh.write(json.dumps(v,indent=2)+'\\n')",
+  " os.chmod(tmp,0o600)",
+  " os.replace(tmp,f)",
+  "auth=load(f)",
   "auth['openai']={'type':'oauth','access':a,'refresh':'','expires':4102444800000}",
-  "os.makedirs(d,mode=0o700,exist_ok=True)",
-  "os.chmod(d,0o700)",
-  "tmp=f+'.nexus-tmp'",
-  "fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)",
-  "with os.fdopen(fd,'w',encoding='utf-8') as fh: fh.write(json.dumps(auth,indent=2)+'\\n')",
-  "os.chmod(tmp,0o600)",
-  "os.replace(tmp,f)",
+  "put(f,auth)",
   `print("pi: signed in to ChatGPT as its openai provider")`,
+  `c=os.path.realpath(${JSON.stringify(checkoutDir)})`,
+  "if c==os.path.dirname(c) or c==os.path.realpath(os.environ['HOME']):",
+  ` print("pi: refusing to trust root or HOME")`,
+  " sys.exit(1)",
+  "t=os.path.join(d,'trust.json')",
+  "trust=load(t)",
+  "if trust.get(c) is not True:",
+  " trust[c]=True",
+  " put(t,trust)",
+  `print("pi: trusts the checkout")`,
 ].join("\n");
 
 /** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. */
