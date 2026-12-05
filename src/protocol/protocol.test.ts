@@ -169,6 +169,23 @@ test("a probe takes a command of every kind as it was sent, with the fields it d
   assert.deepEqual(parsePylonCommand(JSON.stringify(named)), named);
 });
 
+test("a worker command may name its worker's harness, and one from either side of the field means what it meant", () => {
+  const worker = commands.filter((c) => ["send-claude", "send-claude-outcome", "interrupt-claude"].includes(c.kind));
+  assert.equal(worker.length, 4);
+  for (const command of worker) {
+    assert.deepEqual(parsePylonCommand(JSON.stringify(command)), command, "an older control plane names no harness, which a probe drives as Claude Code");
+    const named = { ...command, harness: "claude-code" };
+    assert.deepEqual(parsePylonCommand(JSON.stringify(named)), named);
+    assert.deepEqual(parsePylonCommand(JSON.stringify({ ...named, ...unknown })), { ...named, ...unknown }, "a field a probe does not know is taken, as an older probe takes `harness`");
+    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "shell" })), { message: "command.harness: a shell session cannot be a worker. A worker runs claude-code" });
+    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "pi" })), { message: "command.harness: a pi session cannot be a worker. A worker runs claude-code" });
+    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "nosuchagent" })), {
+      message: 'command.harness: no harness is named "nosuchagent". The harnesses are claude-code, pi, codex, shell',
+    });
+    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "No Such Agent" })), { message: /^command\.harness: expected a harness ID/ });
+  }
+});
+
 test("a probe refuses a command that fails any check of its fields", () => {
   const exec = { kind: "exec", argv: ["ls"], cwd: "/", timeoutMs: 1000 };
   const send = { kind: "send-claude", session: "s-1", text: "hi" };

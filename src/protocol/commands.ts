@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { reservedPortMessage, reservedPorts } from "./ports.ts";
 import { claudeSessionId, claudeTextProblem, harnessIdSchema, maxOpenPromptChars } from "./agent-kinds.ts";
-import { harnesses, harnessIds, isHarness, takesOf, unknownHarness, type SessionHarness } from "./harnesses.ts";
+import { harnesses, harnessIds, isHarness, isWorkerHarness, takesOf, unknownHarness, type SessionHarness, type WorkerHarness } from "./harnesses.ts";
 export { maxOpenPromptChars };
 import { asSent, nonEmpty, parseJson, unchecked } from "../parse.ts";
 import type { ServiceFact, SessionIdentity } from "./observations.ts";
@@ -16,6 +16,8 @@ import type { ServiceFact, SessionIdentity } from "./observations.ts";
 // Everything runs as `user`. pi-sandbox fixes the shell user for the life of an instance, and `user`
 // has passwordless sudo, so a root command is `["sudo", ...]`. What each kind waits for and whether it publishes a
 // snapshot is commandPolicies in probe/run.ts.
+// A worker command's `harness` names the harness the worker runs, whose definition names the driver that reaches it. A
+// command without one, as from a control plane older than it, is for a Claude Code session.
 
 export type PylonCommand =
   /** When the timeout passes, the probe calls pi-sandbox's exec-kill and returns exitCode null. Timeout at most 60 s. */
@@ -33,17 +35,17 @@ export type PylonCommand =
    * `model` if given, when no live terminal runs it. `text` holds no control character but newlines (claudeTextProblem).
    * The probe remembers the send under `requestId`, for send-claude-outcome. A control plane older than it sends none.
    */
-  | { kind: "send-claude"; session: string; text: string; model?: string; requestId?: string }
+  | { kind: "send-claude"; session: string; text: string; model?: string; requestId?: string; harness?: WorkerHarness }
   /**
    * What became of the send-claude under `requestId`, answered once it settles. It never types: a send still waiting
    * behind another to the same session is waited for, so a control plane whose wait ran out asks this, not again.
    */
-  | { kind: "send-claude-outcome"; requestId: string }
+  | { kind: "send-claude-outcome"; requestId: string; harness?: WorkerHarness }
   /**
    * Presses Esc in the terminal that runs the Claude Code session `session`, which interrupts its turn as it does at the
    * terminal. It presses no other key, and none at all unless Claude is working.
    */
-  | { kind: "interrupt-claude"; session: string }
+  | { kind: "interrupt-claude"; session: string; harness?: WorkerHarness }
   | { kind: "service"; op: "ensure" | "restart" | "stop" | "logs"; name?: string; lines?: number }
   /** Previews a port that already listens, or will, as `nexus preview <port>` in the pylon does. */
   | { kind: "link-port"; port: number }
@@ -144,6 +146,11 @@ function untaken(harness: SessionHarness, sent: z.infer<typeof openSessionSchema
   ];
 }
 const claudeSession = z.string().regex(claudeSessionId, "expected a Claude Code session ID");
+const workerHarness = harnessIdSchema.pipe(z.custom<WorkerHarness>((id) => isWorkerHarness(id as string), {
+  error: ({ input }) => isHarness(input as string)
+    ? `a ${input as string} session cannot be a worker. A worker runs ${harnessIds.filter(isWorkerHarness).join(", ")}`
+    : unknownHarness(input as string),
+})).exactOptional();
 const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("exec"), argv: z.array(z.string()).min(1), cwd: z.string().startsWith("/", "expected an absolute path"), timeoutMs: z.int().min(1).max(60_000) }),
   openSessionSchema,
@@ -161,9 +168,10 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
     }),
     model: nonEmpty.max(200).exactOptional(),
     requestId: nonEmpty.exactOptional(),
+    harness: workerHarness,
   }),
-  z.looseObject({ kind: z.literal("send-claude-outcome"), requestId: nonEmpty }),
-  z.looseObject({ kind: z.literal("interrupt-claude"), session: claudeSession }),
+  z.looseObject({ kind: z.literal("send-claude-outcome"), requestId: nonEmpty, harness: workerHarness }),
+  z.looseObject({ kind: z.literal("interrupt-claude"), session: claudeSession, harness: workerHarness }),
   z.looseObject({
     kind: z.literal("service"), op: z.enum(["ensure", "restart", "stop", "logs"]), name: nonEmpty.exactOptional(),
     lines: z.number().min(1).refine(Number.isInteger, "expected an integer").exactOptional(),
