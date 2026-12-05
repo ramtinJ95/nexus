@@ -24,7 +24,6 @@ const dir = await tempDir("nexus-pipeline-");
 
 function fixture(t: import("node:test").TestContext, setting: PipelineSetting | null = { autoStart: true }, path = ":memory:", customSetups?: Pick<SetupStore, "stored" | "frozen">) {
   const registry = openRegistry(path);
-  t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
   if (registry.projects.project("acme" as ProjectId) === undefined) {
     registry.projects.createProject({ id: "acme" as ProjectId, repoUrl: null, defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null, pipeline: setting });
@@ -41,6 +40,7 @@ function fixture(t: import("node:test").TestContext, setting: PipelineSetting | 
   const queue = services.api.queue!;
   const items = services.api.pipeline!;
   t.after(() => services.close());
+  t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   const request = (title: string, over: Partial<StartRequest> = {}): StartRequest => ({ project: "acme", title, ...over });
   const pr = (number: number, state: PullRequest["state"]): PullRequest => testPr({ repo: "acme/acme", number, title: `PR ${number}`, state });
   return {
