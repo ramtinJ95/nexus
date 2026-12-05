@@ -24,6 +24,7 @@ import { scopedFlight } from "../single-flight.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import { grantsClaude, type Owed } from "./owed-review.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
+import { resolveRoles, sharedRoles, soloRoles, type Runnable } from "../protocol/roles.ts";
 import type { ChangedFile, GitHub, GitHubLanding, PrSnapshot, PullRequest } from "./github.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Inbox } from "./inbox.ts";
@@ -53,11 +54,8 @@ import { isOpenStatus, openStatuses } from "./reconcile.ts";
 import { landingOff, solo, type People } from "./people.ts";
 import { lineWait } from "./placement-model.ts";
 
-/**
- * A shared install's reviewer: one Claude worker, the review's only one. Only a thread's owner may start its review, so
- * the reviewer's owner, the builder's, is the engineer who asked, and its pylon boots on their Claude login.
- */
-const ownersReviewer = { claude: true, model: defaultClaudeModel } as const;
+/** The default seats of the install's mode. */
+const rolesOf = (people: People) => people.shared ? sharedRoles : soloRoles;
 
 type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
@@ -170,11 +168,18 @@ ${why === null ? "" : `${why.text}\n`}Land waives these at ${at}, and at a rebas
   return { kind: "holds", id, thread: r.builder, text, options: holdOptions, reserved: holds.map((h) => caseOf(h.code)).find((c) => c !== null) ?? null, answerer: "deployer", askedAt, holds: asked };
 }
 
-/** The reviewer's kind and model: another model family than the builder's where one can run, or why none can. */
-export function reviewerFor(builder: { claude: boolean; model: string }, secrets: readonly SecretGrant[], harnessModel: string): { claude: boolean; model: string } | { why: string } {
-  if (builder.claude) return { claude: false, model: harnessModel };
-  if (grantsClaude(secrets)) return { claude: true, model: defaultClaudeModel };
-  return { why: `no reviewer on another model can run for this thread: its agent runs ${builder.model} in the harness, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`), or start the builder as a Claude worker` };
+/**
+ * The reviewer's kind and model from the install's default seats: on a solo install another model family than the
+ * builder's where one can run, or why none can, and on a shared install Claude on the owner's login.
+ */
+export function reviewerFor(builder: { claude: boolean; model: string }, secrets: readonly SecretGrant[], harnessModel: string, people: People = solo): { claude: boolean; model: string } | { why: string } {
+  const noClaude = `no reviewer on another model can run for this thread: its agent runs ${builder.model} in the harness, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`), or start the builder as a Claude worker`;
+  const agents: Runnable = {
+    nexus: people.shared ? { why: "a shared install's Nexus agent runs no person's work" } : { model: harnessModel },
+    "claude-code": people.shared || grantsClaude(secrets) ? { model: defaultClaudeModel } : { why: noClaude },
+  };
+  const seat = resolveRoles(rolesOf(people), agents, { agent: builder.claude ? "claude-code" : "nexus", model: builder.model }).reviewer;
+  return "why" in seat ? seat : { claude: seat.agent === "claude-code", model: seat.model };
 }
 
 /**
@@ -182,8 +187,9 @@ export function reviewerFor(builder: { claude: boolean; model: string }, secrets
  * `taken` serves only the no-token refusal message.
  */
 export function secondReviewerFor(taken: readonly string[], secrets: readonly SecretGrant[]): { model: string } | { why: string } {
-  if (!grantsClaude(secrets)) return { why: `the harness runs only ${taken.join(" and ")}, and the project grants no Claude token for a Claude worker. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`)` };
-  return { model: defaultClaudeModel };
+  const none = { why: `the harness runs only ${taken.join(" and ")}, and the project grants no Claude token for a Claude worker. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`)` };
+  const seat = resolveRoles(soloRoles, { nexus: none, "claude-code": grantsClaude(secrets) ? { model: defaultClaudeModel } : none }).secondReviewer;
+  return "why" in seat ? seat : { model: seat.model };
 }
 
 export function reviewLoop(deps: ReviewDeps) {
@@ -1273,7 +1279,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const agent = registry.threads.agent(builder);
     const builderModel = agent.kind === "claude" ? agent.worker.model ?? defaultClaudeModel : deps.harnessModel;
     const project = registry.projects.project(builder.project)!;
-    const kind = people.shared ? ownersReviewer : reviewerFor({ claude: agent.kind === "claude", model: builderModel }, project.secrets, deps.harnessModel);
+    const kind = reviewerFor({ claude: agent.kind === "claude", model: builderModel }, project.secrets, deps.harnessModel, people);
     if ("why" in kind) throw new Refusal("conflict", kind.why);
     const models = { builder: builderModel, reviewer: kind.model };
     // A later round whose head the rule names gets a second reviewer then, which stays for every round after it.
@@ -1350,9 +1356,9 @@ export function reviewLoop(deps: ReviewDeps) {
     const { behind: _, ...started } = r;
     return { ...started, reviewerStarted: true };
   }
-  /** The project's rule that names the PR's change for a second reviewer, which a shared install never starts. */
+  /** The project's rule that names the PR's change for a second reviewer, which a shared install's seats never start. */
   const secondRule = async (project: Project, repo: string, number: number): Promise<string | null> =>
-    people.shared || project.secondReview == null ? null : secondReviewRule(project.secondReview, await github.files(repo, number), ofReleaseRepo({ pr: { repo } }));
+    rolesOf(people).secondReviewer === null || project.secondReview == null ? null : secondReviewRule(project.secondReview, await github.files(repo, number), ofReleaseRepo({ pr: { repo } }));
   /** An independent second reviewer for `rule` on the default Claude model, to start, or why none can run. */
   const secondFor = (rule: string, models: Review["models"], secrets: Project["secrets"]): SecondReviewer => {
     const model = secondReviewerFor([models.builder, models.reviewer], secrets);
