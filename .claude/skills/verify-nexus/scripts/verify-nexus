@@ -121,6 +121,8 @@ doctor() {
   check "whois names the node through $(state "$run" nodeApi)" "curl -fsS '$(state "$run" nodeApi)/v1/whoami' | grep -q '\"node\": *\"nNEXUSNODE\"'"
   echo "pylons of this run: $(docker ps -a --filter "label=$label" --format '{{.Names}}:{{.Status}}' | tr '\n' ' ')"
   [ "${revision%-dirty}" = "$revision" ] || echo "note  the stack started from a checkout with uncommitted changes"
+  # The session CLI lists its sessions. Another tool of the same name, such as a wrapper of plain playwright, refuses -s.
+  playwright-cli "-s=nexus-verify-$run" list > /dev/null 2>&1 || echo "note  verify-nexus browser cannot run here, as the playwright-cli on PATH is not the session CLI that takes -s=<session>"
   return $failed
 }
 
