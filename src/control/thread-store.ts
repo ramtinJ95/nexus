@@ -79,7 +79,8 @@ export interface ListedPylon { node: NodeName; failed: string | null; job: JobSt
  * or for a failed session in no terminal the address it was recorded at. A `paused` session comes back when its pylon
  * wakes. A `failed` one did not come back from the last wake, `message` says why, and the next wake tries it again. A
  * paused session's `terminal` is the terminal it had, and a failed one's the terminal it left behind, such as a
- * Claude whose launch stalled. `harness` is `shell` for an agent Nexus does not launch, such as Codex run by hand.
+ * Claude whose launch stalled. `harness` is `shell` for an agent Nexus does not launch, such as Codex run by hand. A
+ * failed session can name a harness this build has no definition of, which its pylon's wake did not start.
  * `harnessSessionId` is the Claude Code session ID or the pi session file, which a wake resumes. `status` is Core's
  * status of the terminal when last read running, `unknown` if never. `title` is its terminal's `nexus.title` label,
  * or for a terminal opened by hand its name or its harness's label, and null for a session last observed from a probe
