@@ -24,7 +24,7 @@ import { scopedFlight } from "../single-flight.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import { grantsClaude, type Owed } from "./owed-review.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import { resolveRoles, sharedRoles, soloRoles, type Runnable } from "../protocol/roles.ts";
+import { defaultRoles, resolveRoles, soloRoles, type Effort, type Runnable } from "../protocol/roles.ts";
 import type { ChangedFile, GitHub, GitHubLanding, PrSnapshot, PullRequest } from "./github.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Inbox } from "./inbox.ts";
@@ -55,7 +55,7 @@ import { landingOff, solo, type People } from "./people.ts";
 import { lineWait } from "./placement-model.ts";
 
 /** The default seats of the install's mode. */
-const rolesOf = (people: People) => people.shared ? sharedRoles : soloRoles;
+const rolesOf = (people: People) => defaultRoles(people.shared);
 
 type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
@@ -1276,10 +1276,10 @@ export function reviewLoop(deps: ReviewDeps) {
     const snapshot = await github.poll(repo, number);
     if (snapshot.pr.state !== "open") throw new Refusal("conflict", `pull request #${number} is ${snapshot.pr.state}`);
     if (request.mergeable && snapshot.pr.conflict !== false) throw new Refusal("conflict", `pull request #${number} ${snapshot.pr.conflict === true ? "conflicts with its base, so its review waits for the builder's rebase" : "may conflict with its base, which GitHub has not said yet"}`);
-    const agent = registry.threads.agent(builder);
-    const builderModel = agent.kind === "claude" ? agent.worker.model ?? defaultClaudeModel : deps.harnessModel;
+    const seat = builderSeat(builder);
+    const builderModel = seat.model;
     const project = registry.projects.project(builder.project)!;
-    const kind = reviewerFor({ claude: agent.kind === "claude", model: builderModel }, project.secrets, deps.harnessModel, people);
+    const kind = reviewerFor(seat, project.secrets, deps.harnessModel, people);
     if ("why" in kind) throw new Refusal("conflict", kind.why);
     const models = { builder: builderModel, reviewer: kind.model };
     // A later round whose head the rule names gets a second reviewer then, which stays for every round after it.
@@ -1318,13 +1318,29 @@ export function reviewLoop(deps: ReviewDeps) {
     return review;
   }
 
+  /** The builder as its reviewers' seats are resolved against: whether it is a Claude worker, and the model it runs. */
+  const builderSeat = (builder: Thread) => {
+    const agent = registry.threads.agent(builder);
+    return { claude: agent.kind === "claude", model: agent.kind === "claude" ? agent.worker.model ?? defaultClaudeModel : deps.harnessModel };
+  };
+  /**
+   * The effort the install's seats name for `builder`'s first and second reviewer, read when a reviewer's thread starts
+   * rather than stored with the review. Every agent counts as one that can run, since the review settled that when it began.
+   */
+  const reviewerEfforts = (builder: Thread): { reviewer: Effort | undefined; second: Effort | undefined } => {
+    const runnable: Runnable = { nexus: { model: deps.harnessModel }, "claude-code": { model: defaultClaudeModel } };
+    const seat = builderSeat(builder);
+    const { reviewer } = resolveRoles(rolesOf(people), runnable, { agent: seat.claude ? "claude-code" : "nexus", model: seat.model });
+    const { secondReviewer: second } = resolveRoles(soloRoles, runnable);
+    return { reviewer: "why" in reviewer ? undefined : reviewer.effort, second: "why" in second ? undefined : second.effort };
+  };
   /**
    * A reviewer's thread on `model`, started near the builder with its first request: a Claude worker's first prompt,
    * or else the harness reviewer's first message, which its review sends.
    */
-  const startReviewer = (builder: Thread, title: string, branch: string, model: string, claude: boolean, request: string, id?: ThreadId) => deps.startThread({
+  const startReviewer = (builder: Thread, title: string, branch: string, model: string, effort: Effort | undefined, claude: boolean, request: string, id?: ThreadId) => deps.startThread({
     request: { project: builder.project, title: title.slice(0, 200), near: registry.threads.pylon(builder.pylonId)!.node, branch, ...(claude ? { claude: request, model } : {}) },
-    caller: reviewerCaller, owner: builder.owner, role: "reviewer", id,
+    caller: reviewerCaller, owner: builder.owner, role: "reviewer", id, effort,
   });
   /**
    * The first reviewer's thread, under the ID its review was recorded with, unless a start that went through before a
@@ -1345,7 +1361,7 @@ export function reviewLoop(deps: ReviewDeps) {
         return { ...freed, since: now(), ...freed.second?.kind === "starting" && { second: { ...freed.second, since: now() } } };
       }
       try {
-        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, r.reviewerKind === "claude", r.asked, r.reviewer);
+        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, reviewerEfforts(builder).reviewer, r.reviewerKind === "claude", r.asked, r.reviewer);
       } catch (err) {
         // A start refused for room waits for it, as one that failed otherwise does.
         if (err instanceof Refusal && !(err instanceof NoRoom)) return toPerson(r, "thread", `The reviewer thread ${r.reviewer} did not start: ${err.message}.`);
@@ -1377,7 +1393,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const asked = reviewerRequest(r, { ...detail, head: round.head, base: round.base ?? detail.base }, expect, second.model, ofReleaseRepo(r));
     const builder = registry.threads.thread(r.builder)!;
     try {
-      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, true, asked);
+      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, reviewerEfforts(builder).second, true, asked);
       return { ...r, second: { kind: "claude", rule: second.rule, thread: thread.id, model: second.model, expect, asked, since: now(), nudges: 0, outbox: null } };
     } catch (err) {
       // A start fails before it records the thread, so trying again later starts none twice.

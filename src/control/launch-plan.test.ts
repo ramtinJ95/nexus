@@ -122,11 +122,11 @@ function launched(thread: Thread, jobs: readonly Job[], commands: readonly [Pylo
   };
 }
 
-/** The reviewer's start as the review loop asked for it, with what the loop launched for it. */
+/** The reviewer's start as the review loop asked for it, with what the loop launched for it and its pylon.json, which the seed reads. */
 function reviewerLaunch(start: Start, reviewer: Thread, jobs: readonly Job[], commands: readonly [PylonId, PylonCommand][]) {
   const { request, caller, owner, role } = start;
-  const { initialSession, "open-session": opened } = launched(reviewer, jobs, commands);
-  return { start: { request, caller, owner, role }, initialSession, "open-session": opened };
+  const { "pylon.json": info, initialSession, "open-session": opened } = launched(reviewer, jobs, commands);
+  return { start: { request, caller, owner, role }, "pylon.json": info, initialSession, "open-session": opened };
 }
 
 async function launchPlan(t: import("node:test").TestContext, row: Row) {

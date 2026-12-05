@@ -767,6 +767,18 @@ Each tool's pins form a group, such as a version and the digests that check its 
 
 `imagePins` follows the same order as `agentSetupFile`: deploy a release that supports it first, then add it and restart `nexus-control`, then build and roll out the image. Remove it before a rollback to a release from before it, or `nexus-control` refuses to start.
 
+### Choose which Claude models pylons deny
+
+Each pylon image installs Claude Code managed settings as root's `/etc/claude-code/managed-settings.json`. `claudeManagedSettingsFile` in `/etc/nexus/control.json` names the file the image takes in place of the repository's `images/pylon/claude-managed-settings.json`:
+
+```json
+"claudeManagedSettingsFile": "/etc/nexus/claude-managed-settings.json"
+```
+
+Claude Code denies a model its managed settings deny without an error, and runs another in its place. So a start of a Claude worker, `nexus start --claude` or `nexus item add --claude`, whose model, its `--model` or else `claude-opus-5-5`, the file's `deniedModels` names is refused with the file's path. An entry denies a model whose ID, with or without a leading `claude-`, starts with the entry and goes on with `-`, `[` or nothing, in any case, so `fable` denies `fable`, `Fable[1m]` and `claude-fable-5-2`. Without the key, the repository's file applies. Every Claude launch in a reviewer's pylon writes its seat's model to `~/.claude/settings.json`. Any other pylon keeps the model its owner synced, unless the image's managed settings deny it.
+
+`nexus-control` reads the file when it starts. It refuses to start when the file is missing, is not JSON, or holds a `deniedModels` that is not a list of names. After you edit the file, restart `nexus-control`, then build and roll out the image. Until the new image is current, a start refuses by the new file while pylons run the old one. `nexus doctor`'s `claude-models` check warns while the current image was not built from the control plane's recipe, which holds the file. The key follows the same order as `agentSetupFile`: deploy a release that supports it first, then add it and restart `nexus-control`, then build and roll out the image. Remove it before a rollback to a release from before it, or `nexus-control` refuses to start.
+
 ### Docker access for the image build node's probe
 
 The build runs inside the probe, as the system user `nexus`, which has only the `kvm` group. The Docker step needs the Docker daemon, and membership of the `docker` group is equivalent to root on that node, so a compromised probe would control the node. This is the person's decision. To allow builds, run once on the image build node:

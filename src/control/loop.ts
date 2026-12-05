@@ -31,7 +31,7 @@ import { type ArtifactId, isImageId, type NodeName, type PylonId } from "../ids.
 import type { NodeObservation, ProbeEvent, PylonObservation } from "../protocol/observations.ts";
 import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
-import { pylonLive } from "./live.ts";
+import { pylonLive, seatOf } from "./live.ts";
 import { gitIdentityOf } from "./project.ts";
 import { elsewhere, freeHeldRoom, wakeShort } from "./placement.ts";
 import type { HeldFor } from "./placement-model.ts";
@@ -193,7 +193,7 @@ export function startLoop(options: LoopOptions): Loop {
       }
     }
     // Not observation(node), which is null while the link is down: a preview's state stays as the node last reported it.
-    const live = pylonLive(stored, registry.projects.project(thread.project)!, registry.threads.previews(stored.pylonId, link.last), options.guide);
+    const live = pylonLive(stored, registry.projects.project(thread.project)!, registry.threads.previews(stored.pylonId, link.last), seatOf(stored.live), options.guide);
     const liveHash = liveHashOf(live);
     if (liveHash === stored.liveHash) return stored;
     const updated = { ...stored, live, liveHash };

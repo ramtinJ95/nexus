@@ -13,6 +13,7 @@ import { chatgptRedirect } from "../../contract/logins.ts";
 import { chatgptLogins, chatgptSignInMs, githubLogins, type ChatgptSignInFlow } from "../login-flows.ts";
 import type { GitHubDeviceFlow } from "../github-app.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
+import { harnesses, type HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { Person, TailnetNodeId } from "../../ids.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
@@ -153,6 +154,69 @@ test("GitHub's GET /user gives the account's name and public address, or its log
   await assert.rejects(githubIdentity(bobToken, answering(401, { message: "Bad credentials" })), (err: unknown) => err instanceof NoGithubIdentity && err.refused && !err.message.includes(bobToken));
   await assert.rejects(githubIdentity(bobToken, answering(500, {})), (err: unknown) => err instanceof NoGithubIdentity && !err.refused);
   await assert.rejects(githubIdentity(bobToken, async () => { throw new TypeError(`fetch failed for ${bobToken}`); }), (err: unknown) => err instanceof NoGithubIdentity && !err.refused && !err.message.includes(bobToken));
+});
+
+/** A harness that signs in with a key, as an admin's definition would, and one a shared install does not run. */
+const repl: HarnessDefinition = {
+  label: "REPL", menu: { text: "New REPL", place: 4 }, activity: "herdr",
+  signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false },
+  session: null, shared: true, install: { kind: "none" },
+};
+const definitions = {
+  ...harnesses, repl, "solo-repl": { ...repl, shared: false },
+  "gh-repl": { ...repl, signIn: { grants: [{ name: "GH_TOKEN", hosts: ["api.repl.example"] }], held: false } },
+  "hub-repl": { ...repl, signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["github.com"] }], held: false } },
+  "odd-repl": { ...repl, signIn: { grants: [{ name: "lower case", hosts: ["NOT A HOST"] }], held: false } },
+};
+const replKey = "repl-made-up-key-0000";
+
+test("a harness that signs in with a key is a login: a person stores and removes their key, which their pylons get as their own secret, and no answer repeats it", async (t) => {
+  const s = await shared(t, { harnessDefinitions: definitions });
+  assert.deepEqual((await s.call("GET", "/v1/logins")).body.set, { ...none, repl: false }, "a harness with a sign-in flow or none, one a shared install does not run, or one whose key names a login's grant or goes to GitHub, is no key login");
+  assert.deepEqual((await s.call("PUT", "/v1/logins/repl", { token: ` ${replKey}\n` })).body, { person: alice, set: { ...none, repl: true }, broken: {} });
+  assert.deepEqual((await s.call("GET", "/v1/own")).body.secrets, [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], "the key is alice's own secret of the grant's name and hosts");
+  assert.deepEqual(JSON.parse(await readFile(join(s.store, "alice%40example.com.json"), "utf8")).secrets, { REPL_API_KEY: { hosts: ["api.repl.example"], value: replKey } }, "a pasted key is stored trimmed");
+  s.as(tailnet.bob);
+  assert.deepEqual((await s.call("GET", "/v1/logins")).body.set, { ...none, repl: false }, "bob does not see alice's key as his");
+  assert.equal((await s.call("PUT", "/v1/own/secrets/REPL_API_KEY", { value: replKey, hosts: ["elsewhere.example"] })).status, 200);
+  assert.deepEqual((await s.call("GET", "/v1/logins")).body.set, { ...none, repl: false }, "a secret of the key's name that misses the grant's hosts is no login");
+  for (const [path, body, status] of [
+    ["/v1/logins/repl", { token: "has a space" }, 400],
+    ["/v1/logins/repl", { "repl-pasted-as-a-key": true }, 400],
+    ["/v1/logins/solo-repl", { token: replKey }, 404],
+    ["/v1/logins/gh-repl", { token: replKey }, 404],
+    ["/v1/logins/hub-repl", { token: replKey }, 404],
+    ["/v1/logins/odd-repl", { token: replKey }, 404],
+    ["/v1/logins/claude-code", { token: replKey }, 404],
+  ] as const) assert.equal((await s.call("PUT", path, body)).status, status, path);
+  assert.match((await s.call("PUT", "/v1/logins/nope", { token: replKey })).body.error, /no login nope: the logins are claude, github, chatgpt, repl$/);
+  s.as(tailnet.alice);
+  assert.deepEqual((await s.call("DELETE", "/v1/logins/repl")).body, { person: alice, set: { ...none, repl: false }, broken: {} });
+  assert.deepEqual((await s.call("GET", "/v1/own")).body.secrets, []);
+  for (const body of s.bodies) assert.ok(!/repl-made-up|has a space|repl-pasted/.test(body), `${body} repeats no key`);
+});
+
+test("a key login takes the place of no secret of its name but its own, and its logout removes only its own", async (t) => {
+  const other: HarnessDefinition = { ...repl, signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.other.example"] }], held: false } };
+  const s = await shared(t, { harnessDefinitions: { ...harnesses, repl, other } });
+  await s.call("PUT", "/v1/own/secrets/REPL_API_KEY", { value: "alice-own-made-up", hosts: ["mcp.alice.example"] });
+  const refused = await s.call("PUT", "/v1/logins/repl", { token: replKey });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /you hold your own secret REPL_API_KEY for mcp\.alice\.example.*nexus secret remove REPL_API_KEY/);
+  assert.deepEqual((await s.call("DELETE", "/v1/logins/repl")).body.set, { ...none, repl: false, other: false });
+  assert.deepEqual((await s.call("GET", "/v1/own")).body.secrets, [{ name: "REPL_API_KEY", hosts: ["mcp.alice.example"] }], "neither the refused login nor the logout touched her own secret");
+  await s.call("DELETE", "/v1/own/secrets/REPL_API_KEY");
+  assert.deepEqual((await s.call("PUT", "/v1/logins/repl", { token: replKey })).body.set, { ...none, repl: true, other: false });
+  assert.equal((await s.call("PUT", "/v1/logins/other", { token: replKey })).status, 409, "a second harness whose key has the same name does not take the first's place");
+  assert.deepEqual((await s.call("DELETE", "/v1/logins/other")).body.set, { ...none, repl: true, other: false }, "and its logout leaves the first's key");
+  for (const body of s.bodies) assert.ok(!/made-up/.test(body), `${body} repeats no value`);
+});
+
+test("a solo install has no key login, as each secret there is its node's", async (t) => {
+  const s = await testApi(t, { harnessDefinitions: definitions });
+  s.callAs(phone);
+  assert.deepEqual((await s.call("GET", "/v1/logins")).body.set, none);
+  assert.equal((await s.call("PUT", "/v1/logins/repl", { token: replKey })).status, 404);
 });
 
 /**

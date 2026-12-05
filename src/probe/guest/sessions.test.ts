@@ -10,6 +10,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { attachedTerminals, closeSession, dropFailedSession, interruptClaude, LaunchStalled, openSession, pausedSessionsIn, recordSessions, relaunchSessions, sendToClaude, sessionFacts, type ClaudeSessionLock, type RelaunchOutcome, type SessionRecord } from "./sessions.ts";
 import { claudeTextProblem } from "../../protocol/agent-kinds.ts";
+import { deniedEntry } from "../../protocol/models.ts";
 import type { Guest } from "../../backends/backend.ts";
 import { coreError, coreOk, fakeCore, fakeGuest, launchedProgram, sessionsFileReply, shellWords, slowStart, stillStarting, type ExecReply, type FakeCore, type FakeTerminal } from "../../backends/fake-guest.ts";
 import { shellQuote } from "../../shell.ts";
@@ -1016,9 +1017,63 @@ test("Claude user state merges onboarding, trust and bypass acceptance without l
   const settings = { theme: "light", effortLevel: "low", model: "claude-sonnet-5-5", attribution: { commit: "old trailer", pr: "old footer", extra: "keep" }, hooks: { Stop: [{ hooks: [{ command: "keep" }] }] }, enabledPlugins: { pstack: true } };
   await writeFile(join(home, ".claude.json"), JSON.stringify(original));
   await writeFile(join(home, ".claude/settings.json"), JSON.stringify(settings));
-  for (let i = 0; i < 2; i++) execFileSync("node", ["-e", seedClaudeState, checkout], { env: { ...process.env, HOME: home } });
+  await writeFile(join(home, "pylon.json"), JSON.stringify({ pylonId: "pylon-th-000000000001" }));
+  await writeFile(join(home, "managed-settings.json"), JSON.stringify({ deniedModels: ["fable"] }));
+  for (let i = 0; i < 2; i++) execFileSync("node", ["-e", seedClaudeState, checkout, join(home, "pylon.json"), join(home, "managed-settings.json")], { env: { ...process.env, HOME: home } });
   assert.deepEqual(JSON.parse(await readFile(join(home, ".claude.json"), "utf8")), { ...original, hasCompletedOnboarding: true, projects: { ...original.projects, [checkout]: { allowedTools: ["Read"], hasTrustDialogAccepted: true } } });
-  assert.deepEqual(JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")), { ...settings, model: "claude-opus-5-5", effortLevel: "high", attribution: { commit: "", pr: "", extra: "keep" }, skipDangerousModePermissionPrompt: true });
+  assert.deepEqual(JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")), { ...settings, attribution: { commit: "", pr: "", extra: "keep" }, skipDangerousModePermissionPrompt: true });
+});
+
+test("the seed writes the seat's model and effort, else keeps a synced model the managed settings allow and a synced effort, else the defaults", async (t) => {
+  const { mkdtemp, mkdir, writeFile, readFile, rm, realpath } = await import("node:fs/promises");
+  const { execFileSync } = await import("node:child_process");
+  const home = await realpath(await mkdtemp(join(tmpdir(), "nexus-claude-seat-")));
+  const checkout = join(home, "repo");
+  await mkdir(checkout);
+  await mkdir(join(home, ".claude"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const fable = { deniedModels: ["fable"] };
+  const seated = { claude: { model: "claude-opus-5-5", effort: "xhigh" } };
+  const cases: [name: string, info: object, managed: object | "none", synced: object | null, model: string, effort: string][] = [
+    ["a seat's effort and model win over the synced ones", seated, fable, { model: "claude-sonnet-5-5", effortLevel: "low" }, "claude-opus-5-5", "xhigh"],
+    ["a seat wins with nothing synced", seated, fable, null, "claude-opus-5-5", "xhigh"],
+    ["without a seat, the synced model and effort stay", {}, fable, { model: "claude-sonnet-5-5", effortLevel: "low" }, "claude-sonnet-5-5", "low"],
+    ["without a seat or a synced value, the default model at high", {}, fable, null, "claude-opus-5-5", "high"],
+    ["a synced model the managed settings deny gives way to the default", {}, fable, { model: "claude-fable-5-2", effortLevel: "medium" }, "claude-opus-5-5", "medium"],
+    ["a synced alias with a context suffix is denied too", {}, fable, { model: "Fable[1m]" }, "claude-opus-5-5", "high"],
+    ["managed settings that deny nothing keep any synced model", {}, {}, { model: "claude-fable-5-2" }, "claude-fable-5-2", "high"],
+    ["no managed settings deny nothing either", {}, "none", { model: "claude-fable-5-2" }, "claude-fable-5-2", "high"],
+  ];
+  for (const [name, info, managed, synced, model, effort] of cases) {
+    await rm(join(home, ".claude/settings.json"), { force: true });
+    if (synced !== null) await writeFile(join(home, ".claude/settings.json"), JSON.stringify(synced));
+    await writeFile(join(home, "pylon.json"), JSON.stringify({ pylonId: "pylon-th-000000000001", ...info }));
+    await rm(join(home, "managed-settings.json"), { force: true });
+    if (managed !== "none") await writeFile(join(home, "managed-settings.json"), JSON.stringify(managed));
+    execFileSync("node", ["-e", seedClaudeState, checkout, join(home, "pylon.json"), join(home, "managed-settings.json")], { env: { ...process.env, HOME: home } });
+    const after = JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")) as { model: string; effortLevel: string };
+    assert.deepEqual([after.model, after.effortLevel], [model, effort], name);
+  }
+});
+
+test("the seed denies a synced model exactly when deniedEntry, which a start refuses by, denies it", async (t) => {
+  const { mkdtemp, mkdir, writeFile, readFile, rm, realpath } = await import("node:fs/promises");
+  const { execFileSync } = await import("node:child_process");
+  const home = await realpath(await mkdtemp(join(tmpdir(), "nexus-claude-denied-")));
+  const checkout = join(home, "repo");
+  await mkdir(checkout);
+  await mkdir(join(home, ".claude"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const denied = ["fable", "claude-sonnet-5-5", "opus.5"];
+  await writeFile(join(home, "pylon.json"), "{}");
+  await writeFile(join(home, "managed-settings.json"), JSON.stringify({ deniedModels: denied }));
+  const models = ["fable", "Fable[1m]", " fable[1m] ", "claude-fable-5-2", "CLAUDE-FABLE-5-2[1m]", "fabled-model", "claude-fabled", "claude-opus-fable", "claude-sonnet-5-5", "claude-sonnet-5-5[1m]", "claude-sonnet-5-50", "sonnet-5-5", "opus.5", "opus-5"];
+  for (const model of models) {
+    await writeFile(join(home, ".claude/settings.json"), JSON.stringify({ model }));
+    execFileSync("node", ["-e", seedClaudeState, checkout, join(home, "pylon.json"), join(home, "managed-settings.json")], { env: { ...process.env, HOME: home } });
+    const after = (JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")) as { model: string }).model;
+    assert.equal(after !== model, deniedEntry(denied, model) !== undefined, model);
+  }
 });
 
 test("Claude seeding remerges concurrent updates, preserves modes and writes nothing once seeded", async (t) => {
@@ -1033,10 +1088,12 @@ test("Claude seeding remerges concurrent updates, preserves modes and writes not
   const file = path.join(home, ".claude.json");
   fs.writeFileSync(file, JSON.stringify({ oauthAccount: "old" }));
   fs.chmodSync(file, 0o640);
+  fs.writeFileSync(path.join(home, "pylon.json"), "{}");
+  fs.writeFileSync(path.join(home, "managed-settings.json"), "{}");
   let interleaved = false;
   const run = (guestFs: unknown) => runInNewContext(seedClaudeState, {
     require: (name: string) => name === "node:fs" ? guestFs : path,
-    process: { env: { HOME: home }, argv: ["node", checkout], pid: process.pid },
+    process: { env: { HOME: home }, argv: ["node", checkout, path.join(home, "pylon.json"), path.join(home, "managed-settings.json")], pid: process.pid },
   });
   run({ ...fs, writeFileSync: (target: string, ...args: [data: string, options: { mode: number }]) => {
     fs.writeFileSync(target, ...args);
@@ -1111,13 +1168,14 @@ test("a sessions file is read as the sessions it records, without its models or 
   const { harnessSessionId: _, ...noSessionId } = shell;
   const bad: unknown[] = [
     null, [], { ...file, version: 3 }, { ...file, recordedAt: "" }, { ...file, sessions: null }, { ...file, failed: undefined },
-    { ...file, sessions: [{ ...shell, harness: "nosuchagent" }] }, { ...file, sessions: [{ ...shell, title: "" }] }, { ...file, sessions: [{ ...shell, cwd: 1 }] }, { ...file, sessions: [{ ...shell, terminal: undefined }] },
+    { ...file, sessions: [{ ...shell, harness: "Shell" }] }, { ...file, sessions: [{ ...shell, title: "" }] }, { ...file, sessions: [{ ...shell, cwd: 1 }] }, { ...file, sessions: [{ ...shell, terminal: undefined }] },
     { ...file, sessions: [{ ...claude, model: "" }] }, { ...file, sessions: [{ ...shell, harnessSessionId: "" }] }, { ...file, sessions: [null] },
-    { ...file, sessions: [{ ...shell, harness: "toString" }] }, { ...file, sessions: [{ ...shell, harness: "constructor" }] },
+    { ...file, sessions: [{ ...shell, harness: "toString" }] }, { ...file, sessions: [{ ...shell, harness: "" }] },
     { ...file, failed: [{ ...failed, inTerminal: "no" }] }, { ...file, failed: [{ ...failed, message: "" }] }, { ...file, failed: [{ ...failed, record: null }] },
   ];
   for (const value of bad) assert.throws(() => pausedSessionsIn(JSON.stringify(value)), Error, JSON.stringify(value));
   assert.deepEqual(pausedSessionsIn(JSON.stringify({ ...file, sessions: [noSessionId], failed: [] })), [{ id: "t2", terminal: "t2", harness: "shell", title: "sh", harnessSessionId: null }], "a missing session ID reads as none");
+  assert.deepEqual(pausedSessionsIn(JSON.stringify({ ...file, sessions: [claude, { ...shell, harness: "node-repl" }], failed: [] })).map((s) => s.harness), ["claude-code", "node-repl"], "a harness this build has no definition of reads as it is");
 });
 
 test("a sessions file a probe of contract 1 wrote under herdrPane and inPane is read as its sessions, and the wake's record writes version 2", async () => {
@@ -1142,6 +1200,30 @@ test("a sessions file a probe of contract 1 wrote under herdrPane and inPane is 
   assert.equal(file.version, 2);
   assert.deepEqual(file.sessions.map((r) => [r["title"], typeof r["terminal"], "herdrPane" in r]), [["sh", "string", false], ["plan", "string", false], ["notes", "string", false]]);
   assert.deepEqual(file.failed, []);
+});
+
+test("a wake starts no recorded session of a harness this pylon has no definition of, and lists it as failed under its own harness", async () => {
+  const core = fakeCore();
+  // The shell Core gave in place of the agent in its kept terminal, which is no session of its own.
+  core.add({ argv: ["/bin/bash"], keep: true, labels: { "nexus.title": "repl", "nexus.harness": "node-repl" }, foreground: { argv: ["/bin/bash"], cwd: "/home/user", name: "bash" } });
+  const repl = { terminal: core.terminals[0]!.address, harness: "node-repl", title: "repl", cwd: "/home/user", harnessSessionId: null };
+  const shell = { terminal: "t9", harness: "shell", title: "sh", cwd: "/home/user", harnessSessionId: null };
+  const guest = pylon(core, { file: JSON.stringify({ version: 2, recordedAt: "2027-01-01T00:00:00Z", sessions: [shell, repl], failed: [] }) });
+  const why = 'this pylon has no definition of harness "node-repl", so its wake does not start the session';
+  for (const wake of ["first", "second"]) {
+    const outcomes = await relaunchSessions(guest, unlocked);
+    assert.deepEqual(outcomes.map((o) => [o.record.title, o.result, o.result === "failed" ? o.message : null]), [["sh", wake === "first" ? "relaunched" : "present", null], ["repl", "failed", why]], `${wake} wake`);
+    assert.equal(core.terminals.length, 1, `the ${wake} wake started only the shell`);
+    assert.deepEqual(lastFile(guest).failed, [{ record: repl, inTerminal: false, message: why }], `the ${wake} wake keeps the record as it was`);
+  }
+  const facts = await sessionFacts(guest);
+  assert.deepEqual(facts.map((f) => [f.state, f.harness, f.title]), [["running", "shell", "sh"], ["failed", "node-repl", "repl"]]);
+  assert.equal(new Set(facts.map((f) => f.id)).size, facts.length, "no two facts share an ID");
+
+  // Typed into that shell by a probe that had its definition, the agent runs on, and no wake removes it.
+  const running = core.add({ argv: ["/bin/bash"], keep: true, labels: { "nexus.title": "repl", "nexus.harness": "node-repl" }, foreground: { argv: ["node", "repl.js"], cwd: "/home/user", name: "node" } });
+  await relaunchSessions(guest, unlocked);
+  assert.ok(core.terminals.some((t) => t.address === running.address), "the wake left the running agent's terminal");
 });
 
 test("attached terminals are the core's viewers, which pgrep counts, and a count pgrep did not give rejects", async () => {

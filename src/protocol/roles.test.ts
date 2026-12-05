@@ -42,11 +42,11 @@ test("the default seats resolve to what trunk launched for each start of R0's ma
   }
 });
 
-test("a second reviewer runs at high effort, and a seat's own model wins over its agent's", () => {
+test("each reviewer runs at high effort, and a seat's own model wins over its agent's", () => {
   const agents: Runnable = { nexus: { model: "gpt-6-astra" }, "claude-code": { model: "claude-sonnet-5-5" } };
   assert.deepEqual(resolveRoles(soloRoles, agents).secondReviewer, { agent: "claude-code", model: defaultClaudeModel, effort: "high" });
-  assert.deepEqual(resolveRoles(soloRoles, agents).reviewer, { agent: "claude-code", model: "claude-sonnet-5-5" });
-  assert.deepEqual(resolveRoles(soloRoles, agents, { agent: "claude-code" }).reviewer, { agent: "nexus", model: "gpt-6-astra" });
+  assert.deepEqual(resolveRoles(soloRoles, agents).reviewer, { agent: "claude-code", model: "claude-sonnet-5-5", effort: "high" });
+  assert.deepEqual(resolveRoles(soloRoles, agents, { agent: "claude-code" }).reviewer, { agent: "nexus", model: "gpt-6-astra", effort: "high" });
 });
 
 test("a reviewer of the other family that cannot run says why, and the builder's own family never stands in", () => {

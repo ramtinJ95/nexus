@@ -14,6 +14,7 @@ import type { NodeObservation } from "../protocol/observations.ts";
 import { peopleOf } from "./people.ts";
 import { effectiveAllowedHosts } from "./project.ts";
 import { setupHashOf } from "./templates.ts";
+import { harnesses, type HarnessDefinition } from "../protocol/harnesses.ts";
 
 const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const bob = tailnet.bob.UserProfile!.LoginName as Person;
@@ -22,9 +23,9 @@ const mcpHost = "mcp.alice.example";
 const aliceMcp = "alice-mcp-made-up-0000";
 
 /** A shared install whose people the kit signed in to Claude and GitHub, with sharedProject, which grants STRIPE_KEY to api.stripe.com. */
-async function shared(t: Parameters<typeof testApi>[0]) {
+async function shared(t: Parameters<typeof testApi>[0], options: Partial<Parameters<typeof testApi>[1]> = {}) {
   let caller: WhoisAnswer = tailnet.alice;
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }) });
+  const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }), ...options });
   await seedApi(s, sharedProject);
   const start = async (who: WhoisAnswer) => {
     caller = who;
@@ -73,6 +74,22 @@ test("alice's own hosts and secret reach her pylon only, with her value swapped 
   assert.equal(b.placeholders["MCP_TOKEN"], undefined, "bob's pylon has no MCP_TOKEN");
   assert.deepEqual(s.pylonSecrets.filter(([, name]) => name === "MCP_TOKEN").map(([pylon, , value]) => [pylon, value]), [[pylons.alice, aliceMcp]], "the probe got MCP_TOKEN for alice's pylon only");
   assert.deepEqual(a.boot.network.secrets.find((grant) => grant.name === "MCP_TOKEN"), { name: "MCP_TOKEN", hosts: [mcpHost], owner: true }, "her grant never falls back to the node's secret file");
+});
+
+test("the key alice stores with nexus login for a harness that signs in with one reaches her pylon at the harness's host only", async (t) => {
+  const repl: HarnessDefinition = {
+    label: "REPL", menu: { text: "New REPL", place: 4 }, activity: "herdr",
+    signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false }, session: null, shared: true,
+    install: { kind: "none" },
+  };
+  const s = await shared(t, { harnessDefinitions: { ...harnesses, repl } });
+  assert.equal((await s.call("PUT", "/v1/logins/repl", { token: "alice-repl-made-up" })).status, 200);
+  const pylons = { alice: (await s.start(tailnet.alice)).pylonId, bob: (await s.start(tailnet.bob)).pylonId };
+  const [a, b] = [vm(s, pylons.alice), vm(s, pylons.bob)];
+  assert.equal(await a.reaches("api.repl.example"), true, "the grant's host joins her pylon's allowlist");
+  assert.equal(await a.sends("https://api.repl.example/v1", "REPL_API_KEY"), "Bearer alice-repl-made-up", "her placeholder is swapped for her key at the harness's host");
+  await assert.rejects(async () => a.sends("https://docs.alice.example/", "REPL_API_KEY"), /secret REPL_API_KEY not allowed for host/);
+  assert.equal(b.placeholders["REPL_API_KEY"], undefined, "bob's pylon has no key of hers");
 });
 
 test("alice's own secret of a project grant's name takes its place in her pylon only", async (t) => {

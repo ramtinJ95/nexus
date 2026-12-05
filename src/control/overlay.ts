@@ -32,6 +32,8 @@ export interface PylonOverlay {
   ownerSetup?: OwnerSetup | undefined;
   /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
   guide?: string | undefined;
+  /** The model and effort the seat of the pylon's Claude worker named, which every Claude launch in the pylon seeds. */
+  claude?: PylonInfo["claude"] | undefined;
 }
 
 /**
@@ -70,6 +72,7 @@ export function renderOverlay(overlay: PylonOverlay): readonly OverlayFile[] {
     previews: overlay.previews,
     logins: overlay.logins,
     ...overlay.dotfiles === undefined ? {} : { dotfiles: overlay.dotfiles },
+    ...overlay.claude === undefined ? {} : { claude: overlay.claude },
   };
   return [
     { path: "/etc/profile.d/nexus.sh", mode: 0o644, owner: "root", content: Object.entries(env).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join("") },

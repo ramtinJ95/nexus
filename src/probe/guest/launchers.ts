@@ -10,7 +10,7 @@ import { defaultClaudeModel, defaultHarnessModel } from "../../protocol/models.t
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import { shellQuote as q } from "../../shell.ts";
 import { callTimeoutMs, onClaudeTranscript } from "../../guest-contract.ts";
-import { checkoutDir, claudeProjects, home, piSessions } from "../../../images/pylon/nexus-contract.ts";
+import { checkoutDir, claudeManagedSettings, claudeProjects, home, piSessions, pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
 
 /** The behaviour of a harness whose sessions start in a terminal. */
 interface Slots {
@@ -274,14 +274,19 @@ async function claudeResume(guest: Guest, id: string): Promise<{ args: readonly 
 }
 
 async function seedClaude(guest: Guest): Promise<void> {
-  const argv = ["node", "-e", seedClaudeState, checkoutDir];
+  const argv = ["node", "-e", seedClaudeState, checkoutDir, pylonInfoFile, claudeManagedSettings];
   const seeded = guest.directExec !== undefined
     ? await guest.directExec(argv, { timeoutMs: callTimeoutMs })
     : await guest.exec(argv, { cwd: home, timeoutMs: callTimeoutMs });
   if (seeded.exitCode !== 0) throw new Error(`seeding Claude state failed: ${seeded.output}`);
 }
 
-/** Runs in the guest before Claude starts, preserving credentials and unrelated user state. */
+/**
+ * Runs in the guest before Claude starts, preserving credentials and unrelated user state. Its arguments are the
+ * checkout, pylon.json and Claude Code's managed settings. The seat in pylon.json sets Claude's model and effort. Without
+ * one, a synced model stays unless the managed settings deny it, by deniedEntry's rule in src/protocol/models.ts, and a
+ * synced effort stays, and each that is missing gets the default.
+ */
 export const seedClaudeState = `
 const fs = require('node:fs');
 const path = require('node:path');
@@ -290,6 +295,11 @@ const cwd = fs.realpathSync(process.argv[1]);
 if (cwd === path.parse(cwd).root || cwd === fs.realpathSync(home)) {
   throw new Error('refusing to grant Claude trust to root or HOME');
 }
+const seat = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).claude;
+// Claude Code takes no managed settings as a policy that denies nothing, as in an image without the file.
+const denied = JSON.parse(snapshot(process.argv[3]).text ?? '{}').deniedModels ?? [];
+const deniedModel = model => denied.some(entry =>
+  new RegExp('^(?:claude-)?' + entry.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&') + '(?:$|[-[])', 'i').test(model.trim()));
 function snapshot(file) {
   try { return { text: fs.readFileSync(file, 'utf8'), mode: fs.statSync(file).mode & 0o7777 }; }
   catch (err) { if (err.code !== 'ENOENT') throw err; return { text: null, mode: 0o600 }; }
@@ -324,8 +334,13 @@ merge(path.join(home, '.claude.json'), state => {
 });
 merge(path.join(home, '.claude/settings.json'), state => {
   state.theme ??= 'dark';
-  state.model = '${defaultClaudeModel}';
-  state.effortLevel = 'high';
+  if (seat !== undefined) {
+    state.model = seat.model;
+    state.effortLevel = seat.effort;
+  } else {
+    if (typeof state.model !== 'string' || deniedModel(state.model)) state.model = '${defaultClaudeModel}';
+    state.effortLevel ??= 'high';
+  }
   state.attribution = { ...state.attribution, commit: '', pr: '' };
   state.skipDangerousModePermissionPrompt = true;
 });

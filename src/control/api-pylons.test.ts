@@ -177,6 +177,7 @@ test("opening a session goes through the node's probe, defaults to Claude Code t
     assert.equal((await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, body)).status, 400, JSON.stringify(body));
   }
   assert.deepEqual(s.commands, [], "a bad request never reaches the probe");
+  assert.deepEqual(await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, { harness: "nope" }), { status: 400, body: { error: 'no harness is named "nope". The harnesses are claude-code, pi, codex, shell', code: null, retryable: false } });
 });
 
 test("a thread's files and changes are read from its checkout through its node's probe, and reading counts as human activity", async (t) => {

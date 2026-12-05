@@ -42,6 +42,11 @@ import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { ByteStream } from "../protocol/streams.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import type { BundleManifest } from "../protocol/images.ts";
+import { readClaudeManagedSettings } from "../image/recipe.ts";
+import type { Roles } from "../protocol/roles.ts";
+
+/** The denied models of an install without claudeManagedSettingsFile: the repository's managed settings. */
+const repositoryModels = (await readClaudeManagedSettings()).policy;
 
 export const node = "rj-firebat" as NodeName;
 export const laptop = "nLAPTOP" as TailnetNodeId;
@@ -81,6 +86,8 @@ export const fixture = (await readFile(new URL("../fixtures/claude-transcript.js
 export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features" | "log" | "dotfiles"> & Partial<Pick<Features, "reviews" | "cleanup" | "doctor">> & {
   /** null leaves deployments off. */
   deployment?: DeploymentOptions | null;
+  /** The seats a start reads, the install's default ones without it. */
+  roles?: Roles;
   images?(registry: Registry): ImageRollout;
   usageBackfill?(registry: Registry): UsageBackfillJob;
   /** Each turns on the queue, which brings the pipeline with it, as in production. */
@@ -100,7 +107,7 @@ export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features"
 };
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
-  const { deployment, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), guide, ...apiOptions } = options;
+  const { deployment, roles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), guide, ...apiOptions } = options;
   const registry = openRegistry(db, clock);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
@@ -176,7 +183,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const owners = apiOptions.people?.shared === true ? ownerLogins({ registry, logins, setups, probes, log: (message) => { logged.push(message); } }) : undefined;
   const bundlesDelivery = owners ?? bundleDelivery({ setups, probes });
   const services = threadServices({
-    registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, owners, setups, bundles: bundlesDelivery,
+    registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, roles, models: repositoryModels, owners, setups, bundles: bundlesDelivery,
     queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null, guide,
   });
   const { startThread, queue, pipeline, planning: plans } = services.api;

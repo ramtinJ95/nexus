@@ -437,8 +437,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -567,8 +567,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -632,8 +632,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -762,8 +762,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -827,8 +827,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -957,8 +957,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -1087,8 +1087,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -1217,8 +1217,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -1347,8 +1347,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -1412,8 +1412,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -1477,8 +1477,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -1542,8 +1542,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
@@ -1607,8 +1607,8 @@
     "settings.json after the seed": [
       {
         "synced": {
-          "model": "claude-opus-5-5",
-          "effortLevel": "high",
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
           "theme": "light",
           "attribution": {
             "commit": "",
