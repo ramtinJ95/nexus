@@ -4,7 +4,7 @@
  * settled, and the thread's attention, `nexus doctor`, `nexus items` and the dashboard name the rest by what they wait
  * for, or by why nothing will move them. Pure, over facts its callers read, so the registry's attention reads it too.
  */
-import { agentKinds } from "../protocol/agent-kinds.ts";
+import { harnesses } from "../protocol/harnesses.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { AutoReview } from "./project.ts";
 import { wasRead, type WatchedPr } from "./pr-watch-store.ts";
@@ -13,7 +13,7 @@ import { settled, waitsOnPerson, type Review } from "./review-model.ts";
 
 // A Claude worker logs in from a granted token. Interactive /login needs a person, so it cannot serve a reviewer.
 export const grantsClaude = (secrets: readonly SecretGrant[]) =>
-  agentKinds["claude-code"].signIn.grants.some((grant) => secrets.some((s) => s.name === grant.name && grant.hosts.every((host) => s.hosts.includes(host))));
+  harnesses["claude-code"].signIn.grants.some((grant) => secrets.some((s) => s.name === grant.name && grant.hosts.every((host) => s.hosts.includes(host))));
 
 export interface OwedFacts {
   status: ThreadStatus;

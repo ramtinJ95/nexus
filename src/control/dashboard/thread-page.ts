@@ -4,7 +4,7 @@
  */
 import { desiredPhase, isOpenStatus } from "../reconcile.ts";
 import { linkedPort } from "../../services-file.ts";
-import { agentKinds, harnessNamed, type SessionHarness } from "../../protocol/agent-kinds.ts";
+import { harnesses, harnessIds, harnessNamed } from "../../protocol/harnesses.ts";
 import type { ServerDetail, ThreadDetail } from "../wire.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { Preview, Thread } from "../thread-store.ts";
@@ -292,7 +292,7 @@ ${s.harnessSessionId !== null && html`<code class="dim sid" title="${s.harnessSe
 ${s.state === "failed" && html`<p class="error s-why">It did not come back from the last wake, which the next tries again: ${s.message}</p>`}
 ${t.status === "active" && sessionActions(t.id, s, worker !== null && s.harness === "claude-code" && s.harnessSessionId === worker)}
 </li>`)}</ul>`}
-${t.status === "active" && html`<div class="s-new">${newSessions.filter(([harness]) => !c.shared || agentKinds[harness].shared).map(([harness, label]) => html`<button type="button" class="btn btn-xs"${act("open-session")} data-thread="${t.id}" data-harness="${harness}">${label}</button>`)}</div>
+${t.status === "active" && html`<div class="s-new">${newSessions.filter((harness) => !c.shared || harnesses[harness].shared).map((harness) => html`<button type="button" class="btn btn-xs"${act("open-session")} data-thread="${t.id}" data-harness="${harness}">${harnesses[harness].menu.text}</button>`)}</div>
 <p class="dim small">Show in terminal attaches the terminal tab to that session alone. herdr-app shows them all.</p>`}
 <p class="attach-h">Attach from a shell in the pylon</p>
 <div class="attach"><code id="attach-command">${d.attach}</code><button type="button" class="btn btn-xs" data-copy="attach-command">Copy</button></div>
@@ -300,7 +300,7 @@ ${t.status === "active" && html`<div class="s-new">${newSessions.filter(([harnes
 </div>`;
 }
 
-const newSessions = [["shell", "New shell"], ["pi", "New pi"], ["codex", "New Codex"], ["claude-code", "New Claude"]] as const satisfies readonly (readonly [SessionHarness, string])[];
+const newSessions = harnessIds.toSorted((a, b) => harnesses[a].menu.place - harnesses[b].menu.place);
 
 /**
  * A running session shows in the terminal. Any but the worker's own closes, and a failed one in no terminal is dropped by

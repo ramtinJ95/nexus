@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { NodeName, ProjectId } from "../ids.ts";
 import { chatgptTokenGrant, secretHostPattern, secretNamePattern } from "../protocol/secret-grants.ts";
 import { gitIdentitySchema } from "../protocol/spawn.ts";
+import { harnessLogins } from "../protocol/harnesses.ts";
 import { defaultProjectResources, gitUrl } from "../control/project.ts";
 import { standingRulesLimit } from "../control/standing-rules.ts";
 import { briefSchema, itemRules, resourcesSchema, startFields } from "./threads-parse.ts";
@@ -23,7 +24,7 @@ export const projectSchema = z.strictObject({
   secrets: z.array(z.strictObject({ name: z.string().regex(secretNamePattern), hosts: z.array(z.string().regex(secretHostPattern)).min(1) }))
     .refine((grants) => new Set(grants.map((grant) => grant.name)).size === grants.length, "duplicate secret names: list all of a secret's hosts in one grant")
     .refine((grants) => !grants.some((grant) => grant.name === chatgptTokenGrant.name), `${chatgptTokenGrant.name} comes with the chatgpt login: add the login instead`),
-  logins: z.array(z.enum(["claude", "chatgpt"])),
+  logins: z.array(z.enum(harnessLogins)),
   preSetup: z.string().nullable(),
   gitIdentity: gitIdentitySchema.nullable().optional(),
   templateInputs: z.array(repoPath).max(templateInputsLimit)

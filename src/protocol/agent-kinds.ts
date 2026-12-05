@@ -1,10 +1,9 @@
 /**
- * The kinds of session a pylon runs, as the wire contract and the control plane read them, and the checks a Claude
- * Code session ID and typed text must pass. The probe starts each kind from its launcher (probe/guest/launchers.ts),
- * keyed by the same names.
+ * The kinds of session a pylon runs, as the wire contract and the control plane parse them, and the checks a Claude
+ * Code session ID and typed text must pass. Each kind's definition is in harnesses.ts.
  */
 import { z } from "zod";
-import { chatgptTokenGrant, claudeGrants, type SecretGrant } from "./secret-grants.ts";
+import { harnessIds } from "./harnesses.ts";
 
 /** A Claude Code session ID as Nexus takes one: it names the session's transcript file and its launch directory. */
 export const claudeSessionId = /^[A-Za-z0-9-]{1,200}$/;
@@ -16,41 +15,7 @@ export const claudeSessionId = /^[A-Za-z0-9-]{1,200}$/;
  */
 export const maxOpenPromptChars = 131_072;
 
-interface AgentKind {
-  /** Its name on the dashboard. */
-  label: string;
-  /** What tells the control plane its agent is working: Herdr Core's status of the terminal, or the agent's own hooks. */
-  activity: "herdr" | "hooks";
-  /** The open-session fields it takes. A shell is its terminal's own login shell, so it starts nothing and resumes nothing. */
-  takes: { readonly resume: boolean; readonly prompt: boolean; readonly model: boolean };
-  /**
-   * The secret grants that sign its agent in, any one of which serves. The control plane holds the value of a `held`
-   * one and hands it to every probe, so no node's secret file sets it.
-   */
-  signIn: { readonly grants: readonly SecretGrant[]; readonly held: boolean } | null;
-  /** Whether a shared install lets a person run this kind of session in a pylon. */
-  shared: boolean;
-}
-
-export const agentKinds = {
-  // Herdr could keep a dead Claude's working status, so only its expiring hook lease keeps it awake.
-  "claude-code": {
-    label: "Claude Code", activity: "hooks", takes: { resume: true, prompt: true, model: true },
-    signIn: { grants: claudeGrants, held: false },
-    shared: true,
-  },
-  pi: { label: "pi", activity: "herdr", takes: { resume: true, prompt: false, model: false }, signIn: { grants: [chatgptTokenGrant], held: true }, shared: false },
-  codex: { label: "Codex", activity: "herdr", takes: { resume: true, prompt: false, model: false }, signIn: { grants: [chatgptTokenGrant], held: true }, shared: true },
-  shell: { label: "Shell", activity: "herdr", takes: { resume: false, prompt: false, model: false }, signIn: null, shared: true },
-} as const satisfies Record<string, AgentKind>;
-
-export type SessionHarness = keyof typeof agentKinds;
-export const sessionHarnessSchema = z.enum(Object.keys(agentKinds) as [SessionHarness, ...SessionHarness[]]);
-
-/** The entry of a kind an observation or a stored row names, which can be one this build does not know, as a newer probe's. */
-export function harnessNamed(name: string): AgentKind | undefined {
-  return Object.hasOwn(agentKinds, name) ? agentKinds[name as SessionHarness] : undefined;
-}
+export const sessionHarnessSchema = z.enum(harnessIds);
 
 /**
  * Why `text` cannot be typed into Claude Code's prompt exactly as it is, for a person to act on, or null. A newline
