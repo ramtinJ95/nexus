@@ -1,6 +1,7 @@
 import { ownRoutes } from "../../contract/own.ts";
-import { maxBundleBodyChars, maxSetupBytes, setupFiles, setupRoutes, type BundleLeftOut, type SetupStored } from "../../contract/setup.ts";
-import { bundleSummary, largestFiles } from "../../setup-bundle.ts";
+import { maxBundleBodyChars, maxSetupBytes, setupRoutes, type BundleLeftOut, type SetupStored } from "../../contract/setup.ts";
+import { setupFiles } from "../../setup-files.ts";
+import { bundleSummary, largestFiles, skillHarnesses, skillLabel } from "../../setup-bundle.ts";
 import { claudePrefixFault, scrubSetup } from "../../setup-scrub.ts";
 import { readBundle, readSetup } from "../setup-capture.ts";
 import { configuredLeaveOuts } from "../config.ts";
@@ -20,8 +21,7 @@ function bundleText(bundle: NonNullable<SetupStored["bundle"]>): string[] {
   return [
     `Plugins and skills, in bundle ${bundle.id} of ${bundle.bytes} bytes gzipped:`,
     ...bundle.plugins.map(plugin),
-    ...bundle.skills.map((skill) => `  skill ${skill}`),
-    ...(bundle.codexSkills ?? []).map((skill) => `  codex skill ${skill}`),
+    ...skillHarnesses(bundle.skills).flatMap((harness) => bundle.skills[harness]!.map((skill) => `  ${skillLabel(harness)} ${skill}`)),
     ...bundle.leftOut.length === 0 ? [] : ["Left out of the bundle:", ...bundle.leftOut.map(leftOutLine)],
   ];
 }
@@ -91,7 +91,7 @@ export const setupCommands: Readonly<Record<string, Command>> = {
         const largest = largestFiles(scrubbed.files).map((path) => `~/${path}`);
         return { json: { problems: [`the sync is ${size} bytes`] }, text: `Nothing was uploaded: the sync is ${size} bytes, over the ${maxSetupBytes} one sync carries. The largest files are ${largest.join(", ")}`, exit: "invalid" };
       }
-      const empty = packed.bundle.plugins.length === 0 && packed.bundle.skills.length === 0 && (packed.bundle.codexSkills?.length ?? 0) === 0;
+      const empty = packed.bundle.plugins.length === 0 && skillHarnesses(packed.bundle.skills).length === 0;
       const chars = JSON.stringify(packed.bundle).length;
       if (!empty && chars > maxBundleBodyChars) {
         return { json: { problems: [`the bundle is ${chars} characters of JSON`] }, text: `Nothing was uploaded: the bundle is ${chars} characters of JSON, over the ${maxBundleBodyChars} one upload carries`, exit: "invalid" };
@@ -109,7 +109,8 @@ export const setupCommands: Readonly<Record<string, Command>> = {
     help: ["  nexus setup show [<person>]", "    the files of your setup that are stored, by path, size and time, never their content; on a shared install an admin may name any person"],
     args: [0, 1],
     async run(api, [person]) {
-      const stored = person === undefined ? await request(api, setupRoutes.show, {}) : await request(api, setupRoutes.person, { person });
+      const query = { skills: "by-harness" } as const;
+      const stored = person === undefined ? await request(api, setupRoutes.show, { query }) : await request(api, setupRoutes.person, { person, query });
       return { json: stored, text: storedText(stored) };
     },
   },
