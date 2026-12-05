@@ -127,6 +127,8 @@ These are single-run numbers from one pylon. They show the order of magnitude an
 
 ## Keeping one sign-in for every pylon
 
+The operator dropped this design after the test below. A pylon now gets the sign-in by placeholder, as in [Sign-in by placeholder](#sign-in-by-placeholder).
+
 The operator wants a one-time sign-in that Nexus keeps and places in each pylon at boot, as it does for the Claude and ChatGPT logins. For this test only, the spike copied the token file as an opaque file. It never read, printed, or decoded the file and never sent it anywhere. All copies were deleted at 13:54 UTC, and a search of the disk found only the original file.
 
 1. A fresh home that held only `antigravity-oauth-token`, mode `600`, ran `agy models` and an ACP turn to `end_turn`.
@@ -148,6 +150,8 @@ What this means for Nexus:
 
 ## A second pylon
 
+The placeholder design replaces these options. See [Sign-in by placeholder](#sign-in-by-placeholder). The table stays as the record of what was weighed.
+
 A pylon that was never signed in has these options. None of them was tried in a way that moves a credential out of this pylon.
 
 | Option | What it takes | Cost |
@@ -156,6 +160,189 @@ A pylon that was never signed in has these options. None of them was tried in a 
 | Nexus holds one token file and places it at boot | The test in [Keeping one sign-in for every pylon](#keeping-one-sign-in-for-every-pylon) | One sign-in for every pylon. Nexus stores a long-lived credential and has to protect it like the Claude and ChatGPT logins. One revocation signs every pylon out. |
 | A Gemini API key | The `gemini-api-key` auth method and a pylon secret whose value the host swaps in | The plan's first design. Billing is per token, not the subscription. The changelog says the key reaches Neon. Not tested. |
 | Application Default Credentials | `AGY_ADC_AUTH` and a Google Cloud project | Pay-as-you-go billing in a Google Cloud project. The ADC file is also a credential to place. Not tested. |
+
+## Sign-in by placeholder
+
+The operator chose the sign-in that the Claude and ChatGPT logins use. The control plane holds the Google login and refreshes it. Each pylon sees a placeholder in an environment variable. A boot script writes `agy`'s token file with the placeholder as the access token, no refresh token, and an expiry in 2100. The host swaps the placeholder for the real access token in requests to the grant's hosts. `piChatgptLogin` in `src/probe/guest/launchers.ts`, `src/control/chatgpt-token.ts`, and `networkOptions` in `src/pylon-vm/network.ts` do this for ChatGPT.
+
+The pattern can work for `agy`. Everything a pylon can show holds:
+
+- `agy` runs a turn from a file that holds only an access token, `token_type`, an expiry in 2100, and `auth_method`.
+- `agy` never refreshes that file, never rewrites it, and never deletes it.
+- `agy` sends the access token only in `Authorization: Bearer` headers, to four Google hosts.
+- `agy` sends a placeholder-shaped token unchanged, so nothing in `agy` checks the token before Google does.
+- A script outside `agy` can refresh the login with `agy`'s public OAuth client. The refresh returns no new refresh token.
+
+The swap itself is unproven. It needs the real token outside the pylon, and that cannot run here. A later pull request runs it on the real install.
+
+The design refreshes the login with `agy`'s OAuth client outside `agy`. The brief for W0 said that Google's terms forbid the use of `agy`'s OAuth credentials outside `agy`. Whether this design fits Google's terms is for the operator to decide. The spike made one such refresh, because the operator asked for it.
+
+### How the spike looked at the requests
+
+A local `mitmproxy` 8.1.1 sat between `agy` and Google. `agy` reached it through `HTTPS_PROXY`, and trusted its certificate authority through `AGY_CA_CERT` and `SSL_CERT_FILE`. The telemetry client needs `SSL_CERT_FILE`, because it ignores `AGY_CA_CERT`. The proxy ran in this pylon and stored no request. An addon read the token values from the token files and printed only the host, the method, the path without its query, the status, and where a known token appeared. Its output went through a filter that masks any run of 40 or more token characters. During the `agy models` runs, `strace -e trace=connect` showed that every TCP connection `agy` made went to the proxy. The ACP turn ran without `strace`, and it reached the same hosts that the DNS trace of Stage B found.
+
+The scripts are in `placeholder/`. The proxy labels a token by the file it came from. `real` is the signed-in home, `test` is `/tmp/agy-d/home-b`, and `made-up` is `/tmp/agy-d/home-c`, which held the made-up and the placeholder-shaped tokens.
+
+### 1. The token file, and what `agy` accepts
+
+`node placeholder/shape.mjs ~/.gemini/antigravity-cli/antigravity-oauth-token` describes the real file without its values:
+
+```
+577 bytes, first byte '{', printable ASCII
+(root): object with 3 keys
+token: object with 5 keys
+token.access_token: string, length 258, chars a-z A-Z 0-9 other:"-._"
+token.token_type: string, length 6, chars a-z A-Z
+token.refresh_token: string, length 127, chars a-z A-Z 0-9 other:"-/_"
+token.expiry: string, length 30, chars A-Z 0-9 other:"-.:" time, past by 2.6 h
+token.expires_in: number, 4 digits
+auth_method: string, length 8, chars a-z
+id_token_email: string, length 17, chars a-z 0-9 other:".@"
+format: JSON
+```
+
+The expiry is an RFC 3339 time with nanoseconds. It was 2.6 hours in the past when the spike read it, so the access token had expired. `id_token_email` holds the account's email address. After a refresh, the access token was 260 characters long.
+
+`auth_method` is `"consumer"`. `node placeholder/auth-method.mjs` prints the value only because it is a literal of the binary, which holds it 168 times. So the value names the kind of sign-in, not the account. A boot script has to write it.
+
+`placeholder/write-test-file.mjs <home> <shape> <source>` writes a test file into a fresh home and prints only its key names. `placeholder/models.sh <home> <label>` runs `agy models` there through the proxy. These are the shapes the spike tried, each with the real file's current access token:
+
+| Shape | Keys | `agy models` |
+|---|---|---|
+| `minimal` | `token.access_token`, `token.token_type`, `token.expiry` | Fails with `Please sign in to view available models`. `agy` sends no request and logs `Unknown auth method:`. |
+| `auth-method` | `minimal` and `auth_method` | Works. Exit 0 and 20 models. |
+| `no-refresh` | every key of the real file except `token.refresh_token`, with the expiry in 2100 | Works. Exit 0 and 20 models. |
+
+The `empty-refresh` shape, with an empty `refresh_token`, did not run, because `no-refresh` already works without the key.
+
+So the smallest file is the following. A boot script writes it with the placeholder as `access_token`, and mode `600`:
+
+```json
+{"token":{"access_token":"<placeholder>","token_type":"Bearer","expiry":"2100-01-01T00:00:00Z"},"auth_method":"consumer"}
+```
+
+One ACP turn ran from the `auth-method` file with the real token. `out/hello-2026-12-05T18-49-12-878Z.jsonl` holds it:
+
+```
+    205ms initialize answered {"latencyMs":198}
+   1742ms session/new answered {"latencyMs":1536,"sessionId":"438fcd41-…","currentModelId":"gemini-4-neon-high",…}
+   4657ms prompt hello answered {"stopReason":"end_turn","turnMs":2915,"firstChunkMs":2899,…}
+file unchanged
+```
+
+Then the same `auth-method` file held a made-up access token of the same length and alphabet:
+
+```
+agy models rc=1 output lines=2
+Error: Eligibility check failed: UNAUTHENTICATED (code 401): Request had invalid authentication credentials. …
+   2 GET www.googleapis.com/oauth2/v2/userinfo -> 401
+   4 POST daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist -> 401
+   2 POST play.googleapis.com/log -> 401
+   1 GET <masked>.us-central1.run.app/manifests/linux_amd64.json -> 200
+token file: unchanged
+```
+
+Every request to the three Google hosts carried the made-up token in `Authorization: Bearer`, and Google answered 401 to each. `agy` made no request to `oauth2.googleapis.com`, so it tried no refresh. It did not ask for a sign-in, and it neither rewrote nor deleted the file. This is how a pylon looks before the host swaps the token.
+
+Over ACP, the same file opens a session. `session/new` answers without `models`. The prompt answers `stopReason: "end_turn"` after 51 ms, with the reply `⚠ failed to construct executor: plan model not specified; you must specify a valid model`. `out/hello-2026-12-05T18-49-42-740Z.jsonl` holds it. A bridge has to treat a `session/new` without `models` as a failed sign-in, because the turn that follows reports `end_turn`.
+
+Then the file held a value in the shape of a Gondolin placeholder, `<48 hex characters>.antigravity_token`, 66 characters long. This pylon's own placeholders have that shape, for example `<hex>.gh_token`. `agy` sent the value unchanged in `Authorization: Bearer` in all 9 requests, and Google answered 401 as before.
+
+Apart from Google, nothing checks the token:
+
+- `agy` does not decode the token. A made-up value and a placeholder-shaped value of another length both reached the header unchanged.
+- The calls that need the account's identity go to Google with the token. They are `www.googleapis.com/oauth2/v2/userinfo` and `fetchUserInfo` on `daily-cloudcode-pa.googleapis.com`. The email in the file is not needed.
+- The binary names `https://www.googleapis.com/oauth2/v3/tokeninfo`, but no run called it.
+
+### 2. Where the token goes
+
+The access token goes only into `Authorization: Bearer` request headers. The proxy found it in no URL path, no query, no form, and no body. No answer echoed it back. A turn sent it to these hosts:
+
+| Host | Requests that carried the token |
+|---|---|
+| `daily-cloudcode-pa.googleapis.com` | `loadCodeAssist`, `fetchUserInfo`, `fetchAdminControls`, `listExperiments`, `retrieveUserQuotaSummary`, `fetchAvailableModels`, `writeTrajectoryAcls`, `streamGenerateContent` |
+| `aicode.googleapis.com` | `v1alpha:fetchConfig`, `v1alpha:fetchLicenses` |
+| `www.googleapis.com` | `oauth2/v2/userinfo` |
+| `play.googleapis.com` | `log`, which is telemetry |
+
+`lh3.googleusercontent.com` (the profile picture) and the update manifest on `antigravity-cli-auto-updater-974169037036.us-central1.run.app` get no token.
+
+The refresh token goes in a form body to `oauth2.googleapis.com/token`, and only when `agy` refreshes. A placeholder file has no refresh token and an expiry in 2100, so `agy` never makes that request.
+
+Gondolin swaps a placeholder in request headers, Basic auth included, toward the grant's hosts. Nexus does not set `replaceSecretsInQuery`, and Gondolin never swaps a body. Because `agy` puts the token only in headers, the swap covers every request that needs it. The grant needs the first three hosts. `play.googleapis.com` gets the placeholder unswapped and answers 401, unless the grant includes it or `agy acp` runs with `--disable-telemetry`.
+
+### 3. Sign-in and refresh without `agy`
+
+`node placeholder/login-link.mjs` starts `agy acp --login` in an empty home, reads the link, and stops it:
+
+```
+endpoint: https://accounts.google.com/o/oauth2/auth
+access_type: offline
+client_id: 1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com
+code_challenge: <masked, length 43>
+code_challenge_method: S256
+prompt: consent
+redirect_uri: https://antigravity.google/oauth-callback
+response_type: code
+scope:
+  https://www.googleapis.com/auth/cloud-platform
+  https://www.googleapis.com/auth/userinfo.email
+  https://www.googleapis.com/auth/userinfo.profile
+  https://www.googleapis.com/auth/cclog
+  https://www.googleapis.com/auth/experimentsandconfigs
+  https://www.googleapis.com/auth/aicode
+  openid
+state: <masked, length 22>
+waits for a pasted code: true
+```
+
+The sign-in uses PKCE with S256. The person pastes the code from `https://antigravity.google/oauth-callback`.
+
+The token endpoint is `https://oauth2.googleapis.com/token`, the one URL of that form among the binary's strings. A refresh sends a client secret. The proxy recorded `agy`'s own refresh in the signed-in home:
+
+```
+POST oauth2.googleapis.com/token -> 200
+    client secret #2 in form field client_secret
+    refresh token of real in form field refresh_token
+    form fields: client_id, client_secret, grant_type, refresh_token
+    answer keys: access_token, expires_in, id_token, scope, token_type
+    expires_in: 3599
+```
+
+The binary holds three OAuth client IDs and three `GOCSPX-` client secrets. Their places in the binary do not pair them. The client ID comes from the sign-in link. The secret is the one the proxy saw `agy` send, the second of the three in `sort -u` order, which starts with `GOCSPX-K58F`. This page does not spell out the whole secret, so that a push does not trip a secret scanner. Get it from the binary:
+
+```sh
+strings -n 8 ~/.local/bin/agy | grep -o -E 'GOCSPX-[A-Za-z0-9_-]{28}' | sort -u | sed -n 2p
+```
+
+`node placeholder/refresh.mjs <client_id> <client_secret>` made one refresh by hand from this pylon, with the real file's refresh token:
+
+```
+HTTP 200
+answer keys: access_token, expires_in, id_token, scope, token_type
+expires_in: 3599
+new refresh token in answer: no
+real file unchanged
+real home agy models rc=0 lines=21
+```
+
+To sign in and refresh without `agy`, a control plane needs these:
+
+- The refresh token from one sign-in. To sign in, the control plane builds the link above with its own PKCE verifier and state. The person pastes the code back. The control plane then exchanges the code at `https://oauth2.googleapis.com/token` with the client ID, the client secret, the verifier, and the `redirect_uri`. The exchange is inferred from the link and from standard OAuth. The spike did not run it, because a second sign-in would make a new refresh token.
+- The client ID and the client secret, which ship in the public binary. A new `agy` release may change them.
+- A refresh before each access token expires. `expires_in` is 3599 seconds, so refresh about every 50 minutes and hand the new token to every probe.
+- Egress to `oauth2.googleapis.com` for the refresh. The person's browser reaches `accounts.google.com` and `antigravity.google`.
+
+No refresh in Stage B or Stage D returned a new refresh token. So the control plane keeps one refresh token until Google invalidates it. A sign-out from `agy`, a revocation in the Google account, or a password change would invalidate it. Those causes are inferred and not tested.
+
+### What is still unproven
+
+- The swap with the real token outside the pylon, where Gondolin puts the real token into `agy`'s requests. A later pull request runs it on the real install.
+- What a turn does when the real token changes during the turn. The control plane hands out a new token about every 50 minutes.
+- The code exchange by a control plane, described in the previous section.
+- Whether a refresh token survives for weeks. The spike watched one refresh token for about six hours.
+
+All test files and fresh homes were deleted when Stage D ended. The real token file stayed in place, and only `agy`'s own refresh rewrote it.
 
 ## The probes
 
@@ -186,6 +373,7 @@ Two sets of probes live here. `probe.mjs` and its helpers were written for this 
 | `reader.ts` | Shows that the byte-offset transcript reader follows an appended log. It runs here. |
 | `paths.mjs` | Checks the repository paths that the plan names. Run it from the repository root on the plan's branch. |
 | `w1-usage.sh` | The W1 prototype that adds a `usage` entry kind and typechecks. |
+| `placeholder/` | The scripts of [Sign-in by placeholder](#sign-in-by-placeholder): the token file shape, the test files, the recording proxy, the sign-in link, and one refresh by hand |
 
 Only `p0-session.mjs` and `reader.ts` ran in the pylon. `probe.mjs` covers the same scenarios as `p1`, `p4`, `p5`, and `p8`. Nothing here repeats the kill test of `p6`.
 
