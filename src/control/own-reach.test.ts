@@ -80,6 +80,7 @@ test("the key alice stores with nexus login for a harness that signs in with one
   const repl: HarnessDefinition = {
     label: "REPL", menu: { text: "New REPL", place: 4 }, activity: "herdr",
     signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false }, session: null, shared: true,
+    install: { kind: "none" },
   };
   const s = await shared(t, { harnessDefinitions: { ...harnesses, repl } });
   assert.equal((await s.call("PUT", "/v1/logins/repl", { token: "alice-repl-made-up" })).status, 200);
