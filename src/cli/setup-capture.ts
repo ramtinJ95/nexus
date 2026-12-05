@@ -10,7 +10,7 @@ import type { Stats } from "node:fs";
 import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { isSetupPath, maxSetupFileBytes, maxSetupFiles, setupFiles, type BundleFile, type BundleLeftOut, type SetupBundle, type SetupUpload } from "../contract/setup.ts";
-import { leaveOuts, pluginMarkers, type LeaveOut } from "../setup-rules.ts";
+import { pluginMarkers, type LeaveOut } from "../setup-rules.ts";
 import { bundleName, bundleTooLarge, canonicalBundle, largestFiles, pluginLabel, pluginParts } from "../setup-bundle.ts";
 import { bundleSecrets } from "../setup-scrub.ts";
 import { compare } from "../util/compare.ts";
@@ -192,15 +192,16 @@ type Found =
  * `skillOverrides`, each enabled plugin's installPath, which must be under ~/.claude/plugins, each entry of
  * ~/.claude/skills that holds a SKILL.md, and each entry of ~/.codex/skills and ~/.agents/skills that holds a
  * SKILL.md (~/.codex/skills takes precedence on name collision). A link is followed to a file inside its plugin's or
- * skill's folder, and one through a credentials file refuses the bundle. The image's leave-out rules apply, and each
- * file that is not text is left out. Every file is put to the secret test with the names of the person's own secrets
- * `secrets`, and any secret refuses the bundle, naming the file and the key. Lists every problem rather than the first.
+ * skill's folder, and one through a credentials file refuses the bundle. Each plugin and skill that `rules` names is
+ * left out, and so is each file that is not text. Every file is put to the secret test with the names of the person's
+ * own secrets `secrets`, and any secret refuses the bundle, naming the file and the key. Lists every problem rather than
+ * the first.
  */
-export async function readBundle(home: string, secrets: ReadonlySet<string>, given: SetupIo = fsIo): Promise<BundleRead> {
+export async function readBundle(home: string, secrets: ReadonlySet<string>, rules: readonly LeaveOut[], given: SetupIo = fsIo): Promise<BundleRead> {
   const io = limited(given, ioSlots);
   const problems: string[] = [];
   const claude = join(home, ".claude");
-  const rule = (kind: LeaveOut["kind"], name: string) => leaveOuts.find((r) => r.kind === kind && r.name === name);
+  const rule = (kind: LeaveOut["kind"], name: string) => rules.find((r) => r.kind === kind && r.name === name);
 
   /** A JSON file's object, `{}` when it is absent, or null after recording why it cannot be read. */
   async function config(path: string): Promise<Record<string, unknown> | null> {
