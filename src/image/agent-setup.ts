@@ -682,8 +682,15 @@ if (import.meta.main) {
     console.error(`${(err as Error).message}\nusage: node src/image/agent-setup.ts [--dry-run] [--out <path>] [--leave-out <kind>:<name>]...`);
     process.exit(64);
   }
+  let rules: readonly LeaveOut[];
+  try {
+    rules = [...await configuredLeaveOuts(process.env), ...args.leaveOut];
+  } catch (err) {
+    console.error((err as Error).message);
+    process.exit(64);
+  }
   const mac = await readMacSetup(homedir());
-  const capture = planAgentSetup(mac, [...await configuredLeaveOuts(process.env), ...args.leaveOut]);
+  const capture = planAgentSetup(mac, rules);
   if (capture.kind === "refused") {
     process.stderr.write(`${capture.problems.map((p) => `  ${p}\n`).join("")}Wrote nothing: ${capture.problems.length} problems above.\n`);
     process.exit(1);
