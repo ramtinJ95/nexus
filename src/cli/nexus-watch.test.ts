@@ -22,8 +22,14 @@ function watchLines(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: 
   return jsonLines(t, s, ["watch", ...args, "--json", "--interval", String(interval)]);
 }
 
-/** How long a wait for a line of output takes to fail. It only ends a hang: a loaded suite can take seconds over what takes milliseconds alone. */
+/** How long a wait for output or an exit takes to fail. It only ends a hang: a loaded suite can take seconds over what takes milliseconds alone. */
 const hangMs = 60_000;
+
+/** What `work` answers, or once `hangMs` pass a failure that says what is missing, given how long it waited. */
+async function within<T>(work: Promise<T>, missing: (waited: string) => string): Promise<T> {
+  const timeout = AbortSignal.timeout(hangMs);
+  return await Promise.race([work, once(timeout, "abort").then(() => assert.fail(missing(`within ${hangMs / 1000} s`)))]);
+}
 
 /** The JSON lines a run of the CLI prints, one at a time, or its text lines with `parse` as given. */
 function jsonLines(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: readonly string[], parse: (line: string) => any = JSON.parse) {
@@ -32,31 +38,35 @@ function jsonLines(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: r
   let stderr = "";
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const exit = once(child, "exit") as Promise<[number | null, NodeJS.Signals | null]>;
   /**
    * The lines up to and with the first that `wanted` takes, or with `wanted` null every line until the output ends.
    * A wait that misses its line fails naming `what` it waited for.
    */
   async function upTo(what: string, wanted: ((line: any) => boolean) | null): Promise<any[]> {
-    const timeout = AbortSignal.timeout(hangMs);
     const raw: string[] = [];
     const read: any[] = [];
     const missed = (how: string) => `${args[0]} ${how}. It printed meanwhile:\n${raw.join("\n")}\nstderr: ${stderr}`;
-    for (;;) {
-      const line = await Promise.race([lines.next(), once(timeout, "abort").then(() => assert.fail(missed(`printed no ${what} within ${hangMs / 1000} s`)))]);
-      if (line.done) {
-        assert.ok(wanted === null, missed(`ended before it printed ${what}`));
-        return read;
+    return await within((async () => {
+      for (;;) {
+        const line = await lines.next();
+        if (line.done) {
+          assert.ok(wanted === null, missed(`ended before it printed ${what}`));
+          return read;
+        }
+        raw.push(line.value);
+        read.push(parse(line.value));
+        if (wanted?.(read.at(-1)) === true) return read;
       }
-      raw.push(line.value);
-      read.push(parse(line.value));
-      if (wanted?.(read.at(-1)) === true) return read;
-    }
+    })(), (waited) => missed(`printed no ${what} ${waited}`));
   }
   return {
     child,
     next: async (what = "line"): Promise<any> => (await upTo(what, () => true))[0],
     upTo: (what: string, wanted: (line: any) => boolean) => upTo(what, wanted),
     rest: (what: string) => upTo(what, null),
+    /** The code and signal the command exits with. */
+    exited: () => within(exit, (waited) => `${args[0]} did not exit ${waited}. stderr: ${stderr}`),
   };
 }
 
@@ -79,12 +89,12 @@ async function orphanLife(t: TestContext, s: Awaited<ReturnType<typeof setup>>, 
   const out = join(await tempDir("nexus-orphan-", t), "out");
   const sh = spawn("sh", ["-c", `"$0" "$@" > "${out}" 2>&1 & echo $!; wait`, process.execPath, cli, ...args], { env: s.env() });
   t.after(() => { sh.kill("SIGKILL"); });
-  const [pidLine] = await once(sh.stdout, "data") as [Buffer];
+  const [pidLine] = await within(once(sh.stdout, "data"), (waited) => `the shell printed no line with the PID of what it started ${waited}`) as [Buffer];
   const pid = Number(pidLine.toString().trim());
   t.after(() => { try { process.kill(pid); } catch {} });
   await until(`${args[0]} printed ${ready}`, async () => (await readFile(out, "utf8").catch(() => "")).includes(ready));
   sh.kill("SIGKILL");
-  await once(sh, "exit");
+  await within(once(sh, "exit"), (waited) => `the killed shell did not exit ${waited}`);
   const killed = Date.now();
   await until(`the orphaned ${args[0]} exited`, async () => {
     try {
@@ -100,7 +110,6 @@ test("watch prints the backlog, then each new entry and state change, and ends w
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--message", "hi"]);
   const watch = watchLines(t, s, [thread.id]);
-  const exited = once(watch.child, "exit");
 
   const first = await watch.next();
   assert.deepEqual([first.type, first.entries.map((e: any) => [e.entry.id, e.entry.kind, e.text])], ["reset", [[1, "pi.user", "> hi"]]], "the first poll prints the context whole");
@@ -131,7 +140,7 @@ test("watch prints the backlog, then each new entry and state change, and ends w
 
   await s.json(["delete", thread.id]);
   assert.deepEqual(await watch.next(), { ...state, run: "idle", status: "deleted", queued: 0 }, "a deleted thread has no conversation to be busy");
-  assert.deepEqual(await exited, [0, null]);
+  assert.deepEqual(await watch.exited(), [0, null]);
 });
 
 test("a watch whose consumer is killed outright exits, though an idle thread never writes to the dead pipe", async (t) => {
@@ -141,7 +150,7 @@ test("a watch whose consumer is killed outright exits, though an idle thread nev
   // The shell starts the watch with its output in a file, so killing the shell leaves no pipe for the watch to find closed.
   const sh = spawn("sh", ["-c", `"$0" "$1" watch "$2" --json --interval 50 > "$3" 2>&1 & echo $!; wait`, process.execPath, cli, thread.id, out], { env: s.env() });
   t.after(() => { sh.kill("SIGKILL"); });
-  const [pidLine] = await once(sh.stdout, "data") as [Buffer];
+  const [pidLine] = await within(once(sh.stdout, "data"), (waited) => `the shell printed no line with the PID of what it started ${waited}`) as [Buffer];
   const pid = Number(pidLine.toString().trim());
   t.after(() => { try { process.kill(pid); } catch {} });
   const alive = async () => {
@@ -158,7 +167,7 @@ test("a watch whose consumer is killed outright exits, though an idle thread nev
     await new Promise((r) => setTimeout(r, 50));
   }
   sh.kill("SIGKILL");
-  await once(sh, "exit");
+  await within(once(sh, "exit"), (waited) => `the killed shell did not exit ${waited}`);
   for (const deadline = Date.now() + 60_000; await alive();) {
     assert.ok(Date.now() < deadline, "the orphaned watch exited");
     await new Promise((r) => setTimeout(r, 50));
@@ -261,7 +270,6 @@ test("watch follows a Claude worker's transcript: the entries whole, then each n
   // The conversation route reads the transcript, so the stream's first frame holds what that read found.
   assert.equal((await s.json(["conversation", c.thread.id])).entries.length, 1);
   const watch = watchLines(t, s, [c.thread.id]);
-  const exited = once(watch.child, "exit");
 
   assert.deepEqual(await watch.next(), {
     type: "claude-reset", thread: c.thread.id, session: "s1", dropped: 0,
@@ -302,7 +310,7 @@ test("watch follows a Claude worker's transcript: the entries whole, then each n
 
   await s.json(["delete", c.thread.id]);
   await watch.upTo("deleted state", (line) => line.type === "state" && line.status === "deleted");
-  assert.deepEqual(await exited, [0, null]);
+  assert.deepEqual(await watch.exited(), [0, null]);
 });
 
 test("watch prints one new entry past the kept 3,000 of a Claude transcript, across a reconnect too", async (t) => {
@@ -356,7 +364,7 @@ test("watch ends with the API's exit code when it refuses the stream", async (t)
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--title", "x"]);
   s.callAs("nSTRANGER" as TailnetNodeId);
-  const res = await s.nexus(["watch", thread.id, "--json", "--interval", "50"]);
+  const res = await within(s.nexus(["watch", thread.id, "--json", "--interval", "50"]), (waited) => `the refused watch did not end ${waited}`);
   assert.equal(res.code, 3, res.stderr);
   assert.equal(JSON.parse(res.stderr).kind, "refused");
 });
@@ -374,10 +382,9 @@ test("a bare thread has no conversation to print, send to or watch", async (t) =
   assert.deepEqual(await run(["abort", bare.id]), refused);
   const watch = watchLines(t, s, [bare.id]);
   const printed = [await watch.next()];
-  const exited = once(watch.child, "exit");
   await s.json(["delete", bare.id]);
   printed.push(...await watch.upTo("deleted state", (line) => line.type === "state" && line.status === "deleted"));
-  assert.deepEqual((await exited)[0], 0);
+  assert.deepEqual((await watch.exited())[0], 0);
   assert.deepEqual(printed.map((l) => `${l.type} ${l.status ?? ""}`), ["reset ", "state active", "live ", "state deleted"], "a bare thread's watch prints its state and an empty conversation, and ends once it is deleted");
 });
 
@@ -394,11 +401,10 @@ test("a watch whose reader closed the pipe exits 0 when the thread's deletion en
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--title", "closing"]);
   const watch = watchLines(t, s, [thread.id]);
-  const exited = once(watch.child, "exit");
   assert.equal((await watch.next()).type, "reset");
   watch.child.stdout.destroy();
   await s.json(["delete", thread.id]);
-  assert.deepEqual(await exited, [0, null]);
+  assert.deepEqual(await watch.exited(), [0, null]);
 });
 
 /** The agent's answer, as pi-durable commits it once its run ends. */
@@ -412,7 +418,6 @@ test("send --watch --json prints the send's reply as one line, then the watch st
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--message", "hi"]);
   const sending = jsonLines(t, s, ["send", thread.id, "Count the lines", "--watch", "--json", "--interval", "50"]);
-  const exited = once(sending.child, "exit");
   const next = () => sending.next();
 
   assert.equal((await next()).type, undefined, "the send's reply comes first, as one line");
@@ -427,7 +432,7 @@ test("send --watch --json prints the send's reply as one line, then the watch st
   answered(s, thread.id, "hello.py has 3 lines.");
   await sending.upTo("answer's entry", (line) => line.type === "entry");
   s.registry.threads.recordReply(thread.id, Date.UTC(2026, 10, 9));
-  assert.deepEqual(await exited, [0, null]);
+  assert.deepEqual(await sending.exited(), [0, null]);
 });
 
 test("send --watch prints the run from the sent message on, though the reply came before the watch opened", async (t) => {
@@ -439,7 +444,7 @@ test("send --watch prints the run from the sent message on, though the reply cam
   answered(s, thread.id, "hello.py has 3 lines.");
   s.registry.threads.recordReply(thread.id, Date.UTC(2026, 10, 9));
   release();
-  const res = await sent;
+  const res = await within(sent, (waited) => `send --watch did not end ${waited}`);
   assert.equal(res.code, 0, res.stderr);
   assert.equal(res.stdout, `Sent to ${thread.id}.\n> Count the lines\nhello.py has 3 lines.\n-- active, pylon unknown\n-- It replied.\n`);
 });
@@ -452,25 +457,22 @@ test("watch --until-idle exits 10 when the run parks, 12 when the thread asks th
 
   const parks: Thread = await s.json(["start", "--project", "acme", "--message", "hi"]);
   const parking = watchLines(t, s, [parks.id, "--until-idle"]);
-  const parked = once(parking.child, "exit");
   await firstState(parking);
   s.fake.park(parks.id, 2);
-  assert.deepEqual(await parked, [10, null]);
+  assert.deepEqual(await parking.exited(), [10, null]);
 
   const asks: Thread = await s.json(["start", "--project", "acme", "--message", "hi"]);
   s.registry.questions.askQuestion({ kind: "judgment", id: "qn-before", thread: asks.id, text: "Asked before the watch", options: ["Yes"], reserved: null, answerer: "person", askedAt: 1, failure: 0 });
   const asking = watchLines(t, s, [asks.id, "--until-idle"]);
-  const asked = once(asking.child, "exit");
   await firstState(asking);
   s.registry.questions.askQuestion({ kind: "judgment", id: "qn-new", thread: asks.id, text: "Start the next brief?", options: ["Yes", "No"], reserved: null, answerer: "person", askedAt: 2, failure: 0 });
-  assert.deepEqual(await asked, [12, null], "a question asked since the watch began ends it at once, while an older one ends it only at the run's end");
+  assert.deepEqual(await asking.exited(), [12, null], "a question asked since the watch began ends it at once, while an older one ends it only at the run's end");
 
   const c = await claudeWatched(t, s, false);
   const failing = watchLines(t, s, [c.thread.id, "--until-idle"]);
-  const failed = once(failing.child, "exit");
   await firstState(failing);
   claudeWorkerAt(s.registry, c.thread.id, "failed", { message: "claude exited" });
-  assert.deepEqual(await failed, [11, null]);
+  assert.deepEqual(await failing.exited(), [11, null]);
 });
 
 test("conversation --last prints only the newest reply, and --last N the newest N entries", async (t) => {
@@ -507,7 +509,7 @@ test("start --watch follows the first message's run until it replies, and needs 
   answered(s, id, "hello.py has 3 lines.");
   s.registry.threads.recordReply(id as never, Date.UTC(2026, 10, 9));
   release();
-  const res = await started;
+  const res = await within(started, (waited) => `start --watch did not end ${waited}`);
   assert.equal(res.code, 0, res.stderr);
   assert.match(res.stdout, /^Started th-[0-9a-f]+ on acme: Count the lines\nSent the first message\.\n> Count the lines\nhello\.py has 3 lines\.\n-- active, pylon unknown\n-- It replied\.\n$/);
 });
@@ -528,7 +530,6 @@ async function claudeTurn(t: TestContext, s: Awaited<ReturnType<typeof setup>>, 
   assert.equal((await s.json(["conversation", c.thread.id])).entries.length, 1);
   before(c.thread.id);
   const watch = watchLines(t, s, [c.thread.id, "--until-idle"]);
-  const exited = once(watch.child, "exit");
   await watch.upTo("first live event", (line) => line.type === "live");
   c.report("session.turn-started", Date.parse(at(2)));
   await watch.upTo("working state", (line) => line.type === "state" && line.run === "working");
@@ -540,7 +541,7 @@ async function claudeTurn(t: TestContext, s: Awaited<ReturnType<typeof setup>>, 
   release();
   await then(c);
   lines.push(...await watch.rest("rest of the run and the end of the output"));
-  return { texts: lines.flatMap((l) => l.type === "claude-entry" && l.text !== "" ? [l.text] : []), code: (await exited)[0] };
+  return { texts: lines.flatMap((l) => l.type === "claude-entry" && l.text !== "" ? [l.text] : []), code: (await watch.exited())[0] };
 }
 
 test("watch --until-idle prints the reply a Claude turn wrote before it exits, though the stream says the turn ended before the transcript is read", async (t) => {
@@ -570,7 +571,6 @@ async function claudeDeath(t: TestContext, s: Awaited<ReturnType<typeof setup>>,
   assert.equal((await s.json(["conversation", c.thread.id])).entries.length, 1);
   before(c.thread.id);
   const watch = jsonLines(t, s, ["watch", c.thread.id, "--until-idle", "--interval", "50"], (line) => line);
-  const exited = once(watch.child, "exit");
   const printed: string[] = [];
   const upTo = async (what: string, wanted: (line: string) => boolean) => { printed.push(...await watch.upTo(what, wanted)); };
   await upTo("line with pylon running", (line) => line.includes("pylon running"));
@@ -581,7 +581,7 @@ async function claudeDeath(t: TestContext, s: Awaited<ReturnType<typeof setup>>,
   await upTo("line -- Its turn died: ... Waiting for Nexus to resume it", (line) => line.startsWith("-- Its turn died:") && line.endsWith("Waiting for Nexus to resume it"));
   await act(c);
   printed.push(...await watch.rest("line that ends the wait, and the end of the output"));
-  return { printed, code: (await exited)[0] };
+  return { printed, code: (await watch.exited())[0] };
 }
 
 test("watch --until-idle waits on a Claude turn that died before Nexus records its resume, and exits 0 on the resumed turn's reply", async (t) => {
@@ -640,7 +640,6 @@ test("watch --until-idle prints a pi reply whose commits its stream missed befor
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--message", "hi"]);
   const watch = watchLines(t, s, [thread.id, "--until-idle"]);
-  const exited = once(watch.child, "exit");
   await watch.upTo("first live event", (line) => line.type === "live");
   s.fake.holdCommits();
   s.fake.transcript(thread.id).docs["pi.live"] = streaming("Counting");
@@ -649,7 +648,7 @@ test("watch --until-idle prints a pi reply whose commits its stream missed befor
   s.registry.threads.recordReply(thread.id, Date.UTC(2026, 10, 9));
   const entries = (await watch.rest("reply's entry and the end of the output")).filter((l) => l.type === "entry").map((l) => l.text);
   assert.deepEqual(entries, ["hello.py has 3 lines."]);
-  assert.deepEqual(await exited, [0, null]);
+  assert.deepEqual(await watch.exited(), [0, null]);
 });
 
 test("watch --until-idle ends on what the thread's detail says, though the conversation's stream never opens", async (t) => {
@@ -659,6 +658,6 @@ test("watch --until-idle ends on what the thread's detail says, though the conve
   const watch = s.nexus(["watch", thread.id, "--until-idle", "--interval", "50"]);
   await until("the watch asked for the stream", async () => s.fake.calls.some(([call, id]) => call === "watch" && id === thread.id));
   s.fake.park(thread.id, 1);
-  const res = await watch;
+  const res = await within(watch, (waited) => `watch --until-idle did not end ${waited}`);
   assert.deepEqual([res.code, res.stdout], [10, `-- 1 parked tasks hold the run, which \`nexus retry ${thread.id}\` retries\n`]);
 });
