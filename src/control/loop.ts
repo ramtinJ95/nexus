@@ -78,6 +78,8 @@ export interface LoopOptions {
   claudeLaunchRetryMs?: number;
   /** Mints a short-lived read-only GitHub App installation token for cloning private repositories during template builds. */
   githubAppToken?: (() => Promise<string>) | undefined;
+  /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
+  guide?: string | undefined;
   log?: (message: string) => void;
 }
 
@@ -191,7 +193,7 @@ export function startLoop(options: LoopOptions): Loop {
       }
     }
     // Not observation(node), which is null while the link is down: a preview's state stays as the node last reported it.
-    const live = pylonLive(stored, registry.projects.project(thread.project)!, registry.threads.previews(stored.pylonId, link.last));
+    const live = pylonLive(stored, registry.projects.project(thread.project)!, registry.threads.previews(stored.pylonId, link.last), options.guide);
     const liveHash = liveHashOf(live);
     if (liveHash === stored.liveHash) return stored;
     const updated = { ...stored, live, liveHash };

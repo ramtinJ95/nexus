@@ -148,6 +148,8 @@ function holdingSizes(backend: VmBackend): VmBackend {
     console.log(`verify stack: an idle pylon pauses after ${v} s, not after the control plane's own 5 and 10 minutes`);
   }
 }
+/** With `NEXUS_VERIFY_GUIDE=<absolute path>`, control.json's guideFile, whose text takes PYLON.md's built-in review section's place. */
+const guideFile = process.env.NEXUS_VERIFY_GUIDE || undefined;
 const seededThreads = (() => {
   const n = process.env.NEXUS_VERIFY_THREADS;
   if (n === undefined || n === "") return 0;
@@ -455,6 +457,7 @@ const startStackControlPlane = async (people: Record<string, PersonEntry>) => st
   tailscaledSocket: socket,
   previewPorts: { first: 10200, last: 10299 },
   resumeAfterUsageLimit: false,
+  ...guideFile !== undefined && { guideFile },
 }, scriptedModels(), {
   githubIdentity: verifyGithubIdentity,
   // With NEXUS_VERIFY_CHATGPT=real, a sign-in and its refresh go to OpenAI, for an operator with a real account.

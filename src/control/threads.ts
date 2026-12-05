@@ -118,8 +118,8 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
  * `people`. A solo install boots with the project's grants, the node's values and the configured git identity, while
  * reading the operator's synced setup from `setups` and putting its bundle through `bundles`.
  */
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined }) {
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, owners, setups, bundles = owners, githubApp = false } = options;
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide?: string | undefined }) {
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, owners, setups, bundles = owners, githubApp = false, guide } = options;
   if (people.shared && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
   const auth = templateAuth(people.shared, githubApp);
 
@@ -311,7 +311,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         ...rules?.carriedBy == null ? {} : { standingRulesRevision: rules.revision },
       };
       // Ports are allocated once the pylon reports the services that want a preview.
-      const live = pylonLive({ pylonId, thread: id, node, boot }, project, []);
+      const live = pylonLive({ pylonId, thread: id, node, boot }, project, [], guide);
       const { desired: _, ...pylon } = newPylonRecord({
         thread: id, pylonId, node, desired: "running",
         boot,

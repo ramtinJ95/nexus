@@ -45,9 +45,9 @@ openRegistry(migrated).close();
 /**
  * One kind of start: the body `nexus start` sends, whether the install is shared, whether the project grants a Claude
  * token (on a shared install, whether the owner signed in to Claude), whether the owner synced a first-prompt prefix,
- * whether the project asks for a second review, and whether the builder's pull request is reviewed.
+ * whether the project asks for a second review, whether the builder's pull request is reviewed, and control.json's guideFile text.
  */
-interface Row { body: { project: string; title?: string; message?: string; claude?: string }; shared: boolean; grant: boolean; prefix: boolean; second: boolean; review: boolean }
+interface Row { body: { project: string; title?: string; message?: string; claude?: string }; shared: boolean; grant: boolean; prefix: boolean; second: boolean; review: boolean; guide?: string }
 
 /** A node's probe that runs every job at once and boots each spawned pylon, recording the jobs and commands it takes. */
 function fakeProbe() {
@@ -140,7 +140,7 @@ async function launchPlan(t: import("node:test").TestContext, row: Row) {
   if (logins !== undefined) await logins.set(login, { kind: "github", token: "ghp_aliceMadeUp", identity: { name: login, email: login } });
   const db = join(registries, `${randomUUID()}.db`);
   copyFileSync(migrated, db);
-  const s = await testApi(t, { people, db, ...logins === undefined ? {} : { logins } });
+  const s = await testApi(t, { people, db, guide: row.guide, ...logins === undefined ? {} : { logins } });
   if (row.shared) s.callAs(alice);
   const owner = row.shared ? login : operator;
   // A project on a shared install cannot grant a Claude token, since the pylon boots on its owner's login.
@@ -153,7 +153,7 @@ async function launchPlan(t: import("node:test").TestContext, row: Row) {
 
   const { probe, observation, jobs, commands } = fakeProbe();
   s.registry.threads.ingested(observation(), []);
-  loop = startLoop({ registry: s.registry, probes: [probe], ingest, previewPorts: { first: 10200, last: 10299 }, people });
+  loop = startLoop({ registry: s.registry, probes: [probe], ingest, previewPorts: { first: 10200, last: 10299 }, people, guide: row.guide });
 
   const { body } = row;
   const started = await s.call("POST", "/v1/threads", body);
@@ -249,10 +249,15 @@ const noAgent: [string, Row][] = [false, true].flatMap((shared) => (["message", 
   `--${flag} alone, ${shared ? "shared" : "solo"}`,
   { body: { project: "acme", ...flag === "message" ? { message: "fix the checkout" } : { title: "Fix checkout" } }, shared, grant: false, prefix: false, second: false, review: false },
 ]));
+/** A guideFile in place of the built-in review section. */
+const guided: [string, Row][] = [[
+  "claude worker, claude grant, solo, guideFile",
+  { body: { project: "acme", title: "Fix checkout", claude: "fix the checkout" }, shared: false, grant: true, prefix: false, second: false, review: false, guide: "## Review before a pull request\n\nHave the operator's reviewer check your diff before you open a pull request.\n" },
+]];
 
 test("each kind of start launches what launch-plan.snapshot.json records", { concurrency: true }, async (t) => {
   const plans = new Map<string, unknown>();
-  const rows = [...matrix, ...noAgent];
+  const rows = [...matrix, ...noAgent, ...guided];
   await Promise.all(rows.map(([name, row]) => t.test(name, async (t) => { plans.set(name, withFixedIds(await launchPlan(t, row))); })));
   const actual = Object.fromEntries(rows.map(([name]) => [name, plans.get(name)]));
   if (updating) writeFileSync(snapshotFile, `${JSON.stringify(actual, null, 2)}\n`);

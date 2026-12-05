@@ -153,6 +153,8 @@ async function controlPlaneOf(t: import("node:test").TestContext, config: Record
   t.after(() => new Promise<void>((resolve) => tailscaled.close(() => resolve())));
   const db = join(dir, "registry.db");
   options.before?.(db);
+  const guideFile = join(dir, "pylon-guide.md");
+  await writeFile(guideFile, "## Review before a pull request\n\nHave the operator's reviewer check your diff.\n");
 
   const followed: [string, string, string][] = [];
   const peers = new Map<string, readonly string[]>();
@@ -180,7 +182,7 @@ async function controlPlaneOf(t: import("node:test").TestContext, config: Record
     };
   };
   const plane = await startControlPlane(parseConfig(JSON.stringify({
-    ...config, db, tailscaledSocket: socket,
+    ...config, db, tailscaledSocket: socket, guideFile,
     listen: { host: "127.0.0.1", port: 0, hostnames: ["127.0.0.1"] },
     harness: { storage: join(dir, "harness.sqlite"), credentials: join(dir, "harness-credentials.json"), model: scriptedModel },
   })), scriptedModels(), { probe });
@@ -411,6 +413,12 @@ test("parseConfig accepts an optional absolute agentSetupFile and rejects a rela
     () => parseConfig(JSON.stringify({ ...base, agentSetupFile: "agent-setup.json" })),
     /absolute path/,
   );
+});
+
+test("startControlPlane refuses a guideFile that holds no Markdown", async (t) => {
+  const guideFile = join(await tempDir("nexus-control-guide-", t), "pylon-guide.md");
+  await writeFile(guideFile, " \n\n");
+  await assert.rejects(startControlPlane(parseConfig(JSON.stringify({ ...JSON.parse(example), guideFile })), scriptedModels()), /guideFile must hold Markdown/);
 });
 
 test("startControlPlane builds images using control.json agentSetupFile and refuses a missing or invalid file before starting a build", async (t) => {
