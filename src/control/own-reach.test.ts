@@ -79,7 +79,7 @@ test("alice's own hosts and secret reach her pylon only, with her value swapped 
 test("the key alice stores with nexus login for a harness that signs in with one reaches her pylon at the harness's host only", async (t) => {
   const repl: HarnessDefinition = {
     label: "REPL", menu: { text: "New REPL", place: 4 }, activity: "herdr",
-    signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false }, session: null, shared: true,
+    signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false }, session: null, setup: { files: [] }, shared: true,
     install: { kind: "none" },
   };
   const s = await shared(t, { harnessDefinitions: { ...harnesses, repl } });

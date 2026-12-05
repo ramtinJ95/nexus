@@ -1,20 +1,19 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
-import { route } from "./route.ts";
+import { route, type QueryCodec } from "./route.ts";
+import type { SessionHarness } from "../protocol/harnesses.ts";
 import type { BundleId } from "../ids.ts";
 
 /**
- * The only list of what `nexus setup sync` reads, as paths under the engineer's home. A file is read only when it is on
- * this list, or is a `.md` file under a listed folder. Nothing else in ~/.claude or ~/.codex is opened, which keeps every
- * credentials file there unread.
+ * The harnesses whose skills a bundle carries, each a folder that holds a SKILL.md: the folders under the home
+ * `nexus setup sync` reads them from, where the first that holds a name wins, and the folder a pylon puts them in.
  */
-export const setupFiles = [
-  { path: ".claude/CLAUDE.md", what: "Claude Code's memory for every project" },
-  { path: ".claude/settings.json", what: "Claude Code's settings, less the keys setupLeftOut names" },
-  { path: ".claude/rules", what: "Claude Code's rules, each .md file under the folder", folder: true },
-  { path: ".claude/commands", what: "Claude Code's custom slash commands, each .md file under the folder", folder: true },
-  { path: ".codex/config.toml", what: "Codex's config" },
-  { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" },
-] as const satisfies readonly { path: string; what: string; folder?: true }[];
+export const skillFolders = {
+  "claude-code": { read: [".claude/skills"], pylon: ".claude/skills" },
+  codex: { read: [".codex/skills", ".agents/skills"], pylon: ".agents/skills" },
+} as const satisfies Partial<Record<SessionHarness, { read: readonly string[]; pylon: string }>>;
+export type SkillHarness = keyof typeof skillFolders;
+/** Each harness's skills by name, as a bundle lists them. */
+export type BundleSkills = Readonly<Partial<Record<SkillHarness, readonly string[]>>>;
 
 /** The guest writes each file of an overlay up to 1 MiB, and the control plane reads a request body up to 1 MiB. */
 export const maxSetupFileBytes = 1 << 20;
@@ -39,13 +38,6 @@ export const setupLeftOut: Readonly<Record<string, string>> = {
   enabledPlugins: "the plugins come in the bundle nexus setup sync packs, which a pylon enables beside the image's own",
   extraKnownMarketplaces: "the plugins come in the bundle nexus setup sync packs, which a pylon enables beside the image's own",
 };
-
-/** Whether `path` is one `nexus setup sync` may upload: a listed file, or a .md file under a listed folder, with no `.` or `..` part. */
-export function isSetupPath(path: string): boolean {
-  const parts = path.split("/");
-  if (parts.some((part) => part === "" || part === "." || part === ".." || !/^[A-Za-z0-9._ -]+$/.test(part))) return false;
-  return setupFiles.some((file) => "folder" in file ? path.startsWith(`${file.path}/`) && path.endsWith(".md") : path === file.path);
-}
 
 /** One file as it is uploaded: its path under the home and its text, with each secret value already replaced by `${NAME}`. */
 export interface SetupUpload { path: string; content: string }
@@ -78,15 +70,14 @@ export const maxBundleBodyChars = 2 * maxBundleBytes;
 
 export interface BundleFile { path: string; content: string; executable?: true }
 /**
- * The Claude Code plugins and skills and Codex skills of an engineer's own machine, which `nexus setup sync` packs.
- * Canonical: plugins sorted by ID, skills and codexSkills sorted (codexSkills omitted when empty), files sorted by
- * path, each at `plugins/<marketplace>/<name>/<path>`, `skills/<name>/<path>`, or `codex-skills/<name>/<path>`.
- * A plugin's ID is `<name>@<marketplace>`.
+ * The Claude Code plugins and each harness's skills of an engineer's own machine, which `nexus setup sync` packs.
+ * Canonical: plugins sorted by ID, each harness's skills sorted (a harness with none omitted), files sorted by path,
+ * each at `plugins/<marketplace>/<name>/<path>` or `skills/<harness>/<name>/<path>`. A plugin's ID is
+ * `<name>@<marketplace>`.
  */
 export interface SetupBundle {
   plugins: readonly { id: string; version: string }[];
-  skills: readonly string[];
-  codexSkills?: readonly string[];
+  skills: BundleSkills;
   files: readonly BundleFile[];
 }
 /**
@@ -100,12 +91,22 @@ export interface BundleLeftOut { what: string; why: string; path?: string }
  */
 export interface BundlePlugin { id: string; version: string; hooks?: true; needs?: readonly string[] }
 /** What a sync says of the bundle it uploaded, and what is stored of it: never a file's content. */
-export interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: readonly string[]; codexSkills?: readonly string[]; leftOut: readonly BundleLeftOut[] }
+export interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: BundleSkills; leftOut: readonly BundleLeftOut[] }
+
+/**
+ * What a read of a setup sends to say it reads `skills` keyed by harness. The control plane refuses a read without it,
+ * which a CLI before 0.100.0 sends, with what to run, since that CLI cannot read the answer.
+ */
+export interface SetupReadQuery { skills?: "by-harness" }
+const setupReadQuery: QueryCodec<SetupReadQuery, { skills?: string }> = {
+  encode: () => "?skills=by-harness",
+  decode: (params) => params.has("skills") ? { skills: params.get("skills")! } : {},
+};
 
 export const setupRoutes = {
-  show: route<SetupStored>()("GET", "/v1/own/setup"),
+  show: route<SetupStored>()("GET", "/v1/own/setup", setupReadQuery),
   sync: route<SetupStored, SetupSync>()("PUT", "/v1/own/setup"),
   /** Its body is larger than any other route's, up to maxBundleBytes of text in JSON. */
   bundle: route<{ id: BundleId; bytes: number }, SetupBundle>()("PUT", "/v1/own/setup/bundle"),
-  person: route<SetupStored>()("GET", "/v1/people/{person}/setup"),
+  person: route<SetupStored>()("GET", "/v1/people/{person}/setup", setupReadQuery),
 } as const;

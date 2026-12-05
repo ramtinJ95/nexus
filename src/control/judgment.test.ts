@@ -85,7 +85,7 @@ async function open(t: TestContext, dir: string, options: { held?: () => Promise
   const wakes: NodeName[] = [];
   const logs: string[] = [];
   const probes = new Map([nodeA, nodeB].map((node) => [node, { health: async () => health(node) }]));
-  const judge = judgmentPass({ registry: options.pass?.(registry) ?? registry, harness: host, probes, wake: (node) => wakes.push(node), log: (m) => logs.push(m), ...(options.clock ? { now: options.clock } : {}), ...(options.owners ? { owners: options.owners } : {}) });
+  const judge = judgmentPass({ guide: undefined, registry: options.pass?.(registry) ?? registry, harness: host, probes, wake: (node) => wakes.push(node), log: (m) => logs.push(m), ...(options.clock ? { now: options.clock } : {}), ...(options.owners ? { owners: options.owners } : {}) });
   let closed = false;
   const close = async () => {
     if (closed) return;
@@ -415,7 +415,7 @@ test("a judgment the control plane stopped before its answer goes on after a res
 
 test("concurrent passes and a restart judge a failure once, a later failure gets its own judgment, and a third retry is the person's", async (t) => {
   const w = await world(t);
-  const other = judgmentPass({ registry: w.registry, harness: w.host, probes: new Map([nodeA, nodeB].map((node) => [node, { health: async () => health(node) }])), wake: () => {}, log: () => {} });
+  const other = judgmentPass({ guide: undefined, registry: w.registry, harness: w.host, probes: new Map([nodeA, nodeB].map((node) => [node, { health: async () => health(node) }])), wake: () => {}, log: () => {} });
   t.after(() => other.close());
   const id = builder(w.registry, "th-twice");
   const both = async (done: () => boolean) => {
