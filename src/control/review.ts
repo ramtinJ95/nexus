@@ -24,7 +24,7 @@ import { scopedFlight } from "../single-flight.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import { grantsClaude, type Owed } from "./owed-review.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import { resolveRoles, sharedRoles, soloRoles, type Effort, type Runnable } from "../protocol/roles.ts";
+import { defaultRoles, resolveRoles, soloRoles, type Effort, type Runnable } from "../protocol/roles.ts";
 import type { ChangedFile, GitHub, GitHubLanding, PrSnapshot, PullRequest } from "./github.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Inbox } from "./inbox.ts";
@@ -55,7 +55,7 @@ import { landingOff, solo, type People } from "./people.ts";
 import { lineWait } from "./placement-model.ts";
 
 /** The default seats of the install's mode. */
-const rolesOf = (people: People) => people.shared ? sharedRoles : soloRoles;
+const rolesOf = (people: People) => defaultRoles(people.shared);
 
 type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
@@ -364,7 +364,7 @@ export function reviewLoop(deps: ReviewDeps) {
   const joinSecond = async (r: Review): Promise<Review> => {
     const { second } = r;
     if (second?.kind === "none" || second?.kind === "starting") return r;
-    if (second?.kind === "claude") return registry.threads.thread(second.thread)?.status === "active" ? r : { ...r, second: starting(second.rule, second.model, second.effort) };
+    if (second?.kind === "claude") return registry.threads.thread(second.thread)?.status === "active" ? r : { ...r, second: starting(second.rule, second.model) };
     const project = registry.projects.project(registry.threads.thread(r.builder)!.project)!;
     const rule = await secondRule(project, r.pr.repo, r.pr.number);
     return rule === null ? r : { ...r, second: secondFor(rule, r.models, project.secrets) };
@@ -1276,10 +1276,10 @@ export function reviewLoop(deps: ReviewDeps) {
     const snapshot = await github.poll(repo, number);
     if (snapshot.pr.state !== "open") throw new Refusal("conflict", `pull request #${number} is ${snapshot.pr.state}`);
     if (request.mergeable && snapshot.pr.conflict !== false) throw new Refusal("conflict", `pull request #${number} ${snapshot.pr.conflict === true ? "conflicts with its base, so its review waits for the builder's rebase" : "may conflict with its base, which GitHub has not said yet"}`);
-    const agent = registry.threads.agent(builder);
-    const builderModel = agent.kind === "claude" ? agent.worker.model ?? defaultClaudeModel : deps.harnessModel;
+    const seat = builderSeat(builder);
+    const builderModel = seat.model;
     const project = registry.projects.project(builder.project)!;
-    const kind = reviewerFor({ claude: agent.kind === "claude", model: builderModel }, project.secrets, deps.harnessModel, people);
+    const kind = reviewerFor(seat, project.secrets, deps.harnessModel, people);
     if ("why" in kind) throw new Refusal("conflict", kind.why);
     const models = { builder: builderModel, reviewer: kind.model };
     // A later round whose head the rule names gets a second reviewer then, which stays for every round after it.
@@ -1295,7 +1295,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const asked = reviewerRequest({ pr, models, brief }, snapshot.detail, expect, kind.model, ofReleaseRepo({ pr }));
     const at = now();
     const started: Review = {
-      id, expect, sent: 0, builder: builder.id, reviewer: newThreadId(), reviewerStarted: false, pr, models, reviewerKind: kind.claude ? "claude" : "harness", ...kind.effort === undefined ? {} : { reviewerEffort: kind.effort },
+      id, expect, sent: 0, builder: builder.id, reviewer: newThreadId(), reviewerStarted: false, pr, models, reviewerKind: kind.claude ? "claude" : "harness",
       maxRounds: rounds, earlierRounds, land: request.land, auto: request.auto, brief, ...second,
       rounds: [{ head: snapshot.detail.head, base: snapshot.detail.base, describedFrom: descriptionDigest(snapshot.detail.body), ...verdictsFor(seatsFor(second)), check: null, answers: null }], merged: null, waiver: null, phase: { kind: "reviewing" }, outbox: null,
       since: at, nudges: 0, startedAt: at, asked,
@@ -1318,6 +1318,17 @@ export function reviewLoop(deps: ReviewDeps) {
     return review;
   }
 
+  /** The builder as its reviewers' seats are resolved against: whether it is a Claude worker, and the model it runs. */
+  const builderSeat = (builder: Thread) => {
+    const agent = registry.threads.agent(builder);
+    return { claude: agent.kind === "claude", model: agent.kind === "claude" ? agent.worker.model ?? defaultClaudeModel : deps.harnessModel };
+  };
+  const secretsOf = (builder: Thread) => registry.projects.project(builder.project)!.secrets;
+  /**
+   * The effort a reviewer's resolved seat names. It is resolved again when the reviewer's thread starts, not stored with
+   * the review, so every reviewer starts at the effort the install's seats name now.
+   */
+  const effortOf = (seat: { effort?: Effort | undefined } | { why: string }) => "why" in seat ? undefined : seat.effort;
   /**
    * A reviewer's thread on `model`, started near the builder with its first request: a Claude worker's first prompt,
    * or else the harness reviewer's first message, which its review sends.
@@ -1345,7 +1356,7 @@ export function reviewLoop(deps: ReviewDeps) {
         return { ...freed, since: now(), ...freed.second?.kind === "starting" && { second: { ...freed.second, since: now() } } };
       }
       try {
-        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, r.reviewerEffort, r.reviewerKind === "claude", r.asked, r.reviewer);
+        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, effortOf(reviewerFor(builderSeat(builder), secretsOf(builder), deps.harnessModel, people)), r.reviewerKind === "claude", r.asked, r.reviewer);
       } catch (err) {
         // A start refused for room waits for it, as one that failed otherwise does.
         if (err instanceof Refusal && !(err instanceof NoRoom)) return toPerson(r, "thread", `The reviewer thread ${r.reviewer} did not start: ${err.message}.`);
@@ -1362,9 +1373,9 @@ export function reviewLoop(deps: ReviewDeps) {
   /** An independent second reviewer for `rule` on the default Claude model, to start, or why none can run. */
   const secondFor = (rule: string, models: Review["models"], secrets: Project["secrets"]): SecondReviewer => {
     const model = secondReviewerFor([models.builder, models.reviewer], secrets);
-    return "why" in model ? { kind: "none", rule, why: model.why } : starting(rule, model.model, model.effort);
+    return "why" in model ? { kind: "none", rule, why: model.why } : starting(rule, model.model);
   };
-  const starting = (rule: string, model: string, effort: Effort | undefined): SecondReviewer => ({ kind: "starting", rule, model, ...effort === undefined ? {} : { effort }, since: now(), tried: null, why: null });
+  const starting = (rule: string, model: string): SecondReviewer => ({ kind: "starting", rule, model, since: now(), tried: null, why: null });
   /**
    * The starting second reviewer's thread, with the first request at the round's head. A start refused, as when no
    * node has room, or that failed otherwise, is tried again a minute later, and one that has not started within `secondStartMs` gives up, so
@@ -1377,8 +1388,8 @@ export function reviewLoop(deps: ReviewDeps) {
     const asked = reviewerRequest(r, { ...detail, head: round.head, base: round.base ?? detail.base }, expect, second.model, ofReleaseRepo(r));
     const builder = registry.threads.thread(r.builder)!;
     try {
-      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, second.effort, true, asked);
-      return { ...r, second: { kind: "claude", rule: second.rule, thread: thread.id, model: second.model, ...second.effort === undefined ? {} : { effort: second.effort }, expect, asked, since: now(), nudges: 0, outbox: null } };
+      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, effortOf(secondReviewerFor([], secretsOf(builder))), true, asked);
+      return { ...r, second: { kind: "claude", rule: second.rule, thread: thread.id, model: second.model, expect, asked, since: now(), nudges: 0, outbox: null } };
     } catch (err) {
       // A start fails before it records the thread, so trying again later starts none twice.
       const why = (err as Error).message;

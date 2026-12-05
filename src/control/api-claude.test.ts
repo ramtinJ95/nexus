@@ -17,8 +17,31 @@ import { operator, solo } from "./people.ts";
 import { node, claudeSession, fixture, withThread, localCheckout, pngBytes, withClaude, sent, testApi, seedApi, project } from "../test-support/api-kit.ts";
 import { readClaudeManagedSettings } from "../image/recipe.ts";
 import { checkStart } from "./threads.ts";
+import { execFileSync } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { tempDir } from "../test-support/kit.ts";
+import { pylonInfoFile } from "../../images/pylon/nexus-contract.ts";
+import { seedClaudeState } from "../probe/guest/launchers.ts";
+import { soloRoles } from "../protocol/roles.ts";
 
 const usageLimitRecord = (await readFile(new URL("../fixtures/claude-api-errors.jsonl", import.meta.url), "utf8")).split("\n")[0]! + "\n";
+
+test("a Claude builder starts at the effort the table's Claude Code builder seat names, which the seed writes over a synced effort, and without one the synced effort stays", async (t) => {
+  const home = await tempDir("nexus-builder-effort-", t);
+  await mkdir(join(home, "repo"));
+  await mkdir(join(home, ".claude"));
+  for (const [builder, synced, effort] of [[{ agent: "claude-code", effort: "xhigh" }, "low", "xhigh"], [{ agent: "claude-code" }, "low", "low"], [{ agent: "nexus", effort: "xhigh" }, "low", "low"]] as const) {
+    const s = await testApi(t, { roles: { ...soloRoles, builder } });
+    await seedApi(s, project);
+    const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "fix the bug" });
+    assert.equal(started.status, 201);
+    const live = s.registry.threads.pylon(s.registry.threads.thread(started.body.id)!.pylonId)!.live;
+    await writeFile(join(home, "pylon.json"), live.overlay.find((file) => file.path === pylonInfoFile)!.content);
+    await writeFile(join(home, ".claude/settings.json"), JSON.stringify({ effortLevel: synced }));
+    execFileSync("node", ["-e", seedClaudeState, join(home, "repo"), join(home, "pylon.json"), join(home, "managed-settings.json")], { env: { ...process.env, HOME: home } });
+    assert.equal(JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")).effortLevel, effort, JSON.stringify(builder));
+  }
+});
 
 test("a Claude worker start stores its first prompt without starting a harness conversation", async (t) => {
   const s = await withThread(t);

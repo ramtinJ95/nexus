@@ -1383,6 +1383,7 @@ test("a review's start answers once the review is recorded, and the loop starts 
   await loop.poll();
   assert.equal(f.started[0]!.id, started.reviewer, "the first reviewer starts under the ID the review was recorded with");
   assert.equal(f.review().second?.kind, "claude", "the second reviewer starts in the loop too");
+  assert.deepEqual(f.started.map((s) => s.effort), ["high", "high"], "each reviewer starts at the effort its seat names, which the review does not store");
   assert.deepEqual(f.sent.map((s) => s.to), [started.reviewer], "the first reviewer gets its first request once its thread exists");
   assert.deepEqual(f.statuses(), ["active", "active"]);
 });
@@ -5922,7 +5923,7 @@ test("a second reviewer whose start keeps failing other than by a refusal goes t
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   f.failStart = (request) => request.model === "claude-opus-5-5" ? "the harness is unreachable" : null;
   const loop = await reviewing(f, { land: "nLAPTOP" });
-  assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", effort: "high", since: 0, tried: 0, why: "the harness is unreachable" });
+  assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", since: 0, tried: 0, why: "the harness is unreachable" });
   f.tick(31 * 60_000);
   await loop.poll();
   assert.deepEqual(f.review().second, { kind: "none", rule: "the project gives every pull request one", why: "its thread did not start within 30 minutes: the harness is unreachable" });
@@ -5932,7 +5933,7 @@ test("a second reviewer whose thread does not start yet is tried again each minu
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   f.refuseStart = (request) => request.model === "claude-opus-5-5" ? "no node has room for this pylon" : null;
   const loop = await reviewing(f, { land: "nLAPTOP" });
-  assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", effort: "high", since: 0, tried: 0, why: "no node has room for this pylon" });
+  assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", since: 0, tried: 0, why: "no node has room for this pylon" });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.equal(f.review().phase.kind, "reviewing", "a reviewer that has not started has not approved");

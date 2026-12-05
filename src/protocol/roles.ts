@@ -53,6 +53,9 @@ export const sharedRoles = {
   secondReviewer: null,
 } as const satisfies Roles;
 
+/** The default seats of a shared install, or else a solo one. */
+export const defaultRoles = (shared: boolean): Roles => shared ? sharedRoles : soloRoles;
+
 /** The one agent of the other model family. */
 const otherFamily: Record<Agent, Agent> = { nexus: "claude-code", "claude-code": "nexus" };
 

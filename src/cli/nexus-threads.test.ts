@@ -497,7 +497,7 @@ test("start and item add check their worker flags alike, the control plane refus
     const asked = s.requests();
     const fable = await s.nexus([...command, "--project", "acme", "--claude", "Build A", "--model", "claude-fable-5-1"]);
     assert.equal(fable.code, 64, command.join(" "));
-    assert.match(fable.stderr, /^nexus: model claude-fable-5-1 is denied by fable in the deniedModels of \S+claude-managed-settings\.json, so Claude Code in a pylon would run another model in its place\. .* or leave out model for claude-opus-5-5\n$/, command.join(" "));
+    assert.match(fable.stderr, /^nexus: model claude-fable-5-1 is denied by fable in the deniedModels of \S+claude-managed-settings\.json, so Claude Code in a pylon would run another model in its place\. .* or leave out the model for claude-opus-5-5\n$/, command.join(" "));
     assert.ok(s.requests() > asked, "the install's managed settings, which the control plane holds, refuse it");
   }
   await s.nexus(["project", "edit", "acme", "--pipeline", "start"]);

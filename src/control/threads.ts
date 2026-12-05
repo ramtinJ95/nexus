@@ -14,6 +14,7 @@ import type { Placement } from "./placement-model.ts";
 import type { Thread } from "./thread-store.ts";
 import { pylonLive } from "./live.ts";
 import { defaultClaudeModel, deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
+import { defaultRoles, type Roles } from "../protocol/roles.ts";
 import type { Registry } from "./registry.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
@@ -85,7 +86,7 @@ export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start
   const model = request.claude === undefined ? undefined : request.model ?? defaultClaudeModel;
   const denied = model === undefined || models === undefined ? undefined : deniedEntry(models.deniedModels, model);
   if (denied !== undefined) {
-    const instead = request.model === undefined || deniedEntry(models!.deniedModels, defaultClaudeModel) !== undefined ? "Name a model it does not deny" : `Name another model, or leave out model for ${defaultClaudeModel}`;
+    const instead = request.model === undefined || deniedEntry(models!.deniedModels, defaultClaudeModel) !== undefined ? "Name a model it does not deny" : `Name another model, or leave out the model for ${defaultClaudeModel}`;
     throw new Refusal("invalid", `model ${model} is denied by ${denied} in the deniedModels of ${models!.file}, so Claude Code in a pylon would run another model in its place. ${instead}`);
   }
   const claudePrompt = claudePromptOf(start, prefix);
@@ -128,8 +129,8 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
  * `people`. A solo install boots with the project's grants, the node's values and the configured git identity, while
  * reading the operator's synced setup from `setups` and putting its bundle through `bundles`.
  */
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined }) {
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, models, owners, setups, bundles = owners, githubApp = false } = options;
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; roles?: Roles | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined }) {
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, roles = defaultRoles(people.shared), models, owners, setups, bundles = owners, githubApp = false } = options;
   if (people.shared && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
   const auth = templateAuth(people.shared, githubApp);
 
@@ -226,7 +227,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
 
   /** The conversation is created before the registry row, as HarnessHost.startThread requires. */
   return async function startThread(start: Start): Promise<Thread> {
-    const { request, caller, owner, role, queued, key, effort } = start;
+    const { request, caller, owner, role, queued, key } = start;
+    // A Claude builder runs at its seat's effort only when the table seats Claude Code as the builder.
+    const effort = start.effort ?? (role === "builder" && request.claude !== undefined && roles.builder.agent === "claude-code" ? roles.builder.effort : undefined);
     checkStart(registry, start, people, models);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;

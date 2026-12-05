@@ -839,8 +839,6 @@ interface Review extends Talk<Outbox & { to: "builder" | "reviewer" }> {
   behind?: Behind;
   pr: { repo: string; number: number; url: string; title: string; branch: string };
   models: { builder: string; reviewer: string };
-  /** The effort the reviewer's seat names, which a Claude reviewer runs at. Without one, it runs at the effort its owner synced. */
-  reviewerEffort?: Effort;
   /**
    * A harness reviewer's verdict comes from the control plane's agent loop. A Claude reviewer's is read from its
    * transcript in its pylon, where code it runs could write, so its approval never lands without the person.
@@ -892,8 +890,8 @@ interface Outbox { id: string; text: string; attempted: number | null }
  * did not start in time, for `why`, which holds the landing for the person.
  */
 type SecondReviewer =
-  | ({ kind: "claude"; rule: string; thread: ThreadId; model: string; effort?: Effort; failing?: ModelFailure } & Talk)
-  | { kind: "starting"; rule: string; model: string; effort?: Effort; since: number; tried: number | null; why: string | null; behind?: Behind }
+  | ({ kind: "claude"; rule: string; thread: ThreadId; model: string; failing?: ModelFailure } & Talk)
+  | { kind: "starting"; rule: string; model: string; since: number; tried: number | null; why: string | null; behind?: Behind }
   | { kind: "none"; rule: string; why: string };
 /**
  * A request to land a review's PR once approved: the person's; the project's setting's, which each landing reads again
@@ -2200,6 +2198,7 @@ control plane
   ok    archived-disks  no archived disk is kept past its 24 hours
   ok    unreviewed-prs  every open pull request in a project that reviews on its own has its review, or one that starts on its own
   ok    image-pins      control.json sets no imagePins, so image builds take every pin from this release's images/pylon/pins.json
+  ok    claude-models   the current image img-0123456789ab was built from this control plane's recipe, so its Claude Code denies the models /etc/nexus/claude-managed-settings.json denies, which a start refuses
 rj-firebat
   ok    online          online and observed in the last 5 min
   ok    release         probe on rj-firebat runs the desired 0123456789ab and is healthy
@@ -2207,7 +2206,7 @@ rj-firebat
   ok    pylons          3 up, 2 paused, none crashed or orphaned
   ok    tailnet-key     key expiry is off for it in the tailnet
   ok    image           holds the current image img-0123456789ab
-1 failed, 1 warned, 12 ok
+1 failed, 1 warned, 13 ok
 ```
 
 `--json` prints the report:
