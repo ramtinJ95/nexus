@@ -182,7 +182,6 @@ test("a bundle the capture would not send is refused by name, and stores nothing
   };
   const plugin = "plugins/alice-tools/hello";
   await refused({ ...bundle, plugins: [...bundle.plugins, { id: "nexus@claude-mods", version: "1" }] }, /plugin nexus@claude-mods is left out of every pylon: recursive inside a pylon/);
-  await refused({ ...bundle, skills: ["teach", "anki-cards"] }, /skill anki-cards is left out of every pylon: Mac-only/);
   await refused({ ...bundle, files: [...bundle.files, { path: "plugins/bob-tools/hi/x.md", content: "x" }] }, /plugins\/bob-tools\/hi\/x\.md is no file of a plugin or skill the bundle lists/);
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/../../../x`, content: "x" }] }, /is no file of a plugin or skill/);
   await refused({ ...bundle, files: [...bundle.files, { path: `${plugin}/a.bin`, content: "a\0b" }] }, /a\.bin is not UTF-8 text/);
@@ -222,7 +221,8 @@ test("a bundle with codexSkills and custom Claude commands is accepted and valid
   const noSkillMd = await s.call("PUT", "/v1/own/setup/bundle", { ...codexBundle, files: [] });
   assert.equal(noSkillMd.status, 400);
   assert.match(noSkillMd.body.error, /codex skill grilling has no SKILL\.md/);
-  const leftOutSkill = await s.call("PUT", "/v1/own/setup/bundle", { plugins: [], skills: [], codexSkills: ["anki-cards"], files: [{ path: "codex-skills/anki-cards/SKILL.md", content: "x\n" }] });
-  assert.equal(leftOutSkill.status, 400);
-  assert.match(leftOutSkill.body.error, /skill anki-cards is left out of every pylon: Mac-only/);
+  const personal = { plugins: [], skills: [], codexSkills: ["anki-cards"], files: [{ path: "codex-skills/anki-cards/SKILL.md", content: "x\n" }] };
+  const personalPut = await s.call("PUT", "/v1/own/setup/bundle", personal);
+  assert.equal(personalPut.status, 200, "a person's own leave-out is theirs to apply, and the control plane cannot see it");
+  assert.equal(personalPut.body.id, bundleIdOf(personal));
 });
