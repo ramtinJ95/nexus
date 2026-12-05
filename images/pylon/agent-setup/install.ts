@@ -147,9 +147,14 @@ export function installMismatches(expected: InstalledAgentSetup, actual: Install
   return lines;
 }
 
-/** This home, read the way installedLayout describes it. */
+/**
+ * This home, read the way installedLayout describes it. Claude Code from 2.1.337 also lists the plugins it ships with,
+ * under the marketplace `builtin` and at user scope. They come with the pinned Claude Code, not from the manifest, so
+ * they are no part of the layout.
+ */
 async function observe(): Promise<InstalledAgentSetup> {
-  const listed = JSON.parse((await run("claude", ["plugin", "list", "--json"])).stdout) as { id: string; version: string; scope: string; enabled: boolean }[];
+  const all = JSON.parse((await run("claude", ["plugin", "list", "--json"])).stdout) as { id: string; version: string; scope: string; enabled: boolean }[];
+  const listed = all.filter((p) => !p.id.endsWith("@builtin"));
   const settingsFile = join(piAgent, "settings.json");
   const settings = existsSync(settingsFile) ? (JSON.parse(await readFile(settingsFile, "utf8")) as { packages?: string[] }) : {};
   return {
