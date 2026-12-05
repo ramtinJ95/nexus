@@ -1,14 +1,7 @@
-/** It imports only route.ts and the harness definitions at run time, which load no zod, so a browser can bundle it. */
+/** It imports only route.ts at run time, so a browser can bundle it. */
 import { route } from "./route.ts";
-import { harnessIds, harnesses, type SessionHarness, type SetupFile } from "../protocol/harnesses.ts";
+import type { SessionHarness } from "../protocol/harnesses.ts";
 import type { BundleId } from "../ids.ts";
-
-/**
- * The only list of what `nexus setup sync` reads, as paths under the engineer's home: each harness definition's
- * `setup.files`, in the order of the harnesses. A file is read only when it is on this list, or is a `.md` file under a
- * listed folder. Nothing else in a harness's config folder is opened, which keeps every credentials file there unread.
- */
-export const setupFiles: readonly SetupFile[] = harnessIds.flatMap((id): readonly SetupFile[] => harnesses[id].setup.files);
 
 /**
  * The harnesses whose skills a bundle carries, each a folder that holds a SKILL.md: the folders under the home
@@ -45,13 +38,6 @@ export const setupLeftOut: Readonly<Record<string, string>> = {
   enabledPlugins: "the plugins come in the bundle nexus setup sync packs, which a pylon enables beside the image's own",
   extraKnownMarketplaces: "the plugins come in the bundle nexus setup sync packs, which a pylon enables beside the image's own",
 };
-
-/** Whether `path` is one `nexus setup sync` may upload: a listed file, or a .md file under a listed folder, with no `.` or `..` part. */
-export function isSetupPath(path: string): boolean {
-  const parts = path.split("/");
-  if (parts.some((part) => part === "" || part === "." || part === ".." || !/^[A-Za-z0-9._ -]+$/.test(part))) return false;
-  return setupFiles.some((file) => "folder" in file ? path.startsWith(`${file.path}/`) && path.endsWith(".md") : path === file.path);
-}
 
 /** One file as it is uploaded: its path under the home and its text, with each secret value already replaced by `${NAME}`. */
 export interface SetupUpload { path: string; content: string }

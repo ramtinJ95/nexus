@@ -6,7 +6,7 @@ import { setup } from "../test-support/cli-kit.ts";
 import { alice, bob } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";
 import { peopleOf } from "../control/people.ts";
-import { setupFiles } from "../contract/setup.ts";
+import { setupFiles } from "../setup-files.ts";
 
 const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
 const value = "alice-mcp-made-up-0000";

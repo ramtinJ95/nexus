@@ -1,5 +1,6 @@
 import { ownRoutes } from "../../contract/own.ts";
-import { maxBundleBodyChars, maxSetupBytes, setupFiles, setupRoutes, type BundleLeftOut, type SetupStored } from "../../contract/setup.ts";
+import { maxBundleBodyChars, maxSetupBytes, setupRoutes, type BundleLeftOut, type SetupStored } from "../../contract/setup.ts";
+import { setupFiles } from "../../setup-files.ts";
 import { bundleSummary, largestFiles, skillHarnesses, skillLabel } from "../../setup-bundle.ts";
 import { claudePrefixFault, scrubSetup } from "../../setup-scrub.ts";
 import { readBundle, readSetup } from "../setup-capture.ts";

@@ -6,7 +6,8 @@
  * each boot of their pylons fills with that boot's placeholder. Any other secret refuses the whole upload, naming the
  * file and the key, never the value.
  */
-import { isSetupPath, maxClaudePrefixChars, maxSetupFileBytes, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
+import { maxClaudePrefixChars, maxSetupFileBytes, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
+import { isSetupPath } from "./setup-files.ts";
 import { ownerOnlyNames, secretNamePattern } from "./protocol/secret-grants.ts";
 
 /** Prefixes of tokens that are a credential wherever they appear: Anthropic, OpenAI, GitHub, Slack, GitLab, AWS, Google, npm and a JWT. */
