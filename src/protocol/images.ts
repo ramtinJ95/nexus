@@ -135,6 +135,35 @@ export const buildPinsSchema = pinsSchema.omit({ herdr: true, herdrSha256: true 
 });
 export type BuildPins = z.infer<typeof buildPinsSchema>;
 
+/** Each tool's pins, which an override in imagePins gives all of or none of. */
+export const pinGroups = {
+  debian: ["debianDigest"],
+  node: ["node", "nodeSha256"],
+  claudeCode: ["claudeCode"],
+  pi: ["pi"],
+  codex: ["codex", "codexSha256", "codexLinuxX64Sha256"],
+  herdrCore: ["herdrCore", "herdrCoreSha256"],
+  piEnv: ["piEnv", "piEnvSha256"],
+  gondolin: ["gondolin", "alpineKernel"],
+  dotfilesCommon: ["dotfilesCommon"],
+  gh: ["gh", "ghSha256"],
+  neovim: ["neovim", "neovimSha256"],
+  go: ["go", "goSha256"],
+  task: ["task", "taskSha256"],
+  pnpm: ["pnpm"],
+} as const satisfies Record<string, readonly (keyof BuildPins)[]>;
+
+/** control.json's imagePins, merged over images/pylon/pins.json when the control plane loads the recipe to build. */
+export const imagePinsSchema = buildPinsSchema.partial().superRefine((pins, ctx) => {
+  for (const [tool, group] of Object.entries(pinGroups)) {
+    const missing = group.filter((pin) => pins[pin] === undefined);
+    if (missing.length > 0 && missing.length < group.length) {
+      ctx.addIssue({ code: "custom", message: `overriding ${tool} needs every pin of its group, ${group.join(", ")}, so it also needs ${missing.join(", ")}` });
+    }
+  }
+});
+export type ImagePins = z.infer<typeof imagePinsSchema>;
+
 /** File order does not change the ID. Two files at one path are a broken recipe and throw. */
 export function imageIdOf(recipe: ImageRecipe): ImageId {
   const files = [...recipe.files].sort((a, b) => compare(a.path, b.path));

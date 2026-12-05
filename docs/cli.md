@@ -2196,6 +2196,7 @@ control plane
   ok    certificate     the dashboard's certificate for rj-firebat.example.ts.net is valid for 62 days
   ok    archived-disks  no archived disk is kept past its 24 hours
   ok    unreviewed-prs  every open pull request in a project that reviews on its own has its review, or one that starts on its own
+  ok    image-pins      control.json sets no imagePins, so image builds take every pin from this release's images/pylon/pins.json
 rj-firebat
   ok    online          online and observed in the last 5 min
   ok    release         probe on rj-firebat runs the desired 0123456789ab and is healthy
@@ -2203,7 +2204,7 @@ rj-firebat
   ok    pylons          3 up, 2 paused, none crashed or orphaned
   ok    tailnet-key     key expiry is off for it in the tailnet
   ok    image           holds the current image img-0123456789ab
-1 failed, 1 warned, 11 ok
+1 failed, 1 warned, 12 ok
 ```
 
 `--json` prints the report:
@@ -2225,7 +2226,7 @@ type Check = Verdict & ({ node: NodeName; name: NodeCheckName } | { node: null; 
 /** `text` is one line: what is wrong and what to do, or what was found when nothing is. */
 interface Verdict { status: Status; text: string }
 type NodeCheckName = "online" | "release" | "disk" | "pylons" | "tailnet-key" | "image";
-type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs";
+type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs" | "image-pins";
 ```
 
 The control plane runs the same checks every 5 minutes and keeps each change of a check's status that two passes in a row confirmed, for 30 days, as [the design's health alerts](design.md#doctor-and-health-alerts) describe. Any allowed caller may read them, as it may `nodes` and `release`. `GET /v1/checks` serves a `HealthView`, and `GET /v1/checks/changes` every `HealthChange` kept, newest first. `POST /v1/checks/seen` with `{"through": number}` marks each open problem whose change's `id` is `through` or lower seen, and answers 204. The dashboard's Health page sends it, and any caller may, since what the person saw changes no check. Each change is also a `health.changed` event, with the `HealthChange` as its payload and no thread.
