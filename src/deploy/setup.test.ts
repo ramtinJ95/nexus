@@ -169,11 +169,11 @@ test("a rerun keeps the token and every value the person changed, adds what is n
   assert.deepEqual([...again.values()].map((f) => f.state), ["unchanged", "unchanged", "unchanged", "unchanged"]);
 });
 
-test("a rerun over a config without imageBuildNode leaves image builds on the default node", () => {
+test("a rerun over a config without imageBuildNode leaves image builds on the control plane's own node", () => {
   const first = onDisk(files(run(["--dotfiles", dotfiles])));
   const { imageBuildNode: _, ...control } = first.control as Record<string, Json>;
   const written = files(run([], { ...first, control }));
-  assert.equal(parseConfig(JSON.stringify(value(written, paths.control))).imageBuildNode, "infra-testbench");
+  assert.equal(parseConfig(JSON.stringify(value(written, paths.control))).imageBuildNode, "rj-firebat");
   assert.equal(written.get(paths.control)!.state, "unchanged");
 });
 
