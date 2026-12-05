@@ -366,7 +366,7 @@ The sessions, previews and ports in `ThreadDetail` have these shapes:
  * or for a terminal opened by hand its name or its harness's label, and null for a session last observed from a probe
  * that did not report titles.
  */
-type Session = { pylon: PylonId; id: string; harness: SessionHarness; harnessSessionId: string | null; title: string | null; status: TerminalStatus } & (
+type Session = { pylon: PylonId; id: string; harness: HarnessId; harnessSessionId: string | null; title: string | null; status: TerminalStatus } & (
   | { state: "running"; terminal: string; message: null }
   | { state: "paused"; terminal: string | null; message: null }
   | { state: "failed"; terminal: string | null; message: string });

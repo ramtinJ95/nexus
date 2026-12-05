@@ -1,6 +1,6 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import type { Preview } from "../control/thread-store.ts";
-import type { SessionHarness } from "../protocol/harnesses.ts";
+import type { HarnessId, SessionHarness } from "../protocol/harnesses.ts";
 import { pylonWaitMs, queryOf, route, type FileBytes, type QueryCodec } from "./route.ts";
 
 /**
@@ -69,7 +69,7 @@ const diffQuery: QueryCodec<DiffQuery, { base: string | undefined; paths: string
 };
 
 /** The terminal's `nexus.title` label is the harness's name by default, and the harness is Claude Code's. */
-export interface SessionRequest { harness?: SessionHarness | undefined; title?: string | undefined }
+export interface SessionRequest { harness?: HarnessId | undefined; title?: string | undefined }
 /** A session the route opened, which `nexus session open` prints. Its observed state shows in ThreadDetail.sessions. */
 export interface OpenedSession { terminal: string; harness: SessionHarness; title: string }
 

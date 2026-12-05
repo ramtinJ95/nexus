@@ -403,7 +403,11 @@ test("a checkpoint's sessions label is parsed, and one that does not parse is re
   await docker.answer({ images: { stdout: "i1\n" }, "image inspect i1": checkpoint(label([{ ...rest, herdrPane: terminal }])) });
   assert.deepEqual(await backend.list(), [{ pylonId: pylon, vm: "stopped", checkpoint: "ckpt-a-1", image: "img-test00000000", sessions: [session] }], "a probe of contract 1 labelled the terminal herdrPane");
 
-  await docker.answer({ images: { stdout: "i1\n" }, "image inspect i1": checkpoint(label([{ ...session, harness: "nobody" }])) });
+  const unknown = { ...session, id: "t2", terminal: "t2", harness: "node-repl" };
+  await docker.answer({ images: { stdout: "i1\n" }, "image inspect i1": checkpoint(label([session, unknown])) });
+  assert.deepEqual(await backend.list(), [{ pylonId: pylon, vm: "stopped", checkpoint: "ckpt-a-1", image: "img-test00000000", sessions: [session, unknown] }], "a harness this build has no definition of lists as it is");
+
+  await docker.answer({ images: { stdout: "i1\n" }, "image inspect i1": checkpoint(label([{ ...session, harness: "No Body" }])) });
   await assert.rejects(backend.list(), { message: /^label nexus\.sessions\[0\]\.harness: / });
 });
 

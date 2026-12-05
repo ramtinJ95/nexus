@@ -6,8 +6,8 @@
  */
 import { z } from "zod";
 import { reservedPortMessage, reservedPorts } from "./ports.ts";
-import { claudeSessionId, claudeTextProblem, maxOpenPromptChars, sessionHarnessSchema } from "./agent-kinds.ts";
-import { harnesses, takesOf, type SessionHarness } from "./harnesses.ts";
+import { claudeSessionId, claudeTextProblem, harnessIdSchema, maxOpenPromptChars } from "./agent-kinds.ts";
+import { harnesses, harnessIds, isHarness, takesOf, unknownHarness, type SessionHarness } from "./harnesses.ts";
 export { maxOpenPromptChars };
 import { asSent, nonEmpty, parseJson, unchecked } from "../parse.ts";
 import type { ServiceFact, SessionIdentity } from "./observations.ts";
@@ -129,27 +129,28 @@ export const promptPointer = (path: string, length: number) =>
   `Your first message is ${length} characters, too long for the command line, so it is in ${path}. Read all of it now and act on it as if it were this message.`;
 
 const port = z.int().min(1).max(65535).refine((p) => !reservedPorts.has(p), reservedPortMessage);
-/** Refuses an open-session field that only some kinds of session take, and names them. */
-function onlyFor(field: "prompt" | "model") {
-  const labels = sessionHarnessSchema.options.filter((h) => takesOf(harnesses[h])[field]).map((h) => harnesses[h].label);
-  return z.never({ error: `only a ${labels.join(" or ")} session takes it` }).exactOptional();
-}
-const openSession = (harness: SessionHarness) => {
+const openSessionSchema = z.looseObject({
+  kind: z.literal("open-session"), title: nonEmpty, harness: harnessIdSchema,
+  resume: nonEmpty.exactOptional(), prompt: nonEmpty.max(maxOpenPromptChars).exactOptional(), model: nonEmpty.max(200).exactOptional(),
+});
+/** Names each open-session field `harness` does not take, and why, as a parse names a field. */
+function untaken(harness: SessionHarness, sent: z.infer<typeof openSessionSchema>): string[] {
   const takes = takesOf(harnesses[harness]);
-  return z.looseObject({
-    kind: z.literal("open-session"), title: nonEmpty, harness: z.literal(harness),
-    resume: takes.resume ? nonEmpty.exactOptional() : z.never({ error: `a ${harness} session has nothing to resume` }).exactOptional(),
-    prompt: takes.prompt ? nonEmpty.max(maxOpenPromptChars).exactOptional() : onlyFor("prompt"),
-    model: takes.model ? nonEmpty.max(200).exactOptional() : onlyFor("model"),
-  });
-};
+  const onlyFor = (field: "prompt" | "model") =>
+    `command.${field}: only a ${harnessIds.filter((h) => takesOf(harnesses[h])[field]).map((h) => harnesses[h].label).join(" or ")} session takes it`;
+  return [
+    ...sent.resume !== undefined && !takes.resume ? [`command.resume: a ${harness} session has nothing to resume`] : [],
+    ...sent.prompt !== undefined && !takes.prompt ? [onlyFor("prompt")] : [],
+    ...sent.model !== undefined && !takes.model ? [onlyFor("model")] : [],
+  ];
+}
 const claudeSession = z.string().regex(claudeSessionId, "expected a Claude Code session ID");
 const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("exec"), argv: z.array(z.string()).min(1), cwd: z.string().startsWith("/", "expected an absolute path"), timeoutMs: z.int().min(1).max(60_000) }),
-  z.discriminatedUnion("harness", sessionHarnessSchema.options.map(openSession) as [ReturnType<typeof openSession>, ...ReturnType<typeof openSession>[]]),
+  openSessionSchema,
   z.looseObject({
     kind: z.literal("close-session"), terminal: nonEmpty,
-    session: z.looseObject({ harness: sessionHarnessSchema, harnessSessionId: nonEmpty.nullable(), title: nonEmpty.nullable() }).exactOptional(),
+    session: z.looseObject({ harness: harnessIdSchema, harnessSessionId: nonEmpty.nullable(), title: nonEmpty.nullable() }).exactOptional(),
   }),
   z.looseObject({ kind: z.literal("drop-failed-session"), id: nonEmpty }),
   z.looseObject({
@@ -170,14 +171,20 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
   }),
   z.looseObject({ kind: z.literal("link-port"), port }),
   z.looseObject({ kind: z.literal("unlink-port"), port }),
-]) satisfies z.ZodType<PylonCommand>;
+]) satisfies z.ZodType<Exclude<PylonCommand, { kind: "open-session" }> | z.infer<typeof openSessionSchema>>;
 
 /**
- * The probe's side of POST /v1/pylons/{id}/commands. Throws with a message for a 400. A pylon that is
- * not running gets a 409, which the client reports as not-running.
+ * The probe's side of POST /v1/pylons/{id}/commands. Throws with a message for a 400, as for a session of a harness
+ * the pylon has no definition of. A pylon that is not running gets a 409, which the client reports as not-running.
  */
 export function parsePylonCommand(body: string): PylonCommand {
-  return parseJson(asSent(pylonCommandSchema), body, "command");
+  const command = parseJson(asSent(pylonCommandSchema), body, "command");
+  if (command.kind !== "open-session") return command;
+  const { harness } = command;
+  if (!isHarness(harness)) throw new Error(`command.harness: ${unknownHarness(harness)}`);
+  const refused = untaken(harness, command);
+  if (refused.length > 0) throw new Error(refused.join("; "));
+  return { ...command, harness };
 }
 
 const sendSchema = z.looseObject({ outcome: z.enum(sendClaudeOutcomes), terminal: nonEmpty, resumed: z.boolean() });

@@ -14,7 +14,7 @@ import { pylonIdOf, type NodeName, type Person, type PylonId, type ThreadId } fr
 import type { JobStatus, Subject } from "../protocol/jobs.ts";
 import { pylonEventSchema, type TerminalStatus, type NodeObservation, type ReportedEvent } from "../protocol/observations.ts";
 import type { ProjectId } from "../ids.ts";
-import type { SessionHarness } from "../protocol/harnesses.ts";
+import type { HarnessId } from "../protocol/harnesses.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
 import type { ThreadSetup } from "./templates.ts";
 import type { PylonRecord } from "./tick.ts";
@@ -85,7 +85,7 @@ export interface ListedPylon { node: NodeName; failed: string | null; job: JobSt
  * or for a terminal opened by hand its name or its harness's label, and null for a session last observed from a probe
  * that did not report titles.
  */
-export type Session = { pylon: PylonId; id: string; harness: SessionHarness; harnessSessionId: string | null; title: string | null; status: TerminalStatus } & (
+export type Session = { pylon: PylonId; id: string; harness: HarnessId; harnessSessionId: string | null; title: string | null; status: TerminalStatus } & (
   | { state: "running"; terminal: string; message: null }
   | { state: "paused"; terminal: string | null; message: null }
   | { state: "failed"; terminal: string | null; message: string });
@@ -128,7 +128,7 @@ function threadRow(r: Row): StoredThread {
 /** The table's checks hold each state to its fields. */
 function sessionRow(r: Row): Session {
   return {
-    pylon: r.pylon as PylonId, id: r.id as string, terminal: r.terminal as string | null, harness: r.harness as SessionHarness,
+    pylon: r.pylon as PylonId, id: r.id as string, terminal: r.terminal as string | null, harness: r.harness as HarnessId,
     harnessSessionId: r.harness_session_id as string | null, title: r.title as string | null, status: r.status as TerminalStatus,
     state: r.state as Session["state"], message: r.message as string | null,
   } as Session;
