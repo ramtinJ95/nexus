@@ -95,7 +95,7 @@ test("a check the control plane starts for alice boots with her files", async (t
 
 const bundle = {
   plugins: [{ id: "hello@alice-tools", version: "1.0.0" }],
-  skills: [],
+  skills: {},
   files: [{ path: "plugins/alice-tools/hello/.claude-plugin/plugin.json", content: `{"name": "hello", "description": "${line}"}\n` }],
 };
 
@@ -104,7 +104,7 @@ async function syncBundle(s: Awaited<ReturnType<typeof shared>>) {
   s.as(tailnet.alice);
   const put = await s.call("PUT", "/v1/own/setup/bundle", bundle);
   assert.equal(put.status, 200, JSON.stringify(put.body));
-  const ref = { id: put.body.id, plugins: [{ id: "hello@alice-tools", version: "1.0.0" }], skills: [], leftOut: [] };
+  const ref = { id: put.body.id, plugins: [{ id: "hello@alice-tools", version: "1.0.0" }], skills: {}, leftOut: [] };
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: ref })).status, 200);
   return put.body.id as string;
 }
@@ -268,7 +268,7 @@ test("on a solo install, operator's synced files, bundle and Claude prefix reach
   observeNode(s, node, { total: 64, committed: 0 });
   const put = await s.call("PUT", "/v1/own/setup/bundle", bundle);
   assert.equal(put.status, 200, JSON.stringify(put.body));
-  const ref = { id: put.body.id, plugins: [{ id: "hello@alice-tools", version: "1.0.0" }], skills: [], leftOut: [] };
+  const ref = { id: put.body.id, plugins: [{ id: "hello@alice-tools", version: "1.0.0" }], skills: {}, leftOut: [] };
   const synced = await s.call("PUT", "/v1/own/setup", { ...sync, bundle: ref, claudePromptPrefix: "/work-mode" });
   assert.equal(synced.status, 200, JSON.stringify(synced.body));
 

@@ -8,7 +8,9 @@
  *   checks their sha256 and the bundle's ID, unpacks it under ownSetupDir/bundle/<id>/ and removes the parts, so a
  *   later boot needs none. Every boot then lists the bundle's plugins in ~/.claude/plugins/installed_plugins.json and
  *   known_marketplaces.json, beside the image's, each bundled marketplace a folder of the unpacked bundle, enables them
- *   in settings.json, and copies each bundled skill over the image's of that name in ~/.claude/skills. A bundled
+ *   in settings.json, and copies each bundled skill over the image's of that name in the folder skillFolders names for
+ *   its harness, such as ~/.claude/skills. A bundle stored before 0.100.0 lists Claude Code's skills as an array and
+ *   Codex's as codexSkills, at its top folders skills/ and codex-skills/, and is applied as it is. A bundled
  *   marketplace with the name of one of the image's replaces it whole: the image's plugins of it go, since Claude Code
  *   reads one marketplace of a name.
  * - ~/.claude/settings.json: the owner's keys over the image's, with the image's hooks kept.
@@ -22,7 +24,7 @@
  */
 import { shellQuote as q } from "../shell.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
-import { maxSetupFileBytes } from "../contract/setup.ts";
+import { maxSetupFileBytes, skillFolders } from "../contract/setup.ts";
 import type { BundleId } from "../ids.ts";
 import { secretNamePattern, tokenAlphabet } from "../protocol/secret-grants.ts";
 import type { OverlayFile, OwnerSetup } from "../protocol/spawn.ts";
@@ -44,7 +46,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
-const { person, paths, secrets, home, own, guideImport, failsBoot, bundle, secretRefSource, tokenAlphabetSource } = JSON.parse(process.argv[1]);
+const { person, paths, secrets, home, own, guideImport, failsBoot, bundle, skillDirs, secretRefSource, tokenAlphabetSource } = JSON.parse(process.argv[1]);
 const secretRef = new RegExp(secretRefSource, "g");
 const tokenRe = new RegExp(tokenAlphabetSource);
 let started = Date.now();
@@ -91,6 +93,13 @@ const kept = (path) => {
 const without = (record, drop) => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => !drop(key)));
 const canonical = (v) => typeof v !== "object" || v === null ? v : Array.isArray(v) ? v.map(canonical) : Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])]));
 const pluginParts = (id) => { const at = id.lastIndexOf("@"); return { name: id.slice(0, at), market: id.slice(at + 1) }; };
+/** Each harness's skills: the unpacked bundle's folder of them, the home's folder they go to, and their names. */
+const skillSets = (unpack) => Array.isArray(unpack.skills)
+  ? [["skills", skillDirs["claude-code"], unpack.skills], ["codex-skills", skillDirs.codex, unpack.codexSkills ?? []]]
+  : Object.entries(unpack.skills).map(([harness, list]) => {
+    if (!Object.hasOwn(skillDirs, harness)) fail("bundle " + unpack.id, "it holds skills of " + harness + ", whose skills this pylon takes none of");
+    return [join("skills", harness), skillDirs[harness], list];
+  });
 /**
  * Whether the tree at \`to\` is a copy of the one at \`from\`: the same names, and files of the same mode and bytes. A
  * missing \`from\` throws, as the copy would.
@@ -140,7 +149,7 @@ if (bundle !== null) {
         const plugins = value.plugins.filter((p) => pluginParts(p.id).market === market).map((p) => pluginParts(p.id).name);
         write(join(dir, "plugins", market, ".claude-plugin", "marketplace.json"), json({ name: market, owner: { name: person }, plugins: plugins.map((name) => ({ name, source: "./" + name })) }));
       }
-      unpack = { id, plugins: value.plugins, skills: value.skills, codexSkills: value.codexSkills ?? [], files: value.files.length, unpackedAt: new Date().toISOString() };
+      unpack = { id, plugins: value.plugins, skills: value.skills, codexSkills: value.codexSkills, files: value.files.length, unpackedAt: new Date().toISOString() };
       write(join(dir, "bundle.json"), json(unpack));
       unpacked = value.files.length;
     } else {
@@ -168,7 +177,7 @@ if (bundle !== null) {
       };
       if (!paths.includes(".claude/settings.json")) write(join(home, ".claude/settings.json"), json(settings));
     }
-    for (const [srcDir, dstDir, list] of [["skills", ".claude/skills", unpack.skills], ["codex-skills", ".agents/skills", unpack.codexSkills ?? []]]) {
+    for (const [srcDir, dstDir, list] of skillSets(unpack)) {
       for (const skill of list) {
         const to = join(home, dstDir, skill);
         if (copied(join(dir, srcDir, skill), to)) continue;
@@ -235,6 +244,7 @@ export function ownerSetupHook(setup: OwnerSetup, secrets: readonly string[], di
     guideImport,
     failsBoot: hookFailsBoot,
     bundle: setup.bundle ?? null,
+    skillDirs: Object.fromEntries(Object.entries(skillFolders).map(([harness, { pylon }]) => [harness, pylon])),
     secretRefSource,
     tokenAlphabetSource: tokenAlphabet.source,
   };

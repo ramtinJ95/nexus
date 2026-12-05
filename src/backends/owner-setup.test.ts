@@ -10,6 +10,8 @@ import { hookFailsBoot } from "../guest-contract.ts";
 import type { OwnerSetup } from "../protocol/spawn.ts";
 import { bundleParts, guideImport, ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
 import { bundleIdOf, canonicalBundle } from "../setup-bundle.ts";
+import { bundleIdFrom } from "../ids.ts";
+import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import type { SetupBundle } from "../contract/setup.ts";
 import { bootHooks } from "./pylon-boot.ts";
 import { claudeGrants, githubTokenGrant, ownerGrants } from "../protocol/secret-grants.ts";
@@ -113,14 +115,14 @@ test("a boot applies the owner's files right after the dotfiles pull and before 
 const pluginHooks = { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "${CLAUDE_PLUGIN_ROOT}/bin/hello" }] }] } };
 const bundle: SetupBundle = canonicalBundle({
   plugins: [{ id: "hello@alice-tools", version: "1.0.0" }, { id: "mine@claude-mods", version: "2.0.0" }],
-  skills: ["quiz", "teach"],
+  skills: { "claude-code": ["quiz", "teach"] },
   files: [
     { path: "plugins/alice-tools/hello/.claude-plugin/plugin.json", content: '{"name": "hello"}\n' },
     { path: "plugins/alice-tools/hello/hooks/hooks.json", content: `${JSON.stringify(pluginHooks)}\n` },
     { path: "plugins/alice-tools/hello/bin/hello", content: "#!/bin/sh\necho hello\n", executable: true },
     { path: "plugins/claude-mods/mine/.claude-plugin/plugin.json", content: '{"name": "mine"}\n' },
-    { path: "skills/teach/SKILL.md", content: "alice's teach\n" },
-    { path: "skills/quiz/SKILL.md", content: "alice's quiz\n" },
+    { path: "skills/claude-code/teach/SKILL.md", content: "alice's teach\n" },
+    { path: "skills/claude-code/quiz/SKILL.md", content: "alice's quiz\n" },
   ],
 });
 const archive = gzipSync(JSON.stringify(bundle));
@@ -271,7 +273,7 @@ test("a boot that finds neither the bundle's parts nor a copy unpacked before fa
   const missing = pylon.boot();
   assert.equal(missing.code, hookFailsBoot);
   assert.equal(missing.out.split("\n").at(-1), `own setup: bundle ${ref.id} of alice@example.com could not be applied: this boot was handed none of its parts, and this disk holds no copy unpacked before`);
-  await pylon.handParts(bundleParts(ref.id, gzipSync(JSON.stringify({ ...bundle, skills: ["quiz"] })), pylon.own));
+  await pylon.handParts(bundleParts(ref.id, gzipSync(JSON.stringify({ ...bundle, skills: { "claude-code": ["quiz"] } })), pylon.own));
   const other = pylon.boot();
   assert.equal(other.code, hookFailsBoot);
   assert.match(other.out.split("\n").at(-1)!, new RegExp(`^own setup: bundle ${ref.id} of alice@example\\.com could not be applied: its parts hash to [0-9a-f]{64}, not ${ref.sha256}$`));
@@ -298,42 +300,76 @@ test("a boot whose owner synced only a bundle keeps the image's records and appl
   assert.equal(Buffer.from(parts.map((p) => p.content).join(""), "base64").length, 3 << 20);
 });
 
-test("on a clean base image without plugin records, a bundle unpacks plugins, Claude skills, Codex skills (to ~/.agents/skills), and custom Claude commands", async (t) => {
-  const files = [{ path: ".claude/commands/review.md", content: "check tests first\n" }];
-  const pylon = await pylonHome(t, files);
-  const withCodex: SetupBundle = canonicalBundle({
-    plugins: [{ id: "hello@alice-tools", version: "1.0.0" }],
+const plugin = { id: "hello@alice-tools", version: "1.0.0" };
+const pluginFile = { path: "plugins/alice-tools/hello/.claude-plugin/plugin.json", content: '{"name": "hello"}\n' };
+/** The same plugin and skills as a bundle lists them now, and as one stored before 0.100.0 did, which a pylon still boots with. */
+const archives = {
+  now: canonicalBundle({
+    plugins: [plugin],
+    skills: { "claude-code": ["teach"], codex: ["grilling"] },
+    files: [
+      pluginFile,
+      { path: "skills/claude-code/teach/SKILL.md", content: "claude teach\n" },
+      { path: "skills/codex/grilling/SKILL.md", content: "codex grilling\n" },
+      { path: "skills/codex/grilling/scripts/run.sh", content: "#!/bin/sh\necho ok\n", executable: true },
+    ],
+  }),
+  "before 0.100.0": {
+    plugins: [plugin],
     skills: ["teach"],
     codexSkills: ["grilling"],
     files: [
-      { path: "plugins/alice-tools/hello/.claude-plugin/plugin.json", content: '{"name": "hello"}\n' },
+      pluginFile,
       { path: "skills/teach/SKILL.md", content: "claude teach\n" },
       { path: "codex-skills/grilling/SKILL.md", content: "codex grilling\n" },
       { path: "codex-skills/grilling/scripts/run.sh", content: "#!/bin/sh\necho ok\n", executable: true },
     ],
+  },
+};
+
+for (const [when, archive] of Object.entries(archives)) {
+  test(`on a clean base image without plugin records, a bundle stored ${when} unpacks plugins, Claude skills, Codex skills (to ~/.agents/skills), and custom Claude commands`, async (t) => {
+    const files = [{ path: ".claude/commands/review.md", content: "check tests first\n" }];
+    const pylon = await pylonHome(t, files);
+    const gz = gzipSync(JSON.stringify(archive));
+    const bRef = { id: bundleIdFrom(canonicalSha256(archive)), sha256: createHash("sha256").update(gz).digest("hex") };
+    for (const part of bundleParts(bRef.id, gz, pylon.own)) {
+      await mkdir(dirname(part.path), { recursive: true });
+      await writeFile(part.path, part.content, { mode: part.mode });
+    }
+    await mkdir(join(pylon.home, ".agents/skills/grilling"), { recursive: true });
+    await writeFile(join(pylon.home, ".agents/skills/grilling/stale.md"), "stale\n");
+
+    const owner: OwnerSetup = { person: setup.person, files, bundle: bRef };
+    for (const boot of ["first", "wake"]) {
+      const booted = pylon.boot({}, owner);
+      assert.equal(booted.code, 0, `${boot}: ${booted.out}`);
+      assert.equal(await pylon.read(".claude/commands/review.md"), "check tests first\n");
+      assert.equal(await pylon.read(".claude/skills/teach/SKILL.md"), "claude teach\n");
+      assert.equal(await pylon.read(".agents/skills/grilling/SKILL.md"), "codex grilling\n");
+      await assert.rejects(pylon.read(".agents/skills/grilling/stale.md"), /ENOENT/, "bundled codex skill replaces any prior copy");
+      assert.equal((await stat(join(pylon.home, ".agents/skills/grilling/scripts/run.sh"))).mode & 0o777, 0o755);
+      const installed = JSON.parse(await pylon.read(".claude/plugins/installed_plugins.json"));
+      assert.deepEqual(Object.keys(installed.plugins), ["hello@alice-tools"]);
+      const settings = JSON.parse(await pylon.read(".claude/settings.json"));
+      assert.deepEqual(settings.hooks, imageSettings.hooks, "Nexus hooks are preserved");
+      assert.equal(settings.enabledPlugins["hello@alice-tools"], true);
+    }
   });
-  const gz = gzipSync(JSON.stringify(withCodex));
-  const bRef = { id: bundleIdOf(withCodex), sha256: createHash("sha256").update(gz).digest("hex") };
+}
+
+test("a bundle that holds skills of a harness no pylon takes skills of fails the boot by name", async (t) => {
+  const pylon = await pylonHome(t, []);
+  const archive = { plugins: [], skills: { pi: ["teach"] }, files: [{ path: "skills/pi/teach/SKILL.md", content: "x\n" }] };
+  const gz = gzipSync(JSON.stringify(archive));
+  const bRef = { id: bundleIdFrom(canonicalSha256(archive)), sha256: createHash("sha256").update(gz).digest("hex") };
   for (const part of bundleParts(bRef.id, gz, pylon.own)) {
     await mkdir(dirname(part.path), { recursive: true });
     await writeFile(part.path, part.content, { mode: part.mode });
   }
-  await mkdir(join(pylon.home, ".agents/skills/grilling"), { recursive: true });
-  await writeFile(join(pylon.home, ".agents/skills/grilling/stale.md"), "stale\n");
-
-  const owner: OwnerSetup = { person: setup.person, files, bundle: bRef };
-  const first = pylon.boot({}, owner);
-  assert.equal(first.code, 0, first.out);
-  assert.equal(await pylon.read(".claude/commands/review.md"), "check tests first\n");
-  assert.equal(await pylon.read(".claude/skills/teach/SKILL.md"), "claude teach\n");
-  assert.equal(await pylon.read(".agents/skills/grilling/SKILL.md"), "codex grilling\n");
-  await assert.rejects(pylon.read(".agents/skills/grilling/stale.md"), /ENOENT/, "bundled codex skill replaces any prior copy");
-  assert.equal((await stat(join(pylon.home, ".agents/skills/grilling/scripts/run.sh"))).mode & 0o777, 0o755);
-  const installed = JSON.parse(await pylon.read(".claude/plugins/installed_plugins.json"));
-  assert.deepEqual(Object.keys(installed.plugins), ["hello@alice-tools"]);
-  const settings = JSON.parse(await pylon.read(".claude/settings.json"));
-  assert.deepEqual(settings.hooks, imageSettings.hooks, "Nexus hooks are preserved");
-  assert.equal(settings.enabledPlugins["hello@alice-tools"], true);
+  const booted = pylon.boot({}, { person: setup.person, files: [], bundle: bRef });
+  assert.equal(booted.code, hookFailsBoot);
+  assert.equal(booted.out.split("\n").at(-1), `own setup: bundle ${bRef.id} of alice@example.com could not be applied: it holds skills of pi, whose skills this pylon takes none of`);
 });
 
 test("on a solo boot, project secret grants fill synced settings and Codex http_headers references while shared boots keep filling owner grants only", async (t) => {

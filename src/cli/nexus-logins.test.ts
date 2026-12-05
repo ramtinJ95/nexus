@@ -119,7 +119,7 @@ test("nexus login stores a key for a harness the control plane defines, nexus lo
   const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin" });
   const repl: HarnessDefinition = {
     label: "REPL", menu: { text: "New REPL", place: 4 }, activity: "herdr",
-    signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false }, session: null, shared: true,
+    signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false }, session: null, setup: { files: [] }, shared: true,
     install: { kind: "none" },
   };
   const s = await setup(t, { people, harnessDefinitions: { ...harnesses, repl } });

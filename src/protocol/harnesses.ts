@@ -27,6 +27,9 @@ export interface HarnessSession {
   prompt: boolean;
 }
 
+/** A file of the person's home, or a folder whose `.md` files are, that `nexus setup sync` reads for a harness. */
+export interface SetupFile { path: string; what: string; folder?: true }
+
 /**
  * How the pylon image gets a harness's program. loadImageRecipe (image/recipe.ts) renders the npm and archive entries
  * into the image's one install step.
@@ -58,6 +61,8 @@ export interface HarnessDefinition {
   signIn: { readonly grants: readonly SecretGrant[]; readonly held: boolean; readonly login?: SignInFlow } | null;
   /** Null for a shell, which is its terminal's own login shell, so it starts nothing and resumes nothing. */
   session: HarnessSession | null;
+  /** What `nexus setup sync` reads of the person's home for it, as paths under the home. */
+  setup: { readonly files: readonly SetupFile[] };
   /** Whether a shared install lets a person run this kind of session in a pylon. */
   shared: boolean;
   install: HarnessInstall;
@@ -80,6 +85,14 @@ export const harnesses = {
       oneTerminal: true,
       prompt: true,
     },
+    setup: {
+      files: [
+        { path: ".claude/CLAUDE.md", what: "Claude Code's memory for every project" },
+        { path: ".claude/settings.json", what: "Claude Code's settings, less the keys setupLeftOut names" },
+        { path: ".claude/rules", what: "Claude Code's rules, each .md file under the folder", folder: true },
+        { path: ".claude/commands", what: "Claude Code's custom slash commands, each .md file under the folder", folder: true },
+      ],
+    },
     shared: true,
     install: { kind: "npm", package: "@anthropic-ai/claude-code", pin: "claudeCode" },
   },
@@ -87,6 +100,7 @@ export const harnesses = {
     label: "pi", menu: { text: "New pi", place: 1 }, activity: "herdr",
     signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt" },
     session: { command: "pi", flags: [], sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false, prompt: false },
+    setup: { files: [] },
     shared: false,
     install: { kind: "npm", package: "@earendil-works/pi-coding-agent", pin: "pi" },
   },
@@ -102,10 +116,11 @@ export const harnesses = {
       oneTerminal: true,
       prompt: false,
     },
+    setup: { files: [{ path: ".codex/config.toml", what: "Codex's config" }, { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" }] },
     shared: true,
     install: { kind: "recipe", name: "codex" },
   },
-  shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, shared: true, install: { kind: "none" } },
+  shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, setup: { files: [] }, shared: true, install: { kind: "none" } },
 } as const satisfies Record<string, HarnessDefinition>;
 
 export type SessionHarness = keyof typeof harnesses;
