@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { agentSetupManifest, formatAgentSetup, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
-import { imageIdOf } from "../protocol/images.ts";
+import { imageIdOf, imagePinsSchema } from "../protocol/images.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { AgentSetupFileError, loadImageRecipe, pylonRecipeDir, recipePaths } from "./recipe.ts";
 
@@ -120,4 +120,21 @@ test("a missing, non-regular, unreadable, or invalid external agentSetupFile thr
     loadImageRecipe(join(dir, "no-such-recipe-dir"), recipePaths),
     (err: unknown) => err instanceof Error && !(err instanceof AgentSetupFileError),
   );
+});
+
+test("imagePins replaces the pins it names and keeps the rest of pins.json, which makes another image", async () => {
+  const released = await loadImageRecipe();
+  const overridden = await loadImageRecipe(pylonRecipeDir, recipePaths, { imagePins: imagePinsSchema.parse({ claudeCode: "9.9.9" }) });
+  assert.deepEqual(overridden, { ...released, pins: { ...released.pins, claudeCode: "9.9.9" } });
+  assert.notEqual(imageIdOf(overridden), imageIdOf(released));
+  assert.deepEqual(await loadImageRecipe(pylonRecipeDir, recipePaths, { imagePins: {} }), released);
+});
+
+test("imagePins that names one pin of a tool's group must give every pin of it, and the refusal names what is missing", () => {
+  const digest = "a".repeat(64);
+  const partial = imagePinsSchema.safeParse({ codex: "0.200.0", codexSha256: digest });
+  assert.equal(partial.success, false);
+  assert.match(partial.error!.message, /overriding codex needs every pin of its group, codex, codexSha256, codexLinuxX64Sha256, so it also needs codexLinuxX64Sha256/);
+  assert.ok(imagePinsSchema.safeParse({ codex: "0.200.0", codexSha256: digest, codexLinuxX64Sha256: digest }).success);
+  assert.equal(imagePinsSchema.safeParse({ herdr: "0.9.5" }).success, false, "a pin no build installs");
 });
