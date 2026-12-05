@@ -102,10 +102,12 @@ export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features"
   clock?: () => number;
   /** The registry file to open, as a restart of the control plane opens the one it ran on. */
   db?: string;
+  /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
+  guide?: string | undefined;
 };
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
-  const { deployment, roles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), ...apiOptions } = options;
+  const { deployment, roles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), guide, ...apiOptions } = options;
   const registry = openRegistry(db, clock);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
@@ -182,7 +184,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const bundlesDelivery = owners ?? bundleDelivery({ setups, probes });
   const services = threadServices({
     registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, roles, models: repositoryModels, owners, setups, bundles: bundlesDelivery,
-    queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null,
+    queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null, guide,
   });
   const { startThread, queue, pipeline, planning: plans } = services.api;
   /** The options of an API on `port`, so a restart serves the same registry and services. */

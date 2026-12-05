@@ -77,7 +77,7 @@ const api = await startApi({
   deployment: { self: "nFIREBAT" as TailnetNodeId, deployers: new Set(), keys: {} },
   harness: threads, claude, wake: () => {}, log: (message) => console.error(message), features: noFeatures, gate: turnGate(() => isDraining(registry.releases.drain(), registry.now())), health: () => null, loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }),
   startThread: threadStarter({
-    registry, harness: threads, wake: () => {}, dotfiles: { repo: "https://github.com/ramtin/dotfiles.git", ref: "main" },
+    registry, harness: threads, guide: undefined, wake: () => {}, dotfiles: { repo: "https://github.com/ramtin/dotfiles.git", ref: "main" },
     mirror: { setupInputs: () => Promise.reject(new Error("the stream check reads no remote")) },
   }),
   probes: new Map(), previewPorts: { first: 10200, last: 10299 }, logins: loginStore(join(dir, "people")), setups: setupStore(join(dir, "setups")),
