@@ -138,14 +138,14 @@ function holdingSizes(backend: VmBackend): VmBackend {
     list: async () => (await backend.list()).map((p) => p.vm === "stopped" ? p : { ...p, holds: { cpus: 0, memoryGiB: sizes.get(p.pylonId) ?? 0, diskGiB: 0 } }),
   });
 }
-// The pause of an idle pylon is the one thing a check has to wait out. Its real times, 5 and 20 minutes, are constants of
+// The pause of an idle pylon is the one thing a check has to wait out. Its real times, 5 and 10 minutes, are constants of
 // the control plane with tests of their own, so a check that only needs a paused pylon shortens both in this process.
 {
   const v = process.env.NEXUS_VERIFY_IDLE;
   if (v !== undefined && v !== "") {
     if (!/^[1-9][0-9]*$/.test(v)) throw new Error(`NEXUS_VERIFY_IDLE must be a positive number of seconds, not ${JSON.stringify(v)}`);
     Object.assign(idlePolicy, { agentIdleMs: Number(v) * 1000, humanIdleMs: Number(v) * 1000 });
-    console.log(`verify stack: an idle pylon pauses after ${v} s, not after the control plane's own 5 and 20 minutes`);
+    console.log(`verify stack: an idle pylon pauses after ${v} s, not after the control plane's own 5 and 10 minutes`);
   }
 }
 const seededThreads = (() => {
@@ -163,7 +163,8 @@ async function buildImage() {
   const dir = join(runDir, "image");
   await mkdir(dir, { recursive: true });
   await copyFile(packagedDaemon({ platform: "linux", arch: daemonArch }), join(dir, "pi-env"));
-  await copyFile(join(repoRoot, "images/pylon/nexus"), join(dir, "nexus"));
+  // The in-pylon CLI and the one module it imports, side by side as in the pylon image.
+  for (const file of ["nexus", "nexus-contract.ts"]) await copyFile(join(repoRoot, "images/pylon", file), join(dir, file));
   await cp(templateRepo, join(dir, "template.git"), { recursive: true });
   if (reviews) await cp(reviewRepo, join(dir, "review.git"), { recursive: true });
   // The slice test's image, plus the harness's daemon, the in-pylon CLI and git, so `git status` outputs read a checkout,
@@ -186,7 +187,7 @@ async function buildImage() {
     ] : [],
     "RUN mkdir -p /root/.config/herdr-core && printf 'notes = false\\n' > /root/.config/herdr-core/config.toml",
     "COPY pi-env /usr/local/libexec/nexus/pi-env",
-    "COPY nexus /usr/local/bin/nexus",
+    "COPY nexus nexus-contract.ts /usr/local/bin/",
     `COPY --chown=user:user template.git ${templateRepo}`,
     ...reviews ? [`COPY --chown=user:user review.git ${reviewRepo}`, `RUN git config --system url.${reviewRepo}.insteadOf ${reviewUrl}`] : [],
     "RUN chmod 0755 /usr/local/libexec/nexus/pi-env /usr/local/bin/nexus",
