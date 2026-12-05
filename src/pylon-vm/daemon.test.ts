@@ -31,7 +31,8 @@ async function launched(t: TestContext, instance = name, holdChmod = false) {
 	const child = spawn(
 		process.execPath,
 		["--import", fileURLToPath(new URL("./fake-runtime.ts", import.meta.url)), fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir],
-		{ stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, NEXUS_TEST_HOLD_CHMOD: holdChmod ? "1" : "" } },
+		// TMPDIR is the scratch directory, as a launch sets it: the controller removes its TMPDIR when it stops, so it must never be the runner's.
+		{ stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, TMPDIR: scratch, NEXUS_TEST_HOLD_CHMOD: holdChmod ? "1" : "" } },
 	);
 	t.after(() => child.kill("SIGKILL"));
 	let log = "";
