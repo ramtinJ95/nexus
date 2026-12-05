@@ -17,7 +17,7 @@ const seen = (seat: ResolvedSeat | null) => seat === null ? null : "why" in seat
 test("the default seats resolve to what trunk launched for each start of R0's matrix", async () => {
   const snapshot = JSON.parse(await readFile(new URL("../control/launch-plan.snapshot.json", import.meta.url), "utf8")) as Record<string, Recorded>;
   const rows = Object.entries(snapshot);
-  assert.equal(rows.length, 36);
+  assert.equal(rows.length, 37);
   for (const [label, row] of rows) {
     const facts = label.split(", ");
     const shared = facts.includes("shared");
