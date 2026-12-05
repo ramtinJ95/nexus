@@ -1,22 +1,30 @@
-import { chatgptRedirect, isLoginKind, loginKinds, loginNames, loginRoutes, tokenKinds, type LoginKind, type Logins, type TokenKind } from "../../contract/logins.ts";
+import { chatgptRedirect, isLoginKind, loginKinds, loginNames, loginRoutes, tokenKinds, type Logins, type TokenKind } from "../../contract/logins.ts";
 import { CliError, UsageError } from "../transport.ts";
-import { pollUntil, readLine, readPipedSecret, request, table, type Command } from "../kit.ts";
+import { pollUntil, readLine, readPipedSecret, request, table, type Api, type Command } from "../kit.ts";
 
 const tokenFrom: Readonly<Record<TokenKind, string>> = {
   claude: "claude setup-token prints one",
   github: "a fine-grained token with contents and pull requests, read and write (or GitHub App browser sign-in when configured)",
 };
 
-function kindOf(arg: string): LoginKind {
+/**
+ * A login kind, or a harness that signs in with a key, which only the control plane knows, as its definitions may be
+ * its own. So any other name is asked of it, before a key is read.
+ */
+async function loginOf(api: Api, arg: string): Promise<string> {
   if (isLoginKind(arg)) return arg;
-  throw new UsageError(`no login ${arg}: the logins are ${loginKinds.join(", ")}`);
+  const { set } = await request(api, loginRoutes.list, {});
+  if (Object.hasOwn(set, arg)) return arg;
+  throw new UsageError(`no login ${arg}: the logins are ${Object.keys(set).join(", ")}`);
 }
+/** What a login holds: a kind's token, or a harness's key. */
+const heldBy = (login: string) => isLoginKind(login) ? `${loginNames[login]} token` : `${login} key`;
 
-const stateOf = (l: Logins, kind: LoginKind) => {
+const stateOf = (l: Logins, kind: string) => {
   const broken = l.broken[kind];
   return broken !== undefined ? `broken since ${broken.at}, as ${broken.why}. Run nexus login ${kind}` : l.set[kind] ? "set" : "not set";
 };
-const loginsText = (l: Logins) => `Logins of ${l.person}:\n${table(["Login", "State"], loginKinds.map((kind) => [kind, stateOf(l, kind)]))}`;
+const loginsText = (l: Logins) => `Logins of ${l.person}:\n${table(["Login", "State"], Object.keys(l.set).map((kind) => [kind, stateOf(l, kind)]))}`;
 
 export const loginsCommands: Readonly<Record<string, Command>> = {
   login: {
@@ -27,10 +35,12 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
       "    on an install with a GitHub App, sign in via browser device flow instead of piping a token",
       "  nexus login chatgpt",
       "    sign in to ChatGPT for your Codex sessions: approve the URL it prints in a browser, then paste the address the browser lands on",
+      "  nexus login HARNESS < KEY",
+      "    store your own key for a harness that signs in with one, read from stdin, for your pylons; nexus logins names each",
     ],
     args: [1, 1],
     async run(api, [arg], _, __, { io }) {
-      const kind = kindOf(arg!);
+      const kind = await loginOf(api, arg!);
       if (kind === "chatgpt") {
         const { url, endsAt } = await request(api, loginRoutes.startChatgpt, {});
         const pasted = await readLine({ input: io.stdin, output: io.stderr }, `Open this URL in a browser and approve:\n\n  ${url}\n\nThe browser then lands on an address that starts with ${chatgptRedirect}, which fails to load. Copy that whole address and paste it here before ${endsAt}:\n`);
@@ -72,22 +82,22 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
         });
         return { json: logins, text: `Signed in to GitHub. Your pylons run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
       }
-      const token = await readPipedSecret(io.stdin, `nexus login ${kind}`, "token");
+      const token = await readPipedSecret(io.stdin, `nexus login ${kind}`, isLoginKind(kind) ? "token" : "key");
       const logins = await request(api, loginRoutes.set, { kind, body: { token } });
-      return { json: logins, text: `Stored your ${loginNames[kind]} token.\n${loginsText(logins)}` };
+      return { json: logins, text: `Stored your ${heldBy(kind)}.\n${loginsText(logins)}` };
     },
   },
   logout: {
-    help: [`  nexus logout ${loginKinds.join("|")}`, "    remove your own token of that kind"],
+    help: [`  nexus logout ${loginKinds.join("|")}|HARNESS`, "    remove your own token of that kind, or your key for that harness"],
     args: [1, 1],
     async run(api, [arg]) {
-      const kind = kindOf(arg!);
+      const kind = await loginOf(api, arg!);
       const logins = await request(api, loginRoutes.remove, { kind });
-      return { json: logins, text: `Removed your ${loginNames[kind]} token, if one was set.\n${loginsText(logins)}` };
+      return { json: logins, text: `Removed your ${heldBy(kind)}, if one was set.\n${loginsText(logins)}` };
     },
   },
   logins: {
-    help: ["  nexus logins", "    which of your own tokens the control plane holds, never their values"],
+    help: ["  nexus logins", "    which of your own tokens and keys the control plane holds, never their values"],
     args: [0, 0],
     async run(api) {
       const logins = await request(api, loginRoutes.list, {});

@@ -16,8 +16,11 @@ export const chatgptRedirect = "http://127.0.0.1:1455/auth/callback";
 /** Why a login that is set no longer works, and since when. Only a sign-in again ends it. */
 export interface BrokenLogin { at: string; why: string }
 
-/** Which kinds the person has set, and which of those are broken. A route never answers a stored value. */
-export interface Logins { person: string; set: Record<LoginKind, boolean>; broken: Partial<Record<LoginKind, BrokenLogin>> }
+/**
+ * Which logins the person has set, each kind and each harness that signs in with a key, and which of those are broken.
+ * A route never answers a stored value.
+ */
+export interface Logins { person: string; set: Readonly<Record<string, boolean>>; broken: Partial<Record<string, BrokenLogin>> }
 
 export interface ChatgptSignIn { url: string; endsAt: string }
 

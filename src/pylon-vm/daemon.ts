@@ -17,7 +17,6 @@ import { saveJson } from "../node-base/json-file.ts";
 
 const adoptSchema = z.strictObject({
 	dir: z.string().min(1),
-	tmpdir: z.string().min(1),
 	spec: bootSchema,
 	env: z.record(z.string(), z.string()).default({}),
 });
@@ -50,7 +49,9 @@ async function runInstance(initialDir: string, spec: BootSpec): Promise<void> {
 	// The log is opened for appending, so it holds every controller this instance had, and this line tells them apart.
 	console.error(`controller ${process.pid} started for ${currentRecord.name}`);
 	await publishIdentity(instanceFiles(currentDir).pid);
-	const scratchDir = process.env.TMPDIR || scratchDirectory(stateRootOf(currentDir), currentDir);
+	// Its own scratch directory, made by the launch of `initialDir`, whatever TMPDIR it inherited: this is the directory it removes.
+	const scratchDir = scratchDirectory(stateRootOf(initialDir), initialDir);
+	process.env.TMPDIR = scratchDir;
 	// The scratch directory goes first: once controller.pid is gone, a launch may make both again for its own controller,
 	// so this runs once however many paths end the controller.
 	let retiring: Promise<void> | undefined;
@@ -213,7 +214,6 @@ async function main(): Promise<void> {
 		if (raw.trim() === "") return;
 		const adopted = adoptSchema.parse(JSON.parse(raw));
 		for (const [key, value] of Object.entries(adopted.env)) process.env[key] = value;
-		process.env.TMPDIR = adopted.tmpdir;
 		redirectOutputToLog(instanceFiles(adopted.dir).log);
 		stampLines(process.stdout);
 		stampLines(process.stderr);

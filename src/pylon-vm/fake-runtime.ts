@@ -1,12 +1,12 @@
 /**
  * Runs the real daemon.ts without a VM: `node --import ./fake-runtime.ts daemon.ts <dir>`. As a preload it points
  * daemon.ts's import of runtime.ts here, where SandboxRuntime boots, stops and inspects at once, an instance named
- * `*-broken` fails its boot, one named `*-unreported` fails its boot and the report of it, one named `*-interrupted` fails its stop and refuses every action after, one named `*-full` fails its shutdown and the report of it, a `services` action
+ * every boot logs `boot tmpdir <os.tmpdir()>`, where Gondolin would put its files, an instance named `*-broken` fails its boot, one named `*-unreported` fails its boot and the report of it, one named `*-interrupted` fails its stop and refuses every action after, one named `*-full` fails its shutdown and the report of it, a `services` action
  * never ends, so it holds the lifecycle queue for good, and every other export is runtime.ts's own. Each SIGUSR2 fails
  * one accept on the controller's server: Node's handler for its listening socket gets the error libuv passes it, and
  * the line `injected accept error <n>` goes to stderr after it.
  */
-import { constants } from "node:os";
+import { constants, tmpdir } from "node:os";
 import http from "node:http";
 import { once } from "node:events";
 import fs from "node:fs/promises";
@@ -23,6 +23,7 @@ export class SandboxRuntime {
 		this.name = record.name;
 	}
 	async boot(): Promise<void> {
+		console.error(`boot tmpdir ${tmpdir()}`);
 		if (this.name.endsWith("-broken") || this.name.endsWith("-unreported")) throw new Error("boot failed");
 		this.state = "running";
 	}

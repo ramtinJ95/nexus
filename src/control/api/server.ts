@@ -55,6 +55,7 @@ import { solo, type People } from "../people.ts";
 import { githubIdentity, type LoginStore } from "../logins.ts";
 import type { ChatgptLogins, GithubLogins } from "../login-flows.ts";
 import type { SetupStore } from "../setups.ts";
+import { harnesses, type HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import { loginRoutes } from "./login-routes.ts";
 import { ownRoutes } from "./own-routes.ts";
@@ -107,6 +108,8 @@ export interface ApiOptions {
   chatgpt?: ChatgptLogins;
   /** A shared install's GitHub App device sign-ins, when control.json configures a GitHub App. */
   githubLogins?: GithubLogins;
+  /** The harness definitions whose keys a person stores with `nexus login <harness>`. The built-ins by default. */
+  harnessDefinitions?: Readonly<Record<string, HarnessDefinition>>;
   /** The git identity GitHub gives for a token, read when a person sets their GitHub login. Tests stand in for GitHub. */
   githubIdentity?: (token: string) => Promise<GitIdentity>;
   /** `POST /v1/join`, the one route a machine that is no node or caller yet may call. Omitted: no machine can join. */
@@ -162,7 +165,7 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
     ...pylonRoutes(kit, options),
     ...imageRoutes(kit, options.features),
     ...doctorRoutes(kit, options),
-    ...loginRoutes(kit, options.logins, options.githubIdentity ?? githubIdentity, options.chatgpt, options.githubLogins),
+    ...loginRoutes(kit, options.logins, options.githubIdentity ?? githubIdentity, options.harnessDefinitions ?? harnesses, options.chatgpt, options.githubLogins),
     ...ownRoutes(kit, options.people ?? solo, options.logins),
     ...setupRoutes(kit, options.people ?? solo, options.setups),
   ];
