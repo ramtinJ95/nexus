@@ -191,6 +191,7 @@ test("every download in the Dockerfile is checked against a sha256 that buildIma
   const buildArgs = new Map(argv.flatMap((arg, i) => argv[i - 1] === "--build-arg" ? [arg.split("=", 2) as [string, string]] : []));
   const dockerfile = await readFile(join(pylonRecipeDir, "Dockerfile"), "utf8");
   for (const [, name] of dockerfile.matchAll(/^ARG (\w+)$/gm)) assert.ok(buildArgs.has(name!), `buildImage passes ${name}`);
+  assert.deepEqual([buildArgs.get("CLAUDE_CODE_VERSION"), buildArgs.get("PI_VERSION")], [recipe.pins.claudeCode, recipe.pins.pi], "a recipe from before harness-install.sh still gets its pins");
   const runs = dockerfile.replace(/\\\n/g, " ").split("\n").filter((line) => line.startsWith("RUN ") && /\bcurl -/.test(line));
   assert.ok(runs.length >= 5, "the Dockerfile downloads Node, pi-env, Herdr Core, gh and Neovim");
   for (const run of runs) {

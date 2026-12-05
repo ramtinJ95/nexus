@@ -84,6 +84,9 @@ function dockerBuildArgs(pins: BuildPins): Record<string, string> {
     DEBIAN_DIGEST: pins.debianDigest,
     NODE_VERSION: pins.node,
     NODE_SHA256: pins.nodeSha256,
+    // A recipe from before harness-install.sh installs Claude Code and pi with these, and may come from an older control plane.
+    CLAUDE_CODE_VERSION: pins.claudeCode,
+    PI_VERSION: pins.pi,
     CODEX_VERSION: pins.codex,
     CODEX_SHA256: pins.codexSha256,
     CODEX_LINUX_X64_SHA256: pins.codexLinuxX64Sha256,
