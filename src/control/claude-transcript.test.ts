@@ -378,9 +378,10 @@ test("a session stopped on its usage limit while the newest entry, bookkeeping a
   const turn: ClaudeEntry = { kind: "turn", at: 6, durationMs: 100 };
   const prompt: ClaudeEntry = { kind: "prompt", at: 7, text: "continue", from: "person" };
   const queue: ClaudeEntry = { kind: "queue", at: 7, op: "enqueue", text: "continue" };
+  const usage: ClaudeEntry = { kind: "usage", at: 7, input: 11259, output: 35, cacheWrite: 0, cacheRead: 0 };
   const overloaded: ClaudeEntry = { kind: "notice", at: 8, tone: "error", text: "API Error: 529 Overloaded" };
   assert.equal(errorStop([prompt, stop]), stop);
-  assert.equal(errorStop([stop, turn, queue]), stop);
+  assert.equal(errorStop([stop, turn, queue, usage]), stop);
   assert.equal(errorStop([stop, turn, prompt]), null);
   assert.equal(errorStop([stop, overloaded]), overloaded, "a later error that is no usage limit ends the stop");
   assert.equal(errorStop([turn]), null);
