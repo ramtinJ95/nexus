@@ -7,6 +7,7 @@ import { harnessLogins } from "../protocol/harnesses.ts";
 import { defaultProjectResources, gitUrl } from "../control/project.ts";
 import { standingRulesLimit } from "../control/standing-rules.ts";
 import { briefSchema, itemRules, resourcesSchema, startFields } from "./threads-parse.ts";
+import type { RolesLayer } from "../protocol/roles.ts";
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 const host = z.string().min(1);
@@ -14,6 +15,22 @@ const host = z.string().min(1);
 const repoPath = z.string().min(1).max(256)
   .refine((path) => !/[\0\n\r]/.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== ".."), "a template input is a path inside the repository, such as package-lock.json, with no leading or trailing slash and no . or .. parts");
 export const templateInputsLimit = 16;
+const claudeSeat = z.strictObject({
+  agent: z.literal("claude-code"),
+  model: z.string().trim().min(1).max(200).exactOptional(),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).exactOptional(),
+});
+/** Reviewer seats over the ones below. The Nexus agent always runs the harness model, and a second reviewer runs only as a Claude worker. */
+export const rolesLayerSchema = z.strictObject({
+  reviewer: z.union([z.strictObject({ agent: z.literal("nexus") }), claudeSeat, z.strictObject({ rule: z.literal("other-family") })]).exactOptional(),
+  secondReviewer: claudeSeat.nullable().exactOptional(),
+});
+/** Why a shared install cannot run `roles`, or null: its Nexus agent runs no person's work, and its review runs one reviewer. */
+export function sharedSeatsWhy(roles: RolesLayer | undefined): string | null {
+  if (roles?.secondReviewer != null) return "a shared install runs one reviewer, so roles.secondReviewer must be null or absent";
+  if (roles?.reviewer !== undefined && !("agent" in roles.reviewer && roles.reviewer.agent === "claude-code")) return "a shared install's Nexus agent runs no person's work, so roles.reviewer must be a claude-code seat or absent";
+  return null;
+}
 export const projectSchema = z.strictObject({
   id: name.transform((id) => id as ProjectId),
   repoUrl: gitUrl.nullable(),
@@ -29,10 +46,11 @@ export const projectSchema = z.strictObject({
   gitIdentity: gitIdentitySchema.nullable().optional(),
   templateInputs: z.array(repoPath).max(templateInputsLimit)
     .refine((paths) => new Set(paths).size === paths.length, "a template input is listed twice").optional(),
+  roles: rolesLayerSchema.optional(),
 });
 const rulesText = z.string().trim().min(1).max(standingRulesLimit).refine((text) => !text.includes("\0"), "standing rules cannot hold a NUL character, which no Claude prompt can");
 /** A caller gives standing rules as their text, and Nexus counts their revisions. */
-export const projectAddSchema = projectSchema.extend({
+export const projectAddSchema = projectSchema.omit({ roles: true }).extend({
   defaultBranch: projectSchema.shape.defaultBranch.default("main"),
   defaultNode: projectSchema.shape.defaultNode.default("auto"),
   resources: resourcesSchema.partial().optional().transform((size) => ({

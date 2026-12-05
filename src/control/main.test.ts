@@ -41,6 +41,28 @@ test("a config without dotfiles parses, for pylons that keep the image's baked l
   assert.throws(() => parseConfig(JSON.stringify({ ...rest, dotfiles: { repo: dotfiles.repo } })), /dotfiles/, "a dotfiles without its ref is still refused");
 });
 
+test("a config's roles seat the install's reviewers, and a seat the review loop cannot run fails to load", () => {
+  const rest = JSON.parse(example);
+  assert.equal(parseConfig(example).roles, undefined, "the example sets no roles");
+  const roles = { reviewer: { agent: "claude-code" }, secondReviewer: null };
+  assert.deepEqual(parseConfig(JSON.stringify({ ...rest, roles })).roles, roles);
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, roles: { reviewer: { agent: "nexus", model: "gpt-6-astra" } } })), /roles/);
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, roles: { secondReviewer: { agent: "nexus" } } })), /roles/);
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, roles: { builder: { agent: "claude-code" } } })), /roles/);
+  const { callers: _, deployers: __, ...shared } = { ...rest, people: { "alice@example.com": "admin" } };
+  assert.deepEqual(parseConfig(JSON.stringify({ ...shared, roles })).roles, roles);
+  assert.throws(() => parseConfig(JSON.stringify({ ...shared, roles: { secondReviewer: { agent: "claude-code" } } })), /a shared install runs one reviewer/);
+});
+
+test("a shared install's config refuses a reviewer seat other than a Claude worker", () => {
+  const { callers: _, deployers: __, ...shared } = { ...JSON.parse(example), people: { "alice@example.com": "admin" } };
+  const roles = { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } };
+  assert.deepEqual(parseConfig(JSON.stringify({ ...shared, roles })).roles, roles);
+  for (const reviewer of [{ agent: "nexus" }, { rule: "other-family" }]) {
+    assert.throws(() => parseConfig(JSON.stringify({ ...shared, roles: { reviewer } })), /a shared install's Nexus agent runs no person's work, so roles.reviewer must be a claude-code seat/, JSON.stringify(reviewer));
+  }
+});
+
 test("a config without the harness, or with a relative harness path, is refused", () => {
   const { harness, ...rest } = JSON.parse(example);
   assert.throws(() => parseConfig(JSON.stringify(rest)), /harness/);

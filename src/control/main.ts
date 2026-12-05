@@ -18,6 +18,7 @@ import { bundleDelivery, setupStore } from "./setups.ts";
 import { personSetups, personStore } from "../node-base/people-layout.ts";
 import { tokenChecks } from "../protocol/secret-grants.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
+import { rolesLayerSchema, sharedSeatsWhy } from "../contract/projects-parse.ts";
 import { gitUrl } from "./project.ts";
 import { ingest } from "./reconcile.ts";
 import { linuxTailscaledSocket, localApiWhois, localApiWhoisCaller, localApiWhoisNode, localApiCertificate, localApiStatus } from "../node-base/tailscaled.ts";
@@ -139,6 +140,8 @@ const configSchema = z.strictObject({
   agentSetupFile: absolutePath.optional(),
   /** Claude Code managed settings read in place of images/pylon/claude-managed-settings.json, by image builds and by a start's model check. */
   claudeManagedSettingsFile: absolutePath.optional(),
+  /** The install's reviewer seats, over its mode's defaults and under each project's. */
+  roles: rolesLayerSchema.optional(),
 });
 export type ControlPlaneConfig = z.infer<typeof configSchema> & { imageBuildNode: NodeName };
 
@@ -163,6 +166,8 @@ export function parseConfig(text: string): ControlPlaneConfig {
   if (people === undefined && callers === undefined) throw new Error("invalid control plane config: callers is required without people");
   const devices = [...callers === undefined ? [] : ["callers"], ...deployers === undefined ? [] : ["deployers"]];
   if (people !== undefined && devices.length > 0) throw new Error(`invalid control plane config: people admits callers by tailnet login, so ${devices.join(" and ")} must be absent`);
+  const seats = people === undefined ? null : sharedSeatsWhy(result.data.roles);
+  if (seats !== null) throw new Error(`invalid control plane config: ${seats} with people`);
   if (people === undefined && result.data.github !== undefined && "appId" in result.data.github) {
     throw new Error("invalid control plane config: github App configuration requires people (a shared install)");
   }
@@ -219,7 +224,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const probeKey = config.probeKeyFile === undefined ? undefined : await readProbeKey(config.probeKeyFile);
   const tailscaled = config.tailscaledSocket ?? linuxTailscaledSocket;
   const whois = localApiWhois(tailscaled);
-  const registry = openRegistry(config.db);
+  const registry = openRegistry(config.db, undefined, undefined, config.roles);
   for (const node of config.nodes) {
     registry.nodes.upsertNode({ name: node.name, tailnetHost: node.tailnetHost, tailnetNodeId: node.tailnetNodeId });
   }
