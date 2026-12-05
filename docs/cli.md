@@ -196,7 +196,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `secret remove <NAME>` | `DELETE /v1/own/secrets/<NAME>`. One that is not there stays absent | `Own` |
 | `people` | `GET /v1/people`, which only an admin may read, so an engineer gets 403 and exit code 3 | `PeopleAdded`, each person in `people` with their role and what `Own` shows of them |
 | `setup sync [--claude-prefix PREFIX]` | `GET /v1/own` first (ignoring `solo-install` on a solo install), then `PUT /v1/own/setup/bundle` with the bundle of plugins and skills it packed, when it packed any, and `PUT /v1/own/setup` with the files it read and scrubbed, the bundle's ID, and the optional Claude first-prompt prefix (`--claude-prefix ""` sends `null` to clear it; omitting the flag omits the field and keeps the stored prefix), in place of what was stored. A file it cannot send refuses the whole sync before either PUT, with exit code 64 | `SetupStored`, with `replaced`: each `{ path, key, secret }` whose value became `${secret}` |
-| `setup show [<person>]` | `GET /v1/own/setup`, or `GET /v1/people/<person>/setup`, which only an admin may read, so an engineer gets 403 and exit code 3 | `SetupStored` |
+| `setup show [<person>]` | `GET /v1/own/setup?skills=by-harness`, or `GET /v1/people/<person>/setup?skills=by-harness`, which only an admin may read, so an engineer gets 403 and exit code 3 | `SetupStored` |
 
 `Own` and `PeopleAdded`, which `own`, `host`, `secret` and `people` print with `--json`:
 

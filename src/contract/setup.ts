@@ -1,5 +1,5 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
-import { route } from "./route.ts";
+import { route, type QueryCodec } from "./route.ts";
 import type { SessionHarness } from "../protocol/harnesses.ts";
 import type { BundleId } from "../ids.ts";
 
@@ -93,10 +93,20 @@ export interface BundlePlugin { id: string; version: string; hooks?: true; needs
 /** What a sync says of the bundle it uploaded, and what is stored of it: never a file's content. */
 export interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: BundleSkills; leftOut: readonly BundleLeftOut[] }
 
+/**
+ * What a read of a setup sends to say it reads `skills` keyed by harness. The control plane refuses a read without it,
+ * which a CLI before 0.100.0 sends, with what to run, since that CLI cannot read the answer.
+ */
+export interface SetupReadQuery { skills?: "by-harness" }
+const setupReadQuery: QueryCodec<SetupReadQuery, { skills?: string }> = {
+  encode: () => "?skills=by-harness",
+  decode: (params) => params.has("skills") ? { skills: params.get("skills")! } : {},
+};
+
 export const setupRoutes = {
-  show: route<SetupStored>()("GET", "/v1/own/setup"),
+  show: route<SetupStored>()("GET", "/v1/own/setup", setupReadQuery),
   sync: route<SetupStored, SetupSync>()("PUT", "/v1/own/setup"),
   /** Its body is larger than any other route's, up to maxBundleBytes of text in JSON. */
   bundle: route<{ id: BundleId; bytes: number }, SetupBundle>()("PUT", "/v1/own/setup/bundle"),
-  person: route<SetupStored>()("GET", "/v1/people/{person}/setup"),
+  person: route<SetupStored>()("GET", "/v1/people/{person}/setup", setupReadQuery),
 } as const;

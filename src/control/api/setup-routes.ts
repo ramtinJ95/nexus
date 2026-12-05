@@ -20,13 +20,15 @@ const isSkills = (value: unknown): value is BundleSkills =>
   && Object.entries(value).every(([harness, list]) => isText(harness, 64) && Array.isArray(list) && list.every((skill) => isText(skill, 256)));
 
 /**
- * A CLI before 0.100.0 lists Claude Code's skills as an array and Codex's as `codexSkills`. Its upload is refused with
- * what to do, not with the shape this control plane reads, which would read as the CLI's fault.
+ * A CLI before 0.100.0 lists Claude Code's skills as an array and Codex's as `codexSkills`, and reads them so. Its upload,
+ * and its read, which sends no `skills=by-harness`, is refused with what to do, not with a shape it cannot parse.
  */
+const oldCli = () => new HttpError(400, "this CLI is older than this control plane's Nexus 0.100.0, whose bundle lists each harness's skills under skills. Run git pull in the nexus checkout, then deploy/mac/install");
 function refuseOldCli(value: unknown): void {
-  if (typeof value === "object" && value !== null && (Array.isArray((value as { skills?: unknown }).skills) || Object.hasOwn(value, "codexSkills"))) {
-    throw new HttpError(400, "this CLI is older than this control plane's Nexus 0.100.0, whose bundle lists each harness's skills under skills. Run git pull in the nexus checkout, then deploy/mac/install");
-  }
+  if (typeof value === "object" && value !== null && (Array.isArray((value as { skills?: unknown }).skills) || Object.hasOwn(value, "codexSkills"))) throw oldCli();
+}
+function refuseOldRead(query: { skills?: string }): void {
+  if (query.skills !== "by-harness") throw oldCli();
 }
 
 function bundleRefOf(value: unknown): BundleRef | null | undefined {
@@ -86,7 +88,10 @@ export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, peo
   const personFor = (r: Caller, action: string): Person => kit.requirePerson(r, action);
 
   return [
-    on(routes.show, ownPolicy("read their own setup"), async (_, r) => ok(await view(personFor(r, "read their own setup")))),
+    on(routes.show, ownPolicy("read their own setup"), async (_, r) => {
+      refuseOldRead(r.query);
+      return ok(await view(personFor(r, "read their own setup")));
+    }),
     on(routes.sync, ownPolicy("sync their own setup"), async (_, r) => {
       const person = personFor(r, "sync their own setup");
       const sync = checked(syncOf(await r.body()));
@@ -107,7 +112,8 @@ export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, peo
       const id = bundleIdOf(bundle);
       return ok({ id, ...await store.putBundle(person, bundle, id) });
     }),
-    on(routes.person, adminPolicy("read a person's setup"), async ({ person }) => {
+    on(routes.person, adminPolicy("read a person's setup"), async ({ person }, r) => {
+      refuseOldRead(r.query);
       if (!people.shared) {
         if (person === operator) return ok(await view(operator));
         throw new HttpError(404, `no person ${person}; this install is solo, whose one person is ${operator}`);

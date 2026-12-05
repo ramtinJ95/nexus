@@ -59,16 +59,16 @@ test("a person syncs and reads only their own setup, an admin lists anyone's, an
   assert.equal((await stat(join(s.store, `${encodeURIComponent(alice)}.json`))).mode & 0o777, 0o600);
 
   s.as(tailnet.bob);
-  assert.deepEqual((await s.call("GET", "/v1/own/setup")).body, { person: bob, files: [], leftOut: [], bundle: null }, "bob sees none of alice's as his");
-  const listing = await s.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup`);
+  assert.deepEqual((await s.call("GET", "/v1/own/setup?skills=by-harness")).body, { person: bob, files: [], leftOut: [], bundle: null }, "bob sees none of alice's as his");
+  const listing = await s.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup?skills=by-harness`);
   assert.equal(listing.status, 403, "an engineer may not read another person's");
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null })).status, 200);
   s.as(tailnet.alice);
-  assert.equal((await s.call("GET", "/v1/own/setup")).body.files.length, 2, "bob's sync reached only his own");
-  const admin = await s.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup`);
+  assert.equal((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.files.length, 2, "bob's sync reached only his own");
+  const admin = await s.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup?skills=by-harness`);
   assert.equal(admin.status, 200);
   assert.equal(admin.body.person, alice);
-  assert.equal((await s.call("GET", "/v1/people/carol%40example.com/setup")).status, 404);
+  assert.equal((await s.call("GET", "/v1/people/carol%40example.com/setup?skills=by-harness")).status, 404);
   for (const body of s.bodies) assert.ok(!body.includes(line) && !body.includes("sonnet"), `${body.slice(0, 200)} holds no content`);
 });
 
@@ -87,7 +87,7 @@ test("an upload the capture would not send is refused by name, and stores nothin
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [] })).status, 400, "a sync says whether it has a bundle");
   const over = await s.call("PUT", "/v1/own/setup", { files: [{ path: ".codex/AGENTS.md", content: "x".repeat(1 << 20) }], leftOut: [], bundle: null });
   assert.equal(over.status, 413, "a sync is one request, which the control plane reads up to 1 MiB");
-  assert.deepEqual((await s.call("GET", "/v1/own/setup")).body.files, []);
+  assert.deepEqual((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.files, []);
 });
 
 test("no node, pylon or the control plane reaches a setup, and a solo install stores its setup under operator", async (t) => {
@@ -100,10 +100,10 @@ test("no node, pylon or the control plane reaches a setup, and a solo install st
     for (const [method, path] of routes) assert.equal((await s.call(method, path, method === "PUT" ? { files: [], leftOut: [], bundle: null } : undefined)).status, 403, `${device.Node.StableID} ${method} ${path}`);
   }
   s.as(tailnet.alice);
-  assert.equal((await s.call("GET", "/v1/own/setup")).body.files.length, 2, "no device changed alice's");
+  assert.equal((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.files.length, 2, "no device changed alice's");
 
   const solo = await shared(t, {});
-  assert.deepEqual((await solo.call("GET", "/v1/own/setup")).body, { person: "operator", files: [], leftOut: [], bundle: null });
+  assert.deepEqual((await solo.call("GET", "/v1/own/setup?skills=by-harness")).body, { person: "operator", files: [], leftOut: [], bundle: null });
   const put = await solo.call("PUT", "/v1/own/setup/bundle", bundle);
   assert.equal(put.status, 200, JSON.stringify(put.body));
   const synced = await solo.call("PUT", "/v1/own/setup", { ...sync, bundle: refOf(put.body.id), claudePromptPrefix: "/work-mode" });
@@ -111,8 +111,8 @@ test("no node, pylon or the control plane reaches a setup, and a solo install st
   assert.equal(synced.body.person, "operator");
   assert.equal(synced.body.claudePromptPrefix, "/work-mode");
   assert.deepEqual(synced.body.bundle, { ...refOf(put.body.id), bytes: put.body.bytes });
-  assert.equal((await solo.call("GET", "/v1/people/operator/setup")).status, 200);
-  const other = await solo.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup`);
+  assert.equal((await solo.call("GET", "/v1/people/operator/setup?skills=by-harness")).status, 200);
+  const other = await solo.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup?skills=by-harness`);
   assert.equal(other.status, 404);
   assert.match(other.body.error, /this install is solo, whose one person is operator/);
   for (const device of [tailnet.node, controlAsAlice]) {
@@ -130,16 +130,16 @@ test("claudePromptPrefix is validated on sync, preserved when omitted by an olde
   const set = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" });
   assert.equal(set.status, 200);
   assert.equal(set.body.claudePromptPrefix, "/work-mode");
-  assert.equal((await s.call("GET", "/v1/own/setup")).body.claudePromptPrefix, "/work-mode");
+  assert.equal((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.claudePromptPrefix, "/work-mode");
   // An older CLI omits claudePromptPrefix from the PUT body; the server keeps the stored prefix.
   const olderCli = await s.call("PUT", "/v1/own/setup", sync);
   assert.equal(olderCli.status, 200);
   assert.equal(olderCli.body.claudePromptPrefix, "/work-mode");
-  assert.equal((await s.call("GET", "/v1/own/setup")).body.claudePromptPrefix, "/work-mode");
+  assert.equal((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.claudePromptPrefix, "/work-mode");
   const cleared = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: null });
   assert.equal(cleared.status, 200);
   assert.equal("claudePromptPrefix" in cleared.body, false);
-  assert.equal("claudePromptPrefix" in (await s.call("GET", "/v1/own/setup")).body, false);
+  assert.equal("claudePromptPrefix" in (await s.call("GET", "/v1/own/setup?skills=by-harness")).body, false);
 });
 
 test("a bundle is stored gzipped under its person by its ID, and a sync names it, so the person and an admin see its plugins and skills and never a file", async (t) => {
@@ -155,7 +155,7 @@ test("a bundle is stored gzipped under its person by its ID, and a sync names it
   const synced = await s.call("PUT", "/v1/own/setup", { ...sync, bundle: refOf(put.body.id) });
   assert.equal(synced.status, 200, JSON.stringify(synced.body));
   assert.deepEqual(synced.body.bundle, { ...refOf(put.body.id), bytes: put.body.bytes });
-  const admin = await s.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup`);
+  const admin = await s.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup?skills=by-harness`);
   assert.deepEqual(admin.body.bundle, synced.body.bundle, "an admin sees its ID and lists");
 
   assert.equal((await s.call("PUT", "/v1/own/setup", { ...sync, bundle: { ...refOf(put.body.id), skills: {} } })).status, 400, "the lists are the held bundle's");
@@ -163,7 +163,7 @@ test("a bundle is stored gzipped under its person by its ID, and a sync names it
   const named = await s.call("PUT", "/v1/own/setup", { ...sync, bundle: refOf(put.body.id) });
   assert.equal(named.status, 409, "bob may not name a bundle only alice holds");
   assert.match(named.body.error, new RegExp(`${bob} holds no bundle ${put.body.id}`));
-  assert.equal((await s.call("GET", "/v1/own/setup")).body.bundle, null);
+  assert.equal((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.bundle, null);
 
   s.as(tailnet.alice);
   const other = { ...bundle, skills: {}, files: bundle.files.filter((f) => !f.path.startsWith("skills/")) };
@@ -226,7 +226,7 @@ test("a bundle with Codex skills and custom Claude commands is accepted and vali
   assert.equal(personalPut.body.id, bundleIdOf(personal));
 });
 
-test("a bundle of a CLI before 0.100.0, or a sync that names one, is refused with what to run, and one of a harness no pylon takes skills of is refused by name", async (t) => {
+test("a bundle of a CLI before 0.100.0, a sync that names one, or a read of a setup without skills=by-harness is refused with what to run, and one of a harness no pylon takes skills of is refused by name", async (t) => {
   const s = await shared(t);
   const older = /this CLI is older than this control plane's Nexus 0\.100\.0, whose bundle lists each harness's skills under skills\. Run git pull in the nexus checkout, then deploy\/mac\/install/;
   const oldBundles = [
@@ -242,6 +242,12 @@ test("a bundle of a CLI before 0.100.0, or a sync that names one, is refused wit
   const synced = await s.call("PUT", "/v1/own/setup", { ...sync, bundle: oldRef });
   assert.equal(synced.status, 400, JSON.stringify(synced.body));
   assert.match(synced.body.error, older);
+
+  for (const path of ["/v1/own/setup", `/v1/people/${encodeURIComponent(alice)}/setup`, "/v1/own/setup?skills=list"]) {
+    const read = await s.call("GET", path);
+    assert.equal(read.status, 400, `${path}: ${JSON.stringify(read.body)}`);
+    assert.match(read.body.error, older, `a read without skills=by-harness, as a CLI before 0.100.0 sends, gets what to run: ${path}`);
+  }
 
   const pi = await s.call("PUT", "/v1/own/setup/bundle", { plugins: [], skills: { pi: ["teach"] }, files: [{ path: "skills/pi/teach/SKILL.md", content: "x\n" }] });
   assert.equal(pi.status, 400, JSON.stringify(pi.body));

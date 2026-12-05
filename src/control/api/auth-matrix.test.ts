@@ -70,7 +70,7 @@ const requests: readonly (readonly [string, string, unknown?])[] = [
   ["POST", "/v1/logins/github/sign-in", {}], ["PUT", "/v1/logins/github/sign-in", {}], ["GET", "/v1/logins/github/sign-in"],
   ["GET", "/v1/own"], ["PUT", "/v1/own/hosts/mcp.example.com", {}], ["DELETE", "/v1/own/hosts/mcp.example.com", {}],
   ["PUT", "/v1/own/secrets/MCP_TOKEN", { bogus: 1 }], ["DELETE", "/v1/own/secrets/MCP_TOKEN", {}], ["POST", "/v1/own", {}], ["GET", "/v1/people"],
-  ["GET", "/v1/own/setup"], ["PUT", "/v1/own/setup", { bogus: 1 }], ["PUT", "/v1/own/setup/bundle", { bogus: 1 }], ["GET", "/v1/people/alice%40example.com/setup"],
+  ["GET", "/v1/own/setup?skills=by-harness"], ["PUT", "/v1/own/setup", { bogus: 1 }], ["PUT", "/v1/own/setup/bundle", { bogus: 1 }], ["GET", "/v1/people/alice%40example.com/setup?skills=by-harness"],
   ["GET", "/"], ["GET", "/threads/new"], ["GET", "/projects/new"], ["GET", "/usage"], ["GET", "/pipeline"], ["GET", "/cluster"], ["GET", "/health"], ["GET", "/threads/closed"], ["GET", "/threads/quiet"],
   ["GET", `/threads/${t0}`], ["GET", `/threads/${t0}/stream`], ["GET", `/v1/threads/${t0}/attach?cols=100&rows=30`], ["GET", "/nodes/nosuch"], ["GET", "/assets/nosuch.js"],
 ];

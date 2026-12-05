@@ -109,7 +109,8 @@ export const setupCommands: Readonly<Record<string, Command>> = {
     help: ["  nexus setup show [<person>]", "    the files of your setup that are stored, by path, size and time, never their content; on a shared install an admin may name any person"],
     args: [0, 1],
     async run(api, [person]) {
-      const stored = person === undefined ? await request(api, setupRoutes.show, {}) : await request(api, setupRoutes.person, { person });
+      const query = { skills: "by-harness" } as const;
+      const stored = person === undefined ? await request(api, setupRoutes.show, { query }) : await request(api, setupRoutes.person, { person, query });
       return { json: stored, text: storedText(stored) };
     },
   },
