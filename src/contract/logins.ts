@@ -24,6 +24,12 @@ export interface Logins { person: string; set: Readonly<Record<string, boolean>>
 
 export interface ChatgptSignIn { url: string; endsAt: string }
 
+/** Where Google sends the browser once the person signs in to Antigravity. The page there shows the code to paste. */
+export const antigravityRedirect = "https://antigravity.google/oauth-callback";
+export interface AntigravitySignIn { url: string; endsAt: string }
+/** The install's Sign in with Google for Antigravity, as a route or `nexus doctor` tells it, never its tokens. */
+export type AntigravityLogin = { state: "none" } | { state: "signed-in" } | { state: "signed-out"; at: string; why: string };
+
 export interface GithubSignIn { userCode: string; verificationUri: string; expiresAt: string; intervalSeconds: number }
 
 export type GithubSignInPoll = { status: "pending"; intervalSeconds: number } | { status: "complete"; logins: Logins };
@@ -34,6 +40,8 @@ export const loginRoutes = {
   remove: route<Logins>()("DELETE", "/v1/logins/{kind}"),
   startChatgpt: route<ChatgptSignIn>()("POST", "/v1/logins/chatgpt/sign-in"),
   finishChatgpt: route<Logins, { url: string }>()("PUT", "/v1/logins/chatgpt/sign-in"),
+  startAntigravity: route<AntigravitySignIn>()("POST", "/v1/logins/antigravity/sign-in"),
+  finishAntigravity: route<AntigravityLogin, { code: string }>()("PUT", "/v1/logins/antigravity/sign-in"),
   startGithub: route<GithubSignIn>()("POST", "/v1/logins/github/sign-in"),
   pollGithub: route<GithubSignInPoll>()("PUT", "/v1/logins/github/sign-in"),
 } as const;

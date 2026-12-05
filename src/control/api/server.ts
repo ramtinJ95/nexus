@@ -54,6 +54,7 @@ import { admit, anyAllowed, apiAccess, type Policy, type Role } from "./access.t
 import { solo, type People } from "../people.ts";
 import { githubIdentity, type LoginStore } from "../logins.ts";
 import type { ChatgptLogins, GithubLogins } from "../login-flows.ts";
+import type { AntigravityLogins } from "../antigravity-login.ts";
 import type { SetupStore } from "../setups.ts";
 import { harnesses, type HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
@@ -107,6 +108,8 @@ export interface ApiOptions {
   setups: SetupStore;
   /** A shared install's ChatGPT sign-ins. A one-person install has none, as its harness has the install's one login. */
   chatgpt?: ChatgptLogins;
+  /** A one-person install's Sign in with Google for Antigravity, when control.json names antigravityClientFile. */
+  antigravity?: AntigravityLogins;
   /** A shared install's GitHub App device sign-ins, when control.json configures a GitHub App. */
   githubLogins?: GithubLogins;
   /** The harness definitions whose keys a person stores with `nexus login <harness>`. The built-ins by default. */
@@ -169,7 +172,7 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
     ...imageRoutes(kit, options.features),
     ...doctorRoutes(kit, options),
     ...options.config === undefined ? [] : configRoutes(kit, options.config),
-    ...loginRoutes(kit, options.logins, options.githubIdentity ?? githubIdentity, options.harnessDefinitions ?? harnesses, options.chatgpt, options.githubLogins),
+    ...loginRoutes(kit, options.logins, options.githubIdentity ?? githubIdentity, options.harnessDefinitions ?? harnesses, options.chatgpt, options.githubLogins, options.antigravity),
     ...ownRoutes(kit, options.people ?? solo, options.logins),
     ...setupRoutes(kit, options.people ?? solo, options.setups),
   ];
