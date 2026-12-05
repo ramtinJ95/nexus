@@ -939,7 +939,7 @@ test("malformed commands get 400 and reach no guest", async (t) => {
   assert.equal(await post({ kind: "open-session", harness: "nosuchagent", title: "x" }), 400);
   assert.equal(await post({ kind: "open-session", harness: "shell", title: "x", resume: "abc" }), 400);
   assert.equal(await post({ kind: "drop-failed-session" }), 400);
-  assert.equal(await post({ kind: "close-session", terminal: "t1", session: { harness: "nosuchagent", harnessSessionId: null, title: null } }), 400);
+  assert.equal(await post({ kind: "close-session", terminal: "t1", session: { harness: "No Such Agent", harnessSessionId: null, title: null } }), 400);
   assert.equal(await post({ kind: "close-session", terminal: "t1", session: { harness: "pi", title: null } }), 400);
   assert.equal(await post({ kind: "reboot" }), 400);
   const send = { kind: "send-claude", session: "0b5e3a52-5d0f-4c1e-9a43-1f2a6c7d8e90", text: "hi" };
