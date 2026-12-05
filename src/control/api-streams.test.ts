@@ -302,9 +302,11 @@ test("a slow event follower gets every event once and in order, and one that sto
   const stalled = s.events("/v1/events?follow=true&since=latest");
   await stalled.response;
   stalled.pause();
+  // From the latest event too: a replay of the twelve megabytes above to each of them would outlast the stall limit
+  // on a slow machine, and drop one before every place is taken.
   const others = [
-    ...await streamsAs(s, [laptop], "/v1/events?follow=true&kind=release.changed", maxStreamsPerCaller - 2),
-    ...await streamsAs(s, [phone], "/v1/events?follow=true&kind=release.changed"),
+    ...await streamsAs(s, [laptop], "/v1/events?follow=true&since=latest&kind=release.changed", maxStreamsPerCaller - 2),
+    ...await streamsAs(s, [phone], "/v1/events?follow=true&since=latest&kind=release.changed"),
   ];
   t.after(() => { for (const other of others) other.close(); });
   assert.equal((await s.events("/v1/events?follow=true&kind=release.changed").response).statusCode, 503, "every place is taken");
