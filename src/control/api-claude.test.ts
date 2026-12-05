@@ -78,6 +78,11 @@ test("a Claude worker start or item on a model the install's managed settings de
     assert.doesNotThrow(() => checkStart(s.registry, start, solo, { file: "/etc/nexus/claude-managed-settings.json", deniedModels: [] }), `{} denies no model: ${model}`);
     assert.doesNotThrow(() => checkStart(s.registry, start, solo, undefined), `no managed settings deny no model: ${model}`);
   }
+  const opus = { file: "/etc/nexus/claude-managed-settings.json", deniedModels: ["opus"] };
+  for (const model of [undefined, "claude-opus-5-5"]) {
+    const start = { request: { project: "acme", title: "Claude worker", claude: "fix the bug", model }, role: "builder" } as const;
+    assert.throws(() => checkStart(s.registry, start, solo, opus), /^Error: model claude-opus-5-5 is denied by opus in the deniedModels of \/etc\/nexus\/claude-managed-settings\.json, so Claude Code in a pylon would run another model in its place\. Name a model it does not deny$/, `a start that names ${model ?? "no model"} runs the default model, which the file denies`);
+  }
   assert.deepEqual([s.registry.threads.threads().length, s.registry.pipeline.items().length], [0, 0], "no thread or item exists");
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "fix the bug", model: "claude-sonnet-5-5" })).status, 201);
 });

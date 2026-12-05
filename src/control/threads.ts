@@ -82,9 +82,11 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
 export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, models: ClaudeModelPolicy | undefined, prefix: string | null = null): Project {
   const { request } = start;
   if (people.shared && request.claude === undefined && hasConversation(start.role)) throw pylonAgentsOnly(harnessStarts[start.role]);
-  const denied = request.model === undefined || models === undefined ? undefined : deniedEntry(models.deniedModels, request.model);
+  const model = request.claude === undefined ? undefined : request.model ?? defaultClaudeModel;
+  const denied = model === undefined || models === undefined ? undefined : deniedEntry(models.deniedModels, model);
   if (denied !== undefined) {
-    throw new Refusal("invalid", `model ${request.model} is denied by ${denied} in the deniedModels of ${models!.file}, so Claude Code in a pylon would run another model in its place. Name another model, or leave out model for ${defaultClaudeModel}`);
+    const instead = request.model === undefined || deniedEntry(models!.deniedModels, defaultClaudeModel) !== undefined ? "Name a model it does not deny" : `Name another model, or leave out model for ${defaultClaudeModel}`;
+    throw new Refusal("invalid", `model ${model} is denied by ${denied} in the deniedModels of ${models!.file}, so Claude Code in a pylon would run another model in its place. ${instead}`);
   }
   const claudePrompt = claudePromptOf(start, prefix);
   const project = registry.projects.project(request.project as ProjectId);
