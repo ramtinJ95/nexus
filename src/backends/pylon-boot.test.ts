@@ -312,8 +312,9 @@ test("the steps after the dotfiles pull are one hook that runs each in order, lo
   // The grant is there, and its placeholder is not, so both logins fail.
   // `errexit` as a login profile may set it.
   // git writes its global config under XDG_CONFIG_HOME when a config is already there, so HOME alone would let the
-  // hook's git identity step overwrite the name and email of whoever runs the tests.
-  const runAfter = (errexit = false) => run("bash", ["-c", `runuser() { bash ${errexit ? "-ec" : "-c"} "$4"; }; ${hooks[1]!}`], { env: { ...process.env, HOME: userHome, XDG_CONFIG_HOME: join(userHome, ".config"), PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
+  // hook's git identity step overwrite the name and email of whoever runs the tests. The core's step reads core.lock
+  // under XDG_STATE_HOME, which without its own would name a Herdr Core that runs on this machine, and no core must run.
+  const runAfter = (errexit = false) => run("bash", ["-c", `runuser() { bash ${errexit ? "-ec" : "-c"} "$4"; }; ${hooks[1]!}`], { env: { ...process.env, HOME: userHome, XDG_CONFIG_HOME: join(userHome, ".config"), XDG_STATE_HOME: join(userHome, ".local/state"), PATH: `${bin}:${process.env.PATH}`, NEXUS_CHATGPT_TOKEN: "" } })
     .then(({ stdout }) => ({ code: 0, lines: stdout.trim().split("\n") }), (err: { code: number; stdout: string }) => ({ code: err.code, lines: err.stdout.trim().split("\n") }));
 
   const failed = await runAfter();

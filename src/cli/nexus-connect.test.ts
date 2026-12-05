@@ -44,7 +44,8 @@ function herdrPipe(): ByteStream {
 /** Runs the CLI in a terminal of its own, made as a pylon makes one, and returns its exit code and screen. */
 async function inTerminal(env: Record<string, string>, args: readonly string[]): Promise<{ code: number; screen: string }> {
   const terminal = await openTerminal(async (argv) => processStream(argv[0]!, argv.slice(1), () => {}), terminalSize(100, 30), "xterm-256color",
-    ["env", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), process.execPath, cli, ...args]);
+    // -i, so the CLI gets this env alone, as inChild's does: one that inherited XDG_CONFIG_HOME read the config of whoever runs the tests.
+    ["env", "-i", "TERM=xterm-256color", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), process.execPath, cli, ...args]);
   let screen = "";
   for await (const chunk of terminal) screen += Buffer.from(chunk).toString();
   const end = await terminal.done;
