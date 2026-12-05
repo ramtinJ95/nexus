@@ -120,7 +120,9 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   let printed: number[] | null = null;
   let shown: string | null = null;
   let liveShown: string | null = null;
-  let detail: ThreadDetail | null = null;
+  /** The newest of the detail's reads by the order they were sent in, and how many were sent. */
+  let latest: { order: number; detail: ThreadDetail } | null = null;
+  let detailReads = 0;
   let streamed: View | null = null;
   let transcript: Transcript | "none" | null = null;
   /** What of the transcript is printed, so each entry prints once across reconnects. */
@@ -200,8 +202,8 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   }
 
   function print() {
-    const d = detail;
-    if (d === null || over) return;
+    const d = latest?.detail;
+    if (d === undefined || over) return;
     const run = d.claudeWorker === undefined ? printConversation(d) : printTranscript(d);
     if (run !== null) {
       const state = stateOf(d, run.working, run.live.queued.length);
@@ -241,17 +243,17 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
    * that says the turn ended before the control plane read what it wrote. So the run's end prints what the
    * conversation's route reads, then reads the detail again for what the end means, through any run that ended
    * meanwhile. A run working again, as a resumed turn does, keeps the wait. A failed read still ends the wait, since
-   * the reply is recorded and only the printing lags it.
+   * the reply is recorded and only the printing lags it. Either way the newest detail the watch read says what it means.
    */
   async function settle(d: ThreadDetail, before: Since) {
-    let after = d;
     try {
-      for (let through = d; ; through = after) {
+      for (let through = d; ; through = latest!.detail) {
         await readThrough(through);
-        after = await request(api, threadRoutes.show, { thread: id });
-        if ((after.lastReplyAt ?? -Infinity) <= (through.lastReplyAt ?? -Infinity)) break;
+        await readDetail();
+        if ((latest!.detail.lastReplyAt ?? -Infinity) <= (through.lastReplyAt ?? -Infinity)) break;
       }
     } catch {}
+    const after = latest!.detail;
     const end = stopped(after, before) ?? (after.thread.working ? null : afterRun(after));
     if (end !== null) return finish(end);
     since = { ...before, lastReplyAt: after.lastReplyAt };
@@ -261,6 +263,17 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
       if (!json) output.write(`-- Its turn died: ${died.reason}. Waiting for Nexus to resume it\n`);
     }
     over = false;
+  }
+
+  /**
+   * Reads the thread's detail into `latest`, unless a read sent after it answered first. The poll's reads and the run
+   * end's answer in any order, and an older one predates what a newer one showed, such as a dead turn or a turn that
+   * started. So a caller reads `latest` once the read is done, as another read may have answered meanwhile.
+   */
+  async function readDetail() {
+    const order = ++detailReads;
+    const read = await request(api, threadRoutes.show, { thread: id });
+    if (latest === null || order > latest.order) latest = { order, detail: read };
   }
 
   /** The route reads a Claude transcript first, waiting a while, so this reads until a read began after the reply was recorded. */
@@ -322,11 +335,11 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   async function poll() {
     while (!stop.signal.aborted) {
       try {
-        detail = await request(api, threadRoutes.show, { thread: id });
-        firstDetail.resolve(detail);
+        await readDetail();
+        firstDetail.resolve(latest!.detail);
         succeeded("poll");
         print();
-        if (detail.thread.status === "deleted") return;
+        if (latest!.detail.thread.status === "deleted") return;
       } catch (err) {
         failed("poll", err);
       }
