@@ -3,7 +3,7 @@
  * starts each from its launcher (probe/guest/launchers.ts), which holds the behaviour that cannot be data, such as a
  * seed or a sign-in script, keyed by the same IDs. It loads no zod, so the CLI can name the harnesses.
  */
-import { chatgptTokenGrant, claudeGrants, type SecretGrant } from "./secret-grants.ts";
+import { chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
 import type { BuildPins } from "./images.ts";
 
 /** How a terminal session of a harness starts and resumes. */
@@ -52,9 +52,10 @@ export interface HarnessDefinition {
   activity: "herdr" | "hooks";
   /**
    * The secret grants that sign its agent in, any one of which serves. The control plane holds the value of a `held`
-   * one and hands it to every probe, so no node's secret file sets it. `login` names the project login that grants it.
+   * one and hands it to every probe, so no node's secret file sets it. `login` names the sign-in flow that grants it.
+   * Without one, the first grant is a key in its variable, which a person stores with `nexus login <harness>`.
    */
-  signIn: { readonly grants: readonly SecretGrant[]; readonly held: boolean; readonly login: string } | null;
+  signIn: { readonly grants: readonly SecretGrant[]; readonly held: boolean; readonly login?: SignInFlow } | null;
   /** Null for a shell, which is its terminal's own login shell, so it starts nothing and resumes nothing. */
   session: HarnessSession | null;
   /** Whether a shared install lets a person run this kind of session in a pylon. */
