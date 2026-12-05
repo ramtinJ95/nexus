@@ -25,7 +25,7 @@ import type { PylonObservation } from "../protocol/observations.ts";
 import type { NodeHealth, ProbeClient } from "../protocol/client.ts";
 import { isOpenStatus, openStatuses, retryRefusal } from "./reconcile.ts";
 import { singleFlight } from "../single-flight.ts";
-import { pylonLive } from "./live.ts";
+import { pylonLive, seatOf } from "./live.ts";
 import { observedPylon } from "./observed.ts";
 import { refusals, weighNodes } from "./placement.ts";
 import type { Weighed } from "./placement-model.ts";
@@ -351,7 +351,7 @@ export function judgmentPass(options: {
   /** The record once Nexus moved the pylon and retried it there, and the move. A fresh boot, since templates stay on their node. */
   function moved(j: Judgment, verdict: Verdict, pylon: StoredPylon, to: Extract<Move, { to: NodeName }>, on: "verdict" | "answer"): { next: Judgment; act: () => void; nodes: NodeName[] } {
     const project = registry.projects.project(registry.threads.thread(j.thread)!.project)!;
-    const live = pylonLive({ ...pylon, node: to.to }, project, []);
+    const live = pylonLive({ ...pylon, node: to.to }, project, [], seatOf(pylon.live));
     const setup: ThreadSetup = { how: "fresh", reason: `the pylon moved from ${pylon.node} after it failed there, and templates stay on the node that built them` };
     return {
       next: { ...j, phase: { kind: "done", verdict, outcome: { kind: "moved", from: pylon.node, to: to.to, on } } },

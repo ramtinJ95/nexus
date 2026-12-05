@@ -54,6 +54,7 @@ function healthy(over: Partial<DoctorFacts> = {}): DoctorFacts {
     unreviewed: [],
     image: { current, holders: [node, peer], fetches: [] },
     pins: { release: pins, overrides: {} },
+    claudeModels: { file: "/etc/nexus/claude-managed-settings.json", recipe: current },
     ...over,
   };
 }
@@ -75,7 +76,7 @@ test("a healthy install passes every check, the control plane's first and then e
   assert.equal(r.at, iso(now));
   assert.equal(r.status, "ok");
   assert.deepEqual(r.checks.map((c) => [c.node, c.name, c.status]), [
-    [null, "release", "ok"], [null, "event-loop", "ok"], [null, "backup", "ok"], [null, "login", "ok"], [null, "github-token", "ok"], [null, "certificate", "ok"], [null, "archived-disks", "ok"], [null, "unreviewed-prs", "ok"], [null, "image-pins", "ok"],
+    [null, "release", "ok"], [null, "event-loop", "ok"], [null, "backup", "ok"], [null, "login", "ok"], [null, "github-token", "ok"], [null, "certificate", "ok"], [null, "archived-disks", "ok"], [null, "unreviewed-prs", "ok"], [null, "image-pins", "ok"], [null, "claude-models", "ok"],
     [node, "online", "ok"], [node, "release", "ok"], [node, "disk", "ok"], [node, "pylons", "ok"], [node, "tailnet-key", "ok"], [node, "image", "ok"],
     [peer, "online", "ok"], [peer, "release", "ok"], [peer, "disk", "ok"], [peer, "pylons", "ok"], [peer, "tailnet-key", "ok"], [peer, "image", "ok"],
   ]);
@@ -279,6 +280,15 @@ test("a node's image check is ok while it holds the current image or none is cur
   expect(lacking([fetch({ state: "failed", failures: 3, failedAt: now, reason })]), peer, "image", "warn", new RegExp(`${lacks}3 fetches of it in a row failed, the last with backend: the copy hashes to 0000, so it was thrown away\\. nexus image rollout ${current} tries again$`));
   expect(lacking([fetch({ state: "failed", failures: 1, failedAt: now, reason: "sha256 is not 64 hex digits" })]), peer, "image", "warn", new RegExp(`${lacks}Its probe refused the fetch of it as invalid: sha256 is not 64 hex digits\\. nexus image rollout ${current} tries again$`));
   expect(lacking([fetch({ image: "img-000000000001" as ImageId, state: "failed", failures: 3, reason })]), peer, "image", "warn", /The control plane sends it a fetch-artifact job on its next pass$/);
+});
+
+test("the claude-models check warns while the current image was built from another recipe than the one that holds the managed settings a start refuses by", () => {
+  const file = "/etc/nexus/claude-managed-settings.json";
+  const other = "img-000000000002" as ImageId;
+  expect(healthy(), null, "claude-models", "ok", new RegExp(`^the current image ${current} was built from this control plane's recipe, so its Claude Code denies the models ${file} denies`));
+  expect(healthy({ claudeModels: { file, recipe: other } }), null, "claude-models", "warn", new RegExp(`^the current image ${current} was not built from this control plane's recipe, ${other}, .* nexus image build, then nexus image rollout, makes them one$`));
+  expect(healthy({ claudeModels: { file, recipe: { unreadable: "ENOENT" } } }), null, "claude-models", "warn", /^the image recipe could not be read \(ENOENT\)/);
+  expect(healthy({ image: { current: null, holders: [], fetches: [] }, claudeModels: { file, recipe: other } }), null, "claude-models", "ok", /^no image is current, and the next build installs/);
 });
 
 test("the image-pins check names each pin control.json overrides, and says the transcript parser was written against the release's Claude Code", () => {

@@ -17,7 +17,7 @@ export interface Seat {
   effort?: Effort;
 }
 
-/** "other-family" is the rule that the reviewer runs on another model family than the builder. */
+/** "other-family" is the rule that the reviewer runs on another model family than the builder, at high effort. */
 export type ReviewerSeat = Seat | { rule: "other-family" };
 
 /** A null second seat means that no second reviewer runs. */
@@ -36,7 +36,7 @@ export type ResolvedRoles<R extends Roles> = { [K in Role]: null extends R[K] ? 
 /** For one start, the model each agent runs when its seat names none, or why it cannot run there. */
 export type Runnable = Record<Agent, { model: string } | { why: string }>;
 
-/** A solo install's seats. The second reviewer's effort is the merge policy's high. No launch reads a seat's effort yet: each Claude launch seeds high. */
+/** A solo install's seats. Each reviewer's effort is the merge policy's high. A builder's seat names none, so it runs at the effort its owner synced. */
 export const soloRoles = {
   builder: { agent: "nexus" },
   reviewer: { rule: "other-family" },
@@ -49,9 +49,12 @@ export const soloRoles = {
  */
 export const sharedRoles = {
   builder: { agent: "nexus" },
-  reviewer: { agent: "claude-code", model: defaultClaudeModel },
+  reviewer: { agent: "claude-code", model: defaultClaudeModel, effort: "high" },
   secondReviewer: null,
 } as const satisfies Roles;
+
+/** The default seats of a shared install, or else a solo one. */
+export const defaultRoles = (shared: boolean): Roles => shared ? sharedRoles : soloRoles;
 
 /** The one agent of the other model family. */
 const otherFamily: Record<Agent, Agent> = { nexus: "claude-code", "claude-code": "nexus" };
@@ -63,7 +66,7 @@ const resolve = (seat: Seat, agents: Runnable): ResolvedSeat => {
 
 /** The table's seats for one start. A builder the start names wins over the table's. */
 export function resolveRoles<R extends Roles>(roles: R, agents: Runnable, builder: Seat = roles.builder): ResolvedRoles<R> {
-  const reviewer = "rule" in roles.reviewer ? { agent: otherFamily[builder.agent] } : roles.reviewer;
+  const reviewer: Seat = "rule" in roles.reviewer ? { agent: otherFamily[builder.agent], effort: "high" } : roles.reviewer;
   return {
     builder: resolve(builder, agents),
     reviewer: resolve(reviewer, agents),

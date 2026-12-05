@@ -1383,8 +1383,22 @@ test("a review's start answers once the review is recorded, and the loop starts 
   await loop.poll();
   assert.equal(f.started[0]!.id, started.reviewer, "the first reviewer starts under the ID the review was recorded with");
   assert.equal(f.review().second?.kind, "claude", "the second reviewer starts in the loop too");
+  assert.deepEqual(f.started.map((s) => s.effort), ["high", "high"], "each reviewer starts at the effort its seat names, which the review does not store");
   assert.deepEqual(f.sent.map((s) => s.to), [started.reviewer], "the first reviewer gets its first request once its thread exists");
   assert.deepEqual(f.statuses(), ["active", "active"]);
+});
+
+test("a review's reviewers start at the effort their seats name even when the project's Claude grant went away after the review began", async (t) => {
+  const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
+  const loop = f.loop();
+  const starting = Promise.withResolvers<void>();
+  f.onStart = () => starting.promise;
+  await loop.start(f.builder, { land: "nLAPTOP" });
+  f.registry.projects.editProject(f.registry.threads.thread(f.builder)!.project, (p) => ({ ...p, secrets: [] }));
+  starting.resolve();
+  await loop.poll();
+  await loop.poll();
+  assert.deepEqual(f.started.map((s) => [s.request.title.split(" ")[0], s.effort]), [["Review", "high"], ["Second", "high"]]);
 });
 
 test("a restart of a review counts the rounds the PR's earlier reviews spent, and only --rounds grants more", async (t) => {
@@ -6008,7 +6022,7 @@ const github8 = (f: ReturnType<typeof fixture>, over: Partial<PrSnapshot["pr"]>,
   f.others.set(8, { ...s, pr: { ...s.pr, ...over }, detail: { ...s.detail, head } });
 };
 const doctorOf = (f: ReturnType<typeof fixture>) => runDoctor({
-  registry: f.registry, self, clock: () => f.now, startedAt: f.now, pins, loop: () => ({ slowest: { overMs: 60_000, p99Ms: 3, maxMs: 40, busy: 0.05 }, minutes: 5 }),
+  registry: f.registry, self, clock: () => f.now, startedAt: f.now, pins, claudeModels: { file: "claude-managed-settings.json", recipe: async () => "img-recipe" as ImageId }, loop: () => ({ slowest: { overMs: 60_000, p99Ms: 3, maxMs: 40, busy: 0.05 }, minutes: 5 }),
   backupStatus: async () => "missing", login: async () => ({ provider: "openai", modelId: "gpt-6-astra", credential: null, offered: [], refresh: { ok: true } }),
   certificate: async () => ({ kind: "none" }), githubToken: async () => ({ kind: "none" }),
   tailnet: async () => parseTailscaleStatus(JSON.stringify({ Self: null, Peer: {} })),
