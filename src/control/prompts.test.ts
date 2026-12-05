@@ -19,8 +19,8 @@ test("reviewers are warned about template dependency freshness on initial and la
   const previous: Round = { head: h1, base: "main", verdict: verdict([f1]), check: null, answers: [{ id: "F1", action: "fixed", reason: "Done." }] };
   const review = twoRounds(previous, h2);
   for (const message of [
-    reviewerRequest(review, detail, "rv-1:a", "gpt-6-astra"),
-    reviewerRequest(review, detail, "rv-1:a", "claude-opus-5-5"),
+    reviewerRequest(review, detail, "rv-1:a", "gpt-6-astra", true),
+    reviewerRequest(review, detail, "rv-1:a", "claude-opus-5-5", true),
     ...(["first", "second"] as const).map((seat) => nextRound(review, previous, "rv-1:b", "main", seat)),
   ]) {
     assert.match(message, /dependencies match this commit's lockfiles/);
@@ -37,7 +37,7 @@ test("both reviewer seats and a landing quote receive the complete long PR descr
     const long = { ...detail, body };
     const review = testReview();
     const messages = [
-      ...["gpt-6-astra", "claude-opus-5-5"].map((model) => reviewerRequest(review, long, "rv-1:a", model)),
+      ...["gpt-6-astra", "claude-opus-5-5"].map((model) => reviewerRequest(review, long, "rv-1:a", model, true)),
       quoteRequest(review, { ...long, branch: "cache" } as never, "rv-1:q"),
     ];
     for (const message of messages) {
@@ -49,8 +49,9 @@ test("both reviewer seats and a landing quote receive the complete long PR descr
 
 test("every review prompt keeps its text", (t) => {
   const prompts: Record<string, string> = {
-    "reviewer request": reviewerRequest(testReview(), detail, "rv-1:a", "gpt-6-astra"),
-    "reviewer request with a brief": reviewerRequest(testReview({ brief: "Cache the lookups." }), detail, "rv-1:a", "claude-sonnet-5-5"),
+    "reviewer request": reviewerRequest(testReview(), detail, "rv-1:a", "gpt-6-astra", true),
+    "reviewer request with a brief": reviewerRequest(testReview({ brief: "Cache the lookups." }), detail, "rv-1:a", "claude-sonnet-5-5", true),
+    "reviewer request in another repository": reviewerRequest(testReview(), detail, "rv-1:a", "gpt-6-astra", false),
     "builder findings": builderFindings(at({ verdict: verdict([f1, f2]) }), "rv-1:b"),
     "builder findings from two reviewers": builderFindings(at({ verdict: verdict([f1]), secondVerdict: verdict([f1, f2]) }, { second }), "rv-1:b"),
     "builder findings of a failed check": builderFindings(at({ verdict: verdict([f2]), check: { passed: false, output: "1 failing" } }), "rv-1:b"),
