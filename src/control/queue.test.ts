@@ -47,7 +47,7 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
     frozen: async () => ({ files: [], bundle: null, claudePromptPrefix }),
   };
   const gate = turnGate(() => draining);
-  const start = threadStarter({ registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles, wake: () => {}, setups });
+  const start = threadStarter({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles, wake: () => {}, setups });
   let held: Promise<void> | null = null;
   const starts: ThreadId[] = [];
   const sent: [ThreadId, string, string][] = [];

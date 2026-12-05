@@ -137,6 +137,8 @@ const configSchema = z.strictObject({
   imagePins: imagePinsSchema.optional(),
   /** External agent-setup manifest file read in place of images/pylon/agent-setup/manifest.json on image builds. */
   agentSetupFile: absolutePath.optional(),
+  /** A Markdown file whose text takes the built-in "Review before a pull request" section's place in every pylon's PYLON.md. Read once on startup. */
+  guideFile: absolutePath.optional(),
   /** Claude Code managed settings read in place of images/pylon/claude-managed-settings.json, by image builds and by a start's model check. */
   claudeManagedSettingsFile: absolutePath.optional(),
 });
@@ -217,6 +219,8 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     }
   }
   const probeKey = config.probeKeyFile === undefined ? undefined : await readProbeKey(config.probeKeyFile);
+  const guide = config.guideFile === undefined ? undefined : await readFile(config.guideFile, "utf8");
+  if (guide !== undefined && guide.trim() === "") throw new Error("guideFile must hold Markdown");
   const tailscaled = config.tailscaledSocket ?? linuxTailscaledSocket;
   const whois = localApiWhois(tailscaled);
   const registry = openRegistry(config.db);
@@ -262,7 +266,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const peers = services.start(peerHandoff({ registry, probes: probeMap, log }));
   const loop = services.start(startLoop({
     registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people,
-    githubAppToken: appToken,
+    githubAppToken: appToken, guide,
     onSnapshot(node, observation) {
       handoff?.observed(observation);
       owners?.observed(node, observation);
@@ -323,7 +327,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const threads = services.start(threadServices({
     registry, harness, mirror, dotfiles: config.dotfiles, gitIdentity: config.gitIdentity, wake, gate, log,
     queue: github !== null, planning: { replies: agents.replies }, people, models: claudeManaged.policy, owners: owners ?? undefined, setups, bundles,
-    githubApp: appInstallation !== null,
+    githubApp: appInstallation !== null, guide,
   }));
   const { startThread, queue, pipeline, planning } = threads.api;
   const deployment = { self: config.self.tailnetNodeId, deployers: new Set(config.deployers ?? []), keys: config.deployKeys ?? {} };
@@ -355,7 +359,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   services.start(github === null ? null : { everyMs: passMs, ...builderNudger({ registry, github, inbox, personWroteTo: agents.personWrote, replies: agents.replies, wake: wakeThread, watch }) });
   services.start({ everyMs: passMs, ...deadTurnResumer({ registry, inbox, personWroteTo: agents.personWrote }) });
   // Judgments need no GitHub, so they run without a token too.
-  services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners: bundles }) });
+  services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners: bundles, guide }) });
   const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, people, setups, log }) });
   const startedAt = Date.now();
   const pins = { release: await releasePins(), overrides: config.imagePins ?? {} };

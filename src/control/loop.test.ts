@@ -295,7 +295,7 @@ function seed(registry: Registry, activity: Partial<Pick<Thread, "agentTurnRunni
 }
 
 function run(t: import("node:test").TestContext, registry: Registry, probe: ProbeClient | readonly ProbeClient[], overrides: { gitIdentity?: { name: string; email: string }; offlineAfterMs?: number; silenceMs?: number; ingest?: Ingest; onSnapshot?: LoopOptions["onSnapshot"]; previewPorts?: PortRange; log?: (line: string) => void; claudeLaunchRetryMs?: number; intervalMs?: number; people?: LoopOptions["people"]; githubAppToken?: LoopOptions["githubAppToken"] } = {}): Loop {
-  const loop = polled(startLoop({
+  const loop = polled(startLoop({ guide: undefined,
     ...(overrides.githubAppToken === undefined ? {} : { githubAppToken: overrides.githubAppToken }),
     ...(overrides.people === undefined ? {} : { people: overrides.people }),
     ...(overrides.claudeLaunchRetryMs === undefined ? {} : { claudeLaunchRetryMs: overrides.claudeLaunchRetryMs }),
@@ -485,7 +485,7 @@ test("a pylon archived 24 hours ago is deleted, its thread and conversation kept
   const entries = [{ kind: "reply" as const, at: 1, text: "kept" }];
   assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: true });
-  const first = polled(startLoop({ registry, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
+  const first = polled(startLoop({ guide: undefined, registry, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   t.after(() => first.close());
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
 
@@ -642,7 +642,7 @@ test("a disk delete the probe forgot across a control-plane and probe restart st
   const entries = [{ kind: "reply" as const, at: 1, text: "kept" }];
   assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: false });
-  const first = polled(startLoop({ registry, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
+  const first = polled(startLoop({ guide: undefined, registry, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   t.after(() => first.close());
   await until("the spawn runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!);
@@ -713,7 +713,7 @@ test(`a stale ${listed} listing of a pylon whose delete the probe forgot keeps t
   const entries = [{ kind: "reply" as const, at: 1, text: "kept" }];
   assert.ok(registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: 1 }));
   const fake = fakeNode({ autoFinish: false });
-  const first = polled(startLoop({ registry, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
+  const first = polled(startLoop({ guide: undefined, registry, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   t.after(() => first.close());
   await until("the spawn runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!);
@@ -1099,7 +1099,7 @@ test("on a shared install a person's held starts keep their order for a place ac
   const fake = fakeNode({ autoFinish: true });
   const phase = (th: Thread) => fake.pylons.get(th.pylonId)?.phase;
   const a = own(before, "th-a00000000000", "a", now - 60_000);
-  const first = polled(startLoop({ registry: before, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, people, log: assert.fail }));
+  const first = polled(startLoop({ guide: undefined, registry: before, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, people, log: assert.fail }));
   await until("alice runs her one pylon", () => phase(a) === "running");
   const asked = [own(before, "th-f00000000000", "first", now - 30_000), own(before, "th-e00000000000", "second", now - 20_000), own(before, "th-d00000000000", "third", now - 10_000)];
   await until("her three starts wait for her cap", () => asked.every((th) => /already runs 1 pylons/.test(before.threads.bootHold(th.pylonId)?.why ?? "")));
@@ -1966,7 +1966,7 @@ test("a restarted control plane writes each pylon's session list on its first ob
   const fake = fakeNode({ autoFinish: true });
   const before = openRegistry(path);
   const thread = seed(before);
-  const first = polled(startLoop({ registry: before, probes: [fake.probe], ingest: realIngest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
+  const first = polled(startLoop({ guide: undefined, registry: before, probes: [fake.probe], ingest: realIngest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   const review: SessionFact = { id: "t1", state: "running", terminal: "t1", harness: "claude-code", harnessSessionId: "s1", status: "idle", title: "review" };
   fake.setSessions(thread.pylonId, [review]);
@@ -2165,7 +2165,7 @@ test("a job in flight survives a control-plane restart: the new process asks the
 
   const before = openRegistry(path);
   const thread = seed(before);
-  const first = polled(startLoop({ registry: before, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
+  const first = polled(startLoop({ guide: undefined, registry: before, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   await until("the spawn is accepted", () => fake.running().length === 1);
   await first.close();
   before.close();
@@ -2357,7 +2357,7 @@ test("preview ports are unique on a node and keep their port across pause, a con
   const before = openRegistry(path);
   const a = seed(before);
   const b = seed(before);
-  const first = polled(startLoop({ registry: before, probes: [fake.probe], ingest: realIngest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
+  const first = polled(startLoop({ guide: undefined, registry: before, probes: [fake.probe], ingest: realIngest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   await until("both pylons run", () => [a, b].every((th) => fake.pylons.get(th.pylonId)?.phase === "running"));
   fake.setServices(a.pylonId, [web]);
   await until("a's preview is ready", () => before.threads.previews(a.pylonId)[0]?.ready === true);
@@ -2507,7 +2507,7 @@ test("a deleted thread's pylon removed by hand while the control plane was down 
   const fake = fakeNode({ autoFinish: true });
   const before = openRegistry(path);
   const thread = seed(before);
-  const first = polled(startLoop({ registry: before, probes: [fake.probe], ingest: realIngest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
+  const first = polled(startLoop({ guide: undefined, registry: before, probes: [fake.probe], ingest: realIngest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   fake.setSessions(thread.pylonId, [{ id: "t1", state: "running", terminal: "t1", harness: "claude-code", harnessSessionId: "s1", status: "idle", title: "review" }]);
   before.threads.setThreadStatus(thread.id, "archived");
@@ -2699,7 +2699,7 @@ test("a node reporting a pylon the registry places on another node gets no ports
   registry.nodes.upsertNode({ name: peer, tailnetHost: "infra-testbench.tail.ts.net", tailnetNodeId: "nTESTBENCH" as TailnetNodeId });
   const home = fakeNode({ autoFinish: true });
   const elsewhere = fakeNode({ autoFinish: true, node: peer });
-  const loop = polled(startLoop({ registry, probes: [home.probe, elsewhere.probe], ingest: realIngest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
+  const loop = polled(startLoop({ guide: undefined, registry, probes: [home.probe, elsewhere.probe], ingest: realIngest, previewPorts, intervalMs: 10, reconnectMs: 10, log: assert.fail }));
   t.after(async () => {
     await loop.close();
     registry.close();
@@ -3109,7 +3109,7 @@ test("a git read again settles once the registry holds the snapshot that read it
       return "2026-11-04T10:00:01.000Z";
     },
   } as unknown as ProbeClient;
-  const loop = startLoop({ registry, probes: [probe], ingest: realIngest, previewPorts, intervalMs: 60_000, log: assert.fail });
+  const loop = startLoop({ guide: undefined, registry, probes: [probe], ingest: realIngest, previewPorts, intervalMs: 60_000, log: assert.fail });
   t.after(() => loop.close());
   send({ type: "snapshot", observation: testObservation(node, { observedAt: "2026-11-04T10:00:00.000Z" }) });
   await until("the first snapshot is ingested", () => registry.nodes.node(node)?.observation?.observedAt === "2026-11-04T10:00:00.000Z");
@@ -3138,7 +3138,7 @@ test("woken settles once the loop ingests the node's next event, so a wait for a
       }
     },
   } as unknown as ProbeClient;
-  const loop = startLoop({ registry, probes: [probe], ingest: realIngest, previewPorts, intervalMs: 60_000, log: assert.fail });
+  const loop = startLoop({ guide: undefined, registry, probes: [probe], ingest: realIngest, previewPorts, intervalMs: 60_000, log: assert.fail });
   t.after(() => loop.close());
   send({ type: "snapshot", observation: testObservation(node, { observedAt: "2026-11-04T10:00:00.000Z" }) });
   await until("the first snapshot is ingested", () => registry.nodes.node(node)?.observation?.observedAt === "2026-11-04T10:00:00.000Z");
@@ -3155,7 +3155,7 @@ test("a removed person's pylon that failed while it ran is paused once a snapsho
   const bob = "bob@example.com" as Person;
   const thread = seed(registry, { owner: bob });
   const fake = fakeNode({ autoFinish: false });
-  const first = polled(startLoop({ registry, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: () => {} }));
+  const first = polled(startLoop({ guide: undefined, registry, probes: [fake.probe], ingest, previewPorts, intervalMs: 10, reconnectMs: 10, log: () => {} }));
   await until("the spawn runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");

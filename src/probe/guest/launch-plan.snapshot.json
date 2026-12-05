@@ -1563,5 +1563,70 @@
         }
       }
     ]
+  },
+  "claude worker, claude grant, solo, guideFile: builder": {
+    "terminal.run": [
+      {
+        "argv": [
+          "env",
+          "-u",
+          "CLAUDE_CODE_SESSION_ID",
+          "-u",
+          "CLAUDECODE",
+          "bash",
+          "-lc",
+          "exec \"$0\" \"$@\"",
+          "claude",
+          "--session-id",
+          "00000000-0000-4000-8000-000000000001",
+          "--model",
+          "claude-opus-5-5",
+          "--permission-mode",
+          "bypassPermissions",
+          "--settings",
+          "{\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"test -z \\\"$HC_TERMINAL_ID\\\" || herdr-core label \\\"$HC_TERMINAL_ID\\\" \\\"claude.session_id=$(if command -v jq >/dev/null 2>&1; then jq -r .session_id; else python3 -S -c 'import json,sys;print(json.load(sys.stdin)[\\\"session_id\\\"],end=\\\"\\\")'; fi)\\\" >/dev/null 2>&1; exit 0\"}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"mkdir -p /home/user/.nexus/claude-launches/00000000-0000-4000-8000-000000000001 && touch /home/user/.nexus/claude-launches/00000000-0000-4000-8000-000000000001/submitted\"}]}]}}",
+          "fix the checkout"
+        ],
+        "cwd": "/home/user/workspace/repo",
+        "name": "claude-0000000000004000800000000",
+        "labels": {
+          "nexus.title": "Fix checkout",
+          "nexus.harness": "claude-code",
+          "claude.session_id": "00000000-0000-4000-8000-000000000001"
+        },
+        "no_parent": true,
+        "keep": true
+      }
+    ],
+    "open-session answers": [
+      {
+        "kind": "open-session",
+        "terminal": "t1"
+      }
+    ],
+    "settings.json after the seed": [
+      {
+        "synced": {
+          "model": "claude-sonnet-5-5",
+          "effortLevel": "medium",
+          "theme": "light",
+          "attribution": {
+            "commit": "",
+            "pr": ""
+          },
+          "skipDangerousModePermissionPrompt": true
+        },
+        "unsynced": {
+          "theme": "dark",
+          "model": "claude-opus-5-5",
+          "effortLevel": "high",
+          "attribution": {
+            "commit": "",
+            "pr": ""
+          },
+          "skipDangerousModePermissionPrompt": true
+        }
+      }
+    ]
   }
 }

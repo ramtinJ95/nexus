@@ -5,7 +5,7 @@ import { turnGate } from "./drain.ts";
 import { fakeHarness } from "../test-support/fake-harness.ts";
 import { testRegistry } from "../test-support/registry-kit.ts";
 
-const options = { mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false) };
+const options = { guide: undefined, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false) };
 
 test("without a GitHub token or planning, the queue, pipeline and planning have nothing to poll", async (t) => {
   const services = threadServices({ registry: testRegistry(t), harness: fakeHarness().harness, ...options, queue: false, planning: null });

@@ -18,7 +18,7 @@ export function seatOf(live: LiveSpec): PylonInfo["claude"] {
   return info === undefined ? undefined : (JSON.parse(info.content) as PylonInfo).claude;
 }
 
-export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node" | "boot">, project: Project, previews: readonly Preview[], claude: PylonInfo["claude"]): LiveSpec {
+export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node" | "boot">, project: Project, previews: readonly Preview[], claude: PylonInfo["claude"], guide: string | undefined): LiveSpec {
   return {
     previews: previews.map(({ service, httpsPort }) => ({ service, httpsPort })),
     overlay: renderOverlay({
@@ -36,6 +36,7 @@ export function pylonLive(pylon: Pick<StoredPylon, "pylonId" | "thread" | "node"
       reviewsBuilders: project.autoReview != null,
       ownerSetup: pylon.boot.ownerSetup,
       claude,
+      guide,
     }),
   };
 }
