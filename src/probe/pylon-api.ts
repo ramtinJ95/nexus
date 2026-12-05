@@ -32,6 +32,7 @@ const pylonInfoSchema = z.strictObject({
   previews: z.array(z.strictObject({ service: z.string(), url: z.string() })),
   logins: z.array(z.enum(harnessLogins)),
   dotfiles: z.strictObject({ repo: z.string(), ref: z.string() }).exactOptional(),
+  claude: z.strictObject({ model: z.string(), effort: z.enum(["low", "medium", "high", "xhigh", "max"]) }).exactOptional(),
 });
 true satisfies ParsesTo<typeof pylonInfoSchema, PylonInfo>;
 

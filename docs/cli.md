@@ -1435,10 +1435,11 @@ This orders delivery without trusting a pylon timestamp to keep its lease alive.
 Claude sessions default to `claude-opus-5-5`. `start --claude PROMPT --model ID`
 selects a model for that thread; the API accepts `model` alongside `claude`, and
 the dashboard start form offers the same optional field. `--model` without
-`--claude` is rejected, and so is a Fable model, `claude-fable-*` or `fable` in
-any case, which the API answers with 400 and the CLI refuses with exit code 64
-before it sends a request: Fable models are not available in pylons, whose
-Claude Code would run Opus in their place. Nexus records the requested model, not a claim about a
+`--claude` is rejected. So is a model the install's Claude Code managed
+settings deny, `claude-fable-*` or `fable` in any case without
+`claudeManagedSettingsFile`, which the API answers with 400 naming the file
+and the CLI reports with exit code 64: Claude Code in a pylon would run
+another model in its place. Nexus records the requested model, not a claim about a
 provider's routing; old workers without a recorded model show unknown.
 Explicit overrides survive checkpoint relaunches. Subscription/model refusals
 remain visible in the terminal; Nexus does not silently choose a cheaper model.
@@ -1921,7 +1922,7 @@ interface ItemPhase { kind: "planned" | "queued" | "building" | "reviewing" | "l
 | 3 | `item add`, `item approve` or `item cancel` from a caller that is not a person (403) |
 | 4 | No such item, or an item in `--after` does not exist (404) |
 | 5 | The project's pipeline is off, the control plane has no GitHub token, `item cancel` or `item approve` of an item that is a thread or was cancelled, or `item approve` in a project that needs no approval (409) |
-| 64 | No brief, `--message` with `--claude`, `--model` without `--claude` or naming a Fable model, an `--after` that names no item, which the CLI refuses without a request, or `--after` naming an item of another project (400) |
+| 64 | No brief, `--message` with `--claude`, `--model` without `--claude`, an `--after` that names no item, which the CLI refuses without a request, a `--model` the install's managed settings deny, or `--after` naming an item of another project (400) |
 
 ## Failure judgments
 
@@ -2198,6 +2199,7 @@ control plane
   ok    archived-disks  no archived disk is kept past its 24 hours
   ok    unreviewed-prs  every open pull request in a project that reviews on its own has its review, or one that starts on its own
   ok    image-pins      control.json sets no imagePins, so image builds take every pin from this release's images/pylon/pins.json
+  ok    claude-models   the current image img-0123456789ab was built from this control plane's recipe, so its Claude Code denies the models /etc/nexus/claude-managed-settings.json denies, which a start refuses
 rj-firebat
   ok    online          online and observed in the last 5 min
   ok    release         probe on rj-firebat runs the desired 0123456789ab and is healthy
@@ -2205,7 +2207,7 @@ rj-firebat
   ok    pylons          3 up, 2 paused, none crashed or orphaned
   ok    tailnet-key     key expiry is off for it in the tailnet
   ok    image           holds the current image img-0123456789ab
-1 failed, 1 warned, 12 ok
+1 failed, 1 warned, 13 ok
 ```
 
 `--json` prints the report:
@@ -2227,7 +2229,7 @@ type Check = Verdict & ({ node: NodeName; name: NodeCheckName } | { node: null; 
 /** `text` is one line: what is wrong and what to do, or what was found when nothing is. */
 interface Verdict { status: Status; text: string }
 type NodeCheckName = "online" | "release" | "disk" | "pylons" | "tailnet-key" | "image";
-type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs" | "image-pins";
+type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs" | "image-pins" | "claude-models";
 ```
 
 The control plane runs the same checks every 5 minutes and keeps each change of a check's status that two passes in a row confirmed, for 30 days, as [the design's health alerts](design.md#doctor-and-health-alerts) describe. Any allowed caller may read them, as it may `nodes` and `release`. `GET /v1/checks` serves a `HealthView`, and `GET /v1/checks/changes` every `HealthChange` kept, newest first. `POST /v1/checks/seen` with `{"through": number}` marks each open problem whose change's `id` is `through` or lower seen, and answers 204. The dashboard's Health page sends it, and any caller may, since what the person saw changes no check. Each change is also a `health.changed` event, with the `HealthChange` as its payload and no thread.

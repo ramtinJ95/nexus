@@ -16,6 +16,10 @@ import type { StartRequest } from "./start-request.ts";
 import type { NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import { tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 import { maxPromptChars } from "../protocol/commands.ts";
+import { readClaudeManagedSettings } from "../image/recipe.ts";
+
+/** The repository's managed settings, which an install without claudeManagedSettingsFile refuses a start's model by. */
+const models = (await readClaudeManagedSettings()).policy;
 
 const node = "rj-firebat" as NodeName;
 const project = {
@@ -48,7 +52,7 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
   const starts: ThreadId[] = [];
   const sent: [ThreadId, string, string][] = [];
   const queue = () => threadQueue({
-    registry, gate, log: () => {}, setups,
+    registry, gate, log: () => {}, setups, models,
     async startThread(s) {
       starts.push(s.queued!);
       await held;
@@ -146,7 +150,7 @@ test("a queue record is checked as a start is, and freezes the size the project 
   await refused(() => q.add(f.request({ node: "nowhere" }), null, [a], { caller: laptop, owner: operator }), "invalid", /no node nowhere/);
   await refused(() => q.add(f.request({ commit: "abc" }), null, [a], { caller: laptop, owner: operator }), "invalid", /scratch project/);
   await refused(() => q.add(f.request({ claude: "fix it" }), "Fix it.", [a], { caller: laptop, owner: operator }), "invalid", /message is for a Nexus agent thread/);
-  await refused(() => q.add(f.request({ claude: "fix it", model: "claude-fable-5-1" }), null, [a], { caller: laptop, owner: operator }), "invalid", /Fable models are not available in pylons/);
+  await refused(() => q.add(f.request({ claude: "fix it", model: "claude-fable-5-1" }), null, [a], { caller: laptop, owner: operator }), "invalid", /^model claude-fable-5-1 is denied by fable in the deniedModels of \S+claude-managed-settings\.json, so Claude Code in a pylon would run another model in its place/);
   await refused(() => q.add(f.request(), null, [f.thread("th-review", reviewerCaller)], { caller: laptop, owner: operator }), "invalid", /reviewer, check or verify thread/);
   await refused(() => q.add(f.request(), null, [f.thread("th-check", checkCaller)], { caller: laptop, owner: operator }), "invalid", /reviewer, check or verify thread/);
   await refused(() => q.add(f.request(), null, [f.thread("th-verify", verifyCaller)], { caller: laptop, owner: operator }), "invalid", /reviewer, check or verify thread/);

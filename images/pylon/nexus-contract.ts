@@ -67,6 +67,11 @@ export interface PylonInfo {
   previews: readonly { service: string; url: string }[];
   logins: readonly ("claude" | "chatgpt")[];
   dotfiles?: { repo: string; ref: string };
+  /**
+   * The model and effort that the seat of the pylon's Claude worker named when its thread started, which every Claude
+   * launch here writes to Claude's settings. Absent, a launch keeps the owner's synced ones.
+   */
+  claude?: { model: string; effort: "low" | "medium" | "high" | "xhigh" | "max" };
 }
 
 /**
