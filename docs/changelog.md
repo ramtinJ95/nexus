@@ -4,7 +4,7 @@ What each version of the API contract and the Mac `nexus` CLI changed, newest fi
 
 ## 0.100.0
 
-A bundle's `skills`, in `PUT /v1/own/setup/bundle` and in the `bundle` of `PUT /v1/own/setup` and `SetupStored`, is now each harness's skills under its ID, `{"claude-code": [...], "codex": [...]}`, a harness with none left out, and its files are at `skills/<harness>/<name>/`. Before, `skills` was Claude Code's list and `codexSkills` Codex's. The files `nexus setup sync` reads are now each harness definition's `setup.files`, the same six as before. The control plane refuses an upload of the old shape with 400, `this CLI is older than this control plane's Nexus 0.100.0`, and what to run. A setup stored before shows its bundle in the new shape, and a pylon boots with it as before until the next sync. A control plane older than 0.100.0 refuses a bundle from this CLI with 400, and `nexus setup sync` then uploads nothing.
+A bundle's `skills`, in `PUT /v1/own/setup/bundle` and in the `bundle` of `PUT /v1/own/setup` and `SetupStored`, is now each harness's skills under its ID, `{"claude-code": [...], "codex": [...]}`, a harness with none left out, and its files are at `skills/<harness>/<name>/`. Before, `skills` was Claude Code's list and `codexSkills` Codex's. The files `nexus setup sync` reads are now each harness definition's `setup.files`, the same six as before. The control plane refuses an upload of the old shape with 400, `this CLI is older than this control plane's Nexus 0.100.0`, and what to run. A setup stored before shows its bundle in the new shape, and a pylon boots with it as before until the next sync. The CLI's floor rises to 0.100.0, since an older control plane still lists skills as `skills` and `codexSkills`, and the notes on control planes below it go.
 
 ## 0.99.0
 
@@ -20,11 +20,11 @@ Adds `unstated` to a review's `Round`, `asked` or `answered`, and the finding `S
 
 ## 0.96.0
 
-Adds `replace` to `POST /v1/threads/<thread>/review` and `--replace` to `nexus review`. Without it, a start that would take the place of the thread's review of another open pull request, one approved or held for the person, is now refused with 409 and what to do, as [`review`](cli.md#reviews-that-wait-their-turn) describes. Before, the start went through and the waiting review could no longer land. A control plane older than 0.96.0 refuses a body with `replace`, and replaces without it.
+Adds `replace` to `POST /v1/threads/<thread>/review` and `--replace` to `nexus review`. Without it, a start that would take the place of the thread's review of another open pull request, one approved or held for the person, is now refused with 409 and what to do, as [`review`](cli.md#reviews-that-wait-their-turn) describes. Before, the start went through and the waiting review could no longer land.
 
 ## 0.95.0
 
-Adds the `event-loop` check to `ControlCheckName`, which `GET /v1/checks`, `GET /v1/doctor`, `nexus doctor` and the Health page answer after `release`: how late the control plane ran what was due in the slowest of its last 5 minutes, `warn` from 500 ms at the 99th percentile and `fail` from 2 s, as [the design's doctor](design.md#doctor-and-health-alerts) describes. A control plane older than 0.95.0 reports no such check.
+Adds the `event-loop` check to `ControlCheckName`, which `GET /v1/checks`, `GET /v1/doctor`, `nexus doctor` and the Health page answer after `release`: how late the control plane ran what was due in the slowest of its last 5 minutes, `warn` from 500 ms at the 99th percentile and `fail` from 2 s, as [the design's doctor](design.md#doctor-and-health-alerts) describes.
 
 Adds `loop` to `GET /v1/health`: `{ overMs, p99Ms, maxMs, busy }`, how late the control plane ran what was due in its last full minute, or since its start before the first minute ends. `overMs` is how long that stretch is, `p99Ms` and `maxMs` how late the loop ran at the 99th percentile and at worst, and `busy` the share of the stretch it was at work, from 0 to 1. The check reads the slowest of the last 5 minutes, and health the latest, so a monitor that polls health sees each minute once. The CLI does not read it.
 
@@ -42,7 +42,7 @@ Adds the CLI's timeout setting: `--timeout SECONDS`, `NEXUS_TIMEOUT` or `"timeou
 
 ## 0.91.0
 
-Adds `nexus project remove <id>` and `DELETE /v1/projects/<id>`. Only a person's device can remove a project. Removal refuses open or starting threads, queued starts, unstarted pipeline items and linked open pull requests. It keeps the project identity, archived and deleted threads, usage and repository, and records `Project.removed`, `{ at: number, by: string }`. New starts, edits and unarchives in that project are refused. `GET /v1/projects` and ordinary project pickers leave removed projects out; `GET /v1/projects?removed=true`, `projects --all` and `project show` include them. A repeat removal returns the first removal. No project ID is reused. A control plane older than 0.91.0 refuses the removal route and ignores the list query.
+Adds `nexus project remove <id>` and `DELETE /v1/projects/<id>`. Only a person's device can remove a project. Removal refuses open or starting threads, queued starts, unstarted pipeline items and linked open pull requests. It keeps the project identity, archived and deleted threads, usage and repository, and records `Project.removed`, `{ at: number, by: string }`. New starts, edits and unarchives in that project are refused. `GET /v1/projects` and ordinary project pickers leave removed projects out; `GET /v1/projects?removed=true`, `projects --all` and `project show` include them. A repeat removal returns the first removal. No project ID is reused.
 
 ## 0.90.0
 
@@ -50,7 +50,7 @@ Adds `unreviewed-prs` to `ControlCheckName`, which `GET /v1/doctor`, `GET /v1/ch
 
 ## 0.89.0
 
-Adds `died` to `Attention`, between `decision` and `parked`, which `GET /v1/threads`, `GET /v1/threads/<thread>`, `threads --json` and `show --json` answer for a Claude worker whose latest turn died and that Nexus does not resume. It waits on the person, so `threads --needs-me` lists it, and a turn that starts since ends it. Every death Nexus does not resume now gets a `resume` record with `state` `person` and a `why` that starts `Its turn died (<reason>).`, a death more than an hour old included. `ThreadDetail.resume` drops `left-alone` and adds `answered`, with `turn`, `count`, `from` and `at`, for a death the person wrote to the thread after, and every record but `person` adds `from`, when Nexus began to wait on that death. `show` prints `turn died, and Nexus does not resume it: <why> Write to it to resume it` in place of `resume: stopped. <why> Write to it to resume it`. `watch --until-idle` ends a death Nexus does not resume with exit 12 and `Its turn died, and Nexus does not resume it: <why>`, and waits while the person's message may still start a turn, where it exited 11 for a thread the person wrote to. A turn its pylon stopped under is a death, with the reason `its pylon stopped during the turn, which ended its Claude session`, as [Turns that died](cli.md#turns-that-died) describes. A control plane older than 0.89.0 answers `decision` for a death it stopped resuming and `left-alone` for a thread the person wrote to, for which this CLI's `show` prints the `turn died:` line alone and `watch --until-idle` exits 11 after 30 seconds. A CLI older than 0.89.0 prints `died` as the attention, and `; Nexus resumed it` for an `answered` record.
+Adds `died` to `Attention`, between `decision` and `parked`, which `GET /v1/threads`, `GET /v1/threads/<thread>`, `threads --json` and `show --json` answer for a Claude worker whose latest turn died and that Nexus does not resume. It waits on the person, so `threads --needs-me` lists it, and a turn that starts since ends it. Every death Nexus does not resume now gets a `resume` record with `state` `person` and a `why` that starts `Its turn died (<reason>).`, a death more than an hour old included. `ThreadDetail.resume` drops `left-alone` and adds `answered`, with `turn`, `count`, `from` and `at`, for a death the person wrote to the thread after, and every record but `person` adds `from`, when Nexus began to wait on that death. `show` prints `turn died, and Nexus does not resume it: <why> Write to it to resume it` in place of `resume: stopped. <why> Write to it to resume it`. `watch --until-idle` ends a death Nexus does not resume with exit 12 and `Its turn died, and Nexus does not resume it: <why>`, and waits while the person's message may still start a turn, where it exited 11 for a thread the person wrote to. A turn its pylon stopped under is a death, with the reason `its pylon stopped during the turn, which ended its Claude session`, as [Turns that died](cli.md#turns-that-died) describes. A CLI older than 0.89.0 prints `died` as the attention, and `; Nexus resumed it` for an `answered` record.
 
 ## 0.88.0
 
@@ -58,7 +58,7 @@ Adds `stuck` to `NodeSummary.pylons`, which `GET /v1/nodes` and `nodes --json` a
 
 ## 0.87.0
 
-Adds `session` to a Claude worker thread's `ThreadDetail.claudeWorker`, which `GET /v1/threads/<thread>` and `show --json` answer: the Claude Code session ID the worker runs, which the worker's entry in `sessions` has as its `harnessSessionId`, or null before its launch. A client can then tell the worker's session from another Claude Code session in the pylon. A control plane older than 0.87.0 answers no `session`.
+Adds `session` to a Claude worker thread's `ThreadDetail.claudeWorker`, which `GET /v1/threads/<thread>` and `show --json` answer: the Claude Code session ID the worker runs, which the worker's entry in `sessions` has as its `harnessSessionId`, or null before its launch. A client can then tell the worker's session from another Claude Code session in the pylon.
 
 ## 0.86.0
 
