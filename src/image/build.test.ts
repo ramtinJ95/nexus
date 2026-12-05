@@ -10,7 +10,8 @@ import {
   buildImage, debugfsErrors, debugfsModeCommands, debugfsStatCommands, modeMismatches,
   parseDebugfsModes, parseModeListing, smokeChecks, smokeFailure,
 } from "./build.ts";
-import { loadImageRecipe, pylonRecipeDir } from "./recipe.ts";
+import { harnessInstallFile, harnessInstallScript, loadImageRecipe, pylonRecipeDir } from "./recipe.ts";
+import { harnesses } from "../protocol/harnesses.ts";
 import { imageIdOf, type BuildPins, type ImageRecipe } from "../protocol/images.ts";
 import { agentSetupManifest, installedLayout, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
 import type { NodeName } from "../ids.ts";
@@ -88,7 +89,7 @@ test("each helper the Dockerfile installs in /usr/local/bin finds every module i
   assert.doesNotMatch(await readFile(join(pylonRecipeDir, "nexus-contract.ts"), "utf8"), /^(import\b|export [^;]* from )/m);
 });
 
-test("a recipe is its declared files under its directory, nested ones by posix path, sorted", async (t) => {
+test("a recipe is its declared files under its directory, nested ones by posix path, and the rendered harness install, sorted", async (t) => {
   const dir = await recipeDir(t, {
     "pins.json": JSON.stringify(pins),
     "build.sh": "echo runner",
@@ -101,6 +102,7 @@ test("a recipe is its declared files under its directory, nested ones by posix p
     files: [
       { path: "Dockerfile", mode: 0o644, content: "FROM scratch\n" },
       { path: "dotfiles-common/pi/AGENTS.md", mode: 0o644, content: "pi rules" },
+      { path: harnessInstallFile, mode: 0o644, content: harnessInstallScript(harnesses, pins) },
       { path: "nexus", mode: 0o755, content: "#!/bin/sh\n" },
     ],
     pins,
@@ -203,7 +205,7 @@ test("every download in the Dockerfile is checked against a sha256 that buildIma
   assert.ok(runs.some((run) => run.includes("https://releases.herdr.dev/core/${HERDR_CORE_VERSION}/herdr-core-linux-x86_64.tar.gz")), "Herdr Core is its pinned release");
   const lines = dockerfile.split("\n");
   const lastDownload = lines.findLastIndex((line) => /\bcurl -/.test(line));
-  assert.ok(lines.findIndex((line) => line.includes("@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}")) > lastDownload, "a Claude Code or pi bump reuses the download layers from cache");
+  assert.ok(lines.findIndex((line) => line.startsWith("RUN sh /tmp/harness-install.sh")) > lastDownload, "a Claude Code or pi bump reuses the download layers from cache");
 });
 
 test("an image.json in the store that names the recipe's image but is no manifest fails the build before any docker call", async (t) => {

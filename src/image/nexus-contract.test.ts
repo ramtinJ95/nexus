@@ -61,6 +61,7 @@ test("the Dockerfile copies each image file to where the contract says, and noth
     "claude-managed-settings.json": contract.claudeManagedSettings,
     "dotfiles/": `${contract.bakedDotfilesDir}/`,
     "agent-setup/": `${dirname(contract.agentSetupInstaller)}/`,
+    "harness-install.sh": "/tmp/harness-install.sh",
   });
 });
 

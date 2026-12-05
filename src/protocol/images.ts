@@ -21,8 +21,9 @@ import type { BundleId, ImageId, NodeName, ProjectId, TemplateId } from "../ids.
  *      nexus-kvm.
  *   3. `user`, UID 1000, passwordless sudo, /home/user/workspace.
  *   4. Node from the checksum-verified official tarball into /usr/local.
- *   5. Claude Code and pi from npm, Herdr Core as /usr/local/bin/herdr-core and `hc` from its checksum-verified
- *      release tarball, which every session runs in,
+ *   5. Each harness definition's npm or archive install (src/protocol/harnesses.ts), which is Claude Code and pi,
+ *      Herdr Core as /usr/local/bin/herdr-core and `hc` from its checksum-verified release tarball, which every
+ *      session runs in,
  *      the pi-env daemon at /usr/local/libexec/nexus/pi-env, the in-pylon `nexus` CLI,
  *      nexus-kvm at /usr/local/libexec/nexus/nexus-kvm, claude-managed-settings.json as root's
  *      /etc/claude-code/managed-settings.json, which allows Claude Code Opus, Sonnet and Haiku, denies Fable, and holds
@@ -52,7 +53,8 @@ import type { BundleId, ImageId, NodeName, ProjectId, TemplateId } from "../ids.
  *   nestedVirtualization (src/pylon-vm/runtime.ts). It loads kvm_intel or kvm_amd for the guest's CPU, with kvm and
  *   irqbypass, and overlay, and opens /dev/kvm to user, or fails the boot with the reason. An ordinary pylon never runs it.
  * - pins.json: ImageRecipe.pins. The files recipePaths in src/image/recipe.ts names are ImageRecipe.files, each with the mode
- *   git gives it, 0755 when executable and 0644 otherwise, because Docker's COPY keeps a file's mode.
+ *   git gives it, 0755 when executable and 0644 otherwise, because Docker's COPY keeps a file's mode. harness-install.sh
+ *   joins them, rendered from the harness definitions with the pins.
  * Logins and secrets are never in the image.
  */
 export interface ImageRecipe {
