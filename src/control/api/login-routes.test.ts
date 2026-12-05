@@ -166,6 +166,7 @@ const definitions = {
   ...harnesses, repl, "solo-repl": { ...repl, shared: false },
   "gh-repl": { ...repl, signIn: { grants: [{ name: "GH_TOKEN", hosts: ["api.repl.example"] }], held: false } },
   "hub-repl": { ...repl, signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["github.com"] }], held: false } },
+  "odd-repl": { ...repl, signIn: { grants: [{ name: "lower case", hosts: ["NOT A HOST"] }], held: false } },
 };
 const replKey = "repl-made-up-key-0000";
 
@@ -185,6 +186,7 @@ test("a harness that signs in with a key is a login: a person stores and removes
     ["/v1/logins/solo-repl", { token: replKey }, 404],
     ["/v1/logins/gh-repl", { token: replKey }, 404],
     ["/v1/logins/hub-repl", { token: replKey }, 404],
+    ["/v1/logins/odd-repl", { token: replKey }, 404],
     ["/v1/logins/claude-code", { token: replKey }, 404],
   ] as const) assert.equal((await s.call("PUT", path, body)).status, status, path);
   assert.match((await s.call("PUT", "/v1/logins/nope", { token: replKey })).body.error, /no login nope: the logins are claude, github, chatgpt, repl$/);
@@ -192,6 +194,22 @@ test("a harness that signs in with a key is a login: a person stores and removes
   assert.deepEqual((await s.call("DELETE", "/v1/logins/repl")).body, { person: alice, set: { ...none, repl: false }, broken: {} });
   assert.deepEqual((await s.call("GET", "/v1/own")).body.secrets, []);
   for (const body of s.bodies) assert.ok(!/repl-made-up|has a space|repl-pasted/.test(body), `${body} repeats no key`);
+});
+
+test("a key login takes the place of no secret of its name but its own, and its logout removes only its own", async (t) => {
+  const other: HarnessDefinition = { ...repl, signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.other.example"] }], held: false } };
+  const s = await shared(t, { harnessDefinitions: { ...harnesses, repl, other } });
+  await s.call("PUT", "/v1/own/secrets/REPL_API_KEY", { value: "alice-own-made-up", hosts: ["mcp.alice.example"] });
+  const refused = await s.call("PUT", "/v1/logins/repl", { token: replKey });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.error, /you hold your own secret REPL_API_KEY for mcp\.alice\.example.*nexus secret remove REPL_API_KEY/);
+  assert.deepEqual((await s.call("DELETE", "/v1/logins/repl")).body.set, { ...none, repl: false, other: false });
+  assert.deepEqual((await s.call("GET", "/v1/own")).body.secrets, [{ name: "REPL_API_KEY", hosts: ["mcp.alice.example"] }], "neither the refused login nor the logout touched her own secret");
+  await s.call("DELETE", "/v1/own/secrets/REPL_API_KEY");
+  assert.deepEqual((await s.call("PUT", "/v1/logins/repl", { token: replKey })).body.set, { ...none, repl: true, other: false });
+  assert.equal((await s.call("PUT", "/v1/logins/other", { token: replKey })).status, 409, "a second harness whose key has the same name does not take the first's place");
+  assert.deepEqual((await s.call("DELETE", "/v1/logins/other")).body.set, { ...none, repl: true, other: false }, "and its logout leaves the first's key");
+  for (const body of s.bodies) assert.ok(!/made-up/.test(body), `${body} repeats no value`);
 });
 
 test("a solo install has no key login, as each secret there is its node's", async (t) => {

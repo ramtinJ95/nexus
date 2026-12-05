@@ -2,7 +2,8 @@ import { isLoginKind, loginKinds, loginRoutes as routes, tokenKinds, type Github
 import type { Person } from "../../ids.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
-import { githubTokenGrant, ownerOnlyNames, secretValueFault, type SecretGrant } from "../../protocol/secret-grants.ts";
+import { maxGrantHosts } from "../../contract/own.ts";
+import { githubTokenGrant, ownerOnlyNames, secretHostPattern, secretNamePattern, secretValueFault, type SecretGrant } from "../../protocol/secret-grants.ts";
 import { HttpError } from "../http-error.ts";
 import { githubIdentityHttpError, type ChatgptLogins, type GithubLogins } from "../login-flows.ts";
 import { tokenFault, type Login, type LoginStore } from "../logins.ts";
@@ -19,9 +20,9 @@ function singleStringField(body: unknown, key: string): string {
 /**
  * The harnesses a person signs in to with a key, by ID, each with the grant its key fills: every one a shared install
  * runs that names no sign-in flow and no login kind. Its key is the person's own secret of the grant's name and hosts,
- * so it reaches their pylons as every secret they add does, and takes that secret's rules: no name a login gives a
- * pylon, whose value the owner's login would fill, and no GitHub host. A solo install has none, as each secret there is
- * a node's.
+ * so it reaches their pylons as every secret they add does, and takes that secret's rules: an environment variable's
+ * name that no login gives a pylon, whose value the owner's login would fill, and 1 to 16 hosts, none of them GitHub's.
+ * A solo install has none, as each secret there is a node's.
  */
 function keyLogins(sharedInstall: boolean, definitions: Readonly<Record<string, HarnessDefinition>>): ReadonlyMap<string, SecretGrant> {
   if (!sharedInstall) return new Map();
@@ -30,8 +31,16 @@ function keyLogins(sharedInstall: boolean, definitions: Readonly<Record<string, 
 }
 
 function ownable({ name, hosts }: SecretGrant): boolean {
-  return !ownerOnlyNames.includes(name) && !hosts.some((host) => githubTokenGrant.hosts.includes(host));
+  return secretNamePattern.test(name) && !ownerOnlyNames.includes(name) && hosts.length >= 1 && hosts.length <= maxGrantHosts
+    && hosts.every((host) => host.length <= 253 && secretHostPattern.test(host) && !githubTokenGrant.hosts.includes(host));
 }
+
+/**
+ * Whether a person's own secret is the key of `grant`: of its name and to its hosts exactly. Any other secret of that
+ * name is the person's own, which a key login neither takes the place of nor removes.
+ */
+const isKey = (secret: { name: string; hosts: readonly string[] }, grant: SecretGrant) =>
+  secret.name === grant.name && secret.hosts.length === grant.hosts.length && grant.hosts.every((host) => secret.hosts.includes(host));
 
 function loginNamed(name: string, keys: ReadonlyMap<string, SecretGrant>): { kind: LoginKind } | { key: SecretGrant } {
   if (isLoginKind(name)) return { kind: name };
@@ -69,12 +78,12 @@ export function loginRoutes(
   github?: GithubLogins,
 ): readonly RouteEntry[] {
   const keys = keyLogins(kit.shared, definitions);
-  /** Whether the person holds each key, as a secret of its grant's name that reaches at least its grant's hosts. */
+  /** The person's own secret of `grant`'s name, if they hold one. */
+  const heldOf = async (person: Person, grant: SecretGrant) => (await store.own(person)).secrets.find((secret) => secret.name === grant.name);
   const keysSet = async (person: Person) => {
     if (keys.size === 0) return {};
     const { secrets } = await store.own(person);
-    return Object.fromEntries([...keys].map(([harness, grant]) =>
-      [harness, secrets.some((secret) => secret.name === grant.name && grant.hosts.every((host) => secret.hosts.includes(host)))]));
+    return Object.fromEntries([...keys].map(([harness, grant]) => [harness, secrets.some((secret) => isKey(secret, grant))]));
   };
   const loginsOf = async (person: Person) => ({ person, set: { ...await store.kinds(person), ...await keysSet(person) }, broken: await store.broken(person) });
   const view = async (person: Person) => ok(await loginsOf(person));
@@ -88,6 +97,10 @@ export function loginRoutes(
         const key = singleStringField(await r.body(), "token").trim();
         const fault = secretValueFault(key);
         if (fault !== null) throw new HttpError(400, `the ${params.kind} key was not stored: ${fault}`);
+        const held = await heldOf(person, login.key);
+        if (held !== undefined && !isKey(held, login.key)) {
+          throw new Refusal("conflict", `the ${params.kind} key was not stored, as you hold your own secret ${held.name} for ${held.hosts.join(", ")}, which it would take the place of. Remove it with nexus secret remove ${held.name} first`);
+        }
         await store.setSecret(person, { name: login.key.name, hosts: login.key.hosts, value: key });
         return view(person);
       }
@@ -104,7 +117,8 @@ export function loginRoutes(
       const login = loginNamed(params.kind, keys);
       const person = kit.requirePerson(r, "remove a login");
       if ("key" in login) {
-        await store.removeSecret(person, login.key.name);
+        const held = await heldOf(person, login.key);
+        if (held !== undefined && isKey(held, login.key)) await store.removeSecret(person, held.name);
         return view(person);
       }
       const { kind } = login;
