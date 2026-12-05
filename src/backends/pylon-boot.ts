@@ -9,7 +9,7 @@ import { JobFailure } from "../protocol/jobs.ts";
 import type { PylonId } from "../ids.ts";
 import { ownerBoot, type BootInputs, type CloneRepo, type OverlayFile, type RepoInit } from "../protocol/spawn.ts";
 import type { TemplateBuildInputs } from "../protocol/images.ts";
-import { agentKinds, sessionHarnessSchema, type SessionHarness } from "../protocol/agent-kinds.ts";
+import { harnesses, harnessIds, type SessionHarness } from "../protocol/harnesses.ts";
 import { launchers } from "../probe/guest/launchers.ts";
 import { ownerOnlyNames } from "../protocol/secret-grants.ts";
 import { bundleParts, needsOwnerSetupKeep, ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
@@ -70,7 +70,7 @@ function inOrder(steps: readonly { what: string; script: string }[]): string {
  */
 export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "network" | "ownerSetup">): string[] {
   const granted = (harness: SessionHarness) =>
-    agentKinds[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name && (s.owner !== true || agentKinds[harness].shared))) ?? false;
+    harnesses[harness].signIn?.grants.some((grant) => boot.network.secrets.some((s) => s.name === grant.name && (s.owner !== true || harnesses[harness].shared))) ?? false;
   // On a shared install only the owner's own secrets fill `${NAME}` references; on a solo install, where every grant is
   // the project's (none marked `owner`), project grants satisfy them too. Login grants (`ownerOnlyNames`) never do.
   const shared = ownerBoot(boot);
@@ -81,7 +81,7 @@ export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "n
     dotfilesPull(boot.dotfiles),
     inOrder([
       ...owner === undefined ? [] : [{ what: "own setup", script: ownerSetupHook(owner, ownSecrets) }],
-      ...sessionHarnessSchema.options.flatMap((harness) => {
+      ...harnessIds.flatMap((harness) => {
         const login = launchers[harness]?.login;
         return login !== undefined && granted(harness) ? [{ what: `${harness} login`, script: login }] : [];
       }),

@@ -1,0 +1,103 @@
+/**
+ * The built-in harness definitions: everything Nexus knows about each agent program a pylon runs, as data. The probe
+ * starts each from its launcher (probe/guest/launchers.ts), which holds the behaviour that cannot be data, such as a
+ * seed or a sign-in script, keyed by the same IDs. It loads no zod, so the CLI can name the harnesses.
+ */
+import { chatgptTokenGrant, claudeGrants, type SecretGrant } from "./secret-grants.ts";
+
+/** How a terminal session of a harness starts and resumes. */
+export interface HarnessSession {
+  /** The agent's executable, which its terminal's foreground process is, so the name a session's harness is read from. */
+  command: string;
+  /** Arguments every launch passes, after the session's and any model. */
+  flags: readonly string[];
+  /** The flag a launch passes a model with, which recordSessions reads back. A harness without one takes no model. */
+  modelFlag?: string;
+  /** The flags its command line names its session ID with, which recordSessions reads when its terminal has no session label. */
+  sessionFlags?: readonly string[];
+  /** The terminal label the session the agent runs now is under, which outlasts its command line, as after a /clear. */
+  sessionLabel?: string;
+  /**
+   * A session runs in one terminal only. A relaunch brings it back in one and holds it from sends and launches
+   * meanwhile, and a start that fails is kept while its terminal runs the agent, so the session is never started twice.
+   */
+  oneTerminal: boolean;
+  /** Whether a launch takes a first prompt. Its receipt needs the launcher's hooks. */
+  prompt: boolean;
+}
+
+export interface HarnessDefinition {
+  /** Its name on the dashboard. */
+  label: string;
+  /** The thread page's button that opens one, and its place among them. */
+  menu: { text: string; place: number };
+  /** What tells the control plane its agent is working: Herdr Core's status of the terminal, or the agent's own hooks. */
+  activity: "herdr" | "hooks";
+  /**
+   * The secret grants that sign its agent in, any one of which serves. The control plane holds the value of a `held`
+   * one and hands it to every probe, so no node's secret file sets it. `login` names the project login that grants it.
+   */
+  signIn: { readonly grants: readonly SecretGrant[]; readonly held: boolean; readonly login: string } | null;
+  /** Null for a shell, which is its terminal's own login shell, so it starts nothing and resumes nothing. */
+  session: HarnessSession | null;
+  /** Whether a shared install lets a person run this kind of session in a pylon. */
+  shared: boolean;
+}
+
+const claudeSessionLabel = "claude.session_id";
+
+export const harnesses = {
+  "claude-code": {
+    label: "Claude Code", menu: { text: "New Claude", place: 3 },
+    // Herdr could keep a dead Claude's working status, so only its expiring hook lease keeps it awake.
+    activity: "hooks",
+    signIn: { grants: claudeGrants, held: false, login: "claude" },
+    session: {
+      command: "claude",
+      flags: ["--permission-mode", "bypassPermissions"],
+      modelFlag: "--model",
+      sessionFlags: ["--session-id", "--resume"],
+      sessionLabel: claudeSessionLabel,
+      oneTerminal: true,
+      prompt: true,
+    },
+    shared: true,
+  },
+  pi: {
+    label: "pi", menu: { text: "New pi", place: 1 }, activity: "herdr",
+    signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt" },
+    session: { command: "pi", flags: [], sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false, prompt: false },
+    shared: false,
+  },
+  // Its own sandbox is off, because the pylon is the sandbox.
+  codex: {
+    label: "Codex", menu: { text: "New Codex", place: 2 }, activity: "herdr",
+    signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt" },
+    session: {
+      command: "codex",
+      flags: ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"],
+      sessionFlags: ["resume"],
+      sessionLabel: "codex.session_id",
+      oneTerminal: true,
+      prompt: false,
+    },
+    shared: true,
+  },
+  shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, shared: true },
+} as const satisfies Record<string, HarnessDefinition>;
+
+export type SessionHarness = keyof typeof harnesses;
+export const harnessIds: readonly [SessionHarness, ...SessionHarness[]] = Object.keys(harnesses) as [SessionHarness, ...SessionHarness[]];
+
+/** The project logins that sign a harness in, in the order of the harnesses. */
+export type HarnessLogin = NonNullable<(typeof harnesses)[SessionHarness]["signIn"]>["login"];
+export const harnessLogins: readonly [HarnessLogin, ...HarnessLogin[]] = [...new Set(harnessIds.flatMap((h) => harnesses[h].signIn?.login ?? []))] as [HarnessLogin, ...HarnessLogin[]];
+
+/** The open-session fields a harness takes. One with no session resumes nothing, and one with no model flag takes no model. */
+export const takesOf = ({ session }: HarnessDefinition) =>
+  ({ resume: session !== null, prompt: session?.prompt === true, model: session?.modelFlag !== undefined });
+
+/** The definition an observation or a stored row names, which can be one this build does not know, as a newer probe's. */
+export function harnessNamed(name: string): HarnessDefinition | undefined {
+  return Object.hasOwn(harnesses, name) ? harnesses[name as SessionHarness] : undefined;
+}
