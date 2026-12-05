@@ -87,8 +87,10 @@ test("install stamps the packages it installed, so the shim it links runs, and i
     assert.ok(ran.stdout.includes(`is not on PATH. Add it to your shell's profile, such as with: echo 'export PATH="${bin}:$PATH"' >> ${profile}\n`), `${system} ${shell}: ${ran.stdout}`);
     assert.ok(ran.stdout.includes(`\n${completion}\nNext: nexus connect`), `${system} ${shell} completion: ${ran.stdout}`);
   }
+  // Empty, which the script reads as unset. A bash that is /bin/sh, as on macOS and Arch, sets an unset SHELL to the
+  // login shell of whoever runs the tests before the script reads it, so only an empty one names no shell everywhere.
   const unset = await checkout(t);
-  const bare = await unset.run("/usr/bin/env", ["-u", "SHELL", join(unset.repo, "deploy", "mac", "install"), join(unset.dir, "bin")]);
+  const bare = await unset.run(join(unset.repo, "deploy", "mac", "install"), [join(unset.dir, "bin")], { SHELL: "" });
   assert.equal(bare.code, 0, bare.stderr);
   assert.match(bare.stdout, /> ~\/\.profile\n/, "no SHELL gets the POSIX profile");
   assert.ok(bare.stdout.includes(`\n${generic}\n`), "no SHELL gets the completion line for every shell");

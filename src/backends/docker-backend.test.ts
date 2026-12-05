@@ -39,7 +39,7 @@ async function fakeDocker(t: TestContext, replies: Record<string, Reply> = {}) {
   await mkdir(join(root, "home"), { recursive: true });
   await writeFile(join(bin, "replies.json"), JSON.stringify(replies));
   await writeFile(join(bin, "docker"), `#!${process.execPath}
-const { appendFileSync, readFileSync } = require("node:fs");
+const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
 const { spawn } = require("node:child_process");
 const argv = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(bin, "calls"))}, JSON.stringify(argv) + "\\n");
@@ -47,11 +47,18 @@ if (argv[0] === "exec") {
   let i = 1, cwd = ${JSON.stringify(bin)};
   for (; argv[i].startsWith("--"); i++) if (argv[i] === "--workdir") cwd = remap(argv[++i]); else if (argv[i] === "--env") i++;
   const command = argv.slice(i + 1);
-  if (command.some((arg) => /^('runuser'|chown )/.test(arg))) process.exit(command.some((arg) => arg.includes("nexus-fails")) ? 3 : 0);
-  const [program, ...args] = command.map(remap);
-  const child = spawn(program, args, { cwd, stdio: "inherit" });
-  process.on("SIGTERM", () => { child.kill("SIGKILL"); process.exit(143); });
-  child.on("exit", (code) => process.exit(code ?? 1));
+  // A file written from stdin (docker-service-guest.ts, writeFile), such as a service's script, names the container's
+  // paths as the arguments do, so its bytes are remapped as they are.
+  if (command[2] === 'cat > "$1"') {
+    const chunks = [];
+    process.stdin.on("data", (chunk) => chunks.push(chunk)).on("end", () => writeFileSync(remap(command[4]), remap(Buffer.concat(chunks).toString("latin1")), "latin1"));
+  } else if (command.some((arg) => /^('runuser'|chown )/.test(arg))) process.exit(command.some((arg) => arg.includes("nexus-fails")) ? 3 : 0);
+  else {
+    const [program, ...args] = command.map(remap);
+    const child = spawn(program, args, { cwd, stdio: "inherit" });
+    process.on("SIGTERM", () => { child.kill("SIGKILL"); process.exit(143); });
+    child.on("exit", (code) => process.exit(code ?? 1));
+  }
 } else {
   const replies = JSON.parse(readFileSync(${JSON.stringify(join(bin, "replies.json"))}, "utf8"));
   let reply = {};
@@ -209,7 +216,9 @@ test("the ingress answers a request target that is no URL path with 400, also on
 });
 
 test("a boot clears the pid files, starts the relay and ensures the services; a later spawn only gives new URLs; a probe restart restarts them; a failed supervisor is retried; an ad hoc service starts", async (t) => {
-  const docker = await fakeDocker(t, { images: { stdout: "nexus-test\n" } });
+  // Only the image is there. A reply to every `images` would also list it as a checkpoint, which the delete at the
+  // end cannot inspect, so a failure before the container is listed would show as that delete's instead.
+  const docker = await fakeDocker(t, { "images -q --filter": { stdout: "nexus-test\n" } });
   // The relay and the service loops run on this host, under the container's directory.
   t.after(() => execFileAsync("pkill", ["-f", join(docker.root, "pi-sandbox")]).catch(() => undefined));
   t.after(() => rm(join(tmpdir(), "nexus-docker-services", pylon), { recursive: true, force: true }));
