@@ -36,7 +36,7 @@ function fixture(t: import("node:test").TestContext, setting: PipelineSetting | 
     stored: async () => ({ files: [], leftOut: [], bundle: null, ...claudePromptPrefix === null ? {} : { claudePromptPrefix } }),
     frozen: async () => ({ files: [], bundle: null, claudePromptPrefix }),
   };
-  const services = threadServices({ registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), setups, queue: true, planning: null });
+  const services = threadServices({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), setups, queue: true, planning: null });
   const queue = services.api.queue!;
   const items = services.api.pipeline!;
   t.after(() => services.close());

@@ -79,7 +79,7 @@ export interface LoopOptions {
   /** Mints a short-lived read-only GitHub App installation token for cloning private repositories during template builds. */
   githubAppToken?: (() => Promise<string>) | undefined;
   /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
-  guide?: string | undefined;
+  guide: string | undefined;
   log?: (message: string) => void;
 }
 

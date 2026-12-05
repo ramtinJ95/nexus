@@ -870,7 +870,7 @@ Once, after the change that ships shepherdr merges, on the Mac:
 "guideFile": "/etc/nexus/pylon-guide.md"
 ```
 
-`nexus-control` reads the file on startup, so an edit to it needs a `nexus-control` restart, and it refuses to start when the file holds no text. Without `guideFile`, PYLON.md keeps the built-in section for now. The key is one-way, because the control plane refuses a `control.json` key it does not know. Deploy a release that supports `guideFile` first, then add it and restart `nexus-control`. Remove it before a rollback to a release from before it, or `nexus-control` refuses to start.
+The file replaces the whole section, heading included, so open it with its own `## ` heading. Without one, its text runs on inside PYLON.md's `## Logins` section. `nexus-control` reads the file on startup, so an edit to it needs a `nexus-control` restart, and it refuses to start when the file holds no text. Without `guideFile`, PYLON.md keeps the built-in section for now. The key is one-way, because the control plane refuses a `control.json` key it does not know. Deploy a release that supports `guideFile` first, then add it and restart `nexus-control`. Remove it before a rollback to a release from before it, or `nexus-control` refuses to start.
 
 ## Git identity and editable projects
 

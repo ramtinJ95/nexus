@@ -191,7 +191,7 @@ export function judgmentPass(options: {
   /** On a shared install, what puts the owner's bundle on the node a pylon moves to. */
   owners?: BundleDelivery | null;
   /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
-  guide?: string | undefined;
+  guide: string | undefined;
   log?: (message: string) => void;
   now?: () => number;
 }) {
