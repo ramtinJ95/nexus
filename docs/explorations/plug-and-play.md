@@ -2,7 +2,7 @@
 
 This page plans how Nexus becomes a product that another person installs and runs with their own agents. It covers three things. The operator's own choices become configuration. A new agent, such as the Antigravity CLI on Gemini 4 Neon, is added as a definition and can be a thread's worker. A stranger reaches a first reply from a tagged release.
 
-Written on 2026-12-05 against Nexus at `3c30b165`. Nothing on this page is built. It is a plan of 35 pull requests in landing order, each with its own check.
+Written on 2026-12-05 against Nexus at `3c30b165`. Nothing on this page is built. It is a plan of 36 pull requests in landing order, each with its own check.
 
 Three reviewers attacked the first draft the same day and ran probes against the code and against `agy`. They found 16 faults. This version folds in all 16, and [Interrogation on 2026-12-05](#interrogation-on-2026-12-05) says where each one landed.
 
@@ -22,6 +22,12 @@ The person made six more calls after reading the first draft.
 - `claude` becomes `worker` on the wire and in the registry, once, before the first tag (W8).
 - The ACP bridge allows every permission request an agent makes (W4).
 - A builder runs at the effort its owner synced when its seat names none. Reviewers stay at `high` (R3).
+
+The person made three more calls after W0 ran.
+
+- Antigravity signs in with the person's Google subscription login, not a Gemini API key.
+- The login follows the exact pattern of the Claude and ChatGPT logins (H8). The control plane holds the login and refreshes it. It hands the current access token to every probe. A pylon sees a placeholder. A boot script writes `agy`'s token file with the placeholder as the access token, no refresh token and an expiry in 2100. The host swaps the placeholder in request headers toward the grant's hosts. The real login never enters a pylon.
+- The control plane signs in and refreshes with `agy`'s own OAuth client, as Nexus does for ChatGPT with Codex's client. The operator chose this knowing that it is open whether Google's terms allow that client outside `agy`. The client ID and the client secret are not in the repository. `control.json` takes a new key, `antigravityClientFile`, which names a file with mode `600` that holds both. The operator reads them from their own `agy` binary.
 
 ## What the code says today
 
@@ -207,6 +213,8 @@ The interrogation ran `agy acp` and found three behaviours that an echo test wou
 
 **The model is set after the session exists.** `agy acp` has no `--model`. The bridge calls `session/set_model` after `session/new` or `session/load` when the worker names a model. It checks the model against the session's `availableModels` first, and fails the start with that list when the model is not in it.
 
+**A session without models is a failed sign-in.** In W0, with a token that Google refuses, `session/new` answers without `models`. The prompt that follows answers `end_turn` after 51 ms, with an error text as its reply. So the bridge fails the start when `session/new` answers without `models`, and reports no turn.
+
 ### Why ACP, and what the spike showed
 
 The Antigravity CLI is installed on the machine this page was written on. `agy` was 1.5.20 at the first spike and 1.5.25 at the interrogation. Three observations decided the transport.
@@ -287,7 +295,8 @@ The riskiest unknown goes first, beside the baseline that every later check comp
 | H4 | Logins come from definitions | H1 | |
 | H5 | Harness IDs are open strings on the wire | H1 | |
 | H6 | `harnesses` in `control.json` | H2, H4, H5 | yes |
-| H7 | Antigravity as a built-in definition, sessions only | H6, W0 | |
+| H7 | Antigravity as a built-in definition, sessions only | H6, H8, W0 | |
+| H8 | Sign in with Google for Antigravity, held outside the pylon | H4, W0 | yes |
 | W1 | `WorkerEntry` | none | |
 | W2 | The worker row names its harness | W1, H1 | |
 | W3 | The probe's driver interface, with `terminal` behind it | W2 | |
@@ -305,13 +314,13 @@ The riskiest unknown goes first, beside the baseline that every later check comp
 
 W0, R0, S1, S2, S3, S7, R4, W1, I1 and I4 branch from trunk. Expect two rebases among them. R4, I1 and S7 each edit `configSchema` in `src/control/main.ts`, and S1 and S2 both edit `docs/cli.md`. H1 and W3 both edit `src/probe/guest/launchers.ts` and `src/probe/guest/sessions.ts`, so W3 waits for H1 through W2.
 
-The merge policy's own holds still apply, whatever the "Person" column says. A change under `images/`, to `src/control/schema.ts`, or to logins, secrets or egress holds for the person. A check of the first draft against the policy put R1, S3, S4, W2, H1, H2, H4, W4, I1 and I4 in that set. That check has not run on this version. S5 came from S4, S6 from R3, S7 from I4, and H5 and H6 from the first draft's H5. Treat each of those five as held until the check runs again. A registry migration cannot be rolled back past, so W2 and W8 are one-way.
+The merge policy's own holds still apply, whatever the "Person" column says. A change under `images/`, to `src/control/schema.ts`, or to logins, secrets or egress holds for the person. H8 changes logins, secrets and egress, so it holds for the person. A check of the first draft against the policy put R1, S3, S4, W2, H1, H2, H4, W4, I1 and I4 in that set. That check has not run on this version. S5 came from S4, S6 from R3, S7 from I4, and H5 and H6 from the first draft's H5. Treat each of those five as held until the check runs again. A registry migration cannot be rolled back past, so W2 and W8 are one-way.
 
 `src/contracts.snapshot.json` pins which reserved cases each file can hold for. It does not pin the wire. A pull request that adds a file under `images/` or `src/` updates it with `NEXUS_UPDATE_CONTRACTS=1`.
 
 ### Configuration keys are one-way
 
-`configSchema` is strict, so a control plane refuses to start on a `control.json` that holds a key it does not know. Six pull requests add a key.
+`configSchema` is strict, so a control plane refuses to start on a `control.json` that holds a key it does not know. Seven pull requests add a key.
 
 | Key | Added by |
 | --- | --- |
@@ -320,6 +329,7 @@ The merge policy's own holds still apply, whatever the "Person" column says. A c
 | `claudeManagedSettingsFile` | R3 |
 | `imagePins` | R4 |
 | `harnesses` | H6 |
+| `antigravityClientFile` | H8 |
 | `releaseRepository` | I1 |
 
 Set a key only after its pull request is deployed. Remove the key before a rollback past that pull request, or the control plane will not start.
@@ -346,6 +356,7 @@ A perf check names a number only where the pull request touches a timed path. Me
 - [ ] Live: VM host. It passes when the tool turn ends with `stopReason: "end_turn"`, the egress log shows no refused host, the loaded session recalls the first turn, and a turn runs on a model that `session/set_model` set.
 - [ ] Perf: record the `initialize` latency and the time to the first `agent_message_chunk`. The laptop measured 154 ms and 4.5 s. A spike records and does not fail on a number.
 - [ ] If it fails: stop W4 to W9 and bring the README to the person. H7 does not need ACP.
+- [ ] Ran on 2026-12-05 with the person's Google login instead of an API key. It passed its Live box. The record is `interrogate/acp-worker/README.md`.
 
 ### R0: launch-plan snapshots
 
@@ -561,13 +572,28 @@ The first draft's live check for `harnesses` could not have passed. `sessionHarn
 
 ### H7: Antigravity as a built-in definition, sessions only
 
-- [ ] Depends on: H6, W0.
+- [ ] Depends on: H6, H8, W0.
 - [ ] Files: `src/protocol/harnesses.ts` for one entry, `images/pylon/pins.json`, `src/protocol/images.ts` (the pins schema is strict, so a new pin needs a line there), `docs/cli.md`, `docs/data-model.md`, snapshots.
-- [ ] Change: add the `antigravity` definition with W0's install artifact, grant and hosts.
+- [ ] Change: add the `antigravity` definition with W0's install artifact, the `antigravity` sign-in that H8 built, its grant and its hosts.
 - [ ] Result: `nexus session open <thread> --harness antigravity` runs `agy` in the pylon.
 - [ ] Unit: `npm test`. `git diff --stat` lists only the files above.
-- [ ] Live: VM host. The session signs in from the grant, and the dashboard shows it working and idle.
+- [ ] Live: VM host. The session signs in through the placeholder. The pylon's token file holds the placeholder and no refresh token. The dashboard shows the session working and idle.
 - [ ] Perf: none.
+
+### H8: Sign in with Google for Antigravity, held outside the pylon
+
+- [ ] Depends on: H4, W0.
+- [ ] Files: `src/control/antigravity-login.ts`, new. `src/control/chatgpt-token.ts`, which hands a held login's token to every probe and takes a second login. `src/protocol/secret-grants.ts`, `src/contract/logins.ts`, `src/control/login-flows.ts`, `src/control/api/login-routes.ts`, `src/cli/commands/logins.ts`, `src/probe/guest/launchers.ts` for the boot script, `src/control/main.ts` (`configSchema`), `src/control/doctor.ts`, `src/deploy/credentials.ts` (`heldNames`), `deploy/control.example.json`, `docs/cli.md`, `deploy/README.md`.
+- [ ] Change, client: `control.json` takes `antigravityClientFile`. It names a file with mode `600` that holds the client ID and the client secret of `agy`'s own OAuth client, which ship in its public binary. Neither is in the repository. `deploy/README.md` says how the operator reads both from their `agy`. Without the key, `nexus login antigravity` refuses and names the key.
+- [ ] Change, sign-in: `nexus login antigravity` prints Google's sign-in link with a PKCE challenge. The person opens it, signs in, and pastes the code from the callback page. The control plane exchanges the code and stores the login in a file of its own, with mode `600`.
+- [ ] Change, refresh and handoff: the control plane refreshes the login with ten minutes left and hands the access token to every probe, under the grant `NEXUS_ANTIGRAVITY_TOKEN`. The grant's hosts are `daily-cloudcode-pa.googleapis.com`, `aicode.googleapis.com`, `www.googleapis.com` and `play.googleapis.com`. A refresh that Google refuses for good marks the login signed out, and `nexus doctor` says so.
+- [ ] Change, pylon: a boot script writes `~/.gemini/antigravity-cli/antigravity-oauth-token` with mode `600`. It holds the placeholder as the access token, the token type, an expiry in 2100 and `auth_method`, and no refresh token. So `agy` never refreshes.
+- [ ] Change, limits: a solo install only. A shared install refuses the login and says why.
+- [ ] Result: the Google login never enters a pylon, and `agy` in a pylon reaches Google through the placeholder.
+- [ ] Unit: the link's parameters. The exchange and the refresh against a stand-in for the token endpoint. A refresh refused for good signs the login out and is not tried again. No error and no log line holds a token or the endpoint's answer. The boot script's file, key by key. A probe that starts after a refresh gets the current token.
+- [ ] Live: VM host. Set `antigravityClientFile` after the deploy. Sign in with `nexus login antigravity`. Grant `NEXUS_ANTIGRAVITY_TOKEN` to the spike's project. In its pylon, run the boot script, then `agy models` and one ACP turn. It passes when the token file holds the placeholder, `agy models` lists the models, the turn ends with `end_turn`, and a turn that starts after the next refresh ends the same way.
+- [ ] Perf: none.
+- [ ] Known gaps: what a turn does when the token changes during it is unread. A refresh token's life was watched for six hours only. A new `agy` release may change the client. Whether Google's terms allow this client outside `agy` is open, and the operator chose it.
 
 ## Phase W: workers
 
@@ -756,16 +782,18 @@ Three reviewers each tried to break the first draft. Their probes are in three w
 
 ## What this page could not check
 
-- Whether `agy acp` signs in and reaches its hosts inside a pylon, where a secret is a placeholder that the host swaps. W0 checks it.
-- Whether a Gemini API key reaches the Neon models, or only a Google login does. A login would need a sign-in flow in code, as ChatGPT has.
-- Whether `session/set_model` takes effect. The interrogation did not prove that a turn ran on the model that was set. W0 and W9 check it.
+- Whether the host's swap puts the real access token into `agy`'s requests, with the real login held outside the pylon. H8's Live box checks it.
+- What a turn does when the real access token changes during the turn.
+- The exchange of a sign-in code by the control plane, which the spike inferred from the link and from standard OAuth and did not run.
+- Whether a refresh token survives for weeks, past the six hours for which the spike watched one.
+- Whether `session/set_model` takes effect for every model. W0 settled it for one model, `claude-sonnet-5-5-low`. W9 checks it on a Neon model.
 - Whether the early `end_turn` on an overlapping prompt is intended. It was seen on `agy` 1.5.25 only. The bridge's one-prompt rule holds either way.
 - How Antigravity reports a usage limit, and whether a worker can resume after one.
 - Whether a person can watch an ACP worker's session from a terminal. `agy --conversation <id>` may show it.
 - Whether Codex or pi can use the `acp` driver. The installed `codex` offers `app-server` and `pi` offers `--mode rpc`, and neither help text names ACP.
 - That a shared install's `--message` starts the Nexus agent. The Roles table assumes it, and R0 records it.
 - The interrogation's citations that this page did not read again: `src/control/review.ts:1319`, `src/control/gate.ts:191`, `src/control/planning.ts:178` and `src/control/pipeline.ts:177`.
-- Which pull requests the merge policy holds, on this version's list of 35.
+- Which pull requests the merge policy holds, on this version's list of 36.
 - The surveys' counts: 10 configuration places, 7 parsers, 22 files for Codex, and the 13 steps of today's install. Each came from one read of the code and was not counted twice.
 - The line numbers that S1 and S3 cite from a survey.
 - Every perf baseline. None is measured yet.
