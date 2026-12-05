@@ -762,7 +762,7 @@ test("a recipe change between build request and dispatch names the external mani
   const releaseFailed = s.registry.images.imageOperation();
   assert.ok(releaseFailed?.state === "failed");
   assert.match(releaseFailed.reason, /recipe changed since the build was asked for/);
-  assert.match(releaseFailed.reason, new RegExp(`another release, whose recipe is ${imageIdOf(nextRecipe)}`));
+  assert.ok(releaseFailed.reason.includes(`to ${imageIdOf(nextRecipe)} (the control plane may run another release, or control.json's imagePins changed)`), releaseFailed.reason);
   assert.doesNotMatch(releaseFailed.reason, /agentSetupFile|external manifest/);
 
   // With agentSetupFile: external manifest changed between request and dispatch.

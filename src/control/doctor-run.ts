@@ -8,7 +8,7 @@ import type { TailnetNodeId } from "../ids.ts";
 import type { LoginState } from "./harness/credentials.ts";
 import { singleFlight } from "../single-flight.ts";
 import type { BackupStatusRead } from "./backup-status.ts";
-import { doctorReport, type CertificateFact } from "./doctor.ts";
+import { doctorReport, type CertificateFact, type DoctorFacts } from "./doctor.ts";
 import { checkKey, statuses, type Check, type DoctorReport, type HealthChange } from "./doctor-model.ts";
 import { observedPylon } from "./observed.ts";
 import { bootSecrets } from "./project.ts";
@@ -35,6 +35,7 @@ export interface DoctorSources {
   /** How late the event loop ran lately, as its watch says. */
   loop(): LoopLate;
   startedAt: number;
+  pins: DoctorFacts["pins"];
   clock?: () => number;
 }
 
@@ -65,7 +66,7 @@ export async function runDoctor(s: DoctorSources): Promise<DoctorReport> {
     nodes: records.map((record) => nodeSummary(s.registry, record)),
     release: releaseView(s.registry, s.self, now),
     controlNode: s.registry.nodes.nodeByTailnetId(s.self)?.name ?? null,
-    loop: s.loop(), backup, login, certificate, github, tailnet,
+    loop: s.loop(), backup, login, certificate, github, tailnet, pins: s.pins,
     tokenProjects: s.registry.projects.projects().filter((p) => bootSecrets(p).some((grant) => grant.name === chatgptTokenGrant.name)).map((p) => p.id),
     // A pylon its node does not list has no disk to keep, as one whose disk was deleted before disks waited for their usage.
     keptArchives: s.registry.threads.keptArchives().filter((t) => {

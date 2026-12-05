@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { buildPinsSchema, imageIdOf, pinsSchema, type ImageRecipe } from "./images.ts";
+import { buildPinsSchema, imageIdOf, pinGroups, pinsSchema, type ImageRecipe } from "./images.ts";
 
 const recipe: ImageRecipe = {
   files: [{ path: "Dockerfile", mode: 0o644, content: "FROM debian" }, { path: "gondolin.json", mode: 0o644, content: "{}" }],
@@ -41,4 +41,9 @@ test("a build needs Codex's version and both its tarballs' digests, and an image
   }
   const { go: _g, goSha256: _gs, task: _t, taskSha256: _ts, pnpm: _p, ...beforeToolchains } = pins;
   assert.ok(pinsSchema.safeParse(beforeToolchains).success, "an image's manifest from before Go/task/pnpm were pinned");
+});
+
+test("every pin a build takes is in exactly one tool's group, so imagePins can override it", () => {
+  const grouped: string[] = Object.values(pinGroups).flat();
+  assert.deepEqual(grouped.toSorted(), Object.keys(buildPinsSchema.shape).toSorted());
 });
