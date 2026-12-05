@@ -284,7 +284,7 @@ const shown = (type: string): Parse => (r, at) => [record(type, r, at)];
 const records = table<Parse>({
   ...hidden("api-request", "api-request-blob", "api-request-shape", "mode", "permission-mode", "atis-latch", "last-prompt", "file-history-snapshot", "file-history-delta", "ai-title", "cost-state",
     "custom-title", "tag", "relocated", "agent-name", "agent-color", "agent-setting", "isolation-latch", "dev-mods", "memory-mode", "worktree-state",
-    "frame-link", "history-suppression", "bridge-session"),
+    "frame-link", "history-suppression", "bridge-session", "api-request-route", "tools-used", "data-flow-records"),
   user: userRecord,
   assistant: assistantRecord,
   system: (r, at, where) => {
