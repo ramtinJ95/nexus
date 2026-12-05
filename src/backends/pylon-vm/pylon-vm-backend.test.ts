@@ -303,10 +303,10 @@ test("pi's ChatGPT sign-in merges the placeholder into auth.json, keeping every 
   await writeFile(file, JSON.stringify({ anthropic, openai: { type: "api_key", key: "sk-own" } }), { mode: 0o644 });
   run = signIn({ NEXUS_CHATGPT_TOKEN: "GONDOLIN_SECRET_placeholder" });
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stdout, "pi: signed in to ChatGPT as its openai provider\n");
+  assert.equal(run.stdout, "pi: signed in to ChatGPT as its openai provider\npi: trusts the checkout\n");
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { anthropic, openai });
   assert.equal((await stat(file)).mode & 0o777, 0o600);
-  assert.deepEqual(await readdir(join(home, ".pi", "agent")), ["auth.json"]);
+  assert.deepEqual((await readdir(join(home, ".pi", "agent"))).sort(), ["auth.json", "trust.json"]);
 
   await writeFile(file, "{ not json");
   assert.equal(signIn({ NEXUS_CHATGPT_TOKEN: "GONDOLIN_SECRET_placeholder" }).status, 1);
