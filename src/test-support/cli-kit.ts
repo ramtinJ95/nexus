@@ -38,6 +38,7 @@ import { claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { Readable, Writable } from "node:stream";
 import { main } from "../cli/main.ts";
 import type { Io } from "../cli/kit.ts";
+import type { HarnessDefinition } from "../protocol/harnesses.ts";
 
 export const cli = fileURLToPath(new URL("../cli/nexus.ts", import.meta.url));
 
@@ -147,7 +148,7 @@ export async function socksProxy(t: TestContext, reply: number | "close" = 0, po
 export const branchTips: Readonly<Record<string, string>> = { main: "a".repeat(40), multiplayer: "c".repeat(40) };
 export const forkTips: Readonly<Record<string, string>> = { main: "d".repeat(40) };
 
-export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins } = {}) {
+export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; harnessDefinitions?: Readonly<Record<string, HarnessDefinition>> } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cli-"));
   const certificate = setupOptions.https === true ? await testCertificate(dir, apiName) : null;
   /** What the node's probe answers a guest command with. Tests replace it. */
@@ -175,6 +176,7 @@ export async function setup(t: TestContext, setupOptions: { queue?: boolean; htt
     ...setupOptions.people === undefined ? {} : { people: setupOptions.people },
     ...setupOptions.logins === undefined ? {} : { logins: setupOptions.logins },
     ...setupOptions.githubLogins === undefined ? {} : { githubLogins: setupOptions.githubLogins },
+    ...setupOptions.harnessDefinitions === undefined ? {} : { harnessDefinitions: setupOptions.harnessDefinitions },
     deployment: {
       self: "nFIREBAT" as TailnetNodeId, deployers: new Set([laptop]), keys: {}, resolveMain: async (branch, remote) => (remote === defaultReleaseRepository ? branchTips : forkTips)[branch]!,
       ...setupOptions.releaseBranch === undefined ? {} : { releaseBranch: setupOptions.releaseBranch },
