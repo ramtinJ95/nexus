@@ -409,16 +409,15 @@ async function launch(
 		if (!preserveScratch) await rm(tmpdir, { recursive: true, force: true });
 		await privateDirectory(tmpdir);
 		// Prefer a pre-warmed standby daemon (Node + Gondolin already imported); fall back cleanly to cold spawn.
-		let child = warmDaemons?.take({ dir, tmpdir, spec, env: baseEnv }) ?? null;
+		let child = warmDaemons?.take({ dir, spec, env: baseEnv }) ?? null;
 		let failure: Error | undefined;
 		if (child === null) {
-			const env: NodeJS.ProcessEnv = { ...baseEnv, TMPDIR: tmpdir };
 			const fd = openSync(instanceFiles(dir).log, "a", 0o600);
 			// The spec carries secret values, so it goes over a pipe and never through the environment or a file.
 			child = spawn(process.execPath, [daemonPath, dir], {
 				detached: true,
 				stdio: ["pipe", fd, fd],
-				env,
+				env: baseEnv,
 			});
 			closeSync(fd);
 			child.stdin!.on("error", (error) => {

@@ -46,7 +46,7 @@ test("warm daemon pool pre-warms daemon.ts, adopts in <50ms with stamped control
 		publicUrls: {},
 		hostBridge: null,
 	};
-	assert.equal(pool.take({ dir: "/nonexistent", tmpdir: "/tmp", spec: emptySpec, env: {} }), null);
+	assert.equal(pool.take({ dir: "/nonexistent", spec: emptySpec, env: {} }), null);
 	await waitFor(() => pool.stats().ready === 1);
 	assert.deepEqual(pool.stats(), { ready: 1, starting: 0 });
 
@@ -77,7 +77,7 @@ test("warm daemon pool pre-warms daemon.ts, adopts in <50ms with stamped control
 	await waitFor(() => pool.stats().ready === 1);
 
 	// Taking a standby daemon directly and closing stdin without writing causes it to exit cleanly on EOF.
-	const standby = pool.take({ dir: "/nonexistent", tmpdir: "/tmp", spec: emptySpec, env: {} });
+	const standby = pool.take({ dir: "/nonexistent", spec: emptySpec, env: {} });
 	assert.ok(standby?.pid);
 	await waitFor(() => !pidAlive(standby.pid!));
 
