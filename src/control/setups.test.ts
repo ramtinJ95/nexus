@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { bundleIdOf } from "../setup-bundle.ts";
 import type { Person } from "../ids.ts";
 import type { SetupBundle } from "../contract/setup.ts";
 import { tempDir } from "../test-support/kit.ts";
+import { personJsonPath } from "./person-files.ts";
 import { keyedReadWriteLock, setupStore } from "./setups.ts";
 
 const dir = await tempDir("nexus-setups-");
@@ -42,8 +44,8 @@ test("a failed write lets the next waiter run", async () => {
 
 /** A bundle of `mib` MiB that compresses poorly, as built plugins do. */
 const bigBundle = (mib: number): SetupBundle => ({
-  plugins: [], skills: ["big"],
-  files: Array.from({ length: mib }, (_, i) => ({ path: `skills/big/part-${i}.txt`, content: randomBytes(768 * 1024).toString("base64") })),
+  plugins: [], skills: { "claude-code": ["big"] },
+  files: Array.from({ length: mib }, (_, i) => ({ path: `skills/claude-code/big/part-${i}.txt`, content: randomBytes(768 * 1024).toString("base64") })),
 });
 
 /** The longest the event loop went without running a timer while `work` ran, in ms. */
@@ -71,19 +73,19 @@ test("a put of a bundle of several MiB is compressed off the event loop, and its
   const syncMs = performance.now() - started;
   const stall = await longestStall(() => store.putBundle(alice, bundle, id));
   assert.ok(stall < syncMs / 2, `the event loop stalled ${stall.toFixed(1)} ms, and compressing on it takes ${syncMs.toFixed(1)} ms`);
-  await store.sync(alice, { files: [], leftOut: [], bundle: { id, plugins: [], skills: ["big"], leftOut: [], bytes: 0, sha256: "0".repeat(64) } }, 0);
+  await store.sync(alice, { files: [], leftOut: [], bundle: { id, plugins: [], skills: { "claude-code": ["big"] }, leftOut: [], bytes: 0, sha256: "0".repeat(64) } }, 0);
   const frozen = await store.frozen(alice);
   assert.deepEqual(frozen.bundle, { id, sha256: "0".repeat(64) }, "a start's read holds the bundle's ID and sha256, not its archive");
   const archive = await store.bundleArchive(alice, id);
   assert.deepEqual(JSON.parse(gunzipSync(archive!).toString("utf8")).files.length, 6);
-  assert.deepEqual((await store.bundle(alice, id))?.bundle.skills, ["big"]);
+  assert.deepEqual((await store.bundle(alice, id))?.bundle.skills, { "claude-code": ["big"] });
 });
 
 test("a start's read during a sync sees the setup from before it or after it, never a mix, and the archive of a bundle a sync dropped reads as null", async () => {
   const store = setupStore(join(dir, randomUUID()));
-  const [b1, b2] = [{ plugins: [], skills: ["one"], files: [] }, { plugins: [], skills: ["two"], files: [] }];
+  const [b1, b2] = [{ plugins: [], skills: { "claude-code": ["one"] }, files: [] }, { plugins: [], skills: { "claude-code": ["two"] }, files: [] }];
   const [id1, id2] = [bundleIdOf(b1), bundleIdOf(b2)];
-  const ref = (id: typeof id1) => ({ id, plugins: [], skills: [], leftOut: [], bytes: 0, sha256: id.repeat(4) });
+  const ref = (id: typeof id1) => ({ id, plugins: [], skills: {}, leftOut: [], bytes: 0, sha256: id.repeat(4) });
   await store.putBundle(alice, b1, id1);
   await store.sync(alice, { files: [{ path: "a", content: "1" }], leftOut: [], bundle: ref(id1) }, 0);
   await store.putBundle(alice, b2, id2);
@@ -96,9 +98,9 @@ test("a start's read during a sync sees the setup from before it or after it, ne
 
 test("a put of a bundle a sync is dropping meanwhile waits for the sync and writes the archive again, so a sync naming it then is stored", async () => {
   const store = setupStore(join(dir, randomUUID()));
-  const [b1, b2] = [{ plugins: [], skills: ["one"], files: [] }, { plugins: [], skills: ["two"], files: [] }];
+  const [b1, b2] = [{ plugins: [], skills: { "claude-code": ["one"] }, files: [] }, { plugins: [], skills: { "claude-code": ["two"] }, files: [] }];
   const [id1, id2] = [bundleIdOf(b1), bundleIdOf(b2)];
-  const ref = (id: typeof id1) => ({ id, plugins: [], skills: [], leftOut: [], bytes: 0, sha256: id.repeat(4) });
+  const ref = (id: typeof id1) => ({ id, plugins: [], skills: {}, leftOut: [], bytes: 0, sha256: id.repeat(4) });
   await store.putBundle(alice, b1, id1);
   await store.sync(alice, { files: [], leftOut: [], bundle: ref(id1) }, 0);
   await store.putBundle(alice, b2, id2);
@@ -123,4 +125,15 @@ test("claudePromptPrefix persists on its own, stays when omitted, and clears onl
   await store.sync(op, { files: [], leftOut: [], bundle: null, claudePromptPrefix: null }, 3);
   assert.deepEqual(await store.stored(op), { files: [], leftOut: [], bundle: null });
   assert.deepEqual(await store.frozen(op), { files: [], bundle: null, claudePromptPrefix: null });
+});
+
+test("a bundle stored before 0.100.0, with Claude Code's skills as an array and Codex's as codexSkills, shows each under its harness", async () => {
+  const at = join(dir, randomUUID());
+  await mkdir(at, { recursive: true });
+  const id = bundleIdOf({ plugins: [], skills: { codex: ["grilling"] }, files: [] });
+  const old = { id, plugins: [], skills: ["tdd"], codexSkills: ["grilling"], leftOut: [], bytes: 7, sha256: "0".repeat(64) };
+  await writeFile(personJsonPath(at, alice), `${JSON.stringify({ files: {}, leftOut: [], bundle: old })}\n`);
+  assert.deepEqual((await setupStore(at).stored(alice)).bundle, { id, plugins: [], skills: { "claude-code": ["tdd"], codex: ["grilling"] }, leftOut: [], bytes: 7 });
+  await writeFile(personJsonPath(at, alice), `${JSON.stringify({ files: {}, leftOut: [], bundle: { ...old, skills: [], codexSkills: undefined } })}\n`);
+  assert.deepEqual((await setupStore(at).stored(alice)).bundle?.skills, {});
 });
