@@ -25,7 +25,7 @@ import { apiIdleMs } from "../contract/route.ts";
 import { whenRunning, type Api } from "./kit.ts";
 import { allCommands, commandModules, commandNames, sections } from "./commands/index.ts";
 import { version } from "../version.ts";
-import { sessionHarnessSchema } from "../protocol/agent-kinds.ts";
+import { harnessIds } from "../protocol/harnesses.ts";
 import { cli, node, phone, apiName, project, withHealth, listening, socksProxy, setup, versioned, bare } from "../test-support/cli-kit.ts";
 
 const commands = await allCommands();
@@ -117,7 +117,7 @@ test("the command manifest names each module's commands as it exports them, once
   assert.equal(new Set(listed).size, listed.length, "no two modules share a name");
   assert.deepEqual([...commandNames].sort(), listed.sort(), "nexus --help lists every command");
   assert.deepEqual(Object.keys(commands), commandNames);
-  assert.ok(commands["session open"]!.help[0]!.includes(`--harness ${sessionHarnessSchema.options.join("|")}]`), "session open's help names each harness the API takes");
+  assert.ok(commands["session open"]!.help[0]!.includes(`--harness ${harnessIds.join("|")}]`), "session open's help names each harness the API takes");
 });
 
 test("nexus --version and a command load no other command's module, and none loads zod, ws or the contract's parsers", async () => {

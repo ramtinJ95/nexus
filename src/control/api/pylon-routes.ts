@@ -10,7 +10,7 @@ import { anyAllowed, type Caller } from "./access.ts";
 import { Refusal } from "../refusal.ts";
 import type { LoginStore } from "../logins.ts";
 import { ownerGrants } from "../../protocol/secret-grants.ts";
-import { harnesses, type SessionHarness } from "../../protocol/harnesses.ts";
+import { harnesses, isHarness, unknownHarness, type SessionHarness } from "../../protocol/harnesses.ts";
 import { pylonRoutes as routes, type ImageSource, type OpenedSession } from "../../contract/pylon.ts";
 import { changesBaseSchema, checkoutPath, diffPaths, imageSourceSchema, previewSchema, sessionSchema } from "../../contract/pylon-parse.ts";
 
@@ -123,6 +123,7 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins }: { previewPort
    */
   async function openSession(t: Thread, body: unknown): Promise<OpenedSession> {
     const { harness, title = harness } = parse(sessionSchema, body);
+    if (!isHarness(harness)) throw new HttpError(400, unknownHarness(harness));
     await refuseUnsigned(t, harness);
     const { terminal } = await pylonCommand(t, { kind: "open-session", harness, title });
     return { terminal, harness, title };

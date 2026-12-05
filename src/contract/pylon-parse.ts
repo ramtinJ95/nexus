@@ -2,13 +2,13 @@
 import { z } from "zod";
 import { pathsFit } from "../checkout-files.ts";
 import { maxRecordBytes } from "../control/claude-transcript.ts";
-import { sessionHarnessSchema } from "../protocol/agent-kinds.ts";
+import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { reservedPorts } from "../protocol/ports.ts";
 import { changesBases, type ImageSource, type SessionRequest } from "./pylon.ts";
 
 export const previewSchema = z.strictObject({ port: z.int().min(1).max(65535).refine((port) => !reservedPorts.has(port), "is Nexus's own") }) satisfies z.ZodType<unknown, { port: number }>;
 export const sessionSchema = z.strictObject({
-  harness: sessionHarnessSchema.default("claude-code"),
+  harness: harnessIdSchema.default("claude-code"),
   title: z.string().trim().min(1).max(80).optional(),
 }) satisfies z.ZodType<unknown, SessionRequest>;
 

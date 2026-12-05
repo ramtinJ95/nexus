@@ -1168,13 +1168,14 @@ test("a sessions file is read as the sessions it records, without its models or 
   const { harnessSessionId: _, ...noSessionId } = shell;
   const bad: unknown[] = [
     null, [], { ...file, version: 3 }, { ...file, recordedAt: "" }, { ...file, sessions: null }, { ...file, failed: undefined },
-    { ...file, sessions: [{ ...shell, harness: "nosuchagent" }] }, { ...file, sessions: [{ ...shell, title: "" }] }, { ...file, sessions: [{ ...shell, cwd: 1 }] }, { ...file, sessions: [{ ...shell, terminal: undefined }] },
+    { ...file, sessions: [{ ...shell, harness: "Shell" }] }, { ...file, sessions: [{ ...shell, title: "" }] }, { ...file, sessions: [{ ...shell, cwd: 1 }] }, { ...file, sessions: [{ ...shell, terminal: undefined }] },
     { ...file, sessions: [{ ...claude, model: "" }] }, { ...file, sessions: [{ ...shell, harnessSessionId: "" }] }, { ...file, sessions: [null] },
-    { ...file, sessions: [{ ...shell, harness: "toString" }] }, { ...file, sessions: [{ ...shell, harness: "constructor" }] },
+    { ...file, sessions: [{ ...shell, harness: "toString" }] }, { ...file, sessions: [{ ...shell, harness: "" }] },
     { ...file, failed: [{ ...failed, inTerminal: "no" }] }, { ...file, failed: [{ ...failed, message: "" }] }, { ...file, failed: [{ ...failed, record: null }] },
   ];
   for (const value of bad) assert.throws(() => pausedSessionsIn(JSON.stringify(value)), Error, JSON.stringify(value));
   assert.deepEqual(pausedSessionsIn(JSON.stringify({ ...file, sessions: [noSessionId], failed: [] })), [{ id: "t2", terminal: "t2", harness: "shell", title: "sh", harnessSessionId: null }], "a missing session ID reads as none");
+  assert.deepEqual(pausedSessionsIn(JSON.stringify({ ...file, sessions: [claude, { ...shell, harness: "node-repl" }], failed: [] })).map((s) => s.harness), ["claude-code", "node-repl"], "a harness this build has no definition of reads as it is");
 });
 
 test("a sessions file a probe of contract 1 wrote under herdrPane and inPane is read as its sessions, and the wake's record writes version 2", async () => {
@@ -1199,6 +1200,30 @@ test("a sessions file a probe of contract 1 wrote under herdrPane and inPane is 
   assert.equal(file.version, 2);
   assert.deepEqual(file.sessions.map((r) => [r["title"], typeof r["terminal"], "herdrPane" in r]), [["sh", "string", false], ["plan", "string", false], ["notes", "string", false]]);
   assert.deepEqual(file.failed, []);
+});
+
+test("a wake starts no recorded session of a harness this pylon has no definition of, and lists it as failed under its own harness", async () => {
+  const core = fakeCore();
+  // The shell Core gave in place of the agent in its kept terminal, which is no session of its own.
+  core.add({ argv: ["/bin/bash"], keep: true, labels: { "nexus.title": "repl", "nexus.harness": "node-repl" }, foreground: { argv: ["/bin/bash"], cwd: "/home/user", name: "bash" } });
+  const repl = { terminal: core.terminals[0]!.address, harness: "node-repl", title: "repl", cwd: "/home/user", harnessSessionId: null };
+  const shell = { terminal: "t9", harness: "shell", title: "sh", cwd: "/home/user", harnessSessionId: null };
+  const guest = pylon(core, { file: JSON.stringify({ version: 2, recordedAt: "2027-01-01T00:00:00Z", sessions: [shell, repl], failed: [] }) });
+  const why = 'this pylon has no definition of harness "node-repl", so its wake does not start the session';
+  for (const wake of ["first", "second"]) {
+    const outcomes = await relaunchSessions(guest, unlocked);
+    assert.deepEqual(outcomes.map((o) => [o.record.title, o.result, o.result === "failed" ? o.message : null]), [["sh", wake === "first" ? "relaunched" : "present", null], ["repl", "failed", why]], `${wake} wake`);
+    assert.equal(core.terminals.length, 1, `the ${wake} wake started only the shell`);
+    assert.deepEqual(lastFile(guest).failed, [{ record: repl, inTerminal: false, message: why }], `the ${wake} wake keeps the record as it was`);
+  }
+  const facts = await sessionFacts(guest);
+  assert.deepEqual(facts.map((f) => [f.state, f.harness, f.title]), [["running", "shell", "sh"], ["failed", "node-repl", "repl"]]);
+  assert.equal(new Set(facts.map((f) => f.id)).size, facts.length, "no two facts share an ID");
+
+  // Typed into that shell by a probe that had its definition, the agent runs on, and no wake removes it.
+  const running = core.add({ argv: ["/bin/bash"], keep: true, labels: { "nexus.title": "repl", "nexus.harness": "node-repl" }, foreground: { argv: ["node", "repl.js"], cwd: "/home/user", name: "node" } });
+  await relaunchSessions(guest, unlocked);
+  assert.ok(core.terminals.some((t) => t.address === running.address), "the wake left the running agent's terminal");
 });
 
 test("attached terminals are the core's viewers, which pgrep counts, and a count pgrep did not give rejects", async () => {

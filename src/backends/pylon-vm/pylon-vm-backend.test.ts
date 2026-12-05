@@ -924,6 +924,14 @@ test("sessions a probe of contract 1 kept beside the checkpoint under herdrPane 
   assert.deepEqual((await backend.list()).map((p) => [p.vm, field(p, "sessions")]), [["stopped", paused]]);
 });
 
+test("sessions beside a checkpoint list as they are when one names a harness this build has no definition of, and the node's list does not fail", async () => {
+  const { backend, instances } = await backendWith();
+  const dir = await leftInstance(instances, "pylon-unknown", "stopped");
+  const paused = [{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "sh" }, { id: "t2", terminal: "t2", harness: "node-repl", harnessSessionId: null, title: "repl" }];
+  await writeFile(join(dir, "nexus-checkpoint.json"), JSON.stringify({ checkpoint: "ckpt-unknown-1", sessions: paused }));
+  assert.deepEqual((await backend.list()).map((p) => [p.pylonId, p.vm, field(p, "sessions")]), [["pylon-unknown", "stopped", paused]]);
+});
+
 test("a pylon boots only from a template on this node that is a disk over its own image", async () => {
   const { backend, instances } = await backendWith();
   const missing = bootOf("pylon-tpl", { source: { kind: "template", template: "tpl-absent000000" } });

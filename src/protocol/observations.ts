@@ -5,8 +5,8 @@
  * domain types below. The control plane reads through `parseProbeEvent`, and the probe writes through `encodeProbeEvent`.
  */
 import { z } from "zod";
-import { sessionHarnessSchema } from "./agent-kinds.ts";
-import { harnesses, type SessionHarness } from "./harnesses.ts";
+import { harnessIdSchema } from "./agent-kinds.ts";
+import { harnesses, type HarnessId } from "./harnesses.ts";
 import { asSent, parse, parseJson, unchecked } from "../parse.ts";
 import type { ArtifactId, CheckpointId, ImageId, LiveHash, NodeName, PylonId } from "../ids.ts";
 import { pylonIdField, pylonIdSchema, sha256 } from "./fields.ts";
@@ -169,18 +169,18 @@ export type TerminalStatus = "working" | "idle" | "blocked" | "done" | "unknown"
  */
 export type SessionFact =
   | {
-    id: string; state: "running"; terminal: string; harness: SessionHarness; harnessSessionId: string | null; status: TerminalStatus;
+    id: string; state: "running"; terminal: string; harness: HarnessId; harnessSessionId: string | null; status: TerminalStatus;
     /**
      * The session's title: its terminal's `nexus.title` label, or for a terminal opened by hand its name or its
      * harness's label. A probe from before titles were reported sends none.
      */
     title?: string;
   }
-  | { id: string; state: "failed"; terminal: string | null; harness: SessionHarness; harnessSessionId: string | null; status: TerminalStatus; title: string; message: string };
+  | { id: string; state: "failed"; terminal: string | null; harness: HarnessId; harnessSessionId: string | null; status: TerminalStatus; title: string; message: string };
 /** What tells sessions apart. `title` is null where it is not known, as from a probe before titles were reported. */
-export interface SessionIdentity { harness: SessionHarness; harnessSessionId: string | null; title: string | null }
+export interface SessionIdentity { harness: HarnessId; harnessSessionId: string | null; title: string | null }
 const pausedSessionSchema = z.strictObject({
-  id: z.string(), terminal: z.string().nullable(), harness: sessionHarnessSchema, harnessSessionId: z.string().nullable(), title: z.string(),
+  id: z.string(), terminal: z.string().nullable(), harness: harnessIdSchema, harnessSessionId: z.string().nullable(), title: z.string(),
 });
 /** A session a stopped pylon's wake brings back, under the `id` it had while the pylon ran. */
 export type PausedSession = z.infer<typeof pausedSessionSchema>;

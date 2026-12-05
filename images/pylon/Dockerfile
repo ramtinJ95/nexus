@@ -168,11 +168,12 @@ ARG PNPM_VERSION
 RUN npm install --global "pnpm@${PNPM_VERSION}" \
  && npm cache clean --force
 
-# Claude Code and pi are the pins that move most, so they come after the downloads above, which a bump of
-# either then takes from Docker's cache.
-ARG CLAUDE_CODE_VERSION
-ARG PI_VERSION
-RUN npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+# Every harness definition's npm and archive install (src/protocol/harnesses.ts), which loadImageRecipe renders into
+# harness-install.sh with the pins. Claude Code and pi are the pins that move most, so they come after the downloads
+# above, which a bump of either then takes from Docker's cache.
+COPY harness-install.sh /tmp/harness-install.sh
+RUN sh /tmp/harness-install.sh \
+ && rm /tmp/harness-install.sh \
  && npm cache clean --force
 
 # COPY keeps each file's mode, which the recipe carries from git.

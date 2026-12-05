@@ -4,6 +4,7 @@
  * seed or a sign-in script, keyed by the same IDs. It loads no zod, so the CLI can name the harnesses.
  */
 import { chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
+import type { BuildPins } from "./images.ts";
 
 /** How a terminal session of a harness starts and resumes. */
 export interface HarnessSession {
@@ -26,6 +27,22 @@ export interface HarnessSession {
   prompt: boolean;
 }
 
+/**
+ * How the pylon image gets a harness's program. loadImageRecipe (image/recipe.ts) renders the npm and archive entries
+ * into the image's one install step.
+ */
+export type HarnessInstall =
+  /** An npm package at the version a pin of images/pylon/pins.json names, which imagePins can override. */
+  | { kind: "npm"; package: string; pin: keyof BuildPins }
+  /** An npm package's registry tarball at a version, checked against its digest. */
+  | { kind: "npm"; package: string; version: string; sha256: string }
+  /** A tar archive checked against its digest and unpacked into a directory of its own, with `bin` in it linked onto PATH by its name. */
+  | { kind: "archive"; url: string; sha256: string; bin: string }
+  /** A hand-written step in images/pylon/Dockerfile, which Codex's two tarballs need. */
+  | { kind: "recipe"; name: string }
+  /** The image holds the program already. */
+  | { kind: "none" };
+
 export interface HarnessDefinition {
   /** Its name on the dashboard. */
   label: string;
@@ -43,6 +60,7 @@ export interface HarnessDefinition {
   session: HarnessSession | null;
   /** Whether a shared install lets a person run this kind of session in a pylon. */
   shared: boolean;
+  install: HarnessInstall;
 }
 
 const claudeSessionLabel = "claude.session_id";
@@ -63,12 +81,14 @@ export const harnesses = {
       prompt: true,
     },
     shared: true,
+    install: { kind: "npm", package: "@anthropic-ai/claude-code", pin: "claudeCode" },
   },
   pi: {
     label: "pi", menu: { text: "New pi", place: 1 }, activity: "herdr",
     signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt" },
     session: { command: "pi", flags: [], sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false, prompt: false },
     shared: false,
+    install: { kind: "npm", package: "@earendil-works/pi-coding-agent", pin: "pi" },
   },
   // Its own sandbox is off, because the pylon is the sandbox.
   codex: {
@@ -83,8 +103,9 @@ export const harnesses = {
       prompt: false,
     },
     shared: true,
+    install: { kind: "recipe", name: "codex" },
   },
-  shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, shared: true },
+  shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, shared: true, install: { kind: "none" } },
 } as const satisfies Record<string, HarnessDefinition>;
 
 export type SessionHarness = keyof typeof harnesses;
@@ -98,7 +119,16 @@ export const harnessLogins: readonly [HarnessLogin, ...HarnessLogin[]] = [...new
 export const takesOf = ({ session }: HarnessDefinition) =>
   ({ resume: session !== null, prompt: session?.prompt === true, model: session?.modelFlag !== undefined });
 
+/**
+ * A harness's ID as the wire and a stored record carry it: an open string, which only a place that holds the
+ * definitions checks against them, so a record of one this build lacks still reads.
+ */
+export type HarnessId = string;
+export const harnessIdPattern = /^[a-z][a-z0-9-]{0,39}$/;
+export const isHarness = (id: HarnessId): id is SessionHarness => Object.hasOwn(harnesses, id);
+export const unknownHarness = (id: HarnessId) => `no harness is named ${JSON.stringify(id)}. The harnesses are ${harnessIds.join(", ")}`;
+
 /** The definition an observation or a stored row names, which can be one this build does not know, as a newer probe's. */
-export function harnessNamed(name: string): HarnessDefinition | undefined {
-  return Object.hasOwn(harnesses, name) ? harnesses[name as SessionHarness] : undefined;
+export function harnessNamed(name: HarnessId): HarnessDefinition | undefined {
+  return isHarness(name) ? harnesses[name] : undefined;
 }

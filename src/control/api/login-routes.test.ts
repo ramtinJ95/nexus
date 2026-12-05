@@ -160,7 +160,7 @@ test("GitHub's GET /user gives the account's name and public address, or its log
 const repl: HarnessDefinition = {
   label: "REPL", menu: { text: "New REPL", place: 4 }, activity: "herdr",
   signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false },
-  session: null, shared: true,
+  session: null, shared: true, install: { kind: "none" },
 };
 const definitions = {
   ...harnesses, repl, "solo-repl": { ...repl, shared: false },

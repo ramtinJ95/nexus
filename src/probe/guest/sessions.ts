@@ -25,8 +25,8 @@ import { nonEmpty, parseJson } from "../../parse.ts";
 import { shellQuote } from "../../shell.ts";
 import { boundedMap } from "../../bounded-map.ts";
 import { claudeCode, launchers, type Launcher } from "./launchers.ts";
-import { claudeSessionId, sessionHarnessSchema } from "../../protocol/agent-kinds.ts";
-import { harnesses, harnessIds, type SessionHarness } from "../../protocol/harnesses.ts";
+import { claudeSessionId, harnessIdSchema } from "../../protocol/agent-kinds.ts";
+import { harnesses, harnessIds, isHarness, type HarnessId, type SessionHarness } from "../../protocol/harnesses.ts";
 import { callTimeoutMs, coreStartMs, coreViewer, ensureCore } from "../../guest-contract.ts";
 import { core, CoreError, noCore, type Terminal } from "./core.ts";
 import { checkoutDir, claudeLaunchesDir, home, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
@@ -36,7 +36,7 @@ const agentStartTimeoutMs = 30_000;
 /** What ~/.nexus/sessions.json holds for each session. The checkpoint carries the file. */
 export interface SessionRecord {
   terminal: string;
-  harness: SessionHarness;
+  harness: HarnessId;
   title: string;
   cwd: string;
   harnessSessionId: string | null;
@@ -136,7 +136,7 @@ export async function openSession(guest: Guest, session: { harness: SessionHarne
 const restoredShell = /^\/(?:[^/]+\/)*(?:bash|dash|sh|zsh)$/;
 
 /** What resuming a session in place needs to know of it. */
-type InPlace = Pick<SessionRecord, "harness" | "cwd" | "harnessSessionId">;
+type InPlace = Pick<SessionRecord, "cwd" | "harnessSessionId"> & { harness: SessionHarness };
 
 /**
  * Why `t` is not the shell Core gave in place of the agent that ran `session`, idle and ready to take the agent's
@@ -614,8 +614,10 @@ export async function relaunchSessions(guest: Guest, lock: ClaudeSessionLock): P
   if (file === null) return [];
   const records = [...file.sessions, ...file.failed.map((f) => f.record)];
   if (records.length === 0) return [];
-  return lock(records.flatMap((r) => launchers[r.harness]?.oneTerminal && r.harnessSessionId !== null ? [r.harnessSessionId] : []), () => relaunch(guest, file, records));
+  return lock(records.flatMap((r) => launcherFor(r.harness)?.oneTerminal && r.harnessSessionId !== null ? [r.harnessSessionId] : []), () => relaunch(guest, file, records));
 }
+
+const launcherFor = (harness: HarnessId): Launcher | null => isHarness(harness) ? launchers[harness] : null;
 
 /** Runs `work` while no other work holds any of `claudeSessions`, and holds them until it settles. */
 export type ClaudeSessionLock = <T>(claudeSessions: readonly string[], work: () => Promise<T>) => Promise<T>;
@@ -653,11 +655,11 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
       if (i !== -1) claimed.set(r, unclaimed.splice(i, 1)[0]!);
     }
   }
-  const recordsOf = (r: SessionRecord) => launchers[r.harness]?.oneTerminal && r.harnessSessionId !== null
+  const recordsOf = (r: SessionRecord) => launcherFor(r.harness)?.oneTerminal && r.harnessSessionId !== null
     ? records.filter((other) => other.harness === r.harness && other.harnessSessionId === r.harnessSessionId) : [r];
   const kept = (r: SessionRecord) => r === (recordsOf(r).find((other) => claimed.has(other)) ?? recordsOf(r)[0]);
   // One seed before the starts serves them all. A seed that fails fails only the sessions of its agent.
-  const seedsToRun = new Set(records.flatMap((r) => claimed.has(r) ? [] : launchers[r.harness]?.seed ?? []));
+  const seedsToRun = new Set(records.flatMap((r) => claimed.has(r) ? [] : launcherFor(r.harness)?.seed ?? []));
   const seeds = new Map<Launcher["seed"], Error | null>(await Promise.all([...seedsToRun].map(async (seed) => [seed, await seed(guest).then(() => null, (err: Error) => err)] as const)));
 
   const relaunchOne = async (r: SessionRecord): Promise<RelaunchOutcome> => {
@@ -669,6 +671,7 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
         return { record: r, result: "dropped", terminal: live?.terminal ?? null };
       }
       if (live) return { record: r, result: "present", terminal: live.terminal };
+      if (!isHarness(r.harness)) throw new Error(`this pylon has no definition of harness ${JSON.stringify(r.harness)}, so its wake does not start the session`);
       const unseeded = seeds.get(launchers[r.harness]?.seed);
       if (unseeded) throw unseeded;
       const start = { harness: r.harness, title: r.title, cwd: r.cwd, seeded: true, ...(r.model === undefined ? {} : { model: r.model }), ...(resume === undefined ? {} : { resume }) };
@@ -794,11 +797,15 @@ const statusWords: Readonly<Record<string, TerminalStatus>> = { working: "workin
  * launch when the launch was typed into a shell (resumeInPlace). Any other terminal runs what its foreground does, such
  * as a Claude a person started in a shell. One labelled as an agent's that runs a shell is null: what is left of the
  * agent once Core gave its kept terminal a shell in its place (spikes/herdr-core, restart-kept), which is no session,
- * and is never typed into as the agent. So is one with no process, whose agent Core lost and has not yet given a
+ * and is never typed into as the agent. That holds too for an agent this pylon has no definition of, whose record the
+ * wake keeps as failed. So is one with no process, whose agent Core lost and has not yet given a
  * shell in its place, though Core lists it with the agent's launch as its argv until then.
  */
 function liveTerminal(t: Terminal): LiveTerminal | null {
-  const labelled = sessionHarnessSchema.safeParse(t.labels[harnessLabel]).data;
+  const label = t.labels[harnessLabel];
+  const labelled = label !== undefined && isHarness(label) ? label : undefined;
+  const idleRestoredShell = t.argv.length === 1 && restoredShell.test(t.argv[0]!) && t.foreground?.argv.length === 1 && t.foreground.argv[0] === t.argv[0];
+  if (label !== undefined && labelled === undefined && idleRestoredShell) return null;
   const started = labelled === undefined ? null : launchers[labelled];
   if (started !== null && t.pid === null) return null;
   const launch = started === null ? undefined : [t.argv, t.foreground?.argv ?? []].find((argv) => launches(argv, started));
@@ -852,7 +859,7 @@ async function readSessionsFile(guest: Guest, timeoutMs = callTimeoutMs): Promis
 
 const sessionRecordSchema = z.object({
   terminal: nonEmpty,
-  harness: sessionHarnessSchema,
+  harness: harnessIdSchema,
   title: nonEmpty,
   cwd: nonEmpty,
   harnessSessionId: nonEmpty.nullish().transform((id) => id ?? null),
