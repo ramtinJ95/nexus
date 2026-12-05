@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { ChangedFile, PullRequest } from "./github.ts";
+import type { Effort } from "../protocol/roles.ts";
 import type { Hold, HoldCode } from "./holds.ts";
 import { reservedCases } from "../contract/reserved.ts";
 import type { ProjectId, ThreadId } from "../ids.ts";
@@ -230,8 +231,8 @@ export interface Talk<O extends Outbox = Outbox> { expect: string; asked: string
  * did not start in time, for `why`, which holds the landing for the person.
  */
 export type SecondReviewer =
-  | ({ kind: "claude"; rule: string; thread: ThreadId; model: string; failing?: ModelFailure } & Talk)
-  | { kind: "starting"; rule: string; model: string; since: number; tried: number | null; why: string | null; behind?: Behind }
+  | ({ kind: "claude"; rule: string; thread: ThreadId; model: string; effort?: Effort; failing?: ModelFailure } & Talk)
+  | { kind: "starting"; rule: string; model: string; effort?: Effort; since: number; tried: number | null; why: string | null; behind?: Behind }
   | { kind: "none"; rule: string; why: string };
 /** Whether the review has a second reviewer whose verdict each round it reviews needs. */
 export const secondReads = (r: Pick<Review, "second">) => r.second !== undefined && r.second.kind !== "none";
@@ -275,6 +276,8 @@ export interface Review extends Talk<Outbox & { to: "builder" | "reviewer" }> {
   behind?: Behind;
   pr: { repo: string; number: number; url: string; title: string; branch: string };
   models: { builder: string; reviewer: string };
+  /** The effort the reviewer's seat names, which a Claude reviewer runs at. Without one, it runs at the effort its owner synced. */
+  reviewerEffort?: Effort;
   /**
    * A harness reviewer's verdict comes from the control plane's agent loop. A Claude reviewer's is read from its
    * transcript in its pylon, where code it runs could write, so its approval never lands without the person.

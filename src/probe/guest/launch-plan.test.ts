@@ -2,7 +2,8 @@
  * What the probe makes of each launch src/control/launch-plan.snapshot.json records, as launch-plan.snapshot.json here
  * records it: each spawn's initialSession and each open-session command goes to the probe's own initial launches and
  * commands, over a fake guest and a fake Herdr Core, which record the terminal.run each makes. The seed runs for real
- * against a settings.json in a temporary home, once as the person synced one and once with none.
+ * against a settings.json in a temporary home, once as the person synced one and once with none, with the launch's
+ * pylon.json and the repository's managed settings, which an install without claudeManagedSettingsFile holds.
  * NEXUS_UPDATE_LAUNCH_PLAN=1 rewrites the snapshot, after the control plane's.
  */
 import { test } from "node:test";
@@ -19,33 +20,35 @@ import type { VmBackend } from "../../backends/backend.ts";
 import type { InitialSession } from "../../protocol/jobs.ts";
 import type { PylonCommand } from "../../protocol/commands.ts";
 import type { PylonId } from "../../ids.ts";
-import { checkoutDir, claudeProjects } from "../../../images/pylon/nexus-contract.ts";
+import { checkoutDir, claudeManagedSettings, claudeProjects, pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
+import { managedSettingsPath, pylonRecipeDir } from "../../image/recipe.ts";
 
 const snapshotFile = join(import.meta.dirname, "launch-plan.snapshot.json");
 const updating = process.env["NEXUS_UPDATE_LAUNCH_PLAN"] === "1";
 const plans = JSON.parse(readFileSync(join(import.meta.dirname, "../../control/launch-plan.snapshot.json"), "utf8")) as Record<string, Plan>;
 
 /** The parts of a recorded launch this test reads. A refused start, reviewer or second reviewer has none. */
-interface Launch { initialSession?: InitialSession | null; "open-session"?: readonly Extract<PylonCommand, { kind: "open-session" }>[] }
+interface Launch { "pylon.json"?: unknown; initialSession?: InitialSession | null; "open-session"?: readonly Extract<PylonCommand, { kind: "open-session" }>[] }
 type Plan = Launch & { reviewer?: Launch | null; secondReviewer?: Launch | null };
 const anyPylonId = "pylon-th-000000000001" as PylonId;
 
 /** The settings.json a person synced, which each seed runs on, and on none. */
 const synced = { model: "claude-sonnet-5-5", effortLevel: "medium", theme: "light" };
 
-/** The seed's effect by its argv, which every launch today shares, so each seed runs once. */
+/** The seed's effect by its argv and the pylon.json it reads, which many launches share, so each seed runs once. */
 const seeds = new Map<string, { synced: unknown; unsynced: unknown }>();
 
-/** What the seed leaves in ~/.claude/settings.json, run for real as `argv` asks, in a home that holds `settings`. */
-function seeded(argv: readonly string[], settings: object | null): unknown {
+/** What the seed leaves in ~/.claude/settings.json, run for real as `argv` asks, in a home that holds `settings` and `info` as pylon.json. */
+function seeded(argv: readonly string[], info: unknown, settings: object | null): unknown {
   const home = mkdtempSync(join(tmpdir(), "nexus-launch-plan-home-"));
   try {
     const checkout = join(home, "workspace/repo");
     mkdirSync(checkout, { recursive: true });
     mkdirSync(join(home, ".claude"));
     if (settings !== null) writeFileSync(join(home, ".claude/settings.json"), JSON.stringify(settings));
-    assert.deepEqual(argv.slice(3), [checkoutDir]);
-    execFileSync("node", ["-e", argv[2]!, checkout], { env: { ...process.env, HOME: home } });
+    writeFileSync(join(home, "pylon.json"), JSON.stringify(info));
+    assert.deepEqual(argv.slice(3), [checkoutDir, pylonInfoFile, claudeManagedSettings]);
+    execFileSync("node", ["-e", argv[2]!, checkout, join(home, "pylon.json"), join(pylonRecipeDir, managedSettingsPath)], { env: { ...process.env, HOME: home } });
     return JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -54,13 +57,14 @@ function seeded(argv: readonly string[], settings: object | null): unknown {
 
 /** Feeds one pylon's recorded launches to the probe, and returns each terminal.run it made and what each seed left. */
 async function probeLaunch(launch: Launch) {
+  assert.ok(launch["pylon.json"] !== undefined, "every launch records the pylon.json its seed reads");
   const core = fakeCore();
   const seededHere: { synced: unknown; unsynced: unknown }[] = [];
   const guest = fakeGuest((argv) => core.reply(argv) ?? other(argv));
   function other(argv: readonly string[]): ExecReply {
     if (argv[0] === "node" && argv[2] === seedClaudeState) {
-      const key = JSON.stringify(argv);
-      if (!seeds.has(key)) seeds.set(key, { synced: seeded(argv, synced), unsynced: seeded(argv, null) });
+      const key = JSON.stringify([argv, launch["pylon.json"]]);
+      if (!seeds.has(key)) seeds.set(key, { synced: seeded(argv, launch["pylon.json"], synced), unsynced: seeded(argv, launch["pylon.json"], null) });
       seededHere.push(seeds.get(key)!);
       return { exitCode: 0, output: "" };
     }

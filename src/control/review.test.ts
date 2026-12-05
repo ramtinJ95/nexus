@@ -5595,18 +5595,18 @@ test("each builder model gets the same first and second reviewer", () => {
   ];
   for (const [builder, first, second] of table) {
     const reviewer = reviewerFor(builder, claudeToken, "gpt-6-astra");
-    assert.deepEqual(reviewer, { claude: !builder.claude, model: first }, builder.model);
-    assert.deepEqual(secondReviewerFor([builder.model, first], claudeToken), { model: second }, builder.model);
+    assert.deepEqual(reviewer, { claude: !builder.claude, model: first, effort: "high" }, builder.model);
+    assert.deepEqual(secondReviewerFor([builder.model, first], claudeToken), { model: second, effort: "high" }, builder.model);
   }
 });
 
 test("the second reviewer always runs Opus, even when another participant does, or refuses without a token", () => {
-  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
-  assert.deepEqual(secondReviewerFor(["claude-fable-5-1", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
-  assert.deepEqual(secondReviewerFor(["opus", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" }, "a builder alias does not exclude Opus");
-  assert.deepEqual(secondReviewerFor(["claude-opus-5-5[1m]", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
+  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5", effort: "high" });
+  assert.deepEqual(secondReviewerFor(["claude-fable-5-1", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5", effort: "high" });
+  assert.deepEqual(secondReviewerFor(["opus", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5", effort: "high" }, "a builder alias does not exclude Opus");
+  assert.deepEqual(secondReviewerFor(["claude-opus-5-5[1m]", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5", effort: "high" });
   assert.match((secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], []) as { why: string }).why, /harness runs only claude-opus-5-5 and gpt-6-astra, and the project grants no Claude token/);
-  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "claude-opus-5-5"], claudeToken), { model: "claude-opus-5-5" });
+  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "claude-opus-5-5"], claudeToken), { model: "claude-opus-5-5", effort: "high" });
 });
 
 test("a second reviewer reads the same change beside the first, unaware of it, and the round approves only once both approve", async (t) => {
@@ -5922,7 +5922,7 @@ test("a second reviewer whose start keeps failing other than by a refusal goes t
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   f.failStart = (request) => request.model === "claude-opus-5-5" ? "the harness is unreachable" : null;
   const loop = await reviewing(f, { land: "nLAPTOP" });
-  assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", since: 0, tried: 0, why: "the harness is unreachable" });
+  assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", effort: "high", since: 0, tried: 0, why: "the harness is unreachable" });
   f.tick(31 * 60_000);
   await loop.poll();
   assert.deepEqual(f.review().second, { kind: "none", rule: "the project gives every pull request one", why: "its thread did not start within 30 minutes: the harness is unreachable" });
@@ -5932,7 +5932,7 @@ test("a second reviewer whose thread does not start yet is tried again each minu
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   f.refuseStart = (request) => request.model === "claude-opus-5-5" ? "no node has room for this pylon" : null;
   const loop = await reviewing(f, { land: "nLAPTOP" });
-  assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", since: 0, tried: 0, why: "no node has room for this pylon" });
+  assert.deepEqual({ ...f.review().second, since: 0, tried: 0 }, { kind: "starting", rule: "the project gives every pull request one", model: "claude-opus-5-5", effort: "high", since: 0, tried: 0, why: "no node has room for this pylon" });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.equal(f.review().phase.kind, "reviewing", "a reviewer that has not started has not approved");
@@ -6008,7 +6008,7 @@ const github8 = (f: ReturnType<typeof fixture>, over: Partial<PrSnapshot["pr"]>,
   f.others.set(8, { ...s, pr: { ...s.pr, ...over }, detail: { ...s.detail, head } });
 };
 const doctorOf = (f: ReturnType<typeof fixture>) => runDoctor({
-  registry: f.registry, self, clock: () => f.now, startedAt: f.now, pins, loop: () => ({ slowest: { overMs: 60_000, p99Ms: 3, maxMs: 40, busy: 0.05 }, minutes: 5 }),
+  registry: f.registry, self, clock: () => f.now, startedAt: f.now, pins, claudeModels: { file: "claude-managed-settings.json", recipe: async () => "img-recipe" as ImageId }, loop: () => ({ slowest: { overMs: 60_000, p99Ms: 3, maxMs: 40, busy: 0.05 }, minutes: 5 }),
   backupStatus: async () => "missing", login: async () => ({ provider: "openai", modelId: "gpt-6-astra", credential: null, offered: [], refresh: { ok: true } }),
   certificate: async () => ({ kind: "none" }), githubToken: async () => ({ kind: "none" }),
   tailnet: async () => parseTailscaleStatus(JSON.stringify({ Self: null, Peer: {} })),

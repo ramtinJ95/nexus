@@ -13,8 +13,10 @@ import type { Thread } from "./thread-store.ts";
 import { processStream } from "../process-stream.ts";
 import { stoppedPylon, testObservation, until } from "../test-support/kit.ts";
 import type { CommandResult, InterruptClaudeOutcome, PylonCommand } from "../protocol/commands.ts";
-import { operator } from "./people.ts";
-import { node, claudeSession, fixture, withThread, localCheckout, pngBytes, withClaude, sent } from "../test-support/api-kit.ts";
+import { operator, solo } from "./people.ts";
+import { node, claudeSession, fixture, withThread, localCheckout, pngBytes, withClaude, sent, testApi, seedApi, project } from "../test-support/api-kit.ts";
+import { readClaudeManagedSettings } from "../image/recipe.ts";
+import { checkStart } from "./threads.ts";
 
 const usageLimitRecord = (await readFile(new URL("../fixtures/claude-api-errors.jsonl", import.meta.url), "utf8")).split("\n")[0]! + "\n";
 
@@ -61,14 +63,22 @@ test("a configured Claude first-prompt prefix is put in front of non-reviewer pr
   assert.equal(s.registry.threads.claudeWorker(cleared.body.id)!.prompt, "fix the bug");
 });
 
-test("a Claude worker start or item on a Fable model is refused with 400 and records nothing", async (t) => {
-  const s = await withThread(t);
-  for (const [path, model] of [["/v1/threads", "claude-fable-5-1"], ["/v1/items", "Fable"]] as const) {
-    const refused = await s.call("POST", path, { project: "acme", title: "Claude worker", claude: "fix the bug", model });
-    assert.equal(refused.status, 400, path);
-    assert.match(refused.body.error, new RegExp(`model ${model} is a Fable model, and Fable models are not available in pylons`), path);
+test("a Claude worker start or item on a model the install's managed settings deny is refused with 400 naming the file, and records nothing", async (t) => {
+  const s = await testApi(t, { pipeline: true });
+  await seedApi(s, project);
+  const { policy } = await readClaudeManagedSettings();
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const model of ["fable", "claude-fable-5-2", "Fable[1m]"]) {
+    for (const path of ["/v1/threads", "/v1/items"]) {
+      const refused = await s.call("POST", path, { project: "acme", title: "Claude worker", claude: "fix the bug", model });
+      assert.equal(refused.status, 400, `${path} ${model}`);
+      assert.match(refused.body.error, new RegExp(`^model ${escaped(model)} is denied by fable in the deniedModels of ${escaped(policy.file)}, so Claude Code in a pylon would run another model in its place`), `${path} ${model}`);
+    }
+    const start = { request: { project: "acme", title: "Claude worker", claude: "fix the bug", model }, role: "builder" } as const;
+    assert.doesNotThrow(() => checkStart(s.registry, start, solo, { file: "/etc/nexus/claude-managed-settings.json", deniedModels: [] }), `{} denies no model: ${model}`);
+    assert.doesNotThrow(() => checkStart(s.registry, start, solo, undefined), `no managed settings deny no model: ${model}`);
   }
-  assert.deepEqual([s.registry.threads.threads().length, s.registry.pipeline.items().length], [1, 0], "only withThread's thread exists");
+  assert.deepEqual([s.registry.threads.threads().length, s.registry.pipeline.items().length], [0, 0], "no thread or item exists");
   assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "fix the bug", model: "claude-sonnet-5-5" })).status, 201);
 });
 

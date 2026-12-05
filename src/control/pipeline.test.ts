@@ -16,6 +16,10 @@ import type { PipelineSetting } from "./project.ts";
 import type { SetupStore } from "./setups.ts";
 import { tempDir, testImage } from "../test-support/kit.ts";
 import { maxPromptChars } from "../protocol/commands.ts";
+import { readClaudeManagedSettings } from "../image/recipe.ts";
+
+/** The repository's managed settings, which an install without claudeManagedSettingsFile refuses a start's model by. */
+const models = (await readClaudeManagedSettings()).policy;
 
 const node = "rj-firebat" as NodeName;
 const image = testImage({ id: "img-000000000000", sha256: "0".repeat(64) });
@@ -36,7 +40,7 @@ function fixture(t: import("node:test").TestContext, setting: PipelineSetting | 
     stored: async () => ({ files: [], leftOut: [], bundle: null, ...claudePromptPrefix === null ? {} : { claudePromptPrefix } }),
     frozen: async () => ({ files: [], bundle: null, claudePromptPrefix }),
   };
-  const services = threadServices({ registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), setups, queue: true, planning: null });
+  const services = threadServices({ registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), setups, models, queue: true, planning: null });
   const queue = services.api.queue!;
   const items = services.api.pipeline!;
   t.after(() => services.close());
@@ -230,7 +234,7 @@ test("an item is checked as a start is, and its pass records why a queue refused
   await refused(() => f.items.add(f.request("X", { claude: "Go" }), "Go.", [], { caller: laptop, owner: operator }), "invalid", /message is for a Nexus agent thread/);
   await refused(() => f.items.add(f.request("X"), null, [], { caller: laptop, owner: operator }), "invalid", /an item needs a brief/);
   await refused(() => f.items.add(f.request("X", { model: "m" }), "Go.", [], { caller: laptop, owner: operator }), "invalid", /model requires claude/);
-  await refused(() => f.items.add(f.request("X", { claude: "Go", model: "fable" }), null, [], { caller: laptop, owner: operator }), "invalid", /Fable models are not available in pylons/);
+  await refused(() => f.items.add(f.request("X", { claude: "Go", model: "fable" }), null, [], { caller: laptop, owner: operator }), "invalid", /^model fable is denied by fable in the deniedModels of \S+claude-managed-settings\.json/);
   const aId = await f.add("A");
   assert.throws(() => f.items.approve(aId, { caller: laptop, owner: operator }), (err: { kind?: string; message: string }) => err.kind === "conflict" && /starts its items on their own/.test(err.message));
   assert.equal(f.registry.pipeline.items().length, 1, "a refused item records nothing");

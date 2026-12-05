@@ -839,6 +839,8 @@ interface Review extends Talk<Outbox & { to: "builder" | "reviewer" }> {
   behind?: Behind;
   pr: { repo: string; number: number; url: string; title: string; branch: string };
   models: { builder: string; reviewer: string };
+  /** The effort the reviewer's seat names, which a Claude reviewer runs at. Without one, it runs at the effort its owner synced. */
+  reviewerEffort?: Effort;
   /**
    * A harness reviewer's verdict comes from the control plane's agent loop. A Claude reviewer's is read from its
    * transcript in its pylon, where code it runs could write, so its approval never lands without the person.
@@ -890,8 +892,8 @@ interface Outbox { id: string; text: string; attempted: number | null }
  * did not start in time, for `why`, which holds the landing for the person.
  */
 type SecondReviewer =
-  | ({ kind: "claude"; rule: string; thread: ThreadId; model: string; failing?: ModelFailure } & Talk)
-  | { kind: "starting"; rule: string; model: string; since: number; tried: number | null; why: string | null; behind?: Behind }
+  | ({ kind: "claude"; rule: string; thread: ThreadId; model: string; effort?: Effort; failing?: ModelFailure } & Talk)
+  | { kind: "starting"; rule: string; model: string; effort?: Effort; since: number; tried: number | null; why: string | null; behind?: Behind }
   | { kind: "none"; rule: string; why: string };
 /**
  * A request to land a review's PR once approved: the person's; the project's setting's, which each landing reads again
@@ -1434,10 +1436,11 @@ This orders delivery without trusting a pylon timestamp to keep its lease alive.
 Claude sessions default to `claude-opus-5-5`. `start --claude PROMPT --model ID`
 selects a model for that thread; the API accepts `model` alongside `claude`, and
 the dashboard start form offers the same optional field. `--model` without
-`--claude` is rejected, and so is a Fable model, `claude-fable-*` or `fable` in
-any case, which the API answers with 400 and the CLI refuses with exit code 64
-before it sends a request: Fable models are not available in pylons, whose
-Claude Code would run Opus in their place. Nexus records the requested model, not a claim about a
+`--claude` is rejected. So is a model the install's Claude Code managed
+settings deny, `claude-fable-*` or `fable` in any case without
+`claudeManagedSettingsFile`, which the API answers with 400 naming the file
+and the CLI reports with exit code 64: Claude Code in a pylon would run
+another model in its place. Nexus records the requested model, not a claim about a
 provider's routing; old workers without a recorded model show unknown.
 Explicit overrides survive checkpoint relaunches. Subscription/model refusals
 remain visible in the terminal; Nexus does not silently choose a cheaper model.
@@ -1920,7 +1923,7 @@ interface ItemPhase { kind: "planned" | "queued" | "building" | "reviewing" | "l
 | 3 | `item add`, `item approve` or `item cancel` from a caller that is not a person (403) |
 | 4 | No such item, or an item in `--after` does not exist (404) |
 | 5 | The project's pipeline is off, the control plane has no GitHub token, `item cancel` or `item approve` of an item that is a thread or was cancelled, or `item approve` in a project that needs no approval (409) |
-| 64 | No brief, `--message` with `--claude`, `--model` without `--claude` or naming a Fable model, an `--after` that names no item, which the CLI refuses without a request, or `--after` naming an item of another project (400) |
+| 64 | No brief, `--message` with `--claude`, `--model` without `--claude`, an `--after` that names no item, which the CLI refuses without a request, a `--model` the install's managed settings deny, or `--after` naming an item of another project (400) |
 
 ## Failure judgments
 
@@ -2226,7 +2229,7 @@ type Check = Verdict & ({ node: NodeName; name: NodeCheckName } | { node: null; 
 /** `text` is one line: what is wrong and what to do, or what was found when nothing is. */
 interface Verdict { status: Status; text: string }
 type NodeCheckName = "online" | "release" | "disk" | "pylons" | "tailnet-key" | "image";
-type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs" | "image-pins";
+type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs" | "image-pins" | "claude-models";
 ```
 
 The control plane runs the same checks every 5 minutes and keeps each change of a check's status that two passes in a row confirmed, for 30 days, as [the design's health alerts](design.md#doctor-and-health-alerts) describe. Any allowed caller may read them, as it may `nodes` and `release`. `GET /v1/checks` serves a `HealthView`, and `GET /v1/checks/changes` every `HealthChange` kept, newest first. `POST /v1/checks/seen` with `{"through": number}` marks each open problem whose change's `id` is `through` or lower seen, and answers 204. The dashboard's Health page sends it, and any caller may, since what the person saw changes no check. Each change is also a `health.changed` event, with the `HealthChange` as its payload and no thread.

@@ -24,7 +24,7 @@ import { scopedFlight } from "../single-flight.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import { grantsClaude, type Owed } from "./owed-review.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import { resolveRoles, sharedRoles, soloRoles, type Runnable } from "../protocol/roles.ts";
+import { resolveRoles, sharedRoles, soloRoles, type Effort, type Runnable } from "../protocol/roles.ts";
 import type { ChangedFile, GitHub, GitHubLanding, PrSnapshot, PullRequest } from "./github.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Inbox } from "./inbox.ts";
@@ -172,24 +172,24 @@ ${why === null ? "" : `${why.text}\n`}Land waives these at ${at}, and at a rebas
  * The reviewer's kind and model from the install's default seats: on a solo install another model family than the
  * builder's where one can run, or why none can, and on a shared install Claude on the owner's login.
  */
-export function reviewerFor(builder: { claude: boolean; model: string }, secrets: readonly SecretGrant[], harnessModel: string, people: People = solo): { claude: boolean; model: string } | { why: string } {
+export function reviewerFor(builder: { claude: boolean; model: string }, secrets: readonly SecretGrant[], harnessModel: string, people: People = solo): { claude: boolean; model: string; effort?: Effort | undefined } | { why: string } {
   const noClaude = `no reviewer on another model can run for this thread: its agent runs ${builder.model} in the harness, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`), or start the builder as a Claude worker`;
   const agents: Runnable = {
     nexus: people.shared ? { why: "a shared install's Nexus agent runs no person's work" } : { model: harnessModel },
     "claude-code": people.shared || grantsClaude(secrets) ? { model: defaultClaudeModel } : { why: noClaude },
   };
   const seat = resolveRoles(rolesOf(people), agents, { agent: builder.claude ? "claude-code" : "nexus", model: builder.model }).reviewer;
-  return "why" in seat ? seat : { claude: seat.agent === "claude-code", model: seat.model };
+  return "why" in seat ? seat : { claude: seat.agent === "claude-code", model: seat.model, effort: seat.effort };
 }
 
 /**
  * The second reviewer is an independent Claude read on the default model, even when another participant runs it.
  * `taken` serves only the no-token refusal message.
  */
-export function secondReviewerFor(taken: readonly string[], secrets: readonly SecretGrant[]): { model: string } | { why: string } {
+export function secondReviewerFor(taken: readonly string[], secrets: readonly SecretGrant[]): { model: string; effort?: Effort | undefined } | { why: string } {
   const none = { why: `the harness runs only ${taken.join(" and ")}, and the project grants no Claude token for a Claude worker. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`)` };
   const seat = resolveRoles(soloRoles, { nexus: none, "claude-code": grantsClaude(secrets) ? { model: defaultClaudeModel } : none }).secondReviewer;
-  return "why" in seat ? seat : { model: seat.model };
+  return "why" in seat ? seat : { model: seat.model, effort: seat.effort };
 }
 
 export function reviewLoop(deps: ReviewDeps) {
@@ -364,7 +364,7 @@ export function reviewLoop(deps: ReviewDeps) {
   const joinSecond = async (r: Review): Promise<Review> => {
     const { second } = r;
     if (second?.kind === "none" || second?.kind === "starting") return r;
-    if (second?.kind === "claude") return registry.threads.thread(second.thread)?.status === "active" ? r : { ...r, second: starting(second.rule, second.model) };
+    if (second?.kind === "claude") return registry.threads.thread(second.thread)?.status === "active" ? r : { ...r, second: starting(second.rule, second.model, second.effort) };
     const project = registry.projects.project(registry.threads.thread(r.builder)!.project)!;
     const rule = await secondRule(project, r.pr.repo, r.pr.number);
     return rule === null ? r : { ...r, second: secondFor(rule, r.models, project.secrets) };
@@ -1295,7 +1295,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const asked = reviewerRequest({ pr, models, brief }, snapshot.detail, expect, kind.model, ofReleaseRepo({ pr }));
     const at = now();
     const started: Review = {
-      id, expect, sent: 0, builder: builder.id, reviewer: newThreadId(), reviewerStarted: false, pr, models, reviewerKind: kind.claude ? "claude" : "harness",
+      id, expect, sent: 0, builder: builder.id, reviewer: newThreadId(), reviewerStarted: false, pr, models, reviewerKind: kind.claude ? "claude" : "harness", ...kind.effort === undefined ? {} : { reviewerEffort: kind.effort },
       maxRounds: rounds, earlierRounds, land: request.land, auto: request.auto, brief, ...second,
       rounds: [{ head: snapshot.detail.head, base: snapshot.detail.base, describedFrom: descriptionDigest(snapshot.detail.body), ...verdictsFor(seatsFor(second)), check: null, answers: null }], merged: null, waiver: null, phase: { kind: "reviewing" }, outbox: null,
       since: at, nudges: 0, startedAt: at, asked,
@@ -1322,9 +1322,9 @@ export function reviewLoop(deps: ReviewDeps) {
    * A reviewer's thread on `model`, started near the builder with its first request: a Claude worker's first prompt,
    * or else the harness reviewer's first message, which its review sends.
    */
-  const startReviewer = (builder: Thread, title: string, branch: string, model: string, claude: boolean, request: string, id?: ThreadId) => deps.startThread({
+  const startReviewer = (builder: Thread, title: string, branch: string, model: string, effort: Effort | undefined, claude: boolean, request: string, id?: ThreadId) => deps.startThread({
     request: { project: builder.project, title: title.slice(0, 200), near: registry.threads.pylon(builder.pylonId)!.node, branch, ...(claude ? { claude: request, model } : {}) },
-    caller: reviewerCaller, owner: builder.owner, role: "reviewer", id,
+    caller: reviewerCaller, owner: builder.owner, role: "reviewer", id, effort,
   });
   /**
    * The first reviewer's thread, under the ID its review was recorded with, unless a start that went through before a
@@ -1345,7 +1345,7 @@ export function reviewLoop(deps: ReviewDeps) {
         return { ...freed, since: now(), ...freed.second?.kind === "starting" && { second: { ...freed.second, since: now() } } };
       }
       try {
-        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, r.reviewerKind === "claude", r.asked, r.reviewer);
+        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, r.reviewerEffort, r.reviewerKind === "claude", r.asked, r.reviewer);
       } catch (err) {
         // A start refused for room waits for it, as one that failed otherwise does.
         if (err instanceof Refusal && !(err instanceof NoRoom)) return toPerson(r, "thread", `The reviewer thread ${r.reviewer} did not start: ${err.message}.`);
@@ -1362,9 +1362,9 @@ export function reviewLoop(deps: ReviewDeps) {
   /** An independent second reviewer for `rule` on the default Claude model, to start, or why none can run. */
   const secondFor = (rule: string, models: Review["models"], secrets: Project["secrets"]): SecondReviewer => {
     const model = secondReviewerFor([models.builder, models.reviewer], secrets);
-    return "why" in model ? { kind: "none", rule, why: model.why } : starting(rule, model.model);
+    return "why" in model ? { kind: "none", rule, why: model.why } : starting(rule, model.model, model.effort);
   };
-  const starting = (rule: string, model: string): SecondReviewer => ({ kind: "starting", rule, model, since: now(), tried: null, why: null });
+  const starting = (rule: string, model: string, effort: Effort | undefined): SecondReviewer => ({ kind: "starting", rule, model, ...effort === undefined ? {} : { effort }, since: now(), tried: null, why: null });
   /**
    * The starting second reviewer's thread, with the first request at the round's head. A start refused, as when no
    * node has room, or that failed otherwise, is tried again a minute later, and one that has not started within `secondStartMs` gives up, so
@@ -1377,8 +1377,8 @@ export function reviewLoop(deps: ReviewDeps) {
     const asked = reviewerRequest(r, { ...detail, head: round.head, base: round.base ?? detail.base }, expect, second.model, ofReleaseRepo(r));
     const builder = registry.threads.thread(r.builder)!;
     try {
-      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, true, asked);
-      return { ...r, second: { kind: "claude", rule: second.rule, thread: thread.id, model: second.model, expect, asked, since: now(), nudges: 0, outbox: null } };
+      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, second.effort, true, asked);
+      return { ...r, second: { kind: "claude", rule: second.rule, thread: thread.id, model: second.model, ...second.effort === undefined ? {} : { effort: second.effort }, expect, asked, since: now(), nudges: 0, outbox: null } };
     } catch (err) {
       // A start fails before it records the thread, so trying again later starts none twice.
       const why = (err as Error).message;
