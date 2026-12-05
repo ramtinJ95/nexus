@@ -6,7 +6,8 @@
  */
 import { z } from "zod";
 import { reservedPortMessage, reservedPorts } from "./ports.ts";
-import { claudeSessionId, claudeTextProblem, agentKinds, maxOpenPromptChars, sessionHarnessSchema, type SessionHarness } from "./agent-kinds.ts";
+import { claudeSessionId, claudeTextProblem, maxOpenPromptChars, sessionHarnessSchema } from "./agent-kinds.ts";
+import { harnesses, takesOf, type SessionHarness } from "./harnesses.ts";
 export { maxOpenPromptChars };
 import { asSent, nonEmpty, parseJson, unchecked } from "../parse.ts";
 import type { ServiceFact, SessionIdentity } from "./observations.ts";
@@ -130,11 +131,11 @@ export const promptPointer = (path: string, length: number) =>
 const port = z.int().min(1).max(65535).refine((p) => !reservedPorts.has(p), reservedPortMessage);
 /** Refuses an open-session field that only some kinds of session take, and names them. */
 function onlyFor(field: "prompt" | "model") {
-  const labels = sessionHarnessSchema.options.filter((h) => agentKinds[h].takes[field]).map((h) => agentKinds[h].label);
+  const labels = sessionHarnessSchema.options.filter((h) => takesOf(harnesses[h])[field]).map((h) => harnesses[h].label);
   return z.never({ error: `only a ${labels.join(" or ")} session takes it` }).exactOptional();
 }
 const openSession = (harness: SessionHarness) => {
-  const { takes } = agentKinds[harness];
+  const takes = takesOf(harnesses[harness]);
   return z.looseObject({
     kind: z.literal("open-session"), title: nonEmpty, harness: z.literal(harness),
     resume: takes.resume ? nonEmpty.exactOptional() : z.never({ error: `a ${harness} session has nothing to resume` }).exactOptional(),
