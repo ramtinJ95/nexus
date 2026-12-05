@@ -31,6 +31,7 @@ import { claudeLaunchesDir } from "../../images/pylon/nexus-contract.ts";
 import { hookReport, holdTurnEnd, backgroundShellCapMs, backgroundStillRunning } from "../../images/pylon/nexus-heartbeat.ts";
 import { sessionActivityTtlMs, maxActiveSessions } from "./events.ts";
 import { nodePylons, roomLeft } from "./placement.ts";
+import { isHarness } from "../protocol/harnesses.ts";
 
 const node = "rj-firebat" as NodeName;
 const threadId = "th-1" as ThreadId;
@@ -143,6 +144,32 @@ test("a Claude message recorded before senders were reads as unknown, and only i
   assert.equal(promptSenders(fresh, threadId)(review), null, "on a thread whose every send is recorded, an unrecorded prompt is the person's");
   await typeIntoClaude(fresh, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false }), "review");
   assert.equal(promptSenders(fresh, threadId)(review), "review");
+});
+
+test("a fresh registry's worker runs Claude Code, and every worker from before the harness column reads back as Claude Code's, unchanged otherwise", (t) => {
+  const fresh = testRegistry(t, tempDb());
+  seed(fresh, "build the cache");
+  assert.equal(fresh.threads.claudeWorker(threadId)!.harness, "claude-code");
+  assert.ok(isHarness("claude-code"), "the default names a harness the registry of definitions holds");
+
+  const path = tempDb();
+  const registry = seed(openRegistry(path), "build the cache");
+  const failed = { ...thread, id: "th-2" as ThreadId, pylonId: "pylon-th-2" as PylonId };
+  registry.threads.createThread(failed, { ...pylon, pylonId: failed.pylonId, thread: failed.id }, { claude: { prompt: "fix the build" } });
+  claudeWorkerAt(registry, failed.id, "failed", { session: "s2", message: "it stalled" });
+  registry.close();
+  rewindTo(path, versionBefore(/ADD COLUMN harness\b/));
+  const rows = () => {
+    const db = new DatabaseSync(path);
+    try { return db.prepare("SELECT * FROM claude_workers ORDER BY thread").all().map((row) => ({ ...row })); } finally { db.close(); }
+  };
+  const before = rows();
+  assert.equal(before.length, 2);
+  assert.ok(before.every((row) => !("harness" in row)), "the rewound registry has no harness column");
+  const upgraded = openRegistry(path);
+  assert.deepEqual([...upgraded.threads.claudeWorkersOf([threadId, failed.id]).values()].map((w) => w.harness), ["claude-code", "claude-code"]);
+  upgraded.close();
+  assert.deepEqual(rows(), before.map((row) => ({ ...row, harness: "claude-code" })));
 });
 
 test("a long message Nexus typed, which Claude recorded as a paste, is still Nexus's", async (t) => {
@@ -1355,7 +1382,7 @@ test("only the stalled worker's launch session restores normal reply and seen at
   assert.equal(attention(), "failed");
   report("session.ended", "another-session");
   report("session.turn-started", "launch-session");
-  assert.deepEqual(registry.threads.claudeWorker(threadId), { model: "claude-opus-5-5", prompt: "hello", state: "started", session: "launch-session" });
+  assert.deepEqual(registry.threads.claudeWorker(threadId), { harness: "claude-code", model: "claude-opus-5-5", prompt: "hello", state: "started", session: "launch-session" });
   assert.equal(attention(), "working");
   report("session.turn-ended", "launch-session");
   assert.equal(attention(), "reply");

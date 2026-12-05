@@ -491,7 +491,9 @@ archived/deleted threads ignore session reports.
 `claude_workers` holds a thread's first prompt, trimmed and with the owner's
 configured first-prompt prefix added if set (unless the thread is a reviewer or
 the prompt already starts with it), which Claude receives exactly, newlines and quotes included, and its launch state: `pending`,
-`starting`, `started`, `stalled`, or `failed`, plus an optional failure message. It is created atomically with the thread. A
+`starting`, `started`, `stalled`, or `failed`, plus an optional failure message. Its `harness` is the ID of the harness the
+worker runs, as `src/protocol/harnesses.ts` names it, and every worker from before the column runs `claude-code`. How the
+probe reaches the worker comes from that harness's definition and is not stored. It is created atomically with the thread. A
 Claude-worker thread has no control-plane harness conversation. Its pending
 launch runs after its pylon is observed running. `starting` is written before the
 non-idempotent open command: after an interrupted launch, Nexus reports failure
@@ -499,7 +501,7 @@ rather than risking a second submission. Inspect with `attach` before opening
 another session. `started` means the initial prompt reached a launch-specific UserPromptSubmit
 hook, or a live Claude process is observed working, not task success. Without
 either proof within 30 seconds after Claude starts, the launch is `stalled`; the terminal remains open. `ThreadDetail.claudeWorker` exposes
-`state`, nullable `model` and optional `message`, including the terminal's screen (its last 8,192
+`harness`, `state`, nullable `model` and optional `message`, including the terminal's screen (its last 8,192
 characters). The same diagnostic appears in `thread.failed`; stalled and failed
 workers both have `failed` attention. The worker's launch session ID is persisted
 before the open command. A turn-started report from that session changes a

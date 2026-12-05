@@ -269,10 +269,11 @@ test("main at 60, synced multiplayer at 60 with arc 6, and pre-sync multiplayer 
   assert.equal(userVersion(synced), mainAtMerge);
   assert.equal(arcVersion(synced), 6);
   const syncedBefore = snapshot(synced);
+  migrate(synced, { main: migrations.slice(0, mainAtMerge + 1), arc: arcMigrations.slice(0, 6) });
+  assert.deepEqual(snapshot(synced), syncedBefore, "raising user_version over synced arc 6 changes no tables or rows");
   migrate(synced);
   assert.equal(userVersion(synced), migrations.length);
   assert.equal(arcVersion(synced), arcMigrations.length);
-  assert.deepEqual(snapshot(synced), syncedBefore, "raising user_version over synced arc 6 changes no tables or rows");
   assert.throws(() => migrate(synced, mainOnly), { message: `the registry is at schema version ${migrations.length}, newer than this control plane's ${mainAtMerge}` });
   synced.close();
 
@@ -288,10 +289,11 @@ test("main at 60, synced multiplayer at 60 with arc 6, and pre-sync multiplayer 
   assert.equal(userVersion(preSync), mainAtMerge);
   assert.equal(arcVersion(preSync), 6);
   assert.deepEqual(snapshot(preSync), preSyncBefore, "entry 60 over arc 6 is a no-op");
+  migrate(preSync, { main: migrations.slice(0, mainAtMerge + 1), arc: arcMigrations.slice(0, 6) });
+  assert.deepEqual(snapshot(preSync), preSyncBefore, "raising user_version over pre-sync 59 plus arc 6 changes no tables or rows");
   migrate(preSync);
   assert.equal(userVersion(preSync), migrations.length);
   assert.equal(arcVersion(preSync), arcMigrations.length);
-  assert.deepEqual(snapshot(preSync), preSyncBefore, "upgrading pre-sync 59 plus arc 6 to head changes no tables or rows");
   assert.throws(() => migrate(preSync, mainOnly), { message: `the registry is at schema version ${migrations.length}, newer than this control plane's ${mainAtMerge}` });
   preSync.close();
 });

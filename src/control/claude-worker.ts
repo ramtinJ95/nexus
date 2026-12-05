@@ -8,6 +8,7 @@ import { claudeLaunchesDir } from "../../images/pylon/nexus-contract.ts";
 import { createHash } from "node:crypto";
 import { claudeTurn } from "../../images/pylon/nexus-contract.ts";
 import type { ThreadId } from "../ids.ts";
+import type { HarnessId } from "../protocol/harnesses.ts";
 import type { Sender } from "./agent-protocol.ts";
 import { errorStop, storedEntry, transcriptStart, type ClaudeEntry, type TranscriptCursor } from "./claude-transcript.ts";
 import { githubRepo } from "./github.ts";
@@ -38,7 +39,7 @@ const startable = (Object.keys(claudeMoves) as ClaudeWorkerState[]).filter((s) =
 export type ClaudeMove = { to: "starting"; session: string } | { to: "started"; at?: number } | { to: "stalled" | "failed"; message: string };
 
 /** A Claude worker thread's worker. `session` is the Claude Code session its launch opened, null until the launch names one. */
-export type ClaudeWorker = { prompt: string; model: string | null; session: string | null } & (
+export type ClaudeWorker = { harness: HarnessId; prompt: string; model: string | null; session: string | null } & (
   | { state: "pending" | "starting" | "started"; message?: undefined }
   | { state: "stalled" | "failed"; message: string });
 
@@ -134,14 +135,14 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
   db.hold(holding);
 
   function claudeWorker(thread: ThreadId): ClaudeWorker | undefined {
-    const row = sql("SELECT prompt, state, message, model, session FROM claude_workers WHERE thread = ?").get(thread);
+    const row = sql("SELECT harness, prompt, state, message, model, session FROM claude_workers WHERE thread = ?").get(thread);
     return row === undefined ? undefined : workerRow(row);
   }
   /** The Claude worker of each of `threads` that is one, in one read. */
-  const claudeWorkersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeWorker> => new Map(sql(`SELECT thread, prompt, state, message, model, session FROM claude_workers
+  const claudeWorkersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session FROM claude_workers
     WHERE thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads)).map((row) => [row.thread as ThreadId, workerRow(row)]));
   function workerRow(row: Row): ClaudeWorker {
-    const worker = { prompt: row.prompt as string, model: row.model as string | null, session: row.session as string | null };
+    const worker = { harness: row.harness as HarnessId, prompt: row.prompt as string, model: row.model as string | null, session: row.session as string | null };
     const state = row.state as ClaudeWorkerState;
     return state === "stalled" || state === "failed" ? { ...worker, state, message: row.message as string } : { ...worker, state };
   }

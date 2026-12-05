@@ -351,6 +351,9 @@ export const migrations: Migrations = [
   // rollback once the release has run, and makes an older control plane refuse the arc-migrated registry instead of
   // opening tables it does not know. A registry already on the arc applies it as a no-op.
   `SELECT 1;`,
+  // The harness each worker runs, by its ID in src/protocol/harnesses.ts. A worker from before ran Claude Code, the one
+  // harness a worker could run.
+  `ALTER TABLE claude_workers ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude-code';`,
 ];
 
 /**

@@ -7,6 +7,7 @@ import type { PersonNeed } from "./work-model.ts";
 import type { ActualState, DesiredPhase } from "./reconcile.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { GuestNotAnswering } from "../protocol/observations.ts";
+import type { HarnessId } from "../protocol/harnesses.ts";
 import type { NodeName, Person, PylonId, TailnetNodeId } from "../ids.ts";
 import type { ClaudeResume, ClaudeSent, ClaudeWorkerState } from "./claude-worker.ts";
 import type { Output, Preview, Session, Thread } from "./thread-store.ts";
@@ -24,7 +25,7 @@ export type ThreadNeed = PersonNeed & { d: ServerDetail };
 export type ServerDetail = ThreadDetail & { review: Review | null };
 export interface ThreadDetail {
   /** `session` is the Claude Code session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch. */
-  claudeWorker?: { model: string | null; state: ClaudeWorkerState; session: string | null; message?: string };
+  claudeWorker?: { harness: HarnessId; model: string | null; state: ClaudeWorkerState; session: string | null; message?: string };
   /** Nexus resuming the Claude worker after its turns died, or null. */
   resume?: ClaudeResume | null;
   /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */
