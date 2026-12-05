@@ -195,7 +195,7 @@ test("an imagePins override of Claude Code reaches the install step", async (t) 
 });
 
 const definition = (install: HarnessDefinition["install"]): HarnessDefinition =>
-  ({ label: "Example", menu: { text: "New example", place: 9 }, activity: "herdr", signIn: null, session: null, shared: true, install });
+  ({ label: "Example", menu: { text: "New example", place: 9 }, activity: "herdr", signIn: null, session: null, setup: { files: [] }, shared: true, install });
 
 test("a new npm or archive definition installs from the same step, each download checked against its digest before anything installs", async (t) => {
   const bytes = "the downloaded bytes";
