@@ -1,31 +1,22 @@
 /**
- * How the probe starts the agent of each session kind in its terminal, and how a pylon signs it in at boot, keyed by
- * protocol/agent-kinds.ts's names. A kind whose sessions take a prompt or a model has the launch arguments for them
- * here, and one that takes neither has none.
+ * How the probe starts the agent of each session kind in its terminal, and how a pylon signs it in at boot: the
+ * behaviour of protocol/harnesses.ts's definitions that cannot be data, keyed by the same IDs. A kind whose sessions
+ * take a prompt has the hooks for its receipt here, and one with no session has no launcher.
  */
 import { randomUUID } from "node:crypto";
 import type { Guest } from "../../backends/backend.ts";
-import type { agentKinds, SessionHarness } from "../../protocol/agent-kinds.ts";
+import { harnesses, harnessIds, type HarnessSession, type SessionHarness } from "../../protocol/harnesses.ts";
 import { defaultClaudeModel, defaultHarnessModel } from "../../protocol/models.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import { shellQuote as q } from "../../shell.ts";
 import { callTimeoutMs, onClaudeTranscript } from "../../guest-contract.ts";
 import { checkoutDir, claudeProjects, home, piSessions } from "../../../images/pylon/nexus-contract.ts";
 
-export interface Launcher {
-  /** The agent's executable, which its terminal's foreground process is, so the name a session's harness is read from. */
-  kind: string;
+/** The behaviour of a harness whose sessions start in a terminal. */
+interface Slots {
   /** The launch arguments that resume a harness session ID, and whether the session already took a prompt, which a prompted launch must not repeat. */
   resume(guest: Guest, id: string): Promise<{ args: readonly string[]; hasHistory: boolean }>;
   fresh(): readonly string[];
-  /** Arguments every launch passes, after those and any model. */
-  flags: readonly string[];
-  /** The flag a launch passes a model with, which recordSessions reads back. */
-  modelFlag?: string;
-  /** The flags its command line names its session ID with, which recordSessions reads when its terminal has no session label. */
-  sessionFlags?: readonly string[];
-  /** The terminal label the session the agent runs now is under, which outlasts its command line, as after a /clear. */
-  sessionLabel?: string;
   /**
    * Launch arguments for the agent's hooks, which label its terminal with its session and, given `receipt`, run that
    * command as it takes its first prompt.
@@ -35,18 +26,14 @@ export interface Launcher {
   seed?(guest: Guest): Promise<void>;
   /** A shell command that runs as user on every boot of a pylon granted one of its kind's sign-in grants, after the dotfiles pull. */
   login?: string;
-  /**
-   * A session runs in one terminal only. A relaunch brings it back in one and holds it from sends and launches
-   * meanwhile, and a start that fails is kept while its terminal runs the agent, so the session is never started twice.
-   */
-  oneTerminal: boolean;
 }
 
-type Takes<H extends SessionHarness> = (typeof agentKinds)[H]["takes"];
-/** A kind that resumes nothing starts nothing. One has the prompt receipt's hooks and the model argument exactly when its sessions take them. */
-type LauncherOf<H extends SessionHarness> = Takes<H>["resume"] extends false ? null : Launcher
-  & (Takes<H>["prompt"] extends true ? Required<Pick<Launcher, "hooks">> : { hooks?: never })
-  & (Takes<H>["model"] extends true ? Required<Pick<Launcher, "modelFlag">> : { modelFlag?: never });
+export type Launcher = HarnessSession & Slots;
+
+type SessionOf<H extends SessionHarness> = (typeof harnesses)[H]["session"];
+/** A kind with no session starts nothing. One has the prompt receipt's hooks exactly when its launches take a prompt. */
+type SlotsOf<H extends SessionHarness> = SessionOf<H> extends null ? null : Slots
+  & (SessionOf<H> extends { prompt: true } ? Required<Pick<Slots, "hooks">> : { hooks?: never });
 
 /**
  * Sets pi's `openai` entry in ~/.pi/agent/auth.json, keeping every other provider's, to a ChatGPT sign-in whose access
@@ -98,8 +85,8 @@ const piChatgptLogin = [
 /** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. */
 export const codexModel = defaultHarnessModel.modelId;
 
-const codexSessionLabel = "codex.session_id";
-const claudeSessionLabel = "claude.session_id";
+const codexSessionLabel = harnesses.codex.session.sessionLabel;
+const claudeSessionLabel = harnesses["claude-code"].session.sessionLabel;
 /**
  * The session ID in the JSON a SessionStart hook reads on its stdin, as a shell substitution: jq where the image has it,
  * else Python without site.py, either far quicker to start than Node.
@@ -235,52 +222,41 @@ export const labelClaudeSession = `test -z "$HC_TERMINAL_ID" || herdr-core label
 
 const claudeHook = (command: string) => [{ hooks: [{ type: "command", command }] }];
 
-const table = {
+const slots = {
   "claude-code": {
-    kind: "claude",
     resume: claudeResume,
     // Claude's SessionStart hook does not run while Claude waits at its login or trust screen, nor again once the
     // human is past it. So every Claude Code start names its ID, which recordSessions reads back from the terminal's
     // command line while it has no label.
     fresh: () => ["--session-id", randomUUID()],
-    flags: ["--permission-mode", "bypassPermissions"],
-    modelFlag: "--model",
-    sessionFlags: ["--session-id", "--resume"],
-    sessionLabel: claudeSessionLabel,
     hooks: (receipt) => ["--settings", JSON.stringify({ hooks: { SessionStart: claudeHook(labelClaudeSession), ...receipt === undefined ? {} : { UserPromptSubmit: claudeHook(receipt) } } })],
     seed: seedClaude,
-    oneTerminal: true,
   },
   // pi 1.4.0 opens a missing --session path as a new session that it first writes there on its first
   // message, so unlike a Claude Code ID the path needs no check, and its history is not looked for. A fresh session
   // gets a path of its own, which its command line names until pi-shepherdr labels the terminal with it.
   pi: {
-    kind: "pi",
     resume: async (_guest, sessionFile) => ({ args: ["--session", sessionFile], hasHistory: true }),
     fresh: () => ["--session", `${piSessions}/nexus-${randomUUID()}.jsonl`],
-    flags: [],
-    sessionFlags: ["--session"],
-    sessionLabel: "pi.session_file",
     login: `python3 -S -c ${q(piChatgptLogin)}`,
-    oneTerminal: false,
   },
   // Codex names a session only as it takes its first prompt, through the SessionStart hook its login writes, so an
-  // unprompted session comes back fresh. Its own sandbox is off, because the pylon is the sandbox.
+  // unprompted session comes back fresh.
   codex: {
-    kind: "codex",
     resume: async (_guest, id) => ({ args: ["resume", id], hasHistory: true }),
     fresh: () => [],
-    flags: ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"],
-    sessionFlags: ["resume"],
-    sessionLabel: codexSessionLabel,
     login: `node -e ${q(codexLogin)}`,
-    oneTerminal: true,
   },
   shell: null,
-} satisfies { [H in SessionHarness]: LauncherOf<H> };
+} satisfies { [H in SessionHarness]: SlotsOf<H> };
 
-export const launchers: { readonly [H in SessionHarness]: Launcher | null } = table;
-export const claudeCode: Launcher = table["claude-code"];
+function launcherOf(harness: SessionHarness): Launcher | null {
+  const session = harnesses[harness].session, own = slots[harness];
+  return session === null || own === null ? null : { ...session, ...own };
+}
+
+export const launchers = Object.fromEntries(harnessIds.map((h) => [h, launcherOf(h)])) as { readonly [H in SessionHarness]: SessionOf<H> extends null ? null : Launcher };
+export const claudeCode: Launcher = launchers["claude-code"];
 
 /**
  * Claude Code writes no transcript until its first prompt, and `--resume` of an ID without one exits, so

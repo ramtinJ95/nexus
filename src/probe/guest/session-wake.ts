@@ -9,7 +9,7 @@ import type { Guest } from "../../backends/backend.ts";
 import type { PylonId } from "../../ids.ts";
 import type { PausedSession } from "../../protocol/observations.ts";
 import { recordSessions, relaunchSessions, toPaused, type ClaudeSessionLock, type RelaunchOutcome } from "./sessions.ts";
-import { agentKinds } from "../../protocol/agent-kinds.ts";
+import { harnesses } from "../../protocol/harnesses.ts";
 
 /** Appends one line to the pylon's log: the controller log of a pylon VM, the container log under Docker. */
 export type PylonLog = (line: string) => Promise<void>;
@@ -101,6 +101,6 @@ function outcomeLine(o: RelaunchOutcome): string {
     case "resumed-in-place": return `sessions: resumed ${session} in place in ${o.terminal}`;
     case "relaunched": return `sessions: relaunched ${session} in ${o.terminal}${o.notInPlace === null ? "" : `, not in place at ${o.record.terminal}, because ${o.notInPlace}`}`;
     case "failed": return `sessions: ${session} did not come back${o.terminal === null ? "" : `, and its terminal ${o.terminal} stays open`}: ${o.message}`;
-    case "dropped": return `sessions: dropped ${session}, a second record of ${agentKinds[o.record.harness].label} session ${o.record.harnessSessionId}${o.terminal === null ? "" : `, and closed its terminal ${o.terminal}`}`;
+    case "dropped": return `sessions: dropped ${session}, a second record of ${harnesses[o.record.harness].label} session ${o.record.harnessSessionId}${o.terminal === null ? "" : `, and closed its terminal ${o.terminal}`}`;
   }
 }

@@ -14,7 +14,7 @@ import { pylonIdOf, type NodeName, type Person, type PylonId, type ThreadId } fr
 import type { JobStatus, Subject } from "../protocol/jobs.ts";
 import { pylonEventSchema, type TerminalStatus, type NodeObservation, type ReportedEvent } from "../protocol/observations.ts";
 import type { ProjectId } from "../ids.ts";
-import type { SessionHarness } from "../protocol/agent-kinds.ts";
+import type { SessionHarness } from "../protocol/harnesses.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
 import type { ThreadSetup } from "./templates.ts";
 import type { PylonRecord } from "./tick.ts";
