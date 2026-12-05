@@ -43,8 +43,8 @@ const promptLabel: Record<PromptSource, string> = { person: "", command: "[slash
 
 /**
  * One transcript entry as a line or more, empty for one that prints nothing alone: a result, which its call shows,
- * a queue operation, and a pull request `shown` already holds, which this adds to it. A call says how it ended
- * when `how` is given.
+ * a queue operation, token counts, and a pull request `shown` already holds, which this adds to it. A call says how it
+ * ended when `how` is given.
  */
 export function claudeEntryText(e: ClaudeEntry, shown: Set<string>, how?: string): string {
   switch (e.kind) {
@@ -60,7 +60,7 @@ export function claudeEntryText(e: ClaudeEntry, shown: Set<string>, how?: string
       return `[pull request] Opened pull request #${e.number}: ${e.url}`;
     }
     case "record": return `[record] ${e.type}: ${e.summary}`;
-    case "result": case "queue": return "";
+    case "result": case "queue": case "usage": return "";
   }
 }
 
