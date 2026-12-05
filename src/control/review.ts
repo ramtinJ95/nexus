@@ -1286,7 +1286,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const expect = mint(id);
     const second = rule === null ? {} : { second: secondFor(rule, models, project.secrets) };
     const pr = { repo, number, url: snapshot.pr.url, title: snapshot.pr.title, branch: snapshot.detail.branch };
-    const asked = reviewerRequest({ pr, models, brief }, snapshot.detail, expect, kind.model);
+    const asked = reviewerRequest({ pr, models, brief }, snapshot.detail, expect, kind.model, ofReleaseRepo({ pr }));
     const at = now();
     const started: Review = {
       id, expect, sent: 0, builder: builder.id, reviewer: newThreadId(), reviewerStarted: false, pr, models, reviewerKind: kind.claude ? "claude" : "harness",
@@ -1368,7 +1368,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const second = r.second as Extract<SecondReviewer, { kind: "starting" }>;
     const round = r.rounds.at(-1)!;
     const expect = mint(r.id);
-    const asked = reviewerRequest(r, { ...detail, head: round.head, base: round.base ?? detail.base }, expect, second.model);
+    const asked = reviewerRequest(r, { ...detail, head: round.head, base: round.base ?? detail.base }, expect, second.model, ofReleaseRepo(r));
     const builder = registry.threads.thread(r.builder)!;
     try {
       const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, true, asked);
