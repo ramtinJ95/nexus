@@ -2,11 +2,12 @@
 import { isPortableArtifactId, type NodeName, type PortableArtifactId, type PylonId } from "../ids.ts";
 import { JobFailure, type InitialSession, type Job } from "../protocol/jobs.ts";
 import type { CommandResult, InterruptClaudeOutcome, PylonCommand } from "../protocol/commands.ts";
-import { harnesses, type HarnessDefinition, type SessionHarness, type WorkerHarness } from "../protocol/harnesses.ts";
+import { harnesses, type SessionHarness, type WorkerDefinition, type WorkerHarness } from "../protocol/harnesses.ts";
 import type { ArtifactCopy } from "../protocol/artifacts.ts";
 import { type PreviewAssignment } from "../protocol/spawn.ts";
 import type { ServiceName } from "../services-file.ts";
 import { closeSession, dropFailedSession, interruptClaude, LaunchStalled, openSession, sendToClaude } from "./guest/sessions.ts";
+import { acpDriver } from "./guest/acp-driver.ts";
 import { claudeSessionLock } from "./guest/session-wake.ts";
 import { type Guest, type SecretSource, type VmBackend } from "../backends/backend.ts";
 import { refuseShortDisk } from "../disk-space.ts";
@@ -227,29 +228,28 @@ type WorkerSend = Omit<Extract<CommandResult, { kind: "send-claude" }>, "kind">;
 
 /** How the probe reaches a thread's worker. A worker's harness names its driver in its definition. */
 export interface WorkerDriver {
-  send(guest: Guest, message: { session: string; text: string; model?: string }): Promise<WorkerSend>;
+  send(guest: Guest, message: { session: string; text: string; model?: string; requestId?: string }): Promise<WorkerSend>;
   /** What became of a send, from the probe's record of it, if the probe holds one. */
   outcome(held: Promise<WorkerSend> | undefined): Promise<Extract<CommandResult, { kind: "send-claude-outcome" }>["send"]>;
   interrupt(guest: Guest, session: string): Promise<InterruptClaudeOutcome>;
 }
 
-/** Each driver, by the name a definition gives it. `terminal` types into the agent's Herdr Core terminal, as a person at it would. */
-const drivers: { readonly [D in NonNullable<HarnessDefinition["worker"]>["driver"]]: WorkerDriver } = {
-  terminal: {
-    send: sendToClaude,
-    async outcome(held) {
-      if (held === undefined) return "unknown";
-      try {
-        const { outcome, terminal, resumed } = await held;
-        return { outcome, terminal, resumed };
-      } catch {
-        return "failed";
-      }
-    },
-    interrupt: interruptClaude,
-  },
-};
-const driverOf = (harness: WorkerHarness = "claude-code") => drivers[harnesses[harness].worker.driver];
+/** Either driver's send settles in the probe's record, which answers what became of it. */
+async function heldOutcome(held: Promise<WorkerSend> | undefined): Promise<Extract<CommandResult, { kind: "send-claude-outcome" }>["send"]> {
+  if (held === undefined) return "unknown";
+  try {
+    const { outcome, terminal, resumed } = await held;
+    return { outcome, terminal, resumed };
+  } catch {
+    return "failed";
+  }
+}
+
+/** `terminal` types into the agent's Herdr Core terminal, as a person at it would. */
+const terminal: WorkerDriver = { send: sendToClaude, outcome: heldOutcome, interrupt: interruptClaude };
+
+const driverFor = (worker: WorkerDefinition): WorkerDriver => worker.driver === "terminal" ? terminal : { ...acpDriver(worker.argv), outcome: heldOutcome };
+const driverOf = (harness: WorkerHarness = "claude-code") => driverFor(harnesses[harness].worker);
 
 async function openSessionCommand(
   guest: Guest,
@@ -280,8 +280,8 @@ export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: 
     case "drop-failed-session":
       return { kind: "drop-failed-session", dropped: await dropFailedSession(guest, command.id) };
     case "send-claude": {
-      const { session, text, model } = command;
-      return { kind: "send-claude", ...await driverOf(command.harness).send(guest, { session, text, ...(model === undefined ? {} : { model }) }) };
+      const { session, text, model, requestId } = command;
+      return { kind: "send-claude", ...await driverOf(command.harness).send(guest, { session, text, ...(model === undefined ? {} : { model }), ...(requestId === undefined ? {} : { requestId }) }) };
     }
     case "interrupt-claude":
       return { kind: "interrupt-claude", outcome: await driverOf(command.harness).interrupt(guest, command.session) };

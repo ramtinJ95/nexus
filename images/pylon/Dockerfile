@@ -185,6 +185,7 @@ COPY nexus-contract.ts /usr/local/bin/nexus-contract.ts
 COPY nexus-heartbeat.ts /usr/local/bin/nexus-heartbeat.ts
 COPY nexus-outbox.ts /usr/local/bin/nexus-outbox.ts
 COPY nexus-turn.ts /usr/local/bin/nexus-turn.ts
+COPY nexus-acp-bridge.mjs /usr/local/bin/nexus-acp-bridge.mjs
 COPY nexus-kvm /usr/local/libexec/nexus/nexus-kvm
 COPY checkout-files.py /usr/local/lib/nexus/checkout-files.py
 # Root's, so that Claude Code running as user cannot edit it. It keeps every model Claude Code selects, for the

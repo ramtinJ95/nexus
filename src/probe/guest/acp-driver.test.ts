@@ -1,0 +1,250 @@
+/**
+ * The `acp` driver and the pylon's ACP bridge (images/pylon/nexus-acp-bridge.mjs), with the fake agent
+ * (src/test-support/fake-acp-agent.mjs) that replays spike W0's logs of `agy acp`. The guest runs each command on
+ * this machine, with a home of its own, and a local server stands in for the host bridge that takes the turn events.
+ */
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { z } from "zod";
+import type { Guest } from "../../backends/backend.ts";
+import { unusedGuest } from "../../backends/fake-guest.ts";
+import type { WorkerEntry } from "../../contract/worker-entry.ts";
+import { personWrote, type Conversation, type Message } from "../../control/agent-conversation.ts";
+import { tokenBlocks } from "../../control/agent-protocol.ts";
+import { until } from "../../test-support/kit.ts";
+import { acpDriver } from "./acp-driver.ts";
+
+const bridge = fileURLToPath(new URL("../../../images/pylon/nexus-acp-bridge.mjs", import.meta.url));
+const fakeAgent = fileURLToPath(new URL("../../test-support/fake-acp-agent.mjs", import.meta.url));
+const linuxOnly = { skip: process.platform !== "linux" && "the bridge listens on a Linux abstract socket" };
+
+type Traced = { pid: number } | { t: number; dir: ">" | "<"; msg: Record<string, any>; busy?: true };
+
+/** The texts that a fixture's prompts sent, in order. */
+function recordedPrompts(scenario: string): string[] {
+  const dir = new URL("../../test-support/acp-fixtures/", import.meta.url);
+  const name = readdirSync(dir).find((n) => n.startsWith(`${scenario}-`))!;
+  return readFileSync(new URL(name, dir), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+    .flatMap((l) => l.dir === ">" && l.msg.method === "session/prompt" ? [l.msg.params.prompt[0].text as string] : []);
+}
+const [edit, toCancel, ready] = recordedPrompts("tool") as [string, string, string];
+
+/** A pylon with one ACP worker session: the driver, the guest it runs in, and what the bridge and the agent left. */
+async function pylon(t: TestContext, env: NodeJS.ProcessEnv = {}) {
+  const home = await mkdtemp(join(tmpdir(), "nexus-acp-"));
+  const events: { kind: string; session?: string; promptSha256?: string }[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    events.push(JSON.parse(body));
+    res.writeHead(200).end();
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const trace = join(home, "trace.jsonl");
+  const environment = {
+    ...process.env, HOME: home, NEXUS_API: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    PATH: `${dirname(process.execPath)}:${process.env.PATH}`, NEXUS_FAKE_ACP_SPEED: "20", NEXUS_FAKE_ACP_TRACE: trace, ...env,
+  };
+  const traced = (): Traced[] => existsSync(trace) ? readFileSync(trace, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+  t.after(async () => {
+    for (const line of traced()) if ("pid" in line) try { process.kill(line.pid, "SIGKILL"); } catch {}
+    // Each bridge ends once its agent has, and removing the home stops the outbox sender it started.
+    await sleep(300);
+    server.closeAllConnections();
+    server.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  const guest: Guest = {
+    exec: (argv, { timeoutMs }) => new Promise((resolve) => {
+      execFile(argv[0]!, argv.slice(1), { env: environment, cwd: home, timeout: timeoutMs, encoding: "utf8" }, (err, stdout, stderr) => {
+        resolve({ exitCode: err === null ? 0 : typeof err.code === "number" ? err.code : null, output: stdout + stderr, truncated: false });
+      });
+    }),
+    async writeFiles(files) {
+      for (const f of files) {
+        await mkdir(dirname(f.path), { recursive: true });
+        await writeFile(f.path, f.content, { mode: f.mode });
+      }
+    },
+    ...unusedGuest,
+  };
+  const workers = `${home}/.nexus/workers` as const;
+  const session = randomUUID();
+  const log = `${workers}/${session}.jsonl`;
+  const entries = (): WorkerEntry[] => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+  return {
+    session, log, events, traced, entries,
+    guest, driver: acpDriver([process.execPath, fakeAgent], { bridge, workers: workers as `/${string}` }),
+    kinds: () => entries().map((e) => e.kind),
+    /** The methods sent to the agent, by each agent process in turn. */
+    sentByProcess: () => traced().reduce<string[][]>((all, l) => "pid" in l ? [...all, []] : l.dir === ">" && typeof l.msg.method === "string" ? [...all.slice(0, -1), [...all.at(-1)!, l.msg.method]] : all, []),
+    turns: () => entries().filter((e) => e.kind === "turn").length,
+  };
+}
+
+const conversationOf = (entries: readonly WorkerEntry[]): Conversation => ({
+  messages: entries.flatMap((e): Message[] => e.kind === "reply" ? [{ role: "assistant", text: e.text }] : e.kind === "prompt" ? [{ role: "user", person: e.from === "person", at: e.at }] : []),
+  failure: null,
+});
+
+test("a send writes a prompt, a reply, its tokens and a turn, and a repeat of its request ID writes nothing", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  assert.deepEqual(await p.driver.send(p.guest, { session: p.session, text: ready, requestId: "r-1" }), { outcome: "sent", terminal: p.log, resumed: true });
+  await until("the turn ends", () => p.turns() === 1);
+  const [prompt, reply, usage] = p.entries();
+  assert.deepEqual(p.kinds(), ["prompt", "reply", "usage", "turn"]);
+  assert.deepEqual(prompt, { kind: "prompt", at: prompt!.at, text: ready, from: "person" });
+  assert.deepEqual(reply, { kind: "reply", at: reply!.at, text: "ready" });
+  assert.deepEqual(usage, { kind: "usage", at: usage!.at, input: 2597, output: 34, cacheWrite: 0, cacheRead: 8072 }, "the tokens the recorded answer counted");
+
+  assert.deepEqual(await p.driver.send(p.guest, { session: p.session, text: ready, requestId: "r-1" }), { outcome: "sent", terminal: p.log, resumed: false });
+  assert.equal(p.entries().length, 4, "the repeat wrote nothing");
+  assert.equal(p.sentByProcess().flat().filter((m) => m === "session/prompt").length, 1, "and sent the agent nothing");
+
+  await until("both turn events reach the host", () => p.events.length === 2);
+  assert.deepEqual(p.events.map(({ kind, session, promptSha256 }) => ({ kind, session, promptSha256 })), [
+    { kind: "session.turn-started", session: p.session, promptSha256: createHash("sha256").update(ready).digest("hex") },
+    { kind: "session.turn-ended", session: p.session, promptSha256: undefined },
+  ]);
+});
+
+test("a send during a turn is held as a queue entry, the agent gets one prompt at a time, and each turn ends after its own prompt's last update", linuxOnly, async (t) => {
+  // The first turn takes 6 s at this pace, so the second send, a process start later, lands inside it even on a loaded machine.
+  const p = await pylon(t, { NEXUS_FAKE_ACP_SPEED: "2" });
+  assert.equal((await p.driver.send(p.guest, { session: p.session, text: edit })).outcome, "sent");
+  assert.equal((await p.driver.send(p.guest, { session: p.session, text: ready })).outcome, "queued");
+  await until("both turns end", () => p.turns() === 2);
+  assert.deepEqual(p.kinds(), ["prompt", "queue", "tool", "result", "tool", "result", "reply", "usage", "turn", "queue", "prompt", "reply", "usage", "turn"]);
+  const e = p.entries();
+  assert.deepEqual([e[1], e[9]].map((q) => q!.kind === "queue" && [q.op, q.text]), [["enqueue", ready], ["dequeue", ready]]);
+  assert.deepEqual(e[2], { kind: "tool", at: e[2]!.at, id: "call_17771639809232859783", name: "write_file", input: { Content: "pylon-w0\n", Overwrite: true, Path: "/home/user/acp-work/w0-note.txt" } });
+  assert.deepEqual(e[5], { kind: "result", at: e[5]!.at, toolUseId: "call_12092584909454011514", output: "Command exited with code 0.\n\nCommand output:\n9 w0-note.txt\r\n", isError: false });
+  assert.equal(e[6]!.kind === "reply" && e[6].text, "Created [w0-note.txt](file:///home/user/acp-work/w0-note.txt) and ran `wc -c w0-note.txt`, which output `9 w0-note.txt`.", "three chunks make one reply");
+  assert.equal(e[11]!.kind === "reply" && e[11].text, "ready");
+
+  const prompts = p.traced().filter((l) => "msg" in l && l.dir === ">" && l.msg.method === "session/prompt");
+  assert.equal(prompts.length, 2);
+  assert.ok(prompts.every((l) => !("busy" in l)), "no prompt reached the agent while another ran");
+  const allowed = p.traced().filter((l) => "msg" in l && l.dir === ">" && l.msg.result?.outcome?.optionId === "allow");
+  assert.equal(allowed.length, 2, "both permission requests were allowed");
+});
+
+test("an interrupt cancels the running turn, a second finds the agent idle, and the next send runs", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  await p.driver.send(p.guest, { session: p.session, text: toCancel });
+  await until("the command starts", () => p.kinds().includes("tool"));
+  assert.equal(await p.driver.interrupt(p.guest, p.session), "interrupted");
+  await until("the turn ends", () => p.turns() === 1);
+  assert.deepEqual(p.kinds(), ["prompt", "tool", "result", "usage", "notice", "turn"]);
+  const [, , result, , notice] = p.entries();
+  assert.equal(result!.kind === "result" && result.isError, true);
+  assert.match(result!.kind === "result" ? result.output : "", /^Command was terminated by signal or canceled/);
+  assert.deepEqual(notice, { kind: "notice", at: notice!.at, tone: "info", text: "the turn ended: cancelled" });
+  assert.equal(await p.driver.interrupt(p.guest, p.session), "idle");
+  assert.equal(await p.driver.interrupt(p.guest, randomUUID()), "not-running", "no bridge serves another session");
+
+  assert.equal((await p.driver.send(p.guest, { session: p.session, text: ready })).outcome, "sent");
+  await until("the next turn ends", () => p.turns() === 2);
+  assert.deepEqual(p.kinds().slice(6), ["prompt", "reply", "usage", "turn"]);
+});
+
+test("a killed agent reports session.ended, and a restart loads its session, sets its model again and writes none of the replay", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  await p.driver.send(p.guest, { session: p.session, text: ready, model: "claude-sonnet-5-5-low" });
+  await until("the turn ends", () => p.turns() === 1);
+  const [{ pid }] = p.traced() as [{ pid: number }];
+  process.kill(pid, "SIGKILL");
+  await until("the bridge reports the session ended", () => p.events.some((e) => e.kind === "session.ended" && e.session === p.session));
+  const before = p.entries();
+  assert.deepEqual(before.at(-1), { kind: "notice", at: before.at(-1)!.at, tone: "error", text: `${process.execPath} exited with SIGKILL` });
+  assert.equal(personWrote(conversationOf(before)), false);
+
+  assert.deepEqual(await p.driver.send(p.guest, { session: p.session, text: ready }), { outcome: "sent", terminal: p.log, resumed: true });
+  await until("the next turn ends", () => p.turns() === 2);
+  const after = p.entries();
+  assert.deepEqual(after.slice(0, before.length), before, "the load added nothing to the log");
+  assert.deepEqual(after.slice(before.length).map((e) => e.kind), ["prompt", "reply", "usage", "turn"]);
+
+  assert.deepEqual(p.sentByProcess(), [
+    ["initialize", "session/new", "session/set_model", "session/prompt"],
+    ["initialize", "session/load", "session/set_model", "session/prompt"],
+  ], "the model is set again after the load, before the prompt");
+  const lines = p.traced().filter((l): l is Extract<Traced, { msg: object }> => "msg" in l);
+  const opened = lines.find((l) => l.dir === "<" && typeof l.msg.result?.sessionId === "string")!.msg.result.sessionId;
+  const load = lines.find((l) => l.dir === ">" && l.msg.method === "session/load")!;
+  assert.equal(load.msg.params.sessionId, opened, "the bridge loads the ID the agent made, not one of its own");
+  const loadAnswer = lines.findIndex((l, i) => i > lines.indexOf(load) && l.dir === "<" && l.msg.id === load.msg.id);
+  assert.ok(lines.slice(lines.indexOf(load), loadAnswer).some((l) => l.msg.params?.update?.sessionUpdate === "agent_message_chunk"), "the agent replayed the first turn before it answered the load");
+  assert.equal(lines.find((l) => l.dir === ">" && l.msg.method === "session/set_model" && lines.indexOf(l) > loadAnswer)?.msg.params.modelId, "claude-sonnet-5-5-low");
+});
+
+test("a verdict block that the agent splits over chunks is one reply entry, in which tokenBlocks finds one answer", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  const token = "th-0123456789ab:5f1e2d3c4b5a";
+  const verdict = `Reviewed.\n\n\`\`\`verdict\n${JSON.stringify({ token, verdict: "approve", findings: [] })}\n\`\`\``;
+  await p.driver.send(p.guest, { session: p.session, text: verdict });
+  await until("the turn ends", () => p.turns() === 1);
+  const chunks = p.traced().filter((l) => "msg" in l && l.msg.params?.update?.sessionUpdate === "agent_message_chunk");
+  assert.ok(chunks.length > 3, `the agent sent ${chunks.length} chunks`);
+  const replies = p.entries().flatMap((e) => e.kind === "reply" ? [e.text] : []);
+  assert.deepEqual(replies, [verdict]);
+  assert.equal(tokenBlocks(replies, "verdict", z.object({ token: z.string(), verdict: z.string() }), token).length, 1);
+});
+
+test("a start with a model the agent does not offer fails and lists the ones it does", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  await assert.rejects(p.driver.send(p.guest, { session: p.session, text: ready, model: "no-such-model" }), {
+    message: /: nexus-acp-bridge: the agent offers no model no-such-model\. It offers gemini-4-neon-high, gemini-4-neon-xhigh, .*, claude-sonnet-5-5-low,/,
+  });
+  assert.deepEqual(p.sentByProcess(), [["initialize", "session/new"]]);
+  assert.deepEqual(p.entries(), []);
+});
+
+test("a session that opens without models is a failed sign-in, so the start fails and runs no turn", linuxOnly, async (t) => {
+  const p = await pylon(t, { NEXUS_FAKE_ACP_SIGNED_OUT: "1" });
+  await assert.rejects(p.driver.send(p.guest, { session: p.session, text: ready }), { message: /the agent opened its session without a model list/ });
+  assert.deepEqual(p.sentByProcess(), [["initialize", "session/new"]]);
+  assert.deepEqual(p.entries(), []);
+});
+
+test("the fake agent answers a running prompt end_turn when a second arrives and goes on with the first one's updates, as agy does", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "nexus-fake-acp-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const agent = spawn(process.execPath, [fakeAgent], { env: { ...process.env, HOME: home, NEXUS_FAKE_ACP_SPEED: "5" }, stdio: ["pipe", "pipe", "inherit"] });
+  t.after(() => agent.kill("SIGKILL"));
+  const got: Record<string, any>[] = [];
+  const send = (msg: object) => agent.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
+  createInterface({ input: agent.stdout }).on("line", (line) => {
+    const msg = JSON.parse(line);
+    got.push(msg);
+    if (msg.method === "session/request_permission") send({ id: msg.id, result: { outcome: { outcome: "selected", optionId: "allow" } } });
+  });
+  const answered = (id: number): Record<string, any> | undefined => got.find((m) => m.id === id && !("method" in m));
+  send({ id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } });
+  send({ id: 2, method: "session/new", params: { cwd: home, mcpServers: [] } });
+  await until("the session opens", () => answered(2) !== undefined);
+  const sessionId = answered(2)!.result.sessionId;
+  send({ id: 3, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text: edit }] } });
+  await until("the first prompt's command starts", () => got.some((m) => m.params?.update?.sessionUpdate === "tool_call"));
+  send({ id: 4, method: "session/prompt", params: { sessionId, prompt: [{ type: "text", text: ready }] } });
+  await until("the second prompt answers", () => answered(4) !== undefined);
+
+  const [first, second] = [answered(3)!, answered(4)!];
+  assert.equal(first.result.stopReason, "end_turn");
+  const late = got.slice(got.indexOf(first) + 1, got.indexOf(second)).map((m) => m.params?.update);
+  assert.ok(late.some((u) => u?.sessionUpdate === "tool_call_update" && u.status === "completed"), "the first prompt's command finishes after its answer");
+  assert.equal(late.filter((u) => u?.sessionUpdate === "agent_message_chunk").map((u) => u.content.text).join(""),
+    "Created [w0-note.txt](file:///home/user/acp-work/w0-note.txt) and ran `wc -c w0-note.txt`, which output `9 w0-note.txt`.ready",
+    "so the first prompt's reply lands inside the second turn");
+});
