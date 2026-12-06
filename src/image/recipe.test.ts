@@ -158,22 +158,22 @@ test("a model is denied when its ID, with or without claude-, starts with an ent
   for (const model of ["fable", "claude-fable-5-2", "Fable[1m]"]) assert.equal(deniedEntry([], model), undefined, `{} denies no model: ${model}`);
 });
 
-test("an install without claudeManagedSettingsFile refuses by the repository's managed settings exactly the models it refused before", async () => {
+test("an install without claudeManagedSettingsFile refuses no model, because the repository's managed settings are {}", async () => {
   const { content, policy } = await readClaudeManagedSettings();
   assert.equal(policy.file, join(pylonRecipeDir, managedSettingsPath));
-  assert.equal(content, await readFile(join(pylonRecipeDir, managedSettingsPath), "utf8"));
-  for (const model of ["claude-fable-5-1", "CLAUDE-FABLE-5-2[1m]", "fable", "Fable", " fable[1m] ", "claude-fable-5-2", "Fable[1m]"]) assert.notEqual(deniedEntry(policy.deniedModels, model), undefined, model);
-  for (const model of ["claude-opus-5-5", "opus", "claude-sonnet-5-5[1m]", "haiku", "fabled-model", "claude-opus-fable"]) assert.equal(deniedEntry(policy.deniedModels, model), undefined, model);
+  assert.equal(content, "{}\n");
+  for (const model of ["claude-fable-5-1", "CLAUDE-FABLE-5-2[1m]", "fable", "Fable", " fable[1m] ", "claude-fable-5-2", "Fable[1m]", "claude-opus-5-5", "opus", "claude-sonnet-5-5[1m]", "haiku"]) assert.equal(deniedEntry(policy.deniedModels, model), undefined, model);
 });
 
 test("claudeManagedSettingsFile replaces the repository's managed settings in the recipe, and a file that is not managed settings refuses naming it", async (t) => {
   const dir = await tempDir("nexus-managed-settings-", t);
-  const empty = join(dir, "empty.json");
-  await writeFile(empty, "{}\n");
-  const read = await readClaudeManagedSettings(empty);
-  assert.deepEqual(read, { content: "{}\n", policy: { file: empty, deniedModels: [] } });
+  const operator = join(dir, "operator.json");
+  const settings = '{"availableModels": ["opus", "sonnet", "haiku"], "deniedModels": ["fable"], "enforceAvailableModels": true}\n';
+  await writeFile(operator, settings);
+  const read = await readClaudeManagedSettings(operator);
+  assert.deepEqual(read, { content: settings, policy: { file: operator, deniedModels: ["fable"] } });
   const recipe = await loadImageRecipe(undefined, undefined, { claudeManagedSettings: read.content });
-  assert.deepEqual(recipe.files.find((f) => f.path === managedSettingsPath), { path: managedSettingsPath, mode: 0o644, content: "{}\n" });
+  assert.deepEqual(recipe.files.find((f) => f.path === managedSettingsPath), { path: managedSettingsPath, mode: 0o644, content: settings });
   assert.notEqual(imageIdOf(recipe), imageIdOf(await loadImageRecipe()));
   for (const [name, content, why] of [["broken.json", "{", /is not JSON/], ["string.json", '{"deniedModels": "fable"}', /invalid Claude Code managed settings/], ["blank.json", '{"deniedModels": [""]}', /invalid Claude Code managed settings/]] as const) {
     await writeFile(join(dir, name), content);

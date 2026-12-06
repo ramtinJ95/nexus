@@ -16,10 +16,7 @@ import type { PipelineSetting } from "./project.ts";
 import type { SetupStore } from "./setups.ts";
 import { tempDir, testImage } from "../test-support/kit.ts";
 import { maxPromptChars } from "../protocol/commands.ts";
-import { readClaudeManagedSettings } from "../image/recipe.ts";
-
-/** The repository's managed settings, which an install without claudeManagedSettingsFile refuses a start's model by. */
-const models = (await readClaudeManagedSettings()).policy;
+import { operatorModels as models } from "../test-support/api-kit.ts";
 
 const node = "rj-firebat" as NodeName;
 const image = testImage({ id: "img-000000000000", sha256: "0".repeat(64) });

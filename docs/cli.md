@@ -1463,8 +1463,7 @@ Claude sessions default to `claude-opus-5-5`. `start --claude PROMPT --model ID`
 selects a model for that thread; the API accepts `model` alongside `claude`, and
 the dashboard start form offers the same optional field. `--model` without
 `--claude` is rejected. So is a model the install's Claude Code managed
-settings deny, `claude-fable-*` or `fable` in any case without
-`claudeManagedSettingsFile`, which the API answers with 400 naming the file
+settings deny, which the API answers with 400 naming the file
 and the CLI reports with exit code 64: Claude Code in a pylon would run
 another model in its place. Nexus records the requested model, not a claim about a
 provider's routing; old workers without a recorded model show unknown.

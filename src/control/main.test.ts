@@ -450,12 +450,11 @@ test("parseConfig accepts an optional absolute claudeManagedSettingsFile and rej
   assert.throws(() => parseConfig(JSON.stringify({ ...base, claudeManagedSettingsFile: "claude-managed-settings.json" })), /absolute path/);
 });
 
-test("without claudeManagedSettingsFile, startControlPlane refuses a start's model by the repository's managed settings", async (t) => {
+test("without claudeManagedSettingsFile, startControlPlane refuses no start's model, because the repository's managed settings are {}", async (t) => {
   const plane = await controlPlaneOf(t, today);
   for (const model of ["fable", "claude-fable-5-2", "Fable[1m]"]) {
-    const refused = await plane.call("nLaptopCNTRL", "POST", "/v1/threads", { project: "acme", claude: "fix it", model });
-    assert.equal(refused.status, 400, model);
-    assert.ok(refused.body.error.includes(`is denied by fable in the deniedModels of ${join(pylonRecipeDir, "claude-managed-settings.json")}`), refused.body.error);
+    const taken = await plane.call("nLaptopCNTRL", "POST", "/v1/threads", { project: "acme", claude: "fix it", model });
+    assert.deepEqual([taken.status, taken.body.error], [404, "no project acme"], model);
   }
 });
 
@@ -463,16 +462,18 @@ test("startControlPlane refuses a start's model by control.json's claudeManagedS
   const dir = await tempDir("nexus-control-managed-settings-", t);
   const file = join(dir, "claude-managed-settings.json");
   await assert.rejects(controlPlaneOf(t, { ...today, claudeManagedSettingsFile: file }), (err: Error) => err.message.includes(file));
-  await writeFile(file, "{}\n");
+  const content = '{"availableModels": ["opus", "sonnet", "haiku"], "deniedModels": ["fable"], "enforceAvailableModels": true}\n';
+  await writeFile(file, content);
   const plane = await controlPlaneOf(t, { ...today, claudeManagedSettingsFile: file });
   for (const model of ["fable", "claude-fable-5-2", "Fable[1m]"]) {
-    const taken = await plane.call("nLaptopCNTRL", "POST", "/v1/threads", { project: "acme", claude: "fix it", model });
-    assert.deepEqual([taken.status, taken.body.error], [404, "no project acme"], model);
+    const refused = await plane.call("nLaptopCNTRL", "POST", "/v1/threads", { project: "acme", claude: "fix it", model });
+    assert.equal(refused.status, 400, model);
+    assert.ok(refused.body.error.includes(`is denied by fable in the deniedModels of ${file}`), refused.body.error);
   }
   await until("infra-testbench online", async () => (await plane.call("nLaptopCNTRL", "GET", "/v1/nodes")).body.some((n: { name: string; state: string }) => n.name === "infra-testbench" && n.state === "online"));
   const started = await plane.call("nLaptopCNTRL", "POST", "/v1/images/build", {});
   assert.equal(started.status, 202);
-  assert.equal(started.body.image, imageIdOf(await loadImageRecipe(undefined, undefined, { claudeManagedSettings: "{}\n" })));
+  assert.equal(started.body.image, imageIdOf(await loadImageRecipe(undefined, undefined, { claudeManagedSettings: content })));
   assert.notEqual(started.body.image, imageIdOf(await loadImageRecipe()));
 });
 
