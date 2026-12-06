@@ -50,7 +50,7 @@ function observe(registry: Registry, pylonId: PylonId, phase: "running" | "pause
 /** A pylon's home: the Claude fixture as a worker's transcript, and the pi fixture as a reviewer's session. */
 function pylonHome() {
   const home = join(dir, randomUUID());
-  const logs = { claude: join(home, ".claude/projects"), pi: join(home, ".pi/agent/sessions") };
+  const logs = { claude: join(home, ".claude/projects"), pi: join(home, ".pi/agent/sessions"), workers: join(home, ".nexus/workers") };
   const transcript = join(logs.claude, "-home-user-workspace-repo", "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30.jsonl");
   const session = join(logs.pi, "--home-user-workspace-repo--", "2026-10-27T22-42-05-996Z_01a17f87-262c-71b1-937e-ee435ee114b8.jsonl");
   mkdirSync(join(transcript, ".."), { recursive: true });
@@ -113,6 +113,30 @@ test("a pylon's Claude transcripts and pi sessions count each call once, however
   appendFileSync(transcript, `${JSON.stringify(next)}\n{"type":"assistant","message":{"id":"msg_half`);
   await counter.sweep();
   assert.deepEqual(totals(registry), sum(both, { calls: 1, input: 3, output: 40, cacheWrite: 500, cacheRead: 9000 }), "a call appended later counts once, and a half-written line waits");
+});
+
+test("an ACP worker's log counts each usage entry once, under the model its bridge set, or the agent's default", async (t) => {
+  const registry = openOnline(t);
+  addThread(registry);
+  const { logs } = pylonHome();
+  mkdirSync(logs.workers, { recursive: true });
+  const usage = (at: number, input: number) => JSON.stringify({ kind: "usage", at, input, output: 7, cacheWrite: 0, cacheRead: 100 });
+  const log = join(logs.workers, "s-1.jsonl");
+  writeFileSync(log, [JSON.stringify({ kind: "prompt", at: 1, text: "hi", from: "person" }), usage(2, 50), JSON.stringify({ kind: "turn", at: 3, durationMs: 2 }), "not json", ""].join("\n"));
+  writeFileSync(join(logs.workers, "s-1.json"), JSON.stringify({ agentSession: "agy-1", model: "gemini-4-neon-high", requests: [], held: [] }));
+  writeFileSync(join(logs.workers, "s-2.jsonl"), `${usage(5, 20)}\n`);
+  const counter = usageCounter({ registry, probes: new Map([[node, localProbe()]]), harness: noHarness, logs, sweepMs: 3_600_000 });
+  t.after(() => counter.close());
+  await counter.sweep();
+  const acp = { calls: 2, input: 70, output: 14, cacheWrite: 0, cacheRead: 200 };
+  assert.deepEqual(totals(registry), sum(sum(claudeFixture, piFixture), acp));
+  const report = registry.usage.usageReport({ since: null, by: ["kind", "model"] });
+  assert.deepEqual(report.by.kind!.find((r) => r.key === "acp")?.calls, 2);
+  assert.deepEqual(report.by.model!.filter((r) => ["gemini-4-neon-high", "default"].includes(r.key)).map((r) => [r.key, r.input]), [["gemini-4-neon-high", 50], ["default", 20]]);
+
+  appendFileSync(log, `${usage(9, 1)}\n`);
+  await counter.sweep();
+  assert.deepEqual(totals(registry), sum(sum(claudeFixture, piFixture), { ...acp, calls: 3, input: 71, output: 21, cacheRead: 300 }), "a later entry counts once, and the earlier ones are not counted again");
 });
 
 test("a sealed whole read seals the pylon's transcripts as root after any read before it and before its own, and one whose seal throws or fails seals or reads nothing", async (t) => {

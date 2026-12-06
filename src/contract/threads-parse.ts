@@ -1,20 +1,23 @@
 /** These schemas need zod, so they stay out of threads.ts, which a browser can bundle. */
 import { z } from "zod";
 import { maxPromptChars } from "../protocol/commands.ts";
+import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { minPylonMemoryGiB, minPylonMemoryReason } from "../protocol/spawn.ts";
 import { titleOf } from "../thread-title.ts";
 
 export const resourcesSchema = z.strictObject({ cpus: z.int().positive(), memoryGiB: z.int().min(minPylonMemoryGiB, minPylonMemoryReason), diskGiB: z.int().positive() });
 
-interface Brief { title?: string | undefined; message?: string | null | undefined; claude?: string | undefined; model?: string | undefined; after?: readonly string[] | undefined; planning?: true | undefined }
+interface Brief { title?: string | undefined; message?: string | null | undefined; claude?: string | undefined; agent?: string | undefined; model?: string | undefined; after?: readonly string[] | undefined; planning?: true | undefined }
 /** `name` gives a field as the caller knows it: the API's field, or the CLI's flag. */
 interface BriefRule { broken(b: Brief): boolean; message(name: (field: keyof Brief) => string, b: Brief): string }
 
 const workerRules: readonly BriefRule[] = [
-  { broken: (b) => b.model !== undefined && b.claude === undefined, message: (name) => `${name("model")} requires ${name("claude")}` },
+  { broken: (b) => b.model !== undefined && b.claude === undefined && b.agent === undefined, message: (name) => `${name("model")} requires ${name("claude")}` },
   { broken: (b) => b.message != null && b.claude !== undefined, message: (name) => `${name("message")} is for a Nexus agent thread. A Claude worker's first prompt is its ${name("claude")}` },
 ];
 export const startRules: readonly BriefRule[] = [
+  { broken: (b) => b.agent !== undefined && (b.claude !== undefined || b.message == null), message: (name) => `${name("agent")} starts that agent's worker with ${name("message")} as its first prompt, so it takes ${name("message")} and no ${name("claude")}` },
+  { broken: (b) => b.agent !== undefined && (b.after !== undefined || b.planning === true), message: (name) => `${name("agent")} starts its worker now, so it takes neither ${name("after")} nor ${name("planning")}` },
   ...workerRules,
   { broken: (b) => b.planning === true && (b.claude !== undefined || b.after !== undefined), message: (name) => `${name("planning")} starts a Nexus agent thread now, so it takes neither ${name("claude")} nor ${name("after")}` },
   { broken: (b) => b.title === undefined && b.message == null && b.claude === undefined, message: (name) => `start needs ${name("title")}, ${name("message")} or ${name("claude")}` },
@@ -57,14 +60,23 @@ export const startFields = z.strictObject({
   resources: resourcesSchema.partial().optional(),
   /** Queue the thread to start once each of these threads' pull requests has merged. */
   after: z.array(z.string().min(1)).min(1).max(32).optional(),
-  /** A Nexus agent thread's first message, sent as the person's once it starts. */
+  /** A Nexus agent thread's first message, sent as the person's once it starts, or the first prompt of `agent`'s worker. */
   message: z.string().min(1).optional(),
   /** Minted by the client per start, such as start:<uuid>. A retry with the same ID and body is the same start. */
   requestId: z.string().min(1).max(200).optional(),
   /** A Nexus agent thread that plans: its proposals become questions for the person. */
   planning: z.literal(true).optional(),
 });
-export const startSchema = briefSchema(startFields, startRules);
+/**
+ * `agent` is the harness of the thread's worker, one whose definition names a driver, and the worker's first prompt is
+ * the message, which the thread starter takes as `claude`. A start without it is a Nexus agent thread or a Claude
+ * worker, as `claude` says. Only the API takes it, so it is not among `startFields`, which give the CLI its flags.
+ */
+export const startSchema = briefSchema(startFields.extend({ agent: harnessIdSchema.optional() }), startRules).transform((b) => {
+  if (b.agent === undefined) return b;
+  const { message, ...worker } = b;
+  return { ...worker, claude: message };
+});
 
 export const seenSchema = z.strictObject({ lastReplyAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional() });
 // Agent activity comes from the harness.

@@ -15,6 +15,7 @@ import type { Thread } from "./thread-store.ts";
 import { pylonLive } from "./live.ts";
 import { defaultClaudeModel, deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
 import { defaultRoles, type Roles } from "../protocol/roles.ts";
+import { notWorker, withBuiltIns } from "../protocol/harnesses.ts";
 import type { Registry } from "./registry.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
@@ -27,9 +28,12 @@ type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "no
 /** A start's request ID with a hash of what it asks for, so a repeat of the ID with another body is told apart. */
 export const startKey = (requestId: string, fields: unknown): StartKey => ({ requestId, body: createHash("sha256").update(JSON.stringify(fields)).digest("hex") });
 
-/** Puts the owner's configured Claude first-prompt prefix in front unless none is set, the thread is a reviewer, or the prompt already starts with it. */
+/** Whether a start's worker, if it has one, is Claude Code, whose model, effort and first-prompt prefix are the owner's Claude settings. */
+const claudeCode = (request: Pick<StartRequest, "agent">) => (request.agent ?? "claude-code") === "claude-code";
+
+/** Puts the owner's configured Claude first-prompt prefix in front unless none is set, the thread is a reviewer or another agent's worker, or the prompt already starts with it. */
 export function claudePromptOf({ request, role }: Pick<Start, "request" | "role">, prefix: string | null): string | undefined {
-  if (request.claude === undefined || prefix === null || role === "reviewer") return request.claude;
+  if (request.claude === undefined || !claudeCode(request) || prefix === null || role === "reviewer") return request.claude;
   const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^${escaped}(?:\\s|$)`).test(request.claude) ? request.claude : `${prefix} ${request.claude}`;
 }
@@ -83,7 +87,7 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
 export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, models: ClaudeModelPolicy | undefined, prefix: string | null = null): Project {
   const { request } = start;
   if (people.shared && request.claude === undefined && hasConversation(start.role)) throw pylonAgentsOnly(harnessStarts[start.role]);
-  const model = request.claude === undefined ? undefined : request.model ?? defaultClaudeModel;
+  const model = request.claude === undefined || !claudeCode(request) ? undefined : request.model ?? defaultClaudeModel;
   const denied = model === undefined || models === undefined ? undefined : deniedEntry(models.deniedModels, model);
   if (denied !== undefined) {
     const instead = request.model === undefined || deniedEntry(models!.deniedModels, defaultClaudeModel) !== undefined ? "Name a model it does not deny" : `Name another model, or leave out the model for ${defaultClaudeModel}`;
@@ -229,7 +233,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
   return async function startThread(start: Start): Promise<Thread> {
     const { request, caller, owner, role, queued, key } = start;
     // A Claude builder runs at its seat's effort only when the table seats Claude Code as the builder.
-    const effort = start.effort ?? (role === "builder" && request.claude !== undefined && roles.builder.agent === "claude-code" ? roles.builder.effort : undefined);
+    const effort = start.effort ?? (role === "builder" && request.claude !== undefined && claudeCode(request) && roles.builder.agent === "claude-code" ? roles.builder.effort : undefined);
+    const refused = request.agent === undefined ? null : notWorker(request.agent, withBuiltIns(harnesses));
+    if (refused !== null) throw new Refusal("invalid", `agent: ${refused}`);
     checkStart(registry, start, people, models);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
@@ -332,7 +338,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         live,
         liveHash: liveHashOf(live),
       });
-      registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model } }, queued: queued !== undefined, key });
+      registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model, harness: request.agent } }, queued: queued !== undefined, key });
       saved = true;
       wake(node);
       // As the registry reads it back: its pylon has not booted yet.

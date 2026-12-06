@@ -80,23 +80,36 @@ export interface TranscriptRead { entries: ClaudeEntry[]; cursor: TranscriptCurs
 const noTranscript = 3;
 
 /**
- * Prints the transcript's size, the offset this read starts at and how many bytes before it follow, then those bytes
- * and at most $3 bytes from the offset. A file smaller than the cursor's offset, or whose $5 bytes before it do not
- * hash to $4, was replaced, so the read starts over at 0.
+ * A worker's file of entries in its pylon, which the one reader below follows: Claude Code's transcript, or an ACP
+ * worker's log (worker-log.ts). `on` runs a script body on "$f", the session $0's file under the folder $1, and exits
+ * `none` when there is none. `check` refuses a session ID that cannot name a file. `entries` gives every entry of one
+ * line, and the line's own time or null, and never throws.
  */
-const readScript = onClaudeTranscript(`size=$(($(wc -c < "$f"))); start=$2; n=$((start < $5 ? start : $5))
+export interface EntryLog {
+  on(body: string, none: number): string;
+  check(session: string): void;
+  entries(line: string, lastAt: number, where: Where): { entries: ClaudeEntry[]; at: number | null };
+}
+
+/**
+ * Prints the file's size, the offset this read starts at and how many bytes before it follow, then those bytes and at
+ * most $3 bytes from the offset. A file smaller than the cursor's offset, or whose $5 bytes before it do not hash to
+ * $4, was replaced, so the read starts over at 0.
+ */
+const readBody = `size=$(($(wc -c < "$f"))); start=$2; n=$((start < $5 ? start : $5))
 { [ "$size" -lt "$start" ] || [ "$(tail -c +$((start - n + 1)) "$f" | head -c $n | sha256sum)" != "$4  -" ]; } && start=0 n=0
-echo "$size $start $n"; tail -c +$((start - n + 1)) "$f" | head -c $((n + $3))`, noTranscript);
+echo "$size $start $n"; tail -c +$((start - n + 1)) "$f" | head -c $((n + $3))`;
 
 /**
  * Reads the session's transcript from `cursor` over one raw pipe and parses the complete lines it gets, for a thread
  * of a project whose GitHub repository is `repo`, null for one on no GitHub repository. Null when the session has no
  * transcript yet (Claude writes none before its first prompt). `more` is true when the file holds bytes past what
- * this read took, so the caller reads again.
+ * this read took, so the caller reads again. With another `log`, it reads that worker's log the same way, from the
+ * folder `projects` names.
  */
-export async function readTranscript(open: OpenPipe, session: string, cursor: TranscriptCursor, repo: string | null, projects = claudeProjects, deadlineMs = transcriptDeadlineMs): Promise<TranscriptRead | null> {
-  checkSession(session);
-  const stream = await open(["sh", "-c", readScript, session, projects, String(cursor.offset), String(maxRecordBytes), cursor.before, String(beforeBytes)]);
+export async function readTranscript(open: OpenPipe, session: string, cursor: TranscriptCursor, repo: string | null, projects = claudeProjects, deadlineMs = transcriptDeadlineMs, log: EntryLog = claudeLog): Promise<TranscriptRead | null> {
+  log.check(session);
+  const stream = await open(["sh", "-c", log.on(readBody, noTranscript), session, projects, String(cursor.offset), String(maxRecordBytes), cursor.before, String(beforeBytes)]);
   const { code, out } = await pipeOutput(stream, { deadlineMs, maxBytes: maxReplyBytes, what: "the transcript", okCodes: [0, noTranscript] });
   if (code === noTranscript) return null;
   const newline = out.indexOf(0x0a);
@@ -109,7 +122,7 @@ export async function readTranscript(open: OpenPipe, session: string, cursor: Tr
     throw new Error("the transcript reader's reply is malformed");
   }
   const reset = start !== cursor.offset;
-  const next = consumed(body, { offset: start, skipping: !reset && cursor.skipping }, repo);
+  const next = consumed(body, { offset: start, skipping: !reset && cursor.skipping }, repo, log);
   const before = sha256(Buffer.concat([preceding, body.subarray(0, next.cursor.offset - start)]).subarray(-beforeBytes));
   return { entries: next.entries, cursor: { ...next.cursor, before }, more: size > start + body.length, reset };
 }
@@ -120,6 +133,8 @@ const imageScript = onClaudeTranscript(`tail -c +$(($2 + 1)) "$f" | head -c $3`,
 function checkSession(session: string): void {
   if (!claudeSessionId.test(session)) throw new Error(`${JSON.stringify(session.slice(0, 200))} is not a Claude Code session ID`);
 }
+
+const claudeLog: EntryLog = { on: onClaudeTranscript, check: checkSession, entries: entriesOf };
 
 /**
  * The bytes of an image block in the session's transcript, read over one raw pipe, or null when the record there is
@@ -166,7 +181,7 @@ function recordImages(record: unknown): { item: number; block: Fields }[] {
  * partial line waits for the next read. A full read with no newline is the middle of a record too long to read, so
  * the cursor skips it, and the newline that ends it gives one `record` entry in its place.
  */
-function consumed(body: Buffer, cursor: Omit<TranscriptCursor, "before">, repo: string | null): { entries: ClaudeEntry[]; cursor: Omit<TranscriptCursor, "before"> } {
+function consumed(body: Buffer, cursor: Omit<TranscriptCursor, "before">, repo: string | null, log: EntryLog): { entries: ClaudeEntry[]; cursor: Omit<TranscriptCursor, "before"> } {
   const last = body.lastIndexOf(0x0a);
   if (last < 0) {
     const skipping = cursor.skipping || body.length === maxRecordBytes;
@@ -180,7 +195,7 @@ function consumed(body: Buffer, cursor: Omit<TranscriptCursor, "before">, repo: 
     const bytes = body.subarray(start, end);
     const line = bytes.toString("utf8");
     if (line.trim() !== "") {
-      const read = entriesOf(line, at, { offset: cursor.offset + start, line: bytes, repo });
+      const read = log.entries(line, at, { offset: cursor.offset + start, line: bytes, repo });
       entries.push(...read.entries);
       at = read.at ?? at;
     }
@@ -237,7 +252,7 @@ type Fields = Readonly<Record<string, unknown>>;
  * Where a record's line starts in the file, and its bytes, which only a record with images hashes. `repo` is the
  * project's GitHub repository, which a pull request must be of.
  */
-interface Where { offset: number; line: Uint8Array; repo: string | null }
+export interface Where { offset: number; line: Uint8Array; repo: string | null }
 type Parse = (r: Fields, at: number, where: Where) => ClaudeEntry[];
 /** Parses a string-content form, keyed in `forms` by its leading tag. */
 type Form = (text: string, r: Fields, at: number) => ClaudeEntry[];
@@ -460,7 +475,7 @@ const leadingTag = (text: string): string => /^\s*<([a-z_-]+)>/.exec(text)?.[1] 
 const plain = (text: string): string => text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
 
 /** `text` at most `limit` characters long, with "…" marking a cut. */
-function cut(text: string, limit: number): string {
+export function cut(text: string, limit: number): string {
   if (text.length <= limit) return text;
   let end = limit - 1;
   const last = text.charCodeAt(end - 1);

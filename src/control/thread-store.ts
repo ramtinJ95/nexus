@@ -837,7 +837,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
      * starts at most once, and so is a start's `key`, so a repeat of its request ID finds the thread.
      */
     createThread(thread: Omit<Thread, "seenAt" | "lastReplyAt" | "standingRulesRevision"> & { standingRules?: StandingRulesStamp | undefined }, pylon: Omit<PylonRecord, "desired">,
-      { claude, queued = false, key }: { claude?: { prompt: string; model?: string | undefined }; queued?: boolean; key?: StartKey | undefined } = {}) {
+      { claude, queued = false, key }: { claude?: { prompt: string; model?: string | undefined; harness?: HarnessId | undefined }; queued?: boolean; key?: StartKey | undefined } = {}) {
       if (pylon.pylonId !== thread.pylonId || pylon.thread !== thread.id) throw new Error(`pylon ${pylon.pylonId} does not belong to thread ${thread.id}`);
       transaction(() => {
         if (queued) for (const p of participants) p.startQueued?.(thread.id, thread.createdAt);
@@ -848,7 +848,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
           thread.setup === undefined ? null : JSON.stringify(thread.setup), thread.standingRules === undefined ? null : JSON.stringify(thread.standingRules));
         sql(`INSERT INTO pylons (id, thread, node, boot, first_boot, live, live_hash, pauses, submitted, attempts, failed, retrying, booted_at)
           VALUES ($id, $thread, $node, $boot, $firstBoot, $live, $liveHash, $pauses, $submitted, $attempts, $failed, $retrying, $bootedAt)`).run({ ...pylonParams(pylon), $bootedAt: pylon.bootedAt ?? null });
-        if (claude !== undefined) addWorker(thread.id, claude.prompt, claude.model ?? defaultClaudeModel);
+        // Another agent's worker without a model runs its agent's default.
+        if (claude !== undefined) addWorker(thread.id, claude.prompt, claude.harness ?? "claude-code", claude.model ?? (claude.harness === undefined || claude.harness === "claude-code" ? defaultClaudeModel : null));
         if (key !== undefined) saveStartKey(key, thread.id);
       });
     },

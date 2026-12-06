@@ -15,6 +15,7 @@ import { runningProbe } from "./locator.ts";
 import type { Registry } from "./registry.ts";
 import { textSha256, typedForm, type ClaudeSent } from "./claude-worker.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
+import { harnessField } from "./claude-launch.ts";
 import type { Thread } from "./thread-store.ts";
 
 type InboxRegistry = Pick<Registry, "threads" | "nodes">;
@@ -83,7 +84,8 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     // The transcript shows what was typed, which for a long message is the pointer to its file.
     registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(typedForm(session, text)) });
     try {
-      result = await ask({ kind: "send-claude", session, text, requestId, ...(model === null ? {} : { model }) }) as Extract<CommandResult, { kind: "send-claude" }>;
+      const harness = registry.threads.claudeWorker(thread)?.harness ?? "claude-code";
+      result = await ask({ kind: "send-claude", session, text, requestId, ...(model === null ? {} : { model }), ...harnessField(harness) }) as Extract<CommandResult, { kind: "send-claude" }>;
     } catch (err) {
       if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setClaudeMessage(thread, requestId, null);
       throw err;

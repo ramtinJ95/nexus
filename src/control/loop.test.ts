@@ -11,7 +11,8 @@ import { nodePylons, roomLeft } from "./placement.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { upgradeAttempts } from "./record-upgrade.ts";
 import type { PortRange, Thread } from "./thread-store.ts";
-import { addThread, seedRegistry, claudeWorkerAt, observeNode } from "../test-support/registry-kit.ts";
+import { addThread, seedRegistry, claudeWorkerAt, observeNode, testPylon, testThread } from "../test-support/registry-kit.ts";
+import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskMs, desiredPhase, envelope, ingest as realIngest } from "./reconcile.ts";
 import type { CheckpointId, ImageId, JobId, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
@@ -3194,6 +3195,25 @@ test("a fresh spawn on a probe with initialLaunch fences the Claude session ID a
   assert.equal(spawn.initialSession.prompt, "/poteto-mode ship it");
   assert.equal(spawn.initialSession.model, "claude-opus-5-5");
   assert.deepEqual(commands, [{ kind: "open-session", ...spawn.initialSession }]);
+});
+
+test("an ACP worker's fresh spawn carries no initialSession, and its launch sends its first prompt through its driver once, under its session", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const harnesses = harnessDefinitionsSchema.parse({ "fake-acp": { label: "Fake ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "fake-acp-agent.mjs"] } } });
+  const thread = testThread();
+  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { claude: { prompt: "fix the bug", harness: "fake-acp" } });
+  const fake = fakeNode({ autoFinish: true, initialLaunch: true, longPrompts: true });
+  const commands: PylonCommand[] = [];
+  const probe: ProbeClient = { ...fake.probe, command: async (_, command) => { commands.push(command); return { kind: "send-claude", outcome: "sent", terminal: "/home/user/.nexus/workers/s.jsonl", resumed: true }; } };
+  const loop = run(t, registry, probe);
+  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await loop.wake(node);
+  const spawn = fake.submitted.find((j) => j.kind === "spawn");
+  assert.ok(spawn?.kind === "spawn");
+  assert.equal(spawn.initialSession, undefined, "an initialSession is a prompted Claude launch");
+  const { session } = registry.threads.claudeWorker(thread.id)!;
+  assert.deepEqual(commands, [{ kind: "send-claude", harness: "fake-acp", session, text: "fix the bug", requestId: `launch:${session}` }]);
 });
 
 test("a probe without initialLaunch receives no initialSession on spawn", async (t) => {

@@ -15,12 +15,26 @@ import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
+import { withBuiltIns, type HarnessId } from "../protocol/harnesses.ts";
 import { listsRunning } from "./locator.ts";
 import type { Registry } from "./registry.ts";
 import { clockSkewMs, type ClaudeWorker } from "./claude-worker.ts";
 import type { Thread } from "./thread-store.ts";
 
 type ClaudeLaunchRegistry = Pick<Registry, "threads">;
+
+/**
+ * The driver that reaches the thread's worker of `harness`, from the definitions its pylon's boot carried. `terminal`
+ * launches it with a prompted open-session, and `acp` with a send of its first prompt, which starts its bridge.
+ */
+export function workerDriver(registry: ClaudeLaunchRegistry, t: Pick<Thread, "pylonId">, harness: HarnessId): "terminal" | "acp" {
+  const driver = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses)[harness]?.worker?.driver;
+  if (driver === undefined) throw new Error(`${t.pylonId} has no definition of a ${harness} worker`);
+  return driver;
+}
+
+/** A worker command that names no harness is Claude Code's (protocol/commands.ts), so a Claude worker's commands leave it out. */
+export const harnessField = (harness: HarnessId): { harness?: HarnessId } => harness === "claude-code" ? {} : { harness };
 
 /** The node's probe and its observe link. */
 export interface LaunchLink {
@@ -71,7 +85,11 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
     // A minute before it is sent, so the turn's own hook, stamped by the pylon's clock, comes after it and replaces it.
     const sent = Date.now() - clockSkewMs;
     try {
-      const { stalled } = await launchClaude(link, pylonId, { kind: "open-session", harness: "claude-code", title: thread.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel });
+      // A send names its request after the session, so one sent again sends nothing more.
+      const result = await launchClaude(link, pylonId, workerDriver(registry, thread, worker.harness) === "acp"
+        ? { kind: "send-claude", harness: worker.harness, session, text: worker.prompt, requestId: `launch:${session}`, ...worker.model === null ? {} : { model: worker.model } }
+        : { kind: "open-session", harness: "claude-code", title: thread.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel });
+      const stalled = result.kind === "open-session" ? result.stalled : undefined;
       if (stalled === undefined) registry.threads.moveClaudeWorker(thread.id, { to: "started", at: sent });
       else unfinished("stalled", stalled);
     } catch (err) {
@@ -80,16 +98,17 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
   }
 
   /**
-   * Sends a prompted Claude launch, and sends it again, under the same session ID, each time the probe connection is
+   * Sends a worker's launch, and sends it again, under the same session ID, each time the probe connection is
    * lost before it answers, as when a deploy restarts the probe. It waits for a snapshot from after the loss, so the
-   * probe that answers it is one that came back. Sending it again is safe, because the probe reads from the pylon how
-   * far the launch got (sessions.ts openSession).
+   * probe that answers it is one that came back. Sending it again is safe: for Claude Code the probe reads from the
+   * pylon how far the launch got (sessions.ts openSession), and an ACP worker's first send carries a request ID the
+   * probe sends once.
    */
-  async function launchClaude(link: LaunchLink, pylonId: PylonId, command: Extract<PylonCommand, { kind: "open-session" }>): Promise<Extract<CommandResult, { kind: "open-session" }>> {
+  async function launchClaude(link: LaunchLink, pylonId: PylonId, command: PylonCommand): Promise<CommandResult> {
     const until = Date.now() + claudeLaunchRetryMs;
     for (;;) {
       try {
-        return await link.probe.command(pylonId, command) as Extract<CommandResult, { kind: "open-session" }>;
+        return await link.probe.command(pylonId, command);
       } catch (err) {
         if ((err as Partial<ProbeError>).code !== "unreachable") throw err;
         if (!await link.snapshot(until - Date.now())) throw new Error(`${(err as Error).message}, and the probe did not come back within ${claudeLaunchRetryMs / 1000} seconds`);

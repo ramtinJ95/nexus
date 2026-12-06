@@ -1,8 +1,9 @@
 """Reads the model calls agents in this pylon recorded, from where the last read of each transcript stopped.
 
-Takes {"claude": dir, "pi": dir, "offsets": {path: [offset, before]}, "limit": bytes} on stdin, where `before` is the
-SHA-256 of the up to 4 KiB just before the offset. Every *.jsonl under the Claude dir is a Claude Code transcript, a
-subagent's included, and every one under the pi dir a pi session. Prints one JSON line per call, then
+Takes {"claude": dir, "pi": dir, "workers": dir, "offsets": {path: [offset, before]}, "limit": bytes} on stdin, where
+`before` is the SHA-256 of the up to 4 KiB just before the offset. Every *.jsonl under the Claude dir is a Claude Code
+transcript, a subagent's included, every one under the pi dir a pi session, and every one under the workers dir an ACP
+worker's log, which its bridge writes. Prints one JSON line per call, then
 {"offsets": {...}, "more": bool} with each file read further. A file shorter than its offset, or whose bytes before
 it no longer hash to `before`, was replaced, so it is read from the start. Only whole lines are read. Once the calls
 printed pass `limit` bytes, the files left keep their offsets and `more` is true.
@@ -70,6 +71,24 @@ def pi(record):
     add(call_id, "pi", message.get("model"), at, tokens)
 
 
+def acp(path):
+    """The parser of an ACP worker's log, whose `usage` entries count each prompt, under the model the bridge's state names."""
+    session = os.path.basename(path)[: -len(".jsonl")]
+    try:
+        with open(path[: -len(".jsonl")] + ".json") as f:
+            model = json.load(f).get("model")
+    except (OSError, ValueError, AttributeError):
+        model = None
+    model = model if isinstance(model, str) else "default"
+
+    def parse(record):
+        at = record.get("at")
+        if record.get("kind") == "usage" and type(at) is int:
+            add(f"acp:{session}@{at}", "acp", model, at, [count(record.get(k)) for k in ("input", "output", "cacheWrite", "cacheRead")])
+
+    return parse
+
+
 def before(f, offset):
     start = max(0, offset - 4096)
     f.seek(start)
@@ -98,11 +117,12 @@ def read(path, parse):
             moved[path] = [position, before(f, position)]
 
 
-for root, parse in ((state["claude"], claude), (state["pi"], pi)):
+for root, parser in ((state["claude"], lambda _: claude), (state["pi"], lambda _: pi), (state["workers"], acp)):
     for directory, _, files in sorted(os.walk(root)):
         for name in sorted(files):
             if name.endswith(".jsonl") and printed <= limit:
-                read(os.path.join(directory, name), parse)
+                path = os.path.join(directory, name)
+                read(path, parser(path))
 
 out = sys.stdout
 for call_id, (agent, model, at, *tokens) in calls.items():

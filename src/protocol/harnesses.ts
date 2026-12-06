@@ -131,8 +131,6 @@ export const harnesses = {
 
 export type SessionHarness = keyof typeof harnesses;
 export const harnessIds: readonly [SessionHarness, ...SessionHarness[]] = Object.keys(harnesses) as [SessionHarness, ...SessionHarness[]];
-/** The harnesses a thread's worker can run: those whose definition names a driver. */
-export type WorkerHarness = { [H in SessionHarness]: (typeof harnesses)[H] extends { worker: object } ? H : never }[SessionHarness];
 
 /** The project logins that sign a harness in, in the order of the harnesses. */
 export type HarnessLogin = NonNullable<(typeof harnesses)[SessionHarness]["signIn"]>["login"];
@@ -149,7 +147,6 @@ export const takesOf = ({ session }: HarnessDefinition) =>
 export type HarnessId = string;
 export const harnessIdPattern = /^[a-z][a-z0-9-]{0,39}$/;
 export const isHarness = (id: HarnessId): id is SessionHarness => Object.hasOwn(harnesses, id);
-export const isWorkerHarness = (id: HarnessId): id is WorkerHarness => isHarness(id) && "worker" in harnesses[id];
 /**
  * The definitions a pylon runs by: the built-ins, and those `harnesses` in control.json adds, which its boot carries. A
  * definition there has data fields only, as harnessDefinitionsSchema (agent-kinds.ts) parses it.
@@ -157,6 +154,12 @@ export const isWorkerHarness = (id: HarnessId): id is WorkerHarness => isHarness
 export type HarnessDefinitions = Readonly<Record<HarnessId, HarnessDefinition>>;
 export const withBuiltIns = (added: HarnessDefinitions = {}): HarnessDefinitions => ({ ...harnesses, ...added });
 export const unknownHarness = (id: HarnessId, known: HarnessDefinitions = harnesses) => `no harness is named ${JSON.stringify(id)}. The harnesses are ${Object.keys(known).join(", ")}`;
+/** Why `id` cannot be a thread's worker among the definitions `known`, or null when its definition names a driver. */
+export function notWorker(id: HarnessId, known: HarnessDefinitions): string | null {
+  if (known[id]?.worker !== undefined) return null;
+  if (!Object.hasOwn(known, id)) return unknownHarness(id, known);
+  return `a ${id} session cannot be a worker. A worker runs ${Object.keys(known).filter((h) => known[h]!.worker !== undefined).join(", ")}`;
+}
 
 /** The definition an observation or a stored row names, which can be one this build does not know, as a newer probe's. */
 export function harnessNamed(name: HarnessId): HarnessDefinition | undefined {
