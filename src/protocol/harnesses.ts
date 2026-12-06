@@ -66,6 +66,8 @@ export interface HarnessDefinition {
   /** Whether a shared install lets a person run this kind of session in a pylon. */
   shared: boolean;
   install: HarnessInstall;
+  /** How the probe drives a thread's worker that runs it. A harness without one cannot be a worker. */
+  worker?: { driver: "terminal" };
 }
 
 const claudeSessionLabel = "claude.session_id";
@@ -95,6 +97,7 @@ export const harnesses = {
     },
     shared: true,
     install: { kind: "npm", package: "@anthropic-ai/claude-code", pin: "claudeCode" },
+    worker: { driver: "terminal" },
   },
   pi: {
     label: "pi", menu: { text: "New pi", place: 1 }, activity: "herdr",
@@ -125,6 +128,8 @@ export const harnesses = {
 
 export type SessionHarness = keyof typeof harnesses;
 export const harnessIds: readonly [SessionHarness, ...SessionHarness[]] = Object.keys(harnesses) as [SessionHarness, ...SessionHarness[]];
+/** The harnesses a thread's worker can run: those whose definition names a driver. */
+export type WorkerHarness = { [H in SessionHarness]: (typeof harnesses)[H] extends { worker: object } ? H : never }[SessionHarness];
 
 /** The project logins that sign a harness in, in the order of the harnesses. */
 export type HarnessLogin = NonNullable<(typeof harnesses)[SessionHarness]["signIn"]>["login"];
@@ -141,6 +146,7 @@ export const takesOf = ({ session }: HarnessDefinition) =>
 export type HarnessId = string;
 export const harnessIdPattern = /^[a-z][a-z0-9-]{0,39}$/;
 export const isHarness = (id: HarnessId): id is SessionHarness => Object.hasOwn(harnesses, id);
+export const isWorkerHarness = (id: HarnessId): id is WorkerHarness => isHarness(id) && "worker" in harnesses[id];
 export const unknownHarness = (id: HarnessId) => `no harness is named ${JSON.stringify(id)}. The harnesses are ${harnessIds.join(", ")}`;
 
 /** The definition an observation or a stored row names, which can be one this build does not know, as a newer probe's. */

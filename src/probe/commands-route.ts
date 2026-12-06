@@ -20,16 +20,7 @@ export function createCommands(deps: ProbeDeps, publishSnapshot: () => void): (p
     void sending.catch(() => undefined).then(() => setTimeout(() => { if (sendsById.get(key) === sending) sendsById.delete(key); }, claudeSendMemoryMs).unref());
   }
   const sends: ClaudeSends = {
-    async outcome(pylonId, requestId) {
-      const sending = sendsById.get(`${pylonId} ${requestId}`);
-      if (sending === undefined) return { kind: "send-claude-outcome", send: "unknown" };
-      try {
-        const { outcome, terminal, resumed } = await sending as Extract<CommandResult, { kind: "send-claude" }>;
-        return { kind: "send-claude-outcome", send: { outcome, terminal, resumed } };
-      } catch {
-        return { kind: "send-claude-outcome", send: "failed" };
-      }
-    },
+    held: (pylonId, requestId) => sendsById.get(`${pylonId} ${requestId}`) as Promise<Extract<CommandResult, { kind: "send-claude" }>> | undefined,
   };
 
   return async (pylonId, command) => {
