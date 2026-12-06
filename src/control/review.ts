@@ -125,7 +125,7 @@ export interface ReviewDeps {
 type Party = "builder" | "reviewer" | "second";
 /** The party each reviewer seat's verdict comes from. */
 const partyAt = { first: "reviewer", second: "second" } as const satisfies Record<Seat, Party>;
-const talking = (r: Review, party: Party) => party !== "second" || r.second?.kind === "claude";
+const talking = (r: Review, party: Party) => party !== "second" || r.second?.kind === "worker";
 type Awaiting = Extract<Phase, { kind: keyof typeof fencedAnswers }>;
 const awaits = (phase: Phase): phase is Awaiting => phase.kind in fencedAnswers;
 type Conversing = Talk & { failing: ModelFailure | undefined };
@@ -136,7 +136,7 @@ interface Conversation { who: string; thread: ThreadId; talk: Conversing; with(t
  */
 function conversation(r: Review, party: Party): Conversation {
   if (party === "second") {
-    if (r.second?.kind !== "claude") throw new Error(`review ${r.id} has no second reviewer's conversation`);
+    if (r.second?.kind !== "worker") throw new Error(`review ${r.id} has no second reviewer's conversation`);
     const { failing: _, ...second } = r.second;
     return {
       who: "second reviewer", thread: second.thread, talk: { ...second, failing: r.second.failing },
@@ -268,7 +268,7 @@ export function reviewLoop(deps: ReviewDeps) {
     if (gate !== null) gate.runs.discard(gate.thread);
     // A review that ends asks its builder nothing more, so the person who adds the statement of what could not be checked live can land it.
     if (r.rounds.at(-1)?.unstated === "asked") r = withRound(r, { unstated: "answered" });
-    return { ...r, phase, outbox: null, ...r.second?.kind === "claude" && { second: { ...r.second, outbox: null } } };
+    return { ...r, phase, outbox: null, ...r.second?.kind === "worker" && { second: { ...r.second, outbox: null } } };
   };
   const toPerson = (r: Review, cause: HoldCause, ...items: (Hold | string)[]): Review => end(r, personPhase(cause, ...items));
   const landings = landing({ registry, release, mayLand: (caller) => lands?.mayLand(caller) ?? false, now, toPerson });
@@ -390,7 +390,7 @@ export function reviewLoop(deps: ReviewDeps) {
   const joinSecond = async (r: Review): Promise<Review> => {
     const { second } = r;
     if (second?.kind === "none" || second?.kind === "starting") return r;
-    if (second?.kind === "claude") return registry.threads.thread(second.thread)?.status === "active" ? r : { ...r, second: starting(second.rule, second.model) };
+    if (second?.kind === "worker") return registry.threads.thread(second.thread)?.status === "active" ? r : { ...r, second: starting(second.rule, second.model) };
     const project = registry.projects.project(registry.threads.thread(r.builder)!.project)!;
     const rule = await secondRule(project, r.pr.repo, r.pr.number);
     return rule === null ? r : { ...r, second: secondFor(rule, r.models, project) };
@@ -1044,7 +1044,7 @@ export function reviewLoop(deps: ReviewDeps) {
     }
     if (!r.reviewerStarted) return await startFirst(r, builder!);
     // A second reviewer gone is no approval, so the review waits on the person, who can start it again.
-    const second = r.second?.kind === "claude" ? r.second : null;
+    const second = r.second?.kind === "worker" ? r.second : null;
     const secondThread = second === null ? undefined : registry.threads.thread(second.thread);
     // The loop archives a second reviewer once a round of both approved, and a new round starts it again.
     if (second !== null && r.phase.kind === "reviewing" && secondThread?.status !== "active") {
@@ -1110,7 +1110,7 @@ export function reviewLoop(deps: ReviewDeps) {
    * a way a land or a new head takes back to its rounds. Every step from there needs the reviewer open.
    */
   const usesReviewer = (r: Review) => !ended(r) || (r.merged === null && (landable(r) || heldForGate(r)));
-  const reviewersOf = (r: Review): ThreadId[] => [r.reviewer, ...r.second?.kind === "claude" ? [r.second.thread] : []];
+  const reviewersOf = (r: Review): ThreadId[] => [r.reviewer, ...r.second?.kind === "worker" ? [r.second.thread] : []];
 
   /** A pass over the reviews whose builder, reviewer or gate thread `only` names, or over every review and the sweeps. */
   async function pass(only: ReadonlySet<ThreadId> | null) {
@@ -1321,7 +1321,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const asked = reviewerRequest({ pr, models, brief }, snapshot.detail, expect, kind.model, ofReleaseRepo({ pr }));
     const at = now();
     const started: Review = {
-      id, expect, sent: 0, builder: builder.id, reviewer: newThreadId(), reviewerStarted: false, pr, models, reviewerKind: kind.agent === "nexus" ? "harness" : "claude", ...kind.agent === "nexus" || kind.agent === "claude-code" ? {} : { reviewerHarness: kind.agent },
+      id, expect, sent: 0, builder: builder.id, reviewer: newThreadId(), reviewerStarted: false, pr, models, reviewerKind: kind.agent === "nexus" ? "harness" : "worker", ...kind.agent === "nexus" || kind.agent === "claude-code" ? {} : { reviewerHarness: kind.agent },
       maxRounds: rounds, earlierRounds, land: request.land, auto: request.auto, brief, ...second,
       rounds: [{ head: snapshot.detail.head, base: snapshot.detail.base, describedFrom: descriptionDigest(snapshot.detail.body), ...verdictsFor(seatsFor(second)), check: null, answers: null }], merged: null, waiver: null, phase: { kind: "reviewing" }, outbox: null,
       since: at, nudges: 0, startedAt: at, asked,
@@ -1391,7 +1391,7 @@ export function reviewLoop(deps: ReviewDeps) {
       }
       try {
         const memoryGiB = Math.min(firstReviewerMemoryGiB, registry.projects.project(builder.project)!.resources.memoryGiB);
-        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, reviewerEfforts(builder).reviewer, r.reviewerKind === "claude" ? r.reviewerHarness ?? "claude-code" : "nexus", r.asked, r.reviewer, { memoryGiB });
+        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, reviewerEfforts(builder).reviewer, r.reviewerKind === "worker" ? r.reviewerHarness ?? "claude-code" : "nexus", r.asked, r.reviewer, { memoryGiB });
       } catch (err) {
         // A start refused for room waits for it, as one that failed otherwise does.
         if (err instanceof Refusal && !(err instanceof NoRoom)) return toPerson(r, "thread", `The reviewer thread ${r.reviewer} did not start: ${err.message}.`);
@@ -1424,7 +1424,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const builder = registry.threads.thread(r.builder)!;
     try {
       const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, reviewerEfforts(builder).second, "claude-code", asked);
-      return { ...r, second: { kind: "claude", rule: second.rule, thread: thread.id, model: second.model, expect, asked, since: now(), nudges: 0, outbox: null } };
+      return { ...r, second: { kind: "worker", rule: second.rule, thread: thread.id, model: second.model, expect, asked, since: now(), nudges: 0, outbox: null } };
     } catch (err) {
       // A start fails before it records the thread, so trying again later starts none twice.
       const why = (err as Error).message;

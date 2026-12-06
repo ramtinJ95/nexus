@@ -25,7 +25,7 @@ import { reservedNames } from "../../src/contract/reserved.ts";
 import { proposalQuestion } from "../../src/control/planning.ts";
 import { startKey } from "../../src/control/threads.ts";
 import { checkoutDir, claudeHook } from "../../images/pylon/nexus-contract.ts";
-import { transcriptStart, type ClaudeEntry } from "../../src/control/claude-transcript.ts";
+import { transcriptStart, type WorkerEntry } from "../../src/control/claude-transcript.ts";
 import { checkCaller, reviewerCaller, senders, verifyCaller } from "../../src/control/agent-protocol.ts";
 import type { AgentCall } from "../../src/control/agent-usage.ts";
 import { requestIds, type ImageId, type ItemId, type NodeName, type ProjectId, type PylonId, type ThreadId } from "../../src/ids.ts";
@@ -123,7 +123,7 @@ function talk(d: Demo, t: Thread, messages: readonly Message[]) {
   d.fake.commit(t.id);
 }
 
-function claudeTranscript(d: Demo, t: Thread, entries: readonly ClaudeEntry[], session = `${t.id}-s1`) {
+function claudeTranscript(d: Demo, t: Thread, entries: readonly WorkerEntry[], session = `${t.id}-s1`) {
   d.registry.threads.moveClaudeWorker(t.id, { to: "starting", session });
   d.registry.threads.moveClaudeWorker(t.id, { to: "started" });
   d.registry.threads.appendClaudeRead(t.id, { session, from: transcriptStart, entries, cursor: { ...transcriptStart, offset: entries.length }, reset: false, readAt: now() });
@@ -369,7 +369,7 @@ Each is a question card below. Accept the ones you want in the pipeline.`).messa
       const p = pr("storefront", 91, "fix(cart): keep totals in integer cents", { checks: "failed" });
       linkPr(d, t, p);
       d.registry.reviews.saveReview(review(t, p, {
-        reviewerKind: "claude", models: { builder: "claude-opus-5-5", reviewer: "claude-sonnet-5-5" },
+        reviewerKind: "worker", models: { builder: "claude-opus-5-5", reviewer: "claude-sonnet-5-5" },
         rounds: [round("e1", { verdict: changes(finding("F1", "P0", "src/cart/totals.ts:40", "Refunds still use floats, so a partial refund can be off by a cent.", "refundLine() divides by 100 before summing."), finding("F2", "P2", "src/cart/format.ts", "Use Intl.NumberFormat for the currency.")) })],
         phase: { kind: "fixing" },
       }));
@@ -476,7 +476,7 @@ const answer = async (command: { kind: string; port?: number }): Promise<Command
     case "open-session": return { kind: "open-session", terminal: "t9" };
     case "close-session": return { kind: "close-session", outcome: "closed" };
     case "drop-failed-session": return { kind: "drop-failed-session", dropped: true };
-    case "send-claude": return { kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false };
+    case "send-worker": return { kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false };
     default: return { kind: "exec", exitCode: 0, output: "", truncated: false } as CommandResult;
   }
 };

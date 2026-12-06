@@ -631,16 +631,16 @@ test("a harness, a Claude worker and a bare thread each answer every agent route
       if (statusCode === 200) return "200 stream";
     }
     const res = await s.call(method, path, body);
-    return `${res.status} ${res.body === null ? "" : res.body.error ?? (res.body.kind === "claude" ? "claude view" : Array.isArray(res.body.entries) ? "harness view" : JSON.stringify(res.body))}`;
+    return `${res.status} ${res.body === null ? "" : res.body.error ?? (res.body.kind === "worker" ? "worker view" : Array.isArray(res.body.entries) ? "harness view" : JSON.stringify(res.body))}`;
   };
   const routes = async (t: Thread, requestId: string) => ({
     detail: await (async () => {
       const d = (await s.call("GET", `/v1/threads/${t.id}`)).body as ThreadDetail;
-      return { claudeWorker: d.claudeWorker ?? null, agent: d.agent };
+      return { worker: d.worker ?? null, agent: d.agent };
     })(),
     conversation: await answer("GET", `/v1/threads/${t.id}/conversation`),
     events: await answer("GET", `/v1/threads/${t.id}/events`),
-    claudeEvents: await answer("GET", `/v1/threads/${t.id}/claude/events`),
+    workerEvents: await answer("GET", `/v1/threads/${t.id}/worker/events`),
     page: await answer("GET", `/threads/${t.id}/stream`),
     message: await answer("POST", `/v1/threads/${t.id}/messages`, { text: "hi", requestId }),
     abort: await answer("POST", `/v1/threads/${t.id}/abort`),
@@ -651,16 +651,16 @@ test("a harness, a Claude worker and a bare thread each answer every agent route
   const deleted = (t: Thread) => `409 thread ${t.id} is deleted`;
   const archived = (t: Thread) => `409 thread ${t.id} is archived. \`nexus unarchive ${t.id}\` opens it again`;
   assert.deepEqual(await routes(threads.harness, "msg:h"), {
-    detail: { claudeWorker: null, agent: { parkedTasks: 0 } }, conversation: "200 harness view", events: "200 stream", claudeEvents: noWorker(threads.harness),
+    detail: { worker: null, agent: { parkedTasks: 0 } }, conversation: "200 harness view", events: "200 stream", workerEvents: noWorker(threads.harness),
     page: "200 stream", message: '202 {"submission":7}', abort: "204 ", retry: "204 ",
   });
   assert.deepEqual(await routes(threads.claude, "msg:c"), {
-    detail: { claudeWorker: { harness: "claude-code", model: "claude-opus-5-5", state: "pending", session: null }, agent: null }, conversation: "200 claude view", events: noConversation(threads.claude), claudeEvents: "200 stream",
+    detail: { worker: { harness: "claude-code", model: "claude-opus-5-5", state: "pending", session: null }, agent: null }, conversation: "200 worker view", events: noConversation(threads.claude), workerEvents: "200 stream",
     page: "200 stream", message: `409 the Claude worker of ${threads.claude.id} has not started a session yet, so it takes no messages. Send it once it has started`,
     abort: `409 the Claude worker of ${threads.claude.id} has not started a session yet, so it has no turn to interrupt`, retry: noConversation(threads.claude),
   });
   assert.deepEqual(await routes(threads.bare, "msg:b"), {
-    detail: { claudeWorker: null, agent: null }, conversation: noConversation(threads.bare), events: noConversation(threads.bare), claudeEvents: noWorker(threads.bare),
+    detail: { worker: null, agent: null }, conversation: noConversation(threads.bare), events: noConversation(threads.bare), workerEvents: noWorker(threads.bare),
     page: noConversation(threads.bare), message: noConversation(threads.bare), abort: noConversation(threads.bare), retry: noConversation(threads.bare),
   });
 
@@ -674,7 +674,7 @@ test("a harness, a Claude worker and a bare thread each answer every agent route
   assert.deepEqual(s.calls, [["delete", { threadId: threads.harness.id, pylonId: threads.harness.pylonId }]], "only the harness thread's conversation is deleted");
   for (const t of Object.values(threads)) {
     assert.deepEqual(await routes(t, "msg:deleted"), {
-      detail: { claudeWorker: t === claude ? { harness: "claude-code", model: "claude-opus-5-5", state: "pending", session: null } : null, agent: null }, conversation: deleted(t), events: deleted(t), claudeEvents: deleted(t),
+      detail: { worker: t === claude ? { harness: "claude-code", model: "claude-opus-5-5", state: "pending", session: null } : null, agent: null }, conversation: deleted(t), events: deleted(t), workerEvents: deleted(t),
       page: deleted(t), message: deleted(t), abort: deleted(t), retry: deleted(t),
     }, t.title);
   }

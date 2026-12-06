@@ -52,7 +52,7 @@ function codeOfText(text: string): HoldCode {
   const rules: readonly [HoldCode, (t: string) => boolean][] = [
     ["check-changed", (t) => t === "The pull request changes .nexus/check, the check this policy relies on."],
     ["verify-changed", (t) => t === "The pull request changes .nexus/verify, the live check this policy relies on."],
-    ["claude-approved", (t) => t.startsWith("A Claude reviewer approved it.")],
+    ["worker-approved", (t) => t.startsWith("A Claude reviewer approved it.")],
     ["open-findings", (t) => t.startsWith("Findings P0 to P2 are open")],
     ["not-approved", (t) => t.startsWith("The reviewer has not approved")],
     ["unanswered", (t) => t.startsWith("The builder neither fixed nor rejected")],

@@ -567,7 +567,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       return seen === null ? null : new Set(pylonIdsToTick(name, [...seen.pylons.map((p) => p.pylonId), ...seen.previewRoutes.map((r) => r.pylonId)]));
     };
     const rows = sql(`SELECT t.id, p.id AS pylon, p.node, EXISTS (SELECT 1 FROM nodes n WHERE n.name = p.node) AS known,
-      t.conversation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM claude_workers w WHERE w.thread = t.id)
+      t.conversation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM workers w WHERE w.thread = t.id)
         AND t.conversation_id NOT IN (SELECT conversation FROM aborted_conversations) AS unaborted
       FROM threads t JOIN pylons p ON p.thread = t.id WHERE t.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads));
     for (const r of rows) {
@@ -912,7 +912,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
      * The threads whose agent is a harness conversation, as agent() decides: a conversation ID and no Claude worker. A
      * deleted one is left out once its conversation's abort is recorded.
      */
-    harnessThreads: (): StoredThread[] => sql(`SELECT * FROM threads t WHERE conversation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM claude_workers WHERE thread = t.id)
+    harnessThreads: (): StoredThread[] => sql(`SELECT * FROM threads t WHERE conversation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM workers WHERE thread = t.id)
       AND (status <> 'deleted' OR conversation_id NOT IN (SELECT conversation FROM aborted_conversations)) ORDER BY created_at, id`).all().map(threadRow),
     recordAborted(conversationId: string) { sql("INSERT OR IGNORE INTO aborted_conversations (conversation) VALUES (?)").run(conversationId); },
     markSeen,
@@ -1134,7 +1134,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         // stopped pylon of the node, so one query finds those whose thread still records a turn or a dialog's lease.
         const stopped = (observation?.pylons ?? []).flatMap((p) => p.phase === "stopped" ? [p.pylonId] : []);
         const unsettled = stopped.length === 0 ? [] : sql(`SELECT p.thread FROM pylons p WHERE p.id IN (SELECT value FROM json_each(?))
-          AND (EXISTS (SELECT 1 FROM claude_workers WHERE thread = p.thread AND ${turnUnended})
+          AND (EXISTS (SELECT 1 FROM workers WHERE thread = p.thread AND ${turnUnended})
             OR EXISTS (SELECT 1 FROM session_activity a WHERE a.thread = p.thread AND (a.state = 'session.turn-started' OR (a.state = 'session.waiting' AND a.started_at IS NOT NULL))))`)
           .all(JSON.stringify(stopped)).map((r) => r.thread as ThreadId);
         for (const thread of unsettled) {

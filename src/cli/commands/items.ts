@@ -13,7 +13,7 @@ function itemText(i: PipelineItem): string {
     `project: ${i.project}`,
     `phase: ${i.phase.kind}, ${i.phase.why}`,
     `thread: ${i.thread ?? "none yet"}`,
-    `worker: ${i.worker === "claude" ? `${workerNames(i.agent ?? "claude-code").short} worker, model ${i.model ?? ((i.agent ?? "claude-code") === "claude-code" ? "unknown" : "its default")}` : "Nexus agent"}`,
+    `worker: ${i.worker === "worker" ? `${workerNames(i.agent ?? "claude-code").short} worker, model ${i.model ?? ((i.agent ?? "claude-code") === "claude-code" ? "unknown" : "its default")}` : "Nexus agent"}`,
     ...i.after.map((id) => `after: ${id}`),
     ...i.brief === null ? [] : [`brief: ${clip(i.brief.split("\n").find((line) => line.trim() !== "")?.trim() ?? "", 120)}`],
     `added by ${i.addedBy} ${when(i.addedAt)}`,

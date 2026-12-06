@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { textLimits, type ClaudeEntry } from "./claude-transcript.ts";
+import { textLimits, type WorkerEntry } from "./claude-transcript.ts";
 import { askAnswer, askedIn, askRecord, choicesSchema, choicesSummary, reportedAsks, type ClaudeAsk } from "./questions.ts";
 import type { ThreadId } from "../ids.ts";
 
 const drink = { question: "Which drink?", header: "Drink", multiSelect: false, options: [{ label: "Tea", description: "Hot", preview: "a cup of tea" }, { label: "Coffee", description: "Strong" }] };
 const extras = { question: "What goes in it?", header: "Extras", multiSelect: true, options: [{ label: "Milk", description: "" }, { label: "Sugar", description: "" }, { label: "Honey", description: "" }] };
-const call = (input: Record<string, unknown>, name = "AskUserQuestion"): ClaudeEntry => ({ kind: "tool", at: 5, id: "toolu_1", name, input });
+const call = (input: Record<string, unknown>, name = "AskUserQuestion"): WorkerEntry => ({ kind: "tool", at: 5, id: "toolu_1", name, input });
 const ask: ClaudeAsk = { session: "s1", toolUseId: "toolu_1", questions: [drink, extras] };
 
 test("an AskUserQuestion call in the transcript gives its questions, and any other call, or input Claude's answer could not be keyed by, gives none", () => {

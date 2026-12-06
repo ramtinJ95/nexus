@@ -19,7 +19,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { Guest } from "../../backends/backend.ts";
 import type { TerminalStatus, PausedSession, SessionFact, SessionIdentity } from "../../protocol/observations.ts";
-import type { CommandResult, InterruptClaudeOutcome } from "../../protocol/commands.ts";
+import type { CommandResult, InterruptWorkerOutcome } from "../../protocol/commands.ts";
 import { inlinePromptChars, messageFile, messagePointer, promptFile, promptPointer } from "../../protocol/commands.ts";
 import { nonEmpty, parseJson } from "../../parse.ts";
 import { shellQuote } from "../../shell.ts";
@@ -410,7 +410,7 @@ const sendTimeoutMs = 75_000;
  * The core starts if none runs: a session in no terminal is resumed in one, and a core that crashed left its Claude
  * running for this one to take back, so the send finds it rather than resuming it beside itself.
  */
-export async function sendToClaude(guest: Guest, message: { session: string; text: string; model?: string }, readyWithinMs = claudeReadyMs): Promise<Omit<Extract<CommandResult, { kind: "send-claude" }>, "kind">> {
+export async function sendToClaude(guest: Guest, message: { session: string; text: string; model?: string }, readyWithinMs = claudeReadyMs): Promise<Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">> {
   const terminals = await withCore(guest, () => liveTerminals(guest));
   const found = terminals.find((p) => runsSession(p, "claude-code", message.session)) ?? null;
   const resumed = found === null;
@@ -497,7 +497,7 @@ async function atDialog(guest: Guest, terminal: string): Promise<boolean> {
  * terminal. Esc is the only key it ever presses. It presses nothing while Claude waits at a dialog, which Esc would
  * cancel, and nothing while Claude is idle. A session in no live terminal is not resumed, since it runs no turn.
  */
-export async function interruptClaude(guest: Guest, session: string): Promise<InterruptClaudeOutcome> {
+export async function interruptClaude(guest: Guest, session: string): Promise<InterruptWorkerOutcome> {
   const found = await claudeTerminal(guest, session);
   if (found === null) return "not-running";
   if (found.status !== "working") return found.status === "blocked" || found.status === "unknown" ? found.status : "idle";

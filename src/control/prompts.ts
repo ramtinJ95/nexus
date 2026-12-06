@@ -80,13 +80,13 @@ ${block(reviewing(cases), token)}`;
 }
 
 /** Who reviewed the round, as the builder's messages name them. */
-const reviewedBy = (r: Review) => `a reviewer on ${r.models.reviewer}${r.second?.kind === "claude" ? ` and a second reviewer on ${r.second.model}` : ""}`;
+const reviewedBy = (r: Review) => `a reviewer on ${r.models.reviewer}${r.second?.kind === "worker" ? ` and a second reviewer on ${r.second.model}` : ""}`;
 /**
  * The round's `findings` that `keep` keeps, as the builder reads them: under the reviewer that found each when the
  * review has a second, and the gate's after them.
  */
 function findingLines(r: Review, round: Round, findings: readonly Finding[], keep: (f: Finding) => boolean): string {
-  if (r.second?.kind !== "claude") return findings.filter(keep).map(findingLine).join("\n\n");
+  if (r.second?.kind !== "worker") return findings.filter(keep).map(findingLine).join("\n\n");
   const firsts = new Set(round.verdict?.findings.map((f) => f.id));
   const seconds = new Set(secondFindings(round).map((f) => f.id));
   const groups: [string, Finding[]][] = [
@@ -120,9 +120,9 @@ ${block(fencedAnswers.fixing, token)}`;
 export function builderNotes(r: Review): string {
   const round = r.rounds.at(-1)!;
   const findings = reviewersFindings(round);
-  const by = r.second?.kind === "claude" ? `The reviewer on ${r.models.reviewer} and the second reviewer on ${r.second.model} approved` : `The reviewer on ${r.models.reviewer} approved`;
+  const by = r.second?.kind === "worker" ? `The reviewer on ${r.models.reviewer} and the second reviewer on ${r.second.model} approved` : `The reviewer on ${r.models.reviewer} approved`;
   return `${senders.review.prefix}
-${by} pull request #${r.pr.number} (${r.pr.url}) at ${round.head} in round ${roundsSpent(r)}. ${r.second?.kind === "claude" ? "They" : "It"} left these P3 notes, which do not block and need no answer or push:
+${by} pull request #${r.pr.number} (${r.pr.url}) at ${round.head} in round ${roundsSpent(r)}. ${r.second?.kind === "worker" ? "They" : "It"} left these P3 notes, which do not block and need no answer or push:
 
 ${findingLines(r, round, findings, () => true)}
 

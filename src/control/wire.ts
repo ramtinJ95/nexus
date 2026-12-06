@@ -25,7 +25,7 @@ export type ThreadNeed = PersonNeed & { d: ServerDetail };
 export type ServerDetail = ThreadDetail & { review: Review | null };
 export interface ThreadDetail {
   /** `session` is the Claude Code session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch. */
-  claudeWorker?: { harness: HarnessId; model: string | null; state: ClaudeWorkerState; session: string | null; message?: string };
+  worker?: { harness: HarnessId; model: string | null; state: ClaudeWorkerState; session: string | null; message?: string };
   /** Nexus resuming the Claude worker after its turns died, or null. */
   resume?: ClaudeResume | null;
   /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */
@@ -117,4 +117,4 @@ export interface Whoami { node: TailnetNodeId; allowed: boolean; person: boolean
 export type NodeSummary = Omit<NodeRecord, "observation"> & { observedAt: string | null; overcommitted: boolean; pylons: NodePylons | null };
 
 /** What a send answers: the harness's submission, or what typing into the Claude worker's session did. */
-export type Sent = { submission: Submission["id"] } | { claude: ClaudeSent };
+export type Sent = { submission: Submission["id"] } | { worker: ClaudeSent };

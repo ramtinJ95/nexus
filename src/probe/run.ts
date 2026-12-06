@@ -1,7 +1,7 @@
 /** The probe's job runner, with each job kind's hooks, and command runner: they turn protocol jobs and commands into VmBackend and session calls. */
 import { isPortableArtifactId, type NodeName, type PortableArtifactId, type PylonId } from "../ids.ts";
 import { JobFailure, type InitialSession, type Job } from "../protocol/jobs.ts";
-import type { CommandResult, InterruptClaudeOutcome, PylonCommand } from "../protocol/commands.ts";
+import type { CommandResult, InterruptWorkerOutcome, PylonCommand } from "../protocol/commands.ts";
 import { isHarness, withBuiltIns, type HarnessId } from "../protocol/harnesses.ts";
 import type { ArtifactCopy } from "../protocol/artifacts.ts";
 import { type PreviewAssignment } from "../protocol/spawn.ts";
@@ -199,7 +199,7 @@ export interface CommandPolicy<K extends CommandKind> {
    * of one session run one at a time.
    */
   lock: ((command: Extract<PylonCommand, { kind: K }>) => string | undefined) | null;
-  /** Held under its requestId, so a send-claude-outcome answers for it. */
+  /** Held under its requestId, so a send-worker-outcome answers for it. */
   remembered: boolean;
   /** Whether its answer changes what the next snapshot lists, so the probe publishes one at once. */
   publishes: boolean | ((result: Extract<CommandResult, { kind: K }>) => boolean);
@@ -210,9 +210,9 @@ export const commandPolicies: { readonly [K in CommandKind]: CommandPolicy<K> } 
   "open-session": { lock: (c) => c.prompt === undefined ? undefined : c.resume, remembered: false, publishes: true },
   "close-session": { lock: null, remembered: false, publishes: true },
   "drop-failed-session": { lock: null, remembered: false, publishes: false },
-  "send-claude": { lock: (c) => c.session, remembered: true, publishes: (r) => r.resumed },
-  "send-claude-outcome": { lock: null, remembered: false, publishes: false },
-  "interrupt-claude": { lock: (c) => c.session, remembered: false, publishes: false },
+  "send-worker": { lock: (c) => c.session, remembered: true, publishes: (r) => r.resumed },
+  "send-worker-outcome": { lock: null, remembered: false, publishes: false },
+  "interrupt-worker": { lock: (c) => c.session, remembered: false, publishes: false },
   "service": { lock: null, remembered: false, publishes: false },
   "link-port": { lock: null, remembered: false, publishes: true },
   "unlink-port": { lock: null, remembered: false, publishes: true },
@@ -224,16 +224,16 @@ export interface ClaudeSends {
   held(pylonId: PylonId, requestId: string): Promise<WorkerSend> | undefined;
 }
 
-type WorkerSend = Omit<Extract<CommandResult, { kind: "send-claude" }>, "kind">;
+type WorkerSend = Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">;
 
 /** How the probe reaches a thread's worker. A worker's harness names its driver in its definition. */
 export interface WorkerDriver {
   send(guest: Guest, message: { session: string; text: string; model?: string; requestId?: string }): Promise<WorkerSend>;
-  interrupt(guest: Guest, session: string): Promise<InterruptClaudeOutcome>;
+  interrupt(guest: Guest, session: string): Promise<InterruptWorkerOutcome>;
 }
 
 /** What became of a send, from the probe's record of it, if the probe holds one. Either driver's send settles there. */
-async function heldOutcome(held: Promise<WorkerSend> | undefined): Promise<Extract<CommandResult, { kind: "send-claude-outcome" }>["send"]> {
+async function heldOutcome(held: Promise<WorkerSend> | undefined): Promise<Extract<CommandResult, { kind: "send-worker-outcome" }>["send"]> {
   if (held === undefined) return "unknown";
   try {
     const { outcome, terminal, resumed } = await held;
@@ -270,7 +270,7 @@ async function openSessionCommand(
 /** The caller has checked that the pylon runs. Sessions open in the checkout. */
 export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: ProbeDeps, sends: ClaudeSends): Promise<CommandResult> {
   // The probe's own record answers it, so it reaches no guest and works for a pylon whose guest cannot be had.
-  if (command.kind === "send-claude-outcome") return { kind: "send-claude-outcome", send: await heldOutcome(sends.held(pylonId, command.requestId)) };
+  if (command.kind === "send-worker-outcome") return { kind: "send-worker-outcome", send: await heldOutcome(sends.held(pylonId, command.requestId)) };
   const guest = deps.backend.guest(pylonId);
   switch (command.kind) {
     case "exec":
@@ -281,12 +281,12 @@ export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: 
       return { kind: "close-session", outcome: await closeSession(guest, command.terminal, command.session) };
     case "drop-failed-session":
       return { kind: "drop-failed-session", dropped: await dropFailedSession(guest, command.id) };
-    case "send-claude": {
+    case "send-worker": {
       const { session, text, model, requestId } = command;
-      return { kind: "send-claude", ...await (await driverOf(guest, command.harness)).send(guest, { session, text, ...(model === undefined ? {} : { model }), ...(requestId === undefined ? {} : { requestId }) }) };
+      return { kind: "send-worker", ...await (await driverOf(guest, command.harness)).send(guest, { session, text, ...(model === undefined ? {} : { model }), ...(requestId === undefined ? {} : { requestId }) }) };
     }
-    case "interrupt-claude":
-      return { kind: "interrupt-claude", outcome: await (await driverOf(guest, command.harness)).interrupt(guest, command.session) };
+    case "interrupt-worker":
+      return { kind: "interrupt-worker", outcome: await (await driverOf(guest, command.harness)).interrupt(guest, command.session) };
     case "service": {
       const { services, logs } = await guest.services(command.op, command.name, command.lines);
       return { kind: "service", services, ...(logs === undefined ? {} : { logs }) };

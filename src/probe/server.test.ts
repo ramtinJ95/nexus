@@ -912,17 +912,17 @@ test("a send to a worker of a harness control.json added reaches its ACP bridge 
   const guest = fakeGuest((argv) => ({ exitCode: 0, output: argv.includes("cancel") ? "interrupted\n" : `${JSON.stringify({ outcome: "sent", resumed: true })}\n` }));
   const { client } = await setup(t, {}, { ...guest, harnesses: async () => ({ "fake-acp": fakeAcp }) });
   await running(client);
-  const sent = await client.command(pylonId, { kind: "send-claude", harness: "fake-acp", session: "s-1", text: "fix it", requestId: "msg:1" });
-  assert.deepEqual(sent, { kind: "send-claude", outcome: "sent", terminal: `${workersDir}/s-1.jsonl`, resumed: true });
+  const sent = await client.command(pylonId, { kind: "send-worker", harness: "fake-acp", session: "s-1", text: "fix it", requestId: "msg:1" });
+  assert.deepEqual(sent, { kind: "send-worker", outcome: "sent", terminal: `${workersDir}/s-1.jsonl`, resumed: true });
   assert.deepEqual(guest.execs[0]!.slice(1, 3), [acpBridge, "send"]);
   assert.deepEqual(guest.execs[0]!.slice(-4), ["msg:1", "--", "node", "/opt/fake-acp-agent.mjs"]);
-  assert.deepEqual(await client.command(pylonId, { kind: "send-claude-outcome", harness: "fake-acp", requestId: "msg:1" }), { kind: "send-claude-outcome", send: { outcome: "sent", terminal: `${workersDir}/s-1.jsonl`, resumed: true } });
-  assert.deepEqual(await client.command(pylonId, { kind: "interrupt-claude", harness: "fake-acp", session: "s-1" }), { kind: "interrupt-claude", outcome: "interrupted" });
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker-outcome", harness: "fake-acp", requestId: "msg:1" }), { kind: "send-worker-outcome", send: { outcome: "sent", terminal: `${workersDir}/s-1.jsonl`, resumed: true } });
+  assert.deepEqual(await client.command(pylonId, { kind: "interrupt-worker", harness: "fake-acp", session: "s-1" }), { kind: "interrupt-worker", outcome: "interrupted" });
   assert.deepEqual(guest.execs.at(-1)!.slice(1), [acpBridge, "cancel", "s-1", "--workers", workersDir]);
 
   const bare = await setup(t, {}, fakeGuest(() => { throw new Error("no exec expected"); }));
   await running(bare.client);
-  const refused = await fetch(`${bare.base}/v1/pylons/${pylonId}/commands`, { method: "POST", body: JSON.stringify({ kind: "send-claude", harness: "fake-acp", session: "s-1", text: "fix it" }) });
+  const refused = await fetch(`${bare.base}/v1/pylons/${pylonId}/commands`, { method: "POST", body: JSON.stringify({ kind: "send-worker", harness: "fake-acp", session: "s-1", text: "fix it" }) });
   assert.deepEqual([refused.status, await refused.text()], [400, 'command.harness: no harness is named "fake-acp". The harnesses are claude-code, pi, codex, antigravity, shell']);
 });
 
@@ -956,7 +956,7 @@ test("a command and a stream ask the backend for their own pylon's state and lis
 test("the outcome of a Claude send is answered from the probe's record, without reaching the pylon's guest", async (t) => {
   const { client } = await setup(t);
   await running(client);
-  assert.deepEqual(await client.command(pylonId, { kind: "send-claude-outcome", requestId: "msg:never" }), { kind: "send-claude-outcome", send: "unknown" });
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:never" }), { kind: "send-worker-outcome", send: "unknown" });
 });
 
 test("a command or job body over a mebibyte is refused and reaches no guest", async (t) => {
@@ -984,11 +984,11 @@ test("malformed commands get 400 and reach no guest", async (t) => {
   assert.equal(await post({ kind: "close-session", terminal: "t1", session: { harness: "No Such Agent", harnessSessionId: null, title: null } }), 400);
   assert.equal(await post({ kind: "close-session", terminal: "t1", session: { harness: "pi", title: null } }), 400);
   assert.equal(await post({ kind: "reboot" }), 400);
-  const send = { kind: "send-claude", session: "0b5e3a52-5d0f-4c1e-9a43-1f2a6c7d8e90", text: "hi" };
+  const send = { kind: "send-worker", session: "0b5e3a52-5d0f-4c1e-9a43-1f2a6c7d8e90", text: "hi" };
   for (const bad of [{ session: undefined }, { session: "../etc" }, { session: "a".repeat(201) }, { text: "" }, { text: "x".repeat(500_001) }, { text: "a\tb" }, { text: "a\rb" }, { model: "" }, { model: "m".repeat(201) }, { requestId: "" }, { requestId: 1 }]) {
     assert.equal(await post({ ...send, ...bad }), 400, JSON.stringify(bad));
   }
-  assert.equal(await post({ kind: "send-claude-outcome" }), 400);
+  assert.equal(await post({ kind: "send-worker-outcome" }), 400);
   assert.deepEqual(guest.execs, []);
 });
 
@@ -996,7 +996,7 @@ test("a Claude message of maxMessageChars passes the request's limit whatever it
   const guest = fakeGuest(() => { throw new Error("the guest is not reached in this test"); });
   const { client, base } = await setup(t, {}, guest);
   await running(client);
-  const post = (text: string) => fetch(`${base}/v1/pylons/${pylonId}/commands`, { method: "POST", body: JSON.stringify({ kind: "send-claude", session: "0b5e3a52-5d0f-4c1e-9a43-1f2a6c7d8e90", text }) })
+  const post = (text: string) => fetch(`${base}/v1/pylons/${pylonId}/commands`, { method: "POST", body: JSON.stringify({ kind: "send-worker", session: "0b5e3a52-5d0f-4c1e-9a43-1f2a6c7d8e90", text }) })
     .then(async (r) => ({ status: r.status, body: await r.text() }));
   // 界 is 3 bytes of UTF-8 and an emoji 4, so these bodies are 1.5 and 1 MB; a newline escapes to 2 characters.
   for (const text of ["界".repeat(maxMessageChars), "😀".repeat(maxMessageChars / 2), `a${"\n".repeat(maxMessageChars - 2)}b`]) {
@@ -1020,7 +1020,7 @@ test("a message that resumes its Claude session publishes the session's new term
   t.after(() => abort.abort());
   const events = client.observe(abort.signal)[Symbol.asyncIterator]();
   assert.equal((await events.next()).value?.type, "snapshot");
-  assert.deepEqual(await client.command(pylonId, { kind: "send-claude", session, text: "carry on" }), { kind: "send-claude", outcome: "sent", terminal: "t1", resumed: true });
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker", session, text: "carry on" }), { kind: "send-worker", outcome: "sent", terminal: "t1", resumed: true });
   const e = (await events.next()).value;
   const p = e?.type === "snapshot" ? e.observation.pylons[0] : assert.fail(`a snapshot, not ${e?.type}`);
   assert.deepEqual(p?.phase === "running" ? p.sessions?.map((f: { harnessSessionId: string | null }) => f.harnessSessionId) : assert.fail("the pylon runs"), [session], "the control plane sees the resumed session without waiting a minute");
@@ -1034,9 +1034,9 @@ test("a message for a Claude session is sent to its terminal, and the result say
   const { client } = await setup(t, {}, guest);
   await running(client);
   const text = "line one\n\"quoted\" `ticks` $HOME";
-  assert.deepEqual(await client.command(pylonId, { kind: "send-claude", session, text }), { kind: "send-claude", outcome: "queued", terminal: "t1", resumed: false });
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker", session, text }), { kind: "send-worker", outcome: "queued", terminal: "t1", resumed: false });
   assert.deepEqual(claude.sent, [text]);
-  await assert.rejects(client.command(pylonId, { kind: "send-claude", session, text: "a\tb" }), /HTTP 400: .*Replace tabs with spaces/);
+  await assert.rejects(client.command(pylonId, { kind: "send-worker", session, text: "a\tb" }), /HTTP 400: .*Replace tabs with spaces/);
 });
 
 test("two messages for one Claude session run one after the other, so the session opens once and their typing never overlaps", async (t) => {
@@ -1060,8 +1060,8 @@ test("two messages for one Claude session run one after the other, so the sessio
   };
   const { client } = await setup(t, {}, guest);
   await running(client);
-  const sends = await Promise.all(["first", "second"].map((text) => client.command(pylonId, { kind: "send-claude", session, text })));
-  assert.deepEqual(sends.map((r) => r.kind === "send-claude" && r.resumed), [true, false], "the second message finds the session the first resumed");
+  const sends = await Promise.all(["first", "second"].map((text) => client.command(pylonId, { kind: "send-worker", session, text })));
+  assert.deepEqual(sends.map((r) => r.kind === "send-worker" && r.resumed), [true, false], "the second message finds the session the first resumed");
   assert.equal(core.calls.filter((c) => c.method === "terminal.run").length, 1);
   assert.deepEqual(typed, ["first", "second"]);
 });
@@ -1086,20 +1086,20 @@ test("the outcome of a Claude send waits for one queued behind a slow send, type
   };
   const { client } = await setup(t, {}, guest);
   await running(client);
-  const sending = ["slow", "queued"].map((text) => client.command(pylonId, { kind: "send-claude", session, text, requestId: `msg:${text}` }));
+  const sending = ["slow", "queued"].map((text) => client.command(pylonId, { kind: "send-worker", session, text, requestId: `msg:${text}` }));
   let settled = false;
-  const outcome = client.command(pylonId, { kind: "send-claude-outcome", requestId: "msg:queued" }).finally(() => { settled = true; });
+  const outcome = client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:queued" }).finally(() => { settled = true; });
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(settled, false, "the outcome waits while the send waits behind the slow one");
   slow.resolve();
   const queued = { outcome: "queued", terminal: "t1", resumed: false };
-  assert.deepEqual(await outcome, { kind: "send-claude-outcome", send: queued });
-  assert.deepEqual(await Promise.all(sending), [{ kind: "send-claude", ...queued }, { kind: "send-claude", ...queued }]);
-  assert.deepEqual(await client.command(pylonId, { kind: "send-claude-outcome", requestId: "msg:queued" }), { kind: "send-claude-outcome", send: queued }, "a settled send is still known");
+  assert.deepEqual(await outcome, { kind: "send-worker-outcome", send: queued });
+  assert.deepEqual(await Promise.all(sending), [{ kind: "send-worker", ...queued }, { kind: "send-worker", ...queued }]);
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:queued" }), { kind: "send-worker-outcome", send: queued }, "a settled send is still known");
 
-  await assert.rejects(client.command(pylonId, { kind: "send-claude", session, text: "breaks", requestId: "msg:breaks" }), /whether the message went in is unknown/);
-  assert.deepEqual(await client.command(pylonId, { kind: "send-claude-outcome", requestId: "msg:breaks" }), { kind: "send-claude-outcome", send: "failed" });
-  assert.deepEqual(await client.command(pylonId, { kind: "send-claude-outcome", requestId: "msg:never" }), { kind: "send-claude-outcome", send: "unknown" });
+  await assert.rejects(client.command(pylonId, { kind: "send-worker", session, text: "breaks", requestId: "msg:breaks" }), /whether the message went in is unknown/);
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:breaks" }), { kind: "send-worker-outcome", send: "failed" });
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:never" }), { kind: "send-worker-outcome", send: "unknown" });
   assert.deepEqual(typed, ["slow", "queued", "breaks"], "asking for an outcome sends nothing");
 });
 
@@ -1174,9 +1174,9 @@ test("each command kind waits for the reads or its Claude session or nothing, pu
     "open-session with prompt and resume": { kind: "open-session", harness: "claude-code", title: "Claude Code", resume: session, prompt: "go" },
     "close-session": { kind: "close-session", terminal: "t99" },
     "drop-failed-session": { kind: "drop-failed-session", id: "s1" },
-    "send-claude": { kind: "send-claude", session, text: "hi" },
-    "send-claude-outcome": { kind: "send-claude-outcome", requestId: "msg:never" },
-    "interrupt-claude": { kind: "interrupt-claude", session },
+    "send-worker": { kind: "send-worker", session, text: "hi" },
+    "send-worker-outcome": { kind: "send-worker-outcome", requestId: "msg:never" },
+    "interrupt-worker": { kind: "interrupt-worker", session },
     "service": { kind: "service", op: "ensure" },
     "link-port": { kind: "link-port", port: 3000 },
     "unlink-port": { kind: "unlink-port", port: 3000 },
@@ -1220,10 +1220,10 @@ test("each command kind waits for the reads or its Claude session or nothing, pu
   assert.deepEqual(readsWait, readsWaiting, "a link or unlink waits for a read in flight, and nothing else does");
 
   working();
-  const sessionWaiting = ["open-session with prompt and resume", "send-claude", "interrupt-claude"];
+  const sessionWaiting = ["open-session with prompt and resume", "send-worker", "interrupt-worker"];
   const sessionWaits = await waiting(sessionWaiting, async () => {
     typing = Promise.withResolvers<void>();
-    void client.command(pylonId, { kind: "send-claude", session, text: "hold" }).catch(() => undefined);
+    void client.command(pylonId, { kind: "send-worker", session, text: "hold" }).catch(() => undefined);
     await typingHeld.promise;
     return () => typing!.resolve();
   });
@@ -1257,22 +1257,22 @@ test("each command kind waits for the reads or its Claude session or nothing, pu
     return sentinelReads.at(-1)! - before - 1 > 0;
   }
   const published: Record<string, boolean> = {};
-  for (const name of ["exec", "open-session", "close-session", "drop-failed-session", "send-claude-outcome", "service", "link-port", "unlink-port"]) published[name] = await publishes(commands[name]!);
+  for (const name of ["exec", "open-session", "close-session", "drop-failed-session", "send-worker-outcome", "service", "link-port", "unlink-port"]) published[name] = await publishes(commands[name]!);
   working();
-  published["interrupt-claude"] = await publishes(commands["interrupt-claude"]!);
-  published["send-claude to a running session"] = await publishes(commands["send-claude"]!);
+  published["interrupt-worker"] = await publishes(commands["interrupt-worker"]!);
+  published["send-worker to a running session"] = await publishes(commands["send-worker"]!);
   core.terminals.splice(0);
-  published["send-claude that resumes its session"] = await publishes(commands["send-claude"]!);
+  published["send-worker that resumes its session"] = await publishes(commands["send-worker"]!);
   assert.deepEqual(published, {
-    "exec": false, "open-session": true, "close-session": true, "drop-failed-session": false, "send-claude-outcome": false, "service": false, "link-port": true, "unlink-port": true,
-    "send-claude to a running session": false, "send-claude that resumes its session": true, "interrupt-claude": false,
+    "exec": false, "open-session": true, "close-session": true, "drop-failed-session": false, "send-worker-outcome": false, "service": false, "link-port": true, "unlink-port": true,
+    "send-worker to a running session": false, "send-worker that resumes its session": true, "interrupt-worker": false,
   });
 
   const kept = working();
-  await client.command(pylonId, { kind: "send-claude", session, text: "kept", requestId: "msg:kept" });
-  assert.deepEqual(await client.command(pylonId, { kind: "send-claude-outcome", requestId: "msg:kept" }), { kind: "send-claude-outcome", send: { outcome: "queued", terminal: kept.address, resumed: false } }, "a send-claude is remembered under its request ID");
+  await client.command(pylonId, { kind: "send-worker", session, text: "kept", requestId: "msg:kept" });
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:kept" }), { kind: "send-worker-outcome", send: { outcome: "queued", terminal: kept.address, resumed: false } }, "a send-worker is remembered under its request ID");
   await client.command(pylonId, { kind: "exec", argv: ["true"], cwd: "/", timeoutMs: 1000 });
-  assert.deepEqual(await client.command(pylonId, { kind: "send-claude-outcome", requestId: "msg:never" }), { kind: "send-claude-outcome", send: "unknown" });
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:never" }), { kind: "send-worker-outcome", send: "unknown" });
 });
 
 test("a failing command rejects with the guest's error", async (t) => {

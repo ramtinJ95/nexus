@@ -4,7 +4,7 @@ import { testPylon, testRegistry, testThread, claudeWorkerAt } from "../test-sup
 import { agentInbox } from "./inbox.ts";
 import { usageLimitResumer } from "./usage-limit.ts";
 import { senders } from "./agent-protocol.ts";
-import { transcriptStart, type ClaudeEntry } from "./claude-transcript.ts";
+import { transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import { runningPylon, testCapacity, testObservation, watch } from "../test-support/kit.ts";
@@ -25,15 +25,15 @@ function fixture(t: import("node:test").TestContext, limit: { resetsAt: number |
     const pylon = testPylon(thread, { node, liveHash: "hash", boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "main", commit: "main" } }, dotfiles: { repo: project.repoUrl, ref: "main" } } });
     registry.threads.createThread(thread, pylon, { claude: { prompt: "/poteto-mode fix it" } });
     claudeWorkerAt(registry, thread.id, "started", { session });
-    const stop: ClaudeEntry = { kind: "notice", at: 5000, tone: "error", text: "You've hit your session limit", usageLimit: limit };
+    const stop: WorkerEntry = { kind: "notice", at: 5000, tone: "error", text: "You've hit your session limit", usageLimit: limit };
     registry.threads.appendClaudeRead(thread.id, { session, from: transcriptStart, entries: [stop], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: 1 });
   }
   const thread = threads[0]!;
   registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
   registry.threads.ingested(testObservation(node, { pylons: threads.map((th) => runningPylon(th.pylonId, { liveHash: "hash" as LiveHash })) }), []);
-  const typed: Extract<PylonCommand, { kind: "send-claude" }>[] = [];
+  const typed: Extract<PylonCommand, { kind: "send-worker" }>[] = [];
   let outcome: "sent" | "blocked" = "sent";
-  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command as Extract<PylonCommand, { kind: "send-claude" }>); return { kind: "send-claude", outcome, terminal: "t1", resumed: false }; } };
+  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command as Extract<PylonCommand, { kind: "send-worker" }>); return { kind: "send-worker", outcome, terminal: "t1", resumed: false }; } };
   const inbox = agentInbox({ log: assert.fail, registry, harness: { async send() { throw new Error("a Claude worker's message never reaches the harness"); } }, probes: new Map([[node, probe]]), wake() {} });
   let now = resetsAt + graceMs;
   let gate: Promise<void> | null = null;

@@ -434,7 +434,7 @@ export async function withClaude(t: import("node:test").TestContext) {
   return { ...c, pylon, transcript: join(projects, "-home-user-workspace-repo", `${claudeSession}.jsonl`) };
 }
 
-export const sent = (outcome: "sent" | "queued", resumed = false): CommandResult => ({ kind: "send-claude", outcome, terminal: "t1", resumed });
+export const sent = (outcome: "sent" | "queued", resumed = false): CommandResult => ({ kind: "send-worker", outcome, terminal: "t1", resumed });
 
 export async function withQueue(t: import("node:test").TestContext) {
   const s = await testApi(t, { queue: true });

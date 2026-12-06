@@ -318,7 +318,7 @@ test("item add lines up items behind each other, project edit --pipeline decides
   const [a] = s.registry.pipeline.items();
   assert.equal(added.stdout, `Added ${a!.id} to acme: Build A. It is held: project acme waits for the person to approve each item: nexus item approve ${a!.id}.\n`);
   const b: PipelineItem = await s.json(["item", "add", "--project", "acme", "--title", "B", "--claude", "Build B", "--model", "claude-sonnet-5-5", "--after", a!.id]);
-  assert.deepEqual([b.worker, b.model, b.brief, b.after, b.phase.kind], ["claude", "claude-sonnet-5-5", "Build B", [a!.id], "planned"]);
+  assert.deepEqual([b.worker, b.model, b.brief, b.after, b.phase.kind], ["worker", "claude-sonnet-5-5", "Build B", [a!.id], "planned"]);
   assert.equal((await s.nexus(["item", "add", "--project", "acme", "--message", "x", "--after", "it-000000000000"])).code, 4);
 
   const approved = await s.nexus(["item", "approve", a!.id]);

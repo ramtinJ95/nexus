@@ -12,6 +12,7 @@ import { openRegistry } from "./registry.ts";
 import { operator } from "./people.ts";
 import type { Person, ThreadId } from "../ids.ts";
 import { tempDir } from "../test-support/kit.ts";
+import { transcriptStart } from "./claude-transcript.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 
 const tables = (db: DatabaseSync) => db.prepare("SELECT name, wr FROM pragma_table_list WHERE schema = 'main' AND type = 'table'").all() as { name: string; wr: number }[];
@@ -132,6 +133,64 @@ test("the arc's first migration gives every thread that came before it the opera
   assert.equal(after.threads.thread(old.id)?.owner, operator);
 });
 
+/** A registry's worker tables as they were named before the arc's worker migration, which an arc wound back applies again. */
+const workerTablesBefore = `ALTER TABLE workers RENAME TO claude_workers; ALTER TABLE worker_transcripts RENAME TO claude_transcripts;
+  ALTER TABLE worker_entries RENAME TO claude_entries; ALTER TABLE worker_messages RENAME TO claude_messages; ALTER TABLE worker_senders RENAME TO claude_senders;
+  DROP INDEX workers_starting; CREATE INDEX claude_workers_starting ON claude_workers (thread) WHERE state = 'starting';`;
+
+test("the arc's worker migration renames the worker tables and index, keeps their rows, and rewrites each stored value that said claude", async (t) => {
+  const path = join(await tempDir("nexus-schema-worker-", t), "registry.db");
+  const seeded = seedRegistry(openRegistry(path));
+  const builder = addThread(seeded, { claudePrompt: "fix the build" });
+  const reviewer = addThread(seeded, { claudePrompt: "review it" });
+  seeded.threads.moveClaudeWorker(builder.id, { to: "starting", session: "s1" });
+  seeded.threads.appendClaudeRead(builder.id, { session: "s1", from: transcriptStart, entries: [{ kind: "reply", at: 1, text: "done" }], cursor: { offset: 9, skipping: false, before: "h" }, reset: false, readAt: 2 });
+  seeded.threads.setClaudeMessage(builder.id, "msg:1", { state: "sending" }, { sender: "person", sha256: "0".repeat(64) });
+  assert.ok(seeded.reviews.saveReview(testReview({ builder: builder.id, reviewer: reviewer.id }), [builder.id]));
+  seeded.close();
+
+  // The registry as the release before made it: Claude's table names, and the values it stored.
+  const db = new DatabaseSync(path);
+  const second = { kind: "worker", rule: "always", thread: reviewer.id, model: "claude-sonnet-5-5", expect: "rv-1:s", asked: "", since: 0, nudges: 0, outbox: null };
+  const waiver = { head: "1".repeat(40), holds: ["A Claude reviewer approved it."], codes: ["claude-approved", "conflict"], by: "operator", at: 3, change: null };
+  db.exec(`BEGIN; ${workerTablesBefore}
+    UPDATE reviews SET record = json_set(record, '$.reviewerKind', 'claude', '$.second', json('${JSON.stringify(second)}'), '$.waiver', json('${JSON.stringify(waiver)}'),
+      '$.phase', json('{"kind":"needs-person","cause":"holds","reasons":["A Claude reviewer approved it."],"holds":[{"code":"claude-approved","text":"A Claude reviewer approved it."}]}'));
+    INSERT INTO events (time, thread, project, kind, payload) VALUES
+      (1, '${builder.id}', NULL, 'thread.failed', '{"message":"it stalled","cause":"claude-worker"}'),
+      (2, '${builder.id}', NULL, 'review.changed', '{"review":"rv-1","phase":{"kind":"needs-person","holds":[{"code":"claude-approved","text":"A Claude reviewer approved it."}]}}'),
+      (3, '${builder.id}', NULL, 'review.waived', '{"codes":["claude-approved"]}');
+    UPDATE arc_schema SET version = ${arcMigrations.length - 1}; COMMIT`);
+  const before = new DatabaseSync(":memory:");
+  migrate(before, { main: migrations, arc: arcMigrations.slice(0, -1) });
+  const objects = (d: DatabaseSync) => d.prepare("SELECT type, name, tbl_name, replace(sql, '\"', '') AS sql FROM sqlite_master WHERE name <> 'sqlite_sequence' ORDER BY type, name").all();
+  assert.deepEqual(objects(db), objects(before), "the registry has the schema from before the migration");
+  before.close();
+  const rows = (table: string) => db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all();
+  const old = Object.fromEntries(["claude_workers", "claude_transcripts", "claude_entries", "claude_messages", "claude_senders"].map((table) => [table, rows(table)]));
+  for (const [table, held] of Object.entries(old)) assert.ok(held.length > 0, `${table} holds a row`);
+  db.close();
+
+  const after = openRegistry(path);
+  t.after(() => after.close());
+  assert.equal(after.threads.claudeWorker(builder.id)?.session, "s1");
+  assert.deepEqual(after.threads.claudeEntries(builder.id), [{ kind: "reply", at: 1, text: "done" }]);
+  const review = after.reviews.reviews().find((r) => r.id === "rv-1")!;
+  assert.deepEqual([review.reviewerKind, review.second?.kind, review.waiver?.codes], ["worker", "worker", ["worker-approved", "conflict"]]);
+  assert.deepEqual(review.phase.kind === "needs-person" && review.phase.holds.map((h) => [h.code, h.text]), [["worker-approved", "A Claude reviewer approved it."]]);
+  const raw = new DatabaseSync(path);
+  t.after(() => raw.close());
+  const renamed = { claude_workers: "workers", claude_transcripts: "worker_transcripts", claude_entries: "worker_entries", claude_messages: "worker_messages", claude_senders: "worker_senders" };
+  for (const [from, to] of Object.entries(renamed)) assert.deepEqual(raw.prepare(`SELECT * FROM ${to} ORDER BY 1, 2`).all(), old[from], `${from} is ${to}, with its rows`);
+  assert.deepEqual(raw.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%claude%'").all(), [], "no table or index keeps Claude's name");
+  assert.deepEqual(raw.prepare("EXPLAIN QUERY PLAN SELECT thread FROM workers WHERE state = 'starting'").all().map((p) => p.detail), ["SCAN workers USING COVERING INDEX workers_starting"]);
+  assert.deepEqual(raw.prepare("SELECT kind, payload FROM events WHERE time < 4 ORDER BY time").all().map((e) => [e.kind, JSON.parse(e.payload as string)]), [
+    ["thread.failed", { message: "it stalled", cause: "worker" }],
+    ["review.changed", { review: "rv-1", phase: { kind: "needs-person", holds: [{ code: "worker-approved", text: "A Claude reviewer approved it." }] } }],
+    ["review.waived", { codes: ["worker-approved"] }],
+  ]);
+});
+
 test("the arc's owner migration sums each day's usage by the owner of each call's thread, and a call no longer recorded under the operator", async (t) => {
   const path = join(await tempDir("nexus-usage-owner-", t), "registry.db");
   const before = seedRegistry(openRegistry(path));
@@ -151,7 +210,7 @@ test("the arc's owner migration sums each day's usage by the owner of each call'
       input INTEGER NOT NULL, output INTEGER NOT NULL, cache_write INTEGER NOT NULL, cache_read INTEGER NOT NULL, calls INTEGER NOT NULL,
       PRIMARY KEY (day, project, role, agent, model)) STRICT;
     INSERT INTO usage_days_was SELECT day, project, role, agent, model, sum(input), sum(output), sum(cache_write), sum(cache_read), sum(calls) FROM usage_days GROUP BY 1, 2, 3, 4, 5;
-    DROP TABLE usage_days; ALTER TABLE usage_days_was RENAME TO usage_days; ALTER TABLE pylons DROP COLUMN booted_at; UPDATE arc_schema SET version = ${owned}; COMMIT`);
+    DROP TABLE usage_days; ALTER TABLE usage_days_was RENAME TO usage_days; ALTER TABLE pylons DROP COLUMN booted_at; ${workerTablesBefore} UPDATE arc_schema SET version = ${owned}; COMMIT`);
   db.close();
   const after = openRegistry(path);
   t.after(() => after.close());
@@ -199,7 +258,7 @@ test("the arc's boot migration counts every pylon an install had as booted, so i
   before.close();
   const db = new DatabaseSync(path);
   const boot = arcMigrations.findIndex((sql) => sql.includes("booted_at"));
-  db.exec(`BEGIN; ALTER TABLE pylons DROP COLUMN booted_at; UPDATE arc_schema SET version = ${boot}; COMMIT`);
+  db.exec(`BEGIN; ALTER TABLE pylons DROP COLUMN booted_at; ${workerTablesBefore} UPDATE arc_schema SET version = ${boot}; COMMIT`);
   db.close();
   const after = openRegistry(path);
   t.after(() => after.close());

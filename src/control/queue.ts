@@ -17,7 +17,7 @@ import { singleFlight } from "../single-flight.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
-import { checkStart, resourcesOf } from "./threads.ts";
+import { checkStart, prefixFor, resourcesOf } from "./threads.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import type { SetupStore } from "./setups.ts";
 import type { QueuedRecord } from "./queue-store.ts";
@@ -90,7 +90,7 @@ export function queuedView(registry: QueueRegistry, record: QueuedRecord): Queue
   return {
     id: record.id, title: record.title, project: record.project, startedBy: record.startedBy, owner: record.owner ?? operator, createdAt: record.createdAt, status: record.status,
     after: record.after, waits, blocked: record.refused !== undefined || waits.some((w) => w.state === "blocked"), node: request.node ?? registry.projects.project(record.project)?.defaultNode ?? "auto",
-    worker: claude ? "claude" : "harness", model: claude ? request.model ?? defaultClaudeModel : null,
+    worker: claude ? "worker" : "harness", model: claude ? request.model ?? defaultClaudeModel : null,
     prompt: record.message ?? request.claude ?? null, branch: request.branch ?? null, commit: request.commit ?? null,
     resources: request.resources, startNow: record.startNow, lastError: record.lastError,
   };
@@ -206,7 +206,7 @@ export function threadQueue(options: {
   const passes = singleFlight(pass);
   return {
     async add(request, message, after, by, key) {
-      const prefix = request.claude === undefined || setups === undefined ? null : (await setups.stored(by.owner)).claudePromptPrefix ?? null;
+      const prefix = request.claude === undefined || setups === undefined ? null : prefixFor((await setups.stored(by.owner)).promptPrefix, request);
       return addWithPrefix(request, message, after, by, prefix, key);
     },
     addWithPrefix,

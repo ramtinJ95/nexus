@@ -147,7 +147,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `cat <thread> <path>` | `GET /v1/threads/<thread>/files/content?path=<path>`. While the pylon is not running, it tries again once a second | Nothing: it takes no `--json` and fails with exit code 64 when given it. Without it, the file's bytes on stdout as they are, with no line break added. A path that does not exist fails with exit code 4, a directory with exit code 64 |
 | `changes <thread> [--uncommitted \| --turn]` | `GET /v1/threads/<thread>/changes?base=start`, or `base=head` with `--uncommitted`, or `base=turn` with `--turn`. While the pylon is not running, it tries again once a second | `Changes` |
 | `diff <thread> [path...] [--uncommitted \| --turn]` | `GET /v1/threads/<thread>/diff?base=start&path=<path>...`, or `base=head` with `--uncommitted`, or `base=turn` with `--turn`. While the pylon is not running, it tries again once a second | `Diff` |
-| `conversation <thread>` | `GET /v1/threads/<thread>/conversation` | `ConversationView`, or a `ClaudeConversation` for a Claude worker thread |
+| `conversation <thread>` | `GET /v1/threads/<thread>/conversation` | `ConversationView`, or a `WorkerConversation` for a Claude worker thread |
 | `conversation <thread> --last [N]` | `GET /v1/threads/<thread>/conversation` | The same view with only the entries its text prints in `entries`: the newest reply, or with `N` the newest `N` entries that print anything. The text prints only those, or `No reply yet.` |
 | `session open <thread> [--harness claude-code\|pi\|codex\|antigravity\|shell] [--title T]` | `POST /v1/threads/<thread>/sessions` with `{"harness"?: string, "title"?: string}`, which answers 201. While the pylon is not running, it tries again once a second. An `antigravity` session runs Antigravity's CLI 1.5.25, which the image installs as `antigravity`. It signs in through the project's `NEXUS_ANTIGRAVITY_TOKEN` grant and starts a new conversation on every wake. It opens on `agy`'s first-run screens, a colour scheme and then its terms, until the person runs `setup sync` on a machine where they answered them, since Nexus never answers them for anyone | `OpenedSession`, the session it opened |
 | `session close <thread> <terminal\|id>` | `DELETE /v1/threads/<thread>/sessions/<id>` with `{}`, which answers 204. It does not try again | `null` |
@@ -165,7 +165,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `item cancel <item>` | `POST /v1/items/<item>/cancel` with `{}` | `PipelineItem` |
 | `send <thread> (<text...> \| - \| --file PATH) [--steer] [--request-id ID]` | `POST /v1/threads/<thread>/messages`, with no read of the thread first. While the API refuses it with a refusal that ends by itself, as it does a Claude worker thread's message while the pylon is not running, it reads `GET /v1/threads/<thread>` and tries again once a second, for up to 120 s, under the same request ID. Once the planner's hold on the pylon's boot is `lasting`, as `pylon.held` says, it fails at once with the hold's reason | `{ "submission": number }`, or `{ "claude": ClaudeSent }` for a Claude worker thread |
 | `send <thread> (<text...> \| - \| --file PATH) --watch [--interval MS]` | `GET /v1/threads/<thread>` for what came before, the send, then the watch of [Waiting for the reply](#waiting-for-the-reply). The text's first print of the conversation starts at the sent message | The send's reply as one compact line, then the watch stream. The exit code is the watch's |
-| `watch <thread> [--interval MS] [--until-idle]` | Follows `GET /v1/threads/<thread>/events`, or `GET /v1/threads/<thread>/claude/events` for a Claude worker thread, and polls `GET /v1/threads/<thread>` | A stream of JSON lines, described below. `--until-idle` ends it as [Waiting for the reply](#waiting-for-the-reply) says |
+| `watch <thread> [--interval MS] [--until-idle]` | Follows `GET /v1/threads/<thread>/events`, or `GET /v1/threads/<thread>/worker/events` for a Claude worker thread, and polls `GET /v1/threads/<thread>` | A stream of JSON lines, described below. `--until-idle` ends it as [Waiting for the reply](#waiting-for-the-reply) says |
 | `abort <thread>` | `POST /v1/threads/<thread>/abort`. For a Claude worker thread it interrupts the turn with Esc, and never wakes a paused pylon | `null` |
 | `retry <thread>` | `POST /v1/threads/<thread>/retry` | `null` |
 | `retry-pylon <thread>` | `POST /v1/threads/<thread>/pylon/retry` | `null` |
@@ -197,7 +197,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `secret set <NAME> <host>...` | `PUT /v1/own/secrets/<NAME>` with `{"value": string, "hosts": string[]}`, the value read from stdin. A terminal's stdin is refused, so the value never shows. The value takes the probe's rules, at most 16384 bytes of letters, digits and `-._~+/` with optional `=` padding, and 1 to 16 hosts, none of them `github.com` or `api.github.com`, or 400. A name `nexus login` gives a pylon, `ANTHROPIC_API_KEY` or `NEXUS_CHATGPT_TOKEN` answers 400. A person adds at most 32, and one more answers 409. No refusal repeats the value | `Own` |
 | `secret remove <NAME>` | `DELETE /v1/own/secrets/<NAME>`. One that is not there stays absent | `Own` |
 | `people` | `GET /v1/people`, which only an admin may read, so an engineer gets 403 and exit code 3 | `PeopleAdded`, each person in `people` with their role and what `Own` shows of them |
-| `setup sync [--claude-prefix PREFIX]` | `GET /v1/own` first (ignoring `solo-install` on a solo install), then `PUT /v1/own/setup/bundle` with the bundle of plugins and skills it packed, when it packed any, and `PUT /v1/own/setup` with the files it read and scrubbed, the bundle's ID, and the optional Claude first-prompt prefix (`--claude-prefix ""` sends `null` to clear it; omitting the flag omits the field and keeps the stored prefix), in place of what was stored. A file it cannot send refuses the whole sync before either PUT, with exit code 64 | `SetupStored`, with `replaced`: each `{ path, key, secret }` whose value became `${secret}` |
+| `setup sync [--prompt-prefix HARNESS=PREFIX]...` | `GET /v1/own` first (ignoring `solo-install` on a solo install), then `PUT /v1/own/setup/bundle` with the bundle of plugins and skills it packed, when it packed any, and `PUT /v1/own/setup` with the files it read and scrubbed, the bundle's ID, and the optional first-prompt prefixes by harness, `{"claude-code": "/work-mode"}` for `--prompt-prefix claude-code=/work-mode`, which replace those stored (`--prompt-prefix ""` sends `null` to clear them; omitting the flag omits the field and keeps the stored prefixes), in place of what was stored. A file it cannot send refuses the whole sync before either PUT, with exit code 64 | `SetupStored`, with `replaced`: each `{ path, key, secret }` whose value became `${secret}` |
 | `setup show [<person>]` | `GET /v1/own/setup?skills=by-harness`, or `GET /v1/people/<person>/setup?skills=by-harness`, which only an admin may read, so an engineer gets 403 and exit code 3 | `SetupStored` |
 
 `Own` and `PeopleAdded`, which `own`, `host`, `secret` and `people` print with `--json`:
@@ -214,7 +214,7 @@ interface PeopleAdded { people: readonly PersonAdded[] }
 
 `SetupStored`, which `setup sync` and `setup show` print with `--json`:
 
-<!-- types: src/contract/setup.ts BundleSkills SetupKeyLeftOut BundleLeftOut BundlePlugin BundleRef SetupStored -->
+<!-- types: src/contract/setup.ts BundleSkills SetupKeyLeftOut BundleLeftOut BundlePlugin BundleRef PromptPrefixes SetupStored -->
 ```ts
 // src/contract/setup.ts
 /** Each harness's skills by name, as a bundle lists them. */
@@ -233,9 +233,11 @@ interface BundleLeftOut { what: string; why: string; path?: string }
 interface BundlePlugin { id: string; version: string; hooks?: true; needs?: readonly string[] }
 /** What a sync says of the bundle it uploaded, and what is stored of it: never a file's content. */
 interface BundleRef { id: BundleId; plugins: readonly BundlePlugin[]; skills: BundleSkills; leftOut: readonly BundleLeftOut[] }
+/** A person's first-prompt prefixes, by the ID of the harness whose workers' first prompts each goes in front of. */
+type PromptPrefixes = Readonly<Record<string, string>>;
 /**
  * What is stored for a person, as every route answers it: no file's content. `changedAt` is when a sync last changed
- * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's. `claudePromptPrefix` is omitted
+ * that file, in ms since the epoch. A bundle's `bytes` are its gzipped archive's. `promptPrefix` is omitted
  * when none is configured.
  */
 interface SetupStored {
@@ -243,7 +245,7 @@ interface SetupStored {
   files: readonly { path: string; bytes: number; changedAt: number }[];
   leftOut: readonly SetupKeyLeftOut[];
   bundle: (BundleRef & { bytes: number }) | null;
-  claudePromptPrefix?: string;
+  promptPrefix?: PromptPrefixes;
 }
 ```
 
@@ -270,7 +272,7 @@ interface ConfigView { project: string | null; roles: readonly ConfigSeat[]; pin
 
 These commands need more explanation:
 
-- `setup sync` runs on the person's own machine, macOS or Linux, on both single-person and shared installs, and reads only the files `nexus setup sync --help` lists, from `setupFiles` in `src/setup-files.ts`, which is each harness definition's `setup.files` in `src/protocol/harnesses.ts`: `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, each `.md` file under `~/.claude/rules` and `~/.claude/commands`, `~/.codex/config.toml`, `~/.codex/AGENTS.md` and `~/.gemini/antigravity-cli/cache/onboarding.json`, Antigravity's answers to its first-run screens. It never opens a credentials file, and refuses a listed file that links to one. It leaves the keys `setupLeftOut` names out of `settings.json`, such as `hooks` and `apiKeyHelper`, and prints each with why. On a shared install, a value that looks like a secret, by a token's shape or by a key such as `MCP_TOKEN` or `apiKey` over one unbroken token, becomes `${NAME}` when `NAME` is the key and one of the caller's own secrets. Each boot of their pylons fills it with that boot's placeholder. On a solo install, `${NAME}` references in synced files that match a project secret grant (other than login grants) are filled with that boot's placeholder. Any other secret refuses the sync, naming the file and the key, never the value. Each file is at most 1 MiB, the overlay's limit, and one sync carries at most 1 MiB. A pylon started after the sync boots with the files, applied after the common dotfiles, so they win over the layer's. `settings.json` is merged over the image's own, and Nexus's hooks stay. `CLAUDE.md` keeps the line that imports the pylon guide. A running pylon keeps the files it started with, and a template is built without anyone's. `--claude-prefix PREFIX` stores an optional prefix put in front of each Claude Code worker's first prompt (except reviewers and prompts that already start with it); pass `--claude-prefix ""` to clear it, or omit the flag to keep the stored prefix. On a solo install the setup is stored under `operator`.
+- `setup sync` runs on the person's own machine, macOS or Linux, on both single-person and shared installs, and reads only the files `nexus setup sync --help` lists, from `setupFiles` in `src/setup-files.ts`, which is each harness definition's `setup.files` in `src/protocol/harnesses.ts`: `~/.claude/CLAUDE.md`, `~/.claude/settings.json`, each `.md` file under `~/.claude/rules` and `~/.claude/commands`, `~/.codex/config.toml`, `~/.codex/AGENTS.md` and `~/.gemini/antigravity-cli/cache/onboarding.json`, Antigravity's answers to its first-run screens. It never opens a credentials file, and refuses a listed file that links to one. It leaves the keys `setupLeftOut` names out of `settings.json`, such as `hooks` and `apiKeyHelper`, and prints each with why. On a shared install, a value that looks like a secret, by a token's shape or by a key such as `MCP_TOKEN` or `apiKey` over one unbroken token, becomes `${NAME}` when `NAME` is the key and one of the caller's own secrets. Each boot of their pylons fills it with that boot's placeholder. On a solo install, `${NAME}` references in synced files that match a project secret grant (other than login grants) are filled with that boot's placeholder. Any other secret refuses the sync, naming the file and the key, never the value. Each file is at most 1 MiB, the overlay's limit, and one sync carries at most 1 MiB. A pylon started after the sync boots with the files, applied after the common dotfiles, so they win over the layer's. `settings.json` is merged over the image's own, and Nexus's hooks stay. `CLAUDE.md` keeps the line that imports the pylon guide. A running pylon keeps the files it started with, and a template is built without anyone's. `--prompt-prefix PREFIX` stores an optional prefix put in front of each Claude Code worker's first prompt (except reviewers and prompts that already start with it); pass `--prompt-prefix ""` to clear it, or omit the flag to keep the stored prefix. On a solo install the setup is stored under `operator`.
 
 - `setup sync` also packs the Claude Code plugins the engineer enabled and each harness's skills into one bundle, which lists the skills under the harness's ID: Claude Code's from `~/.claude/skills` as `claude-code`, and Codex's from `~/.codex/skills` and `~/.agents/skills` as `codex`, as `skillFolders` in `src/contract/setup.ts` names them. Its ID, `bnd-<12 hex>`, is the hash of its content, so the same setup gives the same ID on any machine. It reads only `~/.claude/plugins/installed_plugins.json`, `enabledPlugins` and `skillOverrides` of `~/.claude/settings.json`, each enabled plugin's folder, which must be under `~/.claude/plugins`, and each folder of those skill folders that holds a `SKILL.md`. The image's leave-out rules apply, as to the image's own setup, so `nexus@claude-mods` and each plugin and skill that `leaveOut` in the CLI config names stay out, and a skill `skillOverrides` turns `off` too. A bundle carries text only: each file that is not UTF-8 text is left out and printed by its path, and a plugin whose own manifest names such a file says so in its line, since it may not work in a pylon. The secret test runs over every file, and any secret refuses the sync, even one under the name of the engineer's own secret, since a bundle carries no `${NAME}`. A bundle carries at most 16 MiB of text in 4096 files. The sync prints the bundle's ID, its plugins, which of them bring hooks, its skills and what it left out, and `setup show` prints them too, never a file's content. No route hands a bundle's content back: only the control plane reads it, to put it on the node of each pylon its person starts after the sync. The pylon's first boot unpacks it under `~/.nexus/own/bundle/<id>/`, and every boot enables its plugins and puts each harness's skills beside the image's, Claude Code's in `~/.claude/skills` and Codex's in `~/.agents/skills`. A bundled marketplace with the name of one of the image's replaces it whole. A plugin's own hooks run, and Nexus's own stay, since Claude Code runs a plugin's hooks beside those of `settings.json`.
 
@@ -309,7 +311,7 @@ These commands need more explanation:
 - `unpreview` needs the pylon running, because the pylon holds the link. Unpublishing is human activity, so the first try wakes a paused pylon, and the command tries again once a second until the pylon runs. It fails with exit code 1 after 120 seconds.
 - Once `unpreview` exits 0, nothing reaches the app through the URL: the node's preview gateway has stopped routing it and answers 404 `no preview is published on <host>` itself, to a browser too. Tailscale stops serving the URL, after which a new connection to it is refused, only once the control plane's next pass publishes the previews without it, usually within a few seconds. The command does not wait for that pass.
 
-The shapes are TypeScript types. `Thread`, `Session` and `Preview` are in [`src/control/thread-store.ts`](../src/control/thread-store.ts). `Listing`, `Changes`, `Diff` and `OpenedSession` are in [`src/contract/pylon.ts`](../src/contract/pylon.ts). `ThreadDetail`, `ListeningPort` and `NodeSummary` are in [`src/control/wire.ts`](../src/control/wire.ts). `Project` is in [`src/control/project.ts`](../src/control/project.ts). `ConversationView`, `EntryRecord`, `LiveState` and `InboxState` come from `@earendil-works/pi-durable`. `ClaudeConversation` and `ClaudeEntry` are in [`src/control/claude-transcript.ts`](../src/control/claude-transcript.ts), and `ClaudeSent` is in [`src/control/claude-worker.ts`](../src/control/claude-worker.ts). `Sent` is in [`src/control/wire.ts`](../src/control/wire.ts). `ImagesCurrent` is in [`src/contract/release.ts`](../src/contract/release.ts), and `BackfillView` in [`src/contract/reports.ts`](../src/contract/reports.ts). `UsageReport`, `UsageBackfill`, `BackfillThread` and `BackfillPlanRow` are in [`src/contract/usage.ts`](../src/contract/usage.ts). Times in `Thread` are Unix milliseconds, and the observation times are ISO strings. A consumer must ignore fields it does not know.
+The shapes are TypeScript types. `Thread`, `Session` and `Preview` are in [`src/control/thread-store.ts`](../src/control/thread-store.ts). `Listing`, `Changes`, `Diff` and `OpenedSession` are in [`src/contract/pylon.ts`](../src/contract/pylon.ts). `ThreadDetail`, `ListeningPort` and `NodeSummary` are in [`src/control/wire.ts`](../src/control/wire.ts). `Project` is in [`src/control/project.ts`](../src/control/project.ts). `ConversationView`, `EntryRecord`, `LiveState` and `InboxState` come from `@earendil-works/pi-durable`. `WorkerConversation` and `WorkerEntry` are in [`src/control/claude-transcript.ts`](../src/control/claude-transcript.ts), and `ClaudeSent` is in [`src/control/claude-worker.ts`](../src/control/claude-worker.ts). `Sent` is in [`src/control/wire.ts`](../src/control/wire.ts). `ImagesCurrent` is in [`src/contract/release.ts`](../src/contract/release.ts), and `BackfillView` in [`src/contract/reports.ts`](../src/contract/reports.ts). `UsageReport`, `UsageBackfill`, `BackfillThread` and `BackfillPlanRow` are in [`src/contract/usage.ts`](../src/contract/usage.ts). Times in `Thread` are Unix milliseconds, and the observation times are ISO strings. A consumer must ignore fields it does not know.
 
 ### Thread fields
 
@@ -347,7 +349,7 @@ The shapes are TypeScript types. `Thread`, `Session` and `Preview` are in [`src/
 | `attention`, `desired`, `pylon` | | In `ThreadRow` only. `ThreadDetail` has them at its top level, beside `thread` |
 | `pullRequestNumbers` | `number[]` | In `ThreadRow` only: the number of each pull request linked to the thread, in the order linked. `ThreadDetail` has the pull requests whole in `pullRequests` |
 
-`ThreadDetail` has `thread`, `attention`, `seenAt`, `lastReplyAt`, `desired`, `pylon` (`id`, `node`, `actualState`, `failed`, `observedAt`, `grantsOutdated` and `retryRefused`, why a retry cannot help or null, `notAnswering` while its guest gives no answer to its guest commands, and `held`, `{ why, since, lasting }`, while the planner holds its boot or wake, where `lasting` says the hold has gone on for a minute and is the thread's `boot-held` attention), `sessions`, `previews`, `ports`, `outputs`, `prWatch`, `pullRequests`, `reviewView` (the thread's latest review as a builder and what a Land press does to it now, described below, or null), `keptPastDay` (why an archived thread's disk is kept past its 24 hours, or null), `questions` (every question the thread asked, answered or not, as [Questions](#questions) describes), `judgments` (every judgment of its failed pylon, as [Failure judgments](#failure-judgments) describes), `attach`, `said` (the sentences plain `show` prints of the thread's state and review: `held`, `guest`, `disk`, `usage`, `paused`, `prWatch` and `review`, each null where the state is not, apart from `paused` and `prWatch`), `agent` (`{ parkedTasks }`, or null for a thread without a Nexus agent conversation), and for a Claude worker thread `claudeWorker` (`harness`, the ID of the harness the worker runs, `model`, `state`, `session`, the Claude Code session ID the worker runs, which its session's `harnessSessionId` matches, or null before its launch, and optional `message`) and `resume`, Nexus resuming its turns that died, or null.
+`ThreadDetail` has `thread`, `attention`, `seenAt`, `lastReplyAt`, `desired`, `pylon` (`id`, `node`, `actualState`, `failed`, `observedAt`, `grantsOutdated` and `retryRefused`, why a retry cannot help or null, `notAnswering` while its guest gives no answer to its guest commands, and `held`, `{ why, since, lasting }`, while the planner holds its boot or wake, where `lasting` says the hold has gone on for a minute and is the thread's `boot-held` attention), `sessions`, `previews`, `ports`, `outputs`, `prWatch`, `pullRequests`, `reviewView` (the thread's latest review as a builder and what a Land press does to it now, described below, or null), `keptPastDay` (why an archived thread's disk is kept past its 24 hours, or null), `questions` (every question the thread asked, answered or not, as [Questions](#questions) describes), `judgments` (every judgment of its failed pylon, as [Failure judgments](#failure-judgments) describes), `attach`, `said` (the sentences plain `show` prints of the thread's state and review: `held`, `guest`, `disk`, `usage`, `paused`, `prWatch` and `review`, each null where the state is not, apart from `paused` and `prWatch`), `agent` (`{ parkedTasks }`, or null for a thread without a Nexus agent conversation), and for a Claude worker thread `worker` (`harness`, the ID of the harness the worker runs, `model`, `state`, `session`, the Claude Code session ID the worker runs, which its session's `harnessSessionId` matches, or null before its launch, and optional `message`) and `resume`, Nexus resuming its turns that died, or null.
 
 ### Attention and shared seen state
 
@@ -488,18 +490,18 @@ The conversation streams from `GET /v1/threads/<thread>/events`, as server-sent 
 
 `src/contract/watch.ts` holds these types, with `state` as `ThreadStateEvent` and `live` as `RunLiveEvent`.
 
-<!-- types: src/contract/watch.ts RenderedEntry RenderedClaudeEntry WatchEvent ThreadStateEvent RunLiveEvent -->
+<!-- types: src/contract/watch.ts RenderedEntry RenderedWorkerEntry WatchEvent ThreadStateEvent RunLiveEvent -->
 ```ts
 // src/contract/watch.ts
 /** An entry with the CLI's plain rendering of its messages. */
 interface RenderedEntry { entry: EntryRecord; text: string }
 /** A Claude worker's transcript entry with the CLI's plain rendering of it. */
-interface RenderedClaudeEntry { entry: ClaudeEntry; text: string }
+interface RenderedWorkerEntry { entry: WorkerEntry; text: string }
 type WatchEvent =
   | { type: "reset"; thread: string; entries: RenderedEntry[] }
   | { type: "entry"; thread: string } & RenderedEntry
-  | { type: "claude-reset"; thread: string; session: string | null; dropped: number; entries: RenderedClaudeEntry[] }
-  | { type: "claude-entry"; thread: string } & RenderedClaudeEntry
+  | { type: "worker-reset"; thread: string; session: string | null; dropped: number; entries: RenderedWorkerEntry[] }
+  | { type: "worker-entry"; thread: string } & RenderedWorkerEntry
   | ThreadStateEvent
   | RunLiveEvent
   | { type: "error"; thread: string; kind: "unreachable" | "failed"; message: string };
@@ -541,7 +543,7 @@ The stream follows these rules:
 - While a thread has no conversation, such as after its delete, the context last printed stands and no `reset` comes.
 - `state` comes after the first `reset`, and again whenever any field changes. `run` is `working` while the agent's run is busy. It is `parked` while tasks that hit the restart limit hold the run, which `nexus retry` clears. `queued` counts messages that wait for the run to finish. `pylon`, `failed` and `ports` are the pylon's `actualState` and `failed`, and the `ports`, from `ThreadDetail`. So a `state` comes when a port starts or stops listening, gets a preview, or its preview becomes ready.
 - `live` comes after the first `state`, and again whenever any field changes. Every line comes from the latest of both sources, so the `entry` of an answer comes before the `live` that drops its `partial`. It is what the run in flight shows before it is committed to the context: `queued` holds the text of each message waiting to join the run, `tools` the output so far of each tool call still running, keyed by the `toolCall` part's `id` in the entries (a call whose result the entries already hold is done, whatever `tools` says), `partial` the text of the answer streaming now, and `retry` the error of a model request waiting to be retried. A quiet thread's `live` is `{ queued: [], tools: [], partial: null, retry: null }`. Only `--json` prints it.
-- A Claude worker thread has no Nexus agent conversation, so its watch prints no `reset` or `entry`. It prints `claude-reset` and `claude-entry` instead, from `GET /v1/threads/<thread>/claude/events`, the same transcript watch that the dashboard's stream follows, so an entry prints as soon as the control plane reads it: within 2 seconds while a turn runs, and after each session event otherwise. `claude-reset` carries the transcript's kept entries, at most 3,000, and `dropped` says how many older ones are not kept. It comes first, and again only when the transcript was replaced, such as by a new session. `claude-entry` is one entry appended since, and each prints once within a watch, across reconnects too. `text` is the CLI's plain rendering, as `conversation` prints it, with a failed tool result as `[tool error]` and empty for an entry that prints nothing alone, such as a successful result or the same pull request again. `state`'s `run` is `working` while a turn of Claude's session runs, and `queued` counts what Claude Code queued and has not taken. In `live`, `queued` holds those messages' text, and `tools` has each call of the running turn without a result, with an empty `output`, because Claude Code writes none until the call ends. `partial` and `retry` stay null.
+- A Claude worker thread has no Nexus agent conversation, so its watch prints no `reset` or `entry`. It prints `worker-reset` and `worker-entry` instead, from `GET /v1/threads/<thread>/worker/events`, the same transcript watch that the dashboard's stream follows, so an entry prints as soon as the control plane reads it: within 2 seconds while a turn runs, and after each session event otherwise. `worker-reset` carries the transcript's kept entries, at most 3,000, and `dropped` says how many older ones are not kept. It comes first, and again only when the transcript was replaced, such as by a new session. `worker-entry` is one entry appended since, and each prints once within a watch, across reconnects too. `text` is the CLI's plain rendering, as `conversation` prints it, with a failed tool result as `[tool error]` and empty for an entry that prints nothing alone, such as a successful result or the same pull request again. `state`'s `run` is `working` while a turn of Claude's session runs, and `queued` counts what Claude Code queued and has not taken. In `live`, `queued` holds those messages' text, and `tools` has each call of the running turn without a result, with an empty `output`, because Claude Code writes none until the call ends. `partial` and `retry` stay null.
 - `error` reports that the control plane is unreachable or failing. The watch keeps polling, and opens a dropped stream again after 1 second, then after twice as long each time it fails, up to the interval. An outage prints one `error` per distinct message, whether the poll or the stream failed with it. Once both work again, `state` is printed again, which means the control plane is back.
 - The stream ends with exit code 0 after the `state` whose `status` is `deleted`, or at SIGINT, SIGTERM or SIGHUP, or when the reader closes the pipe, or when the process that started it has exited, noticed within a second whatever `--interval` is, so a consumer killed outright leaves no watch behind. An unknown thread exits 4, and a refusal exits 3, with the usual stderr line.
 - A consumer must ignore event types and fields it does not know, so that later versions can add them.
@@ -869,7 +871,7 @@ interface Review extends Talk<Outbox & { to: "builder" | "reviewer" }> {
    * A harness reviewer's verdict comes from the control plane's agent loop. A Claude reviewer's is read from its
    * transcript in its pylon, where code it runs could write, so its approval never lands without the person.
    */
-  reviewerKind: "harness" | "claude";
+  reviewerKind: "harness" | "worker";
   /** The harness of a worker reviewer other than Claude Code, which a review recorded before reviewers could be any worker lacks. */
   reviewerHarness?: HarnessId;
   /** Absent when the project's rule gave the review no second reviewer. */
@@ -918,7 +920,7 @@ interface Outbox { id: string; text: string; attempted: number | null }
  * did not start in time, for `why`, which holds the landing for the person.
  */
 type SecondReviewer =
-  | ({ kind: "claude"; rule: string; thread: ThreadId; model: string; failing?: ModelFailure } & Talk)
+  | ({ kind: "worker"; rule: string; thread: ThreadId; model: string; failing?: ModelFailure } & Talk)
   | { kind: "starting"; rule: string; model: string; since: number; tried: number | null; why: string | null; behind?: Behind }
   | { kind: "none"; rule: string; why: string };
 /**
@@ -1140,7 +1142,7 @@ interface Hold { code: HoldCode; text: string }
  */
 type HoldCode =
   | "same-model" | "not-approved" | "open-findings" | "unanswered" | "check-failed" | "live-failed" | "github-checks"
-  | "not-approved-head" | "conflict" | "pr-not-open" | "not-checked-live" | "claude-approved" | "check-changed"
+  | "not-approved-head" | "conflict" | "pr-not-open" | "not-checked-live" | "worker-approved" | "check-changed"
   | "verify-changed" | "no-second-reviewer" | `reserved:${ReservedCase}` | `reserved-path:${ReservedCase}` | "stale-head" | "waiver-not-carried" | "loop";
 // src/contract/reserved.ts
 type ReservedCase = typeof reservedCases[number];
@@ -1249,7 +1251,7 @@ interface QueuedThread {
   blocked: boolean;
   /** A node, or "auto". */
   node: string;
-  worker: "harness" | "claude";
+  worker: "harness" | "worker";
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
   /** The first message, or the Claude prompt as given, without any configured first-prompt prefix a start puts in front. */
@@ -1332,8 +1334,8 @@ nexus events [--follow] [--since ID] [--thread T] [--project P] [--kind K]... [-
 
 `--claude P` supplies a Claude Code worker's first prompt instead of sending work to
 the Nexus harness, as `--agent claude-code --message P` does. It is mutually exclusive with `--message`; the prompt supplies
-the default title. If the owner configured a first-prompt prefix (with
-`nexus setup sync --claude-prefix`), a prompt not already beginning with it is
+the default title. If the owner configured a first-prompt prefix for the worker's harness (with
+`nexus setup sync --prompt-prefix HARNESS=PREFIX`), a prompt not already beginning with it is
 prefixed with it. The API accepts the same optional `claude` string on `POST /v1/threads`,
 and the dashboard's start form offers Claude Code as its default worker, with the prompt as its main field. Empty means the existing
 harness workflow. API prompts are at most 16,384 characters, may span lines and
@@ -1349,7 +1351,7 @@ Without that grant, the existing `/login` workflow still applies. Any plugin or
 skill referenced by a configured prefix must be synced with `nexus setup sync`
 or present in the image.
 
-Use `show --json` to inspect `claudeWorker.state` and its optional failure `message`.
+Use `show --json` to inspect `worker.state` and its optional failure `message`.
 `started` means the launch reached UserPromptSubmit (or a live Claude is observed
 working), not task completion.
 Nexus waits up to 30 seconds after starting Claude for a launch-specific local hook
@@ -1504,7 +1506,7 @@ A Claude worker thread's conversation is the transcript Claude Code writes for t
 worker's session in the pylon, `~/.claude/projects/<cwd>/<session>.jsonl`. The
 control plane reads it over the probe's raw pipe, from where its last read stopped,
 and keeps what it read in the registry. `GET /v1/threads/<thread>/conversation`
-answers a `ClaudeConversation` for such a thread: `kind: "claude"`, the worker's
+answers a `WorkerConversation` for such a thread: `kind: "worker"`, the worker's
 `session`, its `entries`, how many older entries were `dropped` (at most 3,000 are
 kept), when it was last read (`readAt`), whether a turn runs (`working`) and, since
 0.21.0, the session's `usageLimit` stop or null. An entry
@@ -1581,7 +1583,7 @@ API waits up to 90 seconds for the pylon's node. If that wait runs out, the send
 with exit code 1 (API 503), but the message is still typed once its turn comes, and
 the error says so and names the request ID. A repeat of that request ID types nothing.
 It waits for the first send, for up to 90 seconds more, and answers what it did: exit
-code 0 with its `claude` result, or 409 if it typed nothing after all, which a further
+code 0 with its `worker` result, or 409 if it typed nothing after all, which a further
 repeat types. If the probe fails partway through typing, the message may be partly in
 Claude's prompt. A repeat of that request ID then fails with exit code 1 (API 422), and
 the person checks the conversation before sending again under a new ID. So does a
@@ -1608,7 +1610,7 @@ While the newest entry that is not bookkeeping is that notice, and no turn of a
 session runs, the thread has `usageLimit` (`stoppedAt`, `resetsAt`) and its attention
 is `limited`. Turn durations, queue operations, pull requests, unknown records and
 Claude Code's own info notices, such as "Usage limit reached · continuing
-automatically at 5am", are bookkeeping. `ClaudeConversation.usageLimit` holds the
+automatically at 5am", are bookkeeping. `WorkerConversation.usageLimit` holds the
 same, or null. `threads` shows `stopped on its usage limit until 05:00 UTC` in place
 of `working`, and `which reset at 05:00 UTC` once the time passed, `show` prints a
 `usage limit:` line, and `conversation` ends with a line saying to send "continue"
@@ -1944,7 +1946,7 @@ interface PipelineItem {
   addedAt: number;
   /** Items of the same project whose threads must merge first. */
   after: readonly ItemId[];
-  worker: "harness" | "claude";
+  worker: "harness" | "worker";
   /** The harness of its worker, null for a Nexus agent thread. An item added before items named theirs is a Claude worker's or none. */
   agent: HarnessId | null;
   /** Its worker's model, null for a Nexus agent thread or a worker on its agent's default. */

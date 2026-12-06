@@ -15,7 +15,7 @@ export const personOnly = "Always needs the person: ";
  */
 export type HoldCode =
   | "same-model" | "not-approved" | "open-findings" | "unanswered" | "check-failed" | "live-failed" | "github-checks"
-  | "not-approved-head" | "conflict" | "pr-not-open" | "not-checked-live" | "claude-approved" | "check-changed"
+  | "not-approved-head" | "conflict" | "pr-not-open" | "not-checked-live" | "worker-approved" | "check-changed"
   | "verify-changed" | "no-second-reviewer" | `reserved:${ReservedCase}` | `reserved-path:${ReservedCase}` | "stale-head" | "waiver-not-carried" | "loop";
 export interface Hold { code: HoldCode; text: string }
 const cases = Object.keys(reservedNames) as ReservedCase[];
@@ -37,7 +37,7 @@ const holdRows: Record<HoldCode, HoldRow> = {
   "check-changed": { rule: { holdsAgain: true, waivable: true, why: "Accepting a new .nexus/check is yours, and pressing Land here is you accepting it." }, name: "a change to .nexus/check" },
   "verify-changed": { rule: { holdsAgain: true, waivable: true, why: "Accepting a new .nexus/verify is yours, and pressing Land here is you accepting it." }, name: "a change to .nexus/verify" },
   "no-second-reviewer": { rule: { holdsAgain: true, waivable: true, why: "Landing on one reviewer's approval where the project asks for two is yours to accept, and pressing Land here is you accepting it." }, name: "a review without its second reviewer" },
-  "claude-approved": { rule: { holdsAgain: true, waivable: false, why: "Nothing here stands in for a harness reviewer's approval: the Claude reviewer's verdict, its findings and reserved cases included, could have been written by code in its pylon." } },
+  "worker-approved": { rule: { holdsAgain: true, waivable: false, why: "Nothing here stands in for a harness reviewer's approval: the Claude reviewer's verdict, its findings and reserved cases included, could have been written by code in its pylon." } },
   "not-approved": notWaivable("Open P0 to P2 findings hold every landing until they are fixed and the reviewer approves."),
   "open-findings": notWaivable("Open P0 to P2 findings hold every landing until they are fixed and the reviewer approves."),
   unanswered: notWaivable("Every P0 to P2 finding needs the builder's fix or its reason to reject."),

@@ -87,7 +87,7 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
     try {
       // A send names its request after the session, so one sent again sends nothing more.
       const result = await launchClaude(link, pylonId, workerDriver(registry, thread, worker.harness) === "acp"
-        ? { kind: "send-claude", harness: worker.harness, session, text: worker.prompt, requestId: `launch:${session}`, ...worker.model === null ? {} : { model: worker.model } }
+        ? { kind: "send-worker", harness: worker.harness, session, text: worker.prompt, requestId: `launch:${session}`, ...worker.model === null ? {} : { model: worker.model } }
         : { kind: "open-session", harness: "claude-code", title: thread.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel });
       const stalled = result.kind === "open-session" ? result.stalled : undefined;
       if (stalled === undefined) registry.threads.moveClaudeWorker(thread.id, { to: "started", at: sent });

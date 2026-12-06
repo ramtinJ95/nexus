@@ -9,7 +9,7 @@ import { claudeConversations } from "./claude-conversation.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import { addThread, observeNode, seedRegistry, testProject, testRegistry, claudeWorkerAt } from "../test-support/registry-kit.ts";
-import { transcriptStart, type ClaudeEntry } from "./claude-transcript.ts";
+import { transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import { maxEntries } from "../contract/streams.ts";
 import { processStream } from "../process-stream.ts";
 import { claudeHook, claudeProjects } from "../../images/pylon/nexus-contract.ts";
@@ -164,7 +164,7 @@ test("a watched thread's view, which reads on from the last one, holds what the 
     const { entries, dropped } = conversations.view(thread);
     return { entries, dropped };
   };
-  const texts = (view: { entries: readonly ClaudeEntry[] }) => view.entries.map((e) => e.kind === "reply" ? e.text : e.kind);
+  const texts = (view: { entries: readonly WorkerEntry[] }) => view.entries.map((e) => e.kind === "reply" ? e.text : e.kind);
 
   await writeFile(file(session), lines("A", "Z"));
   const watch = await conversations.watch(thread);
@@ -183,7 +183,7 @@ test("a watched thread's view, which reads on from the last one, holds what the 
   await writeFile(file("another-session"), lines("E"));
   // A worker's session changes under no launch Nexus sends now, so the test writes it.
   const raw = new DatabaseSync(path);
-  raw.prepare("UPDATE claude_workers SET session = 'another-session' WHERE thread = ?").run(thread.id);
+  raw.prepare("UPDATE workers SET session = 'another-session' WHERE thread = ?").run(thread.id);
   raw.close();
   assert.deepEqual(texts(await shown()), ["E"], "another session's transcript");
   await watch.stop();
@@ -210,8 +210,8 @@ test("a read keeps a pull request Claude Code records only when it is of the thr
 test("a pull request stored before the reader checked its repository shows only when it is of the project's, and every entry keeps its number", (t) => {
   const registry = seedRegistry(testRegistry(t, join(dir, `${randomUUID()}.db`)), { nodes: [node], project: testProject({ defaultNode: node, repoUrl: "git@github.com:acme/shop.git" }) });
   const thread = claudeThread(registry);
-  const own: ClaudeEntry = { kind: "pull-request", at: 2, number: 7, url: "https://github.com/acme/shop/pull/7", repository: "acme/shop" };
-  const entries: ClaudeEntry[] = [
+  const own: WorkerEntry = { kind: "pull-request", at: 2, number: 7, url: "https://github.com/acme/shop/pull/7", repository: "acme/shop" };
+  const entries: WorkerEntry[] = [
     { kind: "pull-request", at: 1, number: 7, url: "https://evil.example/login", repository: "acme/shop" }, own,
     { kind: "pull-request", at: 3, number: 8, url: "https://github.com/someone/else/pull/8", repository: "someone/else" },
     { kind: "reply", at: 4, text: "Done." },

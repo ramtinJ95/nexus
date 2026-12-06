@@ -221,10 +221,11 @@ export const heldSecrets: readonly string[] = [...new Set([...Object.values(harn
  * `minProbeContract`, and reads every field from one at or above it as sent. A probe that starts sending something the
  * control plane will rely on raises `probeContract`. Once every probe runs it, `minProbeContract` follows, and the code
  * that read older probes goes. Contract 2 names a session's terminal `terminal`, where 1 named it `herdrPane`, so it
- * raised both at once.
+ * raised both at once. Contract 3 takes `send-worker`, `send-worker-outcome` and `interrupt-worker`, which 2 took under
+ * Claude's name, so it raised both at once too.
  */
-export const probeContract = 2;
-export const minProbeContract = 2;
+export const probeContract = 3;
+export const minProbeContract = 3;
 
 /** A snapshot from a probe below `minProbeContract`, which this control plane would read wrong. */
 export class OlderProbe extends Error {}

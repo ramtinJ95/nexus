@@ -9,7 +9,7 @@ const [h1, h2] = ["1".repeat(40), "2".repeat(40)];
 const f1: Finding = { id: "F1", priority: "P1", where: "src/a.ts:3", summary: "Off by one", detail: "The loop stops early.\nStart at 0." };
 const f2: Finding = { id: "F2", priority: "P3", summary: "Rename x" };
 const verdict = (findings: Finding[]): Verdict => ({ token: "rv-1:t", verdict: findings.some((f) => f.priority !== "P3") ? "changes" : "approve", findings, reserved: [], notCheckedLive: null });
-const second: Review["second"] = { kind: "claude", rule: "always", thread: "th-second" as ThreadId, model: "claude-sonnet-5-5", expect: "rv-1:s", asked: "", since: 0, nudges: 0, outbox: null };
+const second: Review["second"] = { kind: "worker", rule: "always", thread: "th-second" as ThreadId, model: "claude-sonnet-5-5", expect: "rv-1:s", asked: "", since: 0, nudges: 0, outbox: null };
 const detail = { head: h1, base: "main", body: "Adds a cache.\n\nNot checked live: the eviction under load." };
 const at = (round: Partial<Round>, over: Partial<Review> = {}) => testReview({ rounds: [{ head: h1, verdict: null, check: null, answers: null, ...round }], ...over });
 const twoRounds = (previous: Partial<Round>, head: string, over: Partial<Review> = {}) =>

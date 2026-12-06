@@ -6,7 +6,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import type { ClaudeConversations } from "./claude-conversation.ts";
-import { errorStop, type ClaudeEntry } from "./claude-transcript.ts";
+import { errorStop, type WorkerEntry } from "./claude-transcript.ts";
 import type { HarnessHost } from "./harness/host.ts";
 import { busyOf } from "./conversation-view.ts";
 import { promptSenders, type PromptSenders } from "./inbox.ts";
@@ -51,7 +51,7 @@ function harnessConversation(view: ConversationView): Conversation {
   };
 }
 
-function claudeConversation(registry: AgentConversationRegistry, thread: ThreadId, entries: readonly ClaudeEntry[]): Conversation {
+function claudeConversation(registry: AgentConversationRegistry, thread: ThreadId, entries: readonly WorkerEntry[]): Conversation {
   // Only a prompt the transcript says the person typed needs the messages Nexus typed, which take a query.
   let sender: PromptSenders | undefined;
   return {
@@ -77,7 +77,7 @@ export function personWrote(c: Conversation, since?: number): boolean {
  * turn also ends where its transcript says, and a newer one runs once a prompt or a finished task follows that end
  * there. `entries` is a Claude worker's transcript, or null for a harness thread.
  */
-export function heard(t: Pick<Thread, "lastReplyAt" | "working">, entries: readonly ClaudeEntry[] | null, since: number) {
+export function heard(t: Pick<Thread, "lastReplyAt" | "working">, entries: readonly WorkerEntry[] | null, since: number) {
   const newest = Math.max(t.lastReplyAt ?? -Infinity, ...(entries ?? []).flatMap((e) => e.kind === "turn" ? [e.at] : []));
   const running = t.working && (entries === null || entries.some((e) => (e.kind === "prompt" || e.kind === "task") && e.at > newest));
   const ended = newest > since ? newest : null;

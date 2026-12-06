@@ -2,7 +2,7 @@
 import type { LiveState } from "@earendil-works/pi-durable";
 import type { ThreadDetail } from "../wire.ts";
 import type { Thread, ThreadAgent } from "../thread-store.ts";
-import type { ClaudeConversation } from "../claude-transcript.ts";
+import type { WorkerConversation } from "../claude-transcript.ts";
 import type { AgentView } from "../../contract/threads.ts";
 import { isOpen } from "../questions.ts";
 import { dialogWaits, freshVm, limitText, parkedText } from "../wording.ts";
@@ -25,7 +25,7 @@ export type Run =
   | { kind: "waiting"; why: string; inTerminal: boolean }
   | { kind: "parked"; tasks: number; busy: boolean };
 export function runOf(d: ThreadDetail, view: AgentView | null, worker: ShownWorker | null, items: readonly Item[], now: number): Run {
-  const claude = view?.kind === "claude";
+  const claude = view?.kind === "worker";
   const busy = claude ? view.view.working : (view?.view.docs["pi.live"] as LiveState | undefined)?.run !== undefined;
   const parked = d.agent?.parkedTasks ?? 0;
   if (parked > 0) return { kind: "parked", tasks: parked, busy };
@@ -90,7 +90,7 @@ const sendLooks = {
  * while the pylon wakes, and says how old the transcript is while the pylon does not run. A terminal worker takes a
  * steer at its next step, and an ACP worker's bridge holds it until the turn ends.
  */
-export function composer(d: ThreadDetail, agent: ThreadAgent["kind"], run: Run, model: string | null, worker: { transcript: ClaudeConversation; shown: ShownWorker } | null, now: number): Html {
+export function composer(d: ThreadDetail, agent: ThreadAgent["kind"], run: Run, model: string | null, worker: { transcript: WorkerConversation; shown: ShownWorker } | null, now: number): Html {
   const { thread: t } = d;
   if (t.status === "deleted" || (agent !== "harness" && worker === null)) return html``;
   const claude = worker?.transcript ?? null;

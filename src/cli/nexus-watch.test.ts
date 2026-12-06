@@ -14,7 +14,7 @@ import { Writable } from "node:stream";
 import type { Thread } from "../control/thread-store.ts";
 import { claudeWorkerAt } from "../test-support/registry-kit.ts";
 import type { TailnetNodeId } from "../ids.ts";
-import { transcriptStart, type ClaudeEntry } from "../control/claude-transcript.ts";
+import { transcriptStart, type WorkerEntry } from "../control/claude-transcript.ts";
 import { tempDir, until } from "../test-support/kit.ts";
 import { cli, node, setup, at, claudeWatched } from "../test-support/cli-kit.ts";
 import { watchCommands } from "./commands/watch.ts";
@@ -289,7 +289,7 @@ test("watch follows a Claude worker's transcript: the entries whole, then each n
   const watch = watchLines(t, s, [c.thread.id]);
 
   assert.deepEqual(await watch.next(), {
-    type: "claude-reset", thread: c.thread.id, session: "s1", dropped: 0,
+    type: "worker-reset", thread: c.thread.id, session: "s1", dropped: 0,
     entries: [{ entry: { kind: "prompt", at: Date.parse(at(1)), text: "Count the lines of hello.py", from: "person" }, text: "> Count the lines of hello.py" }],
   });
   const state = { type: "state", thread: c.thread.id, status: "active", run: "idle", parkedTasks: 0, queued: 0, pylon: "running", failed: null, ports: [] };
@@ -302,7 +302,7 @@ test("watch follows a Claude worker's transcript: the entries whole, then each n
   await appendFile(c.transcript, jsonl(claudeRecords.call));
   c.report("session.turn-started");
   const call = await watch.next();
-  assert.deepEqual([call.type, call.entry.kind, call.text], ["claude-entry", "tool", '[tool] Bash {"command":"wc -l hello.py"}']);
+  assert.deepEqual([call.type, call.entry.kind, call.text], ["worker-entry", "tool", '[tool] Bash {"command":"wc -l hello.py"}']);
   assert.deepEqual(await watch.next(), { ...quiet, tools: [{ callId: "t1", output: "" }] }, "the turn's call runs until its result");
 
   await appendFile(c.transcript, jsonl(claudeRecords.failed, claudeRecords.reply, claudeRecords.pr, { ...claudeRecords.pr, timestamp: at(6) }));
@@ -310,7 +310,7 @@ test("watch follows a Claude worker's transcript: the entries whole, then each n
   const texts: string[] = [];
   let idle = false;
   await watch.upTo("fourth entry and the idle state", (line) => {
-    if (line.type === "claude-entry") texts.push(line.text);
+    if (line.type === "worker-entry") texts.push(line.text);
     idle ||= line.type === "state" && line.run === "idle";
     return texts.length >= 4 && idle;
   });
@@ -321,8 +321,8 @@ test("watch follows a Claude worker's transcript: the entries whole, then each n
   await restart();
   await appendFile(c.transcript, jsonl({ ...claudeRecords.reply, timestamp: at(7), message: { model: "claude-opus-5-5", content: [{ type: "text", text: "Done." }] } }));
   c.report("session.turn-ended");
-  const since = await watch.upTo("entry Claude wrote since", (line) => line.type === "claude-entry");
-  assert.ok(!since.some((line) => line.type === "claude-reset"), "a reconnect prints no entry again");
+  const since = await watch.upTo("entry Claude wrote since", (line) => line.type === "worker-entry");
+  assert.ok(!since.some((line) => line.type === "worker-reset"), "a reconnect prints no entry again");
   assert.equal(since.at(-1).text, "Done.", "only the entry Claude wrote since");
 
   await s.json(["delete", c.thread.id]);
@@ -334,9 +334,9 @@ test("watch prints one new entry past the kept 3,000 of a Claude transcript, acr
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
   claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
-  const prompt = (n: number): ClaudeEntry => ({ kind: "prompt", at: n, text: `prompt ${n}`, from: "person" });
+  const prompt = (n: number): WorkerEntry => ({ kind: "prompt", at: n, text: `prompt ${n}`, from: "person" });
   let offset = 0;
-  const read = (entries: ClaudeEntry[]) => {
+  const read = (entries: WorkerEntry[]) => {
     const from = { ...transcriptStart, offset };
     offset += entries.length;
     assert.ok(s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from, entries, cursor: { ...transcriptStart, offset }, reset: false, readAt: Date.now() }));
@@ -346,10 +346,10 @@ test("watch prints one new entry past the kept 3,000 of a Claude transcript, acr
   read(Array.from({ length: 3000 }, (_, i) => prompt(i)));
   const watch = watchLines(t, s, [thread.id]);
   const first = await watch.next();
-  assert.deepEqual([first.type, first.entries.length, first.dropped], ["claude-reset", 3000, 0]);
+  assert.deepEqual([first.type, first.entries.length, first.dropped], ["worker-reset", 3000, 0]);
   const next = async (what: string) => {
-    const since = await watch.upTo("new entry", (line) => line.type === "claude-entry");
-    assert.ok(!since.some((line) => line.type === "claude-reset"), what);
+    const since = await watch.upTo("new entry", (line) => line.type === "worker-entry");
+    assert.ok(!since.some((line) => line.type === "worker-reset"), what);
     return since.at(-1).entry;
   };
 
@@ -558,7 +558,7 @@ async function claudeTurn(t: TestContext, s: Awaited<ReturnType<typeof setup>>, 
   release();
   await then(c);
   lines.push(...await watch.rest("rest of the run and the end of the output"));
-  return { texts: lines.flatMap((l) => l.type === "claude-entry" && l.text !== "" ? [l.text] : []), code: (await watch.exited())[0] };
+  return { texts: lines.flatMap((l) => l.type === "worker-entry" && l.text !== "" ? [l.text] : []), code: (await watch.exited())[0] };
 }
 
 test("watch --until-idle prints the reply a Claude turn wrote before it exits, though the stream says the turn ended before the transcript is read", async (t) => {
@@ -643,7 +643,7 @@ const ordered = {
 };
 const orderedDetail = ({ reply = 1_000 as number | null, died = null as object | null, resume = ordered.waiting as object, working = false, deleted = false } = {}) => ({
   thread: { id: ordered.thread, status: deleted ? "deleted" : "active", working, ...working ? { sessionTurnRunning: true } : {}, ...died === null ? {} : { turnDied: died } },
-  pylon: { actualState: "running", failed: null }, ports: [], agent: null, claudeWorker: { state: "started" },
+  pylon: { actualState: "running", failed: null }, ports: [], agent: null, worker: { state: "started" },
   questions: [], attention: null, lastReplyAt: reply, resume,
 });
 
@@ -671,7 +671,7 @@ function fakeWatch(t: TestContext, detail: (n: number) => unknown, conversation:
   const api = async (_method: string, path: string) => {
     if (path.endsWith("/conversation")) {
       await conversation();
-      return { kind: "claude", session: "s1", entries: [], dropped: 0, working: false, readAt: 2_000 };
+      return { kind: "worker", session: "s1", entries: [], dropped: 0, working: false, readAt: 2_000 };
     }
     return over ? orderedDetail({ deleted: true }) : await detail(++reads);
   };

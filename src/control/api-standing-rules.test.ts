@@ -67,7 +67,7 @@ test("a Claude worker's first prompt carries the project's standing rules after 
   assert.equal(await revisionOf(s, started.body.id), 1);
   assert.equal(((await s.call("GET", "/v1/threads")).body as ThreadRow[]).find((r) => r.id === started.body.id)?.standingRulesRevision, 1, "the thread's row has it too");
 
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const prefixed = await s.call("POST", "/v1/threads", { project: "acme", title: "Prefixed", claude: "fix it" });
   assert.equal(s.registry.threads.claudeWorker(prefixed.body.id)!.prompt, `/work-mode fix it${section(rules)}`);
   const named = await s.call("POST", "/v1/threads", { project: "acme", title: "Named", claude: "/work-mode fix it" });
@@ -84,7 +84,7 @@ test("the prompt Claude's hook gets for a worker's launch is Nexus's, rules and 
   let now = 1_800_000_000_000;
   const s = await testApi(t, { clock: () => now });
   await seedApi(s);
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   await setRules(s, "- Keep commits small.  \n- Never push.\n\n```sh\nnpm test\n```");
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Launch", claude: "Reply with exactly LAUNCH-OK and nothing else. Do not read any file.  \nSecond line\twith a tab and trailing spaces   \n\n  indented line, unicode: café — 日本" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
@@ -106,7 +106,7 @@ test("the prompt Claude's hook gets for a worker's launch is Nexus's, rules and 
 
 test("a Claude prompt that the project's standing rules push past 16384 characters is refused before anything starts", async (t) => {
   const s = await withImage(t);
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const long = "r".repeat(8_192);
   await setRules(s, long);
   const room = 16_384 - "/work-mode ".length - section(long).length;

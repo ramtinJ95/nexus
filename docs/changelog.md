@@ -2,7 +2,13 @@
 
 What each version of the API contract and the Mac `nexus` CLI changed, newest first. The top entry is the version in [`src/version.ts`](../src/version.ts), which `nexus --version` prints and the control plane reports. The CLI refuses a control plane older than `minControlVersion` in [`src/cli/config.ts`](../src/cli/config.ts), except in the commands [Version skew](cli.md#version-skew) names, so an entry says what an older control plane does only while that floor is below it, and raising the floor deletes those notes. [`src/docs.test.ts`](../src/docs.test.ts) checks both.
 
-## 0.101.0
+## 0.102.0
+
+Names that said Claude where any worker fits now say worker, and the old names are gone. `GET /v1/threads/<thread>/claude/events` is `GET /v1/threads/<thread>/worker/events`. `ThreadDetail.claudeWorker` is `worker`. A worker thread's conversation, in `GET /v1/threads/<thread>/conversation` and the dashboard's frames, has `kind: "worker"`, where it had `"claude"`. `QueuedThread.worker` and a pipeline item's `worker` are `"worker"` for a worker, where they were `"claude"`. What a message to a worker answers is `{ worker: { session, outcome, resumed } }`, where it was `{ claude: ... }`. A review's `reviewerKind` and its `second.kind` are `"worker"`, where they were `"claude"`, and the hold `claude-approved` is `worker-approved`. A `thread.failed` event that a worker's failure wrote has `cause: "worker"`, where it had `"claude-worker"`. `nexus watch --json` prints `worker-reset` and `worker-entry` lines, where it printed `claude-reset` and `claude-entry`. The probe's commands are `send-worker`, `send-worker-outcome` and `interrupt-worker`.
+
+`claudePromptPrefix` in `PUT /v1/own/setup` and `SetupStored` is `promptPrefix`, a prefix for each harness by its ID, `{"claude-code": "/work-mode"}`, and `nexus setup sync --claude-prefix PREFIX` is `--prompt-prefix HARNESS=PREFIX`, which may be given once for each harness. Each prefix goes in front of the first prompt of each worker of its harness, a reviewer's excepted. Before, the one prefix went in front of Claude Code workers' first prompts alone. A setup stored before keeps its prefix as Claude Code's.
+
+The registry's migration renames the worker tables and rewrites those stored values, so a control plane from before cannot open the registry and the deploy cannot be rolled back past it. The CLI's floor rises to 0.102.0, since an older control plane serves the old names.
 
 `memoryGiB` in a project's `resources`, in `PATCH /v1/projects/<id>` and in the `resources` of `POST /v1/threads`, may now be 1 or 2, so `--memory 1` and `--memory 2` work in `project add`, `project edit` and `start`. Before, the API refused memory under 3 GiB with 400. A 2 GiB pylon boots with 2047 MiB, as [the design's open questions](design.md#open-questions) explain. A project's default stays 3 GiB.
 

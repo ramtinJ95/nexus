@@ -19,11 +19,11 @@ const before = [
   ["GET", /^\/v1\/threads\/([^/]+)\/diff$/, pylonRoutes.diff, ["thread"]],
   ["GET", /^\/v1\/events$/, streamRoutes.events, []],
   ["GET", /^\/v1\/threads\/([^/]+)\/events$/, streamRoutes.threadEvents, ["thread"]],
-  ["GET", /^\/v1\/threads\/([^/]+)\/claude\/events$/, streamRoutes.claudeEvents, ["thread"]],
+  ["GET", /^\/v1\/threads\/([^/]+)\/worker\/events$/, streamRoutes.workerEvents, ["thread"]],
 ] as const;
 
 const tails = ["previews", "previews/3000", "previews/", "previews/3000/x", "sessions", "sessions/w1:p1", "sessions/w1%3Ap1/focus", "sessions//focus",
-  "sessions/w1:p1/focus/x", "files", "files/", "files/content", "files/content/x", "image", "images", "changes", "diff", "diff/x", "events", "claude/events", "claude", "claude/events/x"];
+  "sessions/w1:p1/focus/x", "files", "files/", "files/content", "files/content/x", "image", "images", "changes", "diff", "diff/x", "events", "worker/events", "worker", "worker/events/x"];
 const corpus = ["/v1/events", "/v1/events/", "/v1/eventsx", "/v1/threads/events", "/v1/threads", "/v1/threads/th-1",
   ...tails.flatMap((tail) => [`/v1/threads/th-1/${tail}`, `/v1/threads/th%2F1/${tail}`, `/v1/threads//${tail}`, `/v2/threads/th-1/${tail}`])];
 

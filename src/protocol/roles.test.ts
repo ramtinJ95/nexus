@@ -8,11 +8,11 @@ import { harnesses, withBuiltIns } from "./harnesses.ts";
 /** One row of the launch-plan snapshot: what the start did, and whom its review started. */
 interface Recorded {
   start: { body: { claude?: string }; status: number; agent?: "harness" | "claude" };
-  reviewer?: { kind: "harness" | "claude"; model: string } | { refused: string } | null;
-  secondReviewer?: { kind: "claude"; model: string } | { kind: "none"; why: string } | null;
+  reviewer?: { kind: "harness" | "worker"; model: string } | { refused: string } | null;
+  secondReviewer?: { kind: "worker"; model: string } | { kind: "none"; why: string } | null;
 }
 
-const agentOf = { harness: "nexus", claude: "claude-code" } as const satisfies Record<string, Agent>;
+const agentOf = { harness: "nexus", claude: "claude-code", worker: "claude-code" } as const satisfies Record<string, Agent>;
 const seen = (seat: ResolvedSeat | null) => seat === null ? null : "why" in seat ? "refused" : `${seat.agent} on ${seat.model}`;
 
 test("the default seats resolve to what trunk launched for each start of R0's matrix", async () => {

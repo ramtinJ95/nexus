@@ -17,28 +17,26 @@ import { onClaudeTranscript } from "../guest-contract.ts";
 import { claudeProjects, unpasted } from "../../images/pylon/nexus-contract.ts";
 import type { PromptSource, TranscriptImage, WorkerEntry } from "../contract/worker-entry.ts";
 
-export type { PromptSource, TranscriptImage } from "../contract/worker-entry.ts";
-/** The name `WorkerEntry` had before any worker but Claude Code wrote entries. */
-export type ClaudeEntry = WorkerEntry;
+export type { PromptSource, TranscriptImage, WorkerEntry } from "../contract/worker-entry.ts";
 
 /**
  * The error notice the newest entry that is not bookkeeping is, such as a model call that failed for good or a usage
  * limit, or null. Bookkeeping is a turn's duration, a queue operation, a prompt's token counts, a pull request, an unknown record and an info
  * notice, since Claude Code writes "continuing automatically" after a usage limit's stop.
  */
-export function errorStop(entries: readonly ClaudeEntry[]): Extract<ClaudeEntry, { kind: "notice" }> | null {
+export function errorStop(entries: readonly WorkerEntry[]): Extract<WorkerEntry, { kind: "notice" }> | null {
   const entry = entries.findLast((e) => !bookkeeping.has(e.kind) && !(e.kind === "notice" && e.tone === "info"));
   return entry?.kind === "notice" ? entry : null;
 }
-const bookkeeping = new Set<ClaudeEntry["kind"]>(["turn", "queue", "usage", "pull-request", "record"]);
+const bookkeeping = new Set<WorkerEntry["kind"]>(["turn", "queue", "usage", "pull-request", "record"]);
 
 /** What `GET /v1/threads/<id>/conversation` answers for a Claude worker thread. */
-export interface ClaudeConversation {
-  kind: "claude";
+export interface WorkerConversation {
+  kind: "worker";
   /** The worker's Claude Code session, null until its launch names one. */
   session: string | null;
   /** The newest entries, at most maxEntries. */
-  entries: readonly ClaudeEntry[];
+  entries: readonly WorkerEntry[];
   /** How many older entries were dropped to keep within maxEntries. */
   dropped: number;
   /** When the transcript was last read from the pylon, or null if never. A paused pylon shows what that read saw. */
@@ -74,7 +72,7 @@ export const transcriptDeadlineMs = 20_000;
 const maxReplyBytes = 64 + beforeBytes + maxRecordBytes;
 
 /** One read's result. `reset` means the file was replaced, so `entries` start from its beginning and replace any read before. */
-export interface TranscriptRead { entries: ClaudeEntry[]; cursor: TranscriptCursor; more: boolean; reset: boolean }
+export interface TranscriptRead { entries: WorkerEntry[]; cursor: TranscriptCursor; more: boolean; reset: boolean }
 
 /** The scripts' exit when no project holds the session's transcript. */
 const noTranscript = 3;
@@ -88,7 +86,7 @@ const noTranscript = 3;
 export interface EntryLog {
   on(body: string, none: number): string;
   check(session: string): void;
-  entries(line: string, lastAt: number, where: Where): { entries: ClaudeEntry[]; at: number | null };
+  entries(line: string, lastAt: number, where: Where): { entries: WorkerEntry[]; at: number | null };
 }
 
 /**
@@ -181,13 +179,13 @@ function recordImages(record: unknown): { item: number; block: Fields }[] {
  * partial line waits for the next read. A full read with no newline is the middle of a record too long to read, so
  * the cursor skips it, and the newline that ends it gives one `record` entry in its place.
  */
-function consumed(body: Buffer, cursor: Omit<TranscriptCursor, "before">, repo: string | null, log: EntryLog): { entries: ClaudeEntry[]; cursor: Omit<TranscriptCursor, "before"> } {
+function consumed(body: Buffer, cursor: Omit<TranscriptCursor, "before">, repo: string | null, log: EntryLog): { entries: WorkerEntry[]; cursor: Omit<TranscriptCursor, "before"> } {
   const last = body.lastIndexOf(0x0a);
   if (last < 0) {
     const skipping = cursor.skipping || body.length === maxRecordBytes;
     return { entries: [], cursor: skipping ? { offset: cursor.offset + body.length, skipping } : cursor };
   }
-  const entries: ClaudeEntry[] = [];
+  const entries: WorkerEntry[] = [];
   if (cursor.skipping) entries.push({ kind: "record", at: null, type: "oversized", summary: `a record of more than ${maxRecordBytes} bytes was skipped` });
   let at = 0;
   for (let start = cursor.skipping ? body.indexOf(0x0a) + 1 : 0; start <= last; ) {
@@ -208,7 +206,7 @@ function consumed(body: Buffer, cursor: Omit<TranscriptCursor, "before">, repo: 
  * Every entry one transcript line gives, in order. A line that is not a JSON object gives one `record` entry. Its
  * images are located as if the line were the file's first.
  */
-export function parseRecord(line: string): ClaudeEntry[] {
+export function parseRecord(line: string): WorkerEntry[] {
   return entriesOf(line, 0, { offset: 0, line: Buffer.from(line), repo: null }).entries;
 }
 
@@ -220,7 +218,7 @@ const ofRepo = (url: string, number: number, repo: string | null): repo is strin
  * stored before the reader checked its repository, and not of `repo`, becomes a `record` entry in its place, so the
  * stored entries keep their numbers.
  */
-export function storedEntry(entry: ClaudeEntry, repo: string | null): ClaudeEntry {
+export function storedEntry(entry: WorkerEntry, repo: string | null): WorkerEntry {
   if (entry.kind !== "pull-request" || ofRepo(entry.url, entry.number, repo)) return entry;
   return { kind: "record", at: entry.at, type: "pr-link", summary: "a pull request link that is not of the project's repository" };
 }
@@ -229,7 +227,7 @@ export function storedEntry(entry: ClaudeEntry, repo: string | null): ClaudeEntr
  * `at` is the record's timestamp, or `lastAt` for a record without one. Any record that breaks the shape its type
  * promises gives a `record` entry, so no input makes this throw.
  */
-function entriesOf(line: string, lastAt: number, where: Where): { entries: ClaudeEntry[]; at: number | null } {
+function entriesOf(line: string, lastAt: number, where: Where): { entries: WorkerEntry[]; at: number | null } {
   let r: unknown;
   try {
     r = JSON.parse(line);
@@ -253,14 +251,14 @@ type Fields = Readonly<Record<string, unknown>>;
  * project's GitHub repository, which a pull request must be of.
  */
 export interface Where { offset: number; line: Uint8Array; repo: string | null }
-type Parse = (r: Fields, at: number, where: Where) => ClaudeEntry[];
+type Parse = (r: Fields, at: number, where: Where) => WorkerEntry[];
 /** Parses a string-content form, keyed in `forms` by its leading tag. */
-type Form = (text: string, r: Fields, at: number) => ClaudeEntry[];
+type Form = (text: string, r: Fields, at: number) => WorkerEntry[];
 /** Parses an assistant content block. `tone` is set for a message Claude Code made itself, which is a notice rather than a reply. */
-type Block = (block: Fields, at: number, tone: "info" | "error" | null) => ClaudeEntry[];
+type Block = (block: Fields, at: number, tone: "info" | "error" | null) => WorkerEntry[];
 
 const table = <T>(rows: Record<string, T>): ReadonlyMap<string, T> => new Map(Object.entries(rows));
-const none = (): ClaudeEntry[] => [];
+const none = (): WorkerEntry[] => [];
 const hidden = (...types: string[]): Record<string, typeof none> => Object.fromEntries(types.map((t) => [t, none]));
 const shown = (type: string): Parse => (r, at) => [record(type, r, at)];
 
@@ -353,7 +351,7 @@ const blocks = table<Block>({
 
 const interruptions = new Set(["[Request interrupted by user]", "[Request interrupted by user for tool use]"]);
 
-function userRecord(r: Fields, at: number, where: Where): ClaudeEntry[] {
+function userRecord(r: Fields, at: number, where: Where): WorkerEntry[] {
   // Claude Code's own continue once a usage limit resets, which it writes as metadata.
   if (isFields(r.origin) && r.origin.kind === "auto-continuation" && isFields(r.message) && typeof r.message.content === "string") return [prompt(at, r.message.content, "other")];
   if (r.isMeta === true) return [];
@@ -375,7 +373,7 @@ function userRecord(r: Fields, at: number, where: Where): ClaudeEntry[] {
   const hash = images.length === 0 ? "" : sha256(where.line);
   const located = Map.groupBy(images.map(({ item }, index) => ({ item, image: { offset: where.offset, bytes: where.line.length, sha256: hash, index } })), ({ item }) => item);
   const imagesOf = (item: number): TranscriptImage[] => located.get(item)?.map(({ image }) => image) ?? [];
-  const entries: ClaudeEntry[] = [];
+  const entries: WorkerEntry[] = [];
   const words: string[] = [];
   const pasted: TranscriptImage[] = [];
   for (const [i, item] of list(content, "message.content").entries()) {
@@ -393,7 +391,7 @@ function userRecord(r: Fields, at: number, where: Where): ClaudeEntry[] {
   return entries;
 }
 
-function assistantRecord(r: Fields, at: number): ClaudeEntry[] {
+function assistantRecord(r: Fields, at: number): WorkerEntry[] {
   const message = fields(r.message, "message");
   const tone = r.isApiErrorMessage === true ? "error" : message.model === "<synthetic>" ? "info" : null;
   const content = typeof message.content === "string" ? [{ type: "text", text: message.content }] : list(message.content, "message.content");
@@ -415,7 +413,7 @@ function resetsAt(params: unknown): number | null {
   return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : null;
 }
 
-function command(text: string, _r: Fields, at: number): ClaudeEntry[] {
+function command(text: string, _r: Fields, at: number): WorkerEntry[] {
   const name = inner(text, "command-name");
   if (name === null) throw new Error("a command names none");
   const args = inner(text, "command-args")?.trim() ?? "";
@@ -423,11 +421,11 @@ function command(text: string, _r: Fields, at: number): ClaudeEntry[] {
 }
 
 /** The person's slash command, as they typed it: a prompt from the person, not from Claude Code. */
-function personCommand(text: string, r: Fields, at: number): ClaudeEntry[] {
+function personCommand(text: string, r: Fields, at: number): WorkerEntry[] {
   return command(text, r, at).map((entry) => entry.kind === "prompt" ? { ...entry, from: "person" } : entry);
 }
 
-function task(text: string, at: number): ClaudeEntry {
+function task(text: string, at: number): WorkerEntry {
   const id = inner(text, "tool-use-id");
   const result = inner(text, "result");
   return {
@@ -441,12 +439,12 @@ function task(text: string, at: number): ClaudeEntry {
 
 const withImages = (images: TranscriptImage[]): { images?: TranscriptImage[] } => images.length === 0 ? {} : { images };
 const shellId = (r: Fields): string => `shell:${cut(str(r.promptId, "promptId"), textLimits.summary)}`;
-const prompt = (at: number, text: string, from: PromptSource): ClaudeEntry => ({ kind: "prompt", at, text: cut(text, textLimits.prompt), from });
-const notice = (at: number, tone: "info" | "error", text: string): ClaudeEntry => ({ kind: "notice", at, tone, text: cut(text, textLimits.output) });
+const prompt = (at: number, text: string, from: PromptSource): WorkerEntry => ({ kind: "prompt", at, text: cut(text, textLimits.prompt), from });
+const notice = (at: number, tone: "info" | "error", text: string): WorkerEntry => ({ kind: "notice", at, tone, text: cut(text, textLimits.output) });
 /** A local command's output as a notice, or nothing when it printed nothing. */
-const said = (at: number, tone: "info" | "error", text: string | null): ClaudeEntry[] => text === null || plain(text).trim() === "" ? [] : [notice(at, tone, plain(text).trim())];
+const said = (at: number, tone: "info" | "error", text: string | null): WorkerEntry[] => text === null || plain(text).trim() === "" ? [] : [notice(at, tone, plain(text).trim())];
 
-function record(type: string, value: unknown, at: number): ClaudeEntry {
+function record(type: string, value: unknown, at: number): WorkerEntry {
   let summary: string;
   try {
     summary = JSON.stringify(value);

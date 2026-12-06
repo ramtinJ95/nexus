@@ -44,7 +44,7 @@ import { processStream } from "../process-stream.ts";
 import { claudeHook, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { fakeHarness } from "../test-support/fake-harness.ts";
-import { parseRecord, transcriptStart, type ClaudeEntry } from "./claude-transcript.ts";
+import { parseRecord, transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import { runningPylon, tempDir, testCapacity, testObservation, until, watch } from "../test-support/kit.ts";
 import { testPr, testPylon, testReview, testThread, claudeWorkerAt, observeNode, storedTranscripts } from "../test-support/registry-kit.ts";
 import { checkCaller, reviewerCaller, senders, verifyCaller } from "./agent-protocol.ts";
@@ -336,7 +336,7 @@ function shown(phase: Review["phase"]) {
 }
 
 /** A read of the Claude builder's transcript that finds `entries`, and the pylon's reports of `kinds` for its session. */
-function claudeRead(f: ReturnType<typeof fixture>, entries: ClaudeEntry[], kinds: readonly ("session.turn-started" | "session.heartbeat")[]) {
+function claudeRead(f: ReturnType<typeof fixture>, entries: WorkerEntry[], kinds: readonly ("session.turn-started" | "session.heartbeat")[]) {
   const from = f.registry.threads.claudeTranscript(f.builder)?.cursor ?? transcriptStart;
   f.registry.threads.appendClaudeRead(f.builder, { session: "s1", from, entries, cursor: { ...from, offset: from.offset + 1 }, reset: false, readAt: f.now });
   for (const kind of kinds) {
@@ -423,7 +423,7 @@ test("both reviewers of another repository are told of five reserved cases, and 
     await loop.start(f.builder, { land: null });
     await loop.poll();
     const second = f.review().second;
-    assert.equal(second?.kind, "claude");
+    assert.equal(second?.kind, "worker");
     for (const asked of [f.review().asked, second.asked]) {
       const told = reservedCases.filter((c) => asked.includes(reservedNames[c]) && asked.includes(`"${c}"`));
       assert.deepEqual(told, repo === "verify/spoon" ? reservedCases.filter((c) => !nexusOnly.includes(c as never)) : reservedCases, `${repo}'s reviewer names each case and offers its ID`);
@@ -1389,7 +1389,7 @@ test("a review's start answers once the review is recorded, and the loop starts 
   await loop.poll();
   await loop.poll();
   assert.equal(f.started[0]!.id, started.reviewer, "the first reviewer starts under the ID the review was recorded with");
-  assert.equal(f.review().second?.kind, "claude", "the second reviewer starts in the loop too");
+  assert.equal(f.review().second?.kind, "worker", "the second reviewer starts in the loop too");
   assert.deepEqual(f.started.map((s) => s.effort), ["high", "high"], "each reviewer starts at the effort its seat names, which the review does not store");
   assert.deepEqual(f.sent.map((s) => s.to), [started.reviewer], "the first reviewer gets its first request once its thread exists");
   assert.deepEqual(f.statuses(), ["active", "active"]);
@@ -2350,7 +2350,7 @@ test("a gate's wait holds neither its own review's steps, nor the person's revie
   f.failStart = () => null;
   f.tick(61_000);
   await loop.poll();
-  assert.equal(f.review().second?.kind, "claude", "the review's own wait does not hold its second reviewer");
+  assert.equal(f.review().second?.kind, "worker", "the review's own wait does not hold its second reviewer");
 
   const person = await otherBuilder(f, loop, "th-builder-2", 8, "person");
   await loop.poll();
@@ -2365,7 +2365,7 @@ test("a gate's wait holds neither its own review's steps, nor the person's revie
   await loop.poll();
   await loop.poll();
   assert.equal(reviewOf(f, auto).reviewerStarted, true, "a check refused for what room cannot end is no wait, so nothing waits behind it");
-  assert.equal(reviewOf(f, person).second?.kind, "claude");
+  assert.equal(reviewOf(f, person).second?.kind, "worker");
 });
 
 test("a verify pylon that waits for room keeps its place when a start fails other than by a refusal", async (t) => {
@@ -2854,7 +2854,7 @@ test("a restart while the reviewer reads keeps a check that gave its result, and
 test("a Claude reviewer's approval does not land, and goes to the person", async (t) => {
   const f = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] });
   await approved(f, "nLAPTOP");
-  assert.equal(f.review().reviewerKind, "claude");
+  assert.equal(f.review().reviewerKind, "worker");
   assert.deepEqual(f.merges, []);
   assert.equal(f.review().phase.kind, "needs-person");
   assert.match((f.review().phase as { reasons: string[] }).reasons.join("\n"), /A Claude reviewer approved it/);
@@ -3734,14 +3734,14 @@ test("the person may waive the reserved cases, the reserved paths and a changed 
   const waivable: HoldCode[] = ["reserved:secrets", "reserved-path:auth", "check-changed", "verify-changed"];
   const never: HoldCode[] = [
     "open-findings", "not-approved", "unanswered", "check-failed", "github-checks", "not-approved-head", "conflict", "pr-not-open",
-    "claude-approved", "same-model", "not-checked-live", "live-failed", "stale-head", "loop",
+    "worker-approved", "same-model", "not-checked-live", "live-failed", "stale-head", "loop",
   ];
   for (const code of waivable) assert.equal(holdRule(code).waivable, true, code);
   for (const code of never) {
     assert.equal(holdRule(code).waivable, false, code);
     assert.notEqual(holdRule(code).why, "", code);
   }
-  assert.match(holdRule("claude-approved").why, /stands in for a harness reviewer's approval/);
+  assert.match(holdRule("worker-approved").why, /stands in for a harness reviewer's approval/);
   assert.deepEqual(
     (["check-changed", "verify-changed", "no-second-reviewer", "reserved:secrets", "reserved-path:auth", "loop"] as HoldCode[]).map(waivedName),
     ["a change to .nexus/check", "a change to .nexus/verify", "a review without its second reviewer", reservedNames.secrets, reservedNames.auth, "loop"],
@@ -3859,7 +3859,7 @@ test("a model failure is a harness turn's last message that stopped on an error,
   const claude = f.registry.threads.thread(f.add("th-claude", true))!;
   claudeWorkerAt(f.registry, claude.id, "started", { session: "s1" });
   const [overloaded] = (await readFile(new URL("../fixtures/claude-api-errors.jsonl", import.meta.url), "utf8")).split("\n").filter((line) => line !== "").slice(3).map(parseRecord);
-  const append = (entries: ClaudeEntry[], offset: number) => f.registry.threads.appendClaudeRead(claude.id, { session: "s1", from: { ...transcriptStart, offset: offset - 1 }, entries, cursor: { ...transcriptStart, offset }, reset: false, readAt: 3 });
+  const append = (entries: WorkerEntry[], offset: number) => f.registry.threads.appendClaudeRead(claude.id, { session: "s1", from: { ...transcriptStart, offset: offset - 1 }, entries, cursor: { ...transcriptStart, offset }, reset: false, readAt: 3 });
   append([{ kind: "prompt", at: 1, text: "fix it", from: "person" }, ...overloaded!, { kind: "turn", at: 5, durationMs: 100 }], 1);
   assert.match((await failure(claude))!, /^API Error: 529 Overloaded\./);
   append([{ kind: "prompt", at: 6, text: "fix it", from: "other" }, { kind: "reply", at: 7, text: "Done." }], 2);
@@ -4671,7 +4671,7 @@ test("a review that stops at approval asks its builder for the statement of what
 test("for every hold, and for an approval, the land route takes a press exactly when the dashboard offers Land", async (t) => {
   const codes: HoldCode[] = [
     "same-model", "not-approved", "open-findings", "unanswered", "check-failed", "live-failed", "github-checks", "not-approved-head", "conflict", "pr-not-open",
-    "not-checked-live", "claude-approved", "check-changed", "verify-changed", "reserved:auth", "reserved-path:secrets", "stale-head", "waiver-not-carried", "loop",
+    "not-checked-live", "worker-approved", "check-changed", "verify-changed", "reserved:auth", "reserved-path:secrets", "stale-head", "waiver-not-carried", "loop",
   ];
   const f = fixture(t);
   const loop = await approved(f, null);
@@ -4681,7 +4681,7 @@ test("for every hold, and for an approval, the land route takes a press exactly 
     ...codes.map((code): [string, Review] => [`held by ${code}`, { ...base, land: { requestedBy: "nLAPTOP" }, phase: personPhase("policy", { code, text: `held by ${code}` }) }]),
     ["approved", base],
     ["approved, reserved by the reviewer", { ...base, rounds: [{ ...round, verdict: { ...round.verdict!, reserved: [{ case: "auth", why: "it changes the login" }] } }] }],
-    ["approved by a Claude reviewer", { ...base, reviewerKind: "claude" }],
+    ["approved by a Claude reviewer", { ...base, reviewerKind: "worker" }],
     ["approved on the builder's own model", { ...base, models: { builder: "gpt-6-astra", reviewer: "gpt-6-astra" } }],
   ];
   const c = { deploys: () => false, landRefusal: null, caller: "nLAPTOP" } as never;
@@ -5400,7 +5400,7 @@ test("a review that cannot land, or ended, asks nothing, and a cancel drops its 
   const f = fixture(t, { claudeBuilder: false, secrets: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", hosts: ["api.anthropic.com"] }] as SecretGrant[] });
   f.files = dockerfile;
   await reviewing(f);
-  assert.equal(f.review().reviewerKind, "claude");
+  assert.equal(f.review().reviewerKind, "worker");
   assert.deepEqual(openHolds(f), [], "no press lands what a Claude reviewer approves, so there is nothing to ask");
 
   const g = fixture(t);
@@ -5598,8 +5598,8 @@ const secondOn: SecondReview = { always: false, lines: 150, reserved: true };
 /** A change of `lines` added lines to each of `paths`. */
 const sized = (lines: number, ...paths: string[]): ChangedFile[] => paths.map((path) => ({ path, previous: null, patch: `@@ -0,0 +1,${lines} @@\n${Array.from({ length: lines }, (_, i) => `+const line${i} = ${i};`).join("\n")}` }));
 const secondOf = (r: Review) => {
-  assert.equal(r.second?.kind, "claude");
-  return r.second as Extract<NonNullable<Review["second"]>, { kind: "claude" }>;
+  assert.equal(r.second?.kind, "worker");
+  return r.second as Extract<NonNullable<Review["second"]>, { kind: "worker" }>;
 };
 const secondVerdict = (r: Review, fields: Record<string, unknown>) => verdict({ ...r, expect: secondOf(r).expect }, fields);
 
@@ -5838,7 +5838,7 @@ test("a second reviewer's finding IDs never meet the first's, and the builder ca
 });
 
 test("the policy holds a landing the second reviewer has not approved, and reads its reserved cases", () => {
-  const second = { kind: "claude", rule: "the project gives every pull request one", thread: "th-second" as ThreadId, model: "claude-opus-5-5", expect: "rv-1:s", asked: "", since: 1, nudges: 0, outbox: null } as const;
+  const second = { kind: "worker", rule: "the project gives every pull request one", thread: "th-second" as ThreadId, model: "claude-opus-5-5", expect: "rv-1:s", asked: "", since: 1, nudges: 0, outbox: null } as const;
   const approval = { token: "t", verdict: "approve" as const, findings: [], reserved: [], notCheckedLive: "the cache under real traffic" };
   const round = (secondVerdict: Verdict | null) => ({ head: head1, base: "main", verdict: approval, secondVerdict, check: { passed: true, output: "ok" }, live: { kind: "absent" } as const, answers: null, heldAt: { base: "main", holds: [] } });
   const pr: PrSnapshot = { pr: testPr({ number: 7, head: head1, checks: "passing" }), detail: { head: head1, branch: "feature", base: "main", body: "Not checked live: the cache under real traffic.", mergeCommit: null }, failures: [], comments: [] };
@@ -5881,7 +5881,7 @@ test("each pull request a second model caught on 2026-11-04 gets a second review
     const loop = f.loop();
     const review = await loop.start(f.builder, { land: "nLAPTOP" });
     await loop.poll();
-    assert.equal(f.review().second?.kind, "claude", `#${pr} gets a second reviewer: ${f.review().second?.rule}`);
+    assert.equal(f.review().second?.kind, "worker", `#${pr} gets a second reviewer: ${f.review().second?.rule}`);
     f.reply(review.reviewer, verdict(f.review(), {}));
     f.reply(secondOf(f.review()).thread, secondVerdict(f.review(), { verdict: "changes", findings: [finding] }));
     await loop.poll();
@@ -6378,7 +6378,7 @@ test("on a shared install the loop refuses a review start with land, a land, and
 test("on a shared install the person's review runs one Claude worker on the default model, owned as the builder is, and no second reviewer joins at any round", async (t) => {
   const f = fixture(t, { people: peopleOf({ "alice@example.com": "engineer" }), shared: true, secondReview: { always: true }, secrets: claudeToken });
   const loop = await reviewing(f);
-  assert.deepEqual([f.review().reviewerKind, f.review().models.reviewer, f.review().second], ["claude", "claude-opus-5-5", undefined]);
+  assert.deepEqual([f.review().reviewerKind, f.review().models.reviewer, f.review().second], ["worker", "claude-opus-5-5", undefined]);
   assert.deepEqual(f.started.map((s) => [s.caller, s.owner, s.role, s.request.claude === undefined, s.request.model]), [[reviewerCaller, f.registry.threads.thread(f.builder)!.owner, "reviewer", false, "claude-opus-5-5"]], "one reviewer, a Claude worker the builder's owner owns");
   assert.deepEqual(f.sent.map((s) => s.to), [], "its first request is its first prompt, so nothing goes through a harness conversation");
   f.reply(f.review().reviewer, verdict(f.review(), { verdict: "changes", findings: [serious] }));
@@ -6394,7 +6394,7 @@ test("a project that seats its reviewer on Claude Code reviews a Claude builder 
   const projectRoles: RolesLayer = { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } };
   const f = fixture(t, { projectRoles, roles: { reviewer: { agent: "nexus" } }, secrets: claudeToken });
   await reviewing(f);
-  assert.deepEqual([f.review().reviewerKind, f.review().models.reviewer], ["claude", "claude-sonnet-5-5"]);
+  assert.deepEqual([f.review().reviewerKind, f.review().models.reviewer], ["worker", "claude-sonnet-5-5"]);
   assert.deepEqual(f.started.map((s) => [s.role, s.request.claude === undefined, s.request.model]), [["reviewer", false, "claude-sonnet-5-5"]]);
   const g = fixture(t, { projectRoles });
   await assert.rejects(g.loop().start(g.builder, { land: null }), /the reviewer seat names Claude Code, and the project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN/);
@@ -6403,14 +6403,14 @@ test("a project that seats its reviewer on Claude Code reviews a Claude builder 
 test("a reviewer seat may name any worker harness: the fake agent reviews on its seat's model, and its approval holds for the person", async (t) => {
   const f = fixture(t, { harnesses: fakeHarnesses, projectRoles: { reviewer: { agent: "fake-acp", model: "m-1" } } });
   const loop = await reviewing(f, { land: "nLAPTOP" });
-  assert.deepEqual([f.review().reviewerKind, f.review().reviewerHarness, f.review().models.reviewer], ["claude", "fake-acp", "m-1"]);
+  assert.deepEqual([f.review().reviewerKind, f.review().reviewerHarness, f.review().models.reviewer], ["worker", "fake-acp", "m-1"]);
   assert.deepEqual(f.started.map((s) => [s.role, s.request.agent, s.request.model, s.request.claude === f.review().asked]), [["reviewer", "fake-acp", "m-1", true]], "its first request is its first prompt");
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.equal(f.review().rounds.at(-1)!.verdict?.verdict, "approve");
   assert.deepEqual(f.merges, []);
   const phase = f.review().phase;
-  assert.deepEqual(phase.kind === "needs-person" && phase.holds.map((h) => h.code), ["claude-approved"], "a verdict read in its pylon lands only by the person, as a Claude reviewer's");
+  assert.deepEqual(phase.kind === "needs-person" && phase.holds.map((h) => h.code), ["worker-approved"], "a verdict read in its pylon lands only by the person, as a Claude reviewer's");
 
   const unmodelled = fixture(t, { harnesses: fakeHarnesses, projectRoles: { reviewer: { agent: "fake-acp" } } });
   await assert.rejects(unmodelled.loop().start(unmodelled.builder, { land: null }), /names fake-acp and no model/);
@@ -6419,7 +6419,7 @@ test("a reviewer seat may name any worker harness: the fake agent reviews on its
 });
 
 test("other-family reviews a worker builder by its definition's model family, and refuses one whose definition names none", async (t) => {
-  const cases: [builder: string, kind: Review["reviewerKind"], model: string][] = [["as-claude", "harness", "gpt-6-astra"], ["as-gpt", "claude", "claude-opus-5-5"]];
+  const cases: [builder: string, kind: Review["reviewerKind"], model: string][] = [["as-claude", "harness", "gpt-6-astra"], ["as-gpt", "worker", "claude-opus-5-5"]];
   for (const [builderHarness, kind, model] of cases) {
     const f = fixture(t, { harnesses: fakeHarnesses, builderHarness, secrets: claudeToken });
     await reviewing(f);
@@ -6490,7 +6490,7 @@ test("a solo install with the same project still reviews a Claude builder in the
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   const loop = await reviewing(f);
   await loop.poll();
-  assert.deepEqual([f.review().reviewerKind, f.review().models.reviewer, f.review().second?.kind], ["harness", "gpt-6-astra", "claude"]);
+  assert.deepEqual([f.review().reviewerKind, f.review().models.reviewer, f.review().second?.kind], ["harness", "gpt-6-astra", "worker"]);
 });
 
 test("on a shared install a project's own review and an owed one start none, while the person's starts", async (t) => {

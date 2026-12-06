@@ -417,4 +417,21 @@ export const arcMigrations: Migrations = [
    CREATE INDEX IF NOT EXISTS nodes_tailnet_node_id ON nodes (tailnet_node_id);
    CREATE INDEX IF NOT EXISTS templates_project ON templates (project, id);
    CREATE INDEX IF NOT EXISTS thread_archives_unsettled ON thread_archives (archived_at, thread) WHERE usage_settled_at IS NULL;`,
+  // A worker runs any harness, so its tables, and what reviews and events store of a worker, are named for a worker. A
+  // second reviewer and a reviewer of kind `claude`, the hold `claude-approved`, and a failure of cause `claude-worker`
+  // become `worker`, `worker-approved` and `worker`. It is in this list because the one above names claude_workers and
+  // runs after the main list, so a new registry could not have the table renamed by the main list first. A migration
+  // that names these tables comes after it in this list. One-way: a control plane from before cannot read the registry.
+  `ALTER TABLE claude_workers RENAME TO workers;
+   ALTER TABLE claude_transcripts RENAME TO worker_transcripts;
+   ALTER TABLE claude_entries RENAME TO worker_entries;
+   ALTER TABLE claude_messages RENAME TO worker_messages;
+   ALTER TABLE claude_senders RENAME TO worker_senders;
+   DROP INDEX claude_workers_starting;
+   CREATE INDEX workers_starting ON workers (thread) WHERE state = 'starting';
+   UPDATE reviews SET record = json_set(record, '$.second.kind', 'worker') WHERE json_extract(record, '$.second.kind') = 'claude';
+   UPDATE reviews SET record = json_set(record, '$.reviewerKind', 'worker') WHERE json_extract(record, '$.reviewerKind') = 'claude';
+   UPDATE reviews SET record = replace(record, '"claude-approved"', '"worker-approved"') WHERE instr(record, '"claude-approved"') > 0;
+   UPDATE events SET payload = replace(payload, '"claude-approved"', '"worker-approved"') WHERE kind IN ('review.changed', 'review.waived') AND instr(payload, '"claude-approved"') > 0;
+   UPDATE events SET payload = json_set(payload, '$.cause', 'worker') WHERE kind = 'thread.failed' AND json_extract(payload, '$.cause') = 'claude-worker';`,
 ];

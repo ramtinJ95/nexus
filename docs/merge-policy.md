@@ -112,7 +112,7 @@ Each hold has a code, `HoldCode` in [the CLI reference](cli.md#reviews-and-landi
 | `check-changed` | a change to .nexus/check | Yes | Yes |  | Accepting a new .nexus/check is yours, and pressing Land here is you accepting it. |
 | `verify-changed` | a change to .nexus/verify | Yes | Yes |  | Accepting a new .nexus/verify is yours, and pressing Land here is you accepting it. |
 | `no-second-reviewer` | a review without its second reviewer | Yes | Yes |  | Landing on one reviewer's approval where the project asks for two is yours to accept, and pressing Land here is you accepting it. |
-| `claude-approved` |  | No | Yes |  | Nothing here stands in for a harness reviewer's approval: the Claude reviewer's verdict, its findings and reserved cases included, could have been written by code in its pylon. |
+| `worker-approved` |  | No | Yes |  | Nothing here stands in for a harness reviewer's approval: the Claude reviewer's verdict, its findings and reserved cases included, could have been written by code in its pylon. |
 | `not-approved` |  | No | No |  | Open P0 to P2 findings hold every landing until they are fixed and the reviewer approves. |
 | `open-findings` |  | No | No |  | Open P0 to P2 findings hold every landing until they are fixed and the reviewer approves. |
 | `unanswered` |  | No | No |  | Every P0 to P2 finding needs the builder's fix or its reason to reject. |

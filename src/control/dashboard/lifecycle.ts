@@ -85,7 +85,7 @@ function runAt(r: Review, id: ThreadId): string {
  */
 export function roleLine(c: Pick<Context, "reviews" | "thread">, id: ThreadId, role: Exclude<Role, "builder">): Html {
   if (role === "planning") return html`<p class="role-line">Planning thread. Each item it proposes waits for you to accept it.</p>`;
-  const r = c.reviews().find((r) => role === "reviewer" ? r.reviewer === id || (r.second?.kind === "claude" && r.second.thread === id) : ranIn(r, id));
+  const r = c.reviews().find((r) => role === "reviewer" ? r.reviewer === id || (r.second?.kind === "worker" && r.second.thread === id) : ranIn(r, id));
   const what = { reviewer: "Reviewer", check: "Check", verify: "Live check" }[role];
   if (r === undefined) return html`<p class="role-line">${what} for a review that has moved on.</p>`;
   const builder = html`<a class="link" href="/threads/${r.builder}">${c.thread(r.builder)?.title ?? r.builder}</a>`;

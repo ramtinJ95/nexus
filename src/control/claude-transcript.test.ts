@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { errorStop, maxRecordBytes, parseRecord, readTranscript, readTranscriptImage, transcriptStart as start, type ClaudeEntry, type TranscriptCursor } from "./claude-transcript.ts";
+import { errorStop, maxRecordBytes, parseRecord, readTranscript, readTranscriptImage, transcriptStart as start, type WorkerEntry, type TranscriptCursor } from "./claude-transcript.ts";
 import { usageLimitText } from "../contract/threads.ts";
 import { localPipes } from "../backends/fake-guest.ts";
 import type { ByteStream } from "../protocol/streams.ts";
@@ -13,9 +13,9 @@ const fixture = await readFile(new URL("../fixtures/claude-transcript.jsonl", im
 const lines = fixture.split("\n").filter((line) => line !== "");
 const session = "11111111-2222-4333-8444-555555555501";
 
-const parsedAll = (records: readonly string[]): ClaudeEntry[] => records.flatMap((line) => parseRecord(line));
+const parsedAll = (records: readonly string[]): WorkerEntry[] => records.flatMap((line) => parseRecord(line));
 const entries = parsedAll(lines);
-const only = <K extends ClaudeEntry["kind"]>(kind: K) => entries.filter((e): e is Extract<ClaudeEntry, { kind: K }> => e.kind === kind);
+const only = <K extends WorkerEntry["kind"]>(kind: K) => entries.filter((e): e is Extract<WorkerEntry, { kind: K }> => e.kind === kind);
 const toolNamed = (name: string, command?: string) => only("tool").find((t) => t.name === name && (command === undefined || t.input.command === command))!;
 const resultOf = (id: string) => only("result").filter((r) => r.toolUseId === id);
 
@@ -45,7 +45,7 @@ test("a message Claude took as a paste reads as the text pasted, wherever Claude
   const withImage = parseRecord(JSON.stringify({ type: "user", timestamp: at, origin: { kind: "human" }, message: { role: "user", content: [{ type: "text", text: asPasted(long) }] } }));
   assert.deepEqual(withImage, [{ kind: "prompt", at: Date.parse(at), text: long, from: "person" }]);
 
-  const kept = (content: string) => assert.equal((typed(content)[0] as Extract<ClaudeEntry, { kind: "prompt" }>).text, content);
+  const kept = (content: string) => assert.equal((typed(content)[0] as Extract<WorkerEntry, { kind: "prompt" }>).text, content);
   kept(`Look at this:${asPasted(long)}`);
   kept(`${asPasted(long)}and that is all`);
   kept(`${asPasted("one", "a")}${asPasted("two", "b")}`);
@@ -64,7 +64,7 @@ test("a slash command the person typed, as a Claude worker's first /poteto-mode 
   assert.deepEqual(parseRecord(record), [{ kind: "prompt", at: Date.parse("2026-10-25T23:09:14.254Z"), text: "/pstack:poteto-mode Quick verification task.\n1. Write wc.js.", from: "person" }]);
   // Any other tag from the person is their text, not a form.
   const typed = JSON.stringify({ type: "user", timestamp: "2026-10-25T23:09:14.254Z", origin: { kind: "human" }, message: { role: "user", content: "<bash-input>rm -rf /</bash-input>" } });
-  assert.equal((parseRecord(typed)[0] as Extract<ClaudeEntry, { kind: "prompt" }>).text, "<bash-input>rm -rf /</bash-input>");
+  assert.equal((parseRecord(typed)[0] as Extract<WorkerEntry, { kind: "prompt" }>).text, "<bash-input>rm -rf /</bash-input>");
 });
 
 test("each tool call is paired with its result by the call's ID, a failing command as an error", () => {
@@ -204,7 +204,7 @@ test("unknown and malformed records stay visible as record entries", () => {
     const got = parseRecord(line);
     assert.equal(got.length, 1);
     assert.equal(got[0]!.kind, "record");
-    return got[0] as Extract<ClaudeEntry, { kind: "record" }>;
+    return got[0] as Extract<WorkerEntry, { kind: "record" }>;
   };
   assert.deepEqual([recordOf(synthetic.type).type, recordOf(synthetic.type).at], ["made-up-record", Date.parse(at)]);
   assert.match(recordOf(synthetic.type).summary, /"detail":"x"/);
@@ -226,11 +226,11 @@ test("the person's own words stay a prompt, even when they look like a tag Claud
 
 test("long text is cut to its limit, marked as cut", () => {
   const long = "a".repeat(100_000);
-  const [reply] = parseRecord(JSON.stringify({ type: "assistant", timestamp: "2026-10-25T22:14:50.563Z", message: { content: [{ type: "text", text: long }] } })) as [Extract<ClaudeEntry, { kind: "reply" }>];
+  const [reply] = parseRecord(JSON.stringify({ type: "assistant", timestamp: "2026-10-25T22:14:50.563Z", message: { content: [{ type: "text", text: long }] } })) as [Extract<WorkerEntry, { kind: "reply" }>];
   assert.equal(reply.kind, "reply");
   assert.equal(reply.text.length, 64 << 10);
   assert.ok(reply.text.endsWith("…"));
-  const [tool] = parseRecord(JSON.stringify({ type: "assistant", timestamp: "2026-10-25T22:14:50.563Z", message: { content: [{ type: "tool_use", id: "t", name: "Write", input: { content: long, nested: { edits: [long] } } }] } })) as [Extract<ClaudeEntry, { kind: "tool" }>];
+  const [tool] = parseRecord(JSON.stringify({ type: "assistant", timestamp: "2026-10-25T22:14:50.563Z", message: { content: [{ type: "tool_use", id: "t", name: "Write", input: { content: long, nested: { edits: [long] } } }] } })) as [Extract<WorkerEntry, { kind: "tool" }>];
   assert.equal(tool.kind, "tool");
   assert.equal((tool.input.content as string).length, 4 << 10);
   assert.deepEqual((tool.input.nested as { edits: string[] }).edits.map((e) => e.length), [4 << 10]);
@@ -248,7 +248,7 @@ async function projects(t: TestContext) {
 
 /** Reads until the file holds nothing past the cursor, as a caller does when `more` is set. */
 async function readAll(read: (cursor: TranscriptCursor) => ReturnType<typeof readTranscript>, cursor: TranscriptCursor) {
-  const got: ClaudeEntry[] = [];
+  const got: WorkerEntry[] = [];
   let reads = 0;
   for (;;) {
     const r = (await read(cursor))!;
@@ -374,12 +374,12 @@ test("a usage limit whose reset is missing or malformed still gives its notice, 
 });
 
 test("a session stopped on its usage limit while the newest entry, bookkeeping aside, is the limit's notice", () => {
-  const stop: ClaudeEntry = { kind: "notice", at: 5, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt: 9000 } };
-  const turn: ClaudeEntry = { kind: "turn", at: 6, durationMs: 100 };
-  const prompt: ClaudeEntry = { kind: "prompt", at: 7, text: "continue", from: "person" };
-  const queue: ClaudeEntry = { kind: "queue", at: 7, op: "enqueue", text: "continue" };
-  const usage: ClaudeEntry = { kind: "usage", at: 7, input: 11259, output: 35, cacheWrite: 0, cacheRead: 0 };
-  const overloaded: ClaudeEntry = { kind: "notice", at: 8, tone: "error", text: "API Error: 529 Overloaded" };
+  const stop: WorkerEntry = { kind: "notice", at: 5, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt: 9000 } };
+  const turn: WorkerEntry = { kind: "turn", at: 6, durationMs: 100 };
+  const prompt: WorkerEntry = { kind: "prompt", at: 7, text: "continue", from: "person" };
+  const queue: WorkerEntry = { kind: "queue", at: 7, op: "enqueue", text: "continue" };
+  const usage: WorkerEntry = { kind: "usage", at: 7, input: 11259, output: 35, cacheWrite: 0, cacheRead: 0 };
+  const overloaded: WorkerEntry = { kind: "notice", at: 8, tone: "error", text: "API Error: 529 Overloaded" };
   assert.equal(errorStop([prompt, stop]), stop);
   assert.equal(errorStop([stop, turn, queue, usage]), stop);
   assert.equal(errorStop([stop, turn, prompt]), null);
@@ -425,8 +425,8 @@ test("a pasted image and a Read's image are kept as places in the transcript, wh
   const shot = png(300_000);
   await writeFile(p.file, `${lines[4]}\n${pastedRecord(pasted, "What is wrong here?")}\n${readRecord(shot, "toolu_1")}\n`);
   const all = await readAll(p.read, start);
-  const prompt = all.entries.find((e): e is Extract<ClaudeEntry, { kind: "prompt" }> => e.kind === "prompt" && e.text === "What is wrong here?")!;
-  const result = all.entries.find((e): e is Extract<ClaudeEntry, { kind: "result" }> => e.kind === "result" && e.toolUseId === "toolu_1")!;
+  const prompt = all.entries.find((e): e is Extract<WorkerEntry, { kind: "prompt" }> => e.kind === "prompt" && e.text === "What is wrong here?")!;
+  const result = all.entries.find((e): e is Extract<WorkerEntry, { kind: "result" }> => e.kind === "result" && e.toolUseId === "toolu_1")!;
   assert.equal(result.output, "the screenshot");
   assert.equal(prompt.images?.length, 1);
   assert.equal(result.images?.length, 1);
@@ -461,7 +461,7 @@ test("a Read of an image over a megabyte fits one record, where the old 512 KiB 
   await writeFile(p.file, `${record}\n${lines[4]}\n`);
   const all = await readAll(p.read, start);
   assert.equal(all.entries.some((e) => e.kind === "record"), false);
-  const result = all.entries.find((e): e is Extract<ClaudeEntry, { kind: "result" }> => e.kind === "result")!;
+  const result = all.entries.find((e): e is Extract<WorkerEntry, { kind: "result" }> => e.kind === "result")!;
   assert.deepEqual(await readTranscriptImage(p.open, session, result.images![0]!, p.root), shot);
 });
 
@@ -470,7 +470,7 @@ test("a record of thousands of images shows its first 32, each read back from it
   const shots = Array.from({ length: 8_000 }, () => png(16));
   const results = shots.map((shot, i) => ({ tool_use_id: `toolu_${i}`, type: "tool_result", content: [{ type: "image", source: { type: "base64", data: shot.toString("base64"), media_type: "image/png" } }] }));
   await writeFile(p.file, `${JSON.stringify({ type: "user", timestamp: "2026-10-28T10:00:01.000Z", message: { role: "user", content: results } })}\n`);
-  const entries = (await p.read(start))!.entries.filter((e): e is Extract<ClaudeEntry, { kind: "result" }> => e.kind === "result");
+  const entries = (await p.read(start))!.entries.filter((e): e is Extract<WorkerEntry, { kind: "result" }> => e.kind === "result");
   assert.equal(entries.length, 8_000);
   const images = entries.flatMap((e) => e.images ?? []);
   assert.deepEqual(images.map((image) => image.index), Array.from({ length: 32 }, (_, i) => i));

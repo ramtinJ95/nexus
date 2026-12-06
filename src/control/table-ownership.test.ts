@@ -6,13 +6,13 @@ import { deletedWithThread, openDb, purged, type Holding } from "./db.ts";
 
 const foreignReads: Record<string, string[]> = {
   // previews joins each preview's node, and harnessThreads leaves out the threads with a Claude worker.
-  "thread-store.ts": ["nodes", "claude_workers"],
+  "thread-store.ts": ["nodes", "workers"],
   // isReviewer reads the thread's record.
   "review-store.ts": ["threads"],
   // usageBackfillThreads joins the threads it backfills.
   "usage-store.ts": ["threads"],
   // reconcileAsks reads each worker and its entries.
-  "question-store.ts": ["claude_workers", "claude_entries"],
+  "question-store.ts": ["workers", "worker_entries"],
   // claudeEntries reads the thread's project's repository, which a stored pull request must be of.
   "claude-worker.ts": ["threads", "projects"],
 };
@@ -29,7 +29,7 @@ for (const file of files) {
 const owners = Object.fromEntries([...holdings].map(([file, h]) => [file, Object.keys(h.tables)]));
 
 test("a deleted thread's rows go from the tables a thread's delete cleared by hand", () => {
-  assert.deepEqual(deletedWithThread([...holdings.values()]).sort(), ["session_order", "session_order_floor", "claude_transcripts", "claude_entries", "claude_messages", "claude_senders", "disk_cleanups"].sort());
+  assert.deepEqual(deletedWithThread([...holdings.values()]).sort(), ["session_order", "session_order_floor", "worker_transcripts", "worker_entries", "worker_messages", "worker_senders", "disk_cleanups"].sort());
 });
 
 test("every table whose rows name a thread or its pylon says what a thread's purge does with them, and each purge's condition reads its table", () => {

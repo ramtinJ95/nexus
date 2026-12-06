@@ -35,8 +35,8 @@ export const parkedText = (tasks: number) => `${counted(tasks, "task")} hit the 
 export const dialogWaits = (t: Pick<Thread, "sessionWaitingMessage">) => `${t.sessionWaitingMessage ?? "A dialog waits for input"}, in the pylon's terminal`;
 export const plannerGaveUp = (failed: string) => `The planner gave up on its pylon: ${firstLine(failed)}`;
 /** Why a failed thread failed: the planner gave up on its pylon, or its Claude worker failed. */
-export const failedText = (d: Pick<ThreadDetail, "pylon" | "claudeWorker">) => d.pylon.failed !== null ? plannerGaveUp(d.pylon.failed)
-  : `The Claude worker failed${d.claudeWorker?.message === undefined ? "" : `: ${firstLine(d.claudeWorker.message)}`}`;
+export const failedText = (d: Pick<ThreadDetail, "pylon" | "worker">) => d.pylon.failed !== null ? plannerGaveUp(d.pylon.failed)
+  : `The Claude worker failed${d.worker?.message === undefined ? "" : `: ${firstLine(d.worker.message)}`}`;
 
 /** Why the planner holds a pylon's boot or wake, as `nexus show`, `nexus wake`, `nexus send` and the inbox say it. */
 export const bootHeldText = (held: BootHold) => `The planner holds its pylon's boot, as ${held.why}`;
@@ -78,7 +78,7 @@ export const phaseNote = (r: Review) => r.phase.kind === "cancelled" ? r.phase.w
   : r.phase.kind === "merging" && r.phase.checks !== undefined ? `, waiting for the pull request's GitHub checks to pass since ${new Date(r.phase.checks).toISOString().slice(11, 16)} UTC`
   : r.phase.kind === "needs-person" && r.phase.label ? labelStates[r.phase.label.state]
   : r.phase.kind === "approved" && r.phase.onGitHub ? ", for an engineer to merge on GitHub, since Nexus never merges on a shared install"
-  : `${(r.phase.kind === "reviewing" || r.phase.kind === "fixing" || r.phase.kind === "quoting") && r.phase.failing ? failingNote(r.phase.kind === "fixing" ? "builder" : "reviewer", r.phase.failing) : ""}${r.phase.kind === "reviewing" && r.second?.kind === "claude" && r.second.failing ? failingNote("second reviewer", r.second.failing) : ""}`;
+  : `${(r.phase.kind === "reviewing" || r.phase.kind === "fixing" || r.phase.kind === "quoting") && r.phase.failing ? failingNote(r.phase.kind === "fixing" ? "builder" : "reviewer", r.phase.failing) : ""}${r.phase.kind === "reviewing" && r.second?.kind === "worker" && r.second.failing ? failingNote("second reviewer", r.second.failing) : ""}`;
 const failingNote = (who: string, failing: ModelFailure) => `, the ${who}'s model is failing (${failing.count} in a row, last: ${failing.last}), retrying at ${new Date(failing.retryAt).toISOString().slice(11, 16)} UTC`;
 const verdictWord = (v: Verdict | null | undefined) => v === undefined ? "did not review it" : v === null ? "has not answered" : v.verdict === "changes" ? `asks for changes (${v.findings.filter(blocks).map((f) => f.priority).join(", ")})` : "approves";
 /**

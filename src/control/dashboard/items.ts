@@ -4,7 +4,7 @@ import type { AssistantMessage, ImageContent, TextContent, UserMessage } from "@
 import type { ConversationView, InboxState, LiveState } from "@earendil-works/pi-durable";
 import { isImage } from "../../image-types.ts";
 import type { ThreadId } from "../../ids.ts";
-import type { ClaudeConversation, ClaudeEntry, PromptSource, TranscriptImage } from "../claude-transcript.ts";
+import type { WorkerConversation, WorkerEntry, PromptSource, TranscriptImage } from "../claude-transcript.ts";
 import type { Sender } from "../agent-protocol.ts";
 import type { PromptSenders } from "../inbox.ts";
 import { partHash } from "../conversation-view.ts";
@@ -25,7 +25,7 @@ import { pylonRoutes, type ImageSource } from "../../contract/pylon.ts";
 export type Item =
   | { kind: "user"; text: string; queued: string | null; at: number; from: PromptFrom; images?: readonly Shot[] }
   | { kind: "agent"; text: string; streaming: boolean; at: number; images?: readonly Shot[] }
-  | { kind: "tool"; call: { id: string; name: string; arguments: Readonly<Record<string, unknown>> }; result: ToolResult; ms: number | null; task?: Pick<Extract<ClaudeEntry, { kind: "task" }>, "status" | "summary" | "result">; images?: readonly Shot[] }
+  | { kind: "tool"; call: { id: string; name: string; arguments: Readonly<Record<string, unknown>> }; result: ToolResult; ms: number | null; task?: Pick<Extract<WorkerEntry, { kind: "task" }>, "status" | "summary" | "result">; images?: readonly Shot[] }
   /** A Claude worker's AskUserQuestion call, with its question while one was asked for it. */
   | { kind: "ask"; id: string; questions: readonly AskedQuestion[]; result: ToolResult; question: Question | null }
   | { kind: "notice"; text: string; tone: Tone }
@@ -167,7 +167,7 @@ export function conversationItems(view: ConversationView, thread: ThreadId): Ite
  * worker's rows show the images its text and calls name. A message the worker queued and has not taken shows queued
  * at the end. A pull request shows once.
  */
-export function claudeItems({ entries, working }: ClaudeConversation, questions: readonly Question[], thread: ThreadId, senderOf: PromptSenders, worker: ShownWorker): Item[] {
+export function claudeItems({ entries, working }: WorkerConversation, questions: readonly Question[], thread: ThreadId, senderOf: PromptSenders, worker: ShownWorker): Item[] {
   const from = (text: string | null | undefined): PromptFrom => (text == null ? null : senderOf(text)) ?? "person";
   const items: Item[] = [];
   const tools = new Map<string, ToolItem>();

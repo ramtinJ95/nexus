@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { maxRecordBytes, type ClaudeConversation } from "./claude-transcript.ts";
+import { maxRecordBytes, type WorkerConversation } from "./claude-transcript.ts";
 import { claudeProjects, claudeTurn } from "../../images/pylon/nexus-contract.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import type { ThreadRow } from "./wire.ts";
 import type { Thread } from "./thread-store.ts";
 import { processStream } from "../process-stream.ts";
 import { stoppedPylon, testObservation, until } from "../test-support/kit.ts";
-import type { CommandResult, InterruptClaudeOutcome, PylonCommand } from "../protocol/commands.ts";
+import type { CommandResult, InterruptWorkerOutcome, PylonCommand } from "../protocol/commands.ts";
 import { operator, solo } from "./people.ts";
 import { node, claudeSession, fixture, withThread, localCheckout, pngBytes, withClaude, sent, testApi, seedApi, project, operatorModels } from "../test-support/api-kit.ts";
 import { checkStart } from "./threads.ts";
@@ -48,7 +48,7 @@ test("a Claude worker start stores its first prompt without starting a harness c
   assert.equal(started.status, 201);
   assert.equal(started.body.conversationId, null);
   assert.deepEqual(s.registry.threads.claudeWorker(started.body.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "fix the bug", state: "pending", session: null });
-  assert.equal((await s.call("GET", `/v1/threads/${started.body.id}`)).body.claudeWorker.state, "pending");
+  assert.equal((await s.call("GET", `/v1/threads/${started.body.id}`)).body.worker.state, "pending");
   const brief = "fix the bug:\n\t- keep \"quotes\", `ticks` and $HOME\n\nthen test";
   const multiLine = await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: brief });
   assert.equal(s.registry.threads.claudeWorker(multiLine.body.id)!.prompt, brief);
@@ -57,9 +57,9 @@ test("a Claude worker start stores its first prompt without starting a harness c
 
 test("a configured Claude first-prompt prefix is put in front of non-reviewer prompts unless already present", async (t) => {
   const s = await withThread(t);
-  const synced = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" });
+  const synced = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } });
   assert.equal(synced.status, 200, JSON.stringify(synced.body));
-  assert.equal(synced.body.claudePromptPrefix, "/work-mode");
+  assert.deepEqual(synced.body.promptPrefix, { "claude-code": "/work-mode" });
 
   const plain = await s.call("POST", "/v1/threads", { project: "acme", title: "Prefixed", claude: "fix the bug" });
   assert.equal(plain.status, 201);
@@ -80,7 +80,7 @@ test("a configured Claude first-prompt prefix is put in front of non-reviewer pr
   const reviewer = await s.startThread({ request: { project: "acme", title: "Review #1", claude: "Review this diff" }, caller: "nexus-review", owner: operator, role: "reviewer" });
   assert.equal(s.registry.threads.claudeWorker(reviewer.id)!.prompt, "Review this diff", "a reviewer prompt never gets the prefix");
 
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: null })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: null })).status, 200);
   const cleared = await s.call("POST", "/v1/threads", { project: "acme", title: "Cleared", claude: "fix the bug" });
   assert.equal(s.registry.threads.claudeWorker(cleared.body.id)!.prompt, "fix the bug");
 });
@@ -116,8 +116,8 @@ test("a Claude worker's pasted image is served from its transcript while the pyl
     message: { role: "user", content: [{ type: "text", text: "What is wrong here?" }, { type: "image", source: { type: "base64", media_type: "image/png", data: pngBytes.toString("base64") } }] },
   });
   await writeFile(s.transcript, `${fixture[0]}${record}\n`);
-  const view = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as ClaudeConversation;
-  const prompt = view.entries.find((e) => e.kind === "prompt" && e.text === "What is wrong here?") as Extract<ClaudeConversation["entries"][number], { kind: "prompt" }>;
+  const view = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation;
+  const prompt = view.entries.find((e) => e.kind === "prompt" && e.text === "What is wrong here?") as Extract<WorkerConversation["entries"][number], { kind: "prompt" }>;
   const [place] = prompt.images!;
   const query = (p: typeof place) => `/v1/threads/${s.thread.id}/image?source=transcript&offset=${p!.offset}&bytes=${p!.bytes}&sha256=${p!.sha256}&index=${p!.index}`;
   const active = s.registry.threads.thread(s.thread.id)!.lastHumanActivityAt;
@@ -167,18 +167,18 @@ test("a Claude worker thread's latest turn is the one its newest turn-started na
 
 test("a Claude worker thread's message is typed into its session exactly, in either mode, and never reaches the harness", async (t) => {
   const s = await withClaude(t);
-  s.probeAnswers(async (command) => command.kind === "send-claude" ? sent("sent") : assert.fail(`unexpected ${command.kind}`));
+  s.probeAnswers(async (command) => command.kind === "send-worker" ? sent("sent") : assert.fail(`unexpected ${command.kind}`));
   s.calls.length = 0;
   s.woken.length = 0;
   const before = Date.now();
   const send = (body: unknown) => s.call("POST", `/v1/threads/${s.thread.id}/messages`, body);
   const text = `Fix the "cart" total:\n  run \`npm test\` with $HOME and $(whoami) as typed\n\nthen say 'done' !`;
 
-  assert.deepEqual(await send({ text, requestId: "msg:1" }), { status: 202, body: { claude: { session: claudeSession, outcome: "sent", resumed: false } } });
+  assert.deepEqual(await send({ text, requestId: "msg:1" }), { status: 202, body: { worker: { session: claudeSession, outcome: "sent", resumed: false } } });
   assert.equal((await send({ text: "now", requestId: "msg:2", mode: "steer" })).status, 202);
   assert.equal((await send({ text: "later", requestId: "msg:3", mode: "followUp" })).status, 202);
   assert.equal((await send({ text: " one\r\ntwo\rthree\r\n", requestId: "msg:4" })).status, 202);
-  const typed = (text: string, requestId: string) => [s.thread.pylonId, { kind: "send-claude", session: claudeSession, text, requestId, model: "claude-opus-5-5" }];
+  const typed = (text: string, requestId: string) => [s.thread.pylonId, { kind: "send-worker", session: claudeSession, text, requestId, model: "claude-opus-5-5" }];
   assert.deepEqual(s.commands, [typed(text, "msg:1"), typed("now", "msg:2"), typed("later", "msg:3"), typed("one\ntwo\nthree", "msg:4")], "the text exactly, line ends made newlines, in both modes");
   assert.deepEqual(s.calls.filter(([call]) => call === "send"), [], "the harness is sent none of them");
   assert.ok(s.registry.threads.thread(s.thread.id)!.lastHumanActivityAt >= before, "a message is human activity");
@@ -201,7 +201,7 @@ test("a Claude worker's message is typed once per request ID, a send that typed 
   let answer = async (): Promise<CommandResult> => sent("queued", true);
   s.probeAnswers(() => answer());
   const send = (requestId: string) => s.call("POST", `/v1/threads/${s.thread.id}/messages`, { text: "run it", requestId });
-  const queued = { status: 202, body: { claude: { session: claudeSession, outcome: "queued", resumed: true } } };
+  const queued = { status: 202, body: { worker: { session: claudeSession, outcome: "queued", resumed: true } } };
   assert.deepEqual(await send("msg:1"), queued);
   assert.deepEqual(await send("msg:1"), queued, "a resend answers what the send did");
   assert.equal(s.commands.length, 1, "and types nothing");
@@ -228,11 +228,11 @@ test("a Claude worker's message is typed once per request ID, a send that typed 
 
   answer = async () => { throw new Error("typing into Claude's terminal t1 failed, so part of the message may sit unsent in its prompt"); };
   assert.equal((await send("msg:3")).status, 500);
-  answer = async () => ({ kind: "send-claude-outcome", send: "failed" });
+  answer = async () => ({ kind: "send-worker-outcome", send: "failed" });
   const again = await send("msg:3");
   assert.equal(again.status, 422);
   assert.match(again.body.error, /Check the conversation before sending it again under a new request ID/);
-  assert.deepEqual(s.commands.slice(6).map(([, command]) => command.kind), ["send-claude", "send-claude-outcome"], "a send that may have typed part of the message is asked after, not typed again");
+  assert.deepEqual(s.commands.slice(6).map(([, command]) => command.kind), ["send-worker", "send-worker-outcome"], "a send that may have typed part of the message is asked after, not typed again");
 });
 
 test("a Claude worker's message whose probe wait ran out is typed once, and a resend under its request ID answers what became of it", async (t) => {
@@ -244,22 +244,22 @@ test("a Claude worker's message whose probe wait ran out is typed once, and a re
   assert.equal(slow.status, 503);
   assert.match(slow.body.error, /no answer within 90000 ms. The message may still reach Claude, as one queued in the pylon behind an earlier send does, and reaches it at most once. Send it again under request ID msg:1 to learn what became of it/);
 
-  answer = async (command) => command.kind === "send-claude-outcome" ? { kind: "send-claude-outcome", send: { outcome: "queued", terminal: "t1", resumed: false } } : assert.fail(`${command.kind} would type it again`);
-  const queued = { status: 202, body: { claude: { session: claudeSession, outcome: "queued", resumed: false } } };
+  answer = async (command) => command.kind === "send-worker-outcome" ? { kind: "send-worker-outcome", send: { outcome: "queued", terminal: "t1", resumed: false } } : assert.fail(`${command.kind} would type it again`);
+  const queued = { status: 202, body: { worker: { session: claudeSession, outcome: "queued", resumed: false } } };
   assert.deepEqual(await send("msg:1"), queued, "the resend answers how Claude took the first");
   assert.deepEqual(await send("msg:1"), queued);
   assert.deepEqual(s.commands.map(([, command]) => command), [
-    { kind: "send-claude", session: claudeSession, text: "run it", requestId: "msg:1", model: "claude-opus-5-5" },
-    { kind: "send-claude-outcome", requestId: "msg:1" },
+    { kind: "send-worker", session: claudeSession, text: "run it", requestId: "msg:1", model: "claude-opus-5-5" },
+    { kind: "send-worker-outcome", requestId: "msg:1" },
   ], "the probe was asked about it once, and the message typed once");
 
-  answer = async (command) => { if (command.kind === "send-claude") throw Object.assign(new Error(`${node}: no answer within 90000 ms`), { code: "unreachable" }); return { kind: "send-claude-outcome", send: { outcome: "blocked", terminal: "t1", resumed: false } }; };
+  answer = async (command) => { if (command.kind === "send-worker") throw Object.assign(new Error(`${node}: no answer within 90000 ms`), { code: "unreachable" }); return { kind: "send-worker-outcome", send: { outcome: "blocked", terminal: "t1", resumed: false } }; };
   assert.equal((await send("msg:2")).status, 503);
   assert.equal((await send("msg:2")).status, 409, "the first send typed nothing after all");
   answer = async () => sent("sent");
   assert.equal((await send("msg:2")).status, 202, "so its request ID is typed when sent again");
 
-  for (const [requestId, earlier] of [["msg:3", async () => ({ kind: "send-claude-outcome", send: "unknown" }) as CommandResult], ["msg:4", async () => { throw new Error(`${node}: POST /v1/pylons/x/commands: HTTP 400: unknown command kind "send-claude-outcome"`); }]] as const) {
+  for (const [requestId, earlier] of [["msg:3", async () => ({ kind: "send-worker-outcome", send: "unknown" }) as CommandResult], ["msg:4", async () => { throw new Error(`${node}: POST /v1/pylons/x/commands: HTTP 400: unknown command kind "send-worker-outcome"`); }]] as const) {
     answer = async () => { throw Object.assign(new Error(`${node}: no answer within 90000 ms`), { code: "unreachable" }); };
     assert.equal((await send(requestId)).status, 503);
     answer = earlier;
@@ -284,11 +284,11 @@ test("a resend while its first send is still asked waits for it, so a late answe
   const again = send();
   await sleep(100);
   answers[1]!.resolve(sent("queued"));
-  const queued = { status: 202, body: { claude: { session: claudeSession, outcome: "queued", resumed: false } } };
+  const queued = { status: 202, body: { worker: { session: claudeSession, outcome: "queued", resumed: false } } };
   assert.deepEqual(await resend, queued, "the resend typed the message itself, as the first typed nothing");
   assert.deepEqual(await again, queued, "and a resend while it was typing answers what it did");
   assert.deepEqual(await send(), queued);
-  assert.deepEqual(s.commands.map(([, command]) => command.kind), ["send-claude", "send-claude"], "the message was typed by one send only");
+  assert.deepEqual(s.commands.map(([, command]) => command.kind), ["send-worker", "send-worker"], "the message was typed by one send only");
 });
 
 test("a Claude worker thread takes no messages while archived, deleted or before its session starts, and asks no probe", async (t) => {
@@ -309,14 +309,14 @@ test("a Claude worker thread takes no messages while archived, deleted or before
 
 test("a Claude worker thread's abort presses Esc in its session's terminal through the probe, and says why when nothing was pressed", async (t) => {
   const s = await withClaude(t);
-  let outcome: InterruptClaudeOutcome = "interrupted";
-  s.probeAnswers(async (command) => command.kind === "interrupt-claude" ? { kind: "interrupt-claude", outcome } : assert.fail(`unexpected ${command.kind}`));
+  let outcome: InterruptWorkerOutcome = "interrupted";
+  s.probeAnswers(async (command) => command.kind === "interrupt-worker" ? { kind: "interrupt-worker", outcome } : assert.fail(`unexpected ${command.kind}`));
   const abort = () => s.call("POST", `/v1/threads/${s.thread.id}/abort`);
   assert.equal((await abort()).status, 204);
-  assert.deepEqual(s.commands, [[s.thread.pylonId, { kind: "interrupt-claude", session: claudeSession }]]);
+  assert.deepEqual(s.commands, [[s.thread.pylonId, { kind: "interrupt-worker", session: claudeSession }]]);
   assert.deepEqual(s.calls.filter(([call]) => call === "abort"), [], "the harness aborts nothing");
 
-  const refusals: [InterruptClaudeOutcome, RegExp][] = [
+  const refusals: [InterruptWorkerOutcome, RegExp][] = [
     ["blocked", new RegExp(`waits at a prompt in its terminal, which Esc would cancel, so nothing was pressed.*nexus attach ${s.thread.id}`)],
     ["idle", /not working, so there is no turn to interrupt/],
     ["unknown", /cannot tell yet/],
@@ -351,7 +351,7 @@ test("a Claude worker stopped on its usage limit lists as limited, with the stop
   const s = await withClaude(t);
   await writeFile(s.transcript, `${fixture[0]}${usageLimitRecord}`);
   const stop = { stoppedAt: Date.parse("2026-10-26T05:34:18.605Z"), resetsAt: 1792996200000 };
-  assert.deepEqual(((await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as ClaudeConversation).usageLimit, stop);
+  assert.deepEqual(((await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation).usageLimit, stop);
   const row = ((await s.call("GET", "/v1/threads")).body as ThreadRow[]).find((r) => r.id === s.thread.id)!;
   assert.equal(row.attention, "limited");
   assert.deepEqual(row.usageLimit, stop);
@@ -362,8 +362,8 @@ test("a Claude worker thread's conversation is its transcript, read from the run
   await writeFile(s.transcript, fixture.slice(0, 30).join(""));
   const reply = await s.call("GET", `/v1/threads/${s.thread.id}/conversation`);
   assert.equal(reply.status, 200);
-  const first = reply.body as ClaudeConversation;
-  assert.deepEqual({ ...first, entries: [], readAt: null }, { kind: "claude", session: claudeSession, entries: [], dropped: 0, readAt: null, working: false, usageLimit: null });
+  const first = reply.body as WorkerConversation;
+  assert.deepEqual({ ...first, entries: [], readAt: null }, { kind: "worker", session: claudeSession, entries: [], dropped: 0, readAt: null, working: false, usageLimit: null });
   assert.ok(first.readAt !== null && first.readAt >= Date.now() - 10_000);
   const prompt = first.entries[0]!;
   assert.ok(prompt.kind === "prompt" && prompt.from === "person" && prompt.text.startsWith("Do these steps one at a time"), JSON.stringify(prompt));
@@ -377,7 +377,7 @@ test("a Claude worker thread's conversation is its transcript, read from the run
   assert.equal(s.streams.length, reads + 1);
 
   observePaused(s);
-  const paused = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as ClaudeConversation;
+  const paused = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation;
   assert.equal(s.streams.length, reads + 1, "a paused pylon is not read");
   assert.ok(paused.entries.length > first.entries.length);
   assert.deepEqual(paused.entries.slice(0, first.entries.length), first.entries, "a read only appends");
@@ -588,8 +588,8 @@ test("two page streams of one Claude worker render each new view once between th
 test("a Claude worker's transcript streams to the CLI as its entries whole, then each read's new entries and the turn's start and end", async (t) => {
   const s = await withClaude(t);
   await writeFile(s.transcript, fixture.slice(0, 22).join(""));
-  const whole = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as ClaudeConversation;
-  const stream = s.events(`/v1/threads/${s.thread.id}/claude/events`);
+  const whole = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation;
+  const stream = s.events(`/v1/threads/${s.thread.id}/worker/events`);
   t.after(() => stream.close());
   assert.deepEqual(await stream.next(), { reset: true, session: claudeSession, entries: whole.entries, dropped: 0, working: false });
 
@@ -606,18 +606,18 @@ test("a Claude worker's transcript streams to the CLI as its entries whole, then
   }
   report("session.turn-ended");
   for (let frame = await stream.next(); frame.working; frame = await stream.next()) appended.push(...frame.entries);
-  const after = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as ClaudeConversation;
+  const after = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation;
   assert.deepEqual([...whole.entries, ...appended], after.entries, "the frames add up to the transcript, each entry once");
 
   await writeFile(s.transcript, fixture.slice(0, 3).join(""));
   report("session.turn-ended");
   const replaced = await stream.next();
   assert.equal(replaced.reset, true, "a replaced transcript starts over");
-  assert.deepEqual(replaced.entries, ((await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as ClaudeConversation).entries);
+  assert.deepEqual(replaced.entries, ((await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation).entries);
 
   const harness = await s.call("GET", `/v1/threads/${s.thread.id}/events`);
   assert.equal(harness.status, 409, "a Claude worker has no harness conversation to stream");
-  const other = await s.call("GET", `/v1/threads/${(await s.call("POST", "/v1/threads", { project: "acme", title: "Agent" })).body.id}/claude/events`);
+  const other = await s.call("GET", `/v1/threads/${(await s.call("POST", "/v1/threads", { project: "acme", title: "Agent" })).body.id}/worker/events`);
   assert.deepEqual(other.status, 409);
   assert.match(other.body.error, /has no Claude worker/);
 });

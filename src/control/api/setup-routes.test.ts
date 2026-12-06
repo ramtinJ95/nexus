@@ -106,10 +106,10 @@ test("no node, pylon or the control plane reaches a setup, and a solo install st
   assert.deepEqual((await solo.call("GET", "/v1/own/setup?skills=by-harness")).body, { person: "operator", files: [], leftOut: [], bundle: null });
   const put = await solo.call("PUT", "/v1/own/setup/bundle", bundle);
   assert.equal(put.status, 200, JSON.stringify(put.body));
-  const synced = await solo.call("PUT", "/v1/own/setup", { ...sync, bundle: refOf(put.body.id), claudePromptPrefix: "/work-mode" });
+  const synced = await solo.call("PUT", "/v1/own/setup", { ...sync, bundle: refOf(put.body.id), promptPrefix: { "claude-code": "/work-mode" } });
   assert.equal(synced.status, 200, JSON.stringify(synced.body));
   assert.equal(synced.body.person, "operator");
-  assert.equal(synced.body.claudePromptPrefix, "/work-mode");
+  assert.deepEqual(synced.body.promptPrefix, { "claude-code": "/work-mode" });
   assert.deepEqual(synced.body.bundle, { ...refOf(put.body.id), bytes: put.body.bytes });
   assert.equal((await solo.call("GET", "/v1/people/operator/setup?skills=by-harness")).status, 200);
   const other = await solo.call("GET", `/v1/people/${encodeURIComponent(alice)}/setup?skills=by-harness`);
@@ -121,25 +121,25 @@ test("no node, pylon or the control plane reaches a setup, and a solo install st
   }
 });
 
-test("claudePromptPrefix is validated on sync, preserved when omitted by an older CLI, and cleared only on explicit null", async (t) => {
+test("promptPrefix is validated on sync, preserved when omitted by an older CLI, and cleared only on explicit null", async (t) => {
   const s = await shared(t);
   for (const bad of ["", " /work-mode", "/work-mode ", "/work\nmode", `ghp_${"a".repeat(36)}`]) {
-    const r = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: bad });
+    const r = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: bad });
     assert.equal(r.status, 400, JSON.stringify({ bad, body: r.body }));
   }
-  const set = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" });
+  const set = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } });
   assert.equal(set.status, 200);
-  assert.equal(set.body.claudePromptPrefix, "/work-mode");
-  assert.equal((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.claudePromptPrefix, "/work-mode");
-  // An older CLI omits claudePromptPrefix from the PUT body; the server keeps the stored prefix.
+  assert.deepEqual(set.body.promptPrefix, { "claude-code": "/work-mode" });
+  assert.deepEqual((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.promptPrefix, { "claude-code": "/work-mode" });
+  // An older CLI omits promptPrefix from the PUT body; the server keeps the stored prefix.
   const olderCli = await s.call("PUT", "/v1/own/setup", sync);
   assert.equal(olderCli.status, 200);
-  assert.equal(olderCli.body.claudePromptPrefix, "/work-mode");
-  assert.equal((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.claudePromptPrefix, "/work-mode");
-  const cleared = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: null });
+  assert.deepEqual(olderCli.body.promptPrefix, { "claude-code": "/work-mode" });
+  assert.deepEqual((await s.call("GET", "/v1/own/setup?skills=by-harness")).body.promptPrefix, { "claude-code": "/work-mode" });
+  const cleared = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: null });
   assert.equal(cleared.status, 200);
-  assert.equal("claudePromptPrefix" in cleared.body, false);
-  assert.equal("claudePromptPrefix" in (await s.call("GET", "/v1/own/setup?skills=by-harness")).body, false);
+  assert.equal("promptPrefix" in cleared.body, false);
+  assert.equal("promptPrefix" in (await s.call("GET", "/v1/own/setup?skills=by-harness")).body, false);
 });
 
 test("a bundle is stored gzipped under its person by its ID, and a sync names it, so the person and an admin see its plugins and skills and never a file", async (t) => {

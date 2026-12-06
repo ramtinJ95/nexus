@@ -36,7 +36,7 @@ function legacyHoldCode(text: string): HoldCode {
   const rules: readonly [HoldCode, (t: string) => boolean][] = [
     ["check-changed", (t) => t === "The pull request changes .nexus/check, the check this policy relies on."],
     ["verify-changed", (t) => t === "The pull request changes .nexus/verify, the live check this policy relies on."],
-    ["claude-approved", (t) => t.startsWith("A Claude reviewer approved it.")],
+    ["worker-approved", (t) => t.startsWith("A Claude reviewer approved it.")],
     ["open-findings", (t) => t.startsWith("Findings P0 to P2 are open")],
     ["not-approved", (t) => t.startsWith("The reviewer has not approved")],
     ["unanswered", (t) => t.startsWith("The builder neither fixed nor rejected")],
@@ -64,7 +64,7 @@ const holdTexts = [
   `The pull request's head moved to ${"2".repeat(40)} after this review was held.`, "The deploy failed.", "Always needs the person: anything irreversible, in words an older control plane used.",
 ];
 const severity = { token: "x", verdict: "changes", findings: [{ id: "F1", severity: "serious", where: "src/cache.ts:1", summary: "The cache never expires" }, { id: "M1", severity: "minor", summary: "Name the constant" }], reserved: [], notCheckedLive: null };
-const second: SecondReviewer = { kind: "claude", rule: "the project gives every pull request one", thread: "th-second" as ThreadId, model: "gpt-6-astra", expect: "rv-1:s", asked: "", since: 0, nudges: 0, outbox: null };
+const second: SecondReviewer = { kind: "worker", rule: "the project gives every pull request one", thread: "th-second" as ThreadId, model: "gpt-6-astra", expect: "rv-1:s", asked: "", since: 0, nudges: 0, outbox: null };
 const { asked: _, auto: __, ...unasked } = testReview();
 
 /** Every shape a stored review takes: each phase as this code saves it, and each older shape a shim reads. */

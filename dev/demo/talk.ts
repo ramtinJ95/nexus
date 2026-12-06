@@ -1,6 +1,6 @@
 /** What the demo's threads say: harness conversations as pi-ai messages, and Claude worker transcripts as entries. */
 import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
-import type { ClaudeEntry } from "../../src/control/claude-transcript.ts";
+import type { WorkerEntry } from "../../src/control/claude-transcript.ts";
 
 const minute = 60_000;
 
@@ -37,13 +37,13 @@ export function harnessTalk(start: number, model = "gpt-6-astra") {
 /** Builds a Claude worker's transcript forward in time from `start`. */
 export function claudeTalk(start: number) {
   let at = start;
-  const entries: ClaudeEntry[] = [];
+  const entries: WorkerEntry[] = [];
   let calls = 0;
   const step = (ms: number) => (at += ms);
   const t = {
     entries,
     get at() { return at; },
-    prompt(text: string, from: "person" | "nexus" = "person") { entries.push({ kind: "prompt", at: step(2 * minute), text, from } as ClaudeEntry); return t; },
+    prompt(text: string, from: "person" | "nexus" = "person") { entries.push({ kind: "prompt", at: step(2 * minute), text, from } as WorkerEntry); return t; },
     reply(text: string) { entries.push({ kind: "reply", at: step(30_000), text }); return t; },
     tool(name: string, input: Record<string, unknown>, output: string, isError = false) {
       const id = `toolu_${String(++calls).padStart(4, "0")}`;

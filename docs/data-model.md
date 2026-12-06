@@ -14,7 +14,7 @@ The control plane writes every record. Probes send facts in observations, and th
 | Template | `templates` | [`TemplateRecord`](../src/control/templates.ts) | Thread starts, which record a build, and the results of its `build-template` job |
 | Thread | `threads` | [`Thread`](../src/control/thread-store.ts) | You, and the harness. [Retention](#retention) deletes an archived thread idle for 7 days and purges a deleted one 7 days later |
 | Queued thread | `queued_threads` | [`QueuedThread`](../src/contract/threads.ts) | `nexus start --after`, until the thread starts. [Queued thread records](#queued-thread-records) describes it |
-| Claude transcript | `claude_transcripts` and `claude_entries` |  | Reads of the Claude worker's transcript in the pylon |
+| Claude transcript | `worker_transcripts` and `worker_entries` |  | Reads of the Claude worker's transcript in the pylon |
 | Pylon | `pylons` | [`StoredPylon`](../src/control/thread-store.ts) | Thread start |
 | Session | `sessions` | [`Session`](../src/control/thread-store.ts) | Observations. Terminals opened by hand, such as in herdr-app, are adopted. A paused pylon's sessions keep their records |
 | Preview | `previews` | [`Preview`](../src/control/thread-store.ts) | The control plane allocates the port, never one its node's probe still routes. Observations list it once its node has published it and warmed its URL |
@@ -30,7 +30,7 @@ Four settings sit beside the records. `current` is the image every new pylon use
 ## Field values
 
 - A pylon `id` is `pylon-<thread id>`, at most 40 characters.
-- A thread's agent is a harness conversation, a Claude worker, or none, as a check thread has. The registry stores no kind: a harness thread has a `conversationId`, a Claude worker thread has a row in `claude_workers`, and a start gives a thread one or the other, never both. `registry.threads.agent` derives the kind from those two facts and is the only code that reads them for it. The API, the dashboard, the inbox and the review loop take what each kind does from it, through `src/control/thread-agent.ts`. The wire still carries each kind's own shapes: `conversationId`, `ThreadDetail.claudeWorker`, a `ConversationView` or a `ClaudeConversation`, and `/events` or `/claude/events`.
+- A thread's agent is a harness conversation, a Claude worker, or none, as a check thread has. The registry stores no kind: a harness thread has a `conversationId`, a Claude worker thread has a row in `workers`, and a start gives a thread one or the other, never both. `registry.threads.agent` derives the kind from those two facts and is the only code that reads them for it. The API, the dashboard, the inbox and the review loop take what each kind does from it, through `src/control/thread-agent.ts`. The wire still carries each kind's own shapes: `conversationId`, `ThreadDetail.worker`, a `ConversationView` or a `WorkerConversation`, and `/events` or `/worker/events`.
 - `Node.name` is the node's tailnet machine name: lowercase letters, digits and hyphens, starting with a letter or digit, at most 63 characters, and never `auto`. `control.json` and each node's `probe.json` take a name by the same rule.
 - `Node.tailnetNodeId` is Tailscale's stable node ID. Probes compare callers against it.
 - `Node.state` is `online` or `offline`. A node that is asleep or powered off is `offline`. That is not an error.
@@ -72,7 +72,7 @@ The probe reads only running pylons, at most once a minute per boot across snaps
 
 The registry stores each thread's nullable `seenAt` and `lastReplyAt` as Unix milliseconds, added by migration. A turn ending records `lastReplyAt`; streaming and parked tasks do not. A turn ending is no reply while the thread's Claude worker's own session still has a turn, or waits on a dialog, so another session in the pylon that finishes, such as a pi session beside the builder, never makes the thread's attention `reply` while the builder works. Any other session's turn end is a reply, so a new session Claude starts in the worker's terminal after `/clear`, or one a person runs by hand after a failed launch, still replies. Old rows start with null timestamps. If recovery finds a previously running turn ended, its reply is dated at recovery.
 
-The registry derives `attention` in order: failed pylon or Claude worker, unless the thread is archived, `decision` (the thread's review ended for the person, as [review records](#review-records) say, or one of its questions is open, as [question records](#question-records) say, or the builder stopped short of a pull request after two nudges, as [nudge records](#nudge-records) say), `died` (the Claude worker's latest turn died and Nexus does not resume it, as its `claude_workers.resume` says), parked tasks, `limited` (the Claude worker's session stopped on its usage limit, as [Claude worker conversations](#claude-worker-conversations) say), `boot-held` (the planner has held the pylon's boot or wake for a minute, for a held secret its node's probe has not been handed or for memory its node does not have; the hold is kept in the control plane's memory, not in the registry, and the first pass after a restart finds it again), unread reply (`lastReplyAt > seenAt`, with null seen treated as unread), running harness or session turn, waiting session, then null. Parked tasks are tracked for every conversation at harness recovery, independently of client watches, and the harness reports each change to the registry's parked flag. Deleting a thread clears its flag, because the delete aborts its run, and opening the registry clears it for threads deleted before that. The registry recomputes attention whenever one of its inputs changes, stores it, and appends `attention.changed` when it differs, and opening the registry recomputes every thread's. Both the thread list and detail report the stored value and both timestamps, so they match the thread's latest `attention.changed` event.
+The registry derives `attention` in order: failed pylon or Claude worker, unless the thread is archived, `decision` (the thread's review ended for the person, as [review records](#review-records) say, or one of its questions is open, as [question records](#question-records) say, or the builder stopped short of a pull request after two nudges, as [nudge records](#nudge-records) say), `died` (the Claude worker's latest turn died and Nexus does not resume it, as its `workers.resume` says), parked tasks, `limited` (the Claude worker's session stopped on its usage limit, as [Claude worker conversations](#claude-worker-conversations) say), `boot-held` (the planner has held the pylon's boot or wake for a minute, for a held secret its node's probe has not been handed or for memory its node does not have; the hold is kept in the control plane's memory, not in the registry, and the first pass after a restart finds it again), unread reply (`lastReplyAt > seenAt`, with null seen treated as unread), running harness or session turn, waiting session, then null. Parked tasks are tracked for every conversation at harness recovery, independently of client watches, and the harness reports each change to the registry's parked flag. Deleting a thread clears its flag, because the delete aborts its run, and opening the registry clears it for threads deleted before that. The registry recomputes attention whenever one of its inputs changes, stores it, and appends `attention.changed` when it differs, and opening the registry recomputes every thread's. Both the thread list and detail report the stored value and both timestamps, so they match the thread's latest `attention.changed` event.
 
 Each recorded reply timestamp is strictly greater than the preceding reply and seen marker, nudged forward by a millisecond if needed, so reply identities and unread ordering survive same-millisecond events and clock corrections.
 
@@ -90,7 +90,7 @@ The desired phase is `running`, `reading`, `paused`, or `deleted`. It follows th
 | `archived` | `deleted` once the thread has been archived `archivedDiskMs` (24 hours), its usage is settled (`Thread.usageSettledAt`) and the newest verified backup began after that (`Thread.backedUpAt`), as `diskKept` in `src/control/reconcile.ts` says. Before then `reading` while the usage backfill or the archive's settle reads its pylon (`Thread.readingUsage`), and `paused` otherwise, at once. [Retention](#retention) deletes the thread after 7 days with no activity, so its pylon goes then, whatever its usage |
 | `deleted` | `deleted`, until [retention](#retention) purges the thread, once its pylon is gone |
 
-A message, an attached terminal, a dashboard visit or a preview hit counts as human activity, so each one wakes a paused pylon. A prompt submitted in any Claude Code session in a running pylon counts too, at the time its UserPromptSubmit hook stamped it, or now if the pylon's clock stamped it later, unless Nexus typed that text into the thread's Claude worker or launched the worker with it. The hook's `session.turn-started` carries `promptSha256`, the SHA-256 of the prompt without the `<pasted_content>` tags Claude Code wraps a pasted one in, and the control plane compares it with the hashes in `claude_senders` and the hash of `claude_workers.prompt`, per thread, not per session. A prompt no one typed gets no hash, so it counts for nobody: one that opens with an envelope Claude Code or Herdr Core wraps it in, as `<task-notification>` for a background task that finished, `<cross-session-message>` for another session's message and `<hc>` for Herdr Core's note or another terminal's `hc send` (`typedPrompt` in images/pylon/nexus-contract.ts). The person's dashboard message is typed by Nexus, so it counts when it is sent, not again at its turn. An image from before the hash sends none, so its prompts count for nobody. `nexus exec` is not human activity.
+A message, an attached terminal, a dashboard visit or a preview hit counts as human activity, so each one wakes a paused pylon. A prompt submitted in any Claude Code session in a running pylon counts too, at the time its UserPromptSubmit hook stamped it, or now if the pylon's clock stamped it later, unless Nexus typed that text into the thread's Claude worker or launched the worker with it. The hook's `session.turn-started` carries `promptSha256`, the SHA-256 of the prompt without the `<pasted_content>` tags Claude Code wraps a pasted one in, and the control plane compares it with the hashes in `worker_senders` and the hash of `workers.prompt`, per thread, not per session. A prompt no one typed gets no hash, so it counts for nobody: one that opens with an envelope Claude Code or Herdr Core wraps it in, as `<task-notification>` for a background task that finished, `<cross-session-message>` for another session's message and `<hc>` for Herdr Core's note or another terminal's `hc send` (`typedPrompt` in images/pylon/nexus-contract.ts). The person's dashboard message is typed by Nexus, so it counts when it is sent, not again at its turn. An image from before the hash sends none, so its prompts count for nobody. `nexus exec` is not human activity.
 
 `thread_archives` holds when each archived thread was archived (`Thread.archivedAt`). Archiving an archived thread again keeps the first time and its settle, and any other status removes the row, so the next archive counts from zero and is read again. The row also holds the archive's settle: `usage_settled_at`, when a read of the pylon's disk after its pause reached the end of every transcript (`Thread.usageSettledAt`), and `settle_failures`, `settle_failure` and `settle_failed_at`, how many settles failed in a row since, the last one's first line and when (`Thread.settleFailure`). A settle that reads the disk clears the failures, and a settled archive stays settled. The table's check holds the three failure columns together and allows no failure on a settled archive. `usage_unread` is why the archive's usage cannot be read (`Thread.usageUnread`), as of a failed pylon, whose disk then goes at its 24 hours without it, and the check allows it only on an archive neither settled nor failing. The `backed-up-at` setting holds when the newest verified backup began (`Thread.backedUpAt`, on archived threads only), which the control plane reads from the backup unit's status file every minute and never moves back. The migration that added the settle left every archive before it unsettled, so no disk goes until a settle reads it, and an archive whose node no longer has its pylon is settled at once, since it has no disk to lose. A deleted disk deletes only the pylon: the thread stays `archived`. Only this delete, the end of the archive's settle, sends a `delete` for a thread that is not deleted, and it records the pylon in `disk_cleanups` (`pylon`, `thread`, `requested_at`) in the save before that `delete` goes out, while the node still reports the pylon. Once the node reports it absent, one transaction resets the thread's Claude transcript read to the start while keeping the stored entries, so the fresh session's transcript appends after them, clears the pylon's failure and failed attempts, so an unarchive boots it fresh, and removes the row. This rests on the node's report of the disk, not on the job's result, which the probe forgets after 10 minutes or a restart. An unarchive before the delete ran keeps the row until the node reports the pylon running from a boot after the row's `requested_at` (`bootedAt`, the node's clock, against the control plane's), with no delete in flight, which proves the old disk booted. Then the row goes and nothing else changes. A listing alone keeps the row, even a `running` one, since it may predate a delete the probe has since forgotten. A pylon that kept running from before the request, as when its delete was refused, keeps the row until its next absence finishes it or a thread delete removes it. A thread delete removes the row with everything else it clears. A failed pylon whose disk the archive's settle did not delete, such as one its node already had no disk for, keeps its failure. The migration that made the table stamped every thread already archived with the migration's own time, so no disk went until 24 hours after that deploy.
 
@@ -489,7 +489,7 @@ rejects very delayed reports rather than allowing an old start to resurrect a
 turn, without unbounded tombstones. Thread deletion removes both cursor tables;
 archived/deleted threads ignore session reports.
 
-`claude_workers` holds a thread's first prompt, trimmed and with the owner's
+`workers` holds a thread's first prompt, trimmed and with the owner's
 configured first-prompt prefix added if set (unless the thread is a reviewer or
 the prompt already starts with it), which Claude receives exactly, newlines and quotes included, and its launch state: `pending`,
 `starting`, `started`, `stalled`, or `failed`, plus an optional failure message. Its `harness` is the ID of the harness the
@@ -501,7 +501,7 @@ non-idempotent open command: after an interrupted launch, Nexus reports failure
 rather than risking a second submission. Inspect with `attach` before opening
 another session. `started` means the initial prompt reached a launch-specific UserPromptSubmit
 hook, or a live Claude process is observed working, not task success. Without
-either proof within 30 seconds after Claude starts, the launch is `stalled`; the terminal remains open. `ThreadDetail.claudeWorker` exposes
+either proof within 30 seconds after Claude starts, the launch is `stalled`; the terminal remains open. `ThreadDetail.worker` exposes
 `harness`, `state`, nullable `model` and optional `message`, including the terminal's screen (its last 8,192
 characters). The same diagnostic appears in `thread.failed`; stalled and failed
 workers both have `failed` attention. The worker's launch session ID is persisted
@@ -510,7 +510,7 @@ starting, stalled or failed worker to started and clears its current message, re
 working/reply/seen attention. Another session cannot clear it. The diagnostic
 remains in event history; no automatic submission is retried.
 
-`claude_workers.turn_session` and `turn_at` hold the newest `session.turn-started`
+`workers.turn_session` and `turn_at` hold the newest `session.turn-started`
 the thread recorded, from any of its sessions, with the stamp the pylon's hook sent
 as `at`. A report older than the stored stamp leaves them. Together they name the
 latest turn's checkout snapshot, `claude:<session>:<at>`, which reads of the
@@ -572,7 +572,7 @@ A Claude worker thread's conversation is its session's transcript, which Claude 
 writes in the pylon as JSON lines at `~/.claude/projects/<cwd>/<session>.jsonl`. Each
 character of the cwd that is not a letter or a digit becomes `-` in the folder's name,
 and `claude --resume` appends to the same file. `src/control/claude-transcript.ts` parses each
-record at the boundary into a `ClaudeEntry`, and the model only grows, so a later
+record at the boundary into a `WorkerEntry`, and the model only grows, so a later
 record never changes an earlier entry:
 
 | Kind | Fields | From |
@@ -594,28 +594,28 @@ snapshots and the session metadata it writes again on each save (its title, tag,
 agent, worktree and the like), give no entry. They are named in tables in the parser, so a new record type
 shows as a `record` rather than disappearing. Claude Code records a message it took as a paste wrapped in
 `<pasted_content id="…">` tags, and a prompt or `queue` text that is one such block, between newlines, reads as the text
-inside it, so a long message Nexus typed still matches its `claude_senders` hash. Tags anywhere else in a prompt are
+inside it, so a long message Nexus typed still matches its `worker_senders` hash. Tags anywhere else in a prompt are
 its own text. Prompts are cut at 32 KiB, replies at
 64 KiB, tool inputs at 4 KiB per string and outputs at 8 KiB. A prompt's or result's `images` (`offset`, `bytes`, `sha256`, `index`) name each image block by the transcript line that holds it and its place among that line's image blocks: each top-level `image` item, then each `image` part of a `tool_result`'s list content, in order, up to 32 a line. The image route reads that line again and checks its hash, so it never serves another line's bytes. A Read of an image holds its base64 twice, so its record is about 2.7 times the image, which is why a read takes up to 4 MiB.
 
-The registry keeps what was read. `claude_transcripts` holds per thread the session it
+The registry keeps what was read. `worker_transcripts` holds per thread the session it
 read, the cursor (`byte_offset` past the last complete line, `skipping` while a
 record over 4 MiB is passed over, and `before_hash`, the SHA-256 of the up to 4 KiB
 just before the offset), how many entries were `dropped`, and `read_at`, when the
 last read that reached the transcript's end started.
-`claude_entries` holds the newest 3,000 entries in order. A read appends only its new
+`worker_entries` holds the newest 3,000 entries in order. A read appends only its new
 entries and is applied only where the stored cursor stands, so a read applied twice
 changes nothing. A new session ID, a file smaller than the cursor, or bytes before the
 cursor that no longer match `before_hash` replace the stored entries. Archiving keeps them, and deleting the thread removes them.
-`ClaudeConversation.working` is `Thread.sessionTurnRunning`.
+`WorkerConversation.working` is `Thread.sessionTurnRunning`.
 
 A Claude worker's session stopped on its usage limit while the newest of the newest 16
 stored entries that is not bookkeeping is a `notice` with `usageLimit`. Turn
 durations, queue operations, pull requests, `record` entries and info notices are
-bookkeeping. `Thread.usageLimit` and `ClaudeConversation.usageLimit` are that stop
+bookkeeping. `Thread.usageLimit` and `WorkerConversation.usageLimit` are that stop
 (`stoppedAt`, the record's time, and `resetsAt`), derived on each read of the thread
 rather than stored, and only while no session turn runs and no turn started after the
-stop. The latest turn start is `claude_workers.turn_at`, the hook's time by the pylon's
+stop. The latest turn start is `workers.turn_at`, the hook's time by the pylon's
 clock, as the record's time is, so a turn's end that arrives before the read of its
 prompt does not bring the stop back. Nothing else marks the stop,
 so it holds whichever of the turn's end and the transcript's read comes first, and the
@@ -633,23 +633,23 @@ Claude worker thread triggers a read. While a turn runs and a dashboard watches 
 thread, it is read every 2 seconds. The review loop reads a Claude builder or reviewer it
 waits on at each pass, for up to 5 seconds, before it looks for the answer.
 
-`claude_messages` records each send to a Claude worker by request ID: `sending` before
+`worker_messages` records each send to a Claude worker by request ID: `sending` before
 the probe is asked, then `sent` with a `ClaudeSent` (`session`, `outcome` of `sent` or
 `queued`, `resumed`). A repeat of a `sent` ID answers the stored result. A send that
 typed nothing, because the pylon was not running, Claude waited at a dialog or was not
 ready yet, or its terminal stopped running the session (`moved`), removes its row, so the same ID can be sent again. A row left `sending`
 means the probe's answer never came, so a repeat asks the probe with
-`send-claude-outcome` and stores what it answers, as for the first answer. If the probe
+`send-worker-outcome` and stores what it answers, as for the first answer. If the probe
 says the send failed partway, or no longer knows it, the row stays `sending` and the
 repeat is refused with a 422. A thread keeps every request ID until the thread is
 deleted. The control plane's continue after a usage limit uses `usage-limit:<session>:<stoppedAt>`, so each stop gets at most one, and its resume of a turn that died `resume:<thread>:<turnDied.at>`, so each death gets at most one.
 
-`claude_senders` records, per thread and request ID of `claude_messages`, who typed the message (`sender`: `person`
+`worker_senders` records, per thread and request ID of `worker_messages`, who typed the message (`sender`: `person`
 for a send through the API, or the Nexus sender `pr-watch`, `review`, `usage-limit`, `nudge` or `resume`) and a SHA-256 of its
 text as typed (`text_sha256`). It is written with the `sending` row and removed with it. Nexus types its messages
 into the session as the person would, so the transcript records them as the person's prompts. A prompt is Nexus's
 only when the thread has a row of a Nexus sender with that text's hash, which the nudger and the dashboard read
-through `promptSenders` in `src/control/inbox.ts`. A `claude_messages` row with no `claude_senders` row was recorded
+through `promptSenders` in `src/control/inbox.ts`. A `worker_messages` row with no `worker_senders` row was recorded
 before the table, and its sender is unknown. Only on a thread with one does a prompt that matches no row read as
 Nexus's by its sender's prefix, such as `[Nexus review`.
 

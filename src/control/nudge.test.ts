@@ -17,7 +17,7 @@ import type { GitHub, PullRequest } from "./github.ts";
 import { ingest } from "./reconcile.ts";
 import { checkCaller, reviewerCaller, senders } from "./agent-protocol.ts";
 import { turnGate } from "./drain.ts";
-import { transcriptStart, type ClaudeEntry } from "./claude-transcript.ts";
+import { transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { AutoReview } from "./project.ts";
 import { gitPollMs, type PylonObservation } from "../protocol/observations.ts";
@@ -51,9 +51,9 @@ function fixture(t: import("node:test").TestContext) {
   const capacity = testCapacity();
   registry.threads.apply({ record: "node", node, state: "online", capacity });
   const fake = fakeHarness();
-  const typed: Extract<PylonCommand, { kind: "send-claude" }>[] = [];
+  const typed: Extract<PylonCommand, { kind: "send-worker" }>[] = [];
   let outcome: "sent" | "blocked" = "sent";
-  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command as Extract<PylonCommand, { kind: "send-claude" }>); return { kind: "send-claude", outcome, terminal: "t1", resumed: false }; } };
+  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command as Extract<PylonCommand, { kind: "send-worker" }>); return { kind: "send-worker", outcome, terminal: "t1", resumed: false }; } };
   const inbox: Inbox = agentInbox({ log: assert.fail, registry, harness: fake.harness, probes: new Map([[node, probe]]), wake() {} });
   const prs = new Map<string, { number: number; state: PullRequest["state"] }[]>();
   const finds: string[] = [];
@@ -119,7 +119,7 @@ function fixture(t: import("node:test").TestContext) {
     return thread.id;
   }
   /** A read of the worker's transcript. `reset` replaces every entry kept so far, as a read of a new session does. */
-  function transcript(id: ThreadId, entries: ClaudeEntry[], reset = false) {
+  function transcript(id: ThreadId, entries: WorkerEntry[], reset = false) {
     const from = claudeSeq.get(id)!;
     registry.threads.appendClaudeRead(id, { session, from: { ...transcriptStart, offset: from }, entries, cursor: { ...transcriptStart, offset: from + 1 }, reset, readAt: now });
     claudeSeq.set(id, from + 1);

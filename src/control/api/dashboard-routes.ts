@@ -84,7 +84,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
    */
   const context = async ({ caller, roles, identity }: RequestCaller, now = Date.now()): Promise<Context> => {
     const person = kit.personAs({ roles, identity });
-    const claudePromptPrefix = person === null ? null : (await options.setups.stored(person)).claudePromptPrefix ?? null;
+    const promptPrefix = person === null ? null : (await options.setups.stored(person)).promptPrefix?.["claude-code"] ?? null;
     let reviews: readonly Review[] | undefined;
     let prs: ReadonlyMap<ThreadId, number[]> | undefined;
     // The closed threads a page shows are few, so a render reads the rest of them only as counts.
@@ -106,7 +106,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     const queuedIn = (project: string) => queued.get(project) ?? [];
     const shown = new Set(threads.map((t) => t.id));
     return {
-      now, caller, shared: kit.shared, viewer: kit.shared ? person : null, claudePromptPrefix, deploys, landRefusal: kit.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(roles, landing) === null ? null : "not a deployer",
+      now, caller, shared: kit.shared, viewer: kit.shared ? person : null, promptPrefix, deploys, landRefusal: kit.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(roles, landing) === null ? null : "not a deployer",
       answerRefusal: (question) => kit.answerRefusalOf({ roles, identity }, question),
       owns: (id) => kit.owns(id, { roles, identity }),
       projects: registry.projects.projects(), nodes: registry.nodes.nodes(), image: registry.images.currentImage(),
@@ -140,7 +140,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
 
   /** A conversation's items. Only a Claude worker's transcript reads the thread's questions and who typed its prompts. */
   const itemsOf = (thread: ThreadId, worker: ShownWorker | null): ItemsOf => (view) =>
-    view.kind === "claude" ? claudeItems(view.view, registry.questions.questions(thread), thread, promptSenders(registry, thread), worker ?? unnamed(thread)) : conversationItems(view.view, thread);
+    view.kind === "worker" ? claudeItems(view.view, registry.questions.questions(thread), thread, promptSenders(registry, thread), worker ?? unnamed(thread)) : conversationItems(view.view, thread);
   const itemsFor = (thread: ThreadId, view: AgentView | Error | null, worker: ShownWorker | null): readonly Item[] => view === null || view instanceof Error ? [] : itemsOf(thread, worker)(view);
   const unnamed = (thread: ThreadId): never => { throw new Error(`${thread} has a worker's transcript and no worker`); };
   /** The thread's worker as the definitions its pylon booted with describe it, as its driver is found (claude-launch.ts). */
@@ -180,7 +180,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     if (thread !== undefined) {
       const view = await transcript(thread);
       const d = detail(registry.threads.thread(thread.id)!);
-      return { kind: "thread", d, row: rowOf(d), latest: latestOf(d, itemsFor(thread.id, view, shownWorker(thread, d.claudeWorker))) };
+      return { kind: "thread", d, row: rowOf(d), latest: latestOf(d, itemsFor(thread.id, view, shownWorker(thread, d.worker))) };
     }
     const queued = registry.queue.queuedThread(key as ThreadId);
     if (queued !== undefined && queued.status === "queued") return { kind: "queued", q: queuedView(registry, queued) };
@@ -236,12 +236,12 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
       // transcript is as of its last read that reached its end, which holds the reply only if it started after the
       // reply was recorded.
       const view = await transcript(thread);
-      const repliedAt = view !== null && !(view instanceof Error) && view.kind === "claude" && (view.view.readAt ?? 0) < (thread.lastReplyAt ?? 0) ? null : thread.lastReplyAt;
+      const repliedAt = view !== null && !(view instanceof Error) && view.kind === "worker" && (view.view.readAt ?? 0) < (thread.lastReplyAt ?? 0) ? null : thread.lastReplyAt;
       // After the read, so the facts are no older than the conversation, and a thread deleted meanwhile shows none.
       const d = detail(registry.threads.thread(thread.id)!);
       const t = d.thread;
       const shown = t.status === "deleted" ? null : view;
-      const worker = shownWorker(t, d.claudeWorker);
+      const worker = shownWorker(t, d.worker);
       const c = await context(r);
       const page: ThreadView = {
         d, row: rowOf(d), node: registry.nodes.node(d.pylon.node)!, role: threadRole(registry, t), agent: registry.threads.agent(t), worker,

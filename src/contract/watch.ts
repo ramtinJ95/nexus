@@ -3,7 +3,7 @@
  * describes. It imports nothing at run time.
  */
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import type { ClaudeEntry } from "../control/claude-transcript.ts";
+import type { WorkerEntry } from "../control/claude-transcript.ts";
 import type { ActualState } from "../control/reconcile.ts";
 import type { Thread } from "../control/thread-store.ts";
 import type { ThreadDetail } from "../control/wire.ts";
@@ -38,12 +38,12 @@ export interface RunLiveEvent {
 /** An entry with the CLI's plain rendering of its messages. */
 export interface RenderedEntry { entry: EntryRecord; text: string }
 /** A Claude worker's transcript entry with the CLI's plain rendering of it. */
-export interface RenderedClaudeEntry { entry: ClaudeEntry; text: string }
+export interface RenderedWorkerEntry { entry: WorkerEntry; text: string }
 export type WatchEvent =
   | { type: "reset"; thread: string; entries: RenderedEntry[] }
   | { type: "entry"; thread: string } & RenderedEntry
-  | { type: "claude-reset"; thread: string; session: string | null; dropped: number; entries: RenderedClaudeEntry[] }
-  | { type: "claude-entry"; thread: string } & RenderedClaudeEntry
+  | { type: "worker-reset"; thread: string; session: string | null; dropped: number; entries: RenderedWorkerEntry[] }
+  | { type: "worker-entry"; thread: string } & RenderedWorkerEntry
   | ThreadStateEvent
   | RunLiveEvent
   | { type: "error"; thread: string; kind: "unreachable" | "failed"; message: string };

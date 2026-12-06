@@ -1,6 +1,6 @@
 /**
  * Types "continue" into a Claude worker that stopped on its usage limit, once the limit resets. Each stop gets one
- * message under a request ID of its session and stop, and claude_messages keeps every request ID, so a restart or a
+ * message under a request ID of its session and stop, and worker_messages keeps every request ID, so a restart or a
  * stop the thread still shows never sends a second.
  */
 import type { Inbox } from "./inbox.ts";

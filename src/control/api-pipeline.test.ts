@@ -111,7 +111,7 @@ test("a start after other threads is queued with no row or pylon, until start-qu
   assert.equal((await s.call("POST", `/v1/threads/${queued.id}/archive`)).body.status, "archived", "a started thread archives as a thread");
 
   const other = (await s.call("POST", "/v1/threads", { project: "acme", title: "Later", after: [queued.id], claude: "Fix it" })).body as QueuedThread;
-  assert.equal(other.worker, "claude");
+  assert.equal(other.worker, "worker");
   assert.deepEqual(other.waits, [{ thread: queued.id, state: "blocked", why: "is archived and its pull request did not merge" }]);
   assert.equal(other.blocked, true);
   assert.deepEqual(await s.call("DELETE", `/v1/threads/${other.id}`), { status: 200, body: { ...other, status: "deleted" } });

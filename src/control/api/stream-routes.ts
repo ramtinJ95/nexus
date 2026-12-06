@@ -23,7 +23,7 @@ export function streamRoutes(kit: ApiKit): readonly RouteEntry[] {
       const t = thread(id, { status: "kept", agent: "harness" });
       return { stream: (res) => stream(res, caller, t, () => agents.harness.watch(t), agents.harness.frames()) };
     }),
-    on(routes.claudeEvents, anyAllowed, ({ thread: id }, { caller }) => {
+    on(routes.workerEvents, anyAllowed, ({ thread: id }, { caller }) => {
       const t = thread(id, { status: "kept", agent: "claude" });
       return { stream: (res) => stream(res, caller, t, () => agents.claude.watch(t), agents.claude.frames()) };
     }),

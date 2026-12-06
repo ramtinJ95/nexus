@@ -32,10 +32,10 @@ function fixture(t: import("node:test").TestContext, setting: PipelineSetting | 
     registry.images.setCurrentImage(image.id);
   }
   const fake = fakeHarness();
-  let claudePromptPrefix: string | null = null;
+  let promptPrefix: string | null = null;
   const setups = customSetups ?? {
-    stored: async () => ({ files: [], leftOut: [], bundle: null, ...claudePromptPrefix === null ? {} : { claudePromptPrefix } }),
-    frozen: async () => ({ files: [], bundle: null, claudePromptPrefix }),
+    stored: async () => ({ files: [], leftOut: [], bundle: null, ...promptPrefix === null ? {} : { promptPrefix: { "claude-code": promptPrefix } } }),
+    frozen: async () => ({ files: [], bundle: null, promptPrefix: promptPrefix === null ? null : { "claude-code": promptPrefix } }),
   };
   const services = threadServices({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), setups, models, queue: true, planning: null });
   const queue = services.api.queue!;
@@ -46,7 +46,7 @@ function fixture(t: import("node:test").TestContext, setting: PipelineSetting | 
   const pr = (number: number, state: PullRequest["state"]): PullRequest => testPr({ repo: "acme/acme", number, title: `PR ${number}`, state });
   return {
     registry, queue, items, fake, request, pr,
-    set claudePromptPrefix(p: string | null) { claudePromptPrefix = p; },
+    set promptPrefix(p: string | null) { promptPrefix = p; },
     add: async (title: string, after: readonly ItemId[] = [], over: Partial<StartRequest> = {}) => (await items.add(request(title, over), over.claude === undefined ? `Build ${title}.` : null, after, { caller: laptop, owner: operator })).id,
     /** A pass of the pipeline, then of the queue, as their timers run them. */
     async passes() { await items.poll(); await queue.poll(); },
@@ -218,7 +218,7 @@ test("an item is queued once across passes and restarts, under its request ID", 
   assert.equal(thread(second.registry, a), ta);
   assert.equal(second.registry.threads.thread(ta)?.title, "A");
   assert.deepEqual(itemView(second.registry, second.registry.pipeline.item(b)!, Date.now()), {
-    id: b, project: "acme", title: "B", addedBy: laptop, addedAt: second.registry.pipeline.item(b)!.addedAt, after: [a], worker: "claude", agent: "claude-code", model: "claude-opus-5-5",
+    id: b, project: "acme", title: "B", addedBy: laptop, addedAt: second.registry.pipeline.item(b)!.addedAt, after: [a], worker: "worker", agent: "claude-code", model: "claude-opus-5-5",
     brief: "Build B", thread: tb, phase: { kind: "queued", why: "waits for A: has no pull request yet" }, approved: null,
   });
 });
@@ -267,7 +267,7 @@ test("pipeline admission checks the owner's configured prefix, and a prefix set 
   const r = f.registry;
   const atLimit = "b".repeat(maxPromptChars);
 
-  f.claudePromptPrefix = "/work-mode";
+  f.promptPrefix = "/work-mode";
   await assert.rejects(
     () => f.add("Too long with prefix", [], { claude: atLimit }),
     (err: { kind?: string; code?: string | null; message: string }) => err.kind === "invalid" && err.code === "too-long" && /Claude prompt including \/work-mode exceeds 16384 characters/.test(err.message),
@@ -275,14 +275,14 @@ test("pipeline admission checks the owner's configured prefix, and a prefix set 
   assert.equal(r.pipeline.items().length, 0, "refused item records nothing");
 
   // Admitted and queued while no prefix is set, then a prefix is set before start.
-  f.claudePromptPrefix = null;
+  f.promptPrefix = null;
   const first = await f.add("First");
   const second = await f.add("Second", [first], { claude: atLimit });
   await f.passes();
   const firstThread = thread(r, first);
   assert.notEqual(itemThread(r, second), null, "second is queued behind first");
 
-  f.claudePromptPrefix = "/work-mode";
+  f.promptPrefix = "/work-mode";
   f.links(firstThread, f.pr(10, "merged"));
   await f.queue.poll();
   assert.equal(phase(r, second), "held: did not start: Claude prompt including /work-mode exceeds 16384 characters");
@@ -306,9 +306,9 @@ test("a pipeline pass skips an item whose starter changed while its prefix read 
         if (current.fail !== undefined) throw current.fail;
       }
       const prefix = prefixes.get(person) ?? null;
-      return { files: [], leftOut: [], bundle: null, ...prefix === null ? {} : { claudePromptPrefix: prefix } };
+      return { files: [], leftOut: [], bundle: null, ...prefix === null ? {} : { promptPrefix: { "claude-code": prefix } } };
     },
-    frozen: async (person) => ({ files: [], bundle: null, claudePromptPrefix: prefixes.get(person) ?? null }),
+    frozen: async (person) => ({ files: [], bundle: null, promptPrefix: prefixes.has(person) ? { "claude-code": prefixes.get(person)! } : null }),
   };
   const f = fixture(t, { autoStart: true }, ":memory:", setups);
   const r = f.registry;
