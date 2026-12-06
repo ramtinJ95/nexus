@@ -5,6 +5,7 @@ import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import { maxGrantHosts } from "../../contract/own.ts";
 import { githubTokenGrant, ownerOnlyNames, secretHostPattern, secretNamePattern, secretValueFault, type SecretGrant } from "../../protocol/secret-grants.ts";
 import { HttpError } from "../http-error.ts";
+import type { AntigravityLogins } from "../antigravity-login.ts";
 import { githubIdentityHttpError, type ChatgptLogins, type GithubLogins } from "../login-flows.ts";
 import { tokenFault, type Login, type LoginStore } from "../logins.ts";
 import { Refusal } from "../refusal.ts";
@@ -64,6 +65,12 @@ function signIns(chatgpt: ChatgptLogins | undefined): ChatgptLogins {
   throw new Refusal("conflict", "this install signs no person in to ChatGPT, as it is a one-person install, whose harness has its own login. Sign it in with src/control/login.ts", "solo-install");
 }
 
+function antigravitySignIns(shared: boolean, antigravity: AntigravityLogins | undefined): AntigravityLogins {
+  if (shared) throw new Refusal("conflict", "this install signs no one in to Google for Antigravity, as it is a shared install. The login is the install's one, which every pylon would use as one account, so only a one-person install has it");
+  if (antigravity !== undefined) return antigravity;
+  throw new Refusal("conflict", "this install has no Antigravity client. Set antigravityClientFile in control.json to the file deploy/README.md describes, and restart nexus-control");
+}
+
 function githubSignIns(github: GithubLogins | undefined): GithubLogins {
   if (github !== undefined) return github;
   throw new Refusal("conflict", "this install has no GitHub App configured. Pipe a fine-grained token instead: pbpaste | nexus login github", "no-github-app");
@@ -76,6 +83,7 @@ export function loginRoutes(
   definitions: Readonly<Record<string, HarnessDefinition>>,
   chatgpt?: ChatgptLogins,
   github?: GithubLogins,
+  antigravity?: AntigravityLogins,
 ): readonly RouteEntry[] {
   const keys = keyLogins(kit.shared, definitions);
   /** The person's own secret of `grant`'s name, if they hold one. */
@@ -134,6 +142,9 @@ export function loginRoutes(
       await signIns(chatgpt).finish(person, url);
       return view(person);
     }),
+    on(routes.startAntigravity, ownPolicy("sign in to Antigravity"), async () => ok(await antigravitySignIns(kit.shared, antigravity).start())),
+    on(routes.finishAntigravity, ownPolicy("finish an Antigravity sign-in"), async (_, r) =>
+      ok(await antigravitySignIns(kit.shared, antigravity).finish(singleStringField(await r.body(), "code")))),
     on(routes.startGithub, ownPolicy("sign in to GitHub"), async (_, r) => ok(await githubSignIns(github).start(kit.requirePerson(r, "sign in to GitHub")))),
     on(routes.pollGithub, ownPolicy("finish a GitHub sign-in"), async (_, r) => {
       const person = kit.requirePerson(r, "finish a GitHub sign-in");

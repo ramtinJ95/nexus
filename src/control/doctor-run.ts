@@ -6,6 +6,7 @@
 import { connect } from "node:tls";
 import type { ImageId, TailnetNodeId } from "../ids.ts";
 import type { LoginState } from "./harness/credentials.ts";
+import type { AntigravityLogin } from "../contract/logins.ts";
 import { singleFlight } from "../single-flight.ts";
 import type { BackupStatusRead } from "./backup-status.ts";
 import { doctorReport, type CertificateFact, type DoctorFacts } from "./doctor.ts";
@@ -30,6 +31,8 @@ export interface DoctorSources {
   certificate(): Promise<CertificateFact>;
   /** What GitHub last said of the control plane's token, `none` without one. */
   githubToken(): Promise<TokenAnswer | { kind: "none" }>;
+  /** The install's Antigravity login. Absent on a shared install and without control.json's antigravityClientFile. */
+  antigravity?(): Promise<AntigravityLogin>;
   /** tailscaled's status on the control plane's machine. */
   tailnet(): Promise<TailscaleStatus>;
   /** How late the event loop ran lately, as its watch says. */
@@ -49,9 +52,10 @@ const codeOf = (err: unknown): string => {
 
 /** Each source that throws fails only its own check, so the others still report. */
 export async function runDoctor(s: DoctorSources): Promise<DoctorReport> {
-  const [backup, login, certificate, github, tailnet, recipe] = await Promise.all([
+  const [backup, login, antigravity, certificate, github, tailnet, recipe] = await Promise.all([
     s.backupStatus().catch((err: unknown) => ({ unreadable: `${codeOf(err)} reading it` })),
     s.login().catch((err: unknown) => ({ unreadable: codeOf(err) })),
+    s.antigravity?.().catch((err: unknown) => ({ unreadable: codeOf(err) })),
     s.certificate().catch((err: unknown): CertificateFact => ({ kind: "unreachable", hostname: "the dashboard", error: `${codeOf(err)} reading it` })),
     s.githubToken().catch((err: unknown) => ({
       kind: "unread" as const,
@@ -69,7 +73,7 @@ export async function runDoctor(s: DoctorSources): Promise<DoctorReport> {
     nodes: records.map((record) => nodeSummary(s.registry, record)),
     release: releaseView(s.registry, s.self, now),
     controlNode: s.registry.nodes.nodeByTailnetId(s.self)?.name ?? null,
-    loop: s.loop(), backup, login, certificate, github, tailnet, pins: s.pins, claudeModels: { file: s.claudeModels.file, recipe },
+    loop: s.loop(), backup, login, ...antigravity === undefined ? {} : { antigravity }, certificate, github, tailnet, pins: s.pins, claudeModels: { file: s.claudeModels.file, recipe },
     tokenProjects: s.registry.projects.projects().filter((p) => bootSecrets(p).some((grant) => grant.name === chatgptTokenGrant.name)).map((p) => p.id),
     // A pylon its node does not list has no disk to keep, as one whose disk was deleted before disks waited for their usage.
     keptArchives: s.registry.threads.keptArchives().filter((t) => {

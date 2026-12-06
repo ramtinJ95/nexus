@@ -11,6 +11,7 @@ import { peopleOf } from "../people.ts";
 import { githubIdentity, loginStore, NoGithubIdentity } from "../logins.ts";
 import { chatgptRedirect } from "../../contract/logins.ts";
 import { chatgptLogins, chatgptSignInMs, githubLogins, type ChatgptSignInFlow } from "../login-flows.ts";
+import type { AntigravityLogins } from "../antigravity-login.ts";
 import type { GitHubDeviceFlow } from "../github-app.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import { harnesses, type HarnessDefinition } from "../../protocol/harnesses.ts";
@@ -465,4 +466,33 @@ test("GitHub App device flow supports concurrent per-person sign-ins, refuses PA
   assert.equal((await s.call("DELETE", "/v1/logins/github")).status, 200);
   assert.equal((await logins.owned(alice)).github, undefined);
   assert.deepEqual(changed, [alice, alice]);
+});
+
+test("the Antigravity sign-in is refused on a shared install, which says why, and on a solo install without antigravityClientFile, which names it", async (t) => {
+  const solo = await testApi(t);
+  solo.callAs(phone);
+  const unset = await solo.call("POST", "/v1/logins/antigravity/sign-in");
+  assert.equal(unset.status, 409);
+  assert.match(JSON.stringify(unset.body), /Set antigravityClientFile in control\.json/);
+  const s = await shared(t);
+  const refused = await s.call("POST", "/v1/logins/antigravity/sign-in");
+  assert.equal(refused.status, 409);
+  assert.match(JSON.stringify(refused.body), /it is a shared install/);
+  assert.equal((await s.call("PUT", "/v1/logins/antigravity/sign-in", { code: "4/0made-up" })).status, 409);
+});
+
+test("on a solo install the Antigravity routes start a sign-in, pass the pasted code on, and answer the login's state", async (t) => {
+  const codes: string[] = [];
+  const antigravity: AntigravityLogins = {
+    start: async () => ({ url: "https://accounts.google.com/o/oauth2/auth?state=made-up", endsAt: "2026-12-05T12:10:00.000Z" }),
+    finish: async (code) => { codes.push(code); return { state: "signed-in" }; },
+    token: async () => "ya29.made-up-access",
+    state: async () => ({ state: "signed-in" }),
+  };
+  const s = await testApi(t, { antigravity });
+  s.callAs(phone);
+  assert.deepEqual((await s.call("POST", "/v1/logins/antigravity/sign-in")).body, { url: "https://accounts.google.com/o/oauth2/auth?state=made-up", endsAt: "2026-12-05T12:10:00.000Z" });
+  assert.deepEqual((await s.call("PUT", "/v1/logins/antigravity/sign-in", { code: "4/0made-up" })).body, { state: "signed-in" });
+  assert.deepEqual(codes, ["4/0made-up"]);
+  assert.equal((await s.call("PUT", "/v1/logins/antigravity/sign-in", { code: "4/0made-up", url: "x" })).status, 400, "the body is the code alone");
 });

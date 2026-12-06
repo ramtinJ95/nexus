@@ -38,13 +38,21 @@ export const githubTokenGrant: SecretGrant = { name: "GH_TOKEN", hosts: ["api.gi
  * control plane holds, refreshes, and hands to every probe. On a shared install it is the pylon owner's, as `ownerGrants` says.
  */
 export const chatgptTokenGrant: SecretGrant = { name: "NEXUS_CHATGPT_TOKEN", hosts: ["api.openai.com"] };
+/**
+ * The access token of the install's Sign in with Google for Antigravity, which `agy` sends to these hosts. Its value is
+ * in no node's secret file. The control plane holds the login, refreshes it, and hands the token to every probe.
+ */
+export const antigravityTokenGrant: SecretGrant = {
+  name: "NEXUS_ANTIGRAVITY_TOKEN",
+  hosts: ["daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com", "www.googleapis.com", "play.googleapis.com"],
+};
 export const claudeGrantNames = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
 export const claudeGrants: readonly SecretGrant[] = claudeGrantNames.map((name) => ({ name, hosts: [anthropicApiHost] }));
 /**
  * The sign-ins that are code, by the ID a harness's `signIn.login` names. Each is the person login of that name, which
  * `nexus login <flow>` runs. A harness that names none signs in with a key, which `nexus login <harness>` stores.
  */
-export const signInFlows = ["claude", "chatgpt"] as const;
+export const signInFlows = ["claude", "chatgpt", "antigravity"] as const;
 export type SignInFlow = (typeof signInFlows)[number];
 /**
  * What a pylon of a shared install is granted from its owner's logins, and what a project there can no longer grant.
