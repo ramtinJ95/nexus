@@ -340,13 +340,6 @@ test("a host nests KVM when its AMD or Intel module's nested parameter is Y or 1
   assert.equal(hostNestsKvm(host({})), false, "a host without KVM loaded");
 });
 
-test("a boot under 3 GiB is refused, on a wake as on a create", async () => {
-  const { backend, instances } = await backendWith();
-  await assert.rejects(backend.ensureRunning(bootOf("pylon-small", { resources: { cpus: 2, memoryGiB: 2, diskGiB: 8 } }), live, signal()), { code: "invalid", message: /at least 3 GiB/ });
-  await leftInstance(instances, "pylon-small2", "stopped");
-  await assert.rejects(backend.ensureRunning(bootOf("pylon-small2", { resources: { cpus: 2, memoryGiB: 2, diskGiB: 8 } }), live, signal()), { code: "invalid", message: /at least 3 GiB/ });
-});
-
 test("a stopped pylon keeps its disk size and its image", async () => {
   const { backend, instances } = await backendWith();
   const dir = await leftInstance(instances, "pylon-fixed", "stopped", 8);
@@ -1109,10 +1102,9 @@ test("the backend removes an old scratch directory no controller owns as it is c
   assert.deepEqual(await backend.list(), []);
 });
 
-test("a template build on an image this node lacks is artifact-missing, and one under 3 GiB is invalid", async () => {
+test("a template build on an image this node lacks is artifact-missing", async () => {
   const { backend, stateRoot } = await backendWith();
   await assert.rejects(backend.buildTemplate("tpl-noimage00000", { ...buildInputs, key: { ...key, image: "img-absent000000" } }, signal()), { code: "artifact-missing", message: /img-absent000000 is not in this node's artifact store/ });
-  await assert.rejects(backend.buildTemplate("tpl-small0000000", { ...buildInputs, resources: { cpus: 2, memoryGiB: 2, diskGiB: 8 } }, signal()), { code: "invalid", message: /at least 3 GiB/ });
   assert.equal(existsSync(join(stateRoot, "templates")), false, "no build started");
 });
 

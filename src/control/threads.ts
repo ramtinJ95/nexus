@@ -5,7 +5,7 @@ import type { HarnessHost } from "./harness/host.ts";
 import { chooseTemplate, setupHashOf, templateAuth, type ProjectMirror, type SetupInputs, type ThreadSetup } from "./templates.ts";
 import { bootSecrets, effectiveAllowedHosts, gitIdentityOf, hasRemote, withHttpsHosts, type OwnerReach, type Project, type RemoteProject } from "./project.ts";
 import type { PylonOverlay } from "./overlay.ts";
-import { liveHashOf, minPylonMemoryGiB, minPylonMemoryReason, type BootInputs, type Checkout, type OwnerSetup, type RepoInit } from "../protocol/spawn.ts";
+import { liveHashOf, type BootInputs, type Checkout, type OwnerSetup, type RepoInit } from "../protocol/spawn.ts";
 import { newThreadId, pylonIdOf, type ImageId, type NodeName, type Person, type ProjectId, type TemplateId } from "../ids.ts";
 import { newPylonRecord, type PylonRecord } from "./tick.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
@@ -101,8 +101,6 @@ export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start
   const project = registry.projects.project(request.project as ProjectId);
   if (project === undefined) throw new Refusal("missing", `no project ${request.project}`);
   if (project.removed !== undefined) throw new Refusal("conflict", `project ${project.id} is removed; its history is read-only`);
-  const { memoryGiB } = resourcesOf(request.resources, project);
-  if (memoryGiB < minPylonMemoryGiB) throw new Refusal("invalid", `the pylon would get ${memoryGiB} GiB, but ${minPylonMemoryReason}`);
   checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start));
   if (request.node !== undefined && request.node !== "auto" && registry.nodes.node(request.node as NodeName) === undefined) throw new Refusal("invalid", `no node ${request.node}`);
   if (!hasRemote(project) && request.commit !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, so it has no commit to check out`);

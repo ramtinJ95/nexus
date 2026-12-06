@@ -18,6 +18,7 @@ import { deployedForMs, lifeOfItem, phaseTone, lifeOfThread, roleLine, stages, t
 import { lifeTrack } from "./timeline.ts";
 import { lastActive, queuedLook } from "./shell.ts";
 import { isOpenStatus } from "../reconcile.ts";
+import { workerNames } from "../../protocol/harnesses.ts";
 import type { Person } from "../../ids.ts";
 
 /**
@@ -161,7 +162,7 @@ export function peekView(c: Context, h: HomeView, p: Peek | null): Html | false 
 ${lifeTrack(life, false)}
 ${next(life)}
 ${itemBrief(c, i)}
-<p class="peek-meta">Added by ${i.addedBy} ${ago(i.addedAt, c.now)}, for ${i.worker === "claude" ? `Claude Code${i.model !== null ? `, ${i.model}` : ""}` : "the Nexus agent"}.</p>
+<p class="peek-meta">Added by ${i.addedBy} ${ago(i.addedAt, c.now)}, for ${i.worker === "claude" ? `${workerNames("claude-code").label}${i.model !== null ? `, ${i.model}` : ""}` : "the Nexus agent"}.</p>
 ${project !== undefined && itemActions(i, project)}
 </section>`;
   }
