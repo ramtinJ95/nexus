@@ -1,4 +1,4 @@
-# The control plane's daily backup to /var/backups/nexus. deploy/install-control.sh installs this file as
+# The control plane's backup to /var/backups/nexus. deploy/install-control.sh installs this file as
 # /etc/systemd/system/nexus-backup.service, and nexus-backup.timer runs it.
 #
 # It runs as root, because a backup holds /etc/nexus and the control plane's credentials. A failed run fails the unit,

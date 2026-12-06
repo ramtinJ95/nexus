@@ -13,7 +13,8 @@
  * the failure to the usage store, whose hold gives the thread up for it.
  */
 import type { NodeName, PylonId, ThreadId } from "../ids.ts";
-import { desiredPhase } from "./reconcile.ts";
+import { desiredPhase, diskHoldMs } from "./reconcile.ts";
+import { duration } from "./wording.ts";
 import { ownerLeftBackfillReason } from "./people.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
 import { singleFlight } from "../single-flight.ts";
@@ -91,7 +92,7 @@ export function usageBackfill(options: {
     if (t.status === "deleted") return "it was deleted, and its pylon with it";
     if (t.status !== "archived") return "it is not archived any more, so live counting reads it";
     if (t.ownerLeft === true) return ownerLeftUnread(t);
-    if (desiredPhase(t, Date.now()) === "deleted") return "its disk was deleted 24 hours after it was archived, once its usage was read and backed up";
+    if (desiredPhase(t, Date.now()) === "deleted") return `its disk was deleted ${duration(diskHoldMs(t.startedBy))} after it was archived, once its usage was read and backed up`;
     const p = registry.threads.pylon(t.pylonId);
     if (p === undefined) return "its pylon has no record";
     if (p.failed !== null) return `its pylon failed: ${p.failed}`;
@@ -194,9 +195,9 @@ export function usageBackfill(options: {
    * Holds the oldest archive not settled whose pylon can be woken now, and wakes it, or says why nothing is woken: a
    * pylon is already up, so no settle and no run wakes another. A pylon that runs has not paused since its archive yet,
    * so it waits. One its online node does not have has no disk to lose, so it is settled as it is. One that failed or
-   * whose image no online node holds cannot be read, which is recorded, and its disk goes at its 24 hours with its usage
-   * unread, as the person decided on 2026-11-02, until it can be read again. A settle that failed is tried again
-   * `settleRetryMs` after. Each archive that waits records why, which its thread shows.
+   * whose image no online node holds cannot be read, which is recorded, and its disk goes at the end of its hold with
+   * its usage unread, as the person decided on 2026-11-02, until it can be read again. A settle that failed is tried
+   * again `settleRetryMs` after. Each archive that waits records why, which its thread shows.
    */
   function nextSettle(now: number): "held" | "up" | "none" {
     const archives = registry.threads.unsettledArchives();

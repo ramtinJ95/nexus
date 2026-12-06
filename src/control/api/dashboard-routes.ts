@@ -35,7 +35,7 @@ import { findText, found, peekParam } from "../dashboard/contract.ts";
 import { foldCap, notFound } from "../dashboard/shell.ts";
 import { home, foldPage } from "../dashboard/home.ts";
 import { usagePage } from "../dashboard/usage-page.ts";
-import { clusterPage, liveReading, recentMs, recordedReading } from "../dashboard/cluster-page.ts";
+import { clusterPage, freedSpanMs, liveReading, recentMs, recordedReading } from "../dashboard/cluster-page.ts";
 import { releaseView } from "../releases.ts";
 import { nodePylons } from "../placement.ts";
 import { itemThreads, itemView, threadStage } from "../pipeline.ts";
@@ -160,12 +160,13 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     const health = refused ?? await nodeHealth(name).catch((err: unknown) => err as Error);
     const c = await context(r, now);
     const control = registry.releases.releaseReports().find((x) => x.role === "control")?.node;
+    const freed = registry.cleanup.freedSince(c.now - freedSpanMs);
     const reading = (node: NodeName): NodeReading => node === name ? health instanceof Error ? { kind: "failed", error: health.message } : liveReading(health)
       : refused !== null ? { kind: "refused" } : recordedReading(registry.nodeMetrics.nodeMetrics(node, c.now - recentMs, c.now, c.now), c.now);
     const view: ClusterView = {
       name, health, sample: registry.nodeMetrics.latestHealthSample(name),
       release: releaseView(registry, c.nodes.find((n) => n.name === control)?.tailnetNodeId, c.now),
-      nodes: c.nodes.map((node) => ({ node, reading: reading(node.name), pylons: nodePylons(registry, node), cleanups: registry.questions.nodeQuestions(node.name) })),
+      nodes: c.nodes.map((node) => ({ node, reading: reading(node.name), pylons: nodePylons(registry, node), freed: freed.get(node.name) ?? null })),
       // Only the pylons the node's probe lists have a row, so the node's past pylons are not read.
       pylonThreads: new Map(health instanceof Error || health.pylons === null ? [] : registry.threads.pylonsWithThreadsAmong(name, health.pylons.map((p) => p.pylonId as PylonId))
         .map(({ pylon, thread }) => [pylon.pylonId, { thread: thread.id, builder: c.role(thread) === "builder" }])),

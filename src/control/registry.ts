@@ -16,6 +16,7 @@ import { reviewStore } from "./review-store.ts";
 import { questionStore } from "./question-store.ts";
 import { usageStore } from "./usage-store.ts";
 import { releaseStore } from "./release-store.ts";
+import { cleanupStore } from "./cleanup-store.ts";
 import { healthStore } from "./health-store.ts";
 import { nodeStore } from "./node-store.ts";
 import { nodeMetricsStore } from "./node-metrics-store.ts";
@@ -95,6 +96,7 @@ export function openRegistry(path: string, clock = Date.now, log = (message: str
     planning: planningStore(kernel),
     judgments: judgmentStore(kernel),
     releases: releaseStore(kernel, appendEvent),
+    cleanup: cleanupStore(kernel),
     health: healthStore(kernel, appendEvent, log),
     nodes,
     nodeMetrics: nodeMetricsStore(kernel),

@@ -1,19 +1,17 @@
 /**
- * A question the control plane asks the person about a thread or a node, answered on its card on the dashboard. A
- * thread's attention is `decision` while one of its questions is open. Each question is of a kind: the planning pass
- * asks a proposal one per item a planning thread proposes (planning.ts), a Claude worker's AskUserQuestion call is an
- * ask one while its pylon's hook reports that its dialog waits (the registry's asks), the review loop asks a holds one
- * about the holds at a review's head that the person may waive (review.ts), the judgment of a failed pylon asks a
- * judgment one when it leaves the failure to the person (judgment.ts), and the cleanup pass asks a cleanup one per node
- * about what it could delete (cleanup.ts).
+ * A question the control plane asks the person about a thread, answered on its card on the dashboard. A thread's
+ * attention is `decision` while one of its questions is open. Each question is of a kind: the planning pass asks a
+ * proposal one per item a planning thread proposes (planning.ts), a Claude worker's AskUserQuestion call is an ask one
+ * while its pylon's hook reports that its dialog waits (the registry's asks), the review loop asks a holds one about the
+ * holds at a review's head that the person may waive (review.ts), and the judgment of a failed pylon asks a judgment one
+ * when it leaves the failure to the person (judgment.ts).
  */
 import { z } from "zod";
 import type { AskAnswer } from "../../images/pylon/nexus-contract.ts";
 import { textLimits, type WorkerEntry } from "./claude-transcript.ts";
-import type { NodeName, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { TailnetNodeId, ThreadId } from "../ids.ts";
 import type { Hold } from "./holds.ts";
 import type { ReservedCase } from "../contract/reserved.ts";
-import type { Cleanup } from "./cleanup-model.ts";
 
 interface Asked<K extends string> {
   kind: K;
@@ -50,12 +48,9 @@ export interface HoldsQuestion extends Asked<"holds"> {
 }
 /** What to do about a failure of the thread's pylon, the thread.failed event `failure`. Archiving the thread withdraws it while it is open. */
 export interface JudgmentQuestion extends Asked<"judgment">, Unreserved { thread: ThreadId; failure: number }
-/** What a node could delete, which an answer to accept deletes. */
-export interface CleanupQuestion extends Asked<"cleanup">, Unreserved { node: NodeName; cleanup: Cleanup }
 
 /** A question about a thread, whose attention it holds while it is open. */
-export type ThreadQuestion = ProposalQuestion | ClaudeQuestion | HoldsQuestion | JudgmentQuestion;
-export type Question = ThreadQuestion | CleanupQuestion;
+export type Question = ProposalQuestion | ClaudeQuestion | HoldsQuestion | JudgmentQuestion;
 export type QuestionKind = Question["kind"];
 export type QuestionOf<K extends QuestionKind> = Extract<Question, { kind: K }>;
 /** A question as its asker hands it over, before any answer. */
@@ -92,9 +87,8 @@ export interface Choice { picked: readonly string[]; own?: string; notes?: strin
 export type AnswerRefusal = "not a person" | "not a deployer" | "not the owner";
 
 /**
- * Why the caller may not answer the question, or null. A question about a thread is its owner's to answer, unless its
- * answer may deploy, which a deployer's is. `owner` says whether the caller owns the question's thread, true for a
- * question about none.
+ * Why the caller may not answer the question, or null. A question is its thread's owner's to answer, unless its answer
+ * may deploy, which a deployer's is. `owner` says whether the caller owns the question's thread.
  */
 export function answerRefusal(question: Pick<Question, "answerer">, caller: { person: boolean; deployer: boolean; owner: boolean }): AnswerRefusal | null {
   if (!caller.person) return "not a person";

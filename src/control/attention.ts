@@ -1,4 +1,4 @@
-import type { ThreadQuestion } from "./questions.ts";
+import type { Question } from "./questions.ts";
 import type { Attention } from "../contract/attention.ts";
 
 export { needsPerson, type Attention } from "../contract/attention.ts";
@@ -11,7 +11,7 @@ export { needsPerson, type Attention } from "../contract/attention.ts";
  */
 export type Need =
   | { kind: "review"; review: string; since: number }
-  | { kind: "question"; question: ThreadQuestion; since: number }
+  | { kind: "question"; question: Question; since: number }
   | { kind: "nudge"; since: number }
   | { kind: "resume"; why: string; since: number }
   | { kind: "unreviewed"; pr: number; url: string; why: string; since: number };

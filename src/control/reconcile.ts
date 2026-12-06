@@ -21,6 +21,7 @@ import type {
 } from "../protocol/observations.ts";
 import { nodeGrants, requiredArtifacts, type BootInputs, type LiveSpec, type PylonSource } from "../protocol/spawn.ts";
 import { harnessNamed, type HarnessId } from "../protocol/harnesses.ts";
+import { startedByNexus } from "./agent-protocol.ts";
 
 export type ThreadStatus = "active" | "idle" | "archived" | "deleted";
 export const openStatuses = ["active", "idle"] as const satisfies readonly ThreadStatus[];
@@ -62,21 +63,33 @@ export interface ArchiveFacts {
   backedUpAt?: number;
   /** Why this archive's next settle waits, such as no room on its node, while it is unsettled and waits. */
   settleWaiting?: string;
-  /** Why this archive's usage cannot be read, as of a failed pylon, so its disk goes at its 24 hours with it unread. */
+  /** Why this archive's usage cannot be read, as of a failed pylon, so its disk goes at the end of its hold with it unread. */
   usageUnread?: string;
 }
 
+/** What decides when an archived thread's disk goes: its status, its archive, and who started it, which sets its hold. */
+export type DiskFacts = Pick<ActivityFacts, "status"> & ArchiveFacts & { startedBy: string };
+
+const hour = 60 * 60_000;
 /** Idle pause thresholds: 5 minutes after agent activity, 10 minutes after human activity. */
 export const idlePolicy = { agentIdleMs: 5 * 60_000, humanIdleMs: 10 * 60_000 } as const;
-/** How long an archived thread keeps its pylon's disk at least. */
-export const archivedDiskMs = 24 * 60 * 60_000;
-/** An archive's usage not read this long after its archive, a day past its disk's 24 hours, will not be read on its own. */
-export const settleOverdueMs = 2 * archivedDiskMs;
+/**
+ * How long an archived thread keeps its pylon's disk at least, by who started the thread: a person, who may unarchive
+ * it, or Nexus, whose reviewer, check and verify threads nobody unarchives, as the person decided on 2026-12-06.
+ */
+export const archivedDiskHoldMs = { person: 24 * hour, nexus: hour } as const;
+/** The hold of the disk of an archived thread `startedBy` started. A starter that is not Nexus gets the person's, the longer. */
+export const diskHoldMs = (startedBy: string): number => archivedDiskHoldMs[startedByNexus(startedBy) ? "nexus" : "person"];
+/**
+ * An archive's usage not read this long after its archive will not be read on its own. Settles wake one archived pylon
+ * at a time, so a read may wait hours for its turn, and the deadline counts from the archive whatever the disk's hold.
+ */
+export const settleOverdueMs = 48 * hour;
 /** Settles of one archive that failed this many times in a row will not succeed on their own: its pylon failed, or its disk does not boot or read. */
 export const settleFailuresFail = 3;
 
 /**
- * Why an archived thread's disk outlives its 24 hours, or null once it may go: the token usage on it was read to its
+ * Why an archived thread's disk outlives its hold, or null once it may go: the token usage on it was read to its
  * end after its pylon last ran, and a backup that began after that read verified, so the numbers are in the registry
  * and in a backup of it before the only copy of their transcripts goes. A disk whose usage cannot be read, as a failed
  * pylon's, is not kept for it, as the person decided on 2026-11-02.
@@ -91,21 +104,21 @@ export function diskKept(a: ArchiveFacts): string | null {
   return null;
 }
 
-/** Why the archived thread's disk is kept past its 24 hours at `now`, or null while it is under them or may go. */
-export function keptPastDay(a: Pick<ActivityFacts, "status"> & ArchiveFacts, now: number): string | null {
-  return a.status === "archived" && a.archivedAt !== undefined && now - a.archivedAt >= archivedDiskMs ? diskKept(a) : null;
+/** Why the archived thread's disk is kept past its hold at `now`, or null while it is under it or may go. */
+export function keptPastHold(a: DiskFacts, now: number): string | null {
+  return a.status === "archived" && a.archivedAt !== undefined && now - a.archivedAt >= diskHoldMs(a.startedBy) ? diskKept(a) : null;
 }
 
 /** Whether the archive's usage will not be read without the person: its settles keep failing, or it is overdue. */
-export function settleStuck(a: Pick<ActivityFacts, "status"> & ArchiveFacts, now: number): boolean {
-  return keptPastDay(a, now) !== null && a.usageSettledAt === undefined
+export function settleStuck(a: DiskFacts, now: number): boolean {
+  return keptPastHold(a, now) !== null && a.usageSettledAt === undefined
     && ((a.settleFailure?.count ?? 0) >= settleFailuresFail || now - a.archivedAt! >= settleOverdueMs);
 }
 
-export function desiredPhase(a: ActivityFacts & ArchiveFacts, now: number): DesiredPhase {
+export function desiredPhase(a: ActivityFacts & DiskFacts, now: number): DesiredPhase {
   if (a.status === "deleted") return "deleted";
   if (a.status === "archived") {
-    return a.archivedAt !== undefined && now - a.archivedAt >= archivedDiskMs && diskKept(a) === null ? "deleted"
+    return a.archivedAt !== undefined && now - a.archivedAt >= diskHoldMs(a.startedBy) && diskKept(a) === null ? "deleted"
       : a.readingUsage === true ? "reading" : "paused";
   }
   if (a.awaitingFirstBoot === true) return "running";
@@ -117,7 +130,7 @@ export function desiredPhase(a: ActivityFacts & ArchiveFacts, now: number): Desi
 }
 
 /** The pylon is to be up: running, or booted to read an archived thread's usage. */
-export const wantsToRun = (a: ActivityFacts & ArchiveFacts, now: number) => ["running", "reading"].includes(desiredPhase(a, now));
+export const wantsToRun = (a: ActivityFacts & DiskFacts, now: number) => ["running", "reading"].includes(desiredPhase(a, now));
 
 export interface PlanInput {
   pylonId: PylonId;

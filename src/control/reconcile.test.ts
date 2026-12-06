@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  actualState, archivedDiskMs, backoffMs, desiredPhase, diskKept, envelope, idlePolicy, ingest, planPylon,
-  type ActivityFacts, type ArchiveFacts, type DesiredPhase, type PlanInput, type PlanStep, type RegistryWrite, type SessionRow,
+  actualState, backoffMs, desiredPhase, diskKept, envelope, idlePolicy, ingest, keptPastHold, planPylon, settleStuck,
+  type ActivityFacts, type DesiredPhase, type DiskFacts, type PlanInput, type PlanStep, type RegistryWrite, type SessionRow,
 } from "./reconcile.ts";
+import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
 import type { ArtifactId, CheckpointId, ImageId, JobId, LiveHash, NodeName, PylonId, TemplateId } from "../ids.ts";
 import { encodeSubmitReply, jobSubject, parseJobEnvelope, parseSubmitReply, type Job, type JobErrorCode, type JobStatus } from "../protocol/jobs.ts";
 import {
@@ -15,6 +16,10 @@ import { requiredArtifacts, type BootInputs, type PylonSource } from "../protoco
 import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 
 const now = 1_800_000_000_000;
+const hour = 60 * 60_000;
+const day = 24 * hour;
+/** A thread a person started, from their laptop's tailnet node. */
+const person = "nLAPTOP";
 const pylonId = "pylon-t1" as PylonId;
 const node = "rj-firebat" as NodeName;
 const peer = "infra-testbench" as NodeName;
@@ -244,8 +249,8 @@ test("backoffMs follows 5 s, 15 s, 45 s, 2 min, 2 min", () => {
 
 test("desiredPhase", () => {
   const long = now - 3_600_000;
-  const facts = (f: Partial<ActivityFacts & ArchiveFacts>): ActivityFacts & ArchiveFacts => ({ status: "active", agentTurnRunning: false, lastAgentActivityAt: long, lastHumanActivityAt: long, ...f });
-  const cases: [Partial<ActivityFacts & ArchiveFacts>, DesiredPhase][] = [
+  const facts = (f: Partial<ActivityFacts & DiskFacts>): ActivityFacts & DiskFacts => ({ status: "active", agentTurnRunning: false, lastAgentActivityAt: long, lastHumanActivityAt: long, startedBy: person, ...f });
+  const cases: [Partial<ActivityFacts & DiskFacts>, DesiredPhase][] = [
     [{ status: "deleted", agentTurnRunning: true }, "deleted"],
     [{ status: "archived", lastHumanActivityAt: now }, "paused"],
     [{ status: "archived", readingUsage: true }, "reading"],
@@ -264,38 +269,58 @@ test("desiredPhase", () => {
   for (const [f, expected] of cases) assert.equal(desiredPhase(facts(f), now), expected, JSON.stringify(f));
 
   const archived = facts({ status: "archived", archivedAt: 0, lastHumanActivityAt: 0, lastAgentActivityAt: 0, usageSettledAt: 100, backedUpAt: 101 });
-  assert.equal(desiredPhase(archived, archivedDiskMs - 60_000), "paused", "23h59m after the archive the disk stays");
-  assert.equal(desiredPhase(archived, archivedDiskMs), "deleted", "24 hours after it, its usage read and backed up after, the pylon goes");
-  assert.equal(desiredPhase({ ...archived, readingUsage: true }, archivedDiskMs - 60_000), "reading");
-  assert.equal(desiredPhase({ ...archived, readingUsage: true }, archivedDiskMs), "deleted", "the usage backfill boots no expired disk");
+  assert.equal(desiredPhase(archived, day - 60_000), "paused", "23h59m after the archive the disk stays");
+  assert.equal(desiredPhase(archived, day), "deleted", "24 hours after it, its usage read and backed up after, the pylon goes");
+  assert.equal(desiredPhase({ ...archived, readingUsage: true }, day - 60_000), "reading");
+  assert.equal(desiredPhase({ ...archived, readingUsage: true }, day), "deleted", "the usage backfill boots no expired disk");
   for (const status of ["active", "idle"] as const) {
-    for (const activity of [{}, { agentTurnRunning: true }, { lastHumanActivityAt: archivedDiskMs }]) {
-      assert.notEqual(desiredPhase({ ...archived, status, ...activity }, archivedDiskMs * 2), "deleted", `${status} ${JSON.stringify(activity)}`);
+    for (const activity of [{}, { agentTurnRunning: true }, { lastHumanActivityAt: day }]) {
+      assert.notEqual(desiredPhase({ ...archived, status, ...activity }, day * 2), "deleted", `${status} ${JSON.stringify(activity)}`);
     }
   }
 });
 
-test("an archived disk outlives its 24 hours until its token usage is read to the end and a backup that began after that read verified", () => {
-  const archived: ActivityFacts & ArchiveFacts = { status: "archived", agentTurnRunning: false, lastAgentActivityAt: 0, lastHumanActivityAt: 0, archivedAt: 0 };
-  const read = { ...archived, usageSettledAt: archivedDiskMs + 5 };
+test("an archived disk outlives its hold until its token usage is read to the end and a backup that began after that read verified", () => {
+  const archived: ActivityFacts & DiskFacts = { status: "archived", agentTurnRunning: false, lastAgentActivityAt: 0, lastHumanActivityAt: 0, archivedAt: 0, startedBy: person };
+  const read = { ...archived, usageSettledAt: day + 5 };
   const failed = { reason: "its pylon did not boot within 10 minutes", at: 7, count: 2 };
-  const cases: [string, ActivityFacts & ArchiveFacts, DesiredPhase, RegExp | null][] = [
+  const cases: [string, ActivityFacts & DiskFacts, DesiredPhase, RegExp | null][] = [
     ["never read", archived, "paused", /^its token usage is not read to its end yet$/],
     ["read twice in vain", { ...archived, settleFailure: failed }, "paused", /not read to its end yet, and reading it failed 2 times in a row, the last because its pylon did not boot within 10 minutes$/],
     ["read once in vain", { ...archived, settleFailure: { ...failed, count: 1 } }, "paused", /reading it failed once, the last because/],
-    ["backed up but never read", { ...archived, backedUpAt: archivedDiskMs + 6 }, "paused", /not read to its end yet/],
+    ["backed up but never read", { ...archived, backedUpAt: day + 6 }, "paused", /not read to its end yet/],
     ["read, with no backup", read, "paused", /^it waits for a backup that begins after its token usage was read$/],
-    ["read after the newest backup began", { ...read, backedUpAt: archivedDiskMs + 4 }, "paused", /waits for a backup/],
-    ["read as the newest backup began", { ...read, backedUpAt: archivedDiskMs + 5 }, "paused", /waits for a backup/],
-    ["read, then backed up", { ...read, backedUpAt: archivedDiskMs + 6 }, "deleted", null],
+    ["read after the newest backup began", { ...read, backedUpAt: day + 4 }, "paused", /waits for a backup/],
+    ["read as the newest backup began", { ...read, backedUpAt: day + 5 }, "paused", /waits for a backup/],
+    ["read, then backed up", { ...read, backedUpAt: day + 6 }, "deleted", null],
   ];
   for (const [name, facts, phase, why] of cases) {
-    assert.equal(desiredPhase(facts, 2 * archivedDiskMs), phase, name);
+    assert.equal(desiredPhase(facts, 2 * day), phase, name);
     const kept = diskKept(facts);
     if (why === null) assert.equal(kept, null, name);
     else assert.match(kept ?? "", why, name);
   }
-  assert.equal(desiredPhase({ ...archived, readingUsage: true }, 2 * archivedDiskMs), "reading", "a disk kept past its 24 hours can still be woken to be read");
+  assert.equal(desiredPhase({ ...archived, readingUsage: true }, 2 * day), "reading", "a disk kept past its hold can still be woken to be read");
+});
+
+test("an archived disk is held an hour for a thread Nexus started and 24 hours for any other, and its unread usage is overdue 48 hours after the archive either way", () => {
+  const archived = (startedBy: string): ActivityFacts & DiskFacts => ({ status: "archived", agentTurnRunning: false, lastAgentActivityAt: 0, lastHumanActivityAt: 0, archivedAt: 0, startedBy });
+  const backedUp = (startedBy: string) => ({ ...archived(startedBy), usageSettledAt: 5, backedUpAt: 6 });
+  for (const nexus of [reviewerCaller, checkCaller, verifyCaller]) {
+    assert.equal(desiredPhase(backedUp(nexus), hour - 60_000), "paused", `${nexus}: 59 minutes after the archive the disk stays`);
+    assert.equal(desiredPhase(backedUp(nexus), hour), "deleted", `${nexus}: an hour after it, read and backed up, the disk goes`);
+    assert.equal(keptPastHold(archived(nexus), hour), "its token usage is not read to its end yet", `${nexus}: an unread disk is kept past its hour`);
+  }
+  for (const [who, startedBy] of [["a person", person], ["an unknown starter", "something-else"]] as const) {
+    assert.equal(desiredPhase(backedUp(startedBy), hour), "paused", `${who}: an hour after the archive the disk stays`);
+    assert.equal(keptPastHold(archived(startedBy), hour), null, `${who}: an unread disk an hour old is under its hold`);
+    assert.equal(desiredPhase(backedUp(startedBy), day - 60_000), "paused", `${who}: 23h59m after the archive the disk stays`);
+    assert.equal(desiredPhase(backedUp(startedBy), day), "deleted", `${who}: 24 hours after it, read and backed up, the disk goes`);
+  }
+  for (const startedBy of [verifyCaller, person]) {
+    assert.equal(settleStuck(archived(startedBy), 48 * hour - 60_000), false, `${startedBy}: unread 47h59m after the archive, the settle may still read it`);
+    assert.equal(settleStuck(archived(startedBy), 48 * hour), true, `${startedBy}: unread 48 hours after the archive, it waits on the person`);
+  }
 });
 
 test("requiredArtifacts lists the image first", () => {

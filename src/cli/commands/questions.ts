@@ -6,7 +6,6 @@ import { threadRoutes } from "../../contract/threads.ts";
 import { questionRoutes, type Question } from "../../contract/reviews.ts";
 
 const isOpen = (q: Question) => q.answer === null && q.withdrawn === undefined;
-const askedOf = (q: Question) => "thread" in q ? `thread ${q.thread}` : `node ${q.node}`;
 
 /** A question by its ID, or else the open questions of the thread `given` names. */
 async function questionsOf(api: Api, given: string): Promise<{ questions: Question[]; thread: string | null }> {
@@ -58,7 +57,7 @@ export const questionsCommands: Readonly<Record<string, Command>> = {
       const { questions, thread } = await questionsOf(api, given!);
       if (option === undefined) return { json: questions, text: listText(questions, thread) };
       const q = chosen(questions, thread, option);
-      const asked = `Answer question ${q.id} of ${askedOf(q)} with ${JSON.stringify(option)}:\n${q.text.split("\n").map((line) => `  ${line}\n`).join("")}Type yes to answer it: `;
+      const asked = `Answer question ${q.id} of thread ${q.thread} with ${JSON.stringify(option)}:\n${q.text.split("\n").map((line) => `  ${line}\n`).join("")}Type yes to answer it: `;
       if (!await typedYes(terminal, asked)) throw new CliError("failed", `question ${q.id} is not answered, as you did not confirm`);
       const answered = await request(api, questionRoutes.answer, { question: q.id, body: { option } });
       return { json: answered, text: `Answered question ${q.id} ${JSON.stringify(answered.answer!.option)}` };

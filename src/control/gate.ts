@@ -66,7 +66,8 @@ exec ./${file} </dev/null 2>&1`;
 
 /**
  * What a run is: the script, who starts its pylon and how, and what becomes of the pylon afterwards. A check thread is
- * deleted. A verify pylon is archived, so the person can unarchive one within 24 hours to see what its live check left.
+ * deleted. A verify pylon is archived, so the person can unarchive one to see what its live check left while its disk
+ * is held, as diskHoldMs in reconcile.ts says.
  */
 interface Gate { caller: string; role: "check" | "verify"; pylon: string; script: string; request(builder: Thread, branch: string, head: string, projectCpus: number): StartRequest; after: "deleted" | "archived" }
 export const checkGate: Gate = {

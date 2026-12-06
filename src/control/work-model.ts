@@ -7,7 +7,7 @@ import { roleOf, type Role } from "./agent-protocol.ts";
 import type { Attention, Need } from "./attention.ts";
 import { owedReviews, type Owed } from "./owed-review.ts";
 import { prLocation, watchedPrs, type PrLocation } from "./pr-watch-model.ts";
-import { archivedDiskMs, isOpenStatus, settleStuck } from "./reconcile.ts";
+import { diskHoldMs, isOpenStatus, settleStuck } from "./reconcile.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 
@@ -50,7 +50,7 @@ export type PersonNeed = Need | { kind: "disk"; since: number } | { kind: "threa
  */
 export function personNeeds(registry: Pick<Registry, "threads">, t: Thread, now: number): PersonNeed[] {
   if (t.status === "archived") {
-    const disk: PersonNeed[] = settleStuck(t, now) ? [{ kind: "disk", since: t.archivedAt! + archivedDiskMs }] : [];
+    const disk: PersonNeed[] = settleStuck(t, now) ? [{ kind: "disk", since: t.archivedAt! + diskHoldMs(t.startedBy) }] : [];
     return [...disk, ...registry.threads.needs(t).filter((n) => n.kind === "unreviewed")];
   }
   if (!isOpenStatus(t.status)) return [];

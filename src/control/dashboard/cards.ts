@@ -8,8 +8,7 @@ import { holdRule } from "../holds.ts";
 import { reservedNames } from "../../contract/reserved.ts";
 import { holdsAt, landPress } from "../policy.ts";
 import type { holdOptions } from "../../contract/reviews.ts";
-import { askingHolds, type AnswerRefusal, type ClaudeQuestion, type CleanupQuestion, type HoldsQuestion, type JudgmentQuestion, type ProposalQuestion, type Question, type ThreadQuestion } from "../questions.ts";
-import { bytesText, itemKey, itemText, type cleanupOptions } from "../cleanup-model.ts";
+import { askingHolds, type AnswerRefusal, type ClaudeQuestion, type HoldsQuestion, type JudgmentQuestion, type ProposalQuestion, type Question } from "../questions.ts";
 import type { judgmentOptions } from "../judgment.ts";
 import type { proposalOptions } from "../planning.ts";
 import { Html, html, act, ago, short } from "./view.ts";
@@ -36,8 +35,8 @@ const namer = (place: Place, thread: ThreadId) => (name: string) => place === "i
 
 const answerers: Record<Question["answerer"], string> = { person: "You answer.", deployer: "A deployer answers, as the answer may deploy." };
 
-/** An option's button: its label, and what pressing it asks the person to confirm, or null when it answers at once. */
-interface Offer<Q> { label: string; confirm: ((q: Q) => string) | null }
+/** An option's button: its label, and what pressing it asks the person to confirm. */
+interface Offer<Q> { label: string; confirm: (q: Q) => string }
 /** Each option of a question of one kind, by the value its answer names, so a label reworded here answers the same. */
 type Offers<Q, Values> = Readonly<Record<Values extends readonly string[] ? Values[number] : Values[keyof Values] & string, Offer<Q>>>;
 const answering = (label: string): Offer<unknown> => ({ label, confirm: () => `Answer "${label}"? ${answerFinal}` });
@@ -46,10 +45,6 @@ const offers = {
   holds: { Land: { label: "Land", confirm: (q) => `${q.text.split("\n")[0]} ${answerFinal}` }, "Leave it": answering("Leave it") } satisfies Offers<HoldsQuestion, typeof holdOptions>,
   proposal: { accept: answering("accept"), reject: answering("reject") } satisfies Offers<ProposalQuestion, typeof proposalOptions>,
   judgment: { Retry: answering("Retry"), "Retry on another node": answering("Retry on another node"), "Leave it failed": answering("Leave it failed") } satisfies Offers<JudgmentQuestion, typeof judgmentOptions>,
-  cleanup: {
-    Delete: { label: "Delete", confirm: (q) => `Delete ${q.cleanup.items.length === 1 ? "this item" : `these ${q.cleanup.items.length} items`} from ${q.node}? It cannot be undone.` },
-    Keep: { label: "Keep", confirm: null },
-  } satisfies Offers<CleanupQuestion, typeof cleanupOptions>,
 };
 const offerOf = <Q extends Exclude<Question, ClaudeQuestion>>(q: Q, option: string): Offer<Q> =>
   (offers[q.kind] as Readonly<Record<string, Offer<Q>>>)[option] ?? answering(option);
@@ -80,7 +75,7 @@ export function questionCards(c: Context, d: ThreadDetail): Html[] {
   return d.questions.filter((q) => q.kind !== "ask" || q.answer === null).map((q) => questionCard(c, q));
 }
 
-export function questionCard(c: Context, q: ThreadQuestion): Html {
+export function questionCard(c: Context, q: Question): Html {
   if (q.kind === "ask") return askCard(c, q);
   if (q.withdrawn !== undefined) {
     return html`<section class="landing question answered" data-question="${q.id}" aria-label="Withdrawn question"><div class="question-text">${prose(q.text)}</div>
@@ -94,37 +89,13 @@ export function questionCard(c: Context, q: ThreadQuestion): Html {
   const buttons = q.options.map((option) => {
     const { label, confirm } = offerOf(q, option);
     return refusal === null
-      ? html`<button type="button" class="btn"${act("answer")} data-thread="${q.thread}" data-question="${q.id}" data-option="${option}"${confirm !== null && html` data-confirm="${confirm(q)}"`}>${label}</button>`
+      ? html`<button type="button" class="btn"${act("answer")} data-thread="${q.thread}" data-question="${q.id}" data-option="${option}" data-confirm="${confirm(q)}">${label}</button>`
       : html`<button type="button" class="btn" data-question="${q.id}" data-option="${option}" disabled>${label}</button>`;
   });
   return html`<section class="landing question" data-question="${q.id}" aria-label="${needLabels.question}">
 <div class="land-top"><h2>${needLabels.question}</h2>${q.kind === "holds" && q.reserved !== null && html`<span class="tag">reserved: ${reservedNames[q.reserved]}</span>`}</div>
 <div class="question-text">${prose(q.text)}</div>
 <p class="land-meta">Asked ${ago(q.askedAt, c.now)}. ${answerers[q.answerer]}</p>
-<div class="land-act"><div class="question-options">${buttons}</div>${refusal !== null && html`<p class="error">${answerRefusals[refusal](c.caller)}</p>`}</div>
-</section>`;
-}
-
-/**
- * A node's open question about what it could delete: each item and the space it takes, and the total, with Delete and
- * Keep. What an answered one did is the Cluster page's cleanup line.
- */
-export function cleanupCard(c: Context, q: CleanupQuestion): Html {
-  const { items } = q.cleanup;
-  const total = items.reduce((sum, i) => sum + i.bytes, 0);
-  const table = html`<table class="ov cleanup-items"><thead><tr><th class="wide">What</th><th>Space</th></tr></thead>
-<tbody>${items.map((i) => html`<tr data-item="${itemKey(i)}"><td class="wide">${itemText(i)}</td><td>${bytesText(i.bytes)}</td></tr>`)}</tbody><tfoot><tr><td class="wide">Total</td><td>${bytesText(total)}</td></tr></tfoot></table>`;
-  const refusal = c.answerRefusal(q);
-  const buttons = q.options.map((option) => {
-    const { label, confirm } = offerOf(q, option);
-    return refusal === null
-      ? html`<button type="button" class="btn"${act("answer")} data-question="${q.id}" data-option="${option}"${confirm !== null && html` data-confirm="${confirm(q)}"`}>${label}</button>`
-      : html`<button type="button" class="btn" disabled>${label}</button>`;
-  });
-  return html`<section class="landing question cleanup" data-question="${q.id}" aria-label="Cleanup to confirm on ${q.node}">
-<div class="land-top"><h2>Delete what ${q.node} no longer needs?</h2><span class="land-meta">frees ${bytesText(total)}</span></div>
-${table}
-<p class="land-meta">Asked ${ago(q.askedAt, c.now)}. ${answerers[q.answerer]} The node checks each item again before it deletes it and keeps any that came into use. Nexus asks again only once something new joins the list.</p>
 <div class="land-act"><div class="question-options">${buttons}</div>${refusal !== null && html`<p class="error">${answerRefusals[refusal](c.caller)}</p>`}</div>
 </section>`;
 }

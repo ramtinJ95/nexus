@@ -4,10 +4,9 @@
  * `reconcileAsks` when a Claude worker, its transcript or its thread's status changes.
  */
 import { json, jsonOrNull, type Db, type Holding } from "./db.ts";
-import type { NodeName, ThreadId } from "../ids.ts";
+import type { ThreadId } from "../ids.ts";
 import { isOpenStatus, type ThreadStatus } from "./reconcile.ts";
-import { askQuestionId, askRecord, isOpen, type CleanupQuestion, type HoldsQuestion, type Question, type QuestionOf, type ThreadQuestion, type Unanswered, type WaitingAsk } from "./questions.ts";
-import type { DeleteOutcome } from "../protocol/cleanup.ts";
+import { askQuestionId, askRecord, isOpen, type HoldsQuestion, type Question, type QuestionOf, type Unanswered, type WaitingAsk } from "./questions.ts";
 import type { Need } from "./attention.ts";
 
 export const holding = { tables: { questions: { record: "id", purge: "thread = $thread" }, waiting_asks: { purge: "thread = $thread" } } } as const satisfies Holding;
@@ -47,7 +46,7 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
 
   const needs = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, Need[]> => new Map([...Map.groupBy(sql(`SELECT thread, record FROM questions
     WHERE thread IN (SELECT value FROM json_each(?)) AND ${openWhere} ORDER BY json_extract(record, '$.askedAt'), rowid`).all(JSON.stringify(threads)), (r) => r.thread as ThreadId)]
-    .map(([thread, rows]) => [thread, rows.map((r): Need => { const question = json<ThreadQuestion>(r.record); return { kind: "question", question, since: question.askedAt }; })]));
+    .map(([thread, rows]) => [thread, rows.map((r): Need => { const question = json<Question>(r.record); return { kind: "question", question, since: question.askedAt }; })]));
   /**
    * An archived thread's failure needs nothing more from the person, and nor does a proposal of a planning thread they
    * put away, whose accept would still add its item. So its open questions of both kinds are withdrawn and kept.
@@ -67,9 +66,8 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
     /** Stores the question unless one with its ID exists, and answers the stored one either way. */
     askQuestion<Q extends Unanswered>(question: Q): QuestionOf<Q["kind"]> {
       return transaction(() => {
-        const subject = question.kind === "cleanup" ? { thread: null, node: question.node } : { thread: question.thread, node: null };
-        sql("INSERT OR IGNORE INTO questions (id, thread, node, record) VALUES (?, ?, ?, ?)").run(question.id, subject.thread, subject.node, JSON.stringify({ ...question, answer: null }));
-        if (subject.thread !== null) updateAttention(subject.thread);
+        sql("INSERT OR IGNORE INTO questions (id, thread, record) VALUES (?, ?, ?)").run(question.id, question.thread, JSON.stringify({ ...question, answer: null }));
+        updateAttention(question.thread);
         // Asking again under an ID answers the stored question, which is of the same kind, since the ID names it.
         return questionRecord(question.id)! as QuestionOf<Q["kind"]>;
       });
@@ -119,24 +117,11 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
         updateAttention(thread);
       });
     },
-    questions: (thread: ThreadId): ThreadQuestion[] => sql("SELECT record FROM questions WHERE thread = ? ORDER BY json_extract(record, '$.askedAt'), rowid").all(thread).map((r) => json<ThreadQuestion>(r.record)),
+    questions: (thread: ThreadId): Question[] => sql("SELECT record FROM questions WHERE thread = ? ORDER BY json_extract(record, '$.askedAt'), rowid").all(thread).map((r) => json<Question>(r.record)),
     /** The questions of each of `threads` that has any, in the order questions() gives them, in one read. */
-    questionsOf: (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ThreadQuestion[]> => new Map([...Map.groupBy(sql(`SELECT thread, record FROM questions
+    questionsOf: (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, Question[]> => new Map([...Map.groupBy(sql(`SELECT thread, record FROM questions
       WHERE thread IN (SELECT value FROM json_each(?)) ORDER BY json_extract(record, '$.askedAt'), rowid`).all(JSON.stringify(threads)), (r) => r.thread as ThreadId)]
-      .map(([thread, rows]) => [thread, rows.map((r) => json<ThreadQuestion>(r.record))])),
-    nodeQuestions: (node: NodeName): CleanupQuestion[] => sql("SELECT record FROM questions WHERE node = ? ORDER BY json_extract(record, '$.askedAt'), rowid").all(node).map((r) => json<CleanupQuestion>(r.record)),
-    /** Every node's open questions, which wait on the person as a thread's do. */
-    openNodeQuestions: (): CleanupQuestion[] => sql(`SELECT record FROM questions WHERE node IS NOT NULL AND ${openWhere} ORDER BY json_extract(record, '$.askedAt'), rowid`).all().map((r) => json<CleanupQuestion>(r.record)),
-    /** Records what each delete of an answered cleanup did, beside what earlier deletes reported. The first report of an item stands. */
-    recordCleanup(id: string, outcomes: Readonly<Record<string, DeleteOutcome>>): CleanupQuestion {
-      return transaction(() => {
-        const stored = questionRecord(id);
-        if (stored?.kind !== "cleanup") throw new Error(`no node question ${id}`);
-        const recorded = { ...stored, cleanup: { ...stored.cleanup, outcomes: { ...outcomes, ...stored.cleanup.outcomes } } };
-        sql("UPDATE questions SET record = ? WHERE id = ?").run(JSON.stringify(recorded), id);
-        return recorded;
-      });
-    },
+      .map(([thread, rows]) => [thread, rows.map((r) => json<Question>(r.record))])),
     /**
      * Records the answer to an open question. An answered one keeps its first answer, and a withdrawn one stays
      * unanswered, as this returns. `then` runs in the same transaction once the answer is recorded, and a throw from it
@@ -151,7 +136,7 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
         const answered = { ...stored, answer };
         sql("UPDATE questions SET record = ? WHERE id = ?").run(JSON.stringify(answered), question.id);
         then?.(answered);
-        if (answered.kind !== "cleanup") updateAttention(answered.thread);
+        updateAttention(answered.thread);
         return answered;
       });
     },

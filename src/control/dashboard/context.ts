@@ -9,7 +9,8 @@ import type { Role } from "../agent-protocol.ts";
 import type { UsageReport, UsageTotals } from "../../contract/usage.ts";
 import type { Item, ShownWorker } from "./items.ts";
 import type { Review } from "../review-model.ts";
-import type { AnswerRefusal, CleanupQuestion, Question } from "../questions.ts";
+import type { AnswerRefusal, Question } from "../questions.ts";
+import type { Freed } from "../cleanup-store.ts";
 import type { AgentView, QueuedThread } from "../../contract/threads.ts";
 import type { InboxNeed } from "../work.ts";
 import type { HealthChange } from "../doctor-model.ts";
@@ -116,13 +117,14 @@ export type NodeReading =
 
 /**
  * The Cluster page with the node `name` picked. Each node has its card's reading, its pylons' tallies, or null before
- * its first observation, and its cleanup questions. The picked node has what its probe read of its host now or why it
- * could not, its newest recorded sample, and the thread of each of its pylons with whether that thread is a builder.
+ * its first observation, and what the cleanup freed on it in the cleanup line's span, or null when it deleted nothing
+ * then. The picked node has what its probe read of its host now or why it could not, its newest recorded sample, and the
+ * thread of each of its pylons with whether that thread is a builder.
  */
 export interface ClusterView {
   name: NodeName;
   release: ReleaseView;
-  nodes: readonly { node: NodeRecord; reading: NodeReading; pylons: NodePylons | null; cleanups: readonly CleanupQuestion[] }[];
+  nodes: readonly { node: NodeRecord; reading: NodeReading; pylons: NodePylons | null; freed: Freed | null }[];
   health: NodeHealth | Error;
   sample: HealthSample | null;
   pylonThreads: ReadonlyMap<string, { thread: ThreadId; builder: boolean }>;

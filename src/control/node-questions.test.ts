@@ -1,4 +1,8 @@
-/** Questions whose subject is a node, the migration that lets a question name no thread, and the one that names each question's kind. */
+/**
+ * The questions table's migrations: the one that let a question name a node in place of a thread, the one that names
+ * each question's kind, and the one that turned what each node's cleanup questions deleted into rows of cleanup_deletes
+ * and removed every node question.
+ */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -10,7 +14,6 @@ import { askRecord, type Question } from "./questions.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import { tempDir } from "../test-support/kit.ts";
-import { cleanupQuestion } from "./cleanup-model.ts";
 import type { NodeName, TailnetNodeId, ThreadId } from "../ids.ts";
 
 const dir = await tempDir("nexus-node-questions-");
@@ -42,41 +45,59 @@ test("the migration keeps every thread question as it was, in its order, answere
   assert.deepEqual(raw.prepare("SELECT rowid, id, thread, record FROM questions ORDER BY rowid").all(), rows, "each row, its rowid and its record are as they were");
   assert.deepEqual(after.questions.questions(thread.id), questions);
   assert.equal(after.threads.attention(thread.id), "decision", "the open questions still need the person");
-  assert.deepEqual(after.questions.openNodeQuestions(), []);
 });
 
-test("a node question round-trips with its items and outcomes, holds no thread's attention, and a question names a thread or a node, never both", (t) => {
+const cleanupMigration = /CREATE TABLE IF NOT EXISTS cleanup_deletes\b/;
+const testbench = "infra-testbench" as NodeName;
+const release = "a".repeat(40);
+/** A node's cleanup question as the registry stored one before the cleanup deleted on its own. */
+const nodeQuestion = (id: string, on: NodeName, items: unknown[], answer: { option: string; at: number } | null, outcomes: Record<string, unknown> = {}) => ({
+  kind: "cleanup", id, node: on, text: `${on} holds things nothing needs any more. Delete them?`, options: ["Delete", "Keep"], reserved: null, answerer: "person",
+  askedAt: 1, cleanup: { items, outcomes }, answer: answer === null ? null : { ...answer, by: "nLAPTOP" },
+});
+
+test("the cleanup migration turns each delete an answered cleanup question recorded into a row at the answer's time, and removes every node question, open ones too", (t) => {
   const path = join(dir, `${randomUUID()}.db`);
-  const registry = seedRegistry(openRegistry(path));
-  registry.threads.createThread(thread, testPylon(thread));
-  const asked = cleanupQuestion(node, [
-    { kind: "template", id: "tpl-0000000000a1", project: null, bytes: 2048 },
-    { kind: "release", name: "a".repeat(40), commit: "a".repeat(40), bytes: 1024 },
-  ], 7);
-  const stored = registry.questions.askQuestion(asked);
-  assert.deepEqual(stored, { ...asked, answer: null });
-  assert.deepEqual(registry.questions.nodeQuestions(node), [stored]);
-  assert.deepEqual(registry.questions.openNodeQuestions(), [stored]);
-  assert.equal(registry.threads.attention(thread.id), null, "a node question is no thread's decision");
+  const before = seedRegistry(openRegistry(path), { nodes: [node, testbench] });
+  before.threads.createThread(thread, testPylon(thread));
+  const open = before.questions.askQuestion({ kind: "judgment", id: "judgment:3", thread: thread.id, text: "Retry?", options: ["Retry", "Leave it failed"], reserved: null, answerer: "person", askedAt: 2, failure: 3 });
+  before.close();
+  rewindTo(path, versionBefore(cleanupMigration));
+  const old = new DatabaseSync(path);
+  const insert = old.prepare("INSERT INTO questions (id, node, record) VALUES (?, ?, ?)");
+  for (const q of [
+    nodeQuestion("cleanup-rj-firebat-1", node, [
+      { kind: "template", id: "tpl-0000000000a1", project: null, bytes: 2048 },
+      { kind: "release", name: release, commit: release, bytes: 1024 },
+      { kind: "image", id: "img-000000000001", bytes: 9 },
+    ], { option: "Delete", at: 8 }, {
+      "tpl-0000000000a1": { state: "deleted", bytes: 2000 },
+      [`release-${release}`]: { state: "deleted", bytes: 1024 },
+      "img-000000000001": { state: "skipped", reason: "pylon pylon-th-1 boots from it" },
+    }),
+    nodeQuestion("cleanup-rj-firebat-2", node, [{ kind: "image", id: "img-000000000002", bytes: 7 }], { option: "Keep", at: 9 }),
+    nodeQuestion("cleanup-infra-testbench-1", testbench, [{ kind: "image", id: "img-000000000002", bytes: 4096 }, { kind: "image", id: "img-000000000004", bytes: 5 }],
+      { option: "Delete", at: 20 }, { "img-000000000002": { state: "deleted", bytes: 4096 }, "img-000000000004": { state: "gone" } }),
+    nodeQuestion("cleanup-infra-testbench-2", testbench, [{ kind: "image", id: "img-000000000005", bytes: 1 }], null),
+  ]) insert.run(q.id, q.node, JSON.stringify(q));
+  old.close();
 
-  const answer = { option: "Delete", by: "nLAPTOP" as TailnetNodeId, at: 8 };
-  registry.questions.answerQuestion(stored, answer);
-  registry.questions.recordCleanup(stored.id, { "tpl-0000000000a1": { state: "deleted", bytes: 2048 } });
-  registry.questions.recordCleanup(stored.id, { "tpl-0000000000a1": { state: "gone" }, [`release-${"a".repeat(40)}`]: { state: "skipped", reason: "process 7 runs from it" } });
-  registry.close();
-  const reopened = testRegistry(t, path);
-  assert.deepEqual(reopened.questions.question(stored.id), {
-    ...asked, answer,
-    cleanup: { ...asked.cleanup, outcomes: { "tpl-0000000000a1": { state: "deleted", bytes: 2048 }, [`release-${"a".repeat(40)}`]: { state: "skipped", reason: "process 7 runs from it" } } },
-  }, "the first report of each item stands");
-  assert.deepEqual(reopened.questions.openNodeQuestions(), []);
-  assert.deepEqual(reopened.questions.questions(thread.id), []);
-
+  const after = testRegistry(t, path);
   const raw = new DatabaseSync(path);
   t.after(() => raw.close());
-  const insert = raw.prepare("INSERT INTO questions (id, thread, node, record) VALUES (?, ?, ?, '{}')");
-  assert.throws(() => insert.run("both", thread.id, node), /CHECK constraint failed/);
-  assert.throws(() => insert.run("neither", null, null), /CHECK constraint failed/);
+  const deletes = () => raw.prepare("SELECT node, at, kind, item, bytes FROM cleanup_deletes ORDER BY node, item").all().map((r) => ({ ...r }));
+  assert.deepEqual(deletes(), [
+    { node: testbench, at: 20, kind: "image", item: "img-000000000002", bytes: 4096 },
+    { node, at: 8, kind: "release", item: release, bytes: 1024 },
+    { node, at: 8, kind: "template", item: "tpl-0000000000a1", bytes: 2000 },
+  ], "each delete, with the space its outcome freed, and no skip, gone item or kept question");
+  assert.deepEqual(Object.fromEntries(after.cleanup.freedSince(0)), { [node]: { bytes: 3024, last: 8 }, [testbench]: { bytes: 4096, last: 20 } });
+  assert.equal(raw.prepare("SELECT count(*) AS n FROM questions WHERE node IS NOT NULL").get()!.n, 0, "every node question went, the open one too");
+  assert.deepEqual(after.questions.questions(thread.id), [{ ...open, answer: null }], "a thread's question stays");
+  assert.equal(after.threads.attention(thread.id), "decision");
+
+  raw.exec(migrations[versionBefore(cleanupMigration)]!);
+  assert.equal(deletes().length, 3, "applied again, it changes nothing");
 });
 
 test("the kind migration names each stored question's kind from the field it held, keeps every other field, and changes nothing applied again", (t) => {
@@ -89,7 +110,6 @@ test("the kind migration names each stored question's kind from the field it hel
   before.questions.askQuestion({ ...base, kind: "holds", id: "holds-rv-1-a", reserved: "auth", answerer: "deployer", holds: { review: "rv-1", head: "a".repeat(40), base: "main", holds: [{ code: "reserved-path:auth", text: "Always needs the person." }] } });
   before.questions.askQuestion({ ...base, kind: "judgment", id: "judgment:7", failure: 7 });
   before.questions.askQuestion({ ...base, kind: "judgment", id: "judgment:8", failure: 8 });
-  before.questions.askQuestion(cleanupQuestion(node, [{ kind: "image", id: "img-000000000001" as never, bytes: 1 }], 7));
   before.questions.answerQuestion(before.questions.question("judgment:8")!, { option: "Yes", by: "nLAPTOP" as TailnetNodeId, at: 9 });
   before.close();
 
@@ -103,8 +123,7 @@ test("the kind migration names each stored question's kind from the field it hel
 
   const after = testRegistry(t, path);
   assert.deepEqual(asked.map((q) => after.questions.question(q.id)), asked, "each question has the kind it was asked with, and every other field as it was");
-  assert.deepEqual(asked.map((q) => q.kind), ["proposal", "ask", "holds", "judgment", "judgment", "cleanup"]);
-  assert.deepEqual(after.questions.openNodeQuestions().map((q) => q.id), [asked[5]!.id]);
+  assert.deepEqual(asked.map((q) => q.kind), ["proposal", "ask", "holds", "judgment", "judgment"]);
   assert.equal(after.threads.attention(thread.id), "decision", "the open proposal, ask and holds questions still need the person");
 
   const raw = new DatabaseSync(path);

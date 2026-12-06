@@ -72,7 +72,7 @@ test("thread detail derives the actual state from the node's last observation", 
     attention: null, seenAt: null, lastReplyAt: null, noChange: null,
     desired: "running",
     pylon: { grantsOutdated: false, id: thread.pylonId, node, actualState: "unknown", failed: null, observedAt: null, retryRefused: null, resources: project.resources },
-    sessions: [], previews: [], ports: [], outputs: [], prWatch: { enabled: false, stopped: false, error: null }, pullRequests: [], reviewView: null, keptPastDay: null, questions: [], judgments: [], planning: false, attach: "hc", agent: { parkedTasks: 0 },
+    sessions: [], previews: [], ports: [], outputs: [], prWatch: { enabled: false, stopped: false, error: null }, pullRequests: [], reviewView: null, keptPastHold: null, questions: [], judgments: [], planning: false, attach: "hc", agent: { parkedTasks: 0 },
     usage: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, total: 0, calls: 0 },
     said: { held: null, guest: null, disk: null, usage: null, ownerLeft: null, paused: "paused, resumes on wake", prWatch: "PR watch: off (no control-plane GitHub token configured)", review: null },
   });
@@ -280,7 +280,7 @@ test("an archived thread's failed pylon can be retried and stays archived, and a
 test("thread detail says why an archived thread's disk is kept past its 24 hours, and nothing under them or once its pylon is absent", async (t) => {
   const s = await withThread(t);
   const { thread } = s;
-  const kept = async () => ((await s.call("GET", `/v1/threads/${thread.id}`)).body as ThreadDetail).keptPastDay;
+  const kept = async () => ((await s.call("GET", `/v1/threads/${thread.id}`)).body as ThreadDetail).keptPastHold;
   assert.equal((await s.call("POST", `/v1/threads/${thread.id}/archive`)).status, 200);
   assert.equal(await kept(), null, "under its 24 hours");
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 25 * 60 * 60_000 });

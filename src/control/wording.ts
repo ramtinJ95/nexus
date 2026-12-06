@@ -9,7 +9,7 @@ import type { Thread } from "./thread-store.ts";
 import type { BootHold } from "./attention.ts";
 import type { Action } from "./dashboard/contract.ts";
 import { usageLimitText } from "../contract/threads.ts";
-import { archivedDiskMs, keptPastDay } from "./reconcile.ts";
+import { diskHoldMs, keptPastHold } from "./reconcile.ts";
 import { maxNudges } from "./nudge.ts";
 import { commentCap, reviewedPr } from "./pr-watch-model.ts";
 import { changesKeptMs, checkEveryMs, settleMs } from "./doctor-run.ts";
@@ -41,9 +41,10 @@ export const failedText = (d: Pick<ThreadDetail, "pylon" | "worker">) => d.pylon
 /** Why the planner holds a pylon's boot or wake, as `nexus show`, `nexus wake`, `nexus send` and the inbox say it. */
 export const bootHeldText = (held: BootHold) => `The planner holds its pylon's boot, as ${held.why}`;
 
-export const keptPast = `kept past its ${duration(archivedDiskMs)}`;
-/** Where an archive's disk is, whose token usage was not read: gone with its pylon, or going once its time is up. */
-export const diskGoes = (absent: boolean) => absent ? "its disk went" : `its disk goes ${duration(archivedDiskMs)} after the archive`;
+/** An archived disk outlives its hold, which who started the thread sets. */
+export const keptPast = (t: Pick<Thread, "startedBy">) => `kept past its ${duration(diskHoldMs(t.startedBy))}`;
+/** Where an archive's disk is, whose token usage was not read: gone with its pylon, or going once its hold is up. */
+export const diskGoes = (t: Pick<Thread, "startedBy">, absent: boolean) => absent ? "its disk went" : `its disk goes ${duration(diskHoldMs(t.startedBy))} after the archive`;
 
 /** A paused session waits for its pylon to run again: the archive's unarchive, or else any wake. */
 export const sessionPaused = (t: Pick<Thread, "status">) => `paused, resumes on ${t.status === "archived" ? "unarchive" : "wake"}`;
@@ -154,8 +155,8 @@ export function threadSaid(d: Omit<ServerDetail, "said">): ThreadSaid {
   return {
     held: p.held === undefined ? null : bootHeldText(p.held),
     guest: p.notAnswering === undefined ? null : `as its last ${p.notAnswering.timeouts} guest commands got no answer, so messages, files and diffs fail. ${freshVm(t.id)}`,
-    disk: d.keptPastDay == null ? null : `${keptPast}, as ${d.keptPastDay}`,
-    usage: t.status !== "archived" || t.usageUnread === undefined ? null : `unread, as ${t.usageUnread}, so ${diskGoes(p.actualState === "absent")} without it`,
+    disk: d.keptPastHold == null ? null : `${keptPast(t)}, as ${d.keptPastHold}`,
+    usage: t.status !== "archived" || t.usageUnread === undefined ? null : `unread, as ${t.usageUnread}, so ${diskGoes(t, p.actualState === "absent")} without it`,
     ownerLeft: t.ownerLeft === true ? ownerLeftText(t.owner) : null,
     paused: sessionPaused(t),
     prWatch: prWatchText(d.prWatch),
@@ -218,9 +219,9 @@ const needRows: { [K in NeedKind]: K extends StoppedKind ? Required<NeedRow<K>> 
   },
   disk: {
     label: "Disk kept for its usage",
-    why: (n, now) => firstLine(keptPastDay(n.d.thread, now) ?? "Its disk is kept for its token usage"),
+    why: (n, now) => firstLine(keptPastHold(n.d.thread, now) ?? "Its disk is kept for its token usage"),
     fix: (n, now) => ({
-      body: `Its disk is ${keptPast}, as ${keptPastDay(n.d.thread, now)}. Nexus tries the read again on its own, or delete the thread, which deletes the disk with the token usage on it unread.`,
+      body: `Its disk is ${keptPast(n.d.thread)}, as ${keptPastHold(n.d.thread, now)}. Nexus tries the read again on its own, or delete the thread, which deletes the disk with the token usage on it unread.`,
       action: { ...button("delete", "Delete", `Delete "${n.d.thread.title}"? Its disk goes with the token usage on it unread.`), danger: true },
     }),
   },

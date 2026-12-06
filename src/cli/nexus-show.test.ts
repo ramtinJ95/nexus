@@ -16,8 +16,9 @@ import { detailText } from "./thread-text.ts";
 import { personPhase } from "../control/review-model.ts";
 import { reviewSaid } from "../control/wording.ts";
 import type { Question } from "../control/questions.ts";
-import { keptPastDay } from "../control/reconcile.ts";
-import { testPr, testReview } from "../test-support/registry-kit.ts";
+import { keptPastHold } from "../control/reconcile.ts";
+import { reviewerCaller } from "../control/agent-protocol.ts";
+import { addThread, testPr, testReview } from "../test-support/registry-kit.ts";
 import type { Judgment } from "../control/judgment-store.ts";
 import type { TemplateRecord } from "../control/templates.ts";
 import { processStream } from "../process-stream.ts";
@@ -42,9 +43,20 @@ test("show says why an archived thread's disk is kept past its 24 hours, and not
   const dayOld: ShownThread = await s.json(["show", id]);
   assert.deepEqual(disk(dayOld), ["disk: kept past its 24 hours, as its token usage is not read to its end yet, and reading it failed once, the last because its pylon did not boot within 10 minutes"]);
   observeAbsent(s);
-  assert.deepEqual(disk(await s.json(["show", id])), [], "the API's keptPastDay is null for an absent pylon");
+  assert.deepEqual(disk(await s.json(["show", id])), [], "the API's keptPastHold is null for an absent pylon");
   const { settleFailure: _, ...unfailed } = dayOld.thread;
-  assert.equal(keptPastDay({ ...unfailed, usageSettledAt: 1, backedUpAt: 2 }, Date.now()), null);
+  assert.equal(keptPastHold({ ...unfailed, usageSettledAt: 1, backedUpAt: 2 }, Date.now()), null);
+});
+
+test("show says a reviewer thread's disk is kept past its hour, while a person's archived as long ago is under its 24 hours", async (t) => {
+  const s = await setup(t);
+  const { id } = await s.json(["start", "--project", "acme", "--title", "Person's spike"]);
+  const reviewer = addThread(s.registry, { node, thread: { title: "Review", startedBy: reviewerCaller } });
+  for (const thread of [id, reviewer.id]) s.registry.threads.setThreadStatus(thread, "archived");
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2 * 60 * 60_000 });
+  const disk = async (thread: string) => detailText(await s.json(["show", thread])).split("\n").filter((line) => line.startsWith("disk:"));
+  assert.deepEqual(await disk(reviewer.id), ["disk: kept past its 1 hour, as its token usage is not read to its end yet"]);
+  assert.deepEqual(await disk(id), []);
 });
 
 test("show prints why a builder needs no change while it has no pull request", async (t) => {

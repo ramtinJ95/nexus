@@ -10,7 +10,7 @@ import { Html, html, act, actualBadge, desiredTone, dot, state, icon, menu, thre
 import type { Context, FoldView, HomeView, Latest, Peek } from "./context.ts";
 import type { HeldWork, InboxNeed } from "../work.ts";
 import { prose, inline } from "./markdown.ts";
-import { cleanupCard, judgmentCards, questionCard, landing, nudgeCard, resumeCard } from "./cards.ts";
+import { judgmentCards, questionCard, landing, nudgeCard, resumeCard } from "./cards.ts";
 import { layout, threadsOf, queuedLook, closedLabel, quietLabel, newProjectButton, foldCap, foldHref, type Shell } from "./shell.ts";
 import { lifeOfThread, roleLine, type Life } from "./lifecycle.ts";
 import { flightLines, flightRows, flightStack, heldLine, inFlightCounts, itemActions, itemBrief, ownCount, ownLabel, ownedBy, ownerAttrs, ownerName, peekKey, peekView } from "./flight.ts";
@@ -167,13 +167,12 @@ ${(page > 1 || older) && html`<p class="fold-pages">${page > 1 && html`<a class=
   });
 }
 
-/** The key of the work a card is for, as the work in flight and the preview name it. A node's cleanup is no work's. */
-const keyOf = (n: InboxNeed) => n.kind === "cleanup" ? null : n.kind === "held" ? heldKey(n.work) : n.d.thread.id;
+/** The key of the work a card is for, as the work in flight and the preview name it. */
+const keyOf = (n: InboxNeed) => n.kind === "held" ? heldKey(n.work) : n.d.thread.id;
 
-const needCards = (c: Context) => new Set(c.needs.map(keyOf).filter((key) => key !== null));
+const needCards = (c: Context) => new Set(c.needs.map(keyOf));
 
-const needId = (n: InboxNeed) => n.kind === "cleanup" ? `need-${n.question.node}-${n.question.id}`
-  : n.kind === "held" ? `need-${heldKey(n.work)}`
+const needId = (n: InboxNeed) => n.kind === "held" ? `need-${heldKey(n.work)}`
   : `need-${n.d.thread.id}-${n.kind === "question" ? n.question.id : n.kind}`;
 const heldKey = (w: HeldWork) => w.kind === "item" ? w.item.id : w.kind === "queued" ? w.q.id : w.thread.id;
 
@@ -185,7 +184,7 @@ const heldKey = (w: HeldWork) => w.kind === "item" ? w.item.id : w.kind === "que
 function needsList(c: Context, h: HomeView, picked: { key: string; card: string | null; reply: Latest["reply"] } | null): Html {
   const needs = c.needs;
   // A thread with several cards says where its work is, and is picked, on the card the person picked, or else its first.
-  const lead = (key: string | null) => needs.find((n) => keyOf(n) === key && key === picked?.key && needId(n) === picked.card) ?? needs.find((n) => keyOf(n) === key);
+  const lead = (key: string) => needs.find((n) => keyOf(n) === key && key === picked?.key && needId(n) === picked.card) ?? needs.find((n) => keyOf(n) === key);
   const leads = new Set(needs.filter((n) => lead(keyOf(n)) === n));
   const mark = (n: InboxNeed) => leads.has(n) && keyOf(n) === picked?.key && " picked";
   const replyOf = (key: string) => key === picked?.key ? picked.reply : null;
@@ -193,12 +192,6 @@ function needsList(c: Context, h: HomeView, picked: { key: string; card: string 
   const fold = (id: string, head: Html, body: Html, why: string, open: Part = false) => html`<details class="need-fold" id="fold-${id}"${open && " open"}><summary class="need-sum">${icon("chevron")}${head}<span class="need-why">${why}</span></summary><div class="need-body">${body}</div></details>`;
   return html`<div class="ov-head"><h2 id="needs-h">Needs you</h2>${needs.length > 0 && html`<span class="count">${needs.length}</span>`}</div>
 ${needs.length === 0 ? html`<p class="empty">Nothing waits on you.</p>` : html`<div class="need-list">${needs.map((n) => {
-  if (n.kind === "cleanup") {
-    const { node } = n.question;
-    return html`<article class="need need-cleanup" id="${needId(n)}" data-node="${node}" tabindex="-1" aria-label="Cleanup: ${node}">
-${fold(needId(n), html`<div class="need-head"><span class="need-what">Cleanup</span><a class="need-thread" href="/nodes/${node}"><span class="dim">node</span> ${node}</a><span class="need-at">${ago(n.since, c.now)}</span></div>`, cleanupCard(c, n.question), `Frees space on ${node} once you confirm what to delete`)}
-</article>`;
-  }
   if (n.kind === "held") {
     const l = heldLine(c, n.work);
     const item = n.work.kind === "item" ? n.work.item : undefined;

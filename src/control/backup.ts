@@ -1,7 +1,7 @@
 /**
- * The control plane's daily backup, which nexus-backup.timer runs as root on the control plane's machine, and the
- * restore and check beside it. Each backup is one directory under /var/backups/nexus, named for its UTC time, and is
- * complete only once its manifest exists, which is written last.
+ * The control plane's backup, which nexus-backup.timer runs as root on the control plane's machine every
+ * backupEveryMs, and the restore and check beside it. Each backup is one directory under /var/backups/nexus, named for
+ * its UTC time, and is complete only once its manifest exists, which is written last.
  *
  *   sudo node src/control/backup.ts backup [config.json]
  *   sudo node src/control/backup.ts check
@@ -16,7 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { readConfig, type ControlPlaneConfig } from "./main.ts";
-import { writeBackupStatus, type BackupStatus } from "./backup-status.ts";
+import { backupEveryMs, writeBackupStatus, type BackupStatus } from "./backup-status.ts";
 import { backupStatusFile, configFiles, etc, unitNames } from "../node-base/node-layout.ts";
 import { personFolders, personSetups, personStore } from "../node-base/people-layout.ts";
 import { partialSuffix } from "./person-files.ts";
@@ -24,7 +24,8 @@ import { partialSuffix } from "./person-files.ts";
 const exec = promisify(execFile);
 
 export const backupRoot = "/var/backups/nexus";
-export const kept = 7;
+/** A week of backups. */
+export const kept = 7 * 24 * 60 * 60_000 / backupEveryMs;
 const manifestFile = "manifest.json";
 const backupName = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z$/;
 /** Restore refuses while any of these runs. The deployer can restart the control plane, and a backup can prune the one restored. */

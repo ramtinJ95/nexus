@@ -1,6 +1,6 @@
 /**
  * The releases under /opt/nexus/releases, as the deployer reads them for the control plane's cleanup, and deleting the
- * ones the person agreed to. The deployer runs as root under its lock, and a release is root-owned, so the probe can
+ * ones it names. The deployer runs as root under its lock, and a release is root-owned, so the probe can
  * neither delete one nor race an install. A release never changes once installed (deploy/release.sh), so the bytes
  * it takes are read once and kept in `deployer/release-bytes.json`.
  */
@@ -96,7 +96,7 @@ export async function readReleases(prefix: string, proc = "/proc"): Promise<Rele
 
 /**
  * Deletes each named release that nothing keeps when its turn comes, read again just before, so a release a link or a
- * controller took up since the person agreed stays. A release is renamed aside first, so a crash midway leaves no
+ * controller took up since the control plane named it stays. A release is renamed aside first, so a crash midway leaves no
  * release with part of its files, and the next run removes what was set aside. A release already gone is `gone`, so
  * running the same delete again changes nothing.
  */

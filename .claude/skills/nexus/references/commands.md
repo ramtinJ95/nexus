@@ -59,7 +59,7 @@ Global flags work before or after any command name. Precedence per setting is Fl
 - `nexus retry <thread>` — retries parked harness tasks.
 - `nexus retry-pylon <thread>` — clears failure state and reboots a failed pylon.
 - `nexus wake <thread>` — records human activity to wake a paused pylon or keep a running one awake.
-- `nexus archive <thread...>` / `nexus unarchive <thread...>` / `nexus delete <thread...>` — accepts one or multiple threads. Archiving a queued thread cancels it; unarchiving queues it again. Archived disks purge 24h after usage settles and backs up; archived threads delete after 7 inactive days.
+- `nexus archive <thread...>` / `nexus unarchive <thread...>` / `nexus delete <thread...>` — accepts one or multiple threads. Archiving a queued thread cancels it; unarchiving queues it again. An archived disk purges once its usage settles and backs up, at the earliest 24h after the archive for a thread a person started and 1h for a reviewer, check or verify thread; archived threads delete after 7 inactive days.
 
 ### Pipeline & Projects
 - `nexus items [--project P] [--all]` — lists pipeline items and phases (`planned`, `queued`, `building`, `reviewing`, `landing`, `landed`, `held`, `archived`, `cancelled`).

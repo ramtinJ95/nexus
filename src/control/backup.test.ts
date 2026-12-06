@@ -11,10 +11,19 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import type { NodeName, ProjectId } from "../ids.ts";
 import { tempDir } from "../test-support/kit.ts";
-import { backup, check, failedRun, heldElsewhere, nameOf, restore, runBackup, verify } from "./backup.ts";
-import { backedUpAt, readBackupStatus } from "./backup-status.ts";
+import { backup, check, failedRun, heldElsewhere, kept, nameOf, restore, runBackup, verify } from "./backup.ts";
+import { backedUpAt, backupEveryMs, readBackupStatus } from "./backup-status.ts";
 import { parseConfig } from "./main.ts";
 import { openRegistry } from "./registry.ts";
+
+test("the timer backs up every 6 hours, the period the doctor's backup check and the kept count read, and a run keeps a week of backups", async () => {
+  const timer = await readFile(resolve(import.meta.dirname, "../../deploy/nexus-backup.timer"), "utf8");
+  assert.match(timer, /^OnCalendar=\*-\*-\* 00\/6:00:00$/m);
+  assert.match(timer, /^RandomizedDelaySec=10min$/m);
+  assert.match(timer, /^Persistent=true$/m);
+  assert.equal(backupEveryMs, 6 * 60 * 60_000);
+  assert.equal(kept, 28);
+});
 
 const project = (id: string) => ({
   id: id as ProjectId, repoUrl: "https://github.com/acme/repo.git", defaultBranch: "main", defaultNode: "node-a" as NodeName,

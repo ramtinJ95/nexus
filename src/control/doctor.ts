@@ -5,14 +5,14 @@
  */
 import type { ImageId, NodeName, ProjectId, ThreadId } from "../ids.ts";
 import { diskText, keptFreeGiB, lowDisk } from "../disk-space.ts";
-import { keptPastDay, settleFailuresFail, settleOverdueMs, type ActivityFacts, type ArchiveFacts } from "./reconcile.ts";
+import { diskHoldMs, keptPastHold, settleFailuresFail, settleOverdueMs, type ActivityFacts, type DiskFacts } from "./reconcile.ts";
 import type { ReleaseReport, ReleaseView } from "../protocol/deploy.ts";
 import type { BuildPins, ImagePins } from "../protocol/images.ts";
 import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { LoginState } from "./harness/credentials.ts";
 import type { AntigravityLogin } from "../contract/logins.ts";
 import { antigravityTokenGrant } from "../protocol/secret-grants.ts";
-import type { BackupStatusRead } from "./backup-status.ts";
+import { backupEveryMs, type BackupStatusRead } from "./backup-status.ts";
 import type { NodeSummary } from "./wire.ts";
 import type { TokenAnswer } from "./github.ts";
 import type { TailnetDevice } from "../tailscale.ts";
@@ -49,7 +49,7 @@ export interface DoctorFacts {
   /** Every device tailscaled on the control plane's machine lists, itself among them, or why its status could not be read. */
   tailnet: readonly TailnetDevice[] | { unreadable: string };
   /** The archived threads whose disk may be kept for their usage, as the registry's keptArchives lists them, less those whose node has no disk for them. */
-  keptArchives: readonly (ActivityFacts & ArchiveFacts & { id: ThreadId; title: string })[];
+  keptArchives: readonly (ActivityFacts & DiskFacts & { id: ThreadId; title: string })[];
   /** Each open pull request no review will start for, in a project that reviews on its own (owed-review.ts), and why. */
   unreviewed: readonly { thread: ThreadId; title: string; pr: number; why: string }[];
   /** The current image, the nodes whose last observation lists it, online or not, and the fetches the image worker keeps of it. */
@@ -67,8 +67,8 @@ const hour = 60 * minute;
 const day = 24 * hour;
 /** A probe sends a snapshot every minute, and the loop reconnects a link silent for 90 s. */
 export const staleObservationMs = 5 * minute;
-/** A day between runs and the timer's random hour, with an hour to spare. */
-export const backupMaxAgeMs = 26 * hour;
+/** The time between runs, and an hour for the timer's random delay and the run, with time to spare. */
+export const backupMaxAgeMs = backupEveryMs + hour;
 /**
  * How long a role may take to reach a desired release before its check warns: the deadline `nexus deploy --wait` and a
  * landing give a rollout outside a busy drain, its build and its health check, and
@@ -159,7 +159,7 @@ function backup(f: DoctorFacts): Verdict {
   // The unit writes the status from the release that added it on, so right after that deploy no run has written one yet.
   if (s === "missing") {
     const up = f.now - f.upSince;
-    if (up < backupMaxAgeMs) return warn(`no backup run is recorded yet. The backup unit records each run from this release on, so its next nightly run records one, and sudo systemctl start nexus-backup records one now`);
+    if (up < backupMaxAgeMs) return warn(`no backup run is recorded yet. The backup unit records each run from this release on, so its next run, which comes every ${span(backupEveryMs)}, records one, and sudo systemctl start nexus-backup records one now`);
     return fail(`no backup run is recorded in the ${span(up)} this control plane has run. Start one with sudo systemctl start nexus-backup, and check that nexus-backup.timer is enabled`);
   }
   if ("unreadable" in s) return fail(`the backup's status is unreadable: ${s.unreadable}`);
@@ -266,8 +266,9 @@ function certificate(f: DoctorFacts): Verdict {
 }
 
 function archivedDisks(f: DoctorFacts): Verdict {
-  const kept = f.keptArchives.filter((t) => keptPastDay(t, f.now) !== null);
-  if (kept.length === 0) return ok("no archived disk is kept past its 24 hours");
+  const kept = f.keptArchives.filter((t) => keptPastHold(t, f.now) !== null);
+  if (kept.length === 0) return ok("no archived disk is kept past its hold");
+  const waitPast = (n: number) => n === 1 ? "1 archived disk waits past its hold" : `${n} archived disks wait past their holds`;
   const named = (ts: typeof kept) => ts.map((t) => `${t.id} (${t.title})`).join(", ");
   const lastFailure = (ts: typeof kept) => ts.flatMap((t) => t.settleFailure ?? []).toSorted((a, b) => b.at - a.at)[0]?.reason;
   const failing = kept.filter((t) => (t.settleFailure?.count ?? 0) >= settleFailuresFail);
@@ -276,21 +277,21 @@ function archivedDisks(f: DoctorFacts): Verdict {
   }
   const overdue = kept.filter((t) => t.usageSettledAt === undefined && f.now - t.archivedAt! >= settleOverdueMs);
   if (overdue.length > 0) {
-    return fail(`${named(overdue)} ${overdue.length === 1 ? "is" : "are"} still unread ${span(settleOverdueMs)} after ${overdue.length === 1 ? "its" : "their"} archive, so ${overdue.length === 1 ? "its disk is" : "their disks are"} kept, the first as ${keptPastDay(overdue[0]!, f.now)}. Bring its node online or free room there, or delete the thread with its disk and its unread usage`);
+    return fail(`${named(overdue)} ${overdue.length === 1 ? "is" : "are"} still unread ${span(settleOverdueMs)} after ${overdue.length === 1 ? "its" : "their"} archive, so ${overdue.length === 1 ? "its disk is" : "their disks are"} kept, the first as ${keptPastHold(overdue[0]!, f.now)}. Bring its node online or free room there, or delete the thread with its disk and its unread usage`);
   }
   const read = kept.flatMap((t) => t.usageSettledAt ?? []);
   const oldest = f.now - Math.min(...read);
   if (read.length > 0 && oldest > backupMaxAgeMs) {
-    return fail(`${read.length === 1 ? "1 archived disk waits" : `${read.length} archived disks wait`} past the 24 hours for a backup that begins after the token usage on it was read, the oldest read ${span(oldest)} ago. The backup check says why none verified since, and sudo systemctl status nexus-backup on the control plane's machine says more`);
+    return fail(`${waitPast(read.length)} for a backup that begins after the token usage on it was read, the oldest read ${span(oldest)} ago. The backup check says why none verified since, and sudo systemctl status nexus-backup on the control plane's machine says more`);
   }
   const unread = kept.filter((t) => t.usageSettledAt === undefined);
   if (unread.length > 0) {
     const failed = unread.filter((t) => t.settleFailure !== undefined);
-    const what = unread.length === 1 ? `${named(unread)} is kept past its 24 hours, as ${keptPastDay(unread[0]!, f.now)}`
-      : `${unread.length} archived disks wait past the 24 hours for the token usage on them to be read to its end${failed.length === 0 ? "" : `, ${failed.length} after a failed read, the last because ${lastFailure(failed)}`}`;
+    const what = unread.length === 1 ? `${named(unread)} is kept past its ${span(diskHoldMs(unread[0]!.startedBy))} hold, as ${keptPastHold(unread[0]!, f.now)}`
+      : `${waitPast(unread.length)} for the token usage on them to be read to its end${failed.length === 0 ? "" : `, ${failed.length} after a failed read, the last because ${lastFailure(failed)}`}`;
     return warn(`${what}. Each is read once its pylon paused, while its node is online with a current probe and room for it`);
   }
-  return ok(`${read.length === 1 ? "1 archived disk waits" : `${read.length} archived disks wait`} past the 24 hours for the next backup, and then ${read.length === 1 ? "goes" : "go"}`);
+  return ok(`${waitPast(read.length)} for the next backup, and then ${read.length === 1 ? "goes" : "go"}`);
 }
 
 function unreviewedPrs(f: DoctorFacts): Verdict {
