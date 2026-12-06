@@ -1584,6 +1584,35 @@ test("a read that ends on a usage limit ends the turn that ran into it, though C
   assert.equal(registry.threads.thread(threadId)!.sessionWaiting, true);
 });
 
+test("a read that finds the latest turn interrupted ends it with a reply, though Claude Code reported no end, and a late heartbeat does not start it again", (t) => {
+  const registry = seeded(t, tempDb(), undefined, "hello");
+  claudeWorkerAt(registry, threadId, "started", { session: "s1" });
+  let sequence = 0;
+  let offset = 0;
+  const report = (kind: "session.turn-started" | "session.heartbeat", at: number) => registry.threads.reportSession(node, { sequence: ++sequence, pylon: pylonId, time: 1000 + sequence, event: { kind, session: "s1", at } });
+  const append = (...entries: ClaudeEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
+  const working = () => registry.threads.thread(threadId)!.working;
+
+  report("session.turn-started", 40);
+  const replied = registry.threads.thread(threadId)!.lastReplyAt ?? -Infinity;
+  append({ kind: "prompt", at: 40, text: "go", from: "person" }, { kind: "tool", at: 45, id: "t1", name: "Bash", input: { command: "sleep 600" } }, { kind: "notice", at: 50, tone: "info", text: "Interrupted" });
+  assert.equal(working(), false, "the interrupt ends the turn");
+  assert.ok((registry.threads.thread(threadId)!.lastReplyAt ?? -Infinity) > replied, "the interrupted turn's end is a reply, which ends a watch's wait");
+  const reply = registry.threads.thread(threadId)!.lastReplyAt;
+  append({ kind: "notice", at: 51, tone: "info", text: "Interrupted" });
+  assert.equal(registry.threads.thread(threadId)!.lastReplyAt, reply, "a later read records no second reply");
+
+  report("session.heartbeat", 48);
+  report("session.heartbeat", 52);
+  assert.equal(working(), false, "a late heartbeat of the interrupted turn does not start it again");
+
+  report("session.turn-started", 60);
+  assert.equal(working(), true, "a message after the interrupt starts a turn");
+  append({ kind: "prompt", at: 60, text: "go on", from: "person" }, { kind: "turn", at: 62, durationMs: 2_000 });
+  report("session.heartbeat", 62);
+  assert.equal(working(), true, "a turn that ends with a background shell running still works");
+});
+
 /** A Claude worker on session s1 whose transcript reads and pylon reports of waiting asks the test makes, as the reader would. */
 function claudeAsking(registry: ReturnType<typeof seeded>) {
   claudeWorkerAt(registry, threadId, "started", { session: "s1" });
