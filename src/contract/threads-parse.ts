@@ -1,7 +1,7 @@
 /** These schemas need zod, so they stay out of threads.ts, which a browser can bundle. */
 import { z } from "zod";
 import { maxPromptChars } from "../protocol/commands.ts";
-import { claudeTextProblem, harnessIdSchema } from "../protocol/agent-kinds.ts";
+import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { minPylonMemoryGiB, minPylonMemoryReason } from "../protocol/spawn.ts";
 import { titleOf } from "../thread-title.ts";
 
@@ -11,9 +11,6 @@ interface Brief { title?: string | undefined; message?: string | null | undefine
 /** `name` gives a field as the caller knows it: the API's field, or the CLI's flag. */
 interface BriefRule { broken(b: Brief): boolean; message(name: (field: keyof Brief) => string, b: Brief): string }
 
-/** Why an agent's worker cannot take `text` as its first prompt, which is sent as its messages are, or null. */
-const firstPromptProblem = (text: string) => text.length > maxPromptChars ? `a worker's first prompt is at most ${maxPromptChars} characters, and this one is ${text.length}` : claudeTextProblem(text);
-
 const workerRules: readonly BriefRule[] = [
   { broken: (b) => b.model !== undefined && b.claude === undefined && b.agent === undefined, message: (name) => `${name("model")} requires ${name("claude")}` },
   { broken: (b) => b.message != null && b.claude !== undefined, message: (name) => `${name("message")} is for a Nexus agent thread. A Claude worker's first prompt is its ${name("claude")}` },
@@ -21,7 +18,6 @@ const workerRules: readonly BriefRule[] = [
 export const startRules: readonly BriefRule[] = [
   { broken: (b) => b.agent !== undefined && (b.claude !== undefined || b.message == null), message: (name) => `${name("agent")} starts that agent's worker with ${name("message")} as its first prompt, so it takes ${name("message")} and no ${name("claude")}` },
   { broken: (b) => b.agent !== undefined && (b.after !== undefined || b.planning === true), message: (name) => `${name("agent")} starts its worker now, so it takes neither ${name("after")} nor ${name("planning")}` },
-  { broken: (b) => b.agent !== undefined && firstPromptProblem(b.message!) !== null, message: (name, b) => `${name("message")}: ${firstPromptProblem(b.message!)}` },
   ...workerRules,
   { broken: (b) => b.planning === true && (b.claude !== undefined || b.after !== undefined), message: (name) => `${name("planning")} starts a Nexus agent thread now, so it takes neither ${name("claude")} nor ${name("after")}` },
   { broken: (b) => b.title === undefined && b.message == null && b.claude === undefined, message: (name) => `start needs ${name("title")}, ${name("message")} or ${name("claude")}` },

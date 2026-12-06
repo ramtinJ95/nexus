@@ -52,8 +52,8 @@ test("a start that names an ACP agent makes that agent's worker on its default m
     [{ agent: "fake-acp", message: "x", after: [thread.id] }, /agent starts its worker now, so it takes neither after nor planning/],
     [{ agent: "fake-acp", message: "x", planning: true }, /agent starts its worker now, so it takes neither after nor planning/],
     [{ agent: "Fake ACP", message: "x" }, /expected a harness ID/],
-    [{ agent: "fake-acp", message: "fix\tit" }, /message: the message holds a tab, which Claude's prompt swallows/],
-    [{ agent: "fake-acp", message: "x".repeat(16_385) }, /message: a worker's first prompt is at most 16384 characters, and this one is 16385/],
+    [{ agent: "fake-acp", message: "fix\tit" }, /^fake-acp's first prompt, with project acme's standing rules if it has any, cannot be sent: the message holds a tab/],
+    [{ agent: "fake-acp", message: "x".repeat(16_385) }, /^Claude prompt exceeds 16384 characters$/],
   ];
   const threads = s.registry.threads.threads().length;
   for (const [body, why] of refusals) {
@@ -61,6 +61,10 @@ test("a start that names an ACP agent makes that agent's worker on its default m
     assert.equal(refused.status, 400, JSON.stringify(body));
     assert.match(refused.body.error, why);
   }
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { standingRules: "Keep\tthe indent." })).status, 200);
+  const ruled = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix it" });
+  assert.equal(ruled.status, 400, "a builder's first prompt carries the project's standing rules, which its send must take too");
+  assert.match(ruled.body.error, /standing rules if it has any, cannot be sent: the message holds a tab/);
   assert.equal(s.registry.threads.threads().length, threads, "a refused start records nothing");
 });
 

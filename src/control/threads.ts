@@ -16,6 +16,7 @@ import { pylonLive } from "./live.ts";
 import { defaultClaudeModel, deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
 import { defaultRoles, type Roles } from "../protocol/roles.ts";
 import { notWorker, withBuiltIns } from "../protocol/harnesses.ts";
+import { claudeTextProblem } from "../protocol/agent-kinds.ts";
 import type { Registry } from "./registry.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
@@ -49,6 +50,9 @@ function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "rol
   if (withStandingRules(claudePrompt, rules).length > maxPromptChars) {
     throw new Refusal("invalid", `Claude prompt${added} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
   }
+  // Another agent's first prompt is sent as its messages are, which take only what Claude's prompt takes as typed.
+  const unsendable = claudeCode(start.request) ? null : claudeTextProblem(withStandingRules(claudePrompt, rules));
+  if (unsendable !== null) throw new Refusal("invalid", `${start.request.agent}'s first prompt, with project ${project.id}'s standing rules if it has any, cannot be sent: ${unsendable}`);
 }
 
 /** A check or verify thread runs commands in its pylon and has no agent, so only another role's start talks to one. */
