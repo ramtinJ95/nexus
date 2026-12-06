@@ -15,7 +15,7 @@ import type { Thread } from "./thread-store.ts";
 import { pylonLive } from "./live.ts";
 import { defaultClaudeModel, deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
 import { defaultRoles, layered, type Roles } from "../protocol/roles.ts";
-import { notWorker, withBuiltIns } from "../protocol/harnesses.ts";
+import { notWorker, withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import { claudeTextProblem } from "../protocol/agent-kinds.ts";
 import { defaultAgent, promptProblem } from "../contract/threads-parse.ts";
 import type { Registry } from "./registry.ts";
@@ -52,6 +52,16 @@ export function withBuilderSeat(registry: Pick<Registry, "roles" | "projects">, 
   const problem = promptProblem(message ?? "");
   if (problem !== null) throw new Refusal("invalid", `message: ${problem}`);
   return { agent: seat.agent, claude: message!.trim(), model: model ?? seat.model };
+}
+
+/** Refuses a start's or an item's `agent` that no definition names as a worker, or that a shared install has off. */
+export function checkAgent(agent: string | undefined, known: HarnessDefinitions, shared: boolean): void {
+  if (agent === undefined) return;
+  const refused = notWorker(agent, known);
+  if (refused !== null) throw new Refusal("invalid", `agent: ${refused}`);
+  // As a session of it opens on a shared install only when its definition says so (pylon-routes.ts).
+  const definition = known[agent]!;
+  if (shared && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
 }
 
 /** Whether a start's worker, if it has one, is Claude Code, whose model, effort and first-prompt prefix are the owner's Claude settings. */
@@ -264,11 +274,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     // A Claude builder runs at its seat's effort only when the table seats Claude Code as the builder.
     const seat = layered(roles, [registry.roles, registry.projects.project(request.project as ProjectId)?.roles]).builder;
     const effort = start.effort ?? (role === "builder" && request.claude !== undefined && claudeCode(request) && seat.agent === "claude-code" ? seat.effort : undefined);
-    const refused = request.agent === undefined ? null : notWorker(request.agent, withBuiltIns(harnesses));
-    if (refused !== null) throw new Refusal("invalid", `agent: ${refused}`);
-    // As a session of it opens on a shared install only when its definition says so (pylon-routes.ts).
-    const definition = request.agent === undefined ? undefined : withBuiltIns(harnesses)[request.agent]!;
-    if (people.shared && definition !== undefined && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${request.agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
+    checkAgent(request.agent, withBuiltIns(harnesses), people.shared);
     checkStart(registry, start, people, models);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;

@@ -1,6 +1,7 @@
 import { HttpError } from "../http-error.ts";
 import { itemView } from "../pipeline.ts";
-import { withBuilderSeat } from "../threads.ts";
+import { checkAgent, withBuilderSeat } from "../threads.ts";
+import type { HarnessDefinitions } from "../../protocol/harnesses.ts";
 import { feature, type Features } from "../features.ts";
 import type { ItemId } from "../../ids.ts";
 import { ok, created, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";
@@ -8,7 +9,7 @@ import { anyAllowed } from "./access.ts";
 import { itemRoutes as routes } from "../../contract/projects.ts";
 import { itemSchema } from "../../contract/projects-parse.ts";
 
-export function pipelineRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
+export function pipelineRoutes(kit: ApiKit, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
   const { registry } = kit;
 
   const pipelineOrRefuse = () => feature(features, "pipeline");
@@ -27,6 +28,8 @@ export function pipelineRoutes(kit: ApiKit, features: Features): readonly RouteE
     on(routes.add, { role: "person", action: "add an item" }, async (_, r) => {
       const { after, agent, message, model, ...brief } = parse(itemSchema, await r.body());
       const { message: first, ...seated } = withBuilderSeat(registry, kit.shared, brief.project, { agent, message, model });
+      // An item's thread starts later, so its agent is checked now, as the start will check it.
+      checkAgent(seated.agent, known, kit.shared);
       const request = { ...brief, ...seated };
       const pipeline = pipelineOrRefuse();
       const added = await pipeline.add(request, first ?? null, after ?? [], kit.starter(r));

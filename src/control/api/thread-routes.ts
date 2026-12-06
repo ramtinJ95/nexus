@@ -13,7 +13,7 @@ import { startKey, withBuilderSeat } from "../threads.ts";
 import { ok, created, noContent, parse, on, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed, type Caller, type OwnerPolicy } from "./access.ts";
 import { threadRoutes as routes, type QueuedThread } from "../../contract/threads.ts";
-import { activitySchema, messageSchema, seenSchema, startSchema } from "../../contract/threads-parse.ts";
+import { activitySchema, defaultAgent, messageSchema, seenSchema, startSchema } from "../../contract/threads-parse.ts";
 
 /** A visit is the owner's activity alone, so a teammate who browses a thread leaves its pylon paused. */
 const keepsAwake: OwnerPolicy = { role: "owner", action: "record activity on a thread, which keeps its pylon awake" };
@@ -94,7 +94,9 @@ export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEnt
     const { agent, message, model, ...rest } = fields;
     const seated = { ...rest, ...withBuilderSeat(registry, kit.shared, fields.project, { agent, message, model }) };
     if (requestId === undefined) return startOnce(seated, by);
-    const key = startKey(requestId, fields);
+    // A start for the builder seat is keyed by the agent it resolved to, so a repeat after the seat changed is refused
+    // rather than answered by a thread of another agent that never took its message.
+    const key = startKey(requestId, agent === defaultAgent ? seated : fields);
     const pending = starting.get(requestId);
     const made = registry.threads.startRequest(requestId);
     const owner = pending?.owner ?? (made === undefined ? undefined : kit.threadOwner(made.thread));

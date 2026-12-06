@@ -118,6 +118,26 @@ test("a pipeline item carries its agent, the builder seat's for default, and an 
   assert.equal(s.registry.threads.claudeWorker(await threadOf(named))!.model, "m-1");
   assert.equal(s.registry.threads.claudeWorker(await threadOf(none)), undefined, "an item with no agent is a Nexus agent thread, as one added before items carried an agent is");
   assert.equal(s.fake.transcript(await threadOf(none)).messages[0]!.content, "Build C.");
+  const items = s.registry.pipeline.items().length;
+  for (const agent of ["nosuch", "pi"]) {
+    const refused = await s.call("POST", "/v1/items", { project: "acme", title: "E", agent, message: "Build E." });
+    assert.equal(refused.status, 400, `an item whose agent cannot be a worker is refused when added, not held: ${agent}`);
+    assert.match(refused.body.error, /^agent: /);
+  }
+  assert.equal(s.registry.pipeline.items().length, items, "a refused item records nothing");
+});
+
+test("a repeat of a default start under its request ID is refused once the builder seat names another agent", async (t) => {
+  const start = { project: "acme", agent: "default", message: "fix the bug", requestId: "r-seat" };
+  const before = await testApi(t, { harnesses });
+  await seedApi(before);
+  assert.equal((await before.call("POST", "/v1/threads", start)).status, 201);
+  assert.equal((await before.call("POST", "/v1/threads", start)).status, 201, "a repeat while the seat is the same answers its thread");
+  await before.close();
+  const after = await testApi(t, { harnesses, db: before.db, controlRoles: { builder: { agent: "fake-acp", model: "m-1" } } });
+  const repeat = await after.call("POST", "/v1/threads", start);
+  assert.equal(repeat.status, 409, "the Nexus agent thread it made never becomes the seat's new worker");
+  assert.match(repeat.body.error, /with another body/);
 });
 
 test("on a shared install a start names only an agent whose definition is shared, as a session of it opens only then", async (t) => {
