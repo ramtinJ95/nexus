@@ -76,6 +76,7 @@ import { questionRoutes } from "./question-routes.ts";
 import { pylonRoutes } from "./pylon-routes.ts";
 import { imageRoutes } from "./image-routes.ts";
 import { doctorRoutes } from "./doctor-routes.ts";
+import { configRoutes, type ConfigFacts } from "./config-routes.ts";
 import type { DoctorReport } from "../doctor-model.ts";
 import type { LoopDelay } from "../loop-delay.ts";
 import { BodyTooLarge, readBody } from "../../node-base/request-body.ts";
@@ -128,6 +129,8 @@ export interface ApiOptions {
   previewPorts: PortRange;
   /** The health passes' latest, null before the first. */
   health(): DoctorReport | null;
+  /** What `GET /v1/config` reads of control.json beyond the registry. Without it, the API has no such route. */
+  config?: ConfigFacts;
   /** How late the event loop ran in its last full minute, which `GET /v1/health` reports. */
   loop(): LoopDelay;
   log: Log;
@@ -165,6 +168,7 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
     ...pylonRoutes(kit, options),
     ...imageRoutes(kit, options.features),
     ...doctorRoutes(kit, options),
+    ...options.config === undefined ? [] : configRoutes(kit, options.config),
     ...loginRoutes(kit, options.logins, options.githubIdentity ?? githubIdentity, options.harnessDefinitions ?? harnesses, options.chatgpt, options.githubLogins),
     ...ownRoutes(kit, options.people ?? solo, options.logins),
     ...setupRoutes(kit, options.people ?? solo, options.setups),
