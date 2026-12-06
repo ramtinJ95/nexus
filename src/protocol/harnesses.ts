@@ -67,8 +67,11 @@ export interface HarnessDefinition {
   shared: boolean;
   install: HarnessInstall;
   /** How the probe drives a thread's worker that runs it. A harness without one cannot be a worker. */
-  worker?: { driver: "terminal" };
+  worker?: WorkerDefinition;
 }
+
+/** `terminal` types into the agent's Herdr Core terminal. `acp` runs `argv`, the agent's Agent Client Protocol server on stdio, through the pylon's bridge. */
+export type WorkerDefinition = { driver: "terminal" } | { driver: "acp"; argv: readonly [string, ...string[]] };
 
 const claudeSessionLabel = "claude.session_id";
 
