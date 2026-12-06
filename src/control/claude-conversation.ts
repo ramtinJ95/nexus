@@ -17,6 +17,8 @@
  */
 import { claudeHook, maxAsksBytes, sessionKinds } from "../../images/pylon/nexus-contract.ts";
 import { readTranscript, transcriptDeadlineMs, transcriptStart, type ClaudeConversation, type ClaudeEntry, type TranscriptRead } from "./claude-transcript.ts";
+import { readWorkerLog } from "./worker-log.ts";
+import { workerDriver } from "./claude-launch.ts";
 import { pipeOutput, type OpenPipe } from "../pipe.ts";
 import type { NodeName, PylonId, ThreadId } from "../ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
@@ -136,8 +138,11 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
   async function catchUp(id: ThreadId, r: Reader) {
     for (let reads = 0; reads < maxReadsPerRefresh && !closed; reads++) {
       const t = registry.threads.thread(id);
-      const session = registry.threads.claudeWorker(id)?.session ?? null;
-      if (t === undefined || t.status === "deleted" || session === null) return;
+      const worker = registry.threads.claudeWorker(id);
+      if (t === undefined || t.status === "deleted" || worker?.session == null) return;
+      const { session } = worker;
+      // An ACP worker's bridge writes its log, and Claude Code its transcript, which alone has a hook to ask of questions.
+      const acp = workerDriver(registry, t, worker.harness) === "acp";
       const stored = registry.threads.claudeTranscript(id);
       const probe = runningProbe(registry, probes, t, "usage");
       if (probe === null) {
@@ -148,7 +153,8 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
       const from = stored?.session === session ? stored.cursor : transcriptStart;
       let found: TranscriptRead | null;
       try {
-        found = await readTranscript((argv) => probe.stream(t.pylonId, argv), session, from, githubRepo(registry.projects.project(t.project)?.repoUrl ?? null));
+        const open: OpenPipe = (argv) => probe.stream(t.pylonId, argv);
+        found = await (acp ? readWorkerLog(open, session, from) : readTranscript(open, session, from, githubRepo(registry.projects.project(t.project)?.repoUrl ?? null)));
       } catch (err) {
         r.failures.failed("transcript", `${t.pylonId}: reading Claude's transcript failed, so it shows the last read: ${(err as Error).message}`);
         return;
@@ -166,7 +172,7 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
       if (appended && found?.reset === true) r.kept = null;
       // A read that found nothing new changes only `readAt`, which no watcher shows once it is set.
       update(id, r, appended && (stored?.session !== session || (found !== null && (found.entries.length > 0 || found.reset))));
-      if (found === null || !found.more) return await pullAsks(id, r, t.pylonId, probe);
+      if (found === null || !found.more) return acp ? undefined : await pullAsks(id, r, t.pylonId, probe);
     }
     if (!closed) void refreshOf(id);
   }

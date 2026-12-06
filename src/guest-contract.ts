@@ -26,6 +26,8 @@ export const asUser = (script: string): readonly string[] => ["runuser", "-l", "
  * Claude gave the cwd. Exits `none` when no project does.
  */
 export const onClaudeTranscript = (body: string, none: number) => `for f in "$1"/*/"$0".jsonl; do [ -e "$f" ] || continue; ${body}; exit 0; done; exit ${none}`;
+/** Runs `body` on "$f", the log of the ACP worker session $0 in the folder $1, which its bridge writes. Exits `none` when it has none. */
+export const onWorkerLog = (body: string, none: number) => `f="$1/$0.jsonl"; [ -e "$f" ] || exit ${none}; ${body}; exit 0`;
 
 /**
  * Sets $s to the socket of the user's Herdr Core, which the core keeps in its state folder's core.lock, and exits 0

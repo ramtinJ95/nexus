@@ -8,7 +8,7 @@ import * as contract from "./guest-contract.ts";
 import { coreHome, tempDir, unixSockets } from "./test-support/kit.ts";
 
 test("each name and limit equals the literal it replaced", () => {
-  const { asUser, onClaudeTranscript, coreRunning, coreHeld, startCore, ensureCore, terminalPattern, attachScript, ...values } = contract;
+  const { asUser, onClaudeTranscript, onWorkerLog, coreRunning, coreHeld, startCore, ensureCore, terminalPattern, attachScript, ...values } = contract;
   assert.deepEqual(values, {
     servicesActions: ["ensure", "list", "restart", "stop"],
     maxServiceLogLines: 500,
@@ -25,6 +25,7 @@ test("each name and limit equals the literal it replaced", () => {
   assert.equal(terminalPattern.flags, "");
   assert.deepEqual(asUser("id"), ["runuser", "-l", "user", "-c", "id"]);
   assert.equal(onClaudeTranscript("cat \"$f\"", 3), 'for f in "$1"/*/"$0".jsonl; do [ -e "$f" ] || continue; cat "$f"; exit 0; done; exit 3');
+  assert.equal(onWorkerLog("cat \"$f\"", 3), 'f="$1/$0.jsonl"; [ -e "$f" ] || exit 3; cat "$f"; exit 0');
 });
 
 test("a viewer is Core's picker or an attach, not the core, a held terminal, or an app's connect and events", () => {

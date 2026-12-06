@@ -49,7 +49,10 @@ const definitionSchema = z.strictObject({
     prompt: z.literal(false, { error: "only a built-in takes a first prompt, as its receipt needs hooks, which are code" }).default(false),
   }, { error: "expected a session with the command it runs, as one with none would be the built-in shell" }),
   setup: z.strictObject({ files: z.tuple([], { error: "nexus setup sync runs on the person's machine, which never reads control.json, so a definition here syncs no files" }) }).default({ files: [] }),
-  worker: z.undefined({ error: "a definition in control.json cannot be a worker: the terminal driver is Claude Code's own code" }).optional(),
+  worker: z.strictObject({
+    driver: z.literal("acp", { error: "a worker in control.json uses the acp driver, as the terminal driver is Claude Code's own code" }),
+    argv: z.tuple([z.string().min(1)], z.string()),
+  }).exactOptional(),
   shared: z.boolean().default(false),
   install: z.discriminatedUnion("kind", [
     z.strictObject({
@@ -66,7 +69,7 @@ const definitionSchema = z.strictObject({
     }),
     z.strictObject({ kind: z.literal("none") }),
   ], { error: "expected install.kind npm, archive or none. A recipe is a step of the repository's Dockerfile, so only a built-in has one" }),
-}).transform(({ worker: _, menu, ...definition }): HarnessDefinition => ({ ...definition, menu: menu ?? { text: `New ${definition.label}`, place: Number.MAX_SAFE_INTEGER } }));
+}).transform(({ menu, ...definition }): HarnessDefinition => ({ ...definition, menu: menu ?? { text: `New ${definition.label}`, place: Number.MAX_SAFE_INTEGER } }));
 
 /** control.json's `harnesses`, each by its ID, which no built-in has. */
 export const harnessDefinitionsSchema = z.record(harnessIdSchema, definitionSchema).superRefine((added, ctx) => {

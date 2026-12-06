@@ -15,6 +15,8 @@ import { runningProbe } from "./locator.ts";
 import type { Registry } from "./registry.ts";
 import { textSha256, typedForm, type ClaudeSent } from "./claude-worker.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
+import { harnessField } from "./claude-launch.ts";
+import { cut, textLimits } from "./claude-transcript.ts";
 import type { Thread } from "./thread-store.ts";
 
 type InboxRegistry = Pick<Registry, "threads" | "nodes">;
@@ -80,10 +82,12 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     if (text.length > inlinePromptChars && node?.observation?.longPrompts !== true) {
       throw new Error(`${node?.name ?? "the thread's node"}'s probe cannot send Claude a message of ${text.length} characters, over the ${inlinePromptChars} it types, so it needs this release of Nexus on its probe`);
     }
-    // The transcript shows what was typed, which for a long message is the pointer to its file.
-    registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(typedForm(session, text)) });
+    // Claude's transcript shows what was typed, which for a long message is the pointer to its file. An ACP worker's
+    // bridge sends the text itself, and its log shows the text cut to the prompt's limit.
+    const harness = registry.threads.claudeWorker(thread)?.harness ?? "claude-code";
+    registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(harness === "claude-code" ? typedForm(session, text) : cut(text, textLimits.prompt)) });
     try {
-      result = await ask({ kind: "send-claude", session, text, requestId, ...(model === null ? {} : { model }) }) as Extract<CommandResult, { kind: "send-claude" }>;
+      result = await ask({ kind: "send-claude", session, text, requestId, ...(model === null ? {} : { model }), ...harnessField(harness) }) as Extract<CommandResult, { kind: "send-claude" }>;
     } catch (err) {
       if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setClaudeMessage(thread, requestId, null);
       throw err;
