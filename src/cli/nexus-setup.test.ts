@@ -42,7 +42,7 @@ test("alice syncs her setup, sees each key left out and each secret named, and b
   for (const run of [unmapped, synced]) assert.ok(!`${run.stdout}${run.stderr}`.includes(value) && !`${run.stdout}${run.stderr}`.includes("sk-ant"), "no output holds a value");
 });
 
-test("setup sync reads the same files of the four built-in harnesses as before their definitions held the list, and its help lists them as before", async (t) => {
+test("setup sync reads the same files of the four built-in harnesses as before their definitions held the list, then Antigravity's first-run answers, and its help lists them", async (t) => {
   const before = [
     { path: ".claude/CLAUDE.md", what: "Claude Code's memory for every project" },
     { path: ".claude/settings.json", what: "Claude Code's settings, less the keys setupLeftOut names" },
@@ -51,7 +51,7 @@ test("setup sync reads the same files of the four built-in harnesses as before t
     { path: ".codex/config.toml", what: "Codex's config" },
     { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" },
   ];
-  assert.deepEqual(setupFiles, before);
+  assert.deepEqual(setupFiles, [...before, { path: ".gemini/antigravity-cli/cache/onboarding.json", what: "Antigravity's answers to its first-run screens" }]);
   const s = await setup(t);
   const help = (await s.nexus(["setup", "sync", "--help"])).stdout;
   assert.ok(help.includes([
@@ -62,6 +62,7 @@ test("setup sync reads the same files of the four built-in harnesses as before t
     "      ~/.claude/commands/**/*.md: Claude Code's custom slash commands, each .md file under the folder",
     "      ~/.codex/config.toml: Codex's config",
     "      ~/.codex/AGENTS.md: Codex's instructions for every project",
+    "      ~/.gemini/antigravity-cli/cache/onboarding.json: Antigravity's answers to its first-run screens",
     "    On a shared install,",
   ].join("\n")), help);
 });
