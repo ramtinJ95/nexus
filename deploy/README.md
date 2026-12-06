@@ -692,7 +692,7 @@ The control plane refuses a client file that others can read, or that holds anyt
 What each place holds:
 
 - The control plane holds the refresh and access tokens in `antigravity-login.json` beside `harness.credentials`, mode 0600. The daily backup does not copy it, so after a restore sign in again. The control plane refreshes the access token when less than 10 minutes remain, and hands it to every probe every 60 seconds and at once to a probe that reports it has none. A refresh that Google refuses with `invalid_grant`, as after a revocation, signs the login out: nothing refreshes it again, and `nexus doctor`'s `antigravity-login` check fails until `nexus login antigravity` signs in again. A refresh that fails for any other reason, such as a timeout, is tried again at the next pass. No log line, error or answer holds a token or what Google answered beyond its status and error code.
-- Each probe holds the current access token in memory, as it holds the ChatGPT one, and a node's `secrets.env` may not set `NEXUS_ANTIGRAVITY_TOKEN`.
+- Each probe holds the current access token in memory, as it holds the ChatGPT one, and a node's `secrets.env` may not set `NEXUS_ANTIGRAVITY_TOKEN`. A project may grant it only to the four hosts above, so the token goes nowhere else.
 - A pylon's boot login writes `~/.gemini/antigravity-cli/antigravity-oauth-token`, mode 0600, with the placeholder as its access token, an expiry in 2100 and no refresh token, so `agy` never refreshes it.
 
 ### Daily backup
