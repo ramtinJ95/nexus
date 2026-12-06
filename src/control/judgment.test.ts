@@ -428,6 +428,21 @@ test("a judgment the control plane stopped before its answer goes on after a res
   assert.equal(second.logs.filter((l) => l.includes("retried the pylon")).length, 1, "and Nexus acted once");
 });
 
+test("a judgment saved before a restart with the Nexus agent off goes to the person with the reason, and is never briefed again", async (t) => {
+  const off = "The control plane has no openai login, so the Nexus agent is off and pylons get no ChatGPT token. Stop the control plane, sign it in with node src/control/login.ts as nexus-control, and start it again";
+  const dir = await tempDir("nexus-judgment-", t);
+  const first = await open(t, dir, { held: () => new Promise(() => {}) });
+  const id = builder(first.registry, "th-off-restart");
+  fail(first.registry, id, brokenWith("retry"));
+  await first.until(() => first.seen.length === 1);
+  await first.close();
+
+  const second = await open(t, dir, { nexusAgentOff: off });
+  await second.until(() => phaseOf(second, id) === "asked");
+  assert.deepEqual(only(second.registry, id).phase, { kind: "asked", verdict: { answer: "person", why: `no judgment ran, so this failure is the person's. ${off}`, by: "control plane" } });
+  assert.notEqual(second.registry.threads.pylon(`pylon-${id}` as PylonId)!.failed, null, "nothing retried it");
+});
+
 test("concurrent passes and a restart judge a failure once, a later failure gets its own judgment, and a third retry is the person's", async (t) => {
   const w = await world(t);
   const other = judgmentPass({ guide: undefined, registry: w.registry, harness: w.host, probes: new Map([nodeA, nodeB].map((node) => [node, { health: async () => health(node) }])), wake: () => {}, log: () => {} });

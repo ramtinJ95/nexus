@@ -198,6 +198,8 @@ export function judgmentPass(options: {
   now?: () => number;
 }) {
   const { registry, harness, probes, wake, owners = null, guide, nexusAgentOff, log = (message: string) => console.error(message), now = Date.now } = options;
+  /** With the Nexus agent off, every failure, a judgment saved before the restart included, goes to the person with this. */
+  const off = nexusAgentOff === undefined ? undefined : `no judgment ran, so this failure is the person's. ${nexusAgentOff}`;
   /** The last error each thread's judgments hit, so a pass logs one only when it changes. */
   const errors = new Map<ThreadId, string>();
 
@@ -288,7 +290,7 @@ export function judgmentPass(options: {
     if (failure === undefined || failure <= registry.judgments.judgmentSince() || registry.judgments.judgment(failure) !== null) return;
     const pylon = registry.threads.pylon(t.pylonId)!;
     const base = { failure, thread: t.id, node: pylon.node, failed: pylon.failed!, startedAt: now(), conversation: null, reply: null };
-    const ruled = nexusAgentOff !== undefined ? `no judgment ran, so this failure is the person's. ${nexusAgentOff}`
+    const ruled = off !== undefined ? off
       : retriesSpent(t.id) >= maxRetries ? `Nexus already retried this thread's pylon ${maxRetries} times on its own, so this failure is the person's` : null;
     if (ruled !== null) {
       const verdict = rule(ruled);
@@ -310,6 +312,7 @@ export function judgmentPass(options: {
     if (!isOpenStatus(t.status)) {
       return decided(j, { ...j, phase: { kind: "acting", verdict: rule(`the thread was ${t.status} before the judgment answered`) } });
     }
+    if (off !== undefined) return decided(j, { ...j, phase: { kind: "acting", verdict: rule(off) } });
     if (j.conversation === null) {
       const conversation = await harness.startJudgment();
       const next = { ...j, conversation };

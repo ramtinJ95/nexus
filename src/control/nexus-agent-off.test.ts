@@ -9,11 +9,13 @@ import { runningPylon, testObservation } from "../test-support/kit.ts";
 import { agentOff, type HarnessHost } from "./harness/host.ts";
 import type { PylonId } from "../ids.ts";
 
+/** The fixture's project without its chatgpt login, which needs the ChatGPT token the agent-off control plane lacks. */
+const claudeOnly = { ...project, logins: [] };
 const off = "The control plane has no openai login, so the Nexus agent is off and pylons get no ChatGPT token. Stop the control plane, sign it in with node src/control/login.ts as nexus-control, and start it again";
 
 test("with the Nexus agent off, a queued start and a pipeline item on it are refused when they are added, and a Claude worker's are not", async (t) => {
   const s = await testApi(t, { queue: true, nexusAgentOff: off });
-  await seedApi(s, project);
+  await seedApi(s, claudeOnly);
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: false } })).status, 200);
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "first", claude: "fix it" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
@@ -32,7 +34,7 @@ test("with the Nexus agent off, a queued start and a pipeline item on it are ref
 
 test("with the Nexus agent off, pi and Codex sessions, which sign in with its ChatGPT token, are refused with the reason, and Claude Code opens", async (t) => {
   const s = await testApi(t, { nexusAgentOff: off });
-  await seedApi(s, project);
+  await seedApi(s, claudeOnly);
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "fix it" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
   const pylonId = started.body.pylonId as PylonId;
@@ -44,6 +46,15 @@ test("with the Nexus agent off, pi and Codex sessions, which sign in with its Ch
   }
   assert.equal((await open("claude-code")).status, 201);
   assert.deepEqual(s.commands.filter(([, c]) => c.kind === "open-session").map(([, c]) => c.kind === "open-session" ? c.harness : null), ["claude-code"], "no refused session reached the probe");
+});
+
+test("with the Nexus agent off, a Claude worker in a project that grants the chatgpt login is refused, since its pylon would wait for the token", async (t) => {
+  const s = await testApi(t, { nexusAgentOff: off });
+  await seedApi(s, project);
+  const refused = await s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "fix it" });
+  assert.deepEqual([refused.status, refused.body.code, refused.body.error], [409, "no-login", `Project acme grants its pylons the chatgpt login, the control plane's ChatGPT token, so its pylons cannot boot. ${off}`]);
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { logins: [] })).status, 200);
+  assert.equal((await s.call("POST", "/v1/threads", { project: "acme", title: "work", claude: "fix it" })).status, 201, "without the login it starts");
 });
 
 test("with the Nexus agent off, the harness refuses each turn of a thread's conversation with the reason, and reads as before", async () => {

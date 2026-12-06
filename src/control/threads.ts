@@ -121,7 +121,8 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
  * thread with a conversation must run a pylon agent, since the harness would run it on the install's one model login.
  * A Claude worker's model must not be one the install's managed settings deny, since Claude Code in the pylon would
  * run another in its place without a word, while the thread recorded the one it was asked for. Without `models`, no
- * model is denied. With `nexusAgentOff`, why the Nexus agent is off, a thread with a conversation must run a pylon agent too.
+ * model is denied. With `nexusAgentOff`, why the Nexus agent is off, a thread with a conversation must run a pylon agent
+ * too, and a solo install's project must not grant the chatgpt login, whose token the pylon would wait for.
  */
 export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string): Project {
   const { request } = start;
@@ -139,6 +140,9 @@ export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start
   const project = registry.projects.project(request.project as ProjectId);
   if (project === undefined) throw new Refusal("missing", `no project ${request.project}`);
   if (project.removed !== undefined) throw new Refusal("conflict", `project ${project.id} is removed; its history is read-only`);
+  if (!people.shared && nexusAgentOff !== undefined && project.logins.includes("chatgpt")) {
+    throw new Refusal("conflict", `Project ${project.id} grants its pylons the chatgpt login, the control plane's ChatGPT token, so its pylons cannot boot. ${nexusAgentOff}`, "no-login");
+  }
   checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start));
   if (request.node !== undefined && request.node !== "auto" && registry.nodes.node(request.node as NodeName) === undefined) throw new Refusal("invalid", `no node ${request.node}`);
   if (!hasRemote(project) && request.commit !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, so it has no commit to check out`);
