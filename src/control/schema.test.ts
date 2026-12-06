@@ -151,15 +151,15 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
 
   // The registry as the release before made it: Claude's table names, and the values it stored.
   const db = new DatabaseSync(path);
-  const second = { kind: "worker", rule: "always", thread: reviewer.id, model: "claude-sonnet-5-5", expect: "rv-1:s", asked: "", since: 0, nudges: 0, outbox: null };
+  const second = { kind: "claude", rule: "always", thread: reviewer.id, model: "claude-sonnet-5-5", expect: "rv-1:s", asked: "", since: 0, nudges: 0, outbox: null };
   const waiver = { head: "1".repeat(40), holds: ["A Claude reviewer approved it."], codes: ["claude-approved", "conflict"], by: "operator", at: 3, change: null };
   db.exec(`BEGIN; ${workerTablesBefore}
-    UPDATE reviews SET record = json_set(record, '$.reviewerKind', 'claude', '$.second', json('${JSON.stringify(second)}'), '$.waiver', json('${JSON.stringify(waiver)}'),
+    UPDATE reviews SET record = json_set(record, '$.pr.branch', 'claude-approved', '$.reviewerKind', 'claude', '$.second', json('${JSON.stringify(second)}'), '$.waiver', json('${JSON.stringify(waiver)}'),
       '$.phase', json('{"kind":"needs-person","cause":"holds","reasons":["A Claude reviewer approved it."],"holds":[{"code":"claude-approved","text":"A Claude reviewer approved it."}]}'));
     INSERT INTO events (time, thread, project, kind, payload) VALUES
       (1, '${builder.id}', NULL, 'thread.failed', '{"message":"it stalled","cause":"claude-worker"}'),
       (2, '${builder.id}', NULL, 'review.changed', '{"review":"rv-1","phase":{"kind":"needs-person","holds":[{"code":"claude-approved","text":"A Claude reviewer approved it."}]}}'),
-      (3, '${builder.id}', NULL, 'review.waived', '{"codes":["claude-approved"]}');
+      (3, '${builder.id}', NULL, 'review.waived', '{"branch":"claude-approved","codes":["claude-approved"]}');
     UPDATE arc_schema SET version = ${arcMigrations.length - 1}; COMMIT`);
   const before = new DatabaseSync(":memory:");
   migrate(before, { main: migrations, arc: arcMigrations.slice(0, -1) });
@@ -177,6 +177,7 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
   assert.deepEqual(after.threads.claudeEntries(builder.id), [{ kind: "reply", at: 1, text: "done" }]);
   const review = after.reviews.reviews().find((r) => r.id === "rv-1")!;
   assert.deepEqual([review.reviewerKind, review.second?.kind, review.waiver?.codes], ["worker", "worker", ["worker-approved", "conflict"]]);
+  assert.equal(review.pr.branch, "claude-approved", "a branch of that name is not a hold");
   assert.deepEqual(review.phase.kind === "needs-person" && review.phase.holds.map((h) => [h.code, h.text]), [["worker-approved", "A Claude reviewer approved it."]]);
   const raw = new DatabaseSync(path);
   t.after(() => raw.close());
@@ -187,7 +188,7 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
   assert.deepEqual(raw.prepare("SELECT kind, payload FROM events WHERE time < 4 ORDER BY time").all().map((e) => [e.kind, JSON.parse(e.payload as string)]), [
     ["thread.failed", { message: "it stalled", cause: "worker" }],
     ["review.changed", { review: "rv-1", phase: { kind: "needs-person", holds: [{ code: "worker-approved", text: "A Claude reviewer approved it." }] } }],
-    ["review.waived", { codes: ["worker-approved"] }],
+    ["review.waived", { branch: "claude-approved", codes: ["worker-approved"] }],
   ]);
 });
 

@@ -431,7 +431,13 @@ export const arcMigrations: Migrations = [
    CREATE INDEX workers_starting ON workers (thread) WHERE state = 'starting';
    UPDATE reviews SET record = json_set(record, '$.second.kind', 'worker') WHERE json_extract(record, '$.second.kind') = 'claude';
    UPDATE reviews SET record = json_set(record, '$.reviewerKind', 'worker') WHERE json_extract(record, '$.reviewerKind') = 'claude';
-   UPDATE reviews SET record = replace(record, '"claude-approved"', '"worker-approved"') WHERE instr(record, '"claude-approved"') > 0;
-   UPDATE events SET payload = replace(payload, '"claude-approved"', '"worker-approved"') WHERE kind IN ('review.changed', 'review.waived') AND instr(payload, '"claude-approved"') > 0;
+   UPDATE reviews SET record = replace(record, '"code":"claude-approved"', '"code":"worker-approved"') WHERE instr(record, '"code":"claude-approved"') > 0;
+   UPDATE reviews SET record = json_set(record, '$.waiver.codes',
+     json((SELECT json_group_array(CASE value WHEN 'claude-approved' THEN 'worker-approved' ELSE value END) FROM json_each(record, '$.waiver.codes'))))
+     WHERE EXISTS (SELECT 1 FROM json_each(record, '$.waiver.codes') WHERE value = 'claude-approved');
+   UPDATE events SET payload = replace(payload, '"code":"claude-approved"', '"code":"worker-approved"') WHERE kind = 'review.changed' AND instr(payload, '"code":"claude-approved"') > 0;
+   UPDATE events SET payload = json_set(payload, '$.codes',
+     json((SELECT json_group_array(CASE value WHEN 'claude-approved' THEN 'worker-approved' ELSE value END) FROM json_each(payload, '$.codes'))))
+     WHERE kind = 'review.waived' AND EXISTS (SELECT 1 FROM json_each(payload, '$.codes') WHERE value = 'claude-approved');
    UPDATE events SET payload = json_set(payload, '$.cause', 'worker') WHERE kind = 'thread.failed' AND json_extract(payload, '$.cause') = 'claude-worker';`,
 ];
