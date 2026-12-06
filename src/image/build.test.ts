@@ -295,15 +295,15 @@ test("the smoke boot expects the offline switches in every exec, and the PYLON.m
   assert.notEqual(smokeFailure(check("pylon guide"), 0, "@~/.nexus/PYLON.md\n"), undefined);
 });
 
-test("the image's managed settings allow Claude Code only Opus, Sonnet and Haiku, deny Fable, and hold Default to them", () => {
-  assert.deepEqual(JSON.parse(modelPolicy.content), { availableModels: ["opus", "sonnet", "haiku"], deniedModels: ["fable"], enforceAvailableModels: true });
+test("the repository's managed settings are {}, so an image built without claudeManagedSettingsFile denies Claude Code no model", () => {
+  assert.equal(modelPolicy.content, "{}\n");
 });
 
 test("the smoke boot expects the recipe's managed settings installed root's and read-only to user", async () => {
   const check = smokeChecks({ ...(await loadImageRecipe()), pins }).find((c) => c.name === "Claude Code's managed model policy")!;
   assert.equal(smokeFailure(check, 0, `root root 755\nroot root 644\nread-only\n${modelPolicy.content}`), undefined);
   assert.notEqual(smokeFailure(check, 0, `root root 755\nuser user 644\n${modelPolicy.content}`), undefined, "a policy user may rewrite");
-  assert.notEqual(smokeFailure(check, 0, `root root 755\nroot root 644\nread-only\n${modelPolicy.content.replace('"fable"', '"opusplan"')}`), undefined, "another policy");
+  assert.notEqual(smokeFailure(check, 0, `root root 755\nroot root 644\nread-only\n{"deniedModels": ["fable"]}\n`), undefined, "another policy");
   assert.notEqual(smokeFailure(check, 1, "stat: cannot statx '/etc/claude-code': No such file or directory\n"), undefined, "no policy");
 });
 

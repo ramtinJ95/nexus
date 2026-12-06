@@ -14,8 +14,7 @@ import { processStream } from "../process-stream.ts";
 import { stoppedPylon, testObservation, until } from "../test-support/kit.ts";
 import type { CommandResult, InterruptClaudeOutcome, PylonCommand } from "../protocol/commands.ts";
 import { operator, solo } from "./people.ts";
-import { node, claudeSession, fixture, withThread, localCheckout, pngBytes, withClaude, sent, testApi, seedApi, project } from "../test-support/api-kit.ts";
-import { readClaudeManagedSettings } from "../image/recipe.ts";
+import { node, claudeSession, fixture, withThread, localCheckout, pngBytes, withClaude, sent, testApi, seedApi, project, operatorModels } from "../test-support/api-kit.ts";
 import { checkStart } from "./threads.ts";
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
@@ -89,7 +88,7 @@ test("a configured Claude first-prompt prefix is put in front of non-reviewer pr
 test("a Claude worker start or item on a model the install's managed settings deny is refused with 400 naming the file, and records nothing", async (t) => {
   const s = await testApi(t, { pipeline: true });
   await seedApi(s, project);
-  const { policy } = await readClaudeManagedSettings();
+  const policy = operatorModels;
   const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (const model of ["fable", "claude-fable-5-2", "Fable[1m]"]) {
     for (const path of ["/v1/threads", "/v1/items"]) {
