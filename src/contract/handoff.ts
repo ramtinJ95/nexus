@@ -21,6 +21,11 @@ export interface Handoff {
 /** What a thread's detail says of its handoff. */
 export interface HandoffView { from: Handoff["from"] }
 
+/** A thread's handoff in a line, as the CLI and the dashboard show it. `waiting` until its seed is applied. */
+export const handoffLine = ({ from }: HandoffView, waiting: boolean): string => waiting
+  ? `waits for the checkout and the Claude Code session of ${from.host}:${from.path}, which \`nexus handoff\` there sends, so its session has not started`
+  : `continues a Claude Code session from ${from.host}:${from.path}`;
+
 /** The most a transcript may be. Those measured are 19 to 57 MB, and a pylon's disk is the only other bound. */
 export const maxTranscriptBytes = 1 << 30;
 /** The most one seed may send, transcript and pack together: what a pylon's default 10 GiB disk takes beside its checkout. */
@@ -32,7 +37,13 @@ export const maxSeedBytes = 4 * 2 ** 30;
  */
 export const claudeProjectSlug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/g, "-");
 
-export const seedRoute = /^\/v1\/threads\/([^/]+)\/seed$/;
+/** What a handoff does not carry, as the first prompt in the pylon, the command's output and its help say it. */
+export const notCarried = "ignored files, anything outside the repository, stashes, other local branches, submodule working trees, the session's tool-results and subagents folders, and the machine's environment";
+
+/** What the seed route's exit code is when what came down the pipe was not whole. Nothing in the pylon changed, and a rerun sends it again. */
+export const badSeed = 65;
+
+export const seedRoute =/^\/v1\/threads\/([^/]+)\/seed$/;
 /**
  * The seed route, a WebSocket as the exec route is. The client sends `transcript` bytes of the conversation's
  * transcript, then a git pack of the handoff's objects, as binary messages, then the text `{"type":"eof"}`. The

@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { handoffPrompt } from "./handoff.ts";
 import { fullCommit } from "../protocol/deploy.ts";
 import { inlinePromptChars, maxOpenPromptChars, maxPromptChars as maxPersonPromptChars } from "../protocol/commands.ts";
 import type { HarnessHost } from "./harness/host.ts";
@@ -27,8 +28,21 @@ type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "no
 /** A start's request ID with a hash of what it asks for, so a repeat of the ID with another body is told apart. */
 export const startKey = (requestId: string, fields: unknown): StartKey => ({ requestId, body: createHash("sha256").update(JSON.stringify(fields)).digest("hex") });
 
-/** Puts the owner's configured Claude first-prompt prefix in front unless none is set, the thread is a reviewer, or the prompt already starts with it. */
+/** A handoff start's parts, which the API's rules require together, or undefined for any other start. */
+function handedOff({ handoff, branch, claude }: StartRequest) {
+  if (handoff === undefined) return undefined;
+  if (branch === undefined || claude === undefined) throw new Refusal("invalid", "a handoff needs its branch and the message its session gets first");
+  return { handoff, branch, message: claude };
+}
+
+/**
+ * Puts the owner's configured Claude first-prompt prefix in front unless none is set, the thread is a reviewer, or the
+ * prompt already starts with it. A handoff's prompt is the note that the session moved and then the person's message,
+ * with no prefix, since it continues a conversation rather than starting one.
+ */
 export function claudePromptOf({ request, role }: Pick<Start, "request" | "role">, prefix: string | null): string | undefined {
+  const moved = handedOff(request);
+  if (moved !== undefined) return handoffPrompt(moved.handoff, moved.branch, moved.message);
   if (request.claude === undefined || prefix === null || role === "reviewer") return request.claude;
   const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^${escaped}(?:\\s|$)`).test(request.claude) ? request.claude : `${prefix} ${request.claude}`;
@@ -40,7 +54,7 @@ function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "rol
   // A reviewer's first request carries the pull request's description and the builder's brief, which Nexus does not
   // bound, so it may be as long as an open session takes. The probe hands one past the command line's room in a file.
   const maxPromptChars = start.role === "reviewer" ? maxOpenPromptChars : maxPersonPromptChars;
-  const added = prefix !== null && claudePrompt !== start.request.claude ? ` including ${prefix}` : "";
+  const added = start.request.handoff !== undefined ? " with the note that its session moved" : prefix !== null && claudePrompt !== start.request.claude ? ` including ${prefix}` : "";
   if (claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `Claude prompt${added} exceeds ${maxPromptChars} characters`, "too-long");
   if (withStandingRules(claudePrompt, rules).length > maxPromptChars) {
     throw new Refusal("invalid", `Claude prompt${added} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
@@ -97,6 +111,7 @@ export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start
   if (memoryGiB < minPylonMemoryGiB) throw new Refusal("invalid", `the pylon would get ${memoryGiB} GiB, but ${minPylonMemoryReason}`);
   checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start));
   if (request.node !== undefined && request.node !== "auto" && registry.nodes.node(request.node as NodeName) === undefined) throw new Refusal("invalid", `no node ${request.node}`);
+  if (!hasRemote(project) && request.handoff !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, which has no remote for a handoff's pylon to clone, so it takes no handoff yet`);
   if (!hasRemote(project) && request.commit !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, so it has no commit to check out`);
   return project;
 }
@@ -147,6 +162,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       return { fresh: `the control plane could not read .nexus/setup at ${commit ?? branch}: ${(err as Error).message}` };
     }
     if (inputs !== null) return { project, inputs };
+    if (request.handoff !== undefined) {
+      throw new Refusal("invalid", `commit ${commit} is not on the remote of project ${project.id}, so a pylon cannot clone at it, though the checkout's origin branches name it. Run git fetch origin there, then hand off again`);
+    }
     if (request.branch === undefined) return { fresh: `the remote has no branch ${branch}` };
     throw new Refusal("invalid", `branch ${branch} does not exist on the remote of project ${project.id}. Push it first, or start from the project's default branch, ${project.defaultBranch}, by naming no branch, and the agent creates its own`, "no-branch");
   }
@@ -272,6 +290,12 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it keeps an owner's logins from its secret file is unknown`)
         : new Refusal("conflict", `${node}'s probe would boot an owner's logins from its secret file when it was not handed them, so on a shared install it needs this release of Nexus on its probe`, "probe-too-old");
     }
+    // An older probe would take the seeded transcript for a first prompt already sent, and its worker would stay failed.
+    if (request.handoff !== undefined && observed?.importedHistory !== true) {
+      throw observed == null
+        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can continue a handed-off Claude session is unknown`)
+        : new Refusal("conflict", `${node}'s probe cannot continue a handed-off Claude session from its transcript, so it needs this release of Nexus on its probe`, "probe-too-old");
+    }
     // `ownerGrants` rules out pre-merge `main` probes, and `initialLaunch` reached `multiplayer` in #774 (after
     // setup-file application landed in #736), so requiring both guarantees the probe applies synced setup files.
     if ((bootOwnerSetup.ownerSetup?.files.length ?? 0) > 0 && (observed?.ownerGrants !== true || observed?.initialLaunch !== true)) {
@@ -332,7 +356,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         live,
         liveHash: liveHashOf(live),
       });
-      registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model } }, queued: queued !== undefined, key });
+      // Nexus picks a handed-off session's ID here, since its seed writes the transcript under it before any launch.
+      const continued = request.handoff === undefined ? {} : { handoff: { ...request.handoff, session: randomUUID(), seeded: null } };
+      registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model, ...continued } }, queued: queued !== undefined, key });
       saved = true;
       wake(node);
       // As the registry reads it back: its pylon has not booted yet.

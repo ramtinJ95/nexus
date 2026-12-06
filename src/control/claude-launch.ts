@@ -53,7 +53,8 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
     if (worker?.state === "starting" && nodeObservation !== null && (worker.session === null || thread.status === "deleted")) {
       registry.threads.moveClaudeWorker(thread.id, { to: "failed", message: "Claude launch was interrupted; attach to check before starting another session" });
     } else if ((worker?.state === "pending" || worker?.state === "starting") && thread.status === "active" && listed) {
-      const session = worker.state === "starting" ? worker.session! : randomUUID();
+      // A handoff's seed wrote its transcript under the session picked at its start, which is the one to resume.
+      const session = worker.state === "starting" ? worker.session! : worker.handoff?.session ?? randomUUID();
       registry.threads.moveClaudeWorker(thread.id, { to: "starting", session });
       running.set(thread.id, send(thread, worker, session, pylonId, link).finally(() => {
         running.delete(thread.id);
@@ -71,7 +72,10 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
     // A minute before it is sent, so the turn's own hook, stamped by the pylon's clock, comes after it and replaces it.
     const sent = Date.now() - clockSkewMs;
     try {
-      const { stalled } = await launchClaude(link, pylonId, { kind: "open-session", harness: "claude-code", title: thread.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel });
+      const { stalled } = await launchClaude(link, pylonId, {
+        kind: "open-session", harness: "claude-code", title: thread.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel,
+        ...worker.handoff === undefined ? {} : { history: "imported" as const },
+      });
       if (stalled === undefined) registry.threads.moveClaudeWorker(thread.id, { to: "started", at: sent });
       else unfinished("stalled", stalled);
     } catch (err) {

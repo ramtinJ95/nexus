@@ -3,15 +3,18 @@ import type { NodeName, Person, ThreadId } from "../ids.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { Role } from "./agent-protocol.ts";
 import type { Effort } from "../protocol/roles.ts";
+import type { Handoff } from "../contract/handoff.ts";
 
 /**
  * What starts a thread. `claude` makes it a Claude worker with that first prompt. `node` names a node, or is `auto`
  * for the one where the pylon fits best. `near` is a node to place the pylon on while it has room, which only the
  * control plane asks for, and with `ifRoom` a start no node has room for is refused rather than placed on `near` all
- * the same. `resources` overrides the project's size field by field.
+ * the same. `resources` overrides the project's size field by field. `handoff` makes the Claude worker wait for its
+ * seed (contract/handoff.ts), and `claude` the message it gets after the note that it moved.
  */
 export interface StartRequest {
   project: string; title: string; node?: string | undefined; branch?: string | undefined; commit?: string | undefined; claude?: string | undefined; model?: string | undefined;
+  handoff?: Handoff | undefined;
   near?: NodeName | undefined; ifRoom?: true; resources?: { [K in keyof BootInputs["resources"]]?: BootInputs["resources"][K] | undefined } | undefined;
 }
 

@@ -354,6 +354,9 @@ export const migrations: Migrations = [
   // The harness each worker runs, by its ID in src/protocol/harnesses.ts. A worker from before ran Claude Code, the one
   // harness a worker could run.
   `ALTER TABLE claude_workers ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude-code';`,
+  // What a handoff's start gave its worker (handoff.ts): where it comes from, the git state its seed applies, and the
+  // session Nexus picked for it. Null for every other worker, and its state `seeding` until the seed is applied.
+  `ALTER TABLE claude_workers ADD COLUMN handoff TEXT;`,
 ];
 
 /**

@@ -15,16 +15,27 @@ import { githubRepo } from "./github.ts";
 import { maxEntries } from "../contract/streams.ts";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import type { EventKind } from "./events.ts";
-
-export type ClaudeWorkerState = "pending" | "starting" | "started" | "stalled" | "failed";
+import type { Handoff } from "../contract/handoff.ts";
 
 /**
- * The states each state moves to. A worker is pending until its pylon runs, starting from when the launch is first
+ * What a handoff's worker keeps of its start: where it came from, the git state its seed applies, and the session
+ * Nexus picked for it, which its launch resumes. `seeded` is null until the seed is applied, and then where the
+ * transcript it wrote ends. Every reader of that transcript starts there, so the turns and model calls before it,
+ * which another machine made, are not the thread's own.
+ */
+export interface WorkerHandoff extends Handoff { session: string; seeded: TranscriptCursor | null }
+
+export type ClaudeWorkerState = "seeding" | "pending" | "starting" | "started" | "stalled" | "failed";
+
+/**
+ * The states each state moves to. A handoff's worker is seeding until its pylon has applied the seed, and no launch
+ * is sent for it before. A worker is pending until its pylon runs, starting from when the launch is first
  * sent until the probe answers, as it stays while the launch is sent again, and then started, stalled when the launch
  * did not reach a turn, or failed. A turn of the launch's session starts a worker that is not pending. A started worker
  * neither stalls nor fails, since a launch that answers after its session's turn started has not failed.
  */
 export const claudeMoves = {
+  seeding: ["pending"],
   pending: ["starting"],
   starting: ["starting", "started", "stalled", "failed"],
   started: ["started"],
@@ -36,11 +47,14 @@ const canMove = (from: ClaudeWorkerState, to: ClaudeWorkerState) => (claudeMoves
 const startable = (Object.keys(claudeMoves) as ClaudeWorkerState[]).filter((s) => canMove(s, "started"));
 
 /** A move of the worker. Starting names the session its launch opens. A stall or failure says why, which its thread.failed event says too. */
-export type ClaudeMove = { to: "starting"; session: string } | { to: "started"; at?: number } | { to: "stalled" | "failed"; message: string };
+export type ClaudeMove = { to: "pending" } | { to: "starting"; session: string } | { to: "started"; at?: number } | { to: "stalled" | "failed"; message: string };
 
-/** A Claude worker thread's worker. `session` is the Claude Code session its launch opened, null until the launch names one. */
-export type ClaudeWorker = { harness: HarnessId; prompt: string; model: string | null; session: string | null } & (
-  | { state: "pending" | "starting" | "started"; message?: undefined }
+/**
+ * A Claude worker thread's worker. `session` is the Claude Code session its launch opened, null until the launch names
+ * one. `handoff` is what a handoff's start gave it, with the session its launch will open, and absent for any other.
+ */
+export type ClaudeWorker = { harness: HarnessId; prompt: string; model: string | null; session: string | null; handoff?: WorkerHandoff } & (
+  | { state: "seeding" | "pending" | "starting" | "started"; message?: undefined }
   | { state: "stalled" | "failed"; message: string });
 
 /** What stopped the worker's latest turn, when no turn of a session runs since. */
@@ -137,14 +151,14 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
   db.hold(holding);
 
   function claudeWorker(thread: ThreadId): ClaudeWorker | undefined {
-    const row = sql("SELECT harness, prompt, state, message, model, session FROM claude_workers WHERE thread = ?").get(thread);
+    const row = sql("SELECT harness, prompt, state, message, model, session, handoff FROM claude_workers WHERE thread = ?").get(thread);
     return row === undefined ? undefined : workerRow(row);
   }
   /** The Claude worker of each of `threads` that is one, in one read. */
-  const claudeWorkersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session FROM claude_workers
+  const claudeWorkersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session, handoff FROM claude_workers
     WHERE thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads)).map((row) => [row.thread as ThreadId, workerRow(row)]));
   function workerRow(row: Row): ClaudeWorker {
-    const worker = { harness: row.harness as HarnessId, prompt: row.prompt as string, model: row.model as string | null, session: row.session as string | null };
+    const worker = { harness: row.harness as HarnessId, prompt: row.prompt as string, model: row.model as string | null, session: row.session as string | null, ...row.handoff === null ? {} : { handoff: JSON.parse(row.handoff as string) as WorkerHandoff } };
     const state = row.state as ClaudeWorkerState;
     return state === "stalled" || state === "failed" ? { ...worker, state, message: row.message as string } : { ...worker, state };
   }
@@ -210,9 +224,51 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
     return stops;
   }
 
+  /**
+   * Moves the worker as claudeMoves allows, and answers false, changing nothing, for a move it does not. A stall or a
+   * failure appends its thread.failed event.
+   */
+  function moveClaudeWorker(thread: ThreadId, move: ClaudeMove): boolean {
+    return transaction(() => {
+      const from = claudeWorker(thread)?.state;
+      if (from === undefined || !canMove(from, move.to)) return false;
+      sql("UPDATE claude_workers SET state = ?, message = ?, session = coalesce(?, session) WHERE thread = ?")
+        .run(move.to, "message" in move ? move.message : null, move.to === "starting" ? move.session : null, thread);
+      // The probe answers a launch once its prompt started a turn, which a pause before the turn's hook reaches Nexus
+      // would otherwise cut unseen.
+      if (move.to === "started" && move.at !== undefined) sql("UPDATE claude_workers SET turn_session = session, turn_at = ?, turn_beat_at = ? WHERE thread = ? AND turn_at IS NULL AND session IS NOT NULL").run(move.at, move.at, thread);
+      on.reconcile(thread);
+      on.updateAttention(thread);
+      if ("message" in move) on.appendEvent("thread.failed", thread, { message: move.message, cause: "claude-worker" });
+      return true;
+    });
+  }
+
   return {
-    addWorker(thread: ThreadId, prompt: string, model: string) {
-      sql("INSERT INTO claude_workers (thread, prompt, state, model) VALUES (?, ?, 'pending', ?)").run(thread, prompt, model);
+    /** A worker with a `handoff` waits for its seed, and any other for its pylon. */
+    addWorker(thread: ThreadId, prompt: string, model: string, handoff?: WorkerHandoff) {
+      sql("INSERT INTO claude_workers (thread, prompt, state, model, handoff) VALUES (?, ?, ?, ?, ?)")
+        .run(thread, prompt, (handoff === undefined ? "pending" : "seeding") satisfies ClaudeWorkerState, model, handoff === undefined ? null : JSON.stringify(handoff));
+    },
+    /**
+     * The seed of a handoff's worker was applied in its pylon, which ends its wait. Its transcript's reader starts at
+     * `cursor`, after the bytes the seed wrote, so the turns the session had elsewhere are not this thread's, and
+     * the stored entries start with `notice`, which says where it continues from. Answers false, changing nothing, for
+     * a worker that waits for no seed.
+     */
+    seedClaudeWorker(thread: ThreadId, cursor: TranscriptCursor, notice: ClaudeEntry, at: number): boolean {
+      return transaction(() => {
+        const worker = claudeWorker(thread);
+        if (worker?.state !== "seeding" || worker.handoff === undefined) return false;
+        sql("UPDATE claude_workers SET handoff = ? WHERE thread = ?").run(JSON.stringify({ ...worker.handoff, seeded: cursor } satisfies WorkerHandoff), thread);
+        sql("DELETE FROM claude_entries WHERE thread = ?").run(thread);
+        sql("INSERT INTO claude_entries (thread, seq, entry) VALUES (?, 0, ?)").run(thread, JSON.stringify(notice));
+        sql(`INSERT INTO claude_transcripts (thread, session, byte_offset, skipping, before_hash, dropped, read_at) VALUES (?, ?, ?, ?, ?, 0, ?)
+          ON CONFLICT (thread) DO UPDATE SET session = excluded.session, byte_offset = excluded.byte_offset, skipping = excluded.skipping, before_hash = excluded.before_hash,
+            dropped = excluded.dropped, read_at = excluded.read_at`)
+          .run(thread, worker.handoff.session, cursor.offset, cursor.skipping ? 1 : 0, cursor.before, at);
+        return moveClaudeWorker(thread, { to: "pending" });
+      });
     },
     claudeStops,
     workerFailed(thread: ThreadId): boolean {
@@ -256,25 +312,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
 
     claudeWorker,
     claudeWorkersOf,
-    /**
-     * Moves the worker as claudeMoves allows, and answers false, changing nothing, for a move it does not. A stall or a
-     * failure appends its thread.failed event.
-     */
-    moveClaudeWorker(thread: ThreadId, move: ClaudeMove): boolean {
-      return transaction(() => {
-        const from = claudeWorker(thread)?.state;
-        if (from === undefined || !canMove(from, move.to)) return false;
-        sql("UPDATE claude_workers SET state = ?, message = ?, session = coalesce(?, session) WHERE thread = ?")
-          .run(move.to, "message" in move ? move.message : null, move.to === "starting" ? move.session : null, thread);
-        // The probe answers a launch once its prompt started a turn, which a pause before the turn's hook reaches Nexus
-        // would otherwise cut unseen.
-        if (move.to === "started" && move.at !== undefined) sql("UPDATE claude_workers SET turn_session = session, turn_at = ?, turn_beat_at = ? WHERE thread = ? AND turn_at IS NULL AND session IS NOT NULL").run(move.at, move.at, thread);
-        on.reconcile(thread);
-        on.updateAttention(thread);
-        if ("message" in move) on.appendEvent("thread.failed", thread, { message: move.message, cause: "claude-worker" });
-        return true;
-      });
-    },
+    moveClaudeWorker,
     claudeResume,
     claudeResumes,
     saveClaudeResume(thread: ThreadId, resume: ClaudeResume | null) {

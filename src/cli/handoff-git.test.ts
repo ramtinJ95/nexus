@@ -7,11 +7,14 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { applyArgv, seededBy, seededTranscript, type WorkerHandoff } from "../control/handoff.ts";
+import { claudeProjects } from "../../images/pylon/nexus-contract.ts";
+import { applyArgv, seededBy, transcriptIn } from "../control/handoff.ts";
+import type { WorkerHandoff } from "../control/claude-worker.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { gitIn, laptopCheckout, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
 import { checkoutOf, snapshot } from "./handoff-git.ts";
@@ -47,7 +50,7 @@ async function handedOff(t: TestContext) {
   const { state, pack } = await snapshot(checkout, scratch);
   const packed = pack();
   const [bytes] = await Promise.all([buffer(packed.bytes), packed.done]);
-  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: { harness: "claude-code" }, session };
+  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: { harness: "claude-code" }, session, seeded: null };
   return { laptop, state, pack: bytes, handoff };
 }
 
@@ -74,11 +77,10 @@ test("a pylon seeded from a laptop checkout has its branch, commit, index and wo
   assert.ok(!existsSync(join(pylon.repo, "setup-left-this.txt")), "an untracked file the laptop lacks is removed");
   assert.equal(await pylon.git("rev-parse", "refs/nexus/base"), laptop.base, "the Changes view still diffs against what the pylon booted at");
 
-  const written = onThisMachine([seededTranscript(session)], pylon.root)[0]!;
+  const written = onThisMachine([transcriptIn(claudeProjects, session)], pylon.root)[0]!;
+  assert.equal(written, join(pylon.root, ".claude/projects/-home-user-workspace-repo", `${session}.jsonl`));
   assert.deepEqual(await readFile(written), transcript, "the transcript is written whole, bytes unchanged, under the session Nexus picked");
-  assert.deepEqual(seededBy(handoff, transcript.length, applied.output), {
-    path: seededTranscript(session), cursor: { offset: transcript.length, skipping: false, before: createHash("sha256").update(transcript.subarray(-4096)).digest("hex") },
-  });
+  assert.deepEqual(seededBy(transcript.length, applied.output), { offset: transcript.length, skipping: false, before: createHash("sha256").update(transcript.subarray(-4096)).digest("hex") });
 
   await writeFile(join(pylon.repo, "stray.txt"), "left by a seed that stopped halfway\n");
   const again = await apply(pylon.root, handoff, state.branch, transcript.length, [transcript, pack]);
@@ -101,11 +103,31 @@ test("taking the snapshot leaves the laptop's index, working tree and object sto
   await assert.rejects(laptop.git("cat-file", "-e", state.worktree), "the working tree's tree was written to the scratch folder, not the repository");
 });
 
+test("a change of the same size, made in the second the index was written, is still carried once that second has passed", async (t) => {
+  const laptop = await laptopCheckout(t);
+  const file = join(laptop.repo, "racy.txt");
+  const second = async (path: string) => Math.floor((await stat(path)).mtimeMs / 1000);
+  // git takes an entry as old as its index for one to compare by content, which a copy of the index made later must keep.
+  for (let tries = 0; ; tries++) {
+    await writeFile(file, "one\n");
+    await laptop.git("add", "racy.txt");
+    await writeFile(file, "two\n");
+    if (await second(file) === await second(join(laptop.repo, ".git", "index"))) break;
+    assert.ok(tries < 5, "the write and the index never fell in one second");
+  }
+  await sleep(1_100);
+  const scratch = await tempDir("nexus-handoff-scratch-", t);
+  const { state } = await snapshot(await checkoutOf(laptop.repo), scratch);
+  const env = { ...process.env, GIT_OBJECT_DIRECTORY: join(scratch, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: join(laptop.repo, ".git", "objects") };
+  const text = async (tree: string) => (await run("git", ["cat-file", "-p", `${tree}:racy.txt`], { cwd: laptop.repo, env })).stdout;
+  assert.deepEqual([await text(state.index), await text(state.worktree)], ["one\n", "two\n"]);
+});
+
 test("a seed that does not come whole changes nothing in the pylon", async (t) => {
   const { laptop, state, pack, handoff } = await handedOff(t);
   const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
   const before = await stateOf(pylon.repo);
-  const written = onThisMachine([seededTranscript(session)], pylon.root)[0]!;
+  const written = onThisMachine([transcriptIn(claudeProjects, session)], pylon.root)[0]!;
 
   const short = await apply(pylon.root, handoff, state.branch, transcript.length + 10, [transcript]);
   assert.equal(short.code, 65);
@@ -118,7 +140,7 @@ test("a seed that does not come whole changes nothing in the pylon", async (t) =
 
   assert.deepEqual(await stateOf(pylon.repo), before);
   assert.ok(!existsSync(written), "no transcript is put in place");
-  assert.equal(seededBy(handoff, transcript.length, short.output), null);
+  assert.equal(seededBy(transcript.length, short.output), null);
 });
 
 test("a checkout with nothing unpushed and nothing changed hands off an empty pack at its own commit", async (t) => {
@@ -130,7 +152,7 @@ test("a checkout with nothing unpushed and nothing changed hands off an empty pa
   const packed = pack();
   const [bytes] = await Promise.all([buffer(packed.bytes), packed.done]);
   const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
-  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: { harness: "claude-code" }, session };
+  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: { harness: "claude-code" }, session, seeded: null };
   const applied = await apply(pylon.root, handoff, state.branch, transcript.length, [transcript, bytes]);
   assert.equal(applied.code, 0, applied.output);
   assert.deepEqual(await stateOf(pylon.repo), await stateOf(laptop.repo));
