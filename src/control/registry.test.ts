@@ -1611,6 +1611,12 @@ test("a read that finds the latest turn interrupted ends it with a reply, though
   append({ kind: "prompt", at: 60, text: "go on", from: "person" }, { kind: "turn", at: 62, durationMs: 2_000 });
   report("session.heartbeat", 62);
   assert.equal(working(), true, "a turn that ends with a background shell running still works");
+
+  registry.threads.reportSession(node, { sequence: ++sequence, pylon: pylonId, time: 1000 + sequence, event: { kind: "session.turn-ended", session: "s1", at: 70 } });
+  append({ kind: "prompt", at: 80, text: "again", from: "person" }, { kind: "notice", at: 90, tone: "info", text: "Interrupted" });
+  report("session.turn-started", 80);
+  append();
+  assert.equal(working(), false, "an interrupt read before its turn's start is reported ends the turn at the next read");
 });
 
 /** A Claude worker on session s1 whose transcript reads and pylon reports of waiting asks the test makes, as the reader would. */
