@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
-import { command } from "../deploy/install.ts";
+import { command, type Command } from "../deploy/install.ts";
 import { resolveLatest, resolveMain } from "./releases.ts";
 import { tempDir } from "../test-support/kit.ts";
 
@@ -66,4 +68,18 @@ test("deploy latest resolves the newest release tag on the release branch to its
   await git("tag", "v1.11.0-rc.1", "main");
   await git("checkout", "-q", "main");
   await resolvesTo(annotated, "a tag off the release branch, and one that is not numbers, are no release");
+});
+
+test("deploy latest starts no git maintenance, which would still write into the repository it removes", async (t) => {
+  const remote = await tempDir("nexus-releases-maintenance-", t);
+  const trace = join(await tempDir("nexus-releases-trace-", t), "trace");
+  const git = (...args: string[]) => command("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], remote);
+  await git("init", "-q", "-b", "main");
+  await git("commit", "-q", "--allow-empty", "-m", "v1.0.0");
+  await git("tag", "v1.0.0");
+  const traced: Command = (program, args, cwd, timeoutMs) => command("env", [`GIT_TRACE=${trace}`, program, ...args], cwd, timeoutMs);
+  assert.equal(await resolveLatest("main", remote, traced), await git("rev-parse", "HEAD"));
+  const spawned = (await readFile(trace, "utf8")).split("\n").filter((line) => line.includes("run_command:"));
+  assert.ok(spawned.some((line) => line.includes("upload-pack")), "the trace records what the fetch ran");
+  assert.deepEqual(spawned.filter((line) => /maintenance run|gc --auto/.test(line)), []);
 });
