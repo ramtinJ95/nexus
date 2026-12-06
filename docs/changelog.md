@@ -10,6 +10,8 @@ Names that said Claude where any worker fits now say worker, and the old names a
 
 The registry's migration renames the worker tables and rewrites those stored values, so a control plane from before cannot open the registry and the deploy cannot be rolled back past it. The CLI's floor rises to 0.102.0, since an older control plane serves the old names.
 
+## 0.101.0
+
 `memoryGiB` in a project's `resources`, in `PATCH /v1/projects/<id>` and in the `resources` of `POST /v1/threads`, may now be 1 or 2, so `--memory 1` and `--memory 2` work in `project add`, `project edit` and `start`. Before, the API refused memory under 3 GiB with 400. A 2 GiB pylon boots with 2047 MiB, as [the design's open questions](design.md#open-questions) explain. A project's default stays 3 GiB.
 
 ## 0.100.0

@@ -76,8 +76,11 @@ const rules: Rule[] = [
   { name: "second kind type", pattern: /\{ kind: "claude"; rule: /g, to: '{ kind: "worker"; rule: ' },
   { name: "reviewer kind", pattern: /\b(reviewerKind(?: [!=]== |: "harness" \| |: |: [^,]*\? "harness" : |, ))"claude"/g, to: '$1"worker"' },
   { name: "hold code", pattern: /\bclaude-approved\b/g, to: "worker-approved" },
+  { name: "reviewer kind in docs", pattern: /`reviewerKind` is `harness` or `claude`/g, to: "`reviewerKind` is `harness` or `worker`" },
+  { name: "second kind in docs", pattern: /\{ kind: "claude", rule, /g, to: '{ kind: "worker", rule, ' },
 
   // A failed worker's event.
+  { name: "failure cause in docs", pattern: /`claude-worker`/g, to: "`worker`" },
   { name: "failure cause", pattern: /cause: "claude-worker"/g, to: 'cause: "worker"' },
 
   // The owner's first-prompt prefix, now keyed by harness.

@@ -1356,7 +1356,7 @@ Use `show --json` to inspect `worker.state` and its optional failure `message`.
 working), not task completion.
 Nexus waits up to 30 seconds after starting Claude for a launch-specific local hook
 receipt. No receipt or live busy-process evidence means `stalled`, with the terminal's screen (its last 8,192 characters) in
-the message and a `thread.failed` event whose `cause` is `claude-worker`, where a
+the message and a `thread.failed` event whose `cause` is `worker`, where a
 pylon's failure gives `pylon`. Attention is `failed`, ahead of other
 attention values. The terminal stays open for attach; no automatic resubmission occurs. A late
 turn-started report from this launch's session changes it to `started` and clears
