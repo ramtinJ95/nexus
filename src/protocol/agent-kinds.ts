@@ -28,7 +28,7 @@ const npmVersion = "an npm install in control.json names its version and its tar
  * and a pin. A sign-in that is no flow of signInFlows is a key in its grant's variable.
  */
 const definitionSchema = z.strictObject({
-  label: z.string().trim().min(1).max(40),
+  label: z.string().trim().min(1).max(36, "expected at most 36 characters, so the menu's default, New and the label, fits its 40"),
   menu: z.strictObject({ text: z.string().trim().min(1).max(40), place: z.int() }).optional(),
   activity: z.literal("herdr", { error: "only a built-in reads its activity from hooks, which are code" }).default("herdr"),
   signIn: z.strictObject({

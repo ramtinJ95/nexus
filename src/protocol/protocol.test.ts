@@ -20,6 +20,7 @@ import { probeErrorCodes, ProbeHttpError, verifyPeer, type ProbeError } from "./
 import { artifactHeaders, artifactResponse, fetchArtifact, parseArtifactManifest } from "./artifacts.ts";
 import { connectProbe } from "./client.ts";
 import { withBuiltIns } from "./harnesses.ts";
+import { harnessDefinitionsSchema } from "./agent-kinds.ts";
 import { deadPort, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 
 const node = "test-node";
@@ -149,6 +150,10 @@ test("a spawn's boot carries control.json's harness definitions, and its pylon's
   const job = parseJobEnvelope(JSON.stringify({ jobId: "j-1", node, issuedAt: "2027-01-01T00:00:00Z", notAfter: "2027-01-01T00:00:30Z", job: carried })).job;
   assert.deepEqual(job.kind === "spawn" && job.boot.harnesses, { "node-repl": nodeRepl });
   assert.throws(() => parseJobEnvelope(JSON.stringify({ jobId: "j-1", node, issuedAt: "2027-01-01T00:00:00Z", notAfter: "2027-01-01T00:00:30Z", job: { ...spawn, boot: { ...spawn.boot, harnesses: { shell: nodeRepl } } } })), /shell is a built-in harness/);
+
+  const longest = harnessDefinitionsSchema.parse({ long: { label: "l".repeat(36), session: { command: "node" }, install: { kind: "none" } } });
+  assert.deepEqual(harnessDefinitionsSchema.parse(JSON.parse(JSON.stringify(longest))), longest, "a definition parses again as it parsed, as a spawn job and a backend's copy read it");
+  assert.throws(() => harnessDefinitionsSchema.parse({ long: { label: "l".repeat(37), session: { command: "node" }, install: { kind: "none" } } }), /at most 36 characters/);
 
   const open = JSON.stringify({ kind: "open-session", harness: "node-repl", title: "repl" });
   const known = withBuiltIns({ "node-repl": nodeRepl });
