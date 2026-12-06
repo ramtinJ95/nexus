@@ -52,7 +52,7 @@ test("a log the bridge wrote for the fake agent's turn reads as every entry it w
   const folder = join(home, ".nexus", "workers");
   const text = join(home, "prompt.txt");
   await writeFile(text, toolPrompt);
-  await new Promise<void>((resolve, reject) => execFile(process.execPath, [bridge, "send", session, text, "--", process.execPath, fakeAgent], { env, cwd: home }, (err) => err === null ? resolve() : reject(err)));
+  await new Promise<void>((resolve, reject) => execFile(process.execPath, [bridge, "send", session, text, "--workers", folder, "--", process.execPath, fakeAgent], { env, cwd: home }, (err) => err === null ? resolve() : reject(err)));
   const file = join(folder, `${session}.jsonl`);
   const written = async (): Promise<WorkerEntry[]> => (await readFile(file, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
   await until("the turn ends", async () => (await written()).some((e) => e.kind === "turn"));
