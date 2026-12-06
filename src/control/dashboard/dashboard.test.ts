@@ -29,7 +29,7 @@ import { parseRecord, transcriptStart, type ClaudeConversation, type ClaudeEntry
 import { callText, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
 import { claudeItems, conversationItems, imagePaths } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
-import type { ShownWorker } from "./context.ts";
+import type { ShownWorker } from "./items.ts";
 import type { PromptSenders } from "../inbox.ts";
 import type { Question } from "../questions.ts";
 import { promptSenders, typeIntoClaude } from "../inbox.ts";

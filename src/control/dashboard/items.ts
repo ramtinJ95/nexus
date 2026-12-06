@@ -15,7 +15,6 @@ import { keep, type Tone } from "./view.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { callOf } from "../../contract/route.ts";
 import { pylonRoutes, type ImageSource } from "../../contract/pylon.ts";
-import type { ShownWorker } from "./context.ts";
 
 /**
  * One row of the conversation. A tool call carries its result, which the transcript holds in a later entry, and the
@@ -40,6 +39,12 @@ export type UserItem = Extract<Item, { kind: "user" }>;
 /** Who a message came from. Nexus's PR watch, review loop, usage-limit watch, nudge and resumer write into a conversation as a user. */
 type PromptFrom = PromptSource | Sender;
 /** How a bubble names who a message came from. A person's is said only to a screen reader, as the bubble's side shows it. */
+/**
+ * A thread's worker as its page shows it: what its definition in the thread's pylon calls it, its model, and whether
+ * its driver is `terminal`, whose Interrupt presses Esc and whose steer joins at its next step.
+ */
+export interface ShownWorker { label: string; short: string; model: string | null; terminal: boolean }
+
 export const promptLabel: Record<PromptFrom, string> = {
   person: "You", "pr-watch": "Nexus PR watch", review: "Nexus review", "usage-limit": "Nexus usage limit", nudge: "Nexus nudge", resume: "Nexus resume", command: "Slash command", other: "Claude Code",
 };

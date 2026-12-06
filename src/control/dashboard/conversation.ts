@@ -11,7 +11,7 @@ import { prose } from "./markdown.ts";
 import { promptLabel, type Item, type ToolItem, type AskItem, type UserItem } from "./items.ts";
 import { sameShots, shotsView, stepsView } from "./tools.ts";
 import { isOpenStatus } from "../reconcile.ts";
-import type { ShownWorker } from "./context.ts";
+import type { ShownWorker } from "./items.ts";
 
 /**
  * What the agent's run is doing. Busy comes from the view rather than agentTurnRunning, which a parked run
