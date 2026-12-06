@@ -118,8 +118,14 @@ jq -e '.[0].kind == "notice" and (.[0].text | startswith("This thread continues 
 if grep -q "$marker" <<< "$entries"; then fail "the conversation shows a turn from before the handoff"; fi
 echo "nexus show and nexus conversation say where the thread continues from, and show no turn from before"
 
-again=$(handoff hc-handoff-again)
-echo "$again" | head -1
-grep -q "^Thread $T on ladle already has this handoff, so nothing was sent again" <<< "$again" || fail "a second nexus handoff did not find $T"
+# A second run finds the thread. It says so when the session started, and exits 1 again when it did not, as here.
+again=0
+handoff hc-handoff-again > "$work/again.out" 2> "$work/again.err" || again=$?
+head -1 "$work/again.out" "$work/again.err" 2>/dev/null | grep -v '^$' | tail -2
+case "$again" in
+  0) grep -q "^Thread $T on ladle already has this handoff, so nothing was sent again" "$work/again.out" || fail "a second nexus handoff did not find $T" ;;
+  1) grep -q "thread $T has the checkout and the conversation, but its Claude session did not start" "$work/again.err" || fail "a second nexus handoff did not find $T: $(cat "$work/again.err")" ;;
+  *) fail "a second nexus handoff exited $again" ;;
+esac
 [ "$(threads)" = "$T" ] || fail "a second nexus handoff started another thread: $(threads)"
 echo "handoff check: $T waited for its seed and refused a message, its pylon got the checkout's branch, commit, index, working tree and transcript, the thread says where it continues from, and a second handoff found it and sent nothing"

@@ -25,6 +25,9 @@ const bootWaitMs = 600_000;
 const launchWaitMs = 90_000;
 const continueMessage = "Continue where you left off.";
 
+/** What a thread that has the work and no running session is recovered with. */
+const notStarted = (thread: string, why: string) => new CliError("failed", `thread ${thread} has the checkout and the conversation, but its Claude session did not start: ${why}. \`nexus attach ${thread}\` opens its pylon, and \`nexus handoff --new\` hands the work off to another thread`);
+
 const megabytes = (bytes: number) => bytes < 1 << 20 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1 << 20)).toFixed(1)} MB`;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -102,6 +105,8 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
         const workerOf = async () => (await request(api, routes.show, { thread: t.id })).claudeWorker;
         const before = await workerOf();
         if (before === undefined) throw new CliError("failed", `thread ${t.id} has no Claude worker, so it takes no handoff`);
+        // A rerun that exited 0 here would tell an agent to stop working while no session runs in the thread.
+        if (before.state === "failed" || before.state === "stalled") throw notStarted(t.id, before.message ?? before.state);
         if (before.state !== "seeding") {
           return result("before", before.state, [
             `Thread ${t.id} on ${t.project} already has this handoff, so nothing was sent again: ${t.title}`, ...carried,
@@ -124,7 +129,7 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
           return worker === undefined || worker.state === "pending" || worker.state === "starting" ? undefined : worker;
         });
         if (launched.state !== "started") {
-          throw new CliError("failed", `thread ${t.id} has the checkout and the conversation, but its Claude session did not start: ${launched.message ?? launched.state}. \`nexus attach ${t.id}\` opens its pylon. Do not hand off again: the thread has the work`);
+          throw notStarted(t.id, launched.message ?? launched.state);
         }
         return result("now", launched.state, [
           `Handed off to ${t.id} on ${t.project}: ${t.title}`, ...carried,

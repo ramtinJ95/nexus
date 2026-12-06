@@ -230,6 +230,8 @@ export async function whenRunning<T>(api: Api, io: Io, id: string, send: () => P
       sending = false;
       const { thread: { status }, pylon, said } = await request(api, threadRoutes.show, { thread: id });
       if (status === "archived" || status === "deleted") throw err;
+      // A failed pylon runs again only once it is retried, which no wait does.
+      if (pylon.actualState === "failed") throw new CliError("failed", `the pylon of ${id} failed, so ${undone}${pylon.failed === null ? "" : `: ${pylon.failed}`}. \`nexus retry-pylon ${id}\` retries it`);
       // A hold that has lasted ends no sooner for the wait, so the answer is its reason now, not the deadline's in two minutes.
       if (pylon.held?.lasting && said.held) throw new CliError("failed", `the pylon of ${id} does not run, so ${undone}. ${said.held}`);
       refused = pylon.held === undefined || !said.held ? err : new CliError(err.kind, `${err.message}. ${said.held}`, err.status, err.code, err.retryable);

@@ -301,7 +301,7 @@ async function promptedLaunch(guest: Guest, agent: Launcher, harness: HarnessId,
   const promptedBefore = "its first prompt went in before this launch, which started nothing. Attach to check before starting another session";
   if (session.history === "imported") {
     // The transcript is the conversation this launch continues, so only the launch's own receipt says its prompt went in.
-    if (!hasHistory) throw new Error(`${label} session ${id} has no transcript in this pylon to continue, and a launch without one would start a new conversation in its place, so nothing was started. Hand the work off again`);
+    if (!hasHistory) throw new Error(`${label} session ${id} has no transcript in this pylon to continue, and a launch without one would start a new conversation in its place, so nothing was started. \`nexus handoff --new\` where the session ran hands the work off to another thread`);
     if (await exists(guest, `${launchDir}/submitted`)) throw new Error(`${label} session ${id} already took a launch's prompt, so ${promptedBefore}`);
   } else if (hasHistory) {
     throw new Error(`${label} session ${id} already has a transcript, so ${promptedBefore}`);

@@ -64,6 +64,8 @@ export async function claudeSessionOf(env: Io["env"], cwd: string, top: string, 
     }
     if (found === undefined) throw new UsageError(`Claude Code session ${id}, which ${by} names, has no transcript under ${projects}. ${onlyClaude}, from the machine it ran on. --session ID names another`);
   } else {
+    // Codex names its thread in the commands it runs, and the newest transcript here would be another agent's conversation.
+    if (env.CODEX_THREAD_ID !== undefined) throw new UsageError(`this runs in a Codex session. ${onlyClaude}. Run nexus handoff from the Claude Code session, or name it with --session ID`);
     for (const folder of folders) {
       const transcripts = await Promise.all((await filesIn(folder)).filter((name) => name.endsWith(".jsonl") && sessionId.test(name.slice(0, -6))).map(async (name) => ({ name, at: (await stat(join(folder, name))).mtimeMs })));
       const newest = transcripts.sort((a, b) => b.at - a.at)[0];

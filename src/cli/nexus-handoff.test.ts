@@ -179,7 +179,7 @@ test("a handoff run again finds its thread: it finishes one that stopped halfway
 
 test("a handed-off session whose transcript is gone at its launch fails, and no new conversation starts in its place", async (t) => {
   // What the probe answers a launch that continues an imported transcript it cannot find (src/probe/guest/sessions.test.ts).
-  const gone = "Claude Code session has no transcript in this pylon to continue, and a launch without one would start a new conversation in its place, so nothing was started. Hand the work off again";
+  const gone = "Claude Code session has no transcript in this pylon to continue, and a launch without one would start a new conversation in its place, so nothing was started. `nexus handoff --new` where the session ran hands the work off to another thread";
   const h = await handoffSetup(t, async () => { throw new Error(gone); });
   const run = await h.handoff();
   assert.equal(run.code, 1, run.stderr);
@@ -195,9 +195,9 @@ test("a handed-off session whose transcript is gone at its launch fails, and no 
   assert.match(shown.claudeWorker.message, /no transcript in this pylon to continue/);
 
   const again = await h.handoff();
-  assert.equal(again.code, 0, again.stderr);
-  assert.match(again.stdout, /already has this handoff, so nothing was sent again/);
-  assert.match(again.stdout, /^Its Claude session is failed: .*no transcript in this pylon to continue/m);
+  assert.equal(again.code, 1, again.stdout);
+  assert.match(again.stderr, new RegExp(`thread ${thread!.id} has the checkout and the conversation, but its Claude session did not start: .*no transcript in this pylon to continue`));
+  assert.match(again.stderr, /nexus handoff --new/);
   assert.equal(h.opened().length, 1);
 });
 
@@ -247,6 +247,12 @@ test("a handoff is refused before anything starts when there is no Claude Code s
   const unknown = await h.handoff(["--session", "11111111-2222-4333-8444-555555555555"], {});
   assert.equal(unknown.code, 64, unknown.stderr);
   assert.match(unknown.stderr, /Claude Code session 11111111-2222-4333-8444-555555555555, which --session names, has no transcript under .*\. Only a Claude Code session can be handed off/);
+
+  // A Codex shell in a directory where Claude Code also ran: its newest transcript is another agent's conversation.
+  const fromCodex = await h.handoff([], { CODEX_THREAD_ID: "019a0000-0000-7000-8000-000000000000" });
+  assert.equal(fromCodex.code, 64, fromCodex.stderr);
+  assert.match(fromCodex.stderr, /this runs in a Codex session\. Only a Claude Code session can be handed off\. Run nexus handoff from the Claude Code session, or name it with --session ID/);
+  assert.equal(h.threads().length, 0);
 
   await h.laptop.git("remote", "set-url", "origin", "https://example.com/not/a-project.git");
   const stray = await h.handoff();
