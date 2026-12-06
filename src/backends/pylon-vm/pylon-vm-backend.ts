@@ -21,6 +21,7 @@ import { minPylonMemoryGiB, minPylonMemoryReason, ownerBoot, requiredArtifacts, 
 import { type CheckpointId, type ImageId, type TemplateId, isCheckpointId, isImageId, isTemplateId, maxPylonIdLength, type PortableArtifactId, type PylonId } from "../../ids.ts";
 import { pylonIdSchema } from "../../protocol/fields.ts";
 import { pausedSessionsSchema, type PausedSession } from "../../protocol/observations.ts";
+import { harnessDefinitionsSchema } from "../../protocol/agent-kinds.ts";
 import { imageIdOf, type TemplateBuildInputs, type TemplateManifest } from "../../protocol/images.ts";
 import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import * as templates from "./pylon-vm-templates.ts";
@@ -317,6 +318,18 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     return sidecar === undefined ? { checkpoint: null } : sidecarSchema.parse(sidecar);
   }
   const writeSidecar = (pylonId: PylonId, sidecar: Sidecar) => saveJson(instanceFiles(instanceDir(pylonId)).checkpoint, sidecar);
+  /**
+   * The harness definitions of control.json that the pylon's boot carried, beside its sidecar, so a pause, and a probe
+   * that restarted before the next spawn, know them. The fork removes the file with its instance.
+   */
+  const harnessesFile = (pylonId: PylonId) => join(instanceDir(pylonId), "nexus-harnesses.json");
+  const keptHarnesses = async (pylonId: PylonId) => {
+    const kept = await readJson(harnessesFile(pylonId));
+    return kept === undefined ? {} : harnessDefinitionsSchema.parse(kept);
+  };
+  /** The guest of a pylon, whose sessions run by its kept harness definitions. */
+  const guestOf = (pylonId: PylonId, run: Sandbox = sandbox): Guest =>
+    ({ ...pylonGuest(pylonId, instanceDir(pylonId), run, statuses, shells), harnesses: () => keptHarnesses(pylonId) });
   /** The mark as `sidecar` holds it. Clearing it drops the sidecar's sessions, which the relaunch brought back. */
   const sidecarMark = (pylonId: PylonId, sidecar: Sidecar): RelaunchMark => ({
     pending: async () => sidecar.relaunch === true,
@@ -579,6 +592,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         switch (instance.status.state) {
           case "running": {
             if (instance.status.startupError !== undefined) throw await setupFailure(pylonId, instance.status);
+            if (bootInputs.harnesses !== undefined) await saveJson(harnessesFile(pylonId), bootInputs.harnesses);
             // A boot just wrote the overlay and started the services with these public URLs. Only an already-running
             // VM gets both again in case they changed, and a changed URL restarts the services it reaches.
             if (!justBooted) {
@@ -586,7 +600,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
               await sandbox({ action: "public-urls", name, urls: publicUrls(pylonId, live.previews, options.previewHost) }, signal);
             }
             if (!justCreated) {
-              await finishRelaunch(pylonId, pylonGuest(pylonId, instanceDir(pylonId), sandbox, statuses, shells), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, await readSidecar(pylonId)), relaunch);
+              await finishRelaunch(pylonId, guestOf(pylonId), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, await readSidecar(pylonId)), relaunch);
             }
             return;
           }
@@ -659,7 +673,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         const sessionSignal = retry ? AbortSignal.any([signal, retrySessions()]) : undefined;
         const sessionRun: Sandbox = sessionSignal === undefined ? sandbox : (action) => sandbox(action, sessionSignal);
         const sessions = instance.status.state === "running"
-          ? await pauseSessions(pylonGuest(pylonId, instanceDir(pylonId), sessionRun, statuses, shells), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, sidecar)) : sidecar.sessions;
+          ? await pauseSessions(guestOf(pylonId, sessionRun), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, sidecar)) : sidecar.sessions;
         await writeSidecar(pylonId, { ...sidecar, pausing: checkpoint, ...keptSessions(sessions) });
         switch (instance.status.state) {
           // A running VM checkpoints its disk. One whose controller died settles on its last completed checkpoint.
@@ -731,7 +745,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
 
     guest(pylonId): Guest {
       instanceName(pylonId);
-      return pylonGuest(pylonId, instanceDir(pylonId), sandbox, statuses, shells);
+      return guestOf(pylonId);
     },
 
     async updateSecret(secret, only, signal) {

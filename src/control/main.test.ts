@@ -477,6 +477,37 @@ test("startControlPlane refuses a start's model by control.json's claudeManagedS
   assert.notEqual(started.body.image, imageIdOf(await loadImageRecipe()));
 });
 
+const nodeRepl = { label: "Node REPL", session: { command: "node" }, install: { kind: "none" } };
+const withHarness = (definition: unknown, id = "node-repl") => JSON.stringify({ ...JSON.parse(example), harnesses: { [id]: definition } });
+
+test("harnesses in control.json take a definition of data fields only, which a person on a shared install may not run unless it says so", () => {
+  assert.equal(parseConfig(example).harnesses, undefined);
+  assert.deepEqual(parseConfig(withHarness(nodeRepl)).harnesses, {
+    "node-repl": {
+      label: "Node REPL", menu: { text: "New Node REPL", place: Number.MAX_SAFE_INTEGER }, activity: "herdr", signIn: null,
+      session: { command: "node", flags: [], oneTerminal: false, prompt: false }, setup: { files: [] }, shared: false, install: { kind: "none" },
+    },
+  });
+  const keyed = { ...nodeRepl, signIn: { grants: [{ name: "REPL_KEY", hosts: ["api.repl.example"] }], held: false }, shared: true };
+  assert.deepEqual(parseConfig(withHarness(keyed)).harnesses?.["node-repl"]?.signIn, keyed.signIn);
+  const npm = { kind: "npm", package: "@example/repl", version: "1.2.3", sha256: "a".repeat(64) };
+  assert.deepEqual(parseConfig(withHarness({ ...nodeRepl, install: npm })).harnesses?.["node-repl"]?.install, npm);
+});
+
+test("harnesses in control.json refuse what only a built-in has, each by name", () => {
+  const refusals: [string, unknown, RegExp][] = [
+    ["a terminal driver", { ...nodeRepl, worker: { driver: "terminal" } }, /cannot be a worker: the terminal driver is Claude Code's own code/],
+    ["prompt: true", { ...nodeRepl, session: { ...nodeRepl.session, prompt: true } }, /only a built-in takes a first prompt/],
+    ["a recipe install", { ...nodeRepl, install: { kind: "recipe", name: "codex" } }, /A recipe is a step of the repository's Dockerfile/],
+    ["a pinned npm install", { ...nodeRepl, install: { kind: "npm", package: "@example/repl", pin: "pi" } }, /only a built-in takes a pin of pins.json/],
+    ["an unknown signIn.login", { ...nodeRepl, signIn: { grants: [{ name: "REPL_KEY", hosts: ["api.repl.example"] }], held: false, login: "google" } }, /expected a sign-in flow, claude or chatgpt/],
+    ["no session", { ...nodeRepl, session: null }, /one with none would be the built-in shell/],
+    ["an npm install with no digest", { ...nodeRepl, install: { kind: "npm", package: "@example/repl", version: "1.2.3" } }, /names its version and its tarball's sha256/],
+  ];
+  for (const [what, definition, why] of refusals) assert.throws(() => parseConfig(withHarness(definition)), why, what);
+  assert.throws(() => parseConfig(withHarness(nodeRepl, "shell")), /shell is a built-in harness, which control.json cannot define again/);
+});
+
 test("startControlPlane builds images using control.json agentSetupFile and refuses a missing or invalid file before starting a build", async (t) => {
   const dir = await tempDir("nexus-control-agent-setup-", t);
   const manifestFile = join(dir, "agent-setup.json");

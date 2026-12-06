@@ -10,7 +10,7 @@ import { compare } from "../util/compare.ts";
 import { z } from "zod";
 import { buildPinsSchema, type BuildPins, type ImagePins, type ImageRecipe } from "../protocol/images.ts";
 import type { ClaudeModelPolicy } from "../protocol/models.ts";
-import { harnesses, type HarnessDefinition } from "../protocol/harnesses.ts";
+import { withBuiltIns, type HarnessDefinition, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import { shellQuote } from "../shell.ts";
 
 export const pylonRecipeDir = fileURLToPath(new URL("../../images/pylon/", import.meta.url));
@@ -52,6 +52,8 @@ export interface LoadImageRecipeOptions {
   claudeManagedSettings?: string | undefined;
   /** Replaces these pins of pins.json. */
   imagePins?: ImagePins | undefined;
+  /** control.json's harness definitions, which the image installs beside the built-ins. */
+  harnesses?: HarnessDefinitions | undefined;
 }
 
 /** External agent-setup manifest could not be read or failed validation. */
@@ -160,14 +162,14 @@ export async function releasePins(dir: string = pylonRecipeDir): Promise<BuildPi
 
 /**
  * `paths` under `dir` sorted by path, each executable when its owner may execute it, as git checks it out, and pins.json
- * parsed with `imagePins` over it. The harness definitions' install script joins the files, rendered with those pins.
+ * parsed with `imagePins` over it. The install script of the built-in definitions and `harnesses` joins the files, rendered with those pins.
  */
 export async function loadImageRecipe(
   dir: string = pylonRecipeDir,
   paths: readonly string[] = recipePaths,
   options: LoadImageRecipeOptions = {},
 ): Promise<ImageRecipe & { pins: BuildPins }> {
-  const { agentSetupFile, claudeManagedSettings, imagePins } = options;
+  const { agentSetupFile, claudeManagedSettings, imagePins, harnesses } = options;
   if (agentSetupFile !== undefined && !paths.includes(agentSetupManifest)) {
     throw new Error(`agent setup manifest ${agentSetupFile} cannot replace ${agentSetupManifest}: recipe paths omit it`);
   }
@@ -186,7 +188,7 @@ export async function loadImageRecipe(
     files.push({ path, mode: ((await stat(from)).mode & 0o100) === 0 ? 0o644 : 0o755, content: await readFile(from, "utf8") });
   }
   const pins = buildPinsSchema.parse({ ...JSON.parse(await readFile(join(dir, "pins.json"), "utf8")), ...imagePins });
-  files.push({ path: harnessInstallFile, mode: 0o644, content: harnessInstallScript(harnesses, pins) });
+  files.push({ path: harnessInstallFile, mode: 0o644, content: harnessInstallScript(withBuiltIns(harnesses), pins) });
   files.sort((a, b) => compare(a.path, b.path));
   return { files, pins };
 }

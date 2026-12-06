@@ -1,6 +1,6 @@
 import type { ProjectId } from "../../ids.ts";
 import { HttpError } from "../http-error.ts";
-import { harnesses, harnessIds } from "../../protocol/harnesses.ts";
+import { harnesses, harnessIds, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 import type { BuildPins, ImagePins } from "../../protocol/images.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
 import { defaultRoles, layered, resolveRoles, type ResolvedSeat, type Role } from "../../protocol/roles.ts";
@@ -8,15 +8,18 @@ import { configRoutes as routes, type ConfigPin, type ConfigSeat } from "../../c
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
 
-/** What the view reads of control.json beyond the registry: the pins image builds merge, and the Nexus agent's model. */
-export interface ConfigFacts { pins: { release: BuildPins; overrides: ImagePins }; harnessModel: string }
+/** What the view reads of control.json beyond the registry: the pins image builds merge, the Nexus agent's model, and the harnesses it adds. */
+export interface ConfigFacts { pins: { release: BuildPins; overrides: ImagePins }; harnessModel: string; harnesses: HarnessDefinitions }
 
 export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEntry[] {
   const { registry } = kit;
   const { release, overrides } = facts.pins;
   const pins: readonly ConfigPin[] = Object.entries({ ...release, ...overrides }).flatMap(([name, value]) =>
     value === undefined ? [] : [{ name, value, source: Object.hasOwn(overrides, name) ? "control.json" as const : "default" as const }]);
-  const harnessRows = harnessIds.map((id) => ({ id, label: harnesses[id].label, source: "default" as const }));
+  const harnessRows = [
+    ...harnessIds.map((id) => ({ id, label: harnesses[id].label, source: "default" as const })),
+    ...Object.entries(facts.harnesses).map(([id, { label }]) => ({ id, label, source: "control.json" as const })),
+  ];
   return [
     on(routes.show, anyAllowed, (_, r) => {
       const id = r.query.get("project");

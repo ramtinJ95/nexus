@@ -20,7 +20,7 @@ import {
   type PortableArtifactId, type PylonId, type TemplateId,
 } from "../ids.ts";
 import { imageId, nodeNameSchema, objectAs, pylonIdField, sha256, templateId } from "./fields.ts";
-import { claudeSessionId, maxOpenPromptChars } from "./agent-kinds.ts";
+import { claudeSessionId, harnessDefinitionsSchema, maxOpenPromptChars } from "./agent-kinds.ts";
 
 /**
  * A prompted Claude Code session a fresh `spawn` starts as soon as the VM is running, overlapping launch setup with
@@ -171,6 +171,7 @@ const bootSchema = z.looseObject({
     z.looseObject({ kind: z.literal("empty"), branch: nonEmpty }),
   ]),
   dotfiles: unchecked<BootInputs["dotfiles"]>(),
+  harnesses: harnessDefinitionsSchema.exactOptional(),
 }) satisfies z.ZodType<BootInputs>;
 
 const initialSessionSchema = z.looseObject({

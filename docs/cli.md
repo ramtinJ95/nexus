@@ -247,7 +247,7 @@ interface SetupStored {
 }
 ```
 
-`ConfigView`, which `config show` prints with `--json`. Each role's seat is the one a start that names no builder resolves, so a start with `--claude` picks its reviewer by the other-family rule against a Claude builder. The pins are those of images/pylon/pins.json with control.json's `imagePins` over them. Every harness is a built-in definition, so each shows `default`:
+`ConfigView`, which `config show` prints with `--json`. Each role's seat is the one a start that names no builder resolves, so a start with `--claude` picks its reviewer by the other-family rule against a Claude builder. The pins are those of images/pylon/pins.json with control.json's `imagePins` over them. The built-in harnesses show `default`, and those control.json's `harnesses` adds show `control.json`:
 
 <!-- types: src/contract/config.ts ConfigSource ConfigSeat ConfigPin ConfigHarness ConfigView -->
 ```ts
@@ -405,7 +405,7 @@ type Session = { pylon: PylonId; id: string; harness: HarnessId; harnessSessionI
 type TerminalStatus = "working" | "idle" | "blocked" | "done" | "unknown";
 // src/contract/pylon.ts
 /** A session the route opened, which `nexus session open` prints. Its observed state shows in ThreadDetail.sessions. */
-interface OpenedSession { terminal: string; harness: SessionHarness; title: string }
+interface OpenedSession { terminal: string; harness: HarnessId; title: string }
 // src/control/thread-store.ts
 /**
  * `url` is what the data model calls a preview's URL, on its node's tailnet name. `failed` says why the preview
@@ -2260,7 +2260,7 @@ type Check = Verdict & ({ node: NodeName; name: NodeCheckName } | { node: null; 
 /** `text` is one line: what is wrong and what to do, or what was found when nothing is. */
 interface Verdict { status: Status; text: string }
 type NodeCheckName = "online" | "release" | "disk" | "pylons" | "tailnet-key" | "image";
-type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "antigravity-login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs" | "image-pins" | "claude-models";
+type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "antigravity-login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs" | "image-pins" | "claude-models" | "harnesses";
 ```
 
 The control plane runs the same checks every 5 minutes and keeps each change of a check's status that two passes in a row confirmed, for 30 days, as [the design's health alerts](design.md#doctor-and-health-alerts) describe. Any allowed caller may read them, as it may `nodes` and `release`. `GET /v1/checks` serves a `HealthView`, and `GET /v1/checks/changes` every `HealthChange` kept, newest first. `POST /v1/checks/seen` with `{"through": number}` marks each open problem whose change's `id` is `through` or lower seen, and answers 204. The dashboard's Health page sends it, and any caller may, since what the person saw changes no check. Each change is also a `health.changed` event, with the `HealthChange` as its payload and no thread.

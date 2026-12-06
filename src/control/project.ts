@@ -2,7 +2,8 @@
 import { z } from "zod";
 import type { NodeName, ProjectId } from "../ids.ts";
 import { anthropicApiHost, chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
-import { ownerBoot, type BootInputs, type GitIdentity, type PylonResources } from "../protocol/spawn.ts";
+import { ownerBoot, type BootInputs, type GitIdentity } from "../protocol/spawn.ts";
+import type { PylonResources } from "../protocol/images.ts";
 import type { HarnessLogin } from "../protocol/harnesses.ts";
 import type { RolesLayer } from "../protocol/roles.ts";
 

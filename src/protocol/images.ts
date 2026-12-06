@@ -4,7 +4,6 @@
  */
 import { z } from "zod";
 import { sha256 } from "./fields.ts";
-import type { PylonResources } from "./spawn.ts";
 import { canonicalSha256 } from "../util/canonical-sha256.ts";
 import { compare } from "../util/compare.ts";
 import type { BundleId, ImageId, NodeName, ProjectId, TemplateId } from "../ids.ts";
@@ -196,6 +195,8 @@ export interface TemplateKey {
   image: ImageId;
   setupHash: string;
 }
+
+export interface PylonResources { cpus: number; memoryGiB: number; diskGiB: number }
 
 export interface TemplateBuildInputs {
   key: TemplateKey;

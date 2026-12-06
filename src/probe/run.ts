@@ -2,7 +2,7 @@
 import { isPortableArtifactId, type NodeName, type PortableArtifactId, type PylonId } from "../ids.ts";
 import { JobFailure, type InitialSession, type Job } from "../protocol/jobs.ts";
 import type { CommandResult, InterruptClaudeOutcome, PylonCommand } from "../protocol/commands.ts";
-import { harnesses, type SessionHarness, type WorkerDefinition, type WorkerHarness } from "../protocol/harnesses.ts";
+import { harnesses, type HarnessId, type WorkerDefinition, type WorkerHarness } from "../protocol/harnesses.ts";
 import type { ArtifactCopy } from "../protocol/artifacts.ts";
 import { type PreviewAssignment } from "../protocol/spawn.ts";
 import type { ServiceName } from "../services-file.ts";
@@ -253,7 +253,7 @@ const driverOf = (harness: WorkerHarness = "claude-code") => driverFor(harnesses
 
 async function openSessionCommand(
   guest: Guest,
-  session: { harness: SessionHarness; title: string; resume?: string; prompt?: string; model?: string },
+  session: { harness: HarnessId; title: string; resume?: string; prompt?: string; model?: string },
 ): Promise<Extract<CommandResult, { kind: "open-session" }>> {
   const { harness, title, resume, prompt, model } = session;
   try {

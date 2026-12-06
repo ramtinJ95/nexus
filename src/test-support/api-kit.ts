@@ -1,4 +1,5 @@
 /** The API wired as the control plane wires it, over a fake harness and probe, for the API, dashboard and CLI suites. */
+import type { BootInputs } from "../protocol/spawn.ts";
 import { claudeWorkerAt } from "./registry-kit.ts";
 import type { DeploymentOptions } from "../control/api/release-routes.ts";
 import assert from "node:assert/strict";
@@ -95,6 +96,8 @@ export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features"
   usageBackfill?(registry: Registry): UsageBackfillJob;
   /** Each turns on the queue, which brings the pipeline with it, as in production. */
   queue?: boolean;
+  /** control.json's harness definitions, which each start's boot carries. */
+  harnesses?: BootInputs["harnesses"];
   pipeline?: boolean;
   /** Defaults to `pipeline`. */
   planning?: boolean;
@@ -110,7 +113,7 @@ export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features"
 };
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
-  const { deployment, roles, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), guide, ...apiOptions } = options;
+  const { deployment, roles, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), guide, harnesses, ...apiOptions } = options;
   const registry = openRegistry(db, clock, undefined, controlRoles);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
@@ -187,7 +190,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const bundlesDelivery = owners ?? bundleDelivery({ setups, probes });
   const services = threadServices({
     registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, roles, models: operatorModels, owners, setups, bundles: bundlesDelivery,
-    queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null, guide,
+    queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null, guide, harnesses,
   });
   const { startThread, queue, pipeline, planning: plans } = services.api;
   const pins = await releasePins();
@@ -211,7 +214,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     features: { ...noFeatures, reviews, cleanup, doctor, queue, pipeline, planning: plans, images: images ?? null, usageBackfill: backfill ?? null },
     gate: turnGate(() => isDraining(registry.releases.drain(), registry.now())),
     health: () => null,
-    config: { pins: { release: pins, overrides: {} }, harnessModel: "gpt-6-astra" },
+    config: { pins: { release: pins, overrides: {} }, harnessModel: "gpt-6-astra", harnesses: {} },
     loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }),
     hostnames: new Set(["127.0.0.1"]),
     harness,
@@ -296,7 +299,7 @@ export async function seedApi(s: Pick<Awaited<ReturnType<typeof testApi>>, "call
   s.registry.images.setCurrentImage(image.id as ImageId);
 }
 
-export async function withThread(t: import("node:test").TestContext, options: { gitIdentity?: { name: string; email: string }; deployment?: DeploymentOptions; reviews?: ReviewLoop; project?: typeof project; dotfiles?: typeof dotfiles | null; streamStallMs?: number; attachTiming?: AttachTiming; closeWaitMs?: number; clock?: () => number } = {}) {
+export async function withThread(t: import("node:test").TestContext, options: { gitIdentity?: { name: string; email: string }; deployment?: DeploymentOptions; reviews?: ReviewLoop; project?: typeof project; dotfiles?: typeof dotfiles | null; streamStallMs?: number; attachTiming?: AttachTiming; closeWaitMs?: number; clock?: () => number; harnesses?: BootInputs["harnesses"] } = {}) {
   const s = await testApi(t, options);
   await seedApi(s, options.project ?? project);
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Fix checkout" });

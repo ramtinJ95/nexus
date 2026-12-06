@@ -884,6 +884,25 @@ test("commands run in a running pylon's guest and return its result", async (t) 
   assert.deepEqual(await client.command(pylonId, { kind: "close-session", terminal: "t1" }), { kind: "close-session", outcome: "not-open" }, "a terminal that is not open is not reported closed");
 });
 
+test("an open-session of a harness control.json added runs where the pylon's guest has its definition, and is refused where it has not", async (t) => {
+  const nodeRepl = {
+    label: "Node REPL", menu: { text: "New Node REPL", place: 9 }, activity: "herdr", signIn: null,
+    session: { command: "node", flags: [], oneTerminal: false, prompt: false }, setup: { files: [] }, shared: false, install: { kind: "none" },
+  } as const;
+  const core = fakeCore();
+  const guest = fakeGuest((argv) => core.reply(argv) ?? { exitCode: 0, output: "" });
+  const { client } = await setup(t, {}, { ...guest, harnesses: async () => ({ "node-repl": nodeRepl }) });
+  await running(client);
+  assert.deepEqual(await client.command(pylonId, { kind: "open-session", harness: "node-repl", title: "repl" }), { kind: "open-session", terminal: "t1" });
+  const run = core.calls.find((c) => c.method === "terminal.run")!.params as { labels: Record<string, string> };
+  assert.equal(run.labels["nexus.harness"], "node-repl");
+
+  const bare = await setup(t, {}, fakeGuest(() => { throw new Error("no exec expected"); }));
+  await running(bare.client);
+  const refused = await fetch(`${bare.base}/v1/pylons/${pylonId}/commands`, { method: "POST", body: JSON.stringify({ kind: "open-session", harness: "node-repl", title: "repl" }) });
+  assert.deepEqual([refused.status, await refused.text()], [400, 'command.harness: no harness is named "node-repl". The harnesses are claude-code, pi, codex, shell']);
+});
+
 test("a command for a pylon that is not running is refused as not-running", async (t) => {
   const guest = fakeGuest(() => { throw new Error("no exec expected"); });
   const { client, fake } = await setup(t, {}, guest);

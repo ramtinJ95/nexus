@@ -3,7 +3,8 @@
  * Code session ID and typed text must pass. Each kind's definition is in harnesses.ts.
  */
 import { z } from "zod";
-import { harnessIdPattern } from "./harnesses.ts";
+import { harnessIdPattern, harnesses, type HarnessDefinition } from "./harnesses.ts";
+import { secretHostPattern, secretNamePattern, signInFlows } from "./secret-grants.ts";
 
 /** A Claude Code session ID as Nexus takes one: it names the session's transcript file and its launch directory. */
 export const claudeSessionId = /^[A-Za-z0-9-]{1,200}$/;
@@ -16,6 +17,61 @@ export const claudeSessionId = /^[A-Za-z0-9-]{1,200}$/;
 export const maxOpenPromptChars = 131_072;
 
 export const harnessIdSchema = z.string().regex(harnessIdPattern, "expected a harness ID: lowercase letters, digits and hyphens, starting with a letter");
+
+const hexSha256 = /^[0-9a-f]{64}$/;
+const sha256 = z.string().regex(hexSha256, "expected a sha256 in lowercase hex");
+const npmVersion = "an npm install in control.json names its version and its tarball's sha256, as only a built-in takes a pin of pins.json";
+
+/**
+ * A harness definition with data fields only, as control.json's `harnesses` gives one. What is code stays a built-in's:
+ * a worker's terminal driver, a first prompt, whose receipt needs hooks, activity read from hooks, a Dockerfile recipe
+ * and a pin. A sign-in that is no flow of signInFlows is a key in its grant's variable.
+ */
+const definitionSchema = z.strictObject({
+  label: z.string().trim().min(1).max(36, "expected at most 36 characters, so the menu's default, New and the label, fits its 40"),
+  menu: z.strictObject({ text: z.string().trim().min(1).max(40), place: z.int() }).optional(),
+  activity: z.literal("herdr", { error: "only a built-in reads its activity from hooks, which are code" }).default("herdr"),
+  signIn: z.strictObject({
+    grants: z.array(z.strictObject({
+      name: z.string().regex(secretNamePattern, "expected an environment variable's name"),
+      hosts: z.array(z.string().max(253).regex(secretHostPattern, "expected a lower-case host name")).min(1),
+    })).min(1),
+    held: z.boolean(),
+    login: z.enum(signInFlows, { error: `expected a sign-in flow, ${signInFlows.join(" or ")}. Without one, the first grant is a key in its variable` }).exactOptional(),
+  }).nullable().default(null),
+  session: z.strictObject({
+    command: z.string().regex(/^[A-Za-z0-9._+-]+$/, "expected the name of an executable on PATH"),
+    flags: z.array(z.string()).default([]),
+    modelFlag: z.string().min(1).exactOptional(),
+    sessionFlags: z.array(z.string().min(1)).min(1).exactOptional(),
+    sessionLabel: z.string().min(1).exactOptional(),
+    oneTerminal: z.boolean().default(false),
+    prompt: z.literal(false, { error: "only a built-in takes a first prompt, as its receipt needs hooks, which are code" }).default(false),
+  }, { error: "expected a session with the command it runs, as one with none would be the built-in shell" }),
+  setup: z.strictObject({ files: z.tuple([], { error: "nexus setup sync runs on the person's machine, which never reads control.json, so a definition here syncs no files" }) }).default({ files: [] }),
+  worker: z.undefined({ error: "a definition in control.json cannot be a worker: the terminal driver is Claude Code's own code" }).optional(),
+  shared: z.boolean().default(false),
+  install: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("npm"),
+      package: z.string().regex(/^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/, "expected an npm package name"),
+      version: z.string({ error: npmVersion }).regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, "expected an exact version"),
+      sha256: z.string({ error: npmVersion }).regex(hexSha256, "expected a sha256 in lowercase hex"),
+    }),
+    z.strictObject({
+      kind: z.literal("archive"),
+      url: z.url({ protocol: /^https$/, error: "expected an https URL" }),
+      sha256,
+      bin: z.string().regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$)).+$/, "expected a path inside the archive"),
+    }),
+    z.strictObject({ kind: z.literal("none") }),
+  ], { error: "expected install.kind npm, archive or none. A recipe is a step of the repository's Dockerfile, so only a built-in has one" }),
+}).transform(({ worker: _, menu, ...definition }): HarnessDefinition => ({ ...definition, menu: menu ?? { text: `New ${definition.label}`, place: Number.MAX_SAFE_INTEGER } }));
+
+/** control.json's `harnesses`, each by its ID, which no built-in has. */
+export const harnessDefinitionsSchema = z.record(harnessIdSchema, definitionSchema).superRefine((added, ctx) => {
+  for (const id of Object.keys(added)) if (Object.hasOwn(harnesses, id)) ctx.addIssue({ code: "custom", path: [id], message: `${id} is a built-in harness, which control.json cannot define again` });
+});
 
 /**
  * Why `text` cannot be typed into Claude Code's prompt exactly as it is, for a person to act on, or null. A newline

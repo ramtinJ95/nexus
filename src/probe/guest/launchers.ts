@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Guest } from "../../backends/backend.ts";
-import { harnesses, harnessIds, type HarnessSession, type SessionHarness } from "../../protocol/harnesses.ts";
+import { harnesses, harnessIds, isHarness, type HarnessDefinitions, type HarnessId, type HarnessSession, type SessionHarness } from "../../protocol/harnesses.ts";
 import { defaultClaudeModel, defaultHarnessModel } from "../../protocol/models.ts";
 import { antigravityTokenGrant, chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import { shellQuote as q } from "../../shell.ts";
@@ -278,6 +278,22 @@ function launcherOf(harness: SessionHarness): Launcher | null {
 
 export const launchers = Object.fromEntries(harnessIds.map((h) => [h, launcherOf(h)])) as { readonly [H in SessionHarness]: SessionOf<H> extends null ? null : Launcher };
 export const claudeCode: Launcher = launchers["claude-code"];
+
+/**
+ * The launcher of a definition control.json added, which is data only: it starts with no arguments of its own, and
+ * resumes a session by naming its ID after the first of its `sessionFlags`, without which it starts afresh.
+ */
+function addedLauncher(session: HarnessSession): Launcher {
+  const [flag] = session.sessionFlags ?? [];
+  return { ...session, fresh: () => [], resume: async (_guest, id) => flag === undefined ? { args: [], hasHistory: false } : { args: [flag, id], hasHistory: true } };
+}
+
+/** The launcher of harness `id` among `known`: null for one with no session, and undefined for one `known` lacks. */
+export function launcherIn(known: HarnessDefinitions, id: HarnessId): Launcher | null | undefined {
+  if (isHarness(id)) return launchers[id];
+  const session = known[id]?.session;
+  return session == null ? session : addedLauncher(session);
+}
 
 /**
  * Claude Code writes no transcript until its first prompt, and `--resume` of an ID without one exits, so

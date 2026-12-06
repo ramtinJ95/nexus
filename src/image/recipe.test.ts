@@ -139,6 +139,16 @@ test("imagePins replaces the pins it names and keeps the rest of pins.json, whic
   assert.deepEqual(await loadImageRecipe(pylonRecipeDir, recipePaths, { imagePins: {} }), released);
 });
 
+test("control.json's harnesses join the install step after the built-ins, which makes another image", async () => {
+  const released = await loadImageRecipe();
+  const tool = definition({ kind: "npm", package: "@example/tool", version: "1.2.3", sha256: "a".repeat(64) });
+  const added = await loadImageRecipe(pylonRecipeDir, recipePaths, { harnesses: { tool } });
+  const files = released.files.map((f) => f.path === harnessInstallFile ? { ...f, content: harnessInstallScript({ ...harnesses, tool }, released.pins) } : f);
+  assert.deepEqual(added, { files, pins: released.pins });
+  assert.notEqual(imageIdOf(added), imageIdOf(released));
+  assert.deepEqual(await loadImageRecipe(pylonRecipeDir, recipePaths, { harnesses: {} }), released);
+});
+
 test("imagePins that names one pin of a tool's group must give every pin of it, and the refusal names what is missing", () => {
   const digest = "a".repeat(64);
   const partial = imagePinsSchema.safeParse({ codex: "0.200.0", codexSha256: digest });

@@ -24,9 +24,9 @@ import { inlinePromptChars, messageFile, messagePointer, promptFile, promptPoint
 import { nonEmpty, parseJson } from "../../parse.ts";
 import { shellQuote } from "../../shell.ts";
 import { boundedMap } from "../../bounded-map.ts";
-import { claudeCode, launchers, type Launcher } from "./launchers.ts";
+import { claudeCode, launcherIn, type Launcher } from "./launchers.ts";
 import { claudeSessionId, harnessIdSchema } from "../../protocol/agent-kinds.ts";
-import { harnesses, harnessIds, isHarness, type HarnessId, type SessionHarness } from "../../protocol/harnesses.ts";
+import { harnesses, withBuiltIns, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
 import { callTimeoutMs, coreStartMs, coreViewer, ensureCore } from "../../guest-contract.ts";
 import { core, CoreError, noCore, type Terminal } from "./core.ts";
 import { checkoutDir, claudeLaunchesDir, home, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
@@ -77,13 +77,17 @@ export type RelaunchOutcome =
 
 const titleLabel = "nexus.title";
 const harnessLabel = "nexus.harness";
-const labelsOf = (harness: SessionHarness, title: string) => ({ [titleLabel]: title, [harnessLabel]: harness });
+const labelsOf = (harness: HarnessId, title: string) => ({ [titleLabel]: title, [harnessLabel]: harness });
+
+/** The harnesses the pylon runs: the built-ins, and those control.json added, which its boot carried. */
+const knownBy = async (guest: Guest): Promise<HarnessDefinitions> => withBuiltIns(await guest.harnesses?.());
+const labelOf = (known: HarnessDefinitions, harness: HarnessId) => known[harness]?.label ?? harness;
 
 /**
  * An agent's labels at its start, with the session its arguments name under its session label, so its terminal says
  * its session before the agent itself does: Claude's SessionStart hook and pi-shepherdr label it again as it changes.
  */
-function agentLabels(agent: Launcher, harness: SessionHarness, title: string, args: readonly string[]): Record<string, string> {
+function agentLabels(agent: Launcher, harness: HarnessId, title: string, args: readonly string[]): Record<string, string> {
   const { session } = startedWith(args, agent);
   return { ...labelsOf(harness, title), ...(agent.sessionLabel === undefined || session === null ? {} : { [agent.sessionLabel]: session }) };
 }
@@ -116,16 +120,18 @@ function launches(argv: readonly string[], agent: Launcher): boolean {
  * under it: its terminal is named after the session, and Core's names are unique among live terminals, so a second
  * launch finds the first one's terminal instead of starting Claude in another.
  */
-export async function openSession(guest: Guest, session: { harness: SessionHarness; title: string; cwd: string; resume?: string; prompt?: string; model?: string; seeded?: boolean }): Promise<string> {
-  const agent = launchers[session.harness];
+export async function openSession(guest: Guest, session: { harness: HarnessId; title: string; cwd: string; resume?: string; prompt?: string; model?: string; seeded?: boolean }): Promise<string> {
+  const known = await knownBy(guest);
+  const agent = launcherIn(known, session.harness);
+  if (agent === undefined) throw new Error(`this pylon has no definition of harness ${JSON.stringify(session.harness)}`);
   const labels = labelsOf(session.harness, session.title);
   if (agent === null) return (await withCore(guest, () => core(guest, "terminal.run", { argv: ["bash", "-l"], cwd: session.cwd, labels, no_parent: true, keep: true }))).address;
-  if (session.prompt !== undefined && agent.hooks !== undefined) return promptedLaunch(guest, agent, session.harness, { ...session, prompt: session.prompt });
-  const running = agent.oneTerminal && session.resume !== undefined ? await withCore(guest, () => startedAlready(guest, agent, session.resume!)) : null;
+  if (session.prompt !== undefined && agent.hooks !== undefined) return promptedLaunch(guest, agent, session.harness, { ...session, prompt: session.prompt }, known);
+  const running = agent.oneTerminal && session.resume !== undefined ? await withCore(guest, () => startedAlready(guest, session.harness, session.resume!)) : null;
   if (running !== null) return running;
   const { args } = await launchArgs(guest, agent, session);
   const { address } = await withCore(guest, () => core(guest, "terminal.run", { argv: launchArgv(agent, args), cwd: session.cwd, labels: agentLabels(agent, session.harness, session.title, args), no_parent: true, keep: true }));
-  await awaitReady(guest, agent, session.harness, address);
+  await awaitReady(guest, agent, session.harness, address, known);
   return address;
 }
 
@@ -136,17 +142,16 @@ export async function openSession(guest: Guest, session: { harness: SessionHarne
 const restoredShell = /^\/(?:[^/]+\/)*(?:bash|dash|sh|zsh)$/;
 
 /** What resuming a session in place needs to know of it. */
-type InPlace = Pick<SessionRecord, "cwd" | "harnessSessionId"> & { harness: SessionHarness };
+type InPlace = Pick<SessionRecord, "cwd" | "harnessSessionId"> & { harness: HarnessId };
 
 /**
  * Why `t` is not the shell Core gave in place of the agent that ran `session`, idle and ready to take the agent's
  * launch, or null when it is: live and kept, running the lone shell Core restores and nothing else, at the session's
  * cwd, and labelled with the session's session, and with its harness or, as a hand-run agent's terminal is, none.
  */
-function notInPlace(t: Terminal, session: InPlace): string | null {
-  const agent = launchers[session.harness];
-  const sessionLabel = agent?.sessionLabel;
-  if (sessionLabel === undefined) return `${harnesses[session.harness].label} has no session label to check a terminal by`;
+function notInPlace(t: Terminal, session: InPlace, known: HarnessDefinitions): string | null {
+  const sessionLabel = launcherIn(known, session.harness)?.sessionLabel;
+  if (sessionLabel === undefined) return `${labelOf(known, session.harness)} has no session label to check a terminal by`;
   if (session.harnessSessionId === null) return "the session's ID is not known";
   const shell = t.argv.length === 1 && restoredShell.test(t.argv[0]!) ? t.argv[0] : null;
   const foreground = t.foreground?.argv ?? [];
@@ -171,10 +176,11 @@ function notInPlace(t: Terminal, session: InPlace): string | null {
  * it cannot read, saying why. Core has no call that starts a program in a terminal that has one (spikes/herdr-core).
  */
 async function resumeInPlace(guest: Guest, address: string, session: InPlace & Start): Promise<{ terminal: string } | { refused: string }> {
-  const agent = launchers[session.harness];
-  const read = () => core(guest, "terminal.get", { terminal: address }).then((t) => notInPlace(t, session),
+  const known = await knownBy(guest);
+  const agent = launcherIn(known, session.harness);
+  const read = () => core(guest, "terminal.get", { terminal: address }).then((t) => notInPlace(t, session, known),
     (err: unknown) => err instanceof CoreError && err.kind === "not_found" ? `${address} is gone` : `${address} could not be read: ${(err as Error).message}`);
-  if (agent === null) return { refused: "a shell is no agent" };
+  if (agent == null) return { refused: agent === null ? "a shell is no agent" : `this pylon has no definition of harness ${JSON.stringify(session.harness)}` };
   // The launch's arguments are made while the first read runs, and dropped, failure and all, if it refuses. Making them
   // types nothing: it reads the agent's history and, for a caller that has not, seeds the agent, as the start in a new
   // terminal a refusal leads to does anyway.
@@ -200,10 +206,10 @@ async function resumeInPlace(guest: Guest, address: string, session: InPlace & S
   // working, so the terminal is the agent's only once its foreground leaves the shell for the launch.
   for (const deadline = Date.now() + agentStartTimeoutMs; ; await delay(25)) {
     const t = await core(guest, "terminal.get", { terminal: address });
-    if (t.state !== "live" || liveTerminal(t) !== null) break;
-    if (Date.now() >= deadline) throw new Error(`the shell at ${address} did not run the ${harnesses[session.harness].label} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
+    if (t.state !== "live" || liveTerminal(t, known) !== null) break;
+    if (Date.now() >= deadline) throw new Error(`the shell at ${address} did not run the ${labelOf(known, session.harness)} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
   }
-  await awaitReady(guest, agent, session.harness, address);
+  await awaitReady(guest, agent, session.harness, address, known);
   return { terminal: address };
 }
 
@@ -229,18 +235,18 @@ async function launchArgs(guest: Guest, agent: Launcher, start: Start, receipt?:
  * to trust the folder, or silent until then, as Claude is at that question, keeps its session open: it waits for its
  * human, who answers it in the terminal. One that exits is rolled back, with its screen in the failure.
  */
-async function awaitReady(guest: Guest, agent: Launcher, harness: SessionHarness, terminal: string): Promise<void> {
+async function awaitReady(guest: Guest, agent: Launcher, harness: HarnessId, terminal: string, known: HarnessDefinitions): Promise<void> {
   let failure: string;
   try {
     const waited = await core(guest, "terminal.wait", { terminal, timeout: agentStartTimeoutMs / 1000 }, agentStartTimeoutMs + callTimeoutMs);
     if (waited.reason !== "exit") return;
-    failure = `${harnesses[harness].label} exited${waited.exit_code == null ? "" : ` with ${waited.exit_code}`} as it started`;
+    failure = `${labelOf(known, harness)} exited${waited.exit_code == null ? "" : ` with ${waited.exit_code}`} as it started`;
   } catch (err) {
     if (agent.oneTerminal) {
       // Its label names the harness from the start, so only its foreground says whether the agent got as far as running.
-      const running = await core(guest, "terminal.get", { terminal }).then((t) => t.state === "live" && harnessOf(t.foreground?.argv ?? []) === harness, () => null);
+      const running = await core(guest, "terminal.get", { terminal }).then((t) => t.state === "live" && harnessOf(t.foreground?.argv ?? [], known) === harness, () => null);
       if (running === true) return;
-      if (running === null) throw new LaunchStalled(`${harnesses[harness].label} launch stalled: ${(err as Error).message}; attach before starting another session`, terminal);
+      if (running === null) throw new LaunchStalled(`${labelOf(known, harness)} launch stalled: ${(err as Error).message}; attach before starting another session`, terminal);
     }
     failure = (err as Error).message;
   }
@@ -270,7 +276,7 @@ const launchName = (session: string) => `claude-${session.toLowerCase().replaceA
  * fails after Core may have started Claude does the same if the name is live by then, and is otherwise as uncertain
  * as a stalled one.
  */
-async function promptedLaunch(guest: Guest, agent: Launcher, harness: SessionHarness, session: Start & { title: string; cwd: string; prompt: string }): Promise<string> {
+async function promptedLaunch(guest: Guest, agent: Launcher, harness: HarnessId, session: Start & { title: string; cwd: string; prompt: string }, known: HarnessDefinitions): Promise<string> {
   const id = session.resume ?? randomUUID();
   if (!claudeSessionId.test(id)) throw new Error(`a prompted Claude launch needs a session ID of letters, digits and dashes, not ${JSON.stringify(id)}`);
   const launchDir = `${claudeLaunchesDir}/${id}`;
@@ -282,15 +288,15 @@ async function promptedLaunch(guest: Guest, agent: Launcher, harness: SessionHar
   } else {
     const { terminals } = await withCore(guest, () => core(guest, "terminal.list", {}));
     const local = terminals.filter((t) => !t.address.includes("/") && t.state === "live");
-    earlier = local.find((t) => t.name === name && liveTerminal(t) !== null)?.address
-      ?? local.flatMap((t) => liveTerminal(t) ?? []).find((p) => !p.child && runsSession(p, agent, id))?.terminal
+    earlier = local.find((t) => t.name === name && liveTerminal(t, known) !== null)?.address
+      ?? local.flatMap((t) => liveTerminal(t, known) ?? []).find((p) => !p.child && runsSession(p, harness, id))?.terminal
       ?? null;
   }
   if (earlier !== null) {
     await awaitSubmission(guest, earlier, launchDir, " before the probe lost the launch");
     return earlier;
   }
-  const { label } = harnesses[harness];
+  const label = labelOf(known, harness);
   const { args, hasHistory } = await launchArgs(guest, agent, { ...session, resume: id }, `mkdir -p ${launchDir} && touch ${launchDir}/submitted`);
   if (hasHistory) throw new Error(`${label} session ${id} already has a transcript, so its first prompt went in before this launch, which started nothing. Attach to check before starting another session`);
   let address: string;
@@ -320,7 +326,7 @@ async function inlinePrompt(guest: Guest, launchDir: string, prompt: string): Pr
 async function liveNamed(guest: Guest, name: string): Promise<string | null> {
   try {
     const t = await core(guest, "terminal.get", { terminal: name });
-    return t.state === "live" && liveTerminal(t) !== null ? t.address : null;
+    return t.state === "live" && liveTerminal(t, await knownBy(guest)) !== null ? t.address : null;
   } catch (err) {
     if (err instanceof CoreError && err.kind === "not_found") return null;
     throw err;
@@ -406,7 +412,7 @@ const sendTimeoutMs = 75_000;
  */
 export async function sendToClaude(guest: Guest, message: { session: string; text: string; model?: string }, readyWithinMs = claudeReadyMs): Promise<Omit<Extract<CommandResult, { kind: "send-claude" }>, "kind">> {
   const terminals = await withCore(guest, () => liveTerminals(guest));
-  const found = terminals.find((p) => runsSession(p, claudeCode, message.session)) ?? null;
+  const found = terminals.find((p) => runsSession(p, "claude-code", message.session)) ?? null;
   const resumed = found === null;
   const terminal = found?.terminal ?? await resumeClaude(guest, await resumeOf(guest, message.session, message.model));
   const closed = () => new Error(`Claude's terminal ${terminal} closed before it could take the message, so nothing was sent`);
@@ -418,7 +424,7 @@ export async function sendToClaude(guest: Guest, message: { session: string; tex
   }
   if (live.status === "unknown") return { outcome: await atDialog(guest, terminal) ? "blocked" : "starting", terminal, resumed };
   if (live.status === "blocked") return { outcome: "blocked", terminal, resumed };
-  if (!runsSession(live, claudeCode, message.session)) return { outcome: "moved", terminal, resumed };
+  if (!runsSession(live, "claude-code", message.session)) return { outcome: "moved", terminal, resumed };
   const text = await typedText(guest, message.session, message.text);
   for (;;) {
     try {
@@ -468,7 +474,7 @@ async function resumeClaude(guest: Guest, session: Awaited<ReturnType<typeof res
   const terminals = await restored(guest, (t) => t.labels[harnessLabel] === "claude-code" && t.labels[claudeCode.sessionLabel!] === session.resume, claudeReadyMs);
   const inPlace = { ...session, harnessSessionId: session.resume };
   for (const t of terminals) {
-    if (t.address.includes("/") || notInPlace(t, inPlace) !== null) continue;
+    if (t.address.includes("/") || notInPlace(t, inPlace, harnesses) !== null) continue;
     const resumed = await resumeInPlace(guest, t.address, inPlace);
     if ("terminal" in resumed) return resumed.terminal;
   }
@@ -506,17 +512,17 @@ export async function interruptClaude(guest: Guest, session: string): Promise<In
 
 /** The live terminal that runs the Claude Code session `session`. */
 async function claudeTerminal(guest: Guest, session: string): Promise<LiveTerminal | null> {
-  return (await liveTerminals(guest).catch(noCore([]))).find((p) => runsSession(p, claudeCode, session)) ?? null;
+  return (await liveTerminals(guest).catch(noCore([]))).find((p) => runsSession(p, "claude-code", session)) ?? null;
 }
 
 /** The live terminal of no other one that runs `session`, which a start of the session must not start it beside. */
-async function startedAlready(guest: Guest, agent: Launcher, session: string): Promise<string | null> {
-  return (await liveTerminals(guest)).find((p) => !p.child && runsSession(p, agent, session))?.terminal ?? null;
+async function startedAlready(guest: Guest, harness: HarnessId, session: string): Promise<string | null> {
+  return (await liveTerminals(guest)).find((p) => !p.child && runsSession(p, harness, session))?.terminal ?? null;
 }
 
-/** Whether the agent runs `session` in the terminal: the terminal is the agent's, and its label or command line names the session. */
-function runsSession(live: LiveTerminal, agent: Launcher, session: string): boolean {
-  return launchers[live.harness] === agent && live.harnessSessionId === session;
+/** Whether the harness's agent runs `session` in the terminal: the terminal is the agent's, and its label or command line names the session. */
+function runsSession(live: LiveTerminal, harness: HarnessId, session: string): boolean {
+  return live.harness === harness && live.harnessSessionId === session;
 }
 
 /** The live terminal at `address`. Throws `gone()` when it is not live. */
@@ -525,7 +531,7 @@ async function liveTerminalAt(guest: Guest, address: string, gone = () => new Er
     if (err instanceof CoreError && (err.kind === "not_found" || err.kind === "no_core")) throw gone();
     throw err;
   });
-  const live = t.state === "live" ? liveTerminal(t) : null;
+  const live = t.state === "live" ? liveTerminal(t, await knownBy(guest)) : null;
   if (live === null) throw gone();
   return live;
 }
@@ -614,19 +620,18 @@ export async function relaunchSessions(guest: Guest, lock: ClaudeSessionLock): P
   if (file === null) return [];
   const records = [...file.sessions, ...file.failed.map((f) => f.record)];
   if (records.length === 0) return [];
-  return lock(records.flatMap((r) => launcherFor(r.harness)?.oneTerminal && r.harnessSessionId !== null ? [r.harnessSessionId] : []), () => relaunch(guest, file, records));
+  const known = await knownBy(guest);
+  return lock(records.flatMap((r) => launcherIn(known, r.harness)?.oneTerminal && r.harnessSessionId !== null ? [r.harnessSessionId] : []), () => relaunch(guest, file, records, known));
 }
-
-const launcherFor = (harness: HarnessId): Launcher | null => isHarness(harness) ? launchers[harness] : null;
 
 /** Runs `work` while no other work holds any of `claudeSessions`, and holds them until it settles. */
 export type ClaudeSessionLock = <T>(claudeSessions: readonly string[], work: () => Promise<T>) => Promise<T>;
 
-async function relaunch(guest: Guest, file: SessionsFile, records: readonly SessionRecord[]): Promise<readonly RelaunchOutcome[]> {
+async function relaunch(guest: Guest, file: SessionsFile, records: readonly SessionRecord[], known: HarnessDefinitions): Promise<readonly RelaunchOutcome[]> {
   let unclaimed: LiveTerminal[];
   try {
     const terminals = await withCore(guest, () => restored(guest, () => true, coreStartMs));
-    unclaimed = terminals.flatMap((t) => t.address.includes("/") ? [] : liveTerminal(t) ?? []).filter((p) => !p.child);
+    unclaimed = terminals.flatMap((t) => t.address.includes("/") ? [] : liveTerminal(t, known) ?? []).filter((p) => !p.child);
   } catch (err) {
     const outcomes = records.map((record): RelaunchOutcome => ({ record, result: "failed", terminal: null, message: (err as Error).message }));
     await recordOutcomes(guest, file, outcomes);
@@ -655,11 +660,11 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
       if (i !== -1) claimed.set(r, unclaimed.splice(i, 1)[0]!);
     }
   }
-  const recordsOf = (r: SessionRecord) => launcherFor(r.harness)?.oneTerminal && r.harnessSessionId !== null
+  const recordsOf = (r: SessionRecord) => launcherIn(known, r.harness)?.oneTerminal && r.harnessSessionId !== null
     ? records.filter((other) => other.harness === r.harness && other.harnessSessionId === r.harnessSessionId) : [r];
   const kept = (r: SessionRecord) => r === (recordsOf(r).find((other) => claimed.has(other)) ?? recordsOf(r)[0]);
   // One seed before the starts serves them all. A seed that fails fails only the sessions of its agent.
-  const seedsToRun = new Set(records.flatMap((r) => claimed.has(r) ? [] : launcherFor(r.harness)?.seed ?? []));
+  const seedsToRun = new Set(records.flatMap((r) => claimed.has(r) ? [] : launcherIn(known, r.harness)?.seed ?? []));
   const seeds = new Map<Launcher["seed"], Error | null>(await Promise.all([...seedsToRun].map(async (seed) => [seed, await seed(guest).then(() => null, (err: Error) => err)] as const)));
 
   const relaunchOne = async (r: SessionRecord): Promise<RelaunchOutcome> => {
@@ -671,11 +676,12 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
         return { record: r, result: "dropped", terminal: live?.terminal ?? null };
       }
       if (live) return { record: r, result: "present", terminal: live.terminal };
-      if (!isHarness(r.harness)) throw new Error(`this pylon has no definition of harness ${JSON.stringify(r.harness)}, so its wake does not start the session`);
-      const unseeded = seeds.get(launchers[r.harness]?.seed);
+      const agent = launcherIn(known, r.harness);
+      if (agent === undefined) throw new Error(`this pylon has no definition of harness ${JSON.stringify(r.harness)}, so its wake does not start the session`);
+      const unseeded = seeds.get(agent?.seed);
       if (unseeded) throw unseeded;
       const start = { harness: r.harness, title: r.title, cwd: r.cwd, seeded: true, ...(r.model === undefined ? {} : { model: r.model }), ...(resume === undefined ? {} : { resume }) };
-      const inPlace = launchers[r.harness] === null ? null : await resumeInPlace(guest, r.terminal, { ...start, harnessSessionId: r.harnessSessionId });
+      const inPlace = agent === null ? null : await resumeInPlace(guest, r.terminal, { ...start, harnessSessionId: r.harnessSessionId });
       if (inPlace !== null && "terminal" in inPlace) return { record: r, result: "resumed-in-place", terminal: inPlace.terminal };
       return { record: r, result: "relaunched", terminal: await openSession(guest, start), notInPlace: inPlace?.refused ?? null };
     } catch (err) {
@@ -691,7 +697,7 @@ async function relaunch(guest: Guest, file: SessionsFile, records: readonly Sess
     for (const r of atAddress) done.set(r, await relaunchOne(r));
   });
   const outcomes = records.map((r) => done.get(r)!);
-  await Promise.all([recordOutcomes(guest, file, outcomes), removeLeftovers(guest)]);
+  await Promise.all([recordOutcomes(guest, file, outcomes), removeLeftovers(guest, known)]);
   return outcomes;
 }
 
@@ -717,9 +723,9 @@ async function restored(guest: Guest, waitsFor: (t: Terminal) => boolean, within
  * under the agent's labels and at the address the agent was recorded at, is not a second session the person or a wake
  * could take for it. A person's pane on that shell ends with it. One that cannot be removed is left for the next wake.
  */
-async function removeLeftovers(guest: Guest): Promise<void> {
+async function removeLeftovers(guest: Guest, known: HarnessDefinitions): Promise<void> {
   const all = await core(guest, "terminal.list", { all: true }).catch(() => ({ terminals: [] }));
-  const leftovers = all.terminals.filter((t) => t.labels[harnessLabel] !== undefined && !t.address.includes("/") && (t.state === "finished" || liveTerminal(t) === null));
+  const leftovers = all.terminals.filter((t) => t.labels[harnessLabel] !== undefined && !t.address.includes("/") && (t.state === "finished" || liveTerminal(t, known) === null));
   await boundedMap(leftovers, relaunchConcurrency, (t) => (t.state === "finished" ? core(guest, "terminal.rm", { terminal: t.address }) : remove(guest, t.address)).then(() => undefined, () => undefined));
 }
 
@@ -768,7 +774,7 @@ async function withCore<T>(guest: Guest, work: () => Promise<T>): Promise<T> {
 
 interface LiveTerminal {
   terminal: string;
-  harness: SessionHarness;
+  harness: HarnessId;
   title: string;
   cwd: string;
   harnessSessionId: string | null;
@@ -780,9 +786,9 @@ interface LiveTerminal {
 }
 
 /** The harness a command line runs. An agent Nexus has no launcher for reads as a shell. An agent run by node, such as pi, shows its script as the second argument. */
-function harnessOf(argv: readonly string[]): SessionHarness {
+function harnessOf(argv: readonly string[], known: HarnessDefinitions): HarnessId {
   const names = argv.slice(0, 2).map((arg) => arg.split("/").at(-1));
-  return harnessIds.find((h) => launchers[h] !== null && names.includes(launchers[h].command)) ?? "shell";
+  return Object.keys(known).find((h) => names.includes(known[h]!.session?.command)) ?? "shell";
 }
 
 /**
@@ -801,25 +807,25 @@ const statusWords: Readonly<Record<string, TerminalStatus>> = { working: "workin
  * wake keeps as failed. So is one with no process, whose agent Core lost and has not yet given a
  * shell in its place, though Core lists it with the agent's launch as its argv until then.
  */
-function liveTerminal(t: Terminal): LiveTerminal | null {
+function liveTerminal(t: Terminal, known: HarnessDefinitions): LiveTerminal | null {
   const label = t.labels[harnessLabel];
-  const labelled = label !== undefined && isHarness(label) ? label : undefined;
+  const labelled = label !== undefined && Object.hasOwn(known, label) ? label : undefined;
   const idleRestoredShell = t.argv.length === 1 && restoredShell.test(t.argv[0]!) && t.foreground?.argv.length === 1 && t.foreground.argv[0] === t.argv[0];
   if (label !== undefined && labelled === undefined && idleRestoredShell) return null;
-  const started = labelled === undefined ? null : launchers[labelled];
+  const started = labelled === undefined ? null : launcherIn(known, labelled) ?? null;
   if (started !== null && t.pid === null) return null;
   const launch = started === null ? undefined : [t.argv, t.foreground?.argv ?? []].find((argv) => launches(argv, started));
   const launched = launch === undefined ? undefined : labelled;
   const argv = launch ?? t.foreground?.argv ?? [];
-  const harness = launched ?? harnessOf(argv);
+  const harness = launched ?? harnessOf(argv, known);
   if (started !== null && harness === "shell") return null;
-  const agent = launchers[harness];
+  const agent = launcherIn(known, harness) ?? null;
   const args = agent === null ? { session: null } : startedWith(argv, agent);
   const sessionLabelled = agent?.sessionLabel === undefined ? undefined : t.labels[agent.sessionLabel];
   return {
     terminal: t.address,
     harness,
-    title: t.labels[titleLabel] ?? t.name ?? harnesses[harness].label,
+    title: t.labels[titleLabel] ?? t.name ?? labelOf(known, harness),
     cwd: t.foreground?.cwd ?? t.cwd,
     harnessSessionId: sessionLabelled || args.session,
     status: t.status === null ? "unknown" : statusWords[t.status.state] ?? "unknown",
@@ -830,7 +836,8 @@ function liveTerminal(t: Terminal): LiveTerminal | null {
 
 /** Each live terminal on this machine. A machine the person added to the pylon's core has terminals of its own, which are not the pylon's. */
 async function liveTerminals(guest: Guest, timeoutMs = callTimeoutMs): Promise<LiveTerminal[]> {
-  return (await core(guest, "terminal.list", {}, timeoutMs)).terminals.flatMap((t) => t.address.includes("/") ? [] : liveTerminal(t) ?? []);
+  const [{ terminals }, known] = await Promise.all([core(guest, "terminal.list", {}, timeoutMs), knownBy(guest)]);
+  return terminals.flatMap((t) => t.address.includes("/") ? [] : liveTerminal(t, known) ?? []);
 }
 
 /**
