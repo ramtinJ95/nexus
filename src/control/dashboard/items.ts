@@ -15,6 +15,7 @@ import { keep, type Tone } from "./view.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { callOf } from "../../contract/route.ts";
 import { pylonRoutes, type ImageSource } from "../../contract/pylon.ts";
+import type { ShownWorker } from "./context.ts";
 
 /**
  * One row of the conversation. A tool call carries its result, which the transcript holds in a later entry, and the
@@ -159,7 +160,7 @@ export function conversationItems(view: ConversationView, thread: ThreadId): Ite
  * Claude works. An AskUserQuestion call is its own row, with the thread's question for it. A message Claude Code
  * queued and has not taken shows queued at the end. A pull request shows once.
  */
-export function claudeItems({ entries, working }: ClaudeConversation, questions: readonly Question[], thread: ThreadId, senderOf: PromptSenders): Item[] {
+export function claudeItems({ entries, working }: ClaudeConversation, questions: readonly Question[], thread: ThreadId, senderOf: PromptSenders, worker: ShownWorker): Item[] {
   const from = (text: string | null | undefined): PromptFrom => (text == null ? null : senderOf(text)) ?? "person";
   const items: Item[] = [];
   const tools = new Map<string, ToolItem>();
@@ -172,7 +173,8 @@ export function claudeItems({ entries, working }: ClaudeConversation, questions:
       case "prompt": items.push({ kind: "user", text: entry.text, queued: null, at: entry.at, from: entry.from === "person" ? from(entry.text) : entry.from, images: [...transcriptShots(thread, entry.images), ...fileShots(thread, pathsIn(entry.text))] }); break;
       case "reply": items.push({ kind: "agent", text: entry.text, streaming: false, at: entry.at, images: fileShots(thread, pathsIn(entry.text)) }); break;
       case "tool": {
-        const asked = askedIn(entry);
+        // Only a terminal worker's hook asks the person, so another worker's call of the same name is a tool call.
+        const asked = worker.terminal ? askedIn(entry) : null;
         if (asked !== null) {
           const ask: AskItem = { kind: "ask", id: entry.id, questions: asked, result: { state: "none" }, question: questions.find((q) => q.id === askQuestionId(entry.id)) ?? null };
           asks.set(entry.id, ask);
@@ -215,12 +217,12 @@ export function claudeItems({ entries, working }: ClaudeConversation, questions:
         if (!pullRequests.has(entry.url)) items.push({ kind: "link", text: `Opened pull request #${entry.number}`, url: entry.url });
         pullRequests.add(entry.url);
         break;
-      case "record": items.push({ kind: "notice", text: `Claude Code wrote a ${entry.type} record: ${entry.summary}`, tone: "muted" }); break;
+      case "record": items.push({ kind: "notice", text: `${worker.label} wrote a ${entry.type} record: ${entry.summary}`, tone: "muted" }); break;
       default: entry satisfies never;
     }
   }
   if (working) for (const tool of turn) if (tool.result.state === "none") tool.result = { state: "running", output: "" };
-  for (const q of queuedOf(entries)) items.push({ kind: "user", text: q.text ?? "A message the transcript does not show", queued: "Claude takes it at its next step", at: q.at, from: from(q.text) });
+  for (const q of queuedOf(entries)) items.push({ kind: "user", text: q.text ?? "A message the transcript does not show", queued: worker.terminal ? `${worker.short} takes it at its next step` : `${worker.short} takes it when this turn ends`, at: q.at, from: from(q.text) });
   return items;
 }
 

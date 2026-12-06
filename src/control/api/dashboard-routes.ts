@@ -139,9 +139,10 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     ok(home(c, { offline: offline(), role: c.role }, dialogs, peek, card));
 
   /** A conversation's items. Only a Claude worker's transcript reads the thread's questions and who typed its prompts. */
-  const itemsOf = (thread: ThreadId): ItemsOf => (view) =>
-    view.kind === "claude" ? claudeItems(view.view, registry.questions.questions(thread), thread, promptSenders(registry, thread)) : conversationItems(view.view, thread);
-  const itemsFor = (thread: ThreadId, view: AgentView | Error | null): readonly Item[] => view === null || view instanceof Error ? [] : itemsOf(thread)(view);
+  const itemsOf = (thread: ThreadId, worker: ShownWorker | null): ItemsOf => (view) =>
+    view.kind === "claude" ? claudeItems(view.view, registry.questions.questions(thread), thread, promptSenders(registry, thread), worker ?? unnamed(thread)) : conversationItems(view.view, thread);
+  const itemsFor = (thread: ThreadId, view: AgentView | Error | null, worker: ShownWorker | null): readonly Item[] => view === null || view instanceof Error ? [] : itemsOf(thread, worker)(view);
+  const unnamed = (thread: ThreadId): never => { throw new Error(`${thread} has a worker's transcript and no worker`); };
   /** The thread's worker as the definitions its pylon booted with describe it, as its driver is found (claude-launch.ts). */
   const shownWorker = (t: Thread, worker: { harness: HarnessId; model: string | null } | undefined): ShownWorker | null => {
     if (worker === undefined) return null;
@@ -179,7 +180,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     if (thread !== undefined) {
       const view = await transcript(thread);
       const d = detail(registry.threads.thread(thread.id)!);
-      return { kind: "thread", d, row: rowOf(d), latest: latestOf(d, itemsFor(thread.id, view)) };
+      return { kind: "thread", d, row: rowOf(d), latest: latestOf(d, itemsFor(thread.id, view, shownWorker(thread, d.claudeWorker))) };
     }
     const queued = registry.queue.queuedThread(key as ThreadId);
     if (queued !== undefined && queued.status === "queued") return { kind: "queued", q: queuedView(registry, queued) };
@@ -240,10 +241,11 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
       const d = detail(registry.threads.thread(thread.id)!);
       const t = d.thread;
       const shown = t.status === "deleted" ? null : view;
+      const worker = shownWorker(t, d.claudeWorker);
       const c = await context(r);
       const page: ThreadView = {
-        d, row: rowOf(d), node: registry.nodes.node(d.pylon.node)!, role: threadRole(registry, t), agent: registry.threads.agent(t), worker: shownWorker(t, d.claudeWorker),
-        usage: registry.usage.usageReport({ since: null, thread: t.id }).total, view: shown, items: itemsFor(t.id, shown), renderedReplyAt: repliedAt,
+        d, row: rowOf(d), node: registry.nodes.node(d.pylon.node)!, role: threadRole(registry, t), agent: registry.threads.agent(t), worker,
+        usage: registry.usage.usageReport({ since: null, thread: t.id }).total, view: shown, items: itemsFor(t.id, shown, worker), renderedReplyAt: repliedAt,
         nudged: registry.nudges.nudge(t.id)?.state === "person", lands: landsOnItsOwn(registry.projects.project(t.project)?.autoReview),
         queuedAfter: registry.queue.queuedThread(t.id)?.after ?? null, item: itemOf(c, t.id),
       };
@@ -252,7 +254,8 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     ["GET", /^\/threads\/([^/]+)\/stream$/, anyAllowed, ([, id], { caller }) => {
       const t = kit.thread(id!, { status: "kept" });
       const agent = kit.agentOf(t);
-      const reader = live(t, shownWorker(t, registry.threads.claudeWorker(t.id)), itemsOf(t.id));
+      const worker = shownWorker(t, registry.threads.claudeWorker(t.id));
+      const reader = live(t, worker, itemsOf(t.id, worker));
       return { stream: (res) => kit.stream(res, caller, t, () => agent.watch(t), reader.frames, reader.leave) };
     }],
     ["GET", /^\/nodes\/([^/]+)$/, anyAllowed, async (m, r) => {

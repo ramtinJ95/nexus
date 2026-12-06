@@ -10,6 +10,7 @@ import { claudeFrames, maxEntries, queuedOf, streamRoutes, type ClaudeFrame, typ
 import { callOf } from "../../contract/route.ts";
 import type { RenderedClaudeEntry, RenderedEntry, RunLiveEvent, ThreadStateEvent, WatchEvent } from "../../contract/watch.ts";
 import { entryText, type View, queuedTexts, busy, conversationText, claudeEntryText, claudeText } from "../conversation-text.ts";
+import { workerNames } from "../../protocol/harnesses.ts";
 
 function stateOf(d: ThreadDetail, working: boolean, queued: number): ThreadStateEvent {
   const parkedTasks = d.agent?.parkedTasks ?? 0;
@@ -188,7 +189,7 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
       const all = frame.entries.map(claudeRendered);
       // A worker's first session replaces an empty transcript, which replaces nothing a person saw.
       const shownNow = transcriptShown ? all : backlogOf(all);
-      emit({ type: "claude-reset", thread: id, session: frame.session, dropped: frame.dropped, entries: all }, textShown ? `-- Claude's transcript was replaced. It now reads:\n${joined(all)}` : joined(shownNow));
+      emit({ type: "claude-reset", thread: id, session: frame.session, dropped: frame.dropped, entries: all }, textShown ? `-- ${workerName(d)}'s transcript was replaced. It now reads:\n${joined(all)}` : joined(shownNow));
       textShown = shownNow.some((e) => e.text !== "");
     } else {
       for (const entry of frame?.entries ?? []) {
@@ -395,6 +396,9 @@ function lastOf<E>(entries: readonly E[], text: (e: E) => string, reply: (e: E) 
 }
 const repliedIn = (entry: EntryRecord) => (entry.model ?? []).some((m) => m.role === "assistant" && m.content.some((part) => part.type === "text" && part.text !== ""));
 
+/** The short label of the thread's worker's definition, which a worker command naming no harness takes as Claude Code's. */
+const workerName = (d: Pick<ThreadDetail, "claudeWorker">) => workerNames(d.claudeWorker?.harness ?? "claude-code").short;
+
 export const watchCommands: Readonly<Record<string, Command>> = {
   conversation: {
     help: [
@@ -409,7 +413,11 @@ export const watchCommands: Readonly<Record<string, Command>> = {
       const last = v.last !== true ? null : count === undefined ? "reply" : int(count, "--last", 1);
       if (last === 0) throw new UsageError("--last N must be above 0");
       const served = agentView((await request(api, threadRoutes.conversation, { thread: id! }))!);
-      if (last === null) return { json: served.view, text: served.kind === "claude" ? claudeText(served.view) : conversationText(served.view) };
+      if (last === null) {
+        if (served.kind !== "claude") return { json: served.view, text: conversationText(served.view) };
+        // The conversation does not name its worker, so its text reads the thread's for the name.
+        return { json: served.view, text: claudeText(served.view, workerName((await request(api, threadRoutes.show, { thread: id! }))!)) };
+      }
       if (served.kind === "claude") {
         const pullRequests = new Set<string>();
         const picked = lastOf(served.view.entries, (e) => claudeEntryText(e, pullRequests), (e) => e.kind === "reply", last);

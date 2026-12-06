@@ -152,7 +152,7 @@ function conversationOf(html: string) {
 
 /** A view's rows as the route reads them, with the questions and prompt senders a test gives a Claude transcript. */
 const itemsWith = (thread: ThreadId, questions = (): readonly Question[] => [], senders = (): PromptSenders => () => null): ItemsOf => (view) =>
-  view.kind === "claude" ? claudeItems(view.view, questions(), thread, senders()) : conversationItems(view.view, thread);
+  view.kind === "claude" ? claudeItems(view.view, questions(), thread, senders(), claudeShown) : conversationItems(view.view, thread);
 
 test("the overview lists each project's open threads with their phases, node and activity, and folds the archived", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -2385,13 +2385,21 @@ test("an ACP worker's page names it by its definition's label, with its model, a
 
   s.registry.threads.appendClaudeRead(thread.id, { session: "acp-1", from: transcriptStart, entries: [
     { kind: "prompt", at: Date.now() - 1_000, text: "fix the bug", from: "person" },
+    { kind: "tool", at: Date.now() - 500, id: "c0", name: "AskUserQuestion", input: { questions: [{ question: "Which file?", header: "File", options: [{ label: "a.ts", description: "" }] }] } },
+    { kind: "result", at: Date.now() - 400, toolUseId: "c0", output: "a.ts", isError: false },
+    { kind: "record", at: null, type: "invalid", summary: "{oops" },
     { kind: "tool", at: Date.now(), id: "c1", name: "Run tests", input: { command: "npm test" } },
+    { kind: "queue", at: Date.now(), op: "enqueue", text: "and the docs" },
   ], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() });
   s.registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "acp-1" } });
   const html = await page();
   const { rows, dock } = conversationOf(html);
   assert.equal(rows[0], "You fix the bug");
-  assert.match(dock, new RegExp(`^Fake ACP is working 0s · 1 tool this turn Interrupt nexus attach ${thread.id} Copy gemini-4-neon-high Fake ACP takes it when this turn ends\\. Steer ⌘↵ Ctrl\\+↵$`));
+  assert.doesNotMatch(html, /class="ask-card"/, "only a terminal worker's hook asks, so its AskUserQuestion is a tool call");
+  assert.ok(rows[1]!.startsWith("✓ AskUserQuestion 1 line"), "the call shows as a tool");
+  assert.ok(rows.includes("! Fake ACP wrote a invalid record: {oops"), "a refused log line is named by the worker's label");
+  assert.equal(rows.at(-1), "You queued, Fake ACP takes it when this turn ends and the docs", "a held send waits for the turn's end");
+  assert.match(dock, new RegExp(`^Fake ACP is working 0s · 2 tools this turn Interrupt nexus attach ${thread.id} Copy gemini-4-neon-high Fake ACP takes it when this turn ends\\. Steer ⌘↵ Ctrl\\+↵$`));
   assert.match(html, new RegExp(`<button [^>]*data-action="abort" data-thread="${thread.id}">Interrupt</button>`), "Interrupt cancels the turn through the bridge, with no Esc to press");
   assert.doesNotMatch(`${conversationOf(html).text} ${dock}`, /Claude/, "nothing of its conversation or its box says Claude");
 });
