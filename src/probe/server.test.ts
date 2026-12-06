@@ -900,7 +900,7 @@ test("an open-session of a harness control.json added runs where the pylon's gue
   const bare = await setup(t, {}, fakeGuest(() => { throw new Error("no exec expected"); }));
   await running(bare.client);
   const refused = await fetch(`${bare.base}/v1/pylons/${pylonId}/commands`, { method: "POST", body: JSON.stringify({ kind: "open-session", harness: "node-repl", title: "repl" }) });
-  assert.deepEqual([refused.status, await refused.text()], [400, 'command.harness: no harness is named "node-repl". The harnesses are claude-code, pi, codex, shell']);
+  assert.deepEqual([refused.status, await refused.text()], [400, 'command.harness: no harness is named "node-repl". The harnesses are claude-code, pi, codex, antigravity, shell']);
 });
 
 test("a command for a pylon that is not running is refused as not-running", async (t) => {

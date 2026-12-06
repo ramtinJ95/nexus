@@ -178,7 +178,7 @@ test("opening a session goes through the node's probe, defaults to Claude Code t
     assert.equal((await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, body)).status, 400, JSON.stringify(body));
   }
   assert.deepEqual(s.commands, [], "a bad request never reaches the probe");
-  assert.deepEqual(await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, { harness: "nope" }), { status: 400, body: { error: 'no harness is named "nope". The harnesses are claude-code, pi, codex, shell', code: null, retryable: false } });
+  assert.deepEqual(await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, { harness: "nope" }), { status: 400, body: { error: 'no harness is named "nope". The harnesses are claude-code, pi, codex, antigravity, shell', code: null, retryable: false } });
 });
 
 test("a session opens with a harness control.json added only in a pylon whose boot carried it", async (t) => {
@@ -187,11 +187,11 @@ test("a session opens with a harness control.json added only in a pylon whose bo
   assert.deepEqual(s.registry.threads.pylon(s.thread.pylonId)!.boot.harnesses, { "node-repl": nodeRepl }, "the start's boot carries control.json's definitions");
   assert.deepEqual(await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, { harness: "node-repl" }), { status: 201, body: { terminal: "t1", harness: "node-repl", title: "node-repl" } });
   assert.deepEqual(s.commands, [[s.thread.pylonId, { kind: "open-session", harness: "node-repl", title: "node-repl" }]]);
-  assert.deepEqual((await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, { harness: "nope" })).body, { error: 'no harness is named "nope". The harnesses are claude-code, pi, codex, shell, node-repl', code: null, retryable: false });
+  assert.deepEqual((await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, { harness: "nope" })).body, { error: 'no harness is named "nope". The harnesses are claude-code, pi, codex, antigravity, shell, node-repl', code: null, retryable: false });
 
   const before = await withThread(t);
   assert.equal(before.registry.threads.pylon(before.thread.pylonId)!.boot.harnesses, undefined, "with no harnesses in control.json the boot is as before");
-  assert.deepEqual((await before.call("POST", `/v1/threads/${before.thread.id}/sessions`, { harness: "node-repl" })).body, { error: 'no harness is named "node-repl". The harnesses are claude-code, pi, codex, shell', code: null, retryable: false });
+  assert.deepEqual((await before.call("POST", `/v1/threads/${before.thread.id}/sessions`, { harness: "node-repl" })).body, { error: 'no harness is named "node-repl". The harnesses are claude-code, pi, codex, antigravity, shell', code: null, retryable: false });
   assert.deepEqual(before.commands, [], "a pylon without the definition is never asked");
 });
 
