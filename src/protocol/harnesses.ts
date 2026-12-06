@@ -49,6 +49,8 @@ export type HarnessInstall =
 export interface HarnessDefinition {
   /** Its name on the dashboard. */
   label: string;
+  /** What a sentence calls it, as "Claude is working" does, where that is shorter than its label. */
+  shortLabel?: string;
   /** The thread page's button that opens one, and its place among them. */
   menu: { text: string; place: number };
   /** What tells the control plane its agent is working: Herdr Core's status of the terminal, or the agent's own hooks. */
@@ -79,7 +81,7 @@ const claudeSessionLabel = "claude.session_id";
 
 export const harnesses = {
   "claude-code": {
-    label: "Claude Code", menu: { text: "New Claude", place: 3 },
+    label: "Claude Code", shortLabel: "Claude", menu: { text: "New Claude", place: 3 },
     // Herdr could keep a dead Claude's working status, so only its expiring hook lease keeps it awake.
     activity: "hooks",
     signIn: { grants: claudeGrants, held: false, login: "claude" },
@@ -179,6 +181,15 @@ export function notWorker(id: HarnessId, known: HarnessDefinitions): string | nu
   if (known[id]?.worker !== undefined) return null;
   if (!Object.hasOwn(known, id)) return unknownHarness(id, known);
   return `a ${id} session cannot be a worker. A worker runs ${Object.keys(known).filter((h) => known[h]!.worker !== undefined).join(", ")}`;
+}
+
+/**
+ * What the dashboard and the CLI call a worker of `id`: its definition's label, and its short label in a sentence. A
+ * worker whose definition `known` lacks, as a control.json agent's in the CLI, is called by its ID.
+ */
+export function workerNames(id: HarnessId, known: HarnessDefinitions = harnesses): { label: string; short: string } {
+  const definition = Object.hasOwn(known, id) ? known[id]! : undefined;
+  return definition === undefined ? { label: id, short: id } : { label: definition.label, short: definition.shortLabel ?? definition.label };
 }
 
 /** The definition an observation or a stored row names, which can be one this build does not know, as a newer probe's. */

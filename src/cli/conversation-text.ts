@@ -64,7 +64,8 @@ export function claudeEntryText(e: ClaudeEntry, shown: Set<string>, how?: string
   }
 }
 
-export function claudeText(c: ClaudeConversation): string {
+/** A worker's transcript, which `name`, its definition's short label, names where it says what the worker does. */
+export function claudeText(c: ClaudeConversation, name: string): string {
   const results = new Map(c.entries.flatMap((e) => e.kind === "result" ? [[e.toolUseId, e] as const] : []));
   const lastTurn = c.entries.findLastIndex((e) => e.kind === "turn");
   const shown = new Set<string>();
@@ -77,9 +78,9 @@ export function claudeText(c: ClaudeConversation): string {
     ...c.dropped === 0 ? [] : [`(${c.dropped} older entries are not kept)`],
     ...lines,
     ...queuedOf(c.entries).map((q) => `(queued) > ${q.text ?? ""}`),
-    ...c.working ? ["(Claude is working)"] : [],
-    ...c.usageLimit === null ? [] : [`(Claude ${usageLimitText(c.usageLimit, Date.now())}. Send it "continue" after the reset to resume)`],
+    ...c.working ? [`(${name} is working)`] : [],
+    ...c.usageLimit === null ? [] : [`(${name} ${usageLimitText(c.usageLimit, Date.now())}. Send it "continue" after the reset to resume)`],
   ];
   if (parts.length > 0) return parts.join("\n\n");
-  return c.readAt === null ? "Claude's transcript has not been read yet. It is read while the pylon runs." : "Claude has not written a transcript yet.";
+  return c.readAt === null ? `${name}'s transcript has not been read yet. It is read while the pylon runs.` : `${name} has not written a transcript yet.`;
 }

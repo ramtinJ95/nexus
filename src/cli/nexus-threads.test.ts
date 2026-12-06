@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { planningPrefix } from "../control/agent-protocol.ts";
 import type { QueuedThread, ThreadRow } from "../contract/threads.ts";
 import type { Thread } from "../control/thread-store.ts";
-import { claudeWorkerAt } from "../test-support/registry-kit.ts";
+import { claudeWorkerAt, testPylon, testThread } from "../test-support/registry-kit.ts";
 import type { ProjectId } from "../ids.ts";
 import type { InterruptClaudeOutcome } from "../protocol/commands.ts";
 import { transcriptStart, type ClaudeEntry } from "../control/claude-transcript.ts";
@@ -672,4 +672,15 @@ test("a command given several thread prefixes reads the threads and the queue on
   assert.deepEqual(asked.filter((a) => a.startsWith("GET")).sort(), ["GET /v1/queued", "GET /v1/threads"], "one read of each, not one per prefix");
   assert.equal(asked.filter((a) => a.startsWith("POST")).length, 4);
   assert.ok(most > 1, "the threads are archived at once rather than one after another");
+});
+
+test("conversation names a worker by its harness's short label, and one of an agent this CLI has no definition of by its ID", async (t) => {
+  const s = await setup(t);
+  const thread = testThread({ conversationId: null });
+  s.registry.threads.createThread(thread, testPylon(thread), { claude: { prompt: "fix the bug", harness: "fake-acp" } });
+  assert.equal((await s.nexus(["conversation", thread.id])).stdout, "fake-acp's transcript has not been read yet. It is read while the pylon runs.\n");
+  claudeWorkerAt(s.registry, thread.id, "started", { session: "acp-1" });
+  s.registry.threads.appendClaudeRead(thread.id, { session: "acp-1", from: transcriptStart, entries: [{ kind: "prompt", at: 1, text: "fix the bug", from: "person" }], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() });
+  s.registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "acp-1" } });
+  assert.equal((await s.nexus(["conversation", thread.id])).stdout, "> fix the bug\n\n(fake-acp is working)\n");
 });

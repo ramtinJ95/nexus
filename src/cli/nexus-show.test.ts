@@ -556,3 +556,12 @@ test("preview --wait rides through a restart of the control plane and prints the
   const served = await waiting;
   assert.deepEqual([served.code, served.stdout], [0, `${url}\n`], served.stderr);
 });
+
+test("show names a worker by its definition's label, Claude Code's as before, and one this CLI has no definition of by its ID", async (t) => {
+  const s = await setup(t);
+  const { id } = await s.json(["start", "--project", "acme", "--title", "Fix it"]);
+  const detail: ThreadDetail = await s.json(["show", id]);
+  const worker = (harness: string, model: string | null) => detailText({ ...detail, claudeWorker: { harness, model, state: "started", session: "s1" } }).split("\n").filter((line) => line.includes(" worker: "));
+  assert.deepEqual(worker("claude-code", "claude-opus-5-5"), ["Claude worker: started, model claude-opus-5-5"]);
+  assert.deepEqual(worker("fake-acp", null), ["fake-acp worker: started, model unknown"], "control.json defines it on the control plane only");
+});

@@ -3,6 +3,7 @@ import { type Command, str, request, when, table, clip } from "../kit.ts";
 import { briefOf, briefOptions } from "../brief.ts";
 import { itemRules } from "../../contract/threads-parse.ts";
 import { itemRoutes, type PipelineItem } from "../../contract/projects.ts";
+import { workerNames } from "../../protocol/harnesses.ts";
 
 const itemRow = (i: PipelineItem) => [i.id, i.phase.kind, i.phase.why, i.thread ?? "no thread yet", i.project, when(i.addedAt), i.title];
 
@@ -12,7 +13,7 @@ function itemText(i: PipelineItem): string {
     `project: ${i.project}`,
     `phase: ${i.phase.kind}, ${i.phase.why}`,
     `thread: ${i.thread ?? "none yet"}`,
-    `worker: ${i.worker === "claude" ? `${i.agent === "claude-code" ? "Claude worker" : `${i.agent} worker`}, model ${i.model ?? (i.agent === "claude-code" ? "unknown" : "its default")}` : "Nexus agent"}`,
+    `worker: ${i.worker === "claude" ? `${workerNames(i.agent ?? "claude-code").short} worker, model ${i.model ?? ((i.agent ?? "claude-code") === "claude-code" ? "unknown" : "its default")}` : "Nexus agent"}`,
     ...i.after.map((id) => `after: ${id}`),
     ...i.brief === null ? [] : [`brief: ${clip(i.brief.split("\n").find((line) => line.trim() !== "")?.trim() ?? "", 120)}`],
     `added by ${i.addedBy} ${when(i.addedAt)}`,
