@@ -137,7 +137,7 @@ export const harnesses = {
     label: "Antigravity", menu: { text: "New Antigravity", place: 4 }, activity: "herdr",
     signIn: { grants: [antigravityTokenGrant], held: true },
     session: { command: "antigravity", flags: [], oneTerminal: false, prompt: false },
-    setup: { files: [] },
+    setup: { files: [{ path: ".gemini/antigravity-cli/cache/onboarding.json", what: "Antigravity's answers to its first-run screens" }] },
     shared: false,
     install: {
       kind: "archive",

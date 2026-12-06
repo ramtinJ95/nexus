@@ -22,7 +22,7 @@ import { unusedGuest } from "../../backends/fake-guest.ts";
 import type { WorkerEntry } from "../../contract/worker-entry.ts";
 import { personWrote, type Conversation, type Message } from "../../control/agent-conversation.ts";
 import { tokenBlocks } from "../../control/agent-protocol.ts";
-import { until } from "../../test-support/kit.ts";
+import { tempDir, until } from "../../test-support/kit.ts";
 import { acpDriver } from "./acp-driver.ts";
 
 const bridge = fileURLToPath(new URL("../../../images/pylon/nexus-acp-bridge.mjs", import.meta.url));
@@ -117,6 +117,15 @@ test("a send writes a prompt, a reply, its tokens and a turn, and a repeat of it
     { kind: "session.turn-started", session: p.session, promptSha256: createHash("sha256").update(ready).digest("hex") },
     { kind: "session.turn-ended", session: p.session, promptSha256: undefined },
   ]);
+});
+
+test("the log is in the folder the driver names, not under the home of whoever runs the bridge, as on a Docker pylon whose commands run as root", linuxOnly, async (t) => {
+  const rootHome = await tempDir("nexus-acp-root-", t);
+  const p = await pylon(t, { HOME: rootHome });
+  assert.deepEqual(await p.driver.send(p.guest, { session: p.session, text: ready }), { outcome: "sent", terminal: p.log, resumed: true });
+  await until("the turn ends", () => p.turns() === 1, 15_000);
+  assert.deepEqual(p.kinds(), ["prompt", "reply", "usage", "turn"]);
+  assert.equal(existsSync(join(rootHome, ".nexus", "workers")), false);
 });
 
 test("a send during a turn is held as a queue entry, the agent gets one prompt at a time, and each turn ends after its own prompt's last update", linuxOnly, async (t) => {
