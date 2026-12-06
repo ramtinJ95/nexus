@@ -67,7 +67,7 @@ A running pylon holds its full memory and about 0.15 GiB more, and never gives i
 |---|---|---|
 | 8 GiB | 3 | 27.13 / 8.15 = 3.33 |
 | 4 GiB | 6 | 27.13 / 4.15 = 6.54 |
-| 3 GiB, the smallest | 8 | 27.13 / 3.15 = 8.61 |
+| 3 GiB, a project's default | 8 | 27.13 / 3.15 = 8.61 |
 
 The plan assumed room for 16, two for each of eight engineers. This machine does not reach that at any size. What follows from it:
 

@@ -47,7 +47,7 @@ import {
 import { landsOnItsOwn, type Project } from "./project.ts";
 import { landing } from "./landing.ts";
 import { deliverDurable } from "./durable-message.ts";
-import type { Start } from "./start-request.ts";
+import type { Start, StartRequest } from "./start-request.ts";
 import { owedOf, servesReview, threadRole } from "./work-model.ts";
 import { builderFindings, builderNotes, fencedAnswers, nextRound, quoteRequest, reminder, reviewerRequest, type FencedAnswer } from "./prompts.ts";
 import { isOpenStatus, openStatuses } from "./reconcile.ts";
@@ -77,6 +77,13 @@ export const githubChecksMs = 60 * 60_000;
 /** How long a second reviewer's start is tried, once a minute, before the review goes on without it. */
 const secondStartMs = 30 * 60_000;
 const secondRetryMs = 60_000;
+/**
+ * The harness reviewer reads the change and runs little, so its guest needed 0.33 GiB at 1% CPU, while the host held
+ * 3.5 GiB for its project's pylon, since a guest never gives back memory it touched. A Claude Code reviewer needed
+ * 0.54 GiB. A 2 GiB pylon has about 1.8 GiB available when idle, which leaves room, since a guest out of memory stalls
+ * rather than having a process killed. A project sized under it keeps its own memory.
+ */
+const firstReviewerMemoryGiB = 2;
 
 export interface ReviewDeps {
   registry: ReviewRegistry;
@@ -1346,10 +1353,10 @@ export function reviewLoop(deps: ReviewDeps) {
   };
   /**
    * A reviewer's thread on `model`, started near the builder with its first request: a Claude worker's first prompt,
-   * or else the harness reviewer's first message, which its review sends.
+   * or else the harness reviewer's first message, which its review sends. `resources` overrides the project's size.
    */
-  const startReviewer = (builder: Thread, title: string, branch: string, model: string, effort: Effort | undefined, claude: boolean, request: string, id?: ThreadId) => deps.startThread({
-    request: { project: builder.project, title: title.slice(0, 200), near: registry.threads.pylon(builder.pylonId)!.node, branch, ...(claude ? { claude: request, model } : {}) },
+  const startReviewer = (builder: Thread, title: string, branch: string, model: string, effort: Effort | undefined, claude: boolean, request: string, id?: ThreadId, resources?: StartRequest["resources"]) => deps.startThread({
+    request: { project: builder.project, title: title.slice(0, 200), near: registry.threads.pylon(builder.pylonId)!.node, branch, ...(claude ? { claude: request, model } : {}), ...resources && { resources } },
     caller: reviewerCaller, owner: builder.owner, role: "reviewer", id, effort,
   });
   /**
@@ -1371,7 +1378,8 @@ export function reviewLoop(deps: ReviewDeps) {
         return { ...freed, since: now(), ...freed.second?.kind === "starting" && { second: { ...freed.second, since: now() } } };
       }
       try {
-        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, reviewerEfforts(builder).reviewer, r.reviewerKind === "claude", r.asked, r.reviewer);
+        const memoryGiB = Math.min(firstReviewerMemoryGiB, registry.projects.project(builder.project)!.resources.memoryGiB);
+        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, reviewerEfforts(builder).reviewer, r.reviewerKind === "claude", r.asked, r.reviewer, { memoryGiB });
       } catch (err) {
         // A start refused for room waits for it, as one that failed otherwise does.
         if (err instanceof Refusal && !(err instanceof NoRoom)) return toPerson(r, "thread", `The reviewer thread ${r.reviewer} did not start: ${err.message}.`);
