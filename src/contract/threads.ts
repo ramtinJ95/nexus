@@ -5,11 +5,11 @@ import type { Person, ProjectId, ThreadId } from "../ids.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { WorkerConversation } from "../control/claude-transcript.ts";
 import type { Thread } from "../control/thread-store.ts";
-import type { Sent, ThreadDetail, ThreadRow } from "../control/wire.ts";
+import type { Sent, ShownThread, ThreadRow } from "../control/wire.ts";
 import type { activitySchema, messageSchema, seenSchema, startSchema } from "./threads-parse.ts";
 import { pylonWaitMs, queryOf, route, type QueryCodec } from "./route.ts";
 
-export type { ListeningPort, Sent, ThreadDetail, ThreadRow, Whoami } from "../control/wire.ts";
+export type { ListeningPort, Sent, ShownThread, ThreadDetail, ThreadRow, Whoami } from "../control/wire.ts";
 export type { RefusalCode } from "../control/refusal.ts";
 export type { Preview, Thread } from "../control/thread-store.ts";
 export type { Placement, Room } from "../control/placement-model.ts";
@@ -95,7 +95,7 @@ export const threadRoutes = {
   queued: route<QueuedThread[]>()("GET", "/v1/queued", queuedQuery),
   queuedThread: route<QueuedThread>()("GET", "/v1/queued/{thread}"),
   startQueued: route<Thread>()("POST", "/v1/threads/{thread}/start"),
-  show: route<ThreadDetail>()("GET", "/v1/threads/{thread}"),
+  show: route<ShownThread>()("GET", "/v1/threads/{thread}"),
   delete: route<Thread | QueuedThread>()("DELETE", "/v1/threads/{thread}"),
   seen: route<null, z.input<typeof seenSchema>>()("POST", "/v1/threads/{thread}/seen"),
   unseen: route<null, z.input<typeof seenSchema>>()("POST", "/v1/threads/{thread}/unseen"),

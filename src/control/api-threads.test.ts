@@ -73,6 +73,7 @@ test("thread detail derives the actual state from the node's last observation", 
     desired: "running",
     pylon: { grantsOutdated: false, id: thread.pylonId, node, actualState: "unknown", failed: null, observedAt: null, retryRefused: null, resources: project.resources },
     sessions: [], previews: [], ports: [], outputs: [], prWatch: { enabled: false, stopped: false, error: null }, pullRequests: [], reviewView: null, keptPastDay: null, questions: [], judgments: [], planning: false, attach: "hc", agent: { parkedTasks: 0 },
+    usage: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, total: 0, calls: 0 },
     said: { held: null, guest: null, disk: null, usage: null, ownerLeft: null, paused: "paused, resumes on wake", prWatch: "PR watch: off (no control-plane GitHub token configured)", review: null },
   });
 

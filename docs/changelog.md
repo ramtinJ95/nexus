@@ -2,6 +2,10 @@
 
 What each version of the API contract and the Mac `nexus` CLI changed, newest first. The top entry is the version in [`src/version.ts`](../src/version.ts), which `nexus --version` prints and the control plane reports. The CLI refuses a control plane older than `minControlVersion` in [`src/cli/config.ts`](../src/cli/config.ts), except in the commands [Version skew](cli.md#version-skew) names, so an entry says what an older control plane does only while that floor is below it, and raising the floor deletes those notes. [`src/docs.test.ts`](../src/docs.test.ts) checks both.
 
+## 0.103.0
+
+Adds `usage` to what `GET /v1/threads/<thread>` and `show --json` answer: the thread's `UsageTotals` of all time, the totals the dashboard's thread page shows, as [Token usage](cli.md#token-usage) describes. The type of the reply is `ShownThread`, `ThreadDetail` with `usage`. `show` prints them as `tokens: 1.2M (in 301k, out 20.5k, cache write 100k, cache read 800k)`, or `tokens: none counted`. A control plane older than 0.103.0 omits `usage`, so `show` prints no `tokens:` line.
+
 ## 0.102.0
 
 Names that said Claude where any worker fits now say worker, and the old names are gone. `GET /v1/threads/<thread>/claude/events` is `GET /v1/threads/<thread>/worker/events`. `ThreadDetail.claudeWorker` is `worker`. A worker thread's conversation, in `GET /v1/threads/<thread>/conversation` and the dashboard's frames, has `kind: "worker"`, where it had `"claude"`. `QueuedThread.worker` and a pipeline item's `worker` are `"worker"` for a worker, where they were `"claude"`. What a message to a worker answers is `{ worker: { session, outcome, resumed } }`, where it was `{ claude: ... }`. A review's `reviewerKind` and its `second.kind` are `"worker"`, where they were `"claude"`, and the hold `claude-approved` is `worker-approved`. A `thread.failed` event that a worker's failure wrote has `cause: "worker"`, where it had `"claude-worker"`. `nexus watch --json` prints `worker-reset` and `worker-entry` lines, where it printed `claude-reset` and `claude-entry`. The probe's commands are `send-worker`, `send-worker-outcome` and `interrupt-worker`.

@@ -4,7 +4,7 @@
 import type { Registry } from "../registry.ts";
 import type { Preview, Thread } from "../thread-store.ts";
 import type { ThreadAgents } from "../thread-agent.ts";
-import type { ServerDetail, ThreadDetail, ThreadRow } from "../wire.ts";
+import type { ServerDetail, ShownThread, ThreadDetail, ThreadRow } from "../wire.ts";
 import { actualState, desiredPhase, keptPastDay, retryRefusal } from "../reconcile.ts";
 import { agentView, type AgentView } from "../../contract/threads.ts";
 import { bootNetwork } from "../threads.ts";
@@ -123,10 +123,10 @@ export function threadViews(registry: Registry, agents: ThreadAgents, options: {
     return { ...d, said: threadSaid(d) };
   }
 
-  /** The detail the API serves, without the stored review, whose token only the review loop may send. */
-  function shown(t: Thread): ThreadDetail {
+  /** The detail the API serves, without the stored review, whose token only the review loop may send, and with the thread's token totals. */
+  function shown(t: Thread): ShownThread {
     const { review: _, ...served } = detail(t);
-    return served;
+    return { ...served, usage: registry.usage.usageReport({ since: null, thread: t.id }).total };
   }
 
   async function conversation(t: Thread): Promise<AgentView | null> {

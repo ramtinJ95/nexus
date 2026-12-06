@@ -1,4 +1,5 @@
-import { queuedState, usageLimitText, type Placement, type QueuedThread, type Room, type ThreadDetail, type ThreadRow, type ThreadSetup, type Wait } from "../contract/threads.ts";
+import { queuedState, usageLimitText, type Placement, type QueuedThread, type Room, type ShownThread, type ThreadDetail, type ThreadRow, type ThreadSetup, type Wait } from "../contract/threads.ts";
+import { tokenColumns, tokenCount, type UsageTotals } from "../contract/usage.ts";
 import type { Question } from "../contract/reviews.ts";
 import { reservedNames } from "../contract/reserved.ts";
 import type { Changes, Listing } from "../contract/pylon.ts";
@@ -55,9 +56,13 @@ function deathLines(t: ThreadDetail["thread"], resume: ThreadDetail["resume"]): 
   return [`turn died: ${t.turnDied.reason}, ${when(t.turnDied.at)}${then}`];
 }
 
+/** The thread's total and each column, as the dashboard's thread page words its Tokens line. */
+const tokensText = (u: UsageTotals) => u.calls === 0 ? "none counted"
+  : `${tokenCount(u.total)} (${tokenColumns.filter((col) => col.field !== "total").map((col) => `${col.short} ${tokenCount(u[col.field])}`).join(", ")})`;
+
 const isOperatorOwned = (owner: string | undefined) => (owner ?? operator) === operator;
 
-export function detailText({ thread: t, pylon: p, agent, sessions, previews, ports, outputs, prWatch, pullRequests, worker, resume, noChange, attention, questions, judgments, planning, said }: ThreadDetail): string {
+export function detailText({ thread: t, pylon: p, agent, sessions, previews, ports, outputs, prWatch, pullRequests, worker, resume, noChange, attention, questions, judgments, planning, said, usage }: ShownThread): string {
   const observed = p.observedAt === null ? "" : `, observed ${when(Date.parse(p.observedAt))}`;
   return [
     `${t.id}  ${t.title}`,
@@ -71,6 +76,8 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     ...noChange === null ? [] : [`outcome: needs no change, so it opened no pull request: ${noChange}`],
     ...t.usageLimit === undefined ? [] : [`usage limit: ${usageLimitText(t.usageLimit, Date.now())}. \`nexus send ${t.id} continue\` resumes it once the limit resets`],
     `status: ${t.status}${t.working ? ", agent working" : ""}`,
+    // A control plane older than 0.103.0 serves no totals.
+    ...usage === undefined ? [] : [`tokens: ${tokensText(usage)}`],
     ...!said.ownerLeft ? [] : [`archived: ${said.ownerLeft}`],
     `pylon: ${p.id} on ${p.node}, ${p.actualState}${observed}`,
     ...p.held === undefined || !said.held ? [] : [`held: since ${when(p.held.since)}. ${said.held}`],
