@@ -283,31 +283,41 @@ export async function locations(host: Pick<Host, "read">): Promise<Locations> {
  * What the installer does after: rewrite the configs for a new git key, or with github.tokenFile under the deployer's
  * lock, restart the probe, or install the control plane again.
  */
-export type FollowUp = "config" | "watch" | "probe" | "control";
+export type FollowUp = "config" | "watch" | "probe" | "control" | "roles";
 
-/** Fills `next` as it goes, so a run that fails partway still says what its writes need. */
-export async function provision(role: "control" | "node", host: Host, answers: Answers, say: (line: string) => void, next = new Set<FollowUp>()): Promise<Set<FollowUp>> {
+/**
+ * Fills `next` as it goes, so a run that fails partway still says what its writes need. `newControl` says this run wrote
+ * control.json for the first time, the only one whose seats a skipped harness login sets.
+ */
+export async function provision(role: "control" | "node", host: Host, answers: Answers, say: (line: string) => void, next = new Set<FollowUp>(), newControl = false): Promise<Set<FollowUp>> {
   const here = (store: Store) => store.machines === "every" || role === "control";
   const at = await locations(host);
 
   if (here(stores.harness)) {
     const file = at.harness;
+    // The control plane runs without a login and holds the file, so it stops for a sign-in, and the installer starts it again.
+    const stopControl = async () => {
+      await host.run("systemctl", ["stop", unitNames.control]);
+      next.add("control");
+    };
     if (harnessSignedIn(await host.read(file) ?? "{}")) say(`Left the harness's login in ${file} alone.`);
     else {
       let how: string;
+      let signedIn = false;
       for (;;) {
         how = await answers.choose({
           key: "NEXUS_HARNESS_LOGIN",
-          say: "The harness runs every Nexus agent, and the control plane starts once it is signed in. How should it reach OpenAI?",
-          choices: [{ id: "chatgpt", label: "Sign in with ChatGPT", terminal: true }, { id: "api-key", label: "An OpenAI API key" }, { id: "skip", label: "Skip for now" }],
+          say: "The harness runs every Nexus agent on OpenAI. Without a login the control plane runs with the Nexus agent off, and Claude Code does the work. How should it reach OpenAI?",
+          choices: [{ id: "chatgpt", label: "Sign in with ChatGPT", terminal: true }, { id: "api-key", label: "An OpenAI API key" }, { id: "skip", label: "Skip, and run Claude Code only" }],
           unattended: "api-key",
         });
         if (how !== "chatgpt") break;
         say("The browser's last step goes to port 1455 on this machine, so when that page fails to load, paste the address it ended on.");
         const [user] = stores.harness.owner.split(":");
+        await stopControl();
         try {
           await host.run("runuser", ["-u", user!, "--", "env", `PATH=${servicePath}`, "node", login, configFiles.control], { interactive: true });
-          next.add("control");
+          signedIn = true;
           break;
         } catch (err) {
           say(`The ChatGPT login failed: ${(err as Error).message}.`);
@@ -316,12 +326,21 @@ export async function provision(role: "control" | "node", host: Host, answers: A
       if (how === "api-key") {
         const key = await answers.secret({ key: "NEXUS_OPENAI_API_KEY", say: "Paste the OpenAI API key, or press Enter to skip:", check: token });
         if (key !== undefined) {
+          await stopControl();
           const { deviceId } = JSON.parse(await host.read(file) ?? "{}") as { deviceId?: string };
           const credentials = { deviceId: deviceId ?? randomUUID(), credentials: { openai: { type: "api_key", key } } };
           await host.write(file, `${JSON.stringify(credentials, null, 2)}\n`, stores.harness);
           say(`Wrote the API key to ${file}. A harness on an API key hands pylons no ChatGPT login, so pi in a pylon needs its own.`);
-          next.add("control");
+          signedIn = true;
         }
+      }
+      if (!signedIn) {
+        say("The harness has no login, so the Nexus agent is off: a Nexus agent thread, a planning thread and a failure judgment are refused, and so are pi and Codex sessions, which sign in with its ChatGPT token. Claude Code workers and reviewers run on the Claude token. Rerun the installer to sign the harness in later.");
+        if (newControl) {
+          say(`Seats Claude Code as builder and reviewer in ${configFiles.control}, with no second reviewer, so nexus start --message starts a Claude worker.`);
+          next.add("roles");
+          next.add("control");
+        } else say(`Left the roles in ${configFiles.control} alone, since this run did not write it first.`);
       }
     }
   }

@@ -113,8 +113,10 @@ export function threadQueue(options: {
   /** The install's denied Claude models, which a start is refused by when it is queued. */
   models?: ClaudeModelPolicy | undefined;
   setups?: Pick<SetupStore, "stored"> | undefined;
+  /** Why the Nexus agent is off, which a start on it is refused by when it is queued. */
+  nexusAgentOff?: string | undefined;
 }): ThreadQueue {
-  const { registry, startThread, send, gate, log = () => {}, people = solo, models, setups } = options;
+  const { registry, startThread, send, gate, log = () => {}, people = solo, models, setups, nexusAgentOff } = options;
   const starting = new Map<ThreadId, Promise<Thread>>();
 
   function queued(id: ThreadId): QueuedRecord {
@@ -185,7 +187,7 @@ export function threadQueue(options: {
   function addWithPrefix(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, prefix: string | null, key?: StartKey): QueuedRecord {
     const broken = brokenRule(startRules, briefOfRequest(request, message));
     if (broken !== undefined) throw new Refusal("invalid", broken);
-    const project = checkStart(registry, { request, role: "builder" }, people, models, prefix);
+    const project = checkStart(registry, { request, role: "builder" }, people, models, prefix, nexusAgentOff);
     const ids = [...new Set(after)] as ThreadId[];
     for (const id of ids) {
       const t = registry.threads.thread(id);

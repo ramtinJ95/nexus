@@ -14,7 +14,7 @@ import { tokenDigest } from "../protocol/deploy.ts";
 import { joinControlPlane } from "../deploy/setup.ts";
 import { call as callJson, tempDir, testObservation, until } from "../test-support/kit.ts";
 import { mintJoinToken } from "./join.ts";
-import { parseConfig, startControlPlane } from "./main.ts";
+import { parseConfig, startControlPlane, startSignedIn } from "./main.ts";
 import { imageIdOf } from "../protocol/images.ts";
 import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../image/recipe.ts";
 import { formatAgentSetup, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
@@ -164,7 +164,8 @@ test("the image build node defaults to the node self names, and one given must b
 });
 
 /** A control plane as `main` starts it, on loopback, with a fake tailscaled and a fake probe for each node it follows. */
-async function controlPlaneOf(t: import("node:test").TestContext, config: Record<string, unknown>, options: { before?: (db: string) => void; health?: ProbeClient["health"] } = {}) {
+/** `login` starts it as `main` does, on the model login in harness.credentials, which holds `login`'s text or is absent with null. */
+async function controlPlaneOf(t: import("node:test").TestContext, config: Record<string, unknown>, options: { before?: (db: string) => void; health?: ProbeClient["health"]; login?: string | null } = {}) {
   const dir = await tempDir("nexus-main-", t);
   let caller: string | null = null;
   const hosts = new Map<string, string>();
@@ -205,11 +206,14 @@ async function controlPlaneOf(t: import("node:test").TestContext, config: Record
       },
     };
   };
-  const plane = await startControlPlane(parseConfig(JSON.stringify({
+  const credentials = join(dir, "harness-credentials.json");
+  if (typeof options.login === "string") await writeFile(credentials, options.login, { mode: 0o600 });
+  const parsed = parseConfig(JSON.stringify({
     ...config, db, tailscaledSocket: socket, guideFile,
     listen: { host: "127.0.0.1", port: 0, hostnames: ["127.0.0.1"] },
-    harness: { storage: join(dir, "harness.sqlite"), credentials: join(dir, "harness-credentials.json"), model: scriptedModel },
-  })), scriptedModels(), { probe });
+    harness: { storage: join(dir, "harness.sqlite"), credentials, model: options.login === undefined ? scriptedModel : defaultHarnessModel },
+  }));
+  const plane = options.login === undefined ? await startControlPlane(parsed, scriptedModels(), { probe }) : await startSignedIn(parsed, { probe });
   t.after(() => plane.close());
   function call(as: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> {
     caller = as;
@@ -225,6 +229,49 @@ const today = {
   deployKeys: { nControlPlaneCNTRL: tokenDigest("firebat-token"), nPeerProbeCNTRL: tokenDigest("bench-token") },
 };
 delete today.https;
+
+/** The real login path, where an OPENAI_API_KEY in the test's environment would count as a login. */
+function withoutOpenAiKey(t: import("node:test").TestContext) {
+  const key = process.env.OPENAI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+  t.after(() => { if (key !== undefined) process.env.OPENAI_API_KEY = key; });
+}
+
+test("with a model login the control plane starts with the Nexus agent on, as before", async (t) => {
+  withoutOpenAiKey(t);
+  const plane = await controlPlaneOf(t, today, { login: JSON.stringify({ deviceId: "0f6d7c1e-2b3a-4c5d-8e9f-a0b1c2d3e4f5", credentials: { openai: { type: "api_key", key: "sk-proj-made-up" } } }) });
+  assert.equal((await plane.call("nLaptopCNTRL", "GET", "/v1/health")).body.nexusAgentOff, null);
+  const start = await plane.call("nLaptopCNTRL", "POST", "/v1/threads", { project: "acme", message: "Say hello" });
+  assert.deepEqual([start.status, start.body.error], [404, "no project acme"], "a Nexus agent start is refused by nothing but its project");
+});
+
+test("with no credentials file the control plane starts with the Nexus agent off, says why on health, and refuses each start on it with the reason", async (t) => {
+  withoutOpenAiKey(t);
+  const plane = await controlPlaneOf(t, today, { login: null });
+  const why = /The control plane has no openai login, so the Nexus agent is off and pylons get no ChatGPT token\. Stop the control plane, sign it in with node src\/control\/login\.ts as nexus-control, and start it again$/;
+  assert.match((await plane.call("nLaptopCNTRL", "GET", "/v1/health")).body.nexusAgentOff, why);
+  for (const [what, body, first] of [
+    ["no agent named", { project: "acme", title: "plain" }, "A start must name a pylon agent, and a message brief is the Nexus agent's first message. "],
+    ["a message brief", { project: "acme", message: "Say hello" }, "A start must name a pylon agent, and a message brief is the Nexus agent's first message. "],
+    ["the default agent, which the builder seat makes the Nexus agent", { project: "acme", agent: "default", message: "Say hello" }, "A start must name a pylon agent, and a message brief is the Nexus agent's first message. "],
+    ["a planning thread", { project: "acme", message: "Plan it", planning: true }, "A planning thread runs on the Nexus agent, so it cannot start. "],
+  ] as const) {
+    const refused = await plane.call("nLaptopCNTRL", "POST", "/v1/threads", body);
+    assert.deepEqual([refused.status, refused.body.code], [409, "no-login"], `${what}: ${JSON.stringify(refused.body)}`);
+    assert.ok(refused.body.error.startsWith(first), `${what}: ${refused.body.error}`);
+    assert.match(refused.body.error, why, what);
+  }
+  const worker = await plane.call("nLaptopCNTRL", "POST", "/v1/threads", { project: "acme", claude: "Say hello" });
+  assert.deepEqual([worker.status, worker.body.error], [404, "no project acme"], "a Claude worker start is not refused for the login");
+});
+
+test("with no model login and Claude Code in the builder seat, a start of the default agent goes to a Claude worker, not to a refusal", async (t) => {
+  withoutOpenAiKey(t);
+  const roles = { builder: { agent: "claude-code" }, reviewer: { agent: "claude-code" }, secondReviewer: null };
+  const plane = await controlPlaneOf(t, { ...today, roles }, { login: null });
+  const start = await plane.call("nLaptopCNTRL", "POST", "/v1/threads", { project: "acme", agent: "default", message: "Say hello" });
+  assert.deepEqual([start.status, start.body.error], [404, "no project acme"]);
+});
 
 test("a registry and control.json from before join tokens come up with the same nodes, callers, deployers and probe peers", async (t) => {
   const plane = await controlPlaneOf(t, today, { before: (db) => {

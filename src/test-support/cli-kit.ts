@@ -149,7 +149,7 @@ export async function socksProxy(t: TestContext, reply: number | "close" = 0, po
 export const branchTips: Readonly<Record<string, string>> = { main: "a".repeat(40), multiplayer: "c".repeat(40) };
 export const forkTips: Readonly<Record<string, string>> = { main: "d".repeat(40) };
 
-export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; harnessDefinitions?: Readonly<Record<string, HarnessDefinition>>; harnesses?: Readonly<Record<string, HarnessDefinition>>; controlRoles?: RolesLayer } = {}) {
+export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; harnessDefinitions?: Readonly<Record<string, HarnessDefinition>>; harnesses?: Readonly<Record<string, HarnessDefinition>>; controlRoles?: RolesLayer; nexusAgentOff?: string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cli-"));
   const certificate = setupOptions.https === true ? await testCertificate(dir, apiName) : null;
   /** What the node's probe answers a guest command with. Tests replace it. */
@@ -180,6 +180,7 @@ export async function setup(t: TestContext, setupOptions: { queue?: boolean; htt
     ...setupOptions.harnessDefinitions === undefined ? {} : { harnessDefinitions: setupOptions.harnessDefinitions },
     ...setupOptions.harnesses === undefined ? {} : { harnesses: setupOptions.harnesses },
     ...setupOptions.controlRoles === undefined ? {} : { controlRoles: setupOptions.controlRoles },
+    ...setupOptions.nexusAgentOff === undefined ? {} : { nexusAgentOff: setupOptions.nexusAgentOff },
     deployment: {
       self: "nFIREBAT" as TailnetNodeId, deployers: new Set([laptop]), keys: {}, resolveMain: async (branch, remote) => (remote === defaultReleaseRepository ? branchTips : forkTips)[branch]!,
       ...setupOptions.releaseBranch === undefined ? {} : { releaseBranch: setupOptions.releaseBranch },

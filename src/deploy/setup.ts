@@ -3,9 +3,8 @@
  * apt|dnf|other [--node <control device>] [--join <token>] [--admit <device>]... [--person <login>=<role>[:<cap>]]... [--remove-person <login>]... [--add-node <device>=<digest>]...
  * [--peer <device>]... [--dotfiles <git url>] [--release-branch <branch>] [--non-interactive] [--upgrade]` writes /etc/nexus/{control,control-plane,probe,deployer}.json,
  * runs the role installers, which keep the release a role runs unless --upgrade, joins a node to its control
- * plane with a join token, gives the agents their credentials (src/deploy/credentials.ts) and says what is left for the person. `write`, with the same flags and `--github-watch`, writes
+ * plane with a join token, gives the agents their credentials (src/deploy/credentials.ts) and says what is left for the person. `write`, with the same flags and `--github-watch` or `--claude-roles`, writes
  * the configs alone, which `install` runs under the deployer's lock.
- * `node src/deploy/setup.ts signed-in <control.json>` exits 0 when the harness that config names is signed in.
  * `node src/deploy/setup.ts registry <control.json>` exits 1 when that config's registry is newer than this checkout's migrations.
  * It runs as root from a checkout before `npm ci`, so it imports only Node's builtins and modules that do too.
  */
@@ -14,7 +13,7 @@ import { randomBytes } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { promisify, isDeepStrictEqual, parseArgs } from "node:util";
-import { harnessSignedIn, locations, provision, rotatable, rotate, scripted, stores, system, terminal, heldNames, type FollowUp, type Rotatable } from "./credentials.ts";
+import { locations, provision, rotatable, rotate, scripted, stores, system, terminal, heldNames, type FollowUp, type Rotatable } from "./credentials.ts";
 import { claudeGrantNames } from "../protocol/secret-grants.ts";
 import { personFileName, personLoginPattern, personRoles, personStore, type PersonRole } from "../node-base/people-layout.ts";
 import { parseWorkerConfig, readControlPlane, type WorkerConfig } from "./control-plane.ts";
@@ -85,6 +84,8 @@ export interface Flags {
   nonInteractive: boolean;
   /** Names the control plane's GitHub token file as github.tokenFile, which the credentials step wrote. */
   githubWatch: boolean;
+  /** Seats Claude Code as builder and reviewer in control.json, with no second reviewer, for a new install whose harness the person left without a login. */
+  claudeRoles: boolean;
   /** Installs the checkout's release over the one a role runs. */
   upgrade: boolean;
   /** install.sh's, which it needs before Node is installed. */
@@ -110,6 +111,7 @@ export function parseFlags(args: readonly string[]): { command: string | undefin
       "release-branch": { type: "string" },
       "non-interactive": { type: "boolean", default: false },
       "github-watch": { type: "boolean", default: false },
+      "claude-roles": { type: "boolean", default: false },
       upgrade: { type: "boolean", default: false },
       "package-manager": { type: "string" },
     },
@@ -117,7 +119,7 @@ export function parseFlags(args: readonly string[]): { command: string | undefin
   const manager = values["package-manager"];
   if (manager !== undefined && !packageManagers.includes(manager)) throw new Error(`--package-manager ${manager}: give ${packageManagers.join(", ")}`);
   const flags: Flags = {
-    admit: values.admit, person: values.person, removePerson: values["remove-person"], addNode: values["add-node"], peer: values.peer, nonInteractive: values["non-interactive"], githubWatch: values["github-watch"], upgrade: values.upgrade,
+    admit: values.admit, person: values.person, removePerson: values["remove-person"], addNode: values["add-node"], peer: values.peer, nonInteractive: values["non-interactive"], githubWatch: values["github-watch"], claudeRoles: values["claude-roles"], upgrade: values.upgrade,
     ...values.node === undefined ? {} : { node: values.node },
     ...values.join === undefined ? {} : { join: values.join },
     ...values.dotfiles === undefined ? {} : { dotfiles: values.dotfiles },
@@ -278,6 +280,8 @@ export async function stopControl(systemctl: (args: readonly string[]) => Promis
 
 /** The branch of --dotfiles that pylons pull. */
 const dotfilesRef = "main";
+/** The seats of an install with a Claude credential only: every seat it uses is Claude Code's. */
+export const claudeRoles = { builder: { agent: "claude-code" }, reviewer: { agent: "claude-code" }, secondReviewer: null } as const satisfies JsonObject;
 
 /** What `git ls-remote` on this machine says of a dotfiles repository, before the installer names it in control.json. */
 export type DotfilesCheck =
@@ -330,6 +334,7 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
     if (flags.addNode.length > 0) errors.push("--add-node is for the control machine. Run it there, without --node");
     if (flags.dotfiles !== undefined) errors.push("--dotfiles is for the control machine. Run it there, without --node");
     if (flags.githubWatch) errors.push("--github-watch is for the control machine. Run it there, without --node");
+    if (flags.claudeRoles) errors.push("--claude-roles is for the control machine. Run it there, without --node");
     if (flags.person.length > 0 || flags.removePerson.length > 0) errors.push("--person and --remove-person are for the control machine. Run them there, without --node");
   }
 
@@ -421,6 +426,8 @@ export function setup(tailnet: Tailnet, flags: Flags, existing: Existing, newTok
         credentials: stores.harness.file,
         model: defaultHarnessModel,
       },
+      // Whole or not at all, since a merge into seats control.json names would mix them.
+      ...flags.claudeRoles && !(isObject(existing.control) && "roles" in existing.control) ? { roles: claudeRoles } : {},
     };
     const merged = file(paths.control, 0o644, existing.control, generated, Object.keys(generated.deployKeys as JsonObject).map((id) => `deployKeys.${id}`));
     const written = people === undefined ? merged : withPeople(merged, people);
@@ -483,7 +490,7 @@ export type Facts = {
   secretNames: readonly string[];
   gitKey: boolean;
 } & (
-  | { role: "control"; signedIn: boolean; admitted: boolean; docker: Docker; dockerGroup: boolean; image: boolean }
+  | { role: "control"; admitted: boolean; docker: Docker; dockerGroup: boolean; image: boolean }
   /** `joined` when this run joined the control plane with a token. */
   | { role: "node"; control: Device; joined: boolean }
 );
@@ -516,7 +523,6 @@ export function left(facts: Facts): Item[] {
     run: ["deploy/mac/install", `nexus connect ${control.host}`],
   });
   const missing = [
-    ...facts.role === "control" && !facts.signedIn ? ["the harness's login, with ChatGPT or an OpenAI API key, which the control plane needs before it starts"] : [],
     ...!claudeGrantNames.some((name) => facts.secretNames.includes(name)) ? ["a Claude token, which `claude setup-token` prints wherever Claude Code runs with a browser, or an Anthropic API key"] : [],
     ...!facts.secretNames.includes("GH_TOKEN") ? ["a GitHub token, fine-grained for all repositories with Administration and Contents read and write"] : [],
     ...!facts.gitKey ? ["a git SSH key, which the installer makes here"] : [],
@@ -723,13 +729,12 @@ async function gather(flags: Flags, manager: PackageManager): Promise<Facts> {
   const { callers } = controlFields(config, paths.control);
   const shared = isObject(config as Json) && isObject((config as JsonObject).people);
   if (callers === undefined && !shared) throw new Error(`${paths.control} has no callers`);
-  const credentials = await system.read(at.harness).catch(() => undefined);
   const groups = await exec("id", ["-nG", users.probe]).then(({ stdout }) => stdout.trim().split(/\s+/), (): string[] => []);
   const succeeds = (args: string[]) => exec("docker", args, { env: { PATH: servicePath } }).then(() => true, () => false);
   const docker: Docker = !await succeeds(["--version"]) ? { kind: "missing" } : await succeeds(["buildx", "version"]) ? { kind: "ready" } : await dockerSource(manager);
   const image = await holdsImage(paths.artifacts);
   return {
-    ...common, role: "control", signedIn: credentials !== undefined && harnessSignedIn(credentials),
+    ...common, role: "control",
     admitted: shared || callers!.length > 0, docker, dockerGroup: groups.includes("docker"), image,
   };
 }
@@ -759,18 +764,6 @@ function refusal(err: unknown): string | undefined {
     return typeof error === "string" ? error : undefined;
   } catch {
     return undefined;
-  }
-}
-
-/** Whether the harness the control.json at `path` names is signed in. A missing credentials file is not. */
-async function signedIn(path: string): Promise<boolean> {
-  const { harnessCredentials } = controlFields(await readJson(path), path);
-  if (harnessCredentials === undefined) throw new Error(`${path} has no harness.credentials`);
-  const text = await system.read(harnessCredentials);
-  try {
-    return text !== undefined && harnessSignedIn(text);
-  } catch (err) {
-    throw new Error(`${harnessCredentials} is not valid JSON: ${(err as Error).message}`);
   }
 }
 
@@ -831,6 +824,7 @@ export async function install(flags: Flags, args: readonly string[], steps: Inst
     await run("flock", "-x", lock, process.execPath, join(repo, "src/deploy/setup.ts"), "write", ...more, ...person);
   };
   if (flags.githubWatch) throw new Error("--github-watch is for setup.ts write. install names the GitHub token file once the credentials step has written it");
+  if (flags.claudeRoles) throw new Error("--claude-roles is for setup.ts write. install seats Claude Code once the credentials step skips the harness's login on a new install");
   if (args.filter((arg) => arg.startsWith("--package-manager")).length > 1) throw new Error("--package-manager is install.sh's, which names the one it found");
   try {
     await write([]);
@@ -861,7 +855,7 @@ export async function install(flags: Flags, args: readonly string[], steps: Inst
       console.error(`install: ${(err as Error).message}`);
       return true;
     });
-    if (next.has("watch") || next.has("config")) await write(next.has("watch") ? ["--github-watch"] : [], withoutDotfiles(args));
+    if (next.has("watch") || next.has("config") || next.has("roles")) await write([...next.has("watch") ? ["--github-watch"] : [], ...next.has("roles") ? ["--claude-roles"] : []], withoutDotfiles(args));
     if (next.has("config")) await installer("probe");
     else if (next.has("probe")) await run("systemctl", "try-restart", unitNames.probe);
     if (next.has("control")) await installer("control");
@@ -875,7 +869,8 @@ export async function install(flags: Flags, args: readonly string[], steps: Inst
   }
 }
 
-function machineSteps(flags: Flags, manager: PackageManager): InstallSteps {
+/** `newControl`: this run writes control.json for the first time. */
+function machineSteps(flags: Flags, manager: PackageManager, newControl: boolean): InstallSteps {
   return {
     run: (program, args) => new Promise((done, failed) => {
       spawn(program, args, { stdio: "inherit" }).on("error", failed).on("exit", (code) => done(code ?? 1));
@@ -894,7 +889,7 @@ function machineSteps(flags: Flags, manager: PackageManager): InstallSteps {
     async credentials(next) {
       const unattended = flags.nonInteractive || !process.stdin.isTTY;
       if (!flags.nonInteractive && !process.stdin.isTTY) console.error("No terminal, so the credentials come from NEXUS_* variables, as deploy/README.md describes, and the rest are skipped.");
-      await provision(flags.node === undefined ? "control" : "node", system, unattended ? scripted(process.env) : terminal(), (line) => console.error(line), next);
+      await provision(flags.node === undefined ? "control" : "node", system, unattended ? scripted(process.env) : terminal(), (line) => console.error(line), next, newControl);
     },
     async forget(logins) {
       await stopControl(async (args) => (await exec("systemctl", args)).stdout);
@@ -912,7 +907,8 @@ function machineSteps(flags: Flags, manager: PackageManager): InstallSteps {
 async function main(args: readonly string[]): Promise<number> {
   const { command, operands, flags } = parseFlags(args);
   if (command === "install" && operands.length === 0 && flags.packageManager !== undefined) {
-    return await install(flags, args.slice(1), machineSteps(flags, flags.packageManager));
+    const newControl = flags.node === undefined && !await system.exists(paths.control);
+    return await install(flags, args.slice(1), machineSteps(flags, flags.packageManager, newControl));
   }
   if (command === "write") return await write(flags);
   if (command === "rotate" && operands.length === 1) {
@@ -922,7 +918,6 @@ async function main(args: readonly string[]): Promise<number> {
     await rotate(kind as Rotatable, await system.exists(configFiles.control) ? "control" : "node", system, answers, (line) => console.error(line));
     return 0;
   }
-  if (command === "signed-in" && operands[0] !== undefined) return await signedIn(operands[0]) ? 0 : 1;
   if (command === "healthy" && operands.length === 4) {
     const [unit, config, release, timeoutMs] = operands as [string, string, string, string];
     const listen = listenAddress(await readJson(config, null), config);
@@ -937,7 +932,7 @@ async function main(args: readonly string[]): Promise<number> {
     if (refusal !== null) console.error(`install: ${refusal}`);
     return refusal === null ? 0 : 1;
   }
-  console.error("usage: node src/deploy/setup.ts install|write|signed-in|registry|healthy|rotate claude|github [--node <control device>] [--join <token>] [--admit <device>]... [--person <login>=<role>[:<cap>]]... [--remove-person <login>]... [--add-node <device>=<digest>]... [--peer <device>]... [--dotfiles <git url>] [--release-branch <branch>] [--non-interactive] [--upgrade] [--package-manager apt|dnf|other], and write also [--github-watch]");
+  console.error("usage: node src/deploy/setup.ts install|write|registry|healthy|rotate claude|github [--node <control device>] [--join <token>] [--admit <device>]... [--person <login>=<role>[:<cap>]]... [--remove-person <login>]... [--add-node <device>=<digest>]... [--peer <device>]... [--dotfiles <git url>] [--release-branch <branch>] [--non-interactive] [--upgrade] [--package-manager apt|dnf|other], and write also [--github-watch] [--claude-roles]");
   return 1;
 }
 

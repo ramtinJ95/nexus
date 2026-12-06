@@ -48,16 +48,17 @@ export function harnessModels(credentials: HarnessCredentials): MutableModels {
 }
 
 /**
- * Throws unless the harness's login reaches `model`, naming the models it does reach. Otherwise the control
- * plane starts, and every thread fails at its first turn. It reads only the stored login, so it costs no request.
+ * Null when the harness's login reaches `model`. With no login at all, why the Nexus agent is off, which every refusal
+ * of its work ends with. A login that does not reach `model` throws, naming the models it does reach, since control.json
+ * is wrong. It reads only the stored login, so it costs no request.
  */
-export async function requireModel(models: Models, model: ModelRef): Promise<void> {
+export async function nexusAgentOff(models: Models, model: ModelRef): Promise<string | null> {
   if (models.getProvider(model.provider) === undefined) {
     throw new Error(`harness.model names provider ${model.provider}, but the harness has only ${models.getProviders().map((p) => p.id).join(", ")}`);
   }
   const available = (await models.getAvailable(model.provider)).map((m) => m.id);
-  if (available.includes(model.modelId)) return;
-  if (available.length === 0) throw new Error(`the harness is not signed in to ${model.provider}, so it has no model. Sign it in with src/control/login.ts`);
+  if (available.includes(model.modelId)) return null;
+  if (available.length === 0) return `The control plane has no ${model.provider} login, so the Nexus agent is off and pylons get no ChatGPT token. Stop the control plane, sign it in with node src/control/login.ts as nexus-control, and start it again`;
   throw new Error(`harness.model ${model.modelId} is not offered to the harness's ${model.provider} login. It offers ${available.toSorted().join(", ")}`);
 }
 

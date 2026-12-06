@@ -192,8 +192,8 @@ export type Pipeline = ReturnType<typeof pipeline>;
 const starterOf = ({ approved, addedBy, owner }: ItemRecord): Starter =>
   approved === null ? { caller: addedBy, owner: owner ?? operator } : { caller: approved.by, owner: approved.owner ?? owner ?? operator };
 
-export function pipeline(options: { registry: PipelineRegistry; queue: Pick<ThreadQueue, "addWithPrefix" | "poll">; log?: (message: string) => void; people?: People | undefined; models?: ClaudeModelPolicy | undefined; setups?: Pick<SetupStore, "stored"> | undefined }) {
-  const { registry, queue, log = () => {}, people = solo, models, setups } = options;
+export function pipeline(options: { registry: PipelineRegistry; queue: Pick<ThreadQueue, "addWithPrefix" | "poll">; log?: (message: string) => void; people?: People | undefined; models?: ClaudeModelPolicy | undefined; setups?: Pick<SetupStore, "stored"> | undefined; nexusAgentOff?: string | undefined }) {
+  const { registry, queue, log = () => {}, people = solo, models, setups, nexusAgentOff } = options;
 
   function find(id: string): ItemRecord {
     const item = registry.pipeline.item(id as ItemId);
@@ -262,7 +262,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
   function recordItem(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, id: ItemId, prefix: string | null): ItemRecord {
     const broken = brokenRule(itemRules, briefOfRequest(request, message));
     if (broken !== undefined) throw new Refusal("invalid", broken);
-    const project = checkStart(registry, { request, role: "builder" }, people, models, prefix);
+    const project = checkStart(registry, { request, role: "builder" }, people, models, prefix, nexusAgentOff);
     if (project.pipeline == null) throw new Refusal("conflict", `the pipeline does not run for project ${project.id}. nexus project edit ${project.id} --pipeline start turns it on`);
     const ids = [...new Set(after)] as ItemId[];
     for (const aheadId of ids) {

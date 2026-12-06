@@ -13,8 +13,8 @@ function candidatesOf(host: string): URL[] {
   return controlPorts.map((url) => controlUrl(url.replace("{host}", host)));
 }
 
-/** `versions` is null when the control plane refuses this device its health. */
-function connectText(url: string, file: string, caller: Whoami, versions: Versions | null, env: Io["env"]): string {
+/** `versions` is null when the control plane refuses this device its health, and `off` is why its Nexus agent is off, if it is. */
+function connectText(url: string, file: string, caller: Whoami, versions: Versions | null, off: string | null, env: Io["env"]): string {
   const head = `Connected to ${url}, saved in ${file}.`;
   const overridden = env.NEXUS_URL ? [`NEXUS_URL is set, so it overrides ${file} until you unset it.`] : [];
   const may = (yes: boolean, what: string) => `  ${yes ? "may" : "may not"} ${what}`;
@@ -29,6 +29,7 @@ function connectText(url: string, file: string, caller: Whoami, versions: Versio
     ...!caller.allowed ? [admit("use Nexus and deploy")]
       : !caller.person ? ["It is the control plane's own node or one of its nodes, which never act as a person. Connect from your own device."]
       : !caller.deployer ? [admit("deploy")] : [],
+    ...off === null ? [] : [off],
     ...overridden,
   ].join("\n");
 }
@@ -58,6 +59,8 @@ export const connectCommands: Readonly<Record<string, Command>> = {
           }
         }
         const versions = health === undefined ? null : versionsOf(health);
+        const reported = (health as { nexusAgentOff?: unknown } | undefined)?.nexusAgentOff;
+        const off = typeof reported === "string" ? reported : null;
         let caller: Whoami;
         try {
           caller = await call(endpoint, "GET", "/v1/whoami") as Whoami;
@@ -70,7 +73,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
         await saveJson(file, saved);
         const skew = versions === null ? undefined : skewNote(url, versions);
         if (skew !== undefined) noteTo(io.stderr)(skew);
-        return { json: { url: url.origin, socks: saved.socks ?? null, config: file, caller, versions: versions ?? { cli: version, control: null } }, text: connectText(url.origin, file, caller, versions, io.env) };
+        return { json: { url: url.origin, socks: saved.socks ?? null, config: file, caller, versions: versions ?? { cli: version, control: null }, nexusAgentOff: off }, text: connectText(url.origin, file, caller, versions, off, io.env) };
       }
       throw new CliError("unreachable", [`no Nexus control plane answers at ${host}${socks === null ? "" : ` through the SOCKS proxy at ${socks.host}:${socks.port}`}:`,
         ...tried.map((line) => `  ${line}`),
