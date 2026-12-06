@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { harnessIdSchema } from "./agent-kinds.ts";
 import { harnesses, type HarnessId } from "./harnesses.ts";
+import { antigravityTokenGrant } from "./secret-grants.ts";
 import { asSent, parse, parseJson, unchecked } from "../parse.ts";
 import type { ArtifactId, CheckpointId, ImageId, LiveHash, NodeName, PylonId } from "../ids.ts";
 import { pylonIdField, pylonIdSchema, sha256 } from "./fields.ts";
@@ -209,8 +210,11 @@ export type ProbeEvent =
   /** A preview was requested. A paused pylon keeps its previews, so its browser gets a self-refreshing "waking" page while the control plane decides. */
   | { type: "preview-hit"; pylonId: PylonId; service: string; at: string; login: string | null };
 
-/** The secrets whose values the control plane holds and hands to every probe, which no node's secret file may set. */
-export const heldSecrets: readonly string[] = [...new Set(Object.values(harnesses).flatMap((kind) => kind.signIn?.held ? kind.signIn.grants.map((grant) => grant.name) : []))];
+/**
+ * The secrets whose values the control plane holds and hands to every probe, which no node's secret file may set. The
+ * Antigravity login's is one before any built-in definition names it.
+ */
+export const heldSecrets: readonly string[] = [...new Set([...Object.values(harnesses).flatMap((kind) => kind.signIn?.held ? kind.signIn.grants.map((grant) => grant.name) : []), antigravityTokenGrant.name])];
 
 /**
  * The probe-to-control contract this probe speaks, sent with every snapshot. The control plane refuses a snapshot below

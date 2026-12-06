@@ -16,7 +16,7 @@ import { githubIdentity as readGithubIdentity, loginStore } from "./logins.ts";
 import { assertPrivateKeyPem, githubDeviceFlow, installationTokenSource } from "./github-app.ts";
 import { bundleDelivery, setupStore } from "./setups.ts";
 import { personSetups, personStore } from "../node-base/people-layout.ts";
-import { tokenChecks } from "../protocol/secret-grants.ts";
+import { antigravityTokenGrant, chatgptTokenGrant, tokenChecks } from "../protocol/secret-grants.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
 import { rolesLayerSchema, sharedSeatsWhy } from "../contract/projects-parse.ts";
 import { gitUrl } from "./project.ts";
@@ -58,7 +58,8 @@ import { startImageRollout } from "./image-rollout.ts";
 import { loadImageRecipe, readClaudeManagedSettings, releasePins } from "../image/recipe.ts";
 import { imageIdOf, imagePinsSchema } from "../protocol/images.ts";
 import { runningCommit } from "../deploy/health.ts";
-import { chatgptTokenHandoff } from "./chatgpt-token.ts";
+import { tokenHandoff } from "./chatgpt-token.ts";
+import { antigravityLoginFile, antigravityLogins } from "./antigravity-login.ts";
 import { ownerLogins } from "./owner-logins.ts";
 import { chatgptLogins, githubLogins, type ChatgptSignInFlow } from "./login-flows.ts";
 import type { CredentialStore } from "@earendil-works/pi-ai";
@@ -144,6 +145,8 @@ const configSchema = z.strictObject({
   claudeManagedSettingsFile: absolutePath.optional(),
   /** The install's reviewer seats, over its mode's defaults and under each project's. */
   roles: rolesLayerSchema.optional(),
+  /** A file only its owner can read, with the client ID and secret of `agy`'s own OAuth client, for a one-person install's Sign in with Google for Antigravity. */
+  antigravityClientFile: absolutePath.optional(),
 });
 export type ControlPlaneConfig = z.infer<typeof configSchema> & { imageBuildNode: NodeName };
 
@@ -248,7 +251,10 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   archiveOwnersLeft(registry, people, log);
   const appToken = appInstallation === null ? undefined : () => appInstallation.token();
   // The harness's ChatGPT login is the install's one, so a shared install hands it to no probe.
-  const handoff = services.start(chatgptToken === undefined || people.shared ? null : { everyMs: 60_000, ...chatgptTokenHandoff({ probes: () => [...probeMap.values()], token: chatgptToken }) });
+  const handoff = services.start(chatgptToken === undefined || people.shared ? null : { everyMs: 60_000, ...tokenHandoff({ grant: chatgptTokenGrant, probes: () => [...probeMap.values()], token: chatgptToken }) });
+  const antigravity = people.shared || config.antigravityClientFile === undefined ? undefined
+    : antigravityLogins({ file: antigravityLoginFile(config.harness.credentials), clientFile: config.antigravityClientFile, log });
+  const antigravityHandoff = services.start(antigravity === undefined ? null : { everyMs: 60_000, ...tokenHandoff({ grant: antigravityTokenGrant, probes: () => [...probeMap.values()], token: antigravity.token, log }) });
   const logins = loginStore(personStore(config.harness.credentials));
   const setups = setupStore(personSetups(config.harness.credentials));
   const owners = services.start(people.shared ? ownerLogins({
@@ -274,6 +280,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     githubAppToken: appToken, guide,
     onSnapshot(node, observation) {
       handoff?.observed(observation);
+      antigravityHandoff?.observed(observation);
       owners?.observed(node, observation);
       if (people.shared) retryFailedOfOwnersLeft(registry, node, observation, log);
       peers.observed(node, observation.probeBootId);
@@ -373,6 +380,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     registry, self: config.self.tailnetNodeId, startedAt, loop: loopDelay.late,
     backupStatus: () => readBackupStatus(backupStatusFile),
     login: () => loginState(models, config.harness.model),
+    ...antigravity === undefined ? {} : { antigravity: antigravity.state },
     // The API listens on one address, or on every one, where the loopback reaches it too.
     certificate: async () => config.https ? servedCertificate(config.listen.host === "0.0.0.0" ? "127.0.0.1" : config.listen.host === "::" ? "::1" : config.listen.host, ports.dashboard, config.https.hostname) : { kind: "none" },
     githubToken: async () => github === null ? { kind: "none" } : github.token(),
@@ -402,6 +410,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     logins,
     ...chatgpt === undefined ? {} : { chatgpt },
     ...githubAppLogins === undefined ? {} : { githubLogins: githubAppLogins },
+    ...antigravity === undefined ? {} : { antigravity },
     setups,
     ...githubIdentity === undefined ? {} : { githubIdentity },
     joins: {

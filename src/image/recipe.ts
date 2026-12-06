@@ -29,6 +29,7 @@ export const recipePaths = [
   "dotfiles/README.md",
   "gondolin.json",
   "nexus",
+  "nexus-acp-bridge.mjs",
   "nexus-ask.ts",
   "nexus-claude-hook",
   "nexus-claude-hook.mjs",

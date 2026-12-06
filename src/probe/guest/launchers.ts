@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Guest } from "../../backends/backend.ts";
 import { harnesses, harnessIds, type HarnessSession, type SessionHarness } from "../../protocol/harnesses.ts";
 import { defaultClaudeModel, defaultHarnessModel } from "../../protocol/models.ts";
-import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
+import { antigravityTokenGrant, chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import { shellQuote as q } from "../../shell.ts";
 import { callTimeoutMs, onClaudeTranscript } from "../../guest-contract.ts";
 import { checkoutDir, claudeManagedSettings, claudeProjects, home, piSessions, pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
@@ -81,6 +81,27 @@ const piChatgptLogin = [
   " put(t,trust)",
   `print("pi: trusts the checkout")`,
 ].join("\n");
+
+/**
+ * Writes agy's token file with the Antigravity login's placeholder as its access token, which the host swaps for the real
+ * token toward the grant's hosts only. With no refresh token and an expiry in 2100, agy never refreshes the file.
+ */
+export const agyLogin = `python3 -S -c ${q([
+  "import json,os,sys",
+  `a=os.environ.get(${JSON.stringify(antigravityTokenGrant.name)})`,
+  "if not a:",
+  ` print(${JSON.stringify(`agy: ${antigravityTokenGrant.name} is not set, so ~/.gemini/antigravity-cli/antigravity-oauth-token is left as it is`)})`,
+  " sys.exit(1)",
+  "d=os.path.join(os.environ['HOME'],'.gemini','antigravity-cli')",
+  "f=os.path.join(d,'antigravity-oauth-token')",
+  "os.makedirs(d,mode=0o700,exist_ok=True)",
+  "tmp=f+'.nexus-tmp'",
+  "fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)",
+  "with os.fdopen(fd,'w',encoding='utf-8') as fh: json.dump({'token':{'access_token':a,'token_type':'Bearer','expiry':'2100-01-01T00:00:00Z'},'auth_method':'consumer'},fh)",
+  "os.chmod(tmp,0o600)",
+  "os.replace(tmp,f)",
+  `print("agy: signed in to Google through ${antigravityTokenGrant.name}")`,
+].join("\n"))}`;
 
 /** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. */
 export const codexModel = defaultHarnessModel.modelId;

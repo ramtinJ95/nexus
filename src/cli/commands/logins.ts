@@ -1,4 +1,4 @@
-import { chatgptRedirect, isLoginKind, loginKinds, loginNames, loginRoutes, tokenKinds, type Logins, type TokenKind } from "../../contract/logins.ts";
+import { antigravityRedirect, chatgptRedirect, isLoginKind, loginKinds, loginNames, loginRoutes, tokenKinds, type Logins, type TokenKind } from "../../contract/logins.ts";
 import { CliError, UsageError } from "../transport.ts";
 import { pollUntil, readLine, readPipedSecret, request, table, type Api, type Command } from "../kit.ts";
 
@@ -35,11 +35,20 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
       "    on an install with a GitHub App, sign in via browser device flow instead of piping a token",
       "  nexus login chatgpt",
       "    sign in to ChatGPT for your Codex sessions: approve the URL it prints in a browser, then paste the address the browser lands on",
+      "  nexus login antigravity",
+      "    on a one-person install, sign the install in to Google for Antigravity: open the link it prints, sign in, then paste the code the page shows",
       "  nexus login HARNESS < KEY",
       "    store your own key for a harness that signs in with one, read from stdin, for your pylons; nexus logins names each",
     ],
     args: [1, 1],
     async run(api, [arg], _, __, { io }) {
+      if (arg === "antigravity") {
+        const { url, endsAt } = await request(api, loginRoutes.startAntigravity, {});
+        const code = await readLine({ input: io.stdin, output: io.stderr }, `Open this link in a browser and sign in with Google:\n\n  ${url}\n\nThe browser then lands on ${antigravityRedirect}, which shows a code. Paste it here before ${endsAt}:\n`);
+        if (code === null || code.trim() === "") throw new UsageError(`nexus login antigravity read no code. The sign-in stays pending until ${endsAt}, and nexus login antigravity starts it again`);
+        const login = await request(api, loginRoutes.finishAntigravity, { body: { code: code.trim() } });
+        return { json: login, text: "Signed in to Google for Antigravity. The control plane keeps the login, refreshes it, and hands its token to every probe." };
+      }
       const kind = await loginOf(api, arg!);
       if (kind === "chatgpt") {
         const { url, endsAt } = await request(api, loginRoutes.startChatgpt, {});

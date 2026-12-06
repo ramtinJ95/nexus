@@ -297,3 +297,12 @@ test("the image-pins check names each pin control.json overrides, and says the t
   expect(healthy({ pins: { release: pins, overrides: { claudeCode: "9.9.9", pnpm: "13.0.0" } } }), null, "image-pins", "ok",
     new RegExp(`claudeCode 9\\.9\\.9 over ${pins.claudeCode}, pnpm 13\\.0\\.0 over ${pins.pnpm}\\. This release's transcript parser was written against Claude Code ${pins.claudeCode}, so token usage and activity may read wrong from another$`));
 });
+
+test("the Antigravity login's check is absent without antigravityClientFile, warns before a sign-in, and fails once Google signed it out", () => {
+  assert.equal(doctorReport(healthy()).checks.some((c) => c.name === "antigravity-login"), false, "an install that never set the key hears nothing of Antigravity");
+  expect(healthy({ antigravity: { state: "signed-in" } }), null, "antigravity-login", "ok", /^signed in to Google for Antigravity/);
+  expect(healthy({ antigravity: { state: "none" } }), null, "antigravity-login", "warn", /no one has signed in .* Run nexus login antigravity$/);
+  expect(healthy({ antigravity: { state: "signed-out", at: "2026-11-01T11:00:00.000Z", why: "Google refused its refresh with invalid_grant" } }), null, "antigravity-login", "fail",
+    /^the Antigravity login is signed out since 2026-11-01T11:00:00.000Z, as Google refused its refresh with invalid_grant, .* Run nexus login antigravity$/);
+  expect(healthy({ antigravity: { unreadable: "EACCES" } }), null, "antigravity-login", "fail", /EACCES/);
+});

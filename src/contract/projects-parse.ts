@@ -1,7 +1,7 @@
 /** These schemas need zod, so they stay out of projects.ts, which a browser can bundle. */
 import { z } from "zod";
 import type { NodeName, ProjectId } from "../ids.ts";
-import { chatgptTokenGrant, secretHostPattern, secretNamePattern } from "../protocol/secret-grants.ts";
+import { antigravityTokenGrant, chatgptTokenGrant, secretHostPattern, secretNamePattern } from "../protocol/secret-grants.ts";
 import { gitIdentitySchema } from "../protocol/spawn.ts";
 import { harnessLogins } from "../protocol/harnesses.ts";
 import { defaultProjectResources, gitUrl } from "../control/project.ts";
@@ -40,7 +40,9 @@ export const projectSchema = z.strictObject({
   allowedHosts: z.array(host),
   secrets: z.array(z.strictObject({ name: z.string().regex(secretNamePattern), hosts: z.array(z.string().regex(secretHostPattern)).min(1) }))
     .refine((grants) => new Set(grants.map((grant) => grant.name)).size === grants.length, "duplicate secret names: list all of a secret's hosts in one grant")
-    .refine((grants) => !grants.some((grant) => grant.name === chatgptTokenGrant.name), `${chatgptTokenGrant.name} comes with the chatgpt login: add the login instead`),
+    .refine((grants) => !grants.some((grant) => grant.name === chatgptTokenGrant.name), `${chatgptTokenGrant.name} comes with the chatgpt login: add the login instead`)
+    .refine((grants) => grants.every((grant) => grant.name !== antigravityTokenGrant.name || grant.hosts.every((h) => antigravityTokenGrant.hosts.includes(h))),
+      `${antigravityTokenGrant.name} reaches only ${antigravityTokenGrant.hosts.join(", ")}`),
   logins: z.array(z.enum(harnessLogins)),
   preSetup: z.string().nullable(),
   gitIdentity: gitIdentitySchema.nullable().optional(),

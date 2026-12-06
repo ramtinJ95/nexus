@@ -9,6 +9,8 @@ import { keptPastDay, settleFailuresFail, settleOverdueMs, type ActivityFacts, t
 import type { ReleaseReport, ReleaseView } from "../protocol/deploy.ts";
 import type { BuildPins, ImagePins } from "../protocol/images.ts";
 import type { LoginState } from "./harness/credentials.ts";
+import type { AntigravityLogin } from "../contract/logins.ts";
+import { antigravityTokenGrant } from "../protocol/secret-grants.ts";
 import type { BackupStatusRead } from "./backup-status.ts";
 import type { NodeSummary } from "./wire.ts";
 import type { TokenAnswer } from "./github.ts";
@@ -36,6 +38,8 @@ export interface DoctorFacts {
   backup: BackupStatusRead;
   /** `unreadable` holds the error's code, never its message, which can carry the login's own text. */
   login: LoginState | { unreadable: string };
+  /** The install's Sign in with Google for Antigravity. Absent on a shared install and without control.json's antigravityClientFile, and then no check names it. */
+  antigravity?: AntigravityLogin | { unreadable: string };
   /** The projects whose pylons are granted the token of the harness's ChatGPT sign-in, which the control plane hands every probe. */
   tokenProjects: readonly ProjectId[];
   certificate: CertificateFact;
@@ -179,6 +183,16 @@ function login(f: DoctorFacts): Verdict {
   return ok(credential === "oauth" ? `signed in to ${provider} with ChatGPT, which offers ${modelId}` : `an API key for ${provider}, which Nexus cannot check without calling a model`);
 }
 
+function antigravityLogin(f: DoctorFacts): Verdict | null {
+  const a = f.antigravity;
+  if (a === undefined) return null;
+  const signIn = "Run nexus login antigravity";
+  if ("unreadable" in a) return fail(`the Antigravity login could not be read, with a ${a.unreadable} error. Check that nexus-control can read antigravity-login.json beside harness.credentials`);
+  if (a.state === "none") return warn(`control.json names antigravityClientFile, and no one has signed in to Google for Antigravity. ${signIn}`);
+  if (a.state === "signed-out") return fail(`the Antigravity login is signed out since ${a.at}, as ${a.why}, so no probe gets a new ${antigravityTokenGrant.name}. ${signIn}`);
+  return ok(`signed in to Google for Antigravity. The control plane refreshes the login and hands ${antigravityTokenGrant.name} to every probe`);
+}
+
 function githubToken(f: DoctorFacts): Verdict {
   const t = f.github;
   if (t.kind === "none") return ok("control.json names no github.tokenFile, so the PR watch, the review loop and landings are off");
@@ -306,11 +320,12 @@ const nodeChecks: Readonly<Record<NodeCheckName, (n: NodeSummary, f: DoctorFacts
   "tailnet-key": tailnetKey,
   image,
 };
-const controlChecks: Readonly<Record<ControlCheckName, (f: DoctorFacts) => Verdict>> = {
+const controlChecks: Readonly<Record<ControlCheckName, (f: DoctorFacts) => Verdict | null>> = {
   release: (f) => release(f.release.nodes.find((r) => r.node === f.controlNode && r.role === "control"), f.release.desired, f.now),
   "event-loop": eventLoop,
   backup,
   login,
+  "antigravity-login": antigravityLogin,
   "github-token": githubToken,
   certificate,
   "archived-disks": archivedDisks,
@@ -322,7 +337,10 @@ const controlChecks: Readonly<Record<ControlCheckName, (f: DoctorFacts) => Verdi
 /** Every check, the control plane's first and then each node's. */
 export function doctorReport(f: DoctorFacts): DoctorReport {
   const checks: Check[] = [
-    ...Object.entries(controlChecks).map(([name, check]) => ({ node: null, name: name as ControlCheckName, ...check(f) })),
+    ...Object.entries(controlChecks).flatMap(([name, check]) => {
+      const verdict = check(f);
+      return verdict === null ? [] : [{ node: null, name: name as ControlCheckName, ...verdict }];
+    }),
     ...f.nodes.flatMap((n) => Object.entries(nodeChecks).map(([name, check]) => ({ node: n.name, name: name as NodeCheckName, ...check(n, f) }))),
   ];
   return { at: new Date(f.now).toISOString(), status: worst(checks), checks };

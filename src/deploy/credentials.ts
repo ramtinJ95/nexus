@@ -11,7 +11,7 @@ import { access, appendFile, open, readFile, rename, rm, type FileHandle } from 
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { appendSecret, parseSecretsFile, replaceSecret } from "../node-base/secrets-env.ts";
-import { chatgptTokenGrant, claudeGrantNames, tokenChecks } from "../protocol/secret-grants.ts";
+import { antigravityTokenGrant, chatgptTokenGrant, claudeGrantNames, tokenChecks } from "../protocol/secret-grants.ts";
 import { configFiles, prefix, roleLinks, servicePath, stateDirs, unitNames, users } from "../node-base/node-layout.ts";
 import { controlFields, probeFields } from "../node-base/node-config.ts";
 
@@ -38,7 +38,7 @@ export const stores = {
  * The probe's heldSecrets, which it derives from the agent kinds. Those need zod, and this runs before npm ci, so the
  * names are copied here and credentials.test.ts checks the copy.
  */
-export const heldNames: readonly string[] = [chatgptTokenGrant.name];
+export const heldNames: readonly string[] = [chatgptTokenGrant.name, antigravityTokenGrant.name];
 const login = join(prefix, roleLinks.control, "src/control/login.ts");
 
 /** GitHub's published SSH host key fingerprints, https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints */
