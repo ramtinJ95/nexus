@@ -40,6 +40,7 @@ set -eu
 repo=$1 branch=$2 head=$3 index=$4 tree=$5 file=$6 bytes=$7 before=$8
 fail() { echo "nexus handoff: $1"; exit ${badSeed}; }
 cd "$repo"
+git check-ref-format --branch "$branch" > /dev/null || fail "$branch is not a branch name git takes"
 mkdir -p "$(dirname "$file")"
 tmp=$file.seed
 (umask 077; head -c "$bytes" > "$tmp")
