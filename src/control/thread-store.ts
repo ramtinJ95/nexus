@@ -219,6 +219,13 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       sql("UPDATE session_activity SET started_at = NULL WHERE thread = ? AND session = ? AND state = 'session.waiting' AND EXISTS (SELECT 1 FROM session_order o WHERE o.thread = ? AND o.session = ? AND o.at <= ?)")
         .run(thread, session, thread, session, at);
     },
+    interruptTurn(thread, session, at) {
+      sql("DELETE FROM session_activity WHERE thread = ? AND session = ?").run(thread, session);
+      // The session's order takes the end as a report at the interrupt, so a late heartbeat of the turn does not revive it.
+      sql("UPDATE session_order SET kind = 'session.turn-ended', event_ids = CASE WHEN at < ? THEN NULL ELSE event_ids END, at = max(at, ?) WHERE thread = ? AND session = ?")
+        .run(at, at, thread, session);
+      recordReply(clock(), thread);
+    },
   });
   /**
    * Each pylon's attempts and job sent that an older control plane saved are upgraded once, with no event, so every tick

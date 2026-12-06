@@ -119,6 +119,8 @@ export interface ClaudeWorkerThread {
   appendEvent(kind: EventKind, thread: ThreadId, payload: Record<string, unknown>): unknown;
   /** Ends the turn of `session` that started no later than `at`, by the pylon's clock, as its session's hook would. */
   endTurn(thread: ThreadId, session: string, at: number): void;
+  /** Ends the latest turn, of `session`, which the person interrupted at `at`, by the pylon's clock, as its session's Stop hook would. */
+  interruptTurn(thread: ThreadId, session: string, at: number): void;
 }
 
 /**
@@ -335,6 +337,13 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
         // An image without the StopFailure hook reports no end to the turn a usage limit stopped, so the transcript ends it.
         const stop = claudeStops([thread], new Map()).get(thread)?.usageLimit;
         if (stop !== undefined) on.endTurn(thread, read.session, stop.stoppedAt);
+        // Claude Code runs no Stop hook for a turn the person interrupted, as `abort` does with Esc, so the transcript ends it.
+        const turnAt = sql(`SELECT turn_at FROM claude_workers WHERE thread = ? AND turn_session = ? AND ${turnUnended}`).get(thread, read.session)?.turn_at as number | undefined;
+        const interrupted = turnAt === undefined ? undefined : read.entries.find((e) => e.kind === "notice" && e.text === "Interrupted" && e.at !== null && e.at >= turnAt)?.at;
+        if (typeof interrupted === "number") {
+          sql("UPDATE claude_workers SET turn_ended_at = ? WHERE thread = ?").run(interrupted, thread);
+          on.interruptTurn(thread, read.session, interrupted);
+        }
         on.reconcile(thread);
         on.updateAttention(thread);
         return true;
