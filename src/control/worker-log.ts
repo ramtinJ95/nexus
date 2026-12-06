@@ -17,18 +17,21 @@ const sessionId = /^[A-Za-z0-9-]{1,200}$/;
 const at = z.int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const text = (limit: number) => z.string().max(limit);
 const count = z.int().nonnegative().max(1e9);
+/** How deep a tool call's arguments nest at most, so that neither this check nor storing the entry runs out of stack. */
+const maxInputDepth = 64;
 /** A tool call's arguments, each string within its limit, as the bridge cuts them. */
-const fitsInput = (value: unknown): boolean =>
-  typeof value === "string" ? value.length <= textLimits.input
-  : Array.isArray(value) ? value.every(fitsInput)
-  : typeof value === "object" && value !== null ? Object.values(value).every(fitsInput)
+const fitsInput = (value: unknown, depth = 0): boolean =>
+  depth > maxInputDepth ? false
+  : typeof value === "string" ? value.length <= textLimits.input
+  : Array.isArray(value) ? value.every((v) => fitsInput(v, depth + 1))
+  : typeof value === "object" && value !== null ? Object.values(value).every((v) => fitsInput(v, depth + 1))
   : true;
 
 /** The kinds the bridge writes. `task` and `pull-request` are Claude Code's, and a prompt of the bridge's has no images. */
 const entrySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("prompt"), at, text: text(textLimits.prompt), from: z.enum(["person", "command", "other"]) }),
   z.strictObject({ kind: z.literal("reply"), at, text: text(textLimits.reply) }),
-  z.strictObject({ kind: z.literal("tool"), at, id: text(textLimits.summary), name: text(textLimits.summary), input: z.record(z.string(), z.unknown()).refine(fitsInput) }),
+  z.strictObject({ kind: z.literal("tool"), at, id: text(textLimits.summary), name: text(textLimits.summary), input: z.record(z.string(), z.unknown()).refine((input) => fitsInput(input)) }),
   z.strictObject({ kind: z.literal("result"), at, toolUseId: text(textLimits.summary), output: text(textLimits.output), isError: z.boolean() }),
   z.strictObject({ kind: z.literal("queue"), at, op: text(textLimits.summary), text: text(textLimits.prompt).nullable() }),
   z.strictObject({ kind: z.literal("notice"), at, tone: z.enum(["info", "error"]), text: text(textLimits.output) }),

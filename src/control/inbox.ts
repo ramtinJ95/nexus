@@ -81,10 +81,10 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     if (text.length > inlinePromptChars && node?.observation?.longPrompts !== true) {
       throw new Error(`${node?.name ?? "the thread's node"}'s probe cannot send Claude a message of ${text.length} characters, over the ${inlinePromptChars} it types, so it needs this release of Nexus on its probe`);
     }
-    // The transcript shows what was typed, which for a long message is the pointer to its file.
-    registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(typedForm(session, text)) });
+    // Claude's transcript shows what was typed, which for a long message is the pointer to its file. An ACP worker's bridge sends the text itself.
+    const harness = registry.threads.claudeWorker(thread)?.harness ?? "claude-code";
+    registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(harness === "claude-code" ? typedForm(session, text) : text) });
     try {
-      const harness = registry.threads.claudeWorker(thread)?.harness ?? "claude-code";
       result = await ask({ kind: "send-claude", session, text, requestId, ...(model === null ? {} : { model }), ...harnessField(harness) }) as Extract<CommandResult, { kind: "send-claude" }>;
     } catch (err) {
       if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setClaudeMessage(thread, requestId, null);

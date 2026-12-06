@@ -52,6 +52,8 @@ test("a start that names an ACP agent makes that agent's worker on its default m
     [{ agent: "fake-acp", message: "x", after: [thread.id] }, /agent starts its worker now, so it takes neither after nor planning/],
     [{ agent: "fake-acp", message: "x", planning: true }, /agent starts its worker now, so it takes neither after nor planning/],
     [{ agent: "Fake ACP", message: "x" }, /expected a harness ID/],
+    [{ agent: "fake-acp", message: "fix\tit" }, /message: the message holds a tab, which Claude's prompt swallows/],
+    [{ agent: "fake-acp", message: "x".repeat(16_385) }, /message: a worker's first prompt is at most 16384 characters, and this one is 16385/],
   ];
   const threads = s.registry.threads.threads().length;
   for (const [body, why] of refusals) {

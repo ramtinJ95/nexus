@@ -110,6 +110,7 @@ test("a line the bridge would never write becomes a record entry that shows it, 
     JSON.stringify({ kind: "usage", at: 1, input: 1e10, output: 0, cacheWrite: 0, cacheRead: 0 }),
     JSON.stringify({ kind: "usage", at: 1, input: 1, output: 1 }),
     JSON.stringify({ kind: 7, at: 1 }),
+    `{"kind":"tool","at":1,"id":"t","name":"x","input":{"a":${"[".repeat(20_000)}${"]".repeat(20_000)}}}`,
   ];
   const good: WorkerEntry = { kind: "reply", at: 5, text: "still read" };
   await writeFile(w.file, [...bad, JSON.stringify(good)].map((l) => `${l}\n`).join(""));
