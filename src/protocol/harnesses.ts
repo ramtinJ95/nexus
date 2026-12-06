@@ -144,6 +144,7 @@ export const harnesses = {
       bin: "antigravity",
     },
     worker: { driver: "acp", argv: ["antigravity", "acp"] },
+    models: { family: "google" },
   },
   shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, setup: { files: [] }, shared: true, install: { kind: "none" } },
 } as const satisfies Record<string, HarnessDefinition>;

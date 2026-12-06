@@ -104,6 +104,7 @@ test("other-family compares the definitions' model families: a builder of Claude
   assert.deepEqual(reviewer("gemini", { ...runs, nexus: { why: "shared" } }), { agent: "claude-code", model: defaultClaudeModel, effort: "high" }, "and the next that differs when the first cannot run");
   assert.deepEqual(reviewer("as-gpt", { ...runs, "claude-code": { why: "no Claude token" } }), { why: "no Claude token" }, "the builder's own family never stands in");
   assert.match((reviewer("unnamed") as { why: string }).why, /names no model family/);
+  assert.deepEqual(resolveRoles(soloRoles, runs, { agent: "antigravity" }).reviewer, { agent: "nexus", model: "gpt-6-astra", effort: "high" }, "the built-in Antigravity runs Google's models");
 });
 
 test("a builder seat from control.json or the project names the start's builder, and the start that names one wins", () => {
