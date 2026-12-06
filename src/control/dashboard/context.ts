@@ -7,7 +7,7 @@ import type { Project } from "../project.ts";
 import type { ItemPhase, PipelineItem, Step } from "../pipeline.ts";
 import type { Role } from "../agent-protocol.ts";
 import type { UsageReport, UsageTotals } from "../../contract/usage.ts";
-import type { Item } from "./items.ts";
+import type { Item, ShownWorker } from "./items.ts";
 import type { Review } from "../review-model.ts";
 import type { AnswerRefusal, CleanupQuestion, Question } from "../questions.ts";
 import type { AgentView, QueuedThread } from "../../contract/threads.ts";
@@ -103,7 +103,7 @@ export type Peek =
  * it waited on in the queue, or null when it started at once, and `item` the pipeline item it started for.
  */
 export interface ThreadView {
-  d: ServerDetail; row: ThreadRow; node: NodeRecord; role: Role; agent: ThreadAgent; usage: UsageTotals;
+  d: ServerDetail; row: ThreadRow; node: NodeRecord; role: Role; agent: ThreadAgent; worker: ShownWorker | null; usage: UsageTotals;
   view: AgentView | Error | null; items: readonly Item[]; renderedReplyAt: number | null; nudged: boolean; lands: boolean;
   queuedAfter: readonly ThreadId[] | null; item: PipelineItem | undefined;
 }
