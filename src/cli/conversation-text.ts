@@ -1,6 +1,6 @@
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import type { ConversationView, EntryRecord, InboxState, LiveState } from "@earendil-works/pi-durable";
-import { usageLimitText, type ClaudeConversation, type ClaudeEntry, type PromptSource } from "../contract/threads.ts";
+import { usageLimitText, type WorkerConversation, type WorkerEntry, type PromptSource } from "../contract/threads.ts";
 import { queuedOf } from "../contract/streams.ts";
 import { clip } from "./kit.ts";
 
@@ -46,7 +46,7 @@ const promptLabel: Record<PromptSource, string> = { person: "", command: "[slash
  * a queue operation, token counts, and a pull request `shown` already holds, which this adds to it. A call says how it
  * ended when `how` is given.
  */
-export function claudeEntryText(e: ClaudeEntry, shown: Set<string>, how?: string): string {
+export function claudeEntryText(e: WorkerEntry, shown: Set<string>, how?: string): string {
   switch (e.kind) {
     case "prompt": return `> ${promptLabel[e.from]}${[...e.text === "" ? [] : [e.text], ...(e.images ?? []).map(() => "[image]")].join("\n").split("\n").join("\n> ")}`;
     case "reply": return e.text;
@@ -65,7 +65,7 @@ export function claudeEntryText(e: ClaudeEntry, shown: Set<string>, how?: string
 }
 
 /** A worker's transcript, which `name`, its definition's short label, names where it says what the worker does. */
-export function claudeText(c: ClaudeConversation, name: string): string {
+export function claudeText(c: WorkerConversation, name: string): string {
   const results = new Map(c.entries.flatMap((e) => e.kind === "result" ? [[e.toolUseId, e] as const] : []));
   const lastTurn = c.entries.findLastIndex((e) => e.kind === "turn");
   const shown = new Set<string>();

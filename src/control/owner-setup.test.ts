@@ -269,7 +269,7 @@ test("on a solo install, operator's synced files, bundle and Claude prefix reach
   const put = await s.call("PUT", "/v1/own/setup/bundle", bundle);
   assert.equal(put.status, 200, JSON.stringify(put.body));
   const ref = { id: put.body.id, plugins: [{ id: "hello@alice-tools", version: "1.0.0" }], skills: {}, leftOut: [] };
-  const synced = await s.call("PUT", "/v1/own/setup", { ...sync, bundle: ref, claudePromptPrefix: "/work-mode" });
+  const synced = await s.call("PUT", "/v1/own/setup", { ...sync, bundle: ref, promptPrefix: { "claude-code": "/work-mode" } });
   assert.equal(synced.status, 200, JSON.stringify(synced.body));
 
   const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Solo work", claude: "fix the bug" });
@@ -302,7 +302,7 @@ test("on a solo install, operator's synced files, bundle and Claude prefix reach
 test("on a shared install, a person's configured Claude prefix applies only to their own threads", async (t) => {
   const s = await shared(t);
   s.as(tailnet.alice);
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const hers = await s.start(tailnet.alice);
   const his = await s.start(tailnet.bob);
   assert.equal(s.registry.threads.claudeWorker(hers.id as ThreadId)?.prompt, "/work-mode work on it");
@@ -319,7 +319,7 @@ test("a files-only sync on a solo install refuses a probe without ownerGrants or
   const empty = await s.call("POST", "/v1/threads", { project: "acme", title: "Nothing synced", claude: "work" });
   assert.equal(empty.status, 201, "a start with nothing synced keeps working against an old probe");
 
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const prefixOnly = await s.call("POST", "/v1/threads", { project: "acme", title: "Prefix only", claude: "work" });
   assert.equal(prefixOnly.status, 201, "a prefix-only sync sends no files to the probe and keeps working");
 
@@ -357,7 +357,7 @@ test("queued thread and pipeline item HTTP admission check the owner's configure
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: true } })).status, 200);
   const first = await s.call("POST", "/v1/threads", { project: "acme", title: "First", claude: "work" });
   assert.equal(first.status, 201);
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
 
   const atLimit = "b".repeat(16_384);
   const queued = await s.call("POST", "/v1/threads", { project: "acme", title: "Queued over", after: [first.body.id], claude: atLimit });
@@ -388,7 +388,7 @@ test("a pipeline item refused for Claude prompt length before queuing is held in
   assert.equal(added.status, 201, JSON.stringify(added.body));
   const itemId = added.body.id as ItemId;
 
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const approved = await s.call("POST", `/v1/items/${itemId}/approve`, {});
   assert.equal(approved.status, 200, JSON.stringify(approved.body));
   assert.equal(approved.body.thread, null);
@@ -406,7 +406,7 @@ test("a pipeline item refused for Claude prompt length before queuing is held in
   assert.equal(storedReads, 0, "a held item is not retried on every pass");
 
   // Clearing the prefix lets the item queue and start once the retry wait elapses.
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: null })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: null })).status, 200);
   const stored = s.registry.pipeline.item(itemId)!;
   s.registry.pipeline.saveItem({ ...stored, refused: { at: Date.now() - refusedRetryMs } });
   await s.pipeline!.poll();
@@ -421,7 +421,7 @@ test("a pipeline item refused for Claude prompt length before queuing is held in
   const second = await s.call("POST", "/v1/items", { project: "acme", title: "Shortened later", claude: atLimit });
   assert.equal(second.status, 201);
   const secondId = second.body.id as ItemId;
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const secondApproved = await s.call("POST", `/v1/items/${secondId}/approve`, {});
   assert.equal(secondApproved.status, 200);
   assert.equal(secondApproved.body.phase.kind, "held");

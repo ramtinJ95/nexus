@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
 import type { BundleId, NodeName, Person } from "../ids.ts";
-import type { BundleRef, SetupBundle, SetupKeyLeftOut, SetupStored, SetupSync, SetupUpload } from "../contract/setup.ts";
+import type { BundleRef, PromptPrefixes, SetupBundle, SetupKeyLeftOut, SetupStored, SetupSync, SetupUpload } from "../contract/setup.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { isProbeError, ProbeHttpError } from "../protocol/http.ts";
 import { canonicalBundle } from "../setup-bundle.ts";
@@ -24,8 +24,17 @@ import { Refusal } from "./refusal.ts";
 type StoredBundle = BundleRef & { bytes: number; sha256: string };
 /** A bundle stored before 0.100.0 lists Claude Code's skills as an array, and Codex's as `codexSkills`. */
 type OldStoredBundle = Omit<StoredBundle, "skills"> & { skills: readonly string[]; codexSkills?: readonly string[] };
-/** A person stored before bundles has no `bundle`; one stored before prefixes has no `claudePromptPrefix`. */
-type Stored = { files: Record<string, { content: string; changedAt: number }>; leftOut: SetupKeyLeftOut[]; bundle?: StoredBundle | OldStoredBundle | null; claudePromptPrefix?: string | null };
+/** A person stored before bundles has no `bundle`; one stored before prefixes has no `promptPrefix`. */
+type Stored = { files: Record<string, { content: string; changedAt: number }>; leftOut: SetupKeyLeftOut[]; bundle?: StoredBundle | OldStoredBundle | null; promptPrefix?: PromptPrefixes };
+/** A person stored before 0.102.0 keeps Claude Code's prefix alone, as `claudePromptPrefix`. */
+type OldStored = Omit<Stored, "promptPrefix"> & { claudePromptPrefix?: string | null };
+
+/** The stored setup in this release's shape: an old prefix becomes Claude Code's, which the next sync stores so. */
+function storedNow(stored: Stored | OldStored): Stored {
+  if (!("claudePromptPrefix" in stored)) return stored as Stored;
+  const { claudePromptPrefix, ...rest } = stored;
+  return claudePromptPrefix == null ? rest : { ...rest, promptPrefix: { "claude-code": claudePromptPrefix } };
+}
 
 /** The stored bundle as a person is shown it, each harness's skills under its ID, whenever it was stored. */
 function shownBundle({ sha256: _, ...bundle }: StoredBundle | OldStoredBundle): BundleRef & { bytes: number } {
@@ -38,7 +47,7 @@ interface HeldBundle { bundle: SetupBundle; bytes: number; sha256: string }
 /** The bundle a setup names, without its archive, which is read only when a node needs it put. */
 export interface FrozenBundle { id: BundleId; sha256: string }
 /** What a start freezes into a pylon's boot, read at one moment, so a sync meanwhile never splits the files from the bundle. */
-export interface FrozenSetup { files: readonly SetupUpload[]; bundle: FrozenBundle | null; claudePromptPrefix: string | null }
+export interface FrozenSetup { files: readonly SetupUpload[]; bundle: FrozenBundle | null; promptPrefix: PromptPrefixes | null }
 
 export interface SetupStore {
   /** Paths, sizes and times, and what the bundle holds, never a file's content. */
@@ -53,7 +62,7 @@ export interface SetupStore {
   putBundle(person: Person, bundle: SetupBundle, id: BundleId): Promise<{ bytes: number }>;
   /**
    * Takes the place of what the person had. A file whose content is unchanged keeps its time. Omitting
-   * `claudePromptPrefix` keeps the stored prefix; an explicit `null` clears it. Refused when its bundle is one the
+   * `promptPrefix` keeps the stored prefixes; an explicit `null` or `{}` clears them. Refused when its bundle is one the
    * person does not hold, and their other bundles go once it is written. A sync leaving no files, no bundle and no
    * prefix removes the person's file.
    */
@@ -107,7 +116,7 @@ export function setupStore(dir: string): SetupStore {
   const archiveOf = (person: Person, id: BundleId) => join(bundlesOf(person), bundleFileName(id));
   const locks = keyedReadWriteLock<Person>();
 
-  const read = (person: Person) => readPersonJson<Stored>(personJsonPath(dir, person), "the setup", person, () => ({ files: {}, leftOut: [] }));
+  const read = async (person: Person) => storedNow(await readPersonJson<Stored | OldStored>(personJsonPath(dir, person), "the setup", person, () => ({ files: {}, leftOut: [] })));
   async function archive(person: Person, id: BundleId): Promise<Buffer | null> {
     try {
       return await readFile(archiveOf(person, id));
@@ -119,27 +128,27 @@ export function setupStore(dir: string): SetupStore {
 
   return {
     async stored(person) {
-      const { files, leftOut, bundle, claudePromptPrefix } = await read(person);
+      const { files, leftOut, bundle, promptPrefix } = await read(person);
       const shown = bundle == null ? null : shownBundle(bundle);
       return {
         files: Object.entries(files).map(([path, { content, changedAt }]) => ({ path, bytes: bytes(content), changedAt })).sort((a, b) => compare(a.path, b.path)),
         leftOut,
         bundle: shown,
-        ...claudePromptPrefix == null ? {} : { claudePromptPrefix },
+        ...promptPrefix == null ? {} : { promptPrefix },
       };
     },
     frozen: (person) => locks.read(person, async () => {
-      const { files, bundle, claudePromptPrefix } = await read(person);
+      const { files, bundle, promptPrefix } = await read(person);
       const sorted = Object.entries(files).map(([path, { content }]) => ({ path, content })).sort((a, b) => compare(a.path, b.path));
-      const prefix = claudePromptPrefix ?? null;
-      if (bundle == null) return { files: sorted, bundle: null, claudePromptPrefix: prefix };
+      const prefix = promptPrefix ?? null;
+      if (bundle == null) return { files: sorted, bundle: null, promptPrefix: prefix };
       try {
         await access(archiveOf(person, bundle.id));
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`the bundle ${bundle.id} of ${person} is stored without its archive`);
         throw err;
       }
-      return { files: sorted, bundle: { id: bundle.id, sha256: bundle.sha256 }, claudePromptPrefix: prefix };
+      return { files: sorted, bundle: { id: bundle.id, sha256: bundle.sha256 }, promptPrefix: prefix };
     }),
     bundleArchive: (person, id) => locks.read(person, () => archive(person, id)),
     async bundle(person, id) {
@@ -161,16 +170,17 @@ export function setupStore(dir: string): SetupStore {
         return { bytes: gz.length };
       });
     },
-    sync: (person, { files, leftOut, bundle, claudePromptPrefix }, now) => locks.write(person, async () => {
+    sync: (person, { files, leftOut, bundle, promptPrefix }, now) => locks.write(person, async () => {
       if (bundle !== null && await archive(person, bundle.id) === null) throw bundleNotHeld(person, bundle.id);
       const prior = await read(person);
       const before = prior.files;
-      const prefix = claudePromptPrefix === undefined ? (prior.claudePromptPrefix ?? null) : claudePromptPrefix;
+      const given = promptPrefix === undefined ? (prior.promptPrefix ?? null) : promptPrefix;
+      const prefix = given === null || Object.keys(given).length === 0 ? null : given;
       const stored: Stored = {
         files: Object.fromEntries(files.map(({ path, content }) => [path, { content, changedAt: before[path]?.content === content ? before[path].changedAt : now }])),
         leftOut: [...leftOut],
         bundle,
-        ...prefix === null ? {} : { claudePromptPrefix: prefix },
+        ...prefix === null ? {} : { promptPrefix: prefix },
       };
       await writePersonJson(dir, person, files.length === 0 && bundle === null && prefix === null ? null : `${JSON.stringify(stored)}\n`);
       const kept = bundle === null ? null : bundleFileName(bundle.id);

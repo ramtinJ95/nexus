@@ -33,8 +33,8 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
    * person's own Claude's in the pylon, ask nothing. Answers whether it asked or withdrew any.
    */
   function reconcileAsks(thread: ThreadId): boolean {
-    const session = sql("SELECT session FROM claude_workers WHERE thread = ?").get(thread)?.session;
-    const answered = sql("SELECT 1 FROM claude_entries WHERE thread = ? AND json_extract(entry, '$.kind') = 'result' AND json_extract(entry, '$.toolUseId') = ?");
+    const session = sql("SELECT session FROM workers WHERE thread = ?").get(thread)?.session;
+    const answered = sql("SELECT 1 FROM worker_entries WHERE thread = ? AND json_extract(entry, '$.kind') = 'result' AND json_extract(entry, '$.toolUseId') = ?");
     const open = waitingAsks(thread).filter(({ ask }) => ask.session === session && answered.get(thread, ask.toolUseId) === undefined).map(({ ask, at }) => askRecord(thread, ask, at));
     let changes = 0;
     for (const question of open) {

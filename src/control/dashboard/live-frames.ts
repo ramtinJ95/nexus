@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import type { Thread } from "../thread-store.ts";
 import type { ThreadId } from "../../ids.ts";
-import type { ClaudeConversation } from "../claude-transcript.ts";
+import type { WorkerConversation } from "../claude-transcript.ts";
 import { agentView, type AgentView } from "../../contract/threads.ts";
 import { Html, html, ago } from "./view.ts";
 import { modelOf, type Item, type ShownWorker } from "./items.ts";
@@ -27,7 +27,7 @@ const tail = "\n";
  * one element of the region, so the page can tell its blocks apart.
  */
 function convoParts(t: Thread, view: AgentView | Error | null, items: readonly Item[], model: string | null, worker: ShownWorker | null, now: number): { head: string; blocks: readonly string[] } {
-  const claude = view !== null && !(view instanceof Error) && view.kind === "claude" ? view.view : null;
+  const claude = view !== null && !(view instanceof Error) && view.kind === "worker" ? view.view : null;
   if (claude !== null && worker === null) throw new Error(`${t.id}'s worker transcript was rendered without its worker`);
   const meta = html`
 <p class="convo-meta"><code>${t.id}</code> · started ${ago(t.createdAt, now)}${claude !== null && ` · ${worker!.label}`}${model !== null && html` · ${model}`}</p>
@@ -95,12 +95,12 @@ export type ItemsOf = (view: AgentView) => readonly Item[];
  * Renders the conversation region once per view. Every watch of a conversation is handed the same view, so the
  * readers of one thread's stream that share this render each view once between them.
  */
-function liveRender(t: Thread, worker: ShownWorker | null, items: ItemsOf): (served: ConversationView | ClaudeConversation) => LiveRender {
-  let last: { served: ConversationView | ClaudeConversation; render: LiveRender } | null = null;
+function liveRender(t: Thread, worker: ShownWorker | null, items: ItemsOf): (served: ConversationView | WorkerConversation) => LiveRender {
+  let last: { served: ConversationView | WorkerConversation; render: LiveRender } | null = null;
   return (served) => {
     if (last?.served === served) return last.render;
     const view = agentView(served);
-    const model = view.kind === "claude" ? worker?.model ?? null : modelOf(view.view);
+    const model = view.kind === "worker" ? worker?.model ?? null : modelOf(view.view);
     const { head, blocks } = convoParts(t, view, items(view), model, worker, Date.now());
     const region = `${head}${blocks.join("")}${tail}`;
     const render = { region, ...growParts(region), head, blocks, shows: shownKey(view, model) };
@@ -122,7 +122,7 @@ function keptOf(before: readonly string[], next: readonly string[]): number {
  * when entries were added after the ones it shows, when only those go. Otherwise only the parts that grew go. Each
  * frame is the change since the one this reader got last, so a reader that fell behind skips ahead.
  */
-function readerFrames(render: (served: ConversationView | ClaudeConversation) => LiveRender): (served: ConversationView | ClaudeConversation) => LiveFrame | null {
+function readerFrames(render: (served: ConversationView | WorkerConversation) => LiveRender): (served: ConversationView | WorkerConversation) => LiveFrame | null {
   let shape: string | null = null;
   let parts: readonly string[] = [];
   let shown: string | null = null;

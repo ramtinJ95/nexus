@@ -99,8 +99,8 @@ async function eachThread(api: Api, given: readonly string[], one: (thread: stri
 }
 
 function sentText(reply: ReplyOf<typeof routes.message>, id: string, steer: boolean): string {
-  const resumed = "claude" in reply && reply.claude.resumed ? " Its session was resumed to take it." : "";
-  return "claude" in reply ? reply.claude.outcome === "queued" ? `Queued for Claude in ${id}, which takes it at its next step.${resumed}` : `Sent to Claude in ${id}.${resumed}`
+  const resumed = "worker" in reply && reply.worker.resumed ? " Its session was resumed to take it." : "";
+  return "worker" in reply ? reply.worker.outcome === "queued" ? `Queued for Claude in ${id}, which takes it at its next step.${resumed}` : `Sent to Claude in ${id}.${resumed}`
     : steer ? `Sent to ${id}, to join the current run after its tool round.` : `Sent to ${id}.`;
 }
 
@@ -334,7 +334,7 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
         return { json: reply, text: sentText(reply, id!, steer) };
       }
       const before = await request(api, routes.show, { thread: id! });
-      const reply = before.claudeWorker !== undefined ? await whenRunning(api, io, id!, message, "the message was not sent") : await message();
+      const reply = before.worker !== undefined ? await whenRunning(api, io, id!, message, "the message was not sent") : await message();
       return await thenWatch(api, follow, io, v, interval, id!, { json: reply, text: sentText(reply, id!, steer) }, { since: before, from: body.text });
     },
   },

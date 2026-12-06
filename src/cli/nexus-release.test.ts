@@ -158,7 +158,7 @@ test("review and land reach the review loop's routes, and show prints a review a
   assert.equal((await s.nexus(["review", thread.id, "--rounds", "two"])).code, 64);
   assert.equal((await s.nexus(["review", thread.id, "--rounds", "6"])).code, 64, "a review runs at most 5 rounds");
   const review = testReview({
-    builder: thread.id, pr: { repo: "octocat/Spoon-Knife", number: 7, url: "https://github.com/octocat/Spoon-Knife/pull/7", title: "Cache", branch: "cache" }, reviewerKind: "claude",
+    builder: thread.id, pr: { repo: "octocat/Spoon-Knife", number: 7, url: "https://github.com/octocat/Spoon-Knife/pull/7", title: "Cache", branch: "cache" }, reviewerKind: "worker",
     models: { builder: "gpt-6-astra", reviewer: "claude-opus-5-5" },
     phase: { ...personPhase("rounds", "The reviewer still requests changes after 5 rounds, the most this review allows.", "Nexus could not add the label \"needs human review\" to pull request #7 (GitHub answered 403: Forbidden)."), label: { state: "failed", why: "GitHub answered 403: Forbidden" } },
   });

@@ -57,7 +57,7 @@ function deathLines(t: ThreadDetail["thread"], resume: ThreadDetail["resume"]): 
 
 const isOperatorOwned = (owner: string | undefined) => (owner ?? operator) === operator;
 
-export function detailText({ thread: t, pylon: p, agent, sessions, previews, ports, outputs, prWatch, pullRequests, claudeWorker, resume, noChange, attention, questions, judgments, planning, said }: ThreadDetail): string {
+export function detailText({ thread: t, pylon: p, agent, sessions, previews, ports, outputs, prWatch, pullRequests, worker, resume, noChange, attention, questions, judgments, planning, said }: ThreadDetail): string {
   const observed = p.observedAt === null ? "" : `, observed ${when(Date.parse(p.observedAt))}`;
   return [
     `${t.id}  ${t.title}`,
@@ -65,7 +65,7 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     ...isOperatorOwned(t.owner) ? [] : [`owner: ${t.owner}`],
     ...planning ? ["planning: its proposed items become questions you accept or reject"] : [],
     ...t.standingRulesRevision === undefined ? [] : [`standing rules: revision ${t.standingRulesRevision} of the project's, sent with its first message`],
-    ...(claudeWorker === undefined ? [] : [`${workerNames(claudeWorker.harness).short} worker: ${claudeWorker.state}, model ${claudeWorker.model ?? "unknown"}`, ...(claudeWorker.message === undefined ? [] : [`failed: ${claudeWorker.message}`])]),
+    ...(worker === undefined ? [] : [`${workerNames(worker.harness).short} worker: ${worker.state}, model ${worker.model ?? "unknown"}`, ...(worker.message === undefined ? [] : [`failed: ${worker.message}`])]),
     `attention: ${attention ?? "none"}`,
     ...deathLines(t, resume),
     ...noChange === null ? [] : [`outcome: needs no change, so it opened no pull request: ${noChange}`],
@@ -152,11 +152,11 @@ export function queuedText(q: QueuedThread): string {
     ...isOperatorOwned(q.owner) ? [] : [`owner: ${q.owner}`],
     `status: ${queuedState(q)}`,
     `node: ${q.node === "auto" ? "auto, the node with the most room once it starts" : q.node}`,
-    `worker: ${q.worker === "claude" ? `${workerNames("claude-code").short} worker, model ${q.model ?? "unknown"}` : "Nexus agent"}`,
+    `worker: ${q.worker === "worker" ? `${workerNames("claude-code").short} worker, model ${q.model ?? "unknown"}` : "Nexus agent"}`,
     `size: ${cpus} CPUs, ${memoryGiB} GiB memory, ${diskGiB} GiB disk`,
     ...q.branch === null ? [] : [`branch: ${q.branch}`],
     ...q.commit === null ? [] : [`commit: ${q.commit}`],
-    ...q.prompt === null ? [] : [`${q.worker === "claude" ? "prompt" : "first message"}: ${clip(q.prompt.split("\n").find((line) => line.trim() !== "")?.trim() ?? "", 120)}`],
+    ...q.prompt === null ? [] : [`${q.worker === "worker" ? "prompt" : "first message"}: ${clip(q.prompt.split("\n").find((line) => line.trim() !== "")?.trim() ?? "", 120)}`],
     ...q.waits.map(waitText),
     ...q.startNow === null ? [] : [`start-queued by ${q.startNow.by} ${when(q.startNow.at)}, so it starts without waiting`],
     ...q.lastError === null ? [] : [`last start attempt: ${q.lastError}`],

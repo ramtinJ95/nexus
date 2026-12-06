@@ -6,7 +6,7 @@
  * each boot of their pylons fills with that boot's placeholder. Any other secret refuses the whole upload, naming the
  * file and the key, never the value.
  */
-import { maxClaudePrefixChars, maxSetupFileBytes, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
+import { maxPromptPrefixChars, maxSetupFileBytes, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
 import { isSetupPath } from "./setup-files.ts";
 import { ownerOnlyNames, secretNamePattern } from "./protocol/secret-grants.ts";
 
@@ -326,11 +326,11 @@ export function uploadFaults(files: readonly SetupUpload[]): string[] {
   return faults;
 }
 
-/** What refuses a Claude Code first-prompt prefix, or null when it is valid. */
-export function claudePrefixFault(prefix: string): string | null {
-  if (prefix.length === 0 || prefix.trim() !== prefix) return "claudePromptPrefix must be non-empty with no leading or trailing whitespace";
-  if (prefix.length > maxClaudePrefixChars) return `claudePromptPrefix must be at most ${maxClaudePrefixChars} characters`;
-  if (/[\x00-\x1f\x7f]/.test(prefix)) return "claudePromptPrefix must be a single line with no control characters";
-  if (tokenShape.test(prefix)) return "claudePromptPrefix holds what looks like a token";
+/** What refuses a first-prompt prefix, or null when it is valid. */
+export function promptPrefixFault(prefix: string): string | null {
+  if (prefix.length === 0 || prefix.trim() !== prefix) return "promptPrefix must be non-empty with no leading or trailing whitespace";
+  if (prefix.length > maxPromptPrefixChars) return `promptPrefix must be at most ${maxPromptPrefixChars} characters`;
+  if (/[\x00-\x1f\x7f]/.test(prefix)) return "promptPrefix must be a single line with no control characters";
+  if (tokenShape.test(prefix)) return "promptPrefix holds what looks like a token";
   return null;
 }

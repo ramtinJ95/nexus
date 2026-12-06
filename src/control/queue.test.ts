@@ -38,10 +38,10 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
   }
   const fake = fakeHarness();
   let draining = false;
-  let claudePromptPrefix: string | null = null;
+  let promptPrefix: string | null = null;
   const setups = {
-    stored: async () => ({ files: [], leftOut: [], bundle: null, ...claudePromptPrefix === null ? {} : { claudePromptPrefix } }),
-    frozen: async () => ({ files: [], bundle: null, claudePromptPrefix }),
+    stored: async () => ({ files: [], leftOut: [], bundle: null, ...promptPrefix === null ? {} : { promptPrefix: { "claude-code": promptPrefix } } }),
+    frozen: async () => ({ files: [], bundle: null, promptPrefix: promptPrefix === null ? null : { "claude-code": promptPrefix } }),
   };
   const gate = turnGate(() => draining);
   const start = threadStarter({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles, wake: () => {}, setups });
@@ -81,7 +81,7 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
   return {
     registry, fake, queue, thread, pr, links, review, request, starts, sent,
     set draining(d: boolean) { draining = d; },
-    set claudePromptPrefix(p: string | null) { claudePromptPrefix = p; },
+    set promptPrefix(p: string | null) { promptPrefix = p; },
     /** Holds every start until the returned function is called. */
     holdStarts() {
       const gate = Promise.withResolvers<void>();
@@ -166,7 +166,7 @@ test("a queue record is checked as a start is, and freezes the size the project 
   const claude = await q.add(f.request({ claude: "Fix it", node: "auto" }), null, [record.id], { caller: laptop, owner: operator });
   assert.deepEqual(queuedView(f.registry, f.registry.queue.queuedThread(claude.id)!), {
     id: claude.id, title: "After", project: project.id, startedBy: laptop, owner: operator, createdAt: claude.createdAt, status: "queued", after: [record.id],
-    waits: [{ thread: record.id, state: "waiting", why: "is queued" }], blocked: false, node: "auto", worker: "claude", model: "claude-opus-5-5",
+    waits: [{ thread: record.id, state: "waiting", why: "is queued" }], blocked: false, node: "auto", worker: "worker", model: "claude-opus-5-5",
     prompt: "Fix it", branch: null, commit: null, resources: project.resources, startNow: null, lastError: null,
   });
   await q.poll();
@@ -406,7 +406,7 @@ test("queue admission checks the owner's configured prefix, and a prefix set bef
   const a = f.thread("th-a");
   const atLimit = "b".repeat(maxPromptChars);
 
-  f.claudePromptPrefix = "/work-mode";
+  f.promptPrefix = "/work-mode";
   await assert.rejects(
     () => q.add(f.request({ title: "Over with prefix", claude: atLimit }), null, [a], { caller: laptop, owner: operator }),
     (err: { kind?: string; code?: string | null; message: string }) => err.kind === "invalid" && err.code === "too-long" && /Claude prompt including \/work-mode exceeds 16384 characters/.test(err.message),
@@ -414,9 +414,9 @@ test("queue admission checks the owner's configured prefix, and a prefix set bef
   assert.deepEqual(f.registry.queue.queuedThreads(), [], "refused admission records nothing");
 
   // Admitted while no prefix is set, then a prefix is configured before start.
-  f.claudePromptPrefix = null;
+  f.promptPrefix = null;
   const queued = await q.add(f.request({ title: "Grows later", claude: atLimit }), null, [a], { caller: laptop, owner: operator });
-  f.claudePromptPrefix = "/work-mode";
+  f.promptPrefix = "/work-mode";
   f.links(a, f.pr(3, "merged"));
   await q.poll();
   assert.deepEqual(f.starts, [queued.id], "tried once");

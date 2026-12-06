@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import type { Person, ProjectId, ThreadId } from "../ids.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
-import type { ClaudeConversation } from "../control/claude-transcript.ts";
+import type { WorkerConversation } from "../control/claude-transcript.ts";
 import type { Thread } from "../control/thread-store.ts";
 import type { Sent, ThreadDetail, ThreadRow } from "../control/wire.ts";
 import type { activitySchema, messageSchema, seenSchema, startSchema } from "./threads-parse.ts";
@@ -14,13 +14,13 @@ export type { RefusalCode } from "../control/refusal.ts";
 export type { Preview, Thread } from "../control/thread-store.ts";
 export type { Placement, Room } from "../control/placement-model.ts";
 export type { ThreadSetup } from "../control/templates.ts";
-export type { ClaudeConversation, ClaudeEntry, PromptSource } from "../control/claude-transcript.ts";
+export type { WorkerConversation, WorkerEntry, PromptSource } from "../control/claude-transcript.ts";
 
-export type AgentView = { kind: "harness"; view: ConversationView } | { kind: "claude"; view: ClaudeConversation };
+export type AgentView = { kind: "harness"; view: ConversationView } | { kind: "worker"; view: WorkerConversation };
 
 /** Tags a view as served, so the dashboard and the CLI tell the two apart without asking the thread again. */
-export function agentView(view: ConversationView | ClaudeConversation): AgentView {
-  return "kind" in view ? { kind: "claude", view } : { kind: "harness", view };
+export function agentView(view: ConversationView | WorkerConversation): AgentView {
+  return "kind" in view ? { kind: "worker", view } : { kind: "harness", view };
 }
 
 export function usageLimitText(limit: { resetsAt: number | null }, now: number): string {
@@ -54,7 +54,7 @@ export interface QueuedThread {
   blocked: boolean;
   /** A node, or "auto". */
   node: string;
-  worker: "harness" | "claude";
+  worker: "harness" | "worker";
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
   /** The first message, or the Claude prompt as given, without any configured first-prompt prefix a start puts in front. */
@@ -108,5 +108,5 @@ export const threadRoutes = {
   retry: route<null>()("POST", "/v1/threads/{thread}/retry"),
   retryPylon: route<null>()("POST", "/v1/threads/{thread}/pylon/retry"),
   /** Null only in its type: a thread with no conversation is refused. */
-  conversation: route<ConversationView | ClaudeConversation | null>()("GET", "/v1/threads/{thread}/conversation"),
+  conversation: route<ConversationView | WorkerConversation | null>()("GET", "/v1/threads/{thread}/conversation"),
 } as const;

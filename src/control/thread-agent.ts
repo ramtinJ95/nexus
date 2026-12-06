@@ -5,10 +5,10 @@
  * everything a conversation would answer. Each kind also answers what the loops read of it (agent-conversation.ts).
  *
  * The wire keeps each kind's own shapes: a harness conversation's view and its `/events` stream, and a Claude worker's
- * transcript and its `/claude/events` stream. Only the transcript carries a kind, which `agentView` reads.
+ * transcript and its `/worker/events` stream. Only the transcript carries a kind, which `agentView` reads.
  */
 import type { ConversationView } from "@earendil-works/pi-durable";
-import type { ClaudeConversation } from "./claude-transcript.ts";
+import type { WorkerConversation } from "./claude-transcript.ts";
 import type { PylonId } from "../ids.ts";
 import type { CommandResult } from "../protocol/commands.ts";
 import type { ProbeError } from "../protocol/http.ts";
@@ -19,7 +19,7 @@ import { maxPromptChars } from "../protocol/commands.ts";
 import { agentReads, harnessView, refreshClaude, type AgentRead } from "./agent-conversation.ts";
 import type { ClaudeConversations } from "./claude-conversation.ts";
 import { viewFrames, type Frames, type Watch } from "./conversation-view.ts";
-import { claudeFrames } from "../contract/streams.ts";
+import { workerFrames } from "../contract/streams.ts";
 import { Refusal } from "./refusal.ts";
 import { typeIntoClaude } from "./inbox.ts";
 import { harnessField } from "./claude-launch.ts";
@@ -48,14 +48,14 @@ export interface Agent<V> extends AgentRead {
   abort(t: Thread): Promise<void>;
   /** The snapshot ID of the latest turn, which the Changes view's turn base diffs against, or null before any. */
   latestTurn(t: Thread): Promise<string | null>;
-  detail(t: Thread): Pick<ThreadDetail, "claudeWorker" | "agent">;
+  detail(t: Thread): Pick<ThreadDetail, "worker" | "agent">;
   /** For a thread just deleted. */
   delete(t: Thread): Promise<void>;
 }
 
 export type ThreadHarness = Pick<HarnessHost, "startThread" | "send" | "abort" | "retry" | "watch" | "deleteThread" | "activity" | "latestTurn">;
 
-export interface ThreadAgents { harness: Agent<ConversationView>; claude: Agent<ClaudeConversation>; none: Agent<null> }
+export interface ThreadAgents { harness: Agent<ConversationView>; claude: Agent<WorkerConversation>; none: Agent<null> }
 
 export const noConversation = (t: Pick<Thread, "id">) => `thread ${t.id} has no conversation`;
 
@@ -105,7 +105,7 @@ export function threadAgents(options: {
         return claude.view(t);
       },
       watch: (t) => claude.watch(t),
-      frames: claudeFrames,
+      frames: workerFrames,
       /**
        * Types a message into the Claude worker's session in the pylon, through inPylon, so it wakes a paused pylon and
        * resumes Claude, and is refused with a 409 until the pylon runs. Both modes go into Claude's prompt, which takes
@@ -128,7 +128,7 @@ export function threadAgents(options: {
         const { session, model } = worker(t);
         if (session === null) throw new Refusal("conflict", `the Claude worker of ${t.id} has not started a session yet, so it takes no messages. Send it once it has started`, "not-ready");
         const stored = registry.threads.claudeMessage(t.id, message.requestId);
-        if (stored?.state === "sent") return { claude: stored.result };
+        if (stored?.state === "sent") return { worker: stored.result };
         const typed = await inPylon(t, (probe, pylonId) => typeIntoClaude(registry, t.id, session, model, message.requestId, text, (command) => probe.command(pylonId, command)).catch((err: Partial<ProbeError>) => {
           if (err.code !== "unreachable") throw err;
           throw Object.assign(new Error(`${err.message}. The message may still reach Claude, as one queued in the pylon behind an earlier send does, and reaches it at most once. Send it again under request ID ${message.requestId} to learn what became of it`), { code: "unreachable" });
@@ -143,7 +143,7 @@ export function threadAgents(options: {
           throw new Refusal("conflict", refusal, code);
         }
         void claude.refresh(t);
-        return { claude: typed.sent };
+        return { worker: typed.sent };
       },
       /**
        * Presses Esc in the Claude worker's terminal, which interrupts its turn as Esc there does. A paused pylon
@@ -153,7 +153,7 @@ export function threadAgents(options: {
       async abort(t) {
         const { session, harness } = worker(t);
         if (session === null) throw new Refusal("conflict", `the Claude worker of ${t.id} has not started a session yet, so it has no turn to interrupt`);
-        const { outcome } = await whileRunning(t, (probe, pylonId) => probe.command(pylonId, { kind: "interrupt-claude", session, ...harnessField(harness) })) as Extract<CommandResult, { kind: "interrupt-claude" }>;
+        const { outcome } = await whileRunning(t, (probe, pylonId) => probe.command(pylonId, { kind: "interrupt-worker", session, ...harnessField(harness) })) as Extract<CommandResult, { kind: "interrupt-worker" }>;
         if (outcome === "interrupted") return;
         throw new Refusal("conflict", {
           blocked: `Claude waits at a prompt in its terminal, which Esc would cancel, so nothing was pressed. Attach to the pylon (\`nexus attach ${t.id}\`) and answer it`,
@@ -165,7 +165,7 @@ export function threadAgents(options: {
       latestTurn: async (t) => registry.threads.latestClaudeTurn(t.id),
       detail(t) {
         const { harness, model, state, session, message } = worker(t);
-        return { claudeWorker: { harness, model, state, session, ...message === undefined ? {} : { message } }, agent: null };
+        return { worker: { harness, model, state, session, ...message === undefined ? {} : { message } }, agent: null };
       },
       // A read that finds the thread deleted lets its reader go.
       delete: async (t) => { void claude.refresh(t); },

@@ -9,7 +9,7 @@
  */
 import { z } from "zod";
 import type { AskAnswer } from "../../images/pylon/nexus-contract.ts";
-import { textLimits, type ClaudeEntry } from "./claude-transcript.ts";
+import { textLimits, type WorkerEntry } from "./claude-transcript.ts";
 import type { NodeName, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { Hold } from "./holds.ts";
 import type { ReservedCase } from "../contract/reserved.ts";
@@ -115,7 +115,7 @@ const askInput = z.object({
 });
 
 /** The questions of an AskUserQuestion call in a Claude worker's transcript, or null for any other entry or an input Claude's answer cannot key. */
-export function askedIn(entry: ClaudeEntry): AskedQuestion[] | null {
+export function askedIn(entry: WorkerEntry): AskedQuestion[] | null {
   if (entry.kind !== "tool" || entry.name !== "AskUserQuestion") return null;
   const parsed = askInput.safeParse(entry.input);
   return parsed.success ? parsed.data.questions as AskedQuestion[] : null;

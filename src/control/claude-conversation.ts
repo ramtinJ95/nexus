@@ -16,7 +16,7 @@
  * at each read until the hook reports none, once it reported some. The working reads alone do not ask otherwise.
  */
 import { claudeHook, maxAsksBytes, sessionKinds } from "../../images/pylon/nexus-contract.ts";
-import { readTranscript, transcriptDeadlineMs, transcriptStart, type ClaudeConversation, type ClaudeEntry, type TranscriptRead } from "./claude-transcript.ts";
+import { readTranscript, transcriptDeadlineMs, transcriptStart, type WorkerConversation, type WorkerEntry, type TranscriptRead } from "./claude-transcript.ts";
 import { readWorkerLog } from "./worker-log.ts";
 import { workerDriver } from "./claude-launch.ts";
 import { pipeOutput, type OpenPipe } from "../pipe.ts";
@@ -34,16 +34,16 @@ type ClaudeConversationRegistry = Pick<Registry, "threads" | "nodes" | "question
 
 export interface ClaudeConversations {
   /** From the registry alone, so it never reaches the pylon. */
-  view(t: Thread): ClaudeConversation;
+  view(t: Thread): WorkerConversation;
   /** Reads what the transcript gained since the last read. It never rejects: a failed read keeps what is stored. */
   refresh(t: Thread): Promise<void>;
   /** The view now, then the view after each read that changed it and whenever a turn starts or ends, until `stop`. */
-  watch(t: Thread): Promise<Watch<ClaudeConversation>>;
+  watch(t: Thread): Promise<Watch<WorkerConversation>>;
   close(): void;
 }
 
 /** A watch's listener is null until it starts. */
-interface Watcher { listener: ((view: ClaudeConversation) => void | Promise<void>) | null; closed: PromiseWithResolvers<void> }
+interface Watcher { listener: ((view: WorkerConversation) => void | Promise<void>) | null; closed: PromiseWithResolvers<void> }
 
 /** One thread's reads run one at a time. A refresh asked for while one runs joins the one that runs after it. */
 interface Reader {
@@ -67,7 +67,7 @@ interface Reader {
    * The newest view while the thread is watched, whose entries the next view reads on from. A read that replaces the
    * transcript drops it, as only these reads write the transcript.
    */
-  kept: ClaudeConversation | null;
+  kept: WorkerConversation | null;
 }
 
 /** The asks whose dialogs wait in the pylon, as its hook reports them. */
@@ -90,7 +90,7 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
     return r;
   };
 
-  function view(t: Thread): ClaudeConversation {
+  function view(t: Thread): WorkerConversation {
     const now = registry.threads.thread(t.id) ?? t;
     const session = registry.threads.claudeWorker(t.id)?.session ?? null;
     const stored = registry.threads.claudeTranscript(t.id);
@@ -98,8 +98,8 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
     const current = stored !== undefined && stored.session === session ? stored : undefined;
     const r = readers.get(t.id);
     const kept = r !== undefined && r.watchers.size > 0 ? r.kept : undefined;
-    const value: ClaudeConversation = {
-      kind: "claude", session,
+    const value: WorkerConversation = {
+      kind: "worker", session,
       entries: current === undefined ? [] : entriesOf(t.id, current.dropped, kept?.session === session ? kept : null), dropped: current?.dropped ?? 0, readAt: current?.readAt ?? null,
       working: now.sessionTurnRunning === true, usageLimit: now.usageLimit ?? null,
     };
@@ -108,7 +108,7 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
   }
 
   /** The stored entries, reading only those after `kept`'s, and `kept`'s own while nothing was added or dropped. */
-  function entriesOf(id: ThreadId, dropped: number, kept: ClaudeConversation | null): readonly ClaudeEntry[] {
+  function entriesOf(id: ThreadId, dropped: number, kept: WorkerConversation | null): readonly WorkerEntry[] {
     if (kept === null) return registry.threads.claudeEntries(id);
     const after = registry.threads.claudeEntries(id, kept.dropped + kept.entries.length);
     return after.length === 0 && dropped === kept.dropped ? kept.entries : [...kept.entries.slice(dropped - kept.dropped), ...after];

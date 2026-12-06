@@ -20,7 +20,7 @@ import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import { attentionLabels } from "./plain-wording.ts";
 import { owedOf, personNeeds, prLocationOf, type PersonNeed } from "./work-model.ts";
-import { checkStart, startKey } from "./threads.ts";
+import { checkStart, prefixFor, startKey } from "./threads.ts";
 import type { StartRequest } from "./start-request.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import type { SetupStore } from "./setups.ts";
@@ -53,7 +53,7 @@ export interface PipelineItem {
   addedAt: number;
   /** Items of the same project whose threads must merge first. */
   after: readonly ItemId[];
-  worker: "harness" | "claude";
+  worker: "harness" | "worker";
   /** The harness of its worker, null for a Nexus agent thread. An item added before items named theirs is a Claude worker's or none. */
   agent: HarnessId | null;
   /** Its worker's model, null for a Nexus agent thread or a worker on its agent's default. */
@@ -181,7 +181,7 @@ export function itemView(registry: PipelineRegistry, item: ItemRecord, now: numb
   const agent = claude ? item.request.agent ?? "claude-code" : null;
   return {
     id: item.id, project: item.project, title: item.title, addedBy: item.addedBy, addedAt: item.addedAt, after: item.after,
-    worker: claude ? "claude" : "harness", agent, model: item.request.model ?? (agent === "claude-code" ? defaultClaudeModel : null), brief: item.message ?? item.request.claude ?? null,
+    worker: claude ? "worker" : "harness", agent, model: item.request.model ?? (agent === "claude-code" ? defaultClaudeModel : null), brief: item.message ?? item.request.claude ?? null,
     thread: itemThread(registry, item.id), phase: itemPhase(registry, item, now), approved: item.approved === null ? null : { by: item.approved.by, at: item.approved.at },
   };
 }
@@ -221,7 +221,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
       if (candidate.request.claude !== undefined && setups !== undefined) {
         prefixOwner = starterOf(candidate).owner;
         try {
-          prefix = (await setups.stored(prefixOwner)).claudePromptPrefix ?? null;
+          prefix = prefixFor((await setups.stored(prefixOwner)).promptPrefix, candidate.request);
         } catch (err) {
           const current = registry.pipeline.item(candidate.id);
           if (current === undefined || itemThread(registry, current.id) !== null || unqueued(registry, current) !== null || starterOf(current).owner !== prefixOwner) continue;
@@ -286,7 +286,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
      * Validates and records. The route polls after, so an item with nothing ahead of it is queued at once.
      */
     async add(request: StartRequest, message: string | null, after: readonly string[], starter: Starter, id = newItemId()): Promise<ItemRecord> {
-      const prefix = request.claude === undefined || setups === undefined ? null : (await setups.stored(starter.owner)).claudePromptPrefix ?? null;
+      const prefix = request.claude === undefined || setups === undefined ? null : prefixFor((await setups.stored(starter.owner)).promptPrefix, request);
       return recordItem(request, message, after, starter, id, prefix);
     },
     /**

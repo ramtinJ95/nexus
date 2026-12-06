@@ -26,8 +26,8 @@ test("a message whose earlier send failed partway counts as delivered, is not ty
   const probe = {
     async command(_: PylonId, command: PylonCommand): Promise<CommandResult> {
       asked.push(command.kind);
-      if (command.kind === "send-claude") throw new Error("the connection reset");
-      return { kind: "send-claude-outcome", send: "unknown" };
+      if (command.kind === "send-worker") throw new Error("the connection reset");
+      return { kind: "send-worker-outcome", send: "unknown" };
     },
   };
   const logged: string[] = [];
@@ -36,7 +36,7 @@ test("a message whose earlier send failed partway counts as delivered, is not ty
 
   await assert.rejects(inbox(registry.threads.thread(thread.id)!, message), /the connection reset/);
   assert.equal(await inbox(registry.threads.thread(thread.id)!, message), "delivered");
-  assert.deepEqual(asked, ["send-claude", "send-claude-outcome"]);
+  assert.deepEqual(asked, ["send-worker", "send-worker-outcome"]);
   assert.deepEqual(logged, ["th-1: an earlier send of msg-1 failed partway, so it is not typed again"]);
 });
 
@@ -53,9 +53,9 @@ test("a message too long to type is sent whole to a probe that sends it by a fil
   const sent: string[] = [];
   const probe = {
     async command(_: PylonId, command: PylonCommand): Promise<CommandResult> {
-      if (command.kind !== "send-claude") throw new Error(`unexpected ${command.kind}`);
+      if (command.kind !== "send-worker") throw new Error(`unexpected ${command.kind}`);
       sent.push(command.text);
-      return { kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false };
+      return { kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false };
     },
   };
   const inbox = agentInbox({ log() {}, registry, harness: { async send() { throw new Error("unused"); } }, probes: new Map([[node, probe]]), wake() {} });
@@ -84,13 +84,13 @@ test("a message to an ACP worker longer than its log keeps is Nexus's own in the
   registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
   registry.threads.ingested(testObservation(node, { pylons: [runningPylon(thread.pylonId, { liveHash: "hash" as LiveHash })], longPrompts: true }), []);
   const sent: PylonCommand[] = [];
-  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { sent.push(command); return { kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false }; } };
+  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { sent.push(command); return { kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }; } };
   const inbox = agentInbox({ log() {}, registry, harness: { async send() { throw new Error("unused"); } }, probes: new Map([[node, probe]]), wake() {} });
   const text = `Round 2 of at most 5. ${"why ".repeat(10_000)}end`;
   assert.ok(text.length > textLimits.prompt);
 
   assert.equal(await inbox(registry.threads.thread(thread.id)!, { id: "r-1", text, sender: "review" }), "delivered");
-  assert.deepEqual(sent, [{ kind: "send-claude", session, text, requestId: "r-1", harness: "fake-acp" }]);
+  assert.deepEqual(sent, [{ kind: "send-worker", session, text, requestId: "r-1", harness: "fake-acp" }]);
   assert.equal(promptSenders(registry, thread.id)(cut(text, textLimits.prompt)), "review", "the bridge's log shows the text cut to its limit");
   // The bridge reports the whole text's hash when the turn starts.
   const turn = (sequence: number, on: string) => registry.threads.reportSession(node, { sequence, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.turn-started", session: on, promptSha256: textSha256(text) } });

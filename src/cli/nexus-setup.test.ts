@@ -67,34 +67,41 @@ test("setup sync reads the same files of the four built-in harnesses as before t
   ].join("\n")), help);
 });
 
-test("setup sync's help lists every file it reads, and a solo install syncs files, bundles and --claude-prefix under operator", async (t) => {
+test("setup sync's help lists every file it reads, and a solo install syncs files, bundles and --prompt-prefix under operator", async (t) => {
   const s = await setup(t);
   const help = (await s.nexus(["setup", "sync", "--help"])).stdout;
   for (const file of setupFiles) assert.ok(help.includes(`~/${file.path}`), file.path);
-  assert.ok(help.includes("--claude-prefix"), help);
+  assert.ok(help.includes("--prompt-prefix"), help);
 
   assert.equal((await s.nexus(["setup", "show"])).stdout, "operator has no setup stored. Run nexus setup sync on their own machine\n");
   await put(s.home, ".claude/CLAUDE.md", "solo\n");
   await put(s.home, ".claude/skills/teach/SKILL.md", "teach\n");
   await put(s.home, ".agents/skills/grill/SKILL.md", "grill\n");
 
-  const synced = await s.nexus(["setup", "sync", "--claude-prefix", "/work-mode"]);
+  const synced = await s.nexus(["setup", "sync", "--prompt-prefix", "claude-code=/work-mode"]);
   assert.equal(synced.code, 0, synced.stderr);
-  assert.match(synced.stdout, /The setup of operator, which each of their pylons gets from its start:\nClaude first-prompt prefix: \/work-mode\n/);
+  assert.match(synced.stdout, /The setup of operator, which each of their pylons gets from its start:\nFirst-prompt prefix of claude-code workers: \/work-mode\n/);
   assert.ok(synced.stdout.includes("~/.claude/CLAUDE.md"), synced.stdout);
   assert.ok(synced.stdout.includes("  skill teach\n  codex skill grill\n"), synced.stdout);
   assert.deepEqual((await s.json(["setup", "show"])).bundle.skills, { "claude-code": ["teach"], codex: ["grill"] });
 
-  // Re-running setup sync without --claude-prefix preserves the stored prefix.
+  // Re-running setup sync without --prompt-prefix preserves the stored prefix.
   const resynced = await s.nexus(["setup", "sync"]);
   assert.equal(resynced.code, 0, resynced.stderr);
-  assert.equal((await s.json(["setup", "show"])).claudePromptPrefix, "/work-mode");
+  assert.deepEqual((await s.json(["setup", "show"])).promptPrefix, { "claude-code": "/work-mode" });
 
-  // Passing --claude-prefix "" clears the prefix while keeping the rest of the setup.
-  const cleared = await s.nexus(["setup", "sync", "--claude-prefix", ""]);
+  // Each harness takes its own prefix, and the ones given replace those stored. A prefix names its harness.
+  assert.equal((await s.nexus(["setup", "sync", "--prompt-prefix", "pi=/plan", "--prompt-prefix", "codex=/go"])).code, 0);
+  assert.deepEqual((await s.json(["setup", "show"])).promptPrefix, { pi: "/plan", codex: "/go" });
+  const bare = await s.nexus(["setup", "sync", "--prompt-prefix", "/work-mode"]);
+  assert.equal(bare.code, 64);
+  assert.match(bare.stderr, /--prompt-prefix: expected HARNESS=PREFIX, such as claude-code=\/work-mode/);
+
+  // Passing --prompt-prefix "" clears the prefix while keeping the rest of the setup.
+  const cleared = await s.nexus(["setup", "sync", "--prompt-prefix", ""]);
   assert.equal(cleared.code, 0, cleared.stderr);
   const after = await s.json(["setup", "show"]);
-  assert.equal("claudePromptPrefix" in after, false);
+  assert.equal("promptPrefix" in after, false);
   assert.deepEqual(after.files.map((f: { path: string }) => f.path), [".claude/CLAUDE.md"]);
 });
 

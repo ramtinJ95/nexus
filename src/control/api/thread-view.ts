@@ -93,13 +93,13 @@ export function threadViews(registry: Registry, agents: ThreadAgents, options: {
     const state = pylonState(t);
     const previews = registry.threads.previews(t.pylonId);
     const watch = registry.prWatches.prWatch(t.id);
-    const { claudeWorker, agent } = agents[registry.threads.agent(t).kind].detail(t);
+    const { worker, agent } = agents[registry.threads.agent(t).kind].detail(t);
     const review = registry.reviews.review(t.id);
     const questions = registry.questions.questions(t.id);
     const now = Date.now();
     const d: Omit<ServerDetail, "said"> = {
       thread: t,
-      ...claudeWorker === undefined ? {} : { claudeWorker, resume: registry.threads.claudeResume(t.id) },
+      ...worker === undefined ? {} : { worker, resume: registry.threads.claudeResume(t.id) },
       attention: registry.threads.attention(t.id), seenAt: t.seenAt, lastReplyAt: t.lastReplyAt,
       noChange: noChangeOf(registry, t.id),
       desired: desiredPhase(t, now),

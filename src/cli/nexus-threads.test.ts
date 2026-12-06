@@ -17,8 +17,8 @@ import type { QueuedThread, ThreadRow } from "../contract/threads.ts";
 import type { Thread } from "../control/thread-store.ts";
 import { claudeWorkerAt, testPylon, testThread } from "../test-support/registry-kit.ts";
 import type { ProjectId } from "../ids.ts";
-import type { InterruptClaudeOutcome } from "../protocol/commands.ts";
-import { transcriptStart, type ClaudeEntry } from "../control/claude-transcript.ts";
+import type { InterruptWorkerOutcome } from "../protocol/commands.ts";
+import { transcriptStart, type WorkerEntry } from "../control/claude-transcript.ts";
 import { stoppedPylon, tempDir, testCapacity, testObservation } from "../test-support/kit.ts";
 import { CliError } from "./transport.ts";
 import type { Api } from "./kit.ts";
@@ -168,13 +168,13 @@ test("show exposes the registry's failed worker and its selected model", async (
   const message = "Claude launch did not complete: agent executable missing";
   claudeWorkerAt(s.registry, thread.id, "failed", { message });
   const detail = await s.json(["show", thread.id]);
-  assert.deepEqual(detail.claudeWorker, { harness: "claude-code", state: "failed", model: "claude-sonnet-5-5", session: "launch", message });
+  assert.deepEqual(detail.worker, { harness: "claude-code", state: "failed", model: "claude-sonnet-5-5", session: "launch", message });
   assert.equal(detail.attention, "failed");
   assert.deepEqual(detail.sessions, []);
   const text = (await s.nexus(["show", thread.id])).stdout;
   assert.match(text, /Claude worker: failed, model claude-sonnet-5-5/);
   assert.ok(text.includes(message));
-  assert.equal(s.registry.threads.events().filter((e) => e.kind === "thread.failed").at(-1)?.payload.message, detail.claudeWorker.message);
+  assert.equal(s.registry.threads.events().filter((e) => e.kind === "thread.failed").at(-1)?.payload.message, detail.worker.message);
   assert.equal((await s.nexus(["start", "--project", "acme", "--title", "no worker", "--model", "x"])).code, 64);
 });
 
@@ -265,9 +265,9 @@ test("wake says why its pylon does not wake when the planner holds the wake, rea
 test("show --json names the session a started Claude worker runs, so a client can tell it from other Claude sessions", async (t) => {
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
-  assert.equal((await s.json(["show", thread.id])).claudeWorker.session, null);
+  assert.equal((await s.json(["show", thread.id])).worker.session, null);
   claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
-  assert.equal((await s.json(["show", thread.id])).claudeWorker.session, "s1");
+  assert.equal((await s.json(["show", thread.id])).worker.session, "s1");
 });
 
 test("threads and show say a Claude worker is working while its session's turn runs", async (t) => {
@@ -290,7 +290,7 @@ test("threads, show and conversation say a Claude worker stopped on its usage li
   claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
   const resetsAt = Date.now() + 3_600_000;
   const until = `${new Date(resetsAt).toISOString().slice(11, 16)} UTC`;
-  const entries: ClaudeEntry[] = [{ kind: "notice", at: 1, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }];
+  const entries: WorkerEntry[] = [{ kind: "notice", at: 1, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }];
   s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt: Date.now() });
   assert.match((await s.nexus(["threads"])).stdout, new RegExp(`^${thread.id} +active +limited +stopped on its usage limit until ${until}`, "m"));
   const shown = (await s.nexus(["show", thread.id])).stdout;
@@ -323,7 +323,7 @@ test("conversation prints a Claude worker's transcript, and send types into its 
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--claude", "count the lines"]);
   claudeWorkerAt(s.registry, thread.id, "started", { session: "s1" });
-  const entries: ClaudeEntry[] = [
+  const entries: WorkerEntry[] = [
     { kind: "prompt", at: 1, text: "Count the lines\nof hello.py", from: "person", images: [{ offset: 0, bytes: 900, sha256: "a".repeat(64), index: 0 }] },
     { kind: "tool", at: 2, id: "t1", name: "Bash", input: { command: "wc -l hello.py" } },
     { kind: "result", at: 3, toolUseId: "t1", output: "1 hello.py", isError: false },
@@ -343,7 +343,7 @@ test("conversation prints a Claude worker's transcript, and send types into its 
   const readAt = Date.now();
   s.registry.threads.appendClaudeRead(thread.id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 9 }, reset: false, readAt });
 
-  assert.deepEqual(await s.json(["conversation", thread.id]), { kind: "claude", session: "s1", entries, dropped: 0, readAt, working: false, usageLimit: null }, "--json prints the API's reply");
+  assert.deepEqual(await s.json(["conversation", thread.id]), { kind: "worker", session: "s1", entries, dropped: 0, readAt, working: false, usageLimit: null }, "--json prints the API's reply");
   const transcript = [
     "> Count the lines\n> of hello.py\n> [image]",
     '[tool] Bash {"command":"wc -l hello.py"} (ok)',
@@ -363,16 +363,16 @@ test("conversation prints a Claude worker's transcript, and send types into its 
   let refusals = 2;
   s.probeAnswers(async () => {
     if (refusals-- > 0) throw Object.assign(new Error("rj-firebat: pylon-x is stopped, not running"), { code: "not-running" });
-    return { kind: "send-claude", outcome: "queued", terminal: "t1", resumed: true };
+    return { kind: "send-worker", outcome: "queued", terminal: "t1", resumed: true };
   });
   s.commands.length = 0;
   const queued = await s.nexus(["send", thread.id, "and", "then", '"deploy"', "--request-id", "msg:fixed"]);
   assert.equal(queued.code, 0, queued.stderr);
   assert.equal(queued.stdout, `Queued for Claude in ${thread.id}, which takes it at its next step. Its session was resumed to take it.\n`);
-  assert.deepEqual(s.commands, Array(3).fill({ kind: "send-claude", session: "s1", text: 'and then "deploy"', requestId: "msg:fixed", model: "claude-opus-5-5" }), "a paused pylon is woken and asked again until it runs");
-  assert.deepEqual(await s.json(["send", thread.id, "and", "then", '"deploy"', "--request-id", "msg:fixed"]), { claude: { session: "s1", outcome: "queued", resumed: true } });
+  assert.deepEqual(s.commands, Array(3).fill({ kind: "send-worker", session: "s1", text: 'and then "deploy"', requestId: "msg:fixed", model: "claude-opus-5-5" }), "a paused pylon is woken and asked again until it runs");
+  assert.deepEqual(await s.json(["send", thread.id, "and", "then", '"deploy"', "--request-id", "msg:fixed"]), { worker: { session: "s1", outcome: "queued", resumed: true } });
   assert.equal(s.commands.length, 3, "a resend under the same request ID is not typed again");
-  s.probeAnswers(async () => ({ kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false }));
+  s.probeAnswers(async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }));
   assert.equal((await s.nexus(["send", thread.id, "go", "--steer"])).stdout, `Sent to Claude in ${thread.id}.\n`);
   assert.deepEqual(s.fake.calls.filter(([call]) => call === "send"), [], "the harness is sent nothing");
   assert.match((await s.nexus(["send", "--help"])).stdout, /typed into the Claude worker's session/);
@@ -381,25 +381,25 @@ test("conversation prints a Claude worker's transcript, and send types into its 
 test("send to a Claude worker that waits at a prompt in its terminal fails at once with exit code 5, and is typed once", { timeout: 60_000 }, async (t) => {
   const s = await setup(t);
   const { thread } = await claudeWatched(t, s);
-  s.probeAnswers(async () => ({ kind: "send-claude", outcome: "blocked", terminal: "t1", resumed: false }));
+  s.probeAnswers(async () => ({ kind: "send-worker", outcome: "blocked", terminal: "t1", resumed: false }));
   s.commands.length = 0;
   const blocked = await s.nexus(["send", thread.id, "deploy", "--json"]);
   assert.equal(blocked.code, 5, blocked.stderr);
   const reported = JSON.parse(blocked.stderr);
   assert.match(reported.error, /^Claude waits at a prompt in its terminal, so nothing was typed/);
   assert.deepEqual([reported.kind, reported.status, reported.code], ["conflict", 409, "blocked"]);
-  assert.equal(s.commands.filter((c) => c.kind === "send-claude").length, 1);
+  assert.equal(s.commands.filter((c) => c.kind === "send-worker").length, 1);
 });
 
 test("abort interrupts a Claude worker's turn with Esc in its terminal, and fails with exit code 5 when Claude was not working", async (t) => {
   const s = await setup(t);
   const { thread } = await claudeWatched(t, s);
-  let outcome: InterruptClaudeOutcome = "interrupted";
-  s.probeAnswers(async (command) => command.kind === "interrupt-claude" ? { kind: "interrupt-claude", outcome } : assert.fail(`unexpected ${command.kind}`));
+  let outcome: InterruptWorkerOutcome = "interrupted";
+  s.probeAnswers(async (command) => command.kind === "interrupt-worker" ? { kind: "interrupt-worker", outcome } : assert.fail(`unexpected ${command.kind}`));
   s.commands.length = 0;
   const done = await s.nexus(["abort", thread.id]);
   assert.equal(done.code, 0, done.stderr);
-  assert.deepEqual(s.commands, [{ kind: "interrupt-claude", session: "s1" }]);
+  assert.deepEqual(s.commands, [{ kind: "interrupt-worker", session: "s1" }]);
   assert.deepEqual(s.fake.calls.filter(([call]) => call === "abort"), [], "the harness aborts nothing");
   outcome = "blocked";
   const refused = await s.nexus(["abort", thread.id]);
@@ -463,7 +463,7 @@ test("start --after queues a thread in one request, and threads, show, start-que
   assert.deepEqual(s.fake.calls.filter((c) => c[0] === "send"), [], "the first message waits for the start");
 
   const later: QueuedThread = await s.json(["start", "--project", "acme", "--title", "Later", "--claude", "Do it", "--after", id]);
-  assert.deepEqual([later.worker, later.model, later.prompt], ["claude", "claude-opus-5-5", "Do it"]);
+  assert.deepEqual([later.worker, later.model, later.prompt], ["worker", "claude-opus-5-5", "Do it"]);
   assert.deepEqual(later.waits, [{ thread: id, state: "waiting", why: "is queued" }]);
   assert.equal((await s.nexus(["start", "--project", "acme", "--title", "x", "--after", "th-nope"])).code, 4);
   assert.equal((await s.nexus(["start", "--project", "acme", "--title", "x", "--after", ","])).code, 64);
@@ -532,7 +532,7 @@ test("send to a Claude worker whose message meets an unreachable control plane f
   const s = await setup(t);
   const sends: string[] = [];
   const dropping = createHttpServer(withHealth((req, res) => {
-    if (req.method === "GET") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ thread: { status: "active" }, claudeWorker: {} }));
+    if (req.method === "GET") return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ thread: { status: "active" }, worker: {} }));
     sends.push(req.url!);
     req.socket.destroy();
   }));
@@ -590,7 +590,7 @@ test("send, start and item add take a message from stdin or a file as written, a
   await s.nexus(["project", "edit", "acme", "--pipeline", "approve"]);
   const item = await s.json(["item", "add", "--project", "acme", "--message-file", file]);
   const prompted = await s.json(["item", "add", "--project", "acme", "--claude-file", "-"], undefined, async (args, overrides) => s.nexus(args, overrides, "--force is broken"));
-  assert.deepEqual([item.brief, prompted.brief, prompted.worker], [awkward.slice(0, -1), "--force is broken", "claude"]);
+  assert.deepEqual([item.brief, prompted.brief, prompted.worker], [awkward.slice(0, -1), "--force is broken", "worker"]);
 });
 
 test("show reads only a refusal coded queued as a queued thread, and passes any other 409 on", async () => {

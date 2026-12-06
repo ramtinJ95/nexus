@@ -24,6 +24,7 @@ import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
 import { pylonAgentsOnly, solo, type People } from "./people.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
 import type { BundleDelivery, FrozenBundle, FrozenSetup, SetupStore } from "./setups.ts";
+import type { PromptPrefixes } from "../contract/setup.ts";
 
 type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles" | "roles">;
 
@@ -67,9 +68,13 @@ export function checkAgent(agent: string | undefined, known: HarnessDefinitions,
 /** Whether a start's worker, if it has one, is Claude Code, whose model, effort and first-prompt prefix are the owner's Claude settings. */
 const claudeCode = (request: Pick<StartRequest, "agent">) => (request.agent ?? "claude-code") === "claude-code";
 
-/** Puts the owner's configured Claude first-prompt prefix in front unless none is set, the thread is a reviewer or another agent's worker, or the prompt already starts with it. */
+/** The owner's first-prompt prefix for the harness of a start's worker, or null when the start has no worker prompt or the owner set none for it. */
+export const prefixFor = (prefixes: PromptPrefixes | null | undefined, request: Pick<StartRequest, "agent" | "claude">): string | null =>
+  request.claude === undefined ? null : prefixes?.[request.agent ?? "claude-code"] ?? null;
+
+/** Puts the owner's first-prompt prefix for the worker's harness in front unless none is set, the thread is a reviewer, or the prompt already starts with it. */
 export function claudePromptOf({ request, role }: Pick<Start, "request" | "role">, prefix: string | null): string | undefined {
-  if (request.claude === undefined || !claudeCode(request) || prefix === null || role === "reviewer") return request.claude;
+  if (request.claude === undefined || prefix === null || role === "reviewer") return request.claude;
   const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^${escaped}(?:\\s|$)`).test(request.claude) ? request.claude : `${prefix} ${request.claude}`;
 }
@@ -284,7 +289,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
     const ownerSetup = ownerLogins?.setup ?? (setups === undefined ? null : await setups.frozen(owner));
-    const prefix = ownerSetup?.claudePromptPrefix ?? null;
+    const prefix = prefixFor(ownerSetup?.promptPrefix, request);
     // Re-check synchronously after reading logins/setup so a project removal or edit during the await is observed before
     // placing the pylon and reserving the project.
     const project = checkStart(registry, start, people, models, prefix, nexusAgentOff);

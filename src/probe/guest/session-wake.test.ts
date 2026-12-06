@@ -179,7 +179,7 @@ async function launched(p: ReturnType<typeof pylon>): Promise<string> {
   return openSession(p.guest, { harness: "claude-code", title: "Fix the login page", cwd: "/home/user/workspace/repo", resume: worker });
 }
 
-/** A pause, then a wake whose relaunch a message reaches at once, through the probe's lock as a send-claude command takes it. */
+/** A pause, then a wake whose relaunch a message reaches at once, through the probe's lock as a send-worker command takes it. */
 async function wakeWithMessage(p: ReturnType<typeof pylon>, text: string) {
   await recordBeforePause(p.guest, quiet);
   p.pause();

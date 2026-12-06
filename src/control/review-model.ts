@@ -238,7 +238,7 @@ export interface Talk<O extends Outbox = Outbox> { expect: string; asked: string
  * did not start in time, for `why`, which holds the landing for the person.
  */
 export type SecondReviewer =
-  | ({ kind: "claude"; rule: string; thread: ThreadId; model: string; failing?: ModelFailure } & Talk)
+  | ({ kind: "worker"; rule: string; thread: ThreadId; model: string; failing?: ModelFailure } & Talk)
   | { kind: "starting"; rule: string; model: string; since: number; tried: number | null; why: string | null; behind?: Behind }
   | { kind: "none"; rule: string; why: string };
 /** Whether the review has a second reviewer whose verdict each round it reviews needs. */
@@ -287,7 +287,7 @@ export interface Review extends Talk<Outbox & { to: "builder" | "reviewer" }> {
    * A harness reviewer's verdict comes from the control plane's agent loop. A Claude reviewer's is read from its
    * transcript in its pylon, where code it runs could write, so its approval never lands without the person.
    */
-  reviewerKind: "harness" | "claude";
+  reviewerKind: "harness" | "worker";
   /** The harness of a worker reviewer other than Claude Code, which a review recorded before reviewers could be any worker lacks. */
   reviewerHarness?: HarnessId;
   /** Absent when the project's rule gave the review no second reviewer. */
@@ -534,7 +534,7 @@ export function reviewThreads(r: Review): (readonly [ThreadId, ReviewPart])[] {
   const gate = gateRun(r.phase)?.thread ?? null;
   return [
     [r.builder, "builder"], [r.reviewer, "reviewer"],
-    ...r.second?.kind === "claude" ? [[r.second.thread, "second reviewer"] as const] : [],
+    ...r.second?.kind === "worker" ? [[r.second.thread, "second reviewer"] as const] : [],
     ...gate === null ? [] : [[gate, r.phase.kind === "verifying" ? "verify pylon" : "check thread"] as const],
     ...r.rounds.flatMap((round) => round.live?.kind === "ran" ? [[round.live.thread, "verify pylon"] as const] : []),
   ];

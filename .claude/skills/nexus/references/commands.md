@@ -27,7 +27,7 @@ Global flags work before or after any command name. Precedence per setting is Fl
 - `nexus threads [--project P] [--all] [--open] [--active] [--needs-me] [--limit N] [--queued]` — lists threads then queued threads (`--all` includes deleted/cancelled; `--open` active+idle; `--active` active only; `--needs-me` waiting on person).
 - `nexus show <thread>` (alias `nexus thread show <thread>`) — status, attention, pylon, sessions, previews, ports, PRs, review, questions, judgments, attach hint. Works for queued threads.
 - `nexus conversation <thread> [--last [N]]` — harness or Claude worker transcript (`--last` newest reply; `--last N` newest N printable entries).
-- `nexus watch <thread> [--interval MS] [--until-idle]` — streams transcript + polls state/ports (default 2000 ms). `--json` emits NDJSON (`reset`, `entry`, `claude-reset`, `claude-entry`, `state`, `live`, `error`).
+- `nexus watch <thread> [--interval MS] [--until-idle]` — streams transcript + polls state/ports (default 2000 ms). `--json` emits NDJSON (`reset`, `entry`, `worker-reset`, `worker-entry`, `state`, `live`, `error`).
 - `nexus files <thread> [path]` — lists a checkout directory (waking).
 - `nexus cat <thread> <path>` — writes raw file bytes to stdout (waking).
 - `nexus changes <thread> [--uncommitted | --turn]` — files changed since boot (`refs/nexus/base`), `HEAD`, or latest turn (`refs/nexus/turn`) (waking).
@@ -44,7 +44,7 @@ Global flags work before or after any command name. Precedence per setting is Fl
 
 ### Starting, Messaging & Lifecycle
 - `nexus start [--project P] [--title T] [--message M | --message-file PATH|- | --claude PROMPT | --claude-file PATH|- [--model ID]] [--node N|auto] [--branch B] [--commit C] [--cpus n] [--memory GiB] [--disk GiB] [--after THREAD[,THREAD...]] [--request-id ID] [--plan] [--watch [--interval MS]]`
-  - `--claude` runs `claude-opus-5-5` unless `--model` names another (Fable models are rejected). It puts the owner's first-prompt prefix, set with `nexus setup sync --claude-prefix`, in front of the prompt when one is set and the prompt does not already start with it.
+  - `--claude` runs `claude-opus-5-5` unless `--model` names another (Fable models are rejected). It puts the owner's first-prompt prefix, set for `claude-code` with `nexus setup sync --prompt-prefix claude-code=PREFIX`, in front of the prompt when one is set and the prompt does not already start with it.
   - `--plan` creates a harness planning thread (pair with `--message`, standalone without `--claude` or `--after`).
   - `--after` queues start until predecessors' PRs merge (standalone without `--watch`).
   - `--request-id` makes retries idempotent.

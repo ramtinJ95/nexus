@@ -5,10 +5,10 @@ import type { EntryRecord, LiveState } from "@earendil-works/pi-durable";
 import { CliError, UsageError } from "../transport.ts";
 import { type Api, type Follow, type Command, type Io, type Result, type Values, str, request, int, clip, reconnectMs, untilConsumerGone, when } from "../kit.ts";
 import { transient } from "../config.ts";
-import { agentView, threadRoutes, type ClaudeEntry, type ListeningPort, type ThreadDetail } from "../../contract/threads.ts";
-import { claudeFrames, maxEntries, queuedOf, streamRoutes, type ClaudeFrame, type ViewFrame } from "../../contract/streams.ts";
+import { agentView, threadRoutes, type WorkerEntry, type ListeningPort, type ThreadDetail } from "../../contract/threads.ts";
+import { workerFrames, maxEntries, queuedOf, streamRoutes, type WorkerFrame, type ViewFrame } from "../../contract/streams.ts";
 import { callOf } from "../../contract/route.ts";
-import type { RenderedClaudeEntry, RenderedEntry, RunLiveEvent, ThreadStateEvent, WatchEvent } from "../../contract/watch.ts";
+import type { RenderedWorkerEntry, RenderedEntry, RunLiveEvent, ThreadStateEvent, WatchEvent } from "../../contract/watch.ts";
 import { entryText, type View, queuedTexts, busy, conversationText, claudeEntryText, claudeText } from "../conversation-text.ts";
 import { workerNames } from "../../protocol/harnesses.ts";
 
@@ -20,7 +20,7 @@ function stateOf(d: ThreadDetail, working: boolean, queued: number): ThreadState
   };
 }
 
-type Transcript = Omit<ClaudeFrame, "reset">;
+type Transcript = Omit<WorkerFrame, "reset">;
 
 function claudeLiveOf(id: string, c: Transcript): RunLiveEvent {
   const lastTurn = c.entries.findLastIndex((e) => e.kind === "turn");
@@ -61,10 +61,10 @@ interface Until { since: Since | null; from: string | null }
 function stopped(d: ThreadDetail, since: Since): Ending | null {
   const status = d.thread.status;
   if (status === "archived" || status === "deleted") return { outcome: "failed", text: `The thread was ${status} before its run replied` };
-  if (d.attention === "failed") return { outcome: "failed", text: `It failed: ${(d.pylon.failed ?? d.claudeWorker?.message ?? "no reason given").split("\n")[0]}` };
+  if (d.attention === "failed") return { outcome: "failed", text: `It failed: ${(d.pylon.failed ?? d.worker?.message ?? "no reason given").split("\n")[0]}` };
   const asked = d.questions.some((q) => q.answer === null && q.withdrawn === undefined && !since.questions.some((old) => old.id === q.id));
   if (asked) return { outcome: "waiting", text: `It asks you a question, which \`nexus show ${d.thread.id}\` shows` };
-  if (d.claudeWorker !== undefined && d.thread.sessionWaiting === true) return { outcome: "waiting", text: `Claude waits for your input in its terminal${d.thread.sessionWaitingMessage === undefined ? "" : `: ${d.thread.sessionWaitingMessage}`}` };
+  if (d.worker !== undefined && d.thread.sessionWaiting === true) return { outcome: "waiting", text: `Claude waits for your input in its terminal${d.thread.sessionWaitingMessage === undefined ? "" : `: ${d.thread.sessionWaitingMessage}`}` };
   const parked = d.agent?.parkedTasks ?? 0;
   if (parked > 0) return { outcome: "parked", text: `${parked} parked tasks hold the run, which \`nexus retry ${d.thread.id}\` retries` };
   return null;
@@ -127,7 +127,7 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   let streamed: View | null = null;
   let transcript: Transcript | "none" | null = null;
   /** What of the transcript is printed, so each entry prints once across reconnects. */
-  const claudePrinted = claudeFrames();
+  const claudePrinted = workerFrames();
   /** The pull requests printed since the last whole print of the transcript, which Claude Code names again and again. */
   let pullRequests = new Set<string>();
   let textShown = false;
@@ -181,7 +181,7 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
     if (transcript === null) return null;
     if (transcript === "none") return { working: d.thread.sessionTurnRunning === true, live: { type: "live", thread: id, queued: [], tools: [], partial: null, retry: null } };
     const frame = claudePrinted(transcript);
-    const claudeRendered = (entry: ClaudeEntry): RenderedClaudeEntry => ({
+    const claudeRendered = (entry: WorkerEntry): RenderedWorkerEntry => ({
       entry, text: entry.kind === "result" && entry.isError ? `[tool error] ${clip(entry.output, 400)}` : claudeEntryText(entry, pullRequests),
     });
     if (frame?.reset === true) {
@@ -189,13 +189,13 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
       const all = frame.entries.map(claudeRendered);
       // A worker's first session replaces an empty transcript, which replaces nothing a person saw.
       const shownNow = transcriptShown ? all : backlogOf(all);
-      emit({ type: "claude-reset", thread: id, session: frame.session, dropped: frame.dropped, entries: all }, textShown ? `-- ${workerName(d)}'s transcript was replaced. It now reads:\n${joined(all)}` : joined(shownNow));
+      emit({ type: "worker-reset", thread: id, session: frame.session, dropped: frame.dropped, entries: all }, textShown ? `-- ${workerName(d)}'s transcript was replaced. It now reads:\n${joined(all)}` : joined(shownNow));
       textShown = shownNow.some((e) => e.text !== "");
     } else {
       for (const entry of frame?.entries ?? []) {
         const e = claudeRendered(entry);
         textShown ||= e.text !== "";
-        emit({ type: "claude-entry", thread: id, ...e }, e.text);
+        emit({ type: "worker-entry", thread: id, ...e }, e.text);
       }
     }
     transcriptShown = true;
@@ -205,7 +205,7 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   function print() {
     const d = latest?.detail;
     if (d === undefined || over) return;
-    const run = d.claudeWorker === undefined ? printConversation(d) : printTranscript(d);
+    const run = d.worker === undefined ? printConversation(d) : printTranscript(d);
     if (run !== null) {
       const state = stateOf(d, run.working, run.live.queued.length);
       const key = JSON.stringify(state);
@@ -281,7 +281,7 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   async function readThrough(d: ThreadDetail) {
     for (let reads = 0; reads < 3; reads++) {
       const read = agentView((await request(api, threadRoutes.conversation, { thread: id }))!);
-      if (read.kind !== "claude") {
+      if (read.kind !== "worker") {
         streamed = { entries: read.view.entries, docs: read.view.docs };
         printConversation(d);
         return;
@@ -301,7 +301,7 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   };
   /** Each connection's first frame is the whole transcript, and each later one adds entries. */
   const onTranscript = (data: unknown) => {
-    const { reset, ...frame } = data as ClaudeFrame;
+    const { reset, ...frame } = data as WorkerFrame;
     const entries = reset || transcript === null || transcript === "none" ? frame.entries : [...transcript.entries, ...frame.entries];
     // The server keeps the same newest maxEntries, and its `dropped` counts every entry before them.
     transcript = { ...frame, entries: entries.slice(-maxEntries) };
@@ -310,11 +310,11 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   const stop = new AbortController();
   /** A thread without a conversation, or a deleted one, refuses the stream, and never streams again. */
   async function stream() {
-    const claude = (await firstDetail.promise).claudeWorker !== undefined;
+    const claude = (await firstDetail.promise).worker !== undefined;
     for (let attempt = 0; !stop.signal.aborted; attempt++) {
       let first = true;
       try {
-        await follow(callOf(claude ? streamRoutes.claudeEvents : streamRoutes.threadEvents, { thread: id }).path, (data) => {
+        await follow(callOf(claude ? streamRoutes.workerEvents : streamRoutes.threadEvents, { thread: id }).path, (data) => {
           if (claude) onTranscript(data);
           else onView(data, first);
           first = false;
@@ -397,7 +397,7 @@ function lastOf<E>(entries: readonly E[], text: (e: E) => string, reply: (e: E) 
 const repliedIn = (entry: EntryRecord) => (entry.model ?? []).some((m) => m.role === "assistant" && m.content.some((part) => part.type === "text" && part.text !== ""));
 
 /** The short label of the thread's worker's definition, which a worker command naming no harness takes as Claude Code's. */
-const workerName = (d: Pick<ThreadDetail, "claudeWorker">) => workerNames(d.claudeWorker?.harness ?? "claude-code").short;
+const workerName = (d: Pick<ThreadDetail, "worker">) => workerNames(d.worker?.harness ?? "claude-code").short;
 
 export const watchCommands: Readonly<Record<string, Command>> = {
   conversation: {
@@ -414,11 +414,11 @@ export const watchCommands: Readonly<Record<string, Command>> = {
       if (last === 0) throw new UsageError("--last N must be above 0");
       const served = agentView((await request(api, threadRoutes.conversation, { thread: id! }))!);
       if (last === null) {
-        if (served.kind !== "claude") return { json: served.view, text: conversationText(served.view) };
+        if (served.kind !== "worker") return { json: served.view, text: conversationText(served.view) };
         // The conversation does not name its worker, so its text reads the thread's for the name.
         return { json: served.view, text: claudeText(served.view, workerName((await request(api, threadRoutes.show, { thread: id! }))!)) };
       }
-      if (served.kind === "claude") {
+      if (served.kind === "worker") {
         const pullRequests = new Set<string>();
         const picked = lastOf(served.view.entries, (e) => claudeEntryText(e, pullRequests), (e) => e.kind === "reply", last);
         return { json: { ...served.view, entries: picked.entries }, text: picked.text };

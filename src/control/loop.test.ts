@@ -3039,7 +3039,7 @@ test("a Claude launch a control plane restart cut off before it recorded a sessi
   const thread = seed(registry, {}, "hello");
   // An older control plane recorded a starting launch before its session.
   const raw = new DatabaseSync(path);
-  raw.prepare("UPDATE claude_workers SET state = 'starting' WHERE thread = ?").run(thread.id);
+  raw.prepare("UPDATE workers SET state = 'starting' WHERE thread = ?").run(thread.id);
   raw.close();
   const fake = fakeNode({ autoFinish: true });
   const sent: PylonCommand[] = [];
@@ -3205,7 +3205,7 @@ test("an ACP worker's fresh spawn carries no initialSession, and its launch send
   registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { claude: { prompt: "fix the bug", harness: "fake-acp" } });
   const fake = fakeNode({ autoFinish: true, initialLaunch: true, longPrompts: true });
   const commands: PylonCommand[] = [];
-  const probe: ProbeClient = { ...fake.probe, command: async (_, command) => { commands.push(command); return { kind: "send-claude", outcome: "sent", terminal: "/home/user/.nexus/workers/s.jsonl", resumed: true }; } };
+  const probe: ProbeClient = { ...fake.probe, command: async (_, command) => { commands.push(command); return { kind: "send-worker", outcome: "sent", terminal: "/home/user/.nexus/workers/s.jsonl", resumed: true }; } };
   const loop = run(t, registry, probe);
   await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
   await loop.wake(node);
@@ -3213,7 +3213,7 @@ test("an ACP worker's fresh spawn carries no initialSession, and its launch send
   assert.ok(spawn?.kind === "spawn");
   assert.equal(spawn.initialSession, undefined, "an initialSession is a prompted Claude launch");
   const { session } = registry.threads.claudeWorker(thread.id)!;
-  assert.deepEqual(commands, [{ kind: "send-claude", harness: "fake-acp", session, text: "fix the bug", requestId: `launch:${session}` }]);
+  assert.deepEqual(commands, [{ kind: "send-worker", harness: "fake-acp", session, text: "fix the bug", requestId: `launch:${session}` }]);
 });
 
 test("a probe without initialLaunch receives no initialSession on spawn", async (t) => {

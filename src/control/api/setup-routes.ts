@@ -4,11 +4,12 @@ import { operator, type People } from "../people.ts";
 import { bundleNotHeld, type SetupStore } from "../setups.ts";
 import { isBundleId, type Person } from "../../ids.ts";
 import {
-  maxBundleBodyChars, maxBundleFiles, maxBundleBytes, maxClaudePrefixChars, maxSetupBytes, maxSetupFiles, setupRoutes as routes,
-  type BundleFile, type BundleLeftOut, type BundleRef, type BundleSkills, type SetupBundle, type SetupKeyLeftOut, type SetupStored, type SetupSync, type SetupUpload,
+  maxBundleBodyChars, maxBundleFiles, maxBundleBytes, maxPromptPrefixChars, maxPromptPrefixes, maxSetupBytes, maxSetupFiles, setupRoutes as routes,
+  type BundleFile, type PromptPrefixes, type BundleLeftOut, type BundleRef, type BundleSkills, type SetupBundle, type SetupKeyLeftOut, type SetupStored, type SetupSync, type SetupUpload,
 } from "../../contract/setup.ts";
 import { bundleFaults, bundleIdOf, bundleSummary } from "../../setup-bundle.ts";
-import { claudePrefixFault, uploadFaults } from "../../setup-scrub.ts";
+import { promptPrefixFault, uploadFaults } from "../../setup-scrub.ts";
+import { harnessIdPattern } from "../../protocol/harnesses.ts";
 import { isStrictObject, ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { adminPolicy, ownPolicy, type Caller } from "./access.ts";
 
@@ -42,19 +43,20 @@ function bundleRefOf(value: unknown): BundleRef | null | undefined {
 }
 
 /**
- * A body that is `{"files": [{path, content}], "leftOut": [{path, key, why}], "bundle": {...} | null, "claudePromptPrefix"?: string | null}` and nothing else.
+ * A body that is `{"files": [{path, content}], "leftOut": [{path, key, why}], "bundle": {...} | null, "promptPrefix"?: {"<harness>": string} | null}` and nothing else.
  * A schema's refusal would quote a value, which may be a file's content.
  */
 function syncOf(body: unknown): SetupSync {
-  const { files, leftOut, bundle, claudePromptPrefix } = isStrictObject(body, ["files", "leftOut", "bundle"], ["claudePromptPrefix"]) ? body : {};
+  const { files, leftOut, bundle, promptPrefix } = isStrictObject(body, ["files", "leftOut", "bundle"], ["promptPrefix"]) ? body : {};
   const fileOk = (f: unknown): f is SetupUpload => isStrictObject(f, ["path", "content"]) && isText(f.path, 256) && isText(f.content, maxSetupBytes);
   const leftOk = (l: unknown): l is SetupKeyLeftOut => isStrictObject(l, ["path", "key", "why"]) && isText(l.path, 256) && isText(l.key, 256) && isText(l.why, 512);
   const ref = bundleRefOf(bundle);
-  const prefixOk = claudePromptPrefix === undefined || claudePromptPrefix === null || isText(claudePromptPrefix, maxClaudePrefixChars);
+  const prefixOk = promptPrefix === undefined || promptPrefix === null || (typeof promptPrefix === "object" && !Array.isArray(promptPrefix)
+    && Object.keys(promptPrefix).length <= maxPromptPrefixes && Object.entries(promptPrefix).every(([harness, prefix]) => harnessIdPattern.test(harness) && isText(prefix, maxPromptPrefixChars)));
   if (!Array.isArray(files) || !files.every(fileOk) || !Array.isArray(leftOut) || leftOut.length > 64 || !leftOut.every(leftOk) || ref === undefined || !prefixOk) {
-    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": {"<harness>": [string, ...], ...}, "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "claudePromptPrefix"?: string or null} and nothing else');
+    throw new HttpError(400, 'the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": {"<harness>": [string, ...], ...}, "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "promptPrefix"?: {"<harness>": string, ...} or null} and nothing else');
   }
-  return { files, leftOut, bundle: ref, ...claudePromptPrefix === undefined ? {} : { claudePromptPrefix: claudePromptPrefix as string | null } };
+  return { files, leftOut, bundle: ref, ...promptPrefix === undefined ? {} : { promptPrefix: promptPrefix as PromptPrefixes | null } };
 }
 
 function bundleOf(body: unknown): SetupBundle {
@@ -73,11 +75,11 @@ function checked(sync: SetupSync): SetupSync {
   if (sync.files.length > maxSetupFiles) throw new HttpError(400, `the setup was not stored: a pylon is given at most ${maxSetupFiles} files, and it has ${sync.files.length}`);
   const paths = sync.files.map((f) => f.path);
   const twice = paths.filter((path, i) => paths.indexOf(path) !== i);
-  const prefixFault = typeof sync.claudePromptPrefix === "string" ? claudePrefixFault(sync.claudePromptPrefix) : null;
+  const prefixFaults = Object.entries(sync.promptPrefix ?? {}).flatMap(([harness, prefix]) => { const fault = promptPrefixFault(prefix); return fault === null ? [] : [`${harness}: ${fault}`]; });
   const faults = [
     ...twice.map((path) => `${path} is given twice`),
     ...uploadFaults(sync.files),
-    ...prefixFault === null ? [] : [prefixFault],
+    ...prefixFaults,
   ];
   if (faults.length > 0) throw new HttpError(400, `the setup was not stored: ${faults.join("; ")}`);
   return sync;

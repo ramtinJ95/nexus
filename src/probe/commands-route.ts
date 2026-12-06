@@ -1,4 +1,4 @@
-/** The probe's pylon commands: each kind's policy around runCommand, and the record of Claude sends that a send-claude-outcome reads. */
+/** The probe's pylon commands: each kind's policy around runCommand, and the record of Claude sends that a send-worker-outcome reads. */
 import type { PylonId } from "../ids.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import { claudeSessionLock } from "./guest/session-wake.ts";
@@ -20,7 +20,7 @@ export function createCommands(deps: ProbeDeps, publishSnapshot: () => void): (p
     void sending.catch(() => undefined).then(() => setTimeout(() => { if (sendsById.get(key) === sending) sendsById.delete(key); }, claudeSendMemoryMs).unref());
   }
   const sends: ClaudeSends = {
-    held: (pylonId, requestId) => sendsById.get(`${pylonId} ${requestId}`) as Promise<Extract<CommandResult, { kind: "send-claude" }>> | undefined,
+    held: (pylonId, requestId) => sendsById.get(`${pylonId} ${requestId}`) as Promise<Extract<CommandResult, { kind: "send-worker" }>> | undefined,
   };
 
   return async (pylonId, command) => {

@@ -21,7 +21,7 @@ import type { ConversationId, DocumentObserver, LiveState, TaskId } from "@earen
 import type { JobId, LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { NodeObservation, ServiceFact } from "../protocol/observations.ts";
 import type { TemplateRecord } from "./templates.ts";
-import { parseRecord, transcriptStart, type ClaudeEntry } from "./claude-transcript.ts";
+import { parseRecord, transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import { maxEntries } from "../contract/streams.ts";
 import { runningPylon, stoppedPylon, tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 import type { WaitingAsk } from "./questions.ts";
@@ -142,7 +142,7 @@ test("a Claude message recorded before senders were reads as unknown, and only i
 
   const fresh = seeded(t, tempDb());
   assert.equal(promptSenders(fresh, threadId)(review), null, "on a thread whose every send is recorded, an unrecorded prompt is the person's");
-  await typeIntoClaude(fresh, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false }), "review");
+  await typeIntoClaude(fresh, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
   assert.equal(promptSenders(fresh, threadId)(review), "review");
 });
 
@@ -159,23 +159,23 @@ test("a fresh registry's worker runs Claude Code, and every worker from before t
   claudeWorkerAt(registry, failed.id, "failed", { session: "s2", message: "it stalled" });
   registry.close();
   rewindTo(path, versionBefore(/ADD COLUMN harness\b/));
-  const rows = () => {
+  const rows = (table: string) => {
     const db = new DatabaseSync(path);
-    try { return db.prepare("SELECT * FROM claude_workers ORDER BY thread").all().map((row) => ({ ...row })); } finally { db.close(); }
+    try { return db.prepare(`SELECT * FROM ${table} ORDER BY thread`).all().map((row) => ({ ...row })); } finally { db.close(); }
   };
-  const before = rows();
+  const before = rows("claude_workers");
   assert.equal(before.length, 2);
   assert.ok(before.every((row) => !("harness" in row)), "the rewound registry has no harness column");
   const upgraded = openRegistry(path);
   assert.deepEqual([...upgraded.threads.claudeWorkersOf([threadId, failed.id]).values()].map((w) => w.harness), ["claude-code", "claude-code"]);
   upgraded.close();
-  assert.deepEqual(rows(), before.map((row) => ({ ...row, harness: "claude-code" })));
+  assert.deepEqual(rows("workers"), before.map((row) => ({ ...row, harness: "claude-code" })));
 });
 
 test("a long message Nexus typed, which Claude recorded as a paste, is still Nexus's", async (t) => {
   const registry = seeded(t, tempDb());
   const review = `${senders.review.prefix}\n${"Review pull request #7, every file of it.\n".repeat(100).trim()}`;
-  await typeIntoClaude(registry, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false }), "review");
+  await typeIntoClaude(registry, threadId, "s1", null, "rv-1:1", review, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
   const record = JSON.stringify({ type: "user", timestamp: "2026-11-10T12:00:00.000Z", origin: { kind: "human" }, message: { role: "user", content: `\n\n<pasted_content id="cbe0">\n${review}\n</pasted_content id="cbe0">\n` } });
   const [entry] = parseRecord(record);
   assert.equal(entry?.kind === "prompt" && promptSenders(registry, threadId)(entry.text), "review");
@@ -763,7 +763,7 @@ test("a prompt submitted in any of the pylon's Claudes is the person's at its ho
   });
   const human = () => registry.threads.thread(threadId)!.lastHumanActivityAt;
   const feedback = `${senders["pr-watch"].prefix} CI failed`;
-  await typeIntoClaude(registry, threadId, "s1", null, "pr-1", feedback, async () => ({ kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false }), "pr-watch");
+  await typeIntoClaude(registry, threadId, "s1", null, "pr-1", feedback, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "pr-watch");
   started("s1", 5_000, "Fix the checkout");
   assert.equal(human(), thread.lastHumanActivityAt, "the worker's launch prompt is Nexus's");
   started("s1", 6_000, feedback);
@@ -791,7 +791,7 @@ test("a worker launched with a pointer to its first prompt's file, as one too lo
 test("a long message Nexus typed is still Nexus's when Claude hands its hook the message as a paste", async (t) => {
   const registry = seeded(t, tempDb(), undefined, "Fix the checkout");
   const findings = `${senders.review.prefix} ${"finding ".repeat(600)}`;
-  await typeIntoClaude(registry, threadId, "s1", null, "rv-1:1", findings, async () => ({ kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false }), "review");
+  await typeIntoClaude(registry, threadId, "s1", null, "rv-1:1", findings, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "review");
   const { promptSha256 } = hookReport("session.turn-started", { prompt: `\n\n<pasted_content id="7">\n${findings}\n</pasted_content id="7">\n` });
   registry.threads.reportSession(node, { sequence: 1, pylon: pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "s1", at: 5_000, promptSha256 } });
   assert.equal(registry.threads.thread(threadId)!.lastHumanActivityAt, thread.lastHumanActivityAt);
@@ -1391,13 +1391,13 @@ test("only the stalled worker's launch session restores normal reply and seen at
   assert.equal(registry.threads.events("0", { kinds: ["thread.failed"] })[0]!.payload.message, "Choose the text style");
 });
 
-const reply = (n: number): ClaudeEntry => ({ kind: "reply", at: n, text: `reply ${n}` });
+const reply = (n: number): WorkerEntry => ({ kind: "reply", at: n, text: `reply ${n}` });
 const cursorAt = (offset: number, skipping = false) => offset === 0 ? transcriptStart : { offset, skipping, before: `hash at ${offset}` };
 
 test("a Claude worker's transcript survives reopening, keeps its newest entries, and starts over for a new session or a replaced file", (t) => {
   const path = tempDb();
   const first = seed(openRegistry(path));
-  const read = (from: number, entries: ClaudeEntry[], to: number, extra: { session?: string; reset?: boolean; readAt?: number; skipping?: boolean } = {}) => ({
+  const read = (from: number, entries: WorkerEntry[], to: number, extra: { session?: string; reset?: boolean; readAt?: number; skipping?: boolean } = {}) => ({
     session: extra.session ?? "s1", from: cursorAt(from), entries, cursor: cursorAt(to, extra.skipping), reset: extra.reset ?? false, readAt: extra.readAt ?? to,
   });
   assert.equal(first.threads.appendClaudeRead(threadId, read(0, [reply(0), reply(1)], 100)), true);
@@ -1429,7 +1429,7 @@ test("a Claude worker's transcript survives reopening, keeps its newest entries,
 
 test("a finished disk delete restarts the transcript, keeping its entries for the new file, and clears that pylon's failure, once", (t) => {
   const registry = seeded(t, tempDb());
-  const read = (from: number, entries: ClaudeEntry[], to: number, reset = false) => ({ session: "s1", from: cursorAt(from), entries, cursor: cursorAt(to), reset, readAt: to });
+  const read = (from: number, entries: WorkerEntry[], to: number, reset = false) => ({ session: "s1", from: cursorAt(from), entries, cursor: cursorAt(to), reset, readAt: to });
   assert.equal(registry.threads.appendClaudeRead(threadId, read(0, [reply(0), reply(1)], 100)), true);
   registry.threads.savePylon({ ...registry.threads.pylon(pylonId)!, failed: "gave up", attempts: { count: 5, last: { at: 1, code: "backend", message: "boom" } }, retrying: true });
   registry.threads.finishDiskDelete(pylonId);
@@ -1522,10 +1522,10 @@ test("a Claude worker whose transcript ends on a usage limit is limited until a 
   let sequence = 0;
   let offset = 0;
   const report = (kind: "session.turn-started" | "session.turn-ended", at: number) => registry.threads.reportSession(node, { sequence: ++sequence, pylon: pylonId, time: 1000 + sequence, event: { kind, session: "s1", at } });
-  const append = (...entries: ClaudeEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
+  const append = (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
   const attentions = () => registry.threads.events("0", { kinds: ["attention.changed"] }).map((e) => e.payload.attention);
   const attention = () => attentions().at(-1);
-  const stop = (at: number): ClaudeEntry => ({ kind: "notice", at, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt: 9000 } });
+  const stop = (at: number): WorkerEntry => ({ kind: "notice", at, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt: 9000 } });
 
   report("session.turn-started", 40);
   append({ kind: "prompt", at: 40, text: "go", from: "person" }, stop(50));
@@ -1562,7 +1562,7 @@ test("a read that ends on a usage limit ends the turn that ran into it, though C
   let sequence = 0;
   let offset = 0;
   const report = (at: number) => registry.threads.reportSession(node, { sequence: ++sequence, pylon: pylonId, time: 1000 + sequence, event: { kind: "session.turn-started", session: "s1", at } });
-  const append = (...entries: ClaudeEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
+  const append = (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
   const attention = () => registry.threads.events("0", { kinds: ["attention.changed"] }).at(-1)?.payload.attention;
 
   report(40);
@@ -1590,7 +1590,7 @@ test("a read that finds the latest turn interrupted ends it with a reply, though
   let sequence = 0;
   let offset = 0;
   const report = (kind: "session.turn-started" | "session.heartbeat", at: number) => registry.threads.reportSession(node, { sequence: ++sequence, pylon: pylonId, time: 1000 + sequence, event: { kind, session: "s1", at } });
-  const append = (...entries: ClaudeEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
+  const append = (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true);
   const working = () => registry.threads.thread(threadId)!.working;
 
   report("session.turn-started", 40);
@@ -1625,14 +1625,14 @@ function claudeAsking(registry: ReturnType<typeof seeded>) {
   let offset = 0;
   return {
     waiting: (...asks: WaitingAsk[]) => registry.questions.setWaitingAsks(threadId, asks),
-    append: (...entries: ClaudeEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true),
+    append: (...entries: WorkerEntry[]) => assert.equal(registry.threads.appendClaudeRead(threadId, { session: "s1", from: cursorAt(offset), entries, cursor: cursorAt(offset += 10), reset: false, readAt: offset }), true),
     asks: () => registry.questions.questions(threadId).map((q) => [q.id, q.answer?.option ?? null]),
   };
 }
 const drink = { question: "Which drink?", header: "Drink", multiSelect: false, options: [{ label: "Tea", description: "Hot" }, { label: "Coffee", description: "Strong" }] };
 const waitingAsk = (toolUseId: string, at: number, session = "s1"): WaitingAsk => ({ ask: { session, toolUseId, questions: [drink] }, at });
-const askCall = (id: string, at: number): ClaudeEntry => ({ kind: "tool", at, id, name: "AskUserQuestion", input: { questions: [drink] } });
-const answered = (id: string, at: number): ClaudeEntry => ({ kind: "result", at, toolUseId: id, output: 'User has answered your questions: "Which drink?"="Tea".', isError: false });
+const askCall = (id: string, at: number): WorkerEntry => ({ kind: "tool", at, id, name: "AskUserQuestion", input: { questions: [drink] } });
+const answered = (id: string, at: number): WorkerEntry => ({ kind: "result", at, toolUseId: id, output: 'User has answered your questions: "Which drink?"="Tea".', isError: false });
 
 test("a Claude worker's AskUserQuestion is a question while its pylon reports the dialog waiting, though the transcript holds no call yet, and is withdrawn once a report leaves it out or the transcript holds its result", (t) => {
   const path = tempDb();
@@ -1660,7 +1660,7 @@ test("a Claude worker's AskUserQuestion is a question while its pylon reports th
   assert.deepEqual(asks(), [["ask-t3", null]], "another Claude's ask in the pylon, such as the person's own, asks nothing");
   // A worker's session changes under no launch Nexus sends now, so the test writes it, and moves the worker to have it reconciled.
   const raw = new DatabaseSync(path);
-  raw.prepare("UPDATE claude_workers SET session = 's2' WHERE thread = ?").run(threadId);
+  raw.prepare("UPDATE workers SET session = 's2' WHERE thread = ?").run(threadId);
   raw.close();
   registry.threads.moveClaudeWorker(threadId, { to: "started" });
   assert.deepEqual(asks(), [], "the worker started again on another session");
@@ -1920,7 +1920,7 @@ test("a pylon's failure is found by its event's cause, not its message, so a Cla
   registry.threads.savePylon({ ...pylon, failed: reason });
   const failure = registry.threads.failure(threadId)!;
   claudeWorkerAt(registry, threadId, "failed", { message: reason });
-  assert.deepEqual(registry.threads.events("0", { kinds: ["thread.failed"] }).map((e) => e.payload), [{ message: reason, cause: "pylon" }, { message: reason, cause: "claude-worker" }]);
+  assert.deepEqual(registry.threads.events("0", { kinds: ["thread.failed"] }).map((e) => e.payload), [{ message: reason, cause: "pylon" }, { message: reason, cause: "worker" }]);
   assert.deepEqual(registry.threads.failure(threadId), failure);
 });
 
@@ -2216,7 +2216,7 @@ test("a usage limit reads each Claude thread's newest 16 entries, in threads() a
   const stopped = (id: string, after: number) => {
     addPylon(registry, id, node, "hello");
     claudeWorkerAt(registry, id as ThreadId, "started", { session: "s1" });
-    const bookkeeping = Array.from({ length: after }, (_, i): ClaudeEntry => ({ kind: "turn", at: 60 + i, durationMs: 1 }));
+    const bookkeeping = Array.from({ length: after }, (_, i): WorkerEntry => ({ kind: "turn", at: 60 + i, durationMs: 1 }));
     registry.threads.appendClaudeRead(id as ThreadId, { session: "s1", from: transcriptStart, cursor: cursorAt(10), reset: false, readAt: 10, entries: [
       ...Array.from({ length: 30 }, (_, i) => reply(i)), { kind: "notice", at: 50, tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt: 9000 } }, ...bookkeeping,
     ] });

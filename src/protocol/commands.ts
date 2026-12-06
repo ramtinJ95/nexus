@@ -33,29 +33,29 @@ export type PylonCommand =
   /**
    * Pastes `text` into the Claude Code session `session` as a prompt and submits it, resuming the session first, under
    * `model` if given, when no live terminal runs it. `text` holds no control character but newlines (claudeTextProblem).
-   * The probe remembers the send under `requestId`, for send-claude-outcome. A control plane older than it sends none.
+   * The probe remembers the send under `requestId`, for send-worker-outcome. A control plane older than it sends none.
    */
-  | { kind: "send-claude"; session: string; text: string; model?: string; requestId?: string; harness?: HarnessId }
+  | { kind: "send-worker"; session: string; text: string; model?: string; requestId?: string; harness?: HarnessId }
   /**
-   * What became of the send-claude under `requestId`, answered once it settles. It never types: a send still waiting
+   * What became of the send-worker under `requestId`, answered once it settles. It never types: a send still waiting
    * behind another to the same session is waited for, so a control plane whose wait ran out asks this, not again.
    */
-  | { kind: "send-claude-outcome"; requestId: string; harness?: HarnessId }
+  | { kind: "send-worker-outcome"; requestId: string; harness?: HarnessId }
   /**
    * Presses Esc in the terminal that runs the Claude Code session `session`, which interrupts its turn as it does at the
    * terminal. It presses no other key, and none at all unless Claude is working.
    */
-  | { kind: "interrupt-claude"; session: string; harness?: HarnessId }
+  | { kind: "interrupt-worker"; session: string; harness?: HarnessId }
   | { kind: "service"; op: "ensure" | "restart" | "stop" | "logs"; name?: string; lines?: number }
   /** Previews a port that already listens, or will, as `nexus preview <port>` in the pylon does. */
   | { kind: "link-port"; port: number }
   /** Stops previewing a linked port. A port not linked succeeds, and a port a service's preview owns is refused. */
   | { kind: "unlink-port"; port: number };
 
-export const sendClaudeOutcomes = ["sent", "queued", "blocked", "starting", "moved"] as const;
-export type SendClaudeOutcome = typeof sendClaudeOutcomes[number];
-export const interruptClaudeOutcomes = ["interrupted", "idle", "blocked", "unknown", "not-running"] as const;
-export type InterruptClaudeOutcome = typeof interruptClaudeOutcomes[number];
+export const sendWorkerOutcomes = ["sent", "queued", "blocked", "starting", "moved"] as const;
+export type SendWorkerOutcome = typeof sendWorkerOutcomes[number];
+export const interruptWorkerOutcomes = ["interrupted", "idle", "blocked", "unknown", "not-running"] as const;
+export type InterruptWorkerOutcome = typeof interruptWorkerOutcomes[number];
 export const closeSessionOutcomes = ["closed", "not-open", "moved"] as const;
 export type CloseSessionOutcome = typeof closeSessionOutcomes[number];
 
@@ -83,18 +83,18 @@ export type CommandResult =
    * `terminal` is the terminal Claude runs in, and `resumed` says the session had no live terminal and was resumed into
    * one first.
    */
-  | { kind: "send-claude"; outcome: SendClaudeOutcome; terminal: string; resumed: boolean }
+  | { kind: "send-worker"; outcome: SendWorkerOutcome; terminal: string; resumed: boolean }
   /**
    * The send's own result, `failed` for a send that failed and so may have typed part of the message, or `unknown`
    * when the probe holds no send under the ID: it never got one, or forgot it in a restart or an hour after it settled.
    */
-  | { kind: "send-claude-outcome"; send: { outcome: SendClaudeOutcome; terminal: string; resumed: boolean } | "failed" | "unknown" }
+  | { kind: "send-worker-outcome"; send: { outcome: SendWorkerOutcome; terminal: string; resumed: boolean } | "failed" | "unknown" }
   /**
    * `interrupted`: Esc was pressed while Claude worked. The rest press nothing. `idle`: Claude was not working, and a second
    * Esc there opens its rewind picker. `blocked`: Claude waits at a dialog, which Esc would cancel. `unknown`:
    * Claude had reported no state yet. `not-running`: no live terminal runs the session.
    */
-  | { kind: "interrupt-claude"; outcome: InterruptClaudeOutcome }
+  | { kind: "interrupt-worker"; outcome: InterruptWorkerOutcome }
   | { kind: "service"; services: readonly ServiceFact[]; logs?: string }
   /** The service the port is previewed under: `port-<port>`, or the service that already owns the port. */
   | { kind: "link-port"; service: string }
@@ -156,7 +156,7 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
   }),
   z.looseObject({ kind: z.literal("drop-failed-session"), id: nonEmpty }),
   z.looseObject({
-    kind: z.literal("send-claude"),
+    kind: z.literal("send-worker"),
     session: claudeSession,
     text: nonEmpty.max(maxMessageChars).superRefine((t, ctx) => {
       const problem = claudeTextProblem(t);
@@ -166,8 +166,8 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
     requestId: nonEmpty.exactOptional(),
     harness: workerHarness,
   }),
-  z.looseObject({ kind: z.literal("send-claude-outcome"), requestId: nonEmpty, harness: workerHarness }),
-  z.looseObject({ kind: z.literal("interrupt-claude"), session: claudeSession, harness: workerHarness }),
+  z.looseObject({ kind: z.literal("send-worker-outcome"), requestId: nonEmpty, harness: workerHarness }),
+  z.looseObject({ kind: z.literal("interrupt-worker"), session: claudeSession, harness: workerHarness }),
   z.looseObject({
     kind: z.literal("service"), op: z.enum(["ensure", "restart", "stop", "logs"]), name: nonEmpty.exactOptional(),
     lines: z.number().min(1).refine(Number.isInteger, "expected an integer").exactOptional(),
@@ -195,7 +195,7 @@ export function needsHarnesses(body: string): boolean {
  */
 export function parsePylonCommand(body: string, known: HarnessDefinitions = harnesses): PylonCommand {
   const command = parseJson(asSent(pylonCommandSchema), body, "command");
-  if (command.kind === "send-claude" || command.kind === "send-claude-outcome" || command.kind === "interrupt-claude") {
+  if (command.kind === "send-worker" || command.kind === "send-worker-outcome" || command.kind === "interrupt-worker") {
     const refused = command.harness === undefined ? null : notWorker(command.harness, known);
     if (refused !== null) throw new Error(`command.harness: ${refused}`);
     return command;
@@ -208,15 +208,15 @@ export function parsePylonCommand(body: string, known: HarnessDefinitions = harn
   return { ...command, harness };
 }
 
-const sendSchema = z.looseObject({ outcome: z.enum(sendClaudeOutcomes), terminal: nonEmpty, resumed: z.boolean() });
+const sendSchema = z.looseObject({ outcome: z.enum(sendWorkerOutcomes), terminal: nonEmpty, resumed: z.boolean() });
 const commandResultSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("exec"), exitCode: unchecked<number | null>(), output: unchecked<string>(), truncated: unchecked<boolean>() }),
   z.looseObject({ kind: z.literal("open-session"), terminal: nonEmpty, stalled: nonEmpty.exactOptional() }),
   z.looseObject({ kind: z.literal("close-session"), outcome: z.enum(closeSessionOutcomes) }),
   z.looseObject({ kind: z.literal("drop-failed-session"), dropped: z.boolean() }),
-  z.looseObject({ kind: z.literal("send-claude"), ...sendSchema.shape }),
-  z.looseObject({ kind: z.literal("send-claude-outcome"), send: z.union([z.enum(["failed", "unknown"]), sendSchema], { error: "expected failed, unknown or what the send became" }) }),
-  z.looseObject({ kind: z.literal("interrupt-claude"), outcome: z.enum(interruptClaudeOutcomes) }),
+  z.looseObject({ kind: z.literal("send-worker"), ...sendSchema.shape }),
+  z.looseObject({ kind: z.literal("send-worker-outcome"), send: z.union([z.enum(["failed", "unknown"]), sendSchema], { error: "expected failed, unknown or what the send became" }) }),
+  z.looseObject({ kind: z.literal("interrupt-worker"), outcome: z.enum(interruptWorkerOutcomes) }),
   z.looseObject({ kind: z.literal("service"), services: unchecked<readonly ServiceFact[]>(), logs: unchecked<string>() }),
   z.looseObject({ kind: z.literal("link-port"), service: nonEmpty }),
   z.looseObject({ kind: z.literal("unlink-port"), refused: nonEmpty.nullable() }),

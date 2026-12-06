@@ -10,7 +10,7 @@ import { claudeTurn } from "../../images/pylon/nexus-contract.ts";
 import type { ThreadId } from "../ids.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import type { Sender } from "./agent-protocol.ts";
-import { errorStop, storedEntry, transcriptStart, type ClaudeEntry, type TranscriptCursor } from "./claude-transcript.ts";
+import { errorStop, storedEntry, transcriptStart, type WorkerEntry, type TranscriptCursor } from "./claude-transcript.ts";
 import { githubRepo } from "./github.ts";
 import { maxEntries } from "../contract/streams.ts";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
@@ -94,7 +94,7 @@ export function resumeHold(r: ClaudeResume): { from: number; until: number } | n
 /** Where the reader of a Claude worker's transcript is in its session's file, how many entries it dropped to keep maxEntries, and when it last read. */
 interface ClaudeTranscript { session: string; cursor: TranscriptCursor; dropped: number; readAt: number }
 /** What one read of a Claude worker's transcript found, from `from` to `cursor`. `reset` says the file was replaced, so `entries` start it over. */
-interface ClaudeRead { session: string; from: TranscriptCursor; entries: readonly ClaudeEntry[]; cursor: TranscriptCursor; reset: boolean; readAt: number }
+interface ClaudeRead { session: string; from: TranscriptCursor; entries: readonly WorkerEntry[]; cursor: TranscriptCursor; reset: boolean; readAt: number }
 /**
  * A message typed into a Claude worker, by its request ID. It is `sending` from before the probe is asked until the
  * probe answers, so a send whose answer was lost, which may have typed some of it, is not typed again. A thread keeps
@@ -107,10 +107,10 @@ type ClaudeMessageSender = Sender | "person" | "unknown";
 export interface ClaudeSent { session: string; outcome: "sent" | "queued"; resumed: boolean }
 
 const deleted = { deletedWithThread: true } as const;
-/** A worker whose latest turn neither ended nor died, as SQL over claude_workers' columns. A stop of its pylon kills that turn. */
+/** A worker whose latest turn neither ended nor died, as SQL over workers' columns. A stop of its pylon kills that turn. */
 export const turnUnended = "turn_at IS NOT NULL AND coalesce(turn_ended_at, -1) < turn_at AND coalesce(died_at, -1) < turn_at";
 export const holding = {
-  tables: { claude_workers: { purge: "thread = $thread" }, claude_transcripts: deleted, claude_entries: deleted, claude_messages: deleted, claude_senders: deleted },
+  tables: { workers: { purge: "thread = $thread" }, worker_transcripts: deleted, worker_entries: deleted, worker_messages: deleted, worker_senders: deleted },
 } as const satisfies Holding;
 
 export interface ClaudeWorkerThread {
@@ -124,7 +124,7 @@ export interface ClaudeWorkerThread {
 }
 
 /**
- * The SHA-256 of a text Nexus typed into a Claude, as claude_senders keeps it. The pylon's UserPromptSubmit hook sends
+ * The SHA-256 of a text Nexus typed into a Claude, as worker_senders keeps it. The pylon's UserPromptSubmit hook sends
  * the same hash of each prompt, so a prompt is Nexus's only when the two match.
  */
 export const textSha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -137,11 +137,11 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
   db.hold(holding);
 
   function claudeWorker(thread: ThreadId): ClaudeWorker | undefined {
-    const row = sql("SELECT harness, prompt, state, message, model, session FROM claude_workers WHERE thread = ?").get(thread);
+    const row = sql("SELECT harness, prompt, state, message, model, session FROM workers WHERE thread = ?").get(thread);
     return row === undefined ? undefined : workerRow(row);
   }
   /** The Claude worker of each of `threads` that is one, in one read. */
-  const claudeWorkersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session FROM claude_workers
+  const claudeWorkersOf = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeWorker> => new Map(sql(`SELECT thread, harness, prompt, state, message, model, session FROM workers
     WHERE thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(threads)).map((row) => [row.thread as ThreadId, workerRow(row)]));
   function workerRow(row: Row): ClaudeWorker {
     const worker = { harness: row.harness as HarnessId, prompt: row.prompt as string, model: row.model as string | null, session: row.session as string | null };
@@ -154,13 +154,13 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
     const record = jsonOrNull<ClaudeResume | { state: "left-alone" }>((resume ?? null) as string | null);
     return record?.state === "left-alone" ? null : record;
   }
-  const claudeResume = (thread: ThreadId): ClaudeResume | null => resumeOf(sql("SELECT resume FROM claude_workers WHERE thread = ?").get(thread)?.resume);
+  const claudeResume = (thread: ThreadId): ClaudeResume | null => resumeOf(sql("SELECT resume FROM workers WHERE thread = ?").get(thread)?.resume);
   /** The resume record of each of `threads` that has one, in one read. */
-  const claudeResumes = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeResume> => new Map(sql("SELECT thread, resume FROM claude_workers WHERE resume IS NOT NULL AND thread IN (SELECT value FROM json_each(?))")
+  const claudeResumes = (threads: readonly ThreadId[]): ReadonlyMap<ThreadId, ClaudeResume> => new Map(sql("SELECT thread, resume FROM workers WHERE resume IS NOT NULL AND thread IN (SELECT value FROM json_each(?))")
     .all(JSON.stringify(threads)).flatMap((r) => { const resume = resumeOf(r.resume); return resume === null ? [] : [[r.thread as ThreadId, resume] as const]; }));
 
   function claudeTranscript(thread: ThreadId): ClaudeTranscript | undefined {
-    const row = sql("SELECT * FROM claude_transcripts WHERE thread = ?").get(thread);
+    const row = sql("SELECT * FROM worker_transcripts WHERE thread = ?").get(thread);
     return row === undefined ? undefined : {
       session: row.session as string, cursor: { offset: row.byte_offset as number, skipping: row.skipping === 1, before: row.before_hash as string }, dropped: row.dropped as number, readAt: row.read_at as number,
     };
@@ -176,14 +176,14 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
   function claudeStops(ids: readonly ThreadId[], cuts: ReadonlyMap<ThreadId, number>): Map<ThreadId, ClaudeStop> {
     const stops = new Map<ThreadId, ClaudeStop>();
     if (ids.length === 0) return stops;
-    const workers = sql(`SELECT w.thread, w.turn_at, w.died_at, w.turn_ended_at, w.turn_beat_at, t.thread IS NOT NULL AS read FROM claude_workers w LEFT JOIN claude_transcripts t ON t.thread = w.thread AND t.session = w.session
+    const workers = sql(`SELECT w.thread, w.turn_at, w.died_at, w.turn_ended_at, w.turn_beat_at, t.thread IS NOT NULL AS read FROM workers w LEFT JOIN worker_transcripts t ON t.thread = w.thread AND t.session = w.session
       WHERE w.thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids));
-    const entries = new Map<ThreadId, ClaudeEntry[]>();
+    const entries = new Map<ThreadId, WorkerEntry[]>();
     // Each thread's newest 16 through the index, as a window over the threads' entries would rank every one it keeps.
-    for (const r of sql(`SELECT j.value AS thread, e.entry FROM json_each(?) j JOIN claude_entries e ON e.thread = j.value
-      AND e.seq > coalesce((SELECT seq FROM claude_entries WHERE thread = j.value ORDER BY seq DESC LIMIT 1 OFFSET 16), -1) ORDER BY j.value, e.seq`).all(JSON.stringify(workers.filter((w) => w.read === 1).map((w) => w.thread)))) {
+    for (const r of sql(`SELECT j.value AS thread, e.entry FROM json_each(?) j JOIN worker_entries e ON e.thread = j.value
+      AND e.seq > coalesce((SELECT seq FROM worker_entries WHERE thread = j.value ORDER BY seq DESC LIMIT 1 OFFSET 16), -1) ORDER BY j.value, e.seq`).all(JSON.stringify(workers.filter((w) => w.read === 1).map((w) => w.thread)))) {
       const of = r.thread as ThreadId;
-      entries.set(of, [...entries.get(of) ?? [], json<ClaudeEntry>(r.entry)]);
+      entries.set(of, [...entries.get(of) ?? [], json<WorkerEntry>(r.entry)]);
     }
     for (const w of workers) {
       const id = w.thread as ThreadId;
@@ -212,7 +212,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
 
   return {
     addWorker(thread: ThreadId, prompt: string, harness: HarnessId, model: string | null) {
-      sql("INSERT INTO claude_workers (thread, prompt, state, model, harness) VALUES (?, ?, 'pending', ?, ?)").run(thread, prompt, model, harness);
+      sql("INSERT INTO workers (thread, prompt, state, model, harness) VALUES (?, ?, 'pending', ?, ?)").run(thread, prompt, model, harness);
     },
     claudeStops,
     workerFailed(thread: ThreadId): boolean {
@@ -220,37 +220,37 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       return state === "stalled" || state === "failed";
     },
     /** The threads whose worker's launch is starting, which their pylon's tick settles. */
-    launching: (): ThreadId[] => sql("SELECT thread FROM claude_workers WHERE state = 'starting'").all().map((r) => r.thread as ThreadId),
+    launching: (): ThreadId[] => sql("SELECT thread FROM workers WHERE state = 'starting'").all().map((r) => r.thread as ThreadId),
     /** A turn of `session` started at `at`, by the pylon's clock. `named` says the report named the session, as a launch's session is. */
     turnStarted(thread: ThreadId, session: string, at: number, named: boolean) {
-      if (named) sql(`UPDATE claude_workers SET state = 'started', message = NULL WHERE thread = ? AND session = ? AND state IN (SELECT value FROM json_each(?))`).run(thread, session, JSON.stringify(startable));
-      sql("UPDATE claude_workers SET turn_session = ?, turn_at = ?, turn_beat_at = ? WHERE thread = ? AND (turn_at IS NULL OR turn_at < ?)").run(session, at, at, thread, at);
+      if (named) sql(`UPDATE workers SET state = 'started', message = NULL WHERE thread = ? AND session = ? AND state IN (SELECT value FROM json_each(?))`).run(thread, session, JSON.stringify(startable));
+      sql("UPDATE workers SET turn_session = ?, turn_at = ?, turn_beat_at = ? WHERE thread = ? AND (turn_at IS NULL OR turn_at < ?)").run(session, at, at, thread, at);
     },
     /** A heartbeat of `session` at `at`, by the pylon's clock, says the latest turn still ran then. */
     turnBeat(thread: ThreadId, session: string, at: number) {
-      sql("UPDATE claude_workers SET turn_beat_at = max(coalesce(turn_beat_at, turn_at), ?) WHERE thread = ? AND turn_session = ? AND turn_at <= ?").run(at, thread, session, at);
+      sql("UPDATE workers SET turn_beat_at = max(coalesce(turn_beat_at, turn_at), ?) WHERE thread = ? AND turn_session = ? AND turn_at <= ?").run(at, thread, session, at);
     },
     /** A turn of `session` ended at `at`, by the pylon's clock, which ends the latest turn if it is one of that session. */
     turnEnded(thread: ThreadId, session: string, at: number) {
-      sql("UPDATE claude_workers SET turn_ended_at = ? WHERE thread = ? AND turn_session = ? AND turn_at <= ?").run(at, thread, session, at);
+      sql("UPDATE workers SET turn_ended_at = ? WHERE thread = ? AND turn_session = ? AND turn_at <= ?").run(at, thread, session, at);
     },
     /**
      * The thread's pylon was seen stopped, which ended every session in it, so a latest turn with no reported end died at
      * its last report. Kept, as a boot soon after may not be far enough past the turn's start to show the cut.
      */
     pylonStopped(thread: ThreadId) {
-      sql(`UPDATE claude_workers SET died_at = coalesce(turn_beat_at, turn_at) WHERE thread = ? AND ${turnUnended}`).run(thread);
+      sql(`UPDATE workers SET died_at = coalesce(turn_beat_at, turn_at) WHERE thread = ? AND ${turnUnended}`).run(thread);
     },
     /** `session` ended at `at`, by the pylon's clock, during a turn of its, which dies with it if it is the latest turn. */
     sessionEnded(thread: ThreadId, session: string, at: number) {
-      sql("UPDATE claude_workers SET died_at = ? WHERE thread = ? AND turn_session = ? AND turn_at <= ?").run(at, thread, session, at);
+      sql("UPDATE workers SET died_at = ? WHERE thread = ? AND turn_session = ? AND turn_at <= ?").run(at, thread, session, at);
     },
     /**
      * Once the disk that held it is gone, the transcript is read from the start again, keeping the stored entries, so
      * the session's new file appends after them rather than reading as a replaced one.
      */
     rewindTranscript(thread: ThreadId) {
-      sql("UPDATE claude_transcripts SET byte_offset = ?, skipping = ?, before_hash = ? WHERE thread = ?")
+      sql("UPDATE worker_transcripts SET byte_offset = ?, skipping = ?, before_hash = ? WHERE thread = ?")
         .run(transcriptStart.offset, transcriptStart.skipping ? 1 : 0, transcriptStart.before, thread);
     },
 
@@ -264,14 +264,14 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       return transaction(() => {
         const from = claudeWorker(thread)?.state;
         if (from === undefined || !canMove(from, move.to)) return false;
-        sql("UPDATE claude_workers SET state = ?, message = ?, session = coalesce(?, session) WHERE thread = ?")
+        sql("UPDATE workers SET state = ?, message = ?, session = coalesce(?, session) WHERE thread = ?")
           .run(move.to, "message" in move ? move.message : null, move.to === "starting" ? move.session : null, thread);
         // The probe answers a launch once its prompt started a turn, which a pause before the turn's hook reaches Nexus
         // would otherwise cut unseen.
-        if (move.to === "started" && move.at !== undefined) sql("UPDATE claude_workers SET turn_session = session, turn_at = ?, turn_beat_at = ? WHERE thread = ? AND turn_at IS NULL AND session IS NOT NULL").run(move.at, move.at, thread);
+        if (move.to === "started" && move.at !== undefined) sql("UPDATE workers SET turn_session = session, turn_at = ?, turn_beat_at = ? WHERE thread = ? AND turn_at IS NULL AND session IS NOT NULL").run(move.at, move.at, thread);
         on.reconcile(thread);
         on.updateAttention(thread);
-        if ("message" in move) on.appendEvent("thread.failed", thread, { message: move.message, cause: "claude-worker" });
+        if ("message" in move) on.appendEvent("thread.failed", thread, { message: move.message, cause: "worker" });
         return true;
       });
     },
@@ -279,7 +279,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
     claudeResumes,
     saveClaudeResume(thread: ThreadId, resume: ClaudeResume | null) {
       transaction(() => {
-        sql("UPDATE claude_workers SET resume = ? WHERE thread = ?").run(resume === null ? null : JSON.stringify(resume), thread);
+        sql("UPDATE workers SET resume = ? WHERE thread = ?").run(resume === null ? null : JSON.stringify(resume), thread);
         on.updateAttention(thread);
       });
     },
@@ -289,17 +289,17 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       const hold = resumeHold(resume);
       return hold === null ? [] : [[thread, hold] as const];
     })),
-    resumedThreads: (): ThreadId[] => sql("SELECT thread FROM claude_workers WHERE resume IS NOT NULL AND json_extract(resume, '$.state') != 'left-alone' ORDER BY thread").all().map((r) => r.thread as ThreadId),
+    resumedThreads: (): ThreadId[] => sql("SELECT thread FROM workers WHERE resume IS NOT NULL AND json_extract(resume, '$.state') != 'left-alone' ORDER BY thread").all().map((r) => r.thread as ThreadId),
     /** The snapshot ID of the latest session.turn-started of any session on a Claude worker thread. */
     latestClaudeTurn(thread: ThreadId): string | null {
-      const row = sql("SELECT turn_session, turn_at FROM claude_workers WHERE thread = ? AND turn_at IS NOT NULL").get(thread);
+      const row = sql("SELECT turn_session, turn_at FROM workers WHERE thread = ? AND turn_at IS NOT NULL").get(thread);
       return row === undefined ? null : claudeTurn(row.turn_session as string, row.turn_at as number);
     },
     claudeTranscript,
     /** The stored entries from the one numbered `from`, where the oldest kept is numbered as the transcript's `dropped`. */
-    claudeEntries(thread: ThreadId, from = 0): ClaudeEntry[] {
+    claudeEntries(thread: ThreadId, from = 0): WorkerEntry[] {
       const repo = githubRepo(sql("SELECT json_extract(p.record, '$.repoUrl') AS url FROM threads t JOIN projects p ON p.id = t.project WHERE t.id = ?").get(thread)?.url as string | null ?? null);
-      return sql("SELECT entry FROM claude_entries WHERE thread = ? AND seq >= ? ORDER BY seq").all(thread, from).map((r) => storedEntry(json<ClaudeEntry>(r.entry), repo));
+      return sql("SELECT entry FROM worker_entries WHERE thread = ? AND seq >= ? ORDER BY seq").all(thread, from).map((r) => storedEntry(json<WorkerEntry>(r.entry), repo));
     },
     /**
      * The numbers of the project's pull requests the worker's transcript records it opened, among the entries kept. The
@@ -307,8 +307,8 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
      */
     claudePullRequests(thread: ThreadId): number[] {
       const repo = githubRepo(sql("SELECT json_extract(p.record, '$.repoUrl') AS url FROM threads t JOIN projects p ON p.id = t.project WHERE t.id = ?").get(thread)?.url as string | null ?? null);
-      const opened = sql("SELECT entry FROM claude_entries WHERE thread = ? AND json_extract(entry, '$.kind') = 'pull-request' ORDER BY seq").all(thread)
-        .flatMap((r) => { const entry = storedEntry(json<ClaudeEntry>(r.entry), repo); return entry.kind === "pull-request" ? [entry.number] : []; });
+      const opened = sql("SELECT entry FROM worker_entries WHERE thread = ? AND json_extract(entry, '$.kind') = 'pull-request' ORDER BY seq").all(thread)
+        .flatMap((r) => { const entry = storedEntry(json<WorkerEntry>(r.entry), repo); return entry.kind === "pull-request" ? [entry.number] : []; });
       return [...new Set(opened)];
     },
     /**
@@ -323,14 +323,14 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
         const at = same ? stored!.cursor : transcriptStart;
         if (at.offset !== read.from.offset || at.skipping !== read.from.skipping || at.before !== read.from.before) return false;
         const replace = !same || read.reset;
-        if (replace) sql("DELETE FROM claude_entries WHERE thread = ?").run(thread);
-        const base = replace ? 0 : Number(sql("SELECT coalesce(max(seq) + 1, 0) AS next FROM claude_entries WHERE thread = ?").get(thread)!.next);
+        if (replace) sql("DELETE FROM worker_entries WHERE thread = ?").run(thread);
+        const base = replace ? 0 : Number(sql("SELECT coalesce(max(seq) + 1, 0) AS next FROM worker_entries WHERE thread = ?").get(thread)!.next);
         const total = base + read.entries.length;
-        const insert = sql("INSERT INTO claude_entries (thread, seq, entry) VALUES (?, ?, ?)");
+        const insert = sql("INSERT INTO worker_entries (thread, seq, entry) VALUES (?, ?, ?)");
         const first = Math.max(0, read.entries.length - maxEntries);
         read.entries.slice(first).forEach((entry, i) => insert.run(thread, base + first + i, JSON.stringify(entry)));
-        sql("DELETE FROM claude_entries WHERE thread = ? AND seq < ?").run(thread, total - maxEntries);
-        sql(`INSERT INTO claude_transcripts (thread, session, byte_offset, skipping, before_hash, dropped, read_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        sql("DELETE FROM worker_entries WHERE thread = ? AND seq < ?").run(thread, total - maxEntries);
+        sql(`INSERT INTO worker_transcripts (thread, session, byte_offset, skipping, before_hash, dropped, read_at) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (thread) DO UPDATE SET session = excluded.session, byte_offset = excluded.byte_offset, skipping = excluded.skipping, before_hash = excluded.before_hash,
             dropped = excluded.dropped, read_at = excluded.read_at`)
           .run(thread, read.session, read.cursor.offset, read.cursor.skipping ? 1 : 0, read.cursor.before, Math.max(0, total - maxEntries), read.readAt);
@@ -339,11 +339,11 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
         if (stop !== undefined) on.endTurn(thread, read.session, stop.stoppedAt);
         // Claude Code runs no Stop hook for a turn the person interrupted, as `abort` does with Esc, so the transcript ends
         // it. The newest stored entries, as the turn's start may be reported after the read that found its interrupt.
-        const turnAt = sql(`SELECT turn_at FROM claude_workers WHERE thread = ? AND turn_session = ? AND ${turnUnended}`).get(thread, read.session)?.turn_at as number | undefined;
-        const newest = turnAt === undefined ? [] : sql("SELECT entry FROM claude_entries WHERE thread = ? ORDER BY seq DESC LIMIT 16").all(thread).map((r) => json<ClaudeEntry>(r.entry));
+        const turnAt = sql(`SELECT turn_at FROM workers WHERE thread = ? AND turn_session = ? AND ${turnUnended}`).get(thread, read.session)?.turn_at as number | undefined;
+        const newest = turnAt === undefined ? [] : sql("SELECT entry FROM worker_entries WHERE thread = ? ORDER BY seq DESC LIMIT 16").all(thread).map((r) => json<WorkerEntry>(r.entry));
         const interrupted = newest.findLast((e) => e.kind === "notice" && e.text === "Interrupted" && e.at !== null && e.at >= turnAt!)?.at;
         if (typeof interrupted === "number") {
-          sql("UPDATE claude_workers SET turn_ended_at = ? WHERE thread = ?").run(interrupted, thread);
+          sql("UPDATE workers SET turn_ended_at = ? WHERE thread = ?").run(interrupted, thread);
           on.interruptTurn(thread, read.session, interrupted);
         }
         on.reconcile(thread);
@@ -352,19 +352,19 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       });
     },
     claudeMessage(thread: ThreadId, requestId: string): ClaudeMessage | undefined {
-      const row = sql("SELECT state, result FROM claude_messages WHERE thread = ? AND request_id = ?").get(thread, requestId);
+      const row = sql("SELECT state, result FROM worker_messages WHERE thread = ? AND request_id = ?").get(thread, requestId);
       return row === undefined ? undefined : row.state === "sent" ? { state: "sent", result: json<ClaudeSent>(row.result) } : { state: "sending" };
     },
     /** Null forgets the message, as for a send that typed nothing. `typed` is who typed it and the hash of its text, kept from the first write. */
     setClaudeMessage(thread: ThreadId, requestId: string, message: ClaudeMessage | null, typed?: { sender: Exclude<ClaudeMessageSender, "unknown">; sha256: string }) {
       transaction(() => {
         if (message === null) {
-          for (const table of ["claude_messages", "claude_senders"]) sql(`DELETE FROM ${table} WHERE thread = ? AND request_id = ?`).run(thread, requestId);
+          for (const table of ["worker_messages", "worker_senders"]) sql(`DELETE FROM ${table} WHERE thread = ? AND request_id = ?`).run(thread, requestId);
           return;
         }
-        sql("INSERT INTO claude_messages (thread, request_id, state, result) VALUES (?, ?, ?, ?) ON CONFLICT (thread, request_id) DO UPDATE SET state = excluded.state, result = excluded.result")
+        sql("INSERT INTO worker_messages (thread, request_id, state, result) VALUES (?, ?, ?, ?) ON CONFLICT (thread, request_id) DO UPDATE SET state = excluded.state, result = excluded.result")
           .run(thread, requestId, message.state, message.state === "sent" ? JSON.stringify(message.result) : null);
-        if (typed !== undefined) sql("INSERT OR IGNORE INTO claude_senders (thread, request_id, sender, text_sha256) VALUES (?, ?, ?, ?)").run(thread, requestId, typed.sender, typed.sha256);
+        if (typed !== undefined) sql("INSERT OR IGNORE INTO worker_senders (thread, request_id, sender, text_sha256) VALUES (?, ?, ?, ?)").run(thread, requestId, typed.sender, typed.sha256);
       });
     },
     /** Whether Nexus typed the text whose textSha256 this is into the thread's Claude worker, or launched the worker with it. */
@@ -373,10 +373,10 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       const typed = (text: string) => textSha256(text) === sha256;
       // A first prompt too long for the command line is launched as a pointer to the file that holds it.
       const pointer = worker?.session == null || worker.prompt.length <= inlinePromptChars ? null : promptPointer(promptFile(`${claudeLaunchesDir}/${worker.session}`), worker.prompt.length);
-      return (worker !== undefined && (typed(worker.prompt) || (pointer !== null && typed(pointer)))) || sql("SELECT 1 FROM claude_senders WHERE thread = ? AND text_sha256 = ?").get(thread, sha256) !== undefined;
+      return (worker !== undefined && (typed(worker.prompt) || (pointer !== null && typed(pointer)))) || sql("SELECT 1 FROM worker_senders WHERE thread = ? AND text_sha256 = ?").get(thread, sha256) !== undefined;
     },
     /** Who typed each message recorded for the thread's Claude worker, and the hash of its text, null for one recorded before senders were. */
-    claudeMessageSenders: (thread: ThreadId) => sql("SELECT coalesce(s.sender, 'unknown') AS sender, s.text_sha256 FROM claude_messages m LEFT JOIN claude_senders s USING (thread, request_id) WHERE m.thread = ?").all(thread)
+    claudeMessageSenders: (thread: ThreadId) => sql("SELECT coalesce(s.sender, 'unknown') AS sender, s.text_sha256 FROM worker_messages m LEFT JOIN worker_senders s USING (thread, request_id) WHERE m.thread = ?").all(thread)
       .map((r) => ({ sender: r.sender as ClaudeMessageSender, sha256: r.text_sha256 as string | null })),
   };
 }

@@ -12,8 +12,8 @@ import type { HashedManifest } from "./images.ts";
 import { encodeSubmitReply, parseJobEnvelope, parseSubmitReply } from "./jobs.ts";
 import { brokenCauses, parseProbeEvent, probeContract, type BrokenCause } from "./observations.ts";
 import {
-  closeSessionOutcomes, interruptClaudeOutcomes, parsePylonCommand, sendClaudeOutcomes, type CloseSessionOutcome, type InterruptClaudeOutcome,
-  type PylonCommand, type SendClaudeOutcome,
+  closeSessionOutcomes, interruptWorkerOutcomes, parsePylonCommand, sendWorkerOutcomes, type CloseSessionOutcome, type InterruptWorkerOutcome,
+  type PylonCommand, type SendWorkerOutcome,
 } from "./commands.ts";
 import { notAnswering, parseStreamRequest } from "./streams.ts";
 import { probeErrorCodes, ProbeHttpError, verifyPeer, type ProbeError } from "./http.ts";
@@ -101,7 +101,7 @@ test("a bad request's message names each wrong field from the top of the payload
   assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "exec", argv: ["ls", 1], cwd: "home", timeoutMs: 60_001 })), {
     message: "command.argv[1]: Invalid input: expected string, received number; command.cwd: expected an absolute path; command.timeoutMs: Too big: expected number to be <=60000",
   });
-  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-claude", session: "s-1", text: "a\tb" })), { message: /^command\.text: .*Replace tabs with spaces/ });
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", session: "s-1", text: "a\tb" })), { message: /^command\.text: .*Replace tabs with spaces/ });
   assert.throws(() => parsePylonCommand("[]"), { message: "command: Invalid input: expected object, received array" });
   assert.throws(() => parsePylonCommand("not json"), { message: /^command: Unexpected token/ });
   const stream = (request: unknown) => new URL(`/v1/pylons/${pylonId}/stream?request=${encodeURIComponent(JSON.stringify(request))}`, "http://probe");
@@ -173,14 +173,14 @@ const commands: PylonCommand[] = [
   { kind: "close-session", terminal: "t1", session: { harness: "claude-code", harnessSessionId: "s-1", title: "review" } },
   { kind: "close-session", terminal: "t1", session: { harness: "shell", harnessSessionId: null, title: null } },
   { kind: "drop-failed-session", id: "failed-0123456789ab" },
-  { kind: "send-claude", session: "s".repeat(200), text: "t".repeat(16_383) + "\n", model: "opus", requestId: "r-1" },
-  { kind: "send-claude", session: "0b1c-2d3e", text: "hi" },
-  { kind: "send-claude-outcome", requestId: "r-1" },
+  { kind: "send-worker", session: "s".repeat(200), text: "t".repeat(16_383) + "\n", model: "opus", requestId: "r-1" },
+  { kind: "send-worker", session: "0b1c-2d3e", text: "hi" },
+  { kind: "send-worker-outcome", requestId: "r-1" },
   { kind: "service", op: "logs", name: "web", lines: 1 },
   { kind: "service", op: "ensure" },
   { kind: "link-port", port: 65_535 },
   { kind: "unlink-port", port: 1 },
-  { kind: "interrupt-claude", session: "0b1c-2d3e" },
+  { kind: "interrupt-worker", session: "0b1c-2d3e" },
 ];
 
 test("a probe takes a command of every kind as it was sent, with the fields it does not know", () => {
@@ -191,7 +191,7 @@ test("a probe takes a command of every kind as it was sent, with the fields it d
 });
 
 test("a worker command may name its worker's harness, and one from either side of the field means what it meant", () => {
-  const worker = commands.filter((c) => ["send-claude", "send-claude-outcome", "interrupt-claude"].includes(c.kind));
+  const worker = commands.filter((c) => ["send-worker", "send-worker-outcome", "interrupt-worker"].includes(c.kind));
   assert.equal(worker.length, 4);
   for (const command of worker) {
     assert.deepEqual(parsePylonCommand(JSON.stringify(command)), command, "an older control plane names no harness, which a probe drives as Claude Code");
@@ -209,7 +209,7 @@ test("a worker command may name its worker's harness, and one from either side o
 
 test("a probe refuses a command that fails any check of its fields", () => {
   const exec = { kind: "exec", argv: ["ls"], cwd: "/", timeoutMs: 1000 };
-  const send = { kind: "send-claude", session: "s-1", text: "hi" };
+  const send = { kind: "send-worker", session: "s-1", text: "hi" };
   const bad: unknown[] = [
     null, [], { kind: "reboot" }, {},
     { ...exec, argv: [] }, { ...exec, argv: "ls" }, { ...exec, argv: ["ls", 1] }, { ...exec, cwd: "home" }, { ...exec, cwd: "" }, { ...exec, timeoutMs: 0 }, { ...exec, timeoutMs: 60_001 }, { ...exec, timeoutMs: 1.5 }, { ...exec, timeoutMs: "100" },
@@ -220,8 +220,8 @@ test("a probe refuses a command that fails any check of its fields", () => {
     { kind: "close-session", terminal: "t1", session: { harness: "pi", title: null } }, { kind: "close-session", terminal: "t1", session: { harness: "pi", harnessSessionId: null } },
     { kind: "drop-failed-session" }, { kind: "drop-failed-session", id: "" },
     { ...send, session: "a/b" }, { ...send, session: "s".repeat(201) }, { ...send, session: 1 }, { ...send, text: "" }, { ...send, text: "t".repeat(500_001) }, { ...send, text: "a\tb" }, { ...send, text: "a\u001b[31mb" },
-    { ...send, model: "m".repeat(201) }, { ...send, model: "" }, { ...send, requestId: "" }, { kind: "send-claude-outcome" },
-    { kind: "interrupt-claude" }, { kind: "interrupt-claude", session: "a/b" }, { kind: "interrupt-claude", session: "s".repeat(201) },
+    { ...send, model: "m".repeat(201) }, { ...send, model: "" }, { ...send, requestId: "" }, { kind: "send-worker-outcome" },
+    { kind: "interrupt-worker" }, { kind: "interrupt-worker", session: "a/b" }, { kind: "interrupt-worker", session: "s".repeat(201) },
     { kind: "service", op: "start" }, { kind: "service", op: "logs", name: "" }, { kind: "service", op: "logs", lines: 0 }, { kind: "service", op: "logs", lines: 1.5 },
     { kind: "link-port", port: 0 }, { kind: "link-port", port: 65_536 }, { kind: "link-port", port: "80" }, { kind: "link-port", port: 22 }, { kind: "unlink-port", port: 22 },
   ];
@@ -345,15 +345,15 @@ test("a command result is read as the probe sent it, and a close without an outc
     [commands[4]!, { kind: "open-session", terminal: "t2", stalled: "Claude launch stalled: no UserPromptSubmit within 30 seconds" }],
     [commands[5]!, { kind: "close-session", outcome: "moved" }],
     [commands[8]!, { kind: "drop-failed-session", dropped: false }],
-    [commands[9]!, { kind: "send-claude", ...send, ...unknown }],
-    [commands[11]!, { kind: "send-claude-outcome", send: { ...send, ...unknown } }],
-    [commands[11]!, { kind: "send-claude-outcome", send: "failed" }],
-    [commands[11]!, { kind: "send-claude-outcome", send: "unknown" }],
+    [commands[9]!, { kind: "send-worker", ...send, ...unknown }],
+    [commands[11]!, { kind: "send-worker-outcome", send: { ...send, ...unknown } }],
+    [commands[11]!, { kind: "send-worker-outcome", send: "failed" }],
+    [commands[11]!, { kind: "send-worker-outcome", send: "unknown" }],
     [commands[12]!, { kind: "service", services: [], logs: "up" }],
     [commands[14]!, { kind: "link-port", service: "port-65535" }],
     [commands[15]!, { kind: "unlink-port", refused: null }],
     [commands[15]!, { kind: "unlink-port", refused: "web owns it" }],
-    ...(["interrupted", "idle", "blocked", "unknown", "not-running"] as const).map((outcome): [PylonCommand, unknown] => [commands[16]!, { kind: "interrupt-claude", outcome, ...unknown }]),
+    ...(["interrupted", "idle", "blocked", "unknown", "not-running"] as const).map((outcome): [PylonCommand, unknown] => [commands[16]!, { kind: "interrupt-worker", outcome, ...unknown }]),
   ];
   for (const [command, result] of results) {
     answer(result);
@@ -361,10 +361,10 @@ test("a command result is read as the probe sent it, and a close without an outc
   }
   const bad: [PylonCommand, unknown][] = [
     [commands[0]!, { kind: "open-session", terminal: "t1" }], [commands[0]!, null], [commands[4]!, { kind: "open-session" }], [commands[4]!, { kind: "open-session", terminal: "t2", stalled: "" }], [commands[5]!, { kind: "close-session", outcome: "gone" }], [commands[5]!, { kind: "close-session" }], [commands[5]!, { kind: "close-session", outcome: null }],
-    [commands[8]!, { kind: "drop-failed-session" }], [commands[9]!, { kind: "send-claude", ...send, outcome: "lost" }], [commands[9]!, { kind: "send-claude", ...send, terminal: "" }],
-    [commands[9]!, { kind: "send-claude", ...send, resumed: "no" }], [commands[11]!, { kind: "send-claude-outcome", send: "pending" }], [commands[11]!, { kind: "send-claude-outcome" }],
+    [commands[8]!, { kind: "drop-failed-session" }], [commands[9]!, { kind: "send-worker", ...send, outcome: "lost" }], [commands[9]!, { kind: "send-worker", ...send, terminal: "" }],
+    [commands[9]!, { kind: "send-worker", ...send, resumed: "no" }], [commands[11]!, { kind: "send-worker-outcome", send: "pending" }], [commands[11]!, { kind: "send-worker-outcome" }],
     [commands[14]!, { kind: "link-port", service: "" }], [commands[15]!, { kind: "unlink-port" }], [commands[15]!, { kind: "unlink-port", refused: "" }],
-    [commands[16]!, { kind: "interrupt-claude" }], [commands[16]!, { kind: "interrupt-claude", outcome: "pressed" }],
+    [commands[16]!, { kind: "interrupt-worker" }], [commands[16]!, { kind: "interrupt-worker", outcome: "pressed" }],
   ];
   for (const [command, result] of bad) {
     answer(result);
@@ -464,31 +464,31 @@ test("a stream the probe took but did not answer in time blames the probe, and t
 
 test("each union's list holds exactly its type's members, and the parser that reads it takes those and no other", async (t) => {
   const members = {
-    send: { sent: true, queued: true, blocked: true, starting: true, moved: true } satisfies Record<SendClaudeOutcome, true>,
-    interrupt: { interrupted: true, idle: true, blocked: true, unknown: true, "not-running": true } satisfies Record<InterruptClaudeOutcome, true>,
+    send: { sent: true, queued: true, blocked: true, starting: true, moved: true } satisfies Record<SendWorkerOutcome, true>,
+    interrupt: { interrupted: true, idle: true, blocked: true, unknown: true, "not-running": true } satisfies Record<InterruptWorkerOutcome, true>,
     close: { closed: true, "not-open": true, moved: true } satisfies Record<CloseSessionOutcome, true>,
     broken: { setup: true, "saved-setup": true, services: true, controller: true } satisfies Record<BrokenCause, true>,
     probeError: { unreachable: true, "not-running": true, forbidden: true } satisfies Record<ProbeError["code"], true>,
   };
-  const lists = { send: sendClaudeOutcomes, interrupt: interruptClaudeOutcomes, close: closeSessionOutcomes, broken: brokenCauses, probeError: probeErrorCodes };
+  const lists = { send: sendWorkerOutcomes, interrupt: interruptWorkerOutcomes, close: closeSessionOutcomes, broken: brokenCauses, probeError: probeErrorCodes };
   for (const [union, list] of Object.entries(lists)) assert.deepEqual([...list].sort(), Object.keys(members[union as keyof typeof members]).sort(), union);
 
   const { client, answer } = await stubProbe(t);
   const at = pylonId as PylonId;
   const send = { terminal: "t1", resumed: false };
-  for (const outcome of sendClaudeOutcomes) {
-    answer({ kind: "send-claude", outcome, ...send });
+  for (const outcome of sendWorkerOutcomes) {
+    answer({ kind: "send-worker", outcome, ...send });
     assert.equal((await client.command(at, commands[9]!) as { outcome: string }).outcome, outcome);
   }
-  for (const outcome of interruptClaudeOutcomes) {
-    answer({ kind: "interrupt-claude", outcome });
-    assert.deepEqual(await client.command(at, commands[16]!), { kind: "interrupt-claude", outcome });
+  for (const outcome of interruptWorkerOutcomes) {
+    answer({ kind: "interrupt-worker", outcome });
+    assert.deepEqual(await client.command(at, commands[16]!), { kind: "interrupt-worker", outcome });
   }
   for (const outcome of closeSessionOutcomes) {
     answer({ kind: "close-session", outcome });
     assert.deepEqual(await client.command(at, commands[5]!), { kind: "close-session", outcome });
   }
-  for (const [command, result] of [[commands[9]!, { kind: "send-claude", outcome: "typed", ...send }], [commands[16]!, { kind: "interrupt-claude", outcome: "pressed" }], [commands[5]!, { kind: "close-session", outcome: "gone" }]] as const) {
+  for (const [command, result] of [[commands[9]!, { kind: "send-worker", outcome: "typed", ...send }], [commands[16]!, { kind: "interrupt-worker", outcome: "pressed" }], [commands[5]!, { kind: "close-session", outcome: "gone" }]] as const) {
     answer(result);
     await assert.rejects(client.command(at, command), Error, JSON.stringify(result));
   }

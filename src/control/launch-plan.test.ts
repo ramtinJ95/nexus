@@ -149,7 +149,7 @@ async function launchPlan(t: import("node:test").TestContext, row: Row) {
   if (row.second) assert.equal((await s.call("PATCH", "/v1/projects/acme", { secondReview: { always: true } })).status, 200);
   assert.equal((await s.call("POST", "/v1/images", image)).status, 201);
   s.registry.images.setCurrentImage(image.id as ImageId);
-  if (row.prefix) await s.setups.sync(owner, { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" }, 1);
+  if (row.prefix) await s.setups.sync(owner, { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } }, 1);
 
   const { probe, observation, jobs, commands } = fakeProbe();
   s.registry.threads.ingested(observation(), []);
@@ -201,7 +201,7 @@ async function launchPlan(t: import("node:test").TestContext, row: Row) {
     await until("the review starts its reviewers and the loop launches them", async () => {
       if (!review()!.reviewerStarted || review()!.second?.kind === "starting") await reviews!.poll();
       const r = review()!;
-      return r.reviewerStarted && launchedFor(r.reviewer) && (r.second === undefined || r.second.kind === "none" || (r.second.kind === "claude" && launchedFor(r.second.thread)));
+      return r.reviewerStarted && launchedFor(r.reviewer) && (r.second === undefined || r.second.kind === "none" || (r.second.kind === "worker" && launchedFor(r.second.thread)));
     }, 10_000);
   }
   const r = review();
@@ -212,7 +212,7 @@ async function launchPlan(t: import("node:test").TestContext, row: Row) {
   return {
     ...recorded,
     reviewer: { kind: r.reviewerKind, model: r.models.reviewer, ...reviewerLaunch(startOf(r.reviewer), thread(r.reviewer), jobs, commands) },
-    secondReviewer: second?.kind === "claude" ? { kind: "claude", model: second.model, ...reviewerLaunch(startOf(second.thread), thread(second.thread), jobs, commands) } : second ?? null,
+    secondReviewer: second?.kind === "worker" ? { kind: "claude", model: second.model, ...reviewerLaunch(startOf(second.thread), thread(second.thread), jobs, commands) } : second ?? null,
   };
 }
 

@@ -69,7 +69,7 @@ test("a purge removes the deleted thread and every row tied to it, and keeps the
   const before = rowsNaming(path, id);
   assert.deepEqual(Object.keys(rowsNaming(path, "conv-purged")).sort(), ["aborted_conversations", "threads", "usage_cursors"]);
   for (const table of ["threads", "pylons", "sessions", "previews", "outputs", "jobs", "thread_attention", "questions", "nudges", "pr_watches", "reviews",
-    "judgments", "planning_threads", "usage_records", "usage_cursors", "usage_backfill_threads", "claude_workers", "events"]) assert.ok(before[table], `the thread has a row in ${table}`);
+    "judgments", "planning_threads", "usage_records", "usage_cursors", "usage_backfill_threads", "workers", "events"]) assert.ok(before[table], `the thread has a row in ${table}`);
   const usage = () => registry.usage.usageReport({ since: null });
 
   const totals = usage().total;

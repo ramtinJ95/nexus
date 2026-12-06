@@ -25,7 +25,7 @@ import { recordingHealth, sampleOf } from "../node-metrics.ts";
 import { defaultProjectResources } from "../project.ts";
 import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
-import { parseRecord, transcriptStart, type ClaudeConversation, type ClaudeEntry } from "../claude-transcript.ts";
+import { parseRecord, transcriptStart, type WorkerConversation, type WorkerEntry } from "../claude-transcript.ts";
 import { callText, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
 import { claudeItems, conversationItems, imagePaths, type ShownWorker } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
@@ -151,7 +151,7 @@ function conversationOf(html: string) {
 
 /** A view's rows as the route reads them, with the questions and prompt senders a test gives a Claude transcript. */
 const itemsWith = (thread: ThreadId, questions = (): readonly Question[] => [], senders = (): PromptSenders => () => null): ItemsOf => (view) =>
-  view.kind === "claude" ? claudeItems(view.view, questions(), thread, senders(), claudeShown) : conversationItems(view.view, thread);
+  view.kind === "worker" ? claudeItems(view.view, questions(), thread, senders(), claudeShown) : conversationItems(view.view, thread);
 
 test("the overview lists each project's open threads with their phases, node and activity, and folds the archived", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
@@ -530,7 +530,7 @@ test("an archived thread's withdrawn failure question and its attention read the
 
 const drink = { question: "Which drink?", header: "Drink", multiSelect: false, options: [{ label: "Tea", description: "Hot", preview: "a cup of tea" }, { label: "Coffee", description: "Strong" }] };
 const extras = { question: "What goes in it?", header: "Extras", multiSelect: true, options: [{ label: "Milk", description: "" }, { label: "Sugar", description: "" }] };
-const askCall = (id: string, at: number): ClaudeEntry => ({ kind: "tool", at, id, name: "AskUserQuestion", input: { questions: [drink, extras] } });
+const askCall = (id: string, at: number): WorkerEntry => ({ kind: "tool", at, id, name: "AskUserQuestion", input: { questions: [drink, extras] } });
 const waitingAsk = (toolUseId: string, at: number) => ({ ask: { session: "s1", toolUseId, questions: [drink, extras] }, at });
 /** Each AskUserQuestion card of the conversation as a reader sees it, by its call. */
 const askCardsOf = (page: string) => Object.fromEntries([...page.split('id="convo"')[1]!.matchAll(/<section class="ask-card" id="ask-([^"]+)"[\s\S]*?<\/section>/g)].map((m) => [m[1], textOf(m[0])]));
@@ -584,7 +584,7 @@ test("an answered AskUserQuestion leaves the dock and shows in the conversation 
     toolu_1: `Claude asked Drink Which drink? ✓ Tea Hot a cup of tea Coffee Strong Notes: no rush Extras What goes in it? ✓ Milk Sugar Own answer: Oat cream Answered from ${laptop}, just now .`,
     toolu_2: `Claude asked Drink Which drink? Tea Hot Coffee Strong Extras What goes in it? Milk Sugar ${terminal} Answered in the terminal.`,
   });
-  const frame = liveFrames(thread, claudeShown, itemsWith(thread.id, () => s.registry.questions.questions(thread.id)))({ kind: "claude", session: "s1", entries: s.registry.threads.claudeEntries(thread.id), dropped: 0, readAt: 1, working: false, usageLimit: null });
+  const frame = liveFrames(thread, claudeShown, itemsWith(thread.id, () => s.registry.questions.questions(thread.id)))({ kind: "worker", session: "s1", entries: s.registry.threads.claudeEntries(thread.id), dropped: 0, readAt: 1, working: false, usageLimit: null });
   assert.equal(askCardsOf(`id="convo"${(frame as { convo: string }).convo}`)["toolu_1"], askCardsOf(page)["toolu_1"], "the page's stream shows the answer as the page does");
 });
 
@@ -670,7 +670,7 @@ test("a hold the policy reserves for the person is marked waivable, and pressing
   s.registry.reviews.saveReview(approvedReview(fix.id, { kind: "approved" }, { land: { requestedBy: laptop } }));
   assert.ok(!landingOf((await s.call("GET", `/threads/${fix.id}`)).text).includes("data-holds"), "a card with nothing to waive waives nothing");
 
-  s.registry.reviews.saveReview(approvedReview(fix.id, { kind: "approved" }, { reviewerKind: "claude" }));
+  s.registry.reviews.saveReview(approvedReview(fix.id, { kind: "approved" }, { reviewerKind: "worker" }));
   const claude = textOf(landingOf((await s.call("GET", `/threads/${fix.id}`)).text));
   assert.match(claude, /A Claude reviewer approved it\..* holds again Nothing here stands in for a harness reviewer's approval.* holds every landing of this commit\. Only you can get past it, by merging the pull request on GitHub and deploying it with nexus deploy\.$/, "an approval the policy never lands is marked before any landing tries");
   assert.ok(!claude.includes("Land #7"));
@@ -2169,7 +2169,7 @@ test("the start dialog picks Claude Code for a prompt unless the reader picks th
   assert.doesNotMatch(field("title")!, /required/, "a Claude worker's title defaults to its prompt's first line");
   const claudeFields = textOf(dialog.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!);
   assert.equal(claudeFields, "Prompt Sent directly to Claude Code as its first prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
-  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" })).status, 200);
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const withPrefix = (await s.call("GET", "/threads/new")).text.split('<dialog id="start-dialog"')[1]!.split("</dialog>")[0]!;
   assert.equal(textOf(withPrefix.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!), "Prompt Runs /work-mode with this prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
   const harnessFields = dialog.split('<div id="start-harness-fields" hidden>')[1]!.split("</div>")[0]!;
@@ -2177,7 +2177,7 @@ test("the start dialog picks Claude Code for a prompt unless the reader picks th
 });
 
 /** Starts a Claude worker thread whose launch opened session s1, and stores these entries as its transcript's last read. */
-async function claudeThread(s: Awaited<ReturnType<typeof seeded>>, entries: ClaudeEntry[], readAt = Date.now()): Promise<Thread> {
+async function claudeThread(s: Awaited<ReturnType<typeof seeded>>, entries: WorkerEntry[], readAt = Date.now()): Promise<Thread> {
   const res = await s.call("POST", "/v1/threads", { project: "acme", title: "Count lines", claude: "count the lines" });
   assert.equal(res.status, 201, res.text);
   const thread = JSON.parse(res.text) as Thread;
@@ -2189,9 +2189,9 @@ async function claudeThread(s: Awaited<ReturnType<typeof seeded>>, entries: Clau
 test("a Claude worker's page stream names one view for one conversation, and another for any other entry", async (t) => {
   const s = await seeded(t);
   const thread = await claudeThread(s, []);
-  const reply = (text: string): ClaudeEntry => ({ kind: "reply", at: 1, text });
-  const view = (entries: ClaudeEntry[]): ClaudeConversation => ({ kind: "claude", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
-  const shows = (entries: ClaudeEntry[]) => (liveFrames(thread, claudeShown, itemsWith(thread.id))(view(entries)) as { shows: string }).shows;
+  const reply = (text: string): WorkerEntry => ({ kind: "reply", at: 1, text });
+  const view = (entries: WorkerEntry[]): WorkerConversation => ({ kind: "worker", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
+  const shows = (entries: WorkerEntry[]) => (liveFrames(thread, claudeShown, itemsWith(thread.id))(view(entries)) as { shows: string }).shows;
   assert.equal(shows([reply("A"), reply("Z")]), shows([reply("A"), reply("Z")]), "the same entries in another array");
   assert.notEqual(shows([reply("A"), reply("Z")]), shows([reply("B"), reply("Z")]), "a replaced transcript that ends as the old one did");
   const frames = liveFrames(thread, claudeShown, itemsWith(thread.id));
@@ -2205,9 +2205,9 @@ test("a Claude worker's page stream names one view for one conversation, and ano
 test("a Claude worker's page stream sends only the blocks after the ones a reader holds, and the region whole when those changed", async (t) => {
   const s = await seeded(t);
   const thread = await claudeThread(s, []);
-  const reply = (text: string): ClaudeEntry => ({ kind: "reply", at: 1, text });
-  const prompt = (text: string): ClaudeEntry => ({ kind: "prompt", at: 1, text, from: "person" });
-  const view = (entries: ClaudeEntry[], dropped = 0): ClaudeConversation => ({ kind: "claude", session: "s1", entries, dropped, readAt: 1, working: false, usageLimit: null });
+  const reply = (text: string): WorkerEntry => ({ kind: "reply", at: 1, text });
+  const prompt = (text: string): WorkerEntry => ({ kind: "prompt", at: 1, text, from: "person" });
+  const view = (entries: WorkerEntry[], dropped = 0): WorkerConversation => ({ kind: "worker", session: "s1", entries, dropped, readAt: 1, working: false, usageLimit: null });
   const frames = liveFrames(thread, claudeShown, itemsWith(thread.id));
   const entries = [prompt("Count the lines"), reply("Forty")];
   assert.ok("convo" in frames(view(entries))!, "a reader's first frame is the region");
@@ -2228,7 +2228,7 @@ test("a Claude worker's page stream sends only the blocks after the ones a reade
 test("the page streams of one thread render each view once between them, and the last to leave drops the render", async (t) => {
   const s = await seeded(t);
   const thread = await claudeThread(s, []);
-  const view = (text: string): ClaudeConversation => ({ kind: "claude", session: "s1", entries: [{ kind: "reply", at: 1, text }], dropped: 0, readAt: 1, working: false, usageLimit: null });
+  const view = (text: string): WorkerConversation => ({ kind: "worker", session: "s1", entries: [{ kind: "reply", at: 1, text }], dropped: 0, readAt: 1, working: false, usageLimit: null });
   let renders = 0;
   const reader = liveStreams();
   const join = () => reader(thread, claudeShown, (view) => { renders++; return itemsWith(thread.id)(view); });
@@ -2412,7 +2412,7 @@ test("an ACP worker's page names it by its definition's label, with its model, a
 test("a Claude worker's folds say what their calls did by action, a changed file once, and count the tools past three actions", async (t) => {
   const s = await seeded(t);
   let id = 0;
-  const tool = (name: string, input: Record<string, unknown> = {}): ClaudeEntry => ({ kind: "tool", at: id, id: `t${++id}`, name, input });
+  const tool = (name: string, input: Record<string, unknown> = {}): WorkerEntry => ({ kind: "tool", at: id, id: `t${++id}`, name, input });
   const thread = await claudeThread(s, [
     { kind: "prompt", at: 0, text: "Fix it", from: "person" },
     tool("Edit", { file_path: "/r/a.ts", old_string: "a", new_string: "b" }), tool("MultiEdit", { file_path: "/r/a.ts", edits: [] }), tool("Write", { file_path: "/r/a.ts", content: "b" }),
@@ -2453,7 +2453,7 @@ test("a real Claude Code transcript's calls read as one line each: the tool, the
 
 test("a turn's length reads as a padded clock: seconds, then minutes and seconds, then hours and minutes", async (t) => {
   const s = await seeded(t);
-  const thread = await claudeThread(s, [45_000, 63_000, 3_900_000].flatMap((durationMs, i): ClaudeEntry[] => [
+  const thread = await claudeThread(s, [45_000, 63_000, 3_900_000].flatMap((durationMs, i): WorkerEntry[] => [
     { kind: "prompt", at: i, text: `turn ${i}`, from: "person" },
     { kind: "turn", at: i, durationMs },
   ]));
@@ -2569,14 +2569,14 @@ test("a Claude worker's prompt is Nexus's only when Nexus typed it, the usage li
   const s = await seeded(t);
   const continued = `${senders["usage-limit"].prefix} The usage limit reset. Continue where you stopped.`;
   const theirs = "[Nexus review] got this wrong, so leave the cache as it is.";
-  const entries: ClaudeEntry[] = [{ kind: "prompt", at: 1, text: continued, from: "person" }, { kind: "prompt", at: 2, text: theirs, from: "person" }];
+  const entries: WorkerEntry[] = [{ kind: "prompt", at: 1, text: continued, from: "person" }, { kind: "prompt", at: 2, text: theirs, from: "person" }];
   const thread = await claudeThread(s, entries);
-  const typed = await typeIntoClaude(s.registry, thread.id, "s1", null, "usage-limit:s1:1", continued, async () => ({ kind: "send-claude", outcome: "sent", terminal: "t1", resumed: false }), "usage-limit");
+  const typed = await typeIntoClaude(s.registry, thread.id, "s1", null, "usage-limit:s1:1", continued, async () => ({ kind: "send-worker", outcome: "sent", terminal: "t1", resumed: false }), "usage-limit");
   assert.equal(typed.kind, "sent");
   const rows = conversationOf((await s.call("GET", `/threads/${thread.id}`)).text).rows;
   assert.ok(rows.includes(`Nexus usage limit ${continued}`), rows.join("\n"));
   assert.ok(rows.includes(`You ${theirs}`), rows.join("\n"));
-  const frame = liveFrames(thread, claudeShown, itemsWith(thread.id, () => [], () => promptSenders(s.registry, thread.id)))({ kind: "claude", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
+  const frame = liveFrames(thread, claudeShown, itemsWith(thread.id, () => [], () => promptSenders(s.registry, thread.id)))({ kind: "worker", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
   assert.deepEqual(conversationOf(`id="convo"${(frame as { convo: string }).convo}<div class="dock"></main>`).rows, rows, "the page's stream names them as the page does");
 });
 
@@ -2587,13 +2587,13 @@ test("a failed Claude worker's dashboard agrees with its registry event and API 
   const message = "Claude launch did not complete: executable missing";
   claudeWorkerAt(s.registry, id, "failed", { message });
   const detail = JSON.parse((await s.call("GET", `/v1/threads/${id}`)).text);
-  assert.deepEqual(detail.claudeWorker, { harness: "claude-code", state: "failed", model: "custom-model", session: "launch", message });
+  assert.deepEqual(detail.worker, { harness: "claude-code", state: "failed", model: "custom-model", session: "launch", message });
   assert.equal(detail.attention, "failed");
   assert.deepEqual(detail.sessions, []);
   const page = textOf((await s.call("GET", `/threads/${id}`)).text);
   assert.ok(page.includes("Claude worker failed · custom-model"));
   assert.ok(page.includes(message));
-  assert.equal(s.registry.threads.events().filter((e) => e.kind === "thread.failed").at(-1)?.payload.message, detail.claudeWorker.message);
+  assert.equal(s.registry.threads.events().filter((e) => e.kind === "thread.failed").at(-1)?.payload.message, detail.worker.message);
 });
 
 test("a Claude worker stopped on its usage limit shows the stop and when the limit resets", async (t) => {
@@ -2601,7 +2601,7 @@ test("a Claude worker stopped on its usage limit shows the stop and when the lim
   const id = JSON.parse((await s.call("POST", "/v1/threads", { project: "acme", title: "worker", claude: "fix it" })).text).id;
   claudeWorkerAt(s.registry, id, "started", { session: "s1" });
   const resetsAt = Date.now() + 3_600_000;
-  const entries: ClaudeEntry[] = [{ kind: "notice", at: Date.now(), tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }];
+  const entries: WorkerEntry[] = [{ kind: "notice", at: Date.now(), tone: "error", text: "You've hit your session limit", usageLimit: { resetsAt } }];
   assert.ok(s.registry.threads.appendClaudeRead(id, { session: "s1", from: transcriptStart, entries, cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() }));
   const page = textOf((await s.call("GET", `/threads/${id}`)).text);
   const until = new Date(resetsAt).toISOString().slice(11, 16);
@@ -3131,8 +3131,8 @@ test("a Claude worker's pasted image, a Read's image and an image file it names 
   const { rows, open } = conversationOf(html);
   assert.doesNotMatch(rows.join("\n"), /\[image\]/);
   assert.doesNotMatch(rows.join("\n"), /No output/, "a call that returned only an image has output to show");
-  const [pasted] = (prompt as Extract<ClaudeEntry, { kind: "prompt" }>).images!;
-  const [shot] = (read[0] as Extract<ClaudeEntry, { kind: "result" }>).images!;
+  const [pasted] = (prompt as Extract<WorkerEntry, { kind: "prompt" }>).images!;
+  const [shot] = (read[0] as Extract<WorkerEntry, { kind: "result" }>).images!;
   const route = `/v1/threads/${thread.id}/image`;
   const placed = (image: typeof pasted) => ({ source: "transcript", offset: String(image!.offset), bytes: String(image!.bytes), sha256: image!.sha256, index: String(image!.index) });
   assert.deepEqual(shotsOf(html), [
@@ -3246,7 +3246,7 @@ test("a page reads as often however many threads closed before it, and reads no 
       assert.equal((await s.call("GET", path)).status, 200);
       const calls = executed.flatMap((mock) => mock.mock.calls);
       counts[path.replace(open.id, "<id>")] = calls.length;
-      const transcripts = calls.filter((c) => (c.this as StatementSync).sourceSQL.includes("claude_entries"));
+      const transcripts = calls.filter((c) => (c.this as StatementSync).sourceSQL.includes("worker_entries"));
       assert.ok(transcripts.length > 0, `${path} reads the transcript of the thread it shows`);
       assert.deepEqual(gone.filter((id) => transcripts.some((c) => c.arguments.some((a) => typeof a === "string" && a.includes(id)))), [], `${path} reads no closed thread's transcript`);
     }
@@ -3329,7 +3329,7 @@ test("a finished text renders as it did uncached, and a streaming answer keeps i
   const s = await seeded(t);
   const thread = await s.start("acme", "Fix checkout");
   const text = `Done: **${randomUUID()}** and \`code\`.\n\n- one\n- two`;
-  const reply = (entries: ClaudeEntry[]): ClaudeConversation => ({ kind: "claude", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
+  const reply = (entries: WorkerEntry[]): WorkerConversation => ({ kind: "worker", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
   const rendered = (liveFrames(thread, claudeShown, itemsWith(thread.id))(reply([{ kind: "reply", at: 1, text }])) as { convo: string }).convo;
   assert.equal((liveFrames(thread, claudeShown, itemsWith(thread.id))(reply([{ kind: "reply", at: 1, text }])) as { convo: string }).convo, rendered, "a render from the cache is the render it keeps");
   assert.match(rendered, /<strong>[^<]+<\/strong> and <code>code<\/code>\.<\/p><ul><li><p>one<\/p><\/li><li><p>two<\/p><\/li><\/ul>/);

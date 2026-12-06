@@ -731,7 +731,7 @@ test("feedback reaches a Claude worker thread typed into its session once its py
   const claude = f.add("th-claude", true);
   const typed: PylonCommand[] = [];
   let outcome: "sent" | "blocked" = "blocked";
-  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command); return { kind: "send-claude", outcome, terminal: "t1", resumed: false }; } };
+  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command); return { kind: "send-worker", outcome, terminal: "t1", resumed: false }; } };
   const woken: ThreadId[] = [];
   const watcher = prWatcher({ ...f.options, inbox: agentInbox({ log: assert.fail, registry: f.registry, harness: f.harness, probes: new Map([[f.node, probe]]), wake(t) { woken.push(t.id); } }) });
   await watcher.poll();
@@ -748,7 +748,7 @@ test("feedback reaches a Claude worker thread typed into its session once its py
   outcome = "sent";
   await watcher.poll();
   assert.equal(typed.length, 2);
-  const command = typed[1] as Extract<PylonCommand, { kind: "send-claude" }>;
+  const command = typed[1] as Extract<PylonCommand, { kind: "send-worker" }>;
   assert.ok(command.text.startsWith(senders["pr-watch"].prefix));
   assert.match(command.text, /CHANGES_REQUESTED\): https:\/\/example.com\n  Use the cache$/, "line ends and tabs made typeable");
   assert.equal(f.registry.prWatches.prWatch(claude)!.pending, null);

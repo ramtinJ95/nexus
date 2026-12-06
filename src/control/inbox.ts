@@ -62,11 +62,11 @@ const attempts = new WeakMap<InboxRegistry, Map<string, Promise<unknown>>>();
 async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person"): Promise<ClaudeTyped> {
   const stored = registry.threads.claudeMessage(thread, requestId);
   if (stored?.state === "sent") return { kind: "sent", sent: stored.result };
-  let result: Omit<Extract<CommandResult, { kind: "send-claude" }>, "kind">;
+  let result: Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">;
   if (stored?.state === "sending") {
-    let earlier: Extract<CommandResult, { kind: "send-claude-outcome" }>;
+    let earlier: Extract<CommandResult, { kind: "send-worker-outcome" }>;
     try {
-      earlier = await ask({ kind: "send-claude-outcome", requestId }) as Extract<CommandResult, { kind: "send-claude-outcome" }>;
+      earlier = await ask({ kind: "send-worker-outcome", requestId }) as Extract<CommandResult, { kind: "send-worker-outcome" }>;
     } catch (err) {
       // A probe older than the command refuses it, and so cannot say either.
       if ((err as Partial<ProbeError>).code !== undefined) throw err;
@@ -87,7 +87,7 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     const harness = registry.threads.claudeWorker(thread)?.harness ?? "claude-code";
     registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(harness === "claude-code" ? typedForm(session, text) : cut(text, textLimits.prompt)) });
     try {
-      result = await ask({ kind: "send-claude", session, text, requestId, ...(model === null ? {} : { model }), ...harnessField(harness) }) as Extract<CommandResult, { kind: "send-claude" }>;
+      result = await ask({ kind: "send-worker", session, text, requestId, ...(model === null ? {} : { model }), ...harnessField(harness) }) as Extract<CommandResult, { kind: "send-worker" }>;
     } catch (err) {
       if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setClaudeMessage(thread, requestId, null);
       throw err;

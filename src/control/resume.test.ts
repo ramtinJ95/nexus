@@ -12,7 +12,7 @@ import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { checkCaller, reviewerCaller, senders } from "./agent-protocol.ts";
-import { transcriptStart, type ClaudeEntry } from "./claude-transcript.ts";
+import { transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { PylonEvent } from "../protocol/observations.ts";
@@ -31,9 +31,9 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
   registry.nodes.upsertNode({ name: node, tailnetHost: "node.ts.net", tailnetNodeId: "nNODE" as TailnetNodeId });
   registry.projects.createProject(project);
   registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
-  const typed: Extract<PylonCommand, { kind: "send-claude" }>[] = [];
+  const typed: Extract<PylonCommand, { kind: "send-worker" }>[] = [];
   let outcome: "sent" | "blocked" = "sent";
-  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command as Extract<PylonCommand, { kind: "send-claude" }>); return { kind: "send-claude", outcome, terminal: "t1", resumed: true }; } };
+  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { typed.push(command as Extract<PylonCommand, { kind: "send-worker" }>); return { kind: "send-worker", outcome, terminal: "t1", resumed: true }; } };
   const harness = { async send() { throw new Error("a Claude worker's message never reaches the harness"); } };
   const resumerOf = (r: Registry) => deadTurnResumer({
     registry: r, inbox: agentInbox({ log: assert.fail, registry: r, harness, probes: new Map([[node, probe]]), wake() {} }),
@@ -55,7 +55,7 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
     return thread.id;
   }
   /** A read of the worker's transcript. `reset` replaces every entry kept so far, as a read of a new session does. */
-  function transcript(id: ThreadId, entries: ClaudeEntry[], reset = false) {
+  function transcript(id: ThreadId, entries: WorkerEntry[], reset = false) {
     const from = seq.get(id)!;
     registry.threads.appendClaudeRead(id, { session, from: { ...transcriptStart, offset: from }, entries, cursor: { ...transcriptStart, offset: from + 1 }, reset, readAt: now });
     seq.set(id, from + 1);
@@ -466,7 +466,7 @@ test("a session that ends after a turn the transcript shows ended, with a backgr
   for (const [id, entry] of [[finished, { kind: "turn", durationMs: 2_000 }], [interrupted, { kind: "notice", tone: "info", text: "Interrupted" }]] as const) {
     f.report(id, "session.turn-started");
     f.tick(2_000);
-    f.transcript(id, [{ ...entry, at: f.now } as ClaudeEntry]);
+    f.transcript(id, [{ ...entry, at: f.now } as WorkerEntry]);
     f.report(id, "session.heartbeat");
     f.tick(60_000);
     f.report(id, "session.ended");

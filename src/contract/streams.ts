@@ -1,7 +1,7 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import type { NexusEvent } from "../control/events.ts";
-import type { ClaudeEntry } from "../control/claude-transcript.ts";
+import type { WorkerEntry } from "../control/claude-transcript.ts";
 import { queryOf, route, type EventStream, type QueryCodec } from "./route.ts";
 
 export type { NexusEvent } from "../control/events.ts";
@@ -22,7 +22,7 @@ export const streamRoutes = {
   /** The events once, or followed as a stream with `follow`. */
   events: route<NexusEvent[] | EventStream<NexusEvent>>()("GET", "/v1/events", eventsQuery),
   threadEvents: route<EventStream<ViewFrame>>()("GET", "/v1/threads/{thread}/events"),
-  claudeEvents: route<EventStream<ClaudeFrame>>()("GET", "/v1/threads/{thread}/claude/events"),
+  workerEvents: route<EventStream<WorkerFrame>>()("GET", "/v1/threads/{thread}/worker/events"),
 } as const;
 
 /** Whether a harness conversation's run is working, and how many messages wait for it to finish. */
@@ -46,8 +46,8 @@ export const maxEntries = 3000;
  * The messages Claude Code queued and has not taken, oldest first. A removal names the message it takes by its text,
  * or names none and takes the oldest.
  */
-export function queuedOf(entries: readonly ClaudeEntry[]): Extract<ClaudeEntry, { kind: "queue" }>[] {
-  const queued: Extract<ClaudeEntry, { kind: "queue" }>[] = [];
+export function queuedOf(entries: readonly WorkerEntry[]): Extract<WorkerEntry, { kind: "queue" }>[] {
+  const queued: Extract<WorkerEntry, { kind: "queue" }>[] = [];
   for (const entry of entries) {
     if (entry.kind !== "queue") continue;
     if (entry.op === "enqueue") queued.push(entry);
@@ -60,17 +60,17 @@ export function queuedOf(entries: readonly ClaudeEntry[]): Extract<ClaudeEntry, 
 }
 
 /**
- * One event of `GET /v1/threads/:id/claude/events`. The first, and any after the transcript was replaced, has
+ * One event of `GET /v1/threads/:id/worker/events`. The first, and any after the transcript was replaced, has
  * `reset` and every entry kept. Each later one has the entries appended since the one before.
  */
-export interface ClaudeFrame { reset: boolean; session: string | null; entries: readonly ClaudeEntry[]; dropped: number; working: boolean }
+export interface WorkerFrame { reset: boolean; session: string | null; entries: readonly WorkerEntry[]; dropped: number; working: boolean }
 
 /**
  * The frames of one client of a Claude worker's transcript stream, or null when no entry came and `working` held.
  * The CLI's watch passes the frames it gets through one too, so the whole transcript that each reconnect sends
  * prints only what it has not printed.
  */
-export function claudeFrames(): (view: Omit<ClaudeFrame, "reset">) => ClaudeFrame | null {
+export function workerFrames(): (view: Omit<WorkerFrame, "reset">) => WorkerFrame | null {
   let sent: { session: string | null; total: number; last: string | undefined; working: boolean } | null = null;
   return (view) => {
     const total = view.dropped + view.entries.length;

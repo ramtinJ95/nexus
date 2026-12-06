@@ -5,7 +5,7 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeHook, claudeProjects, workersDir } from "../../images/pylon/nexus-contract.ts";
-import type { ClaudeConversation } from "./claude-transcript.ts";
+import type { WorkerConversation } from "./claude-transcript.ts";
 import type { Thread } from "./thread-store.ts";
 import type { WorkerEntry } from "../contract/worker-entry.ts";
 import type { CommandResult } from "../protocol/commands.ts";
@@ -29,7 +29,7 @@ const session = "5b1c7e0a-acp0-4f00-9d00-000000000001";
 
 test("a start that names an ACP agent makes that agent's worker on its default model, and a start that names none starts what it did", async (t) => {
   const s = await withThread(t, { harnesses });
-  const synced = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, claudePromptPrefix: "/work-mode" });
+  const synced = await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } });
   assert.equal(synced.status, 200, JSON.stringify(synced.body));
 
   const started = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix the bug" });
@@ -40,7 +40,7 @@ test("a start that names an ACP agent makes that agent's worker on its default m
   assert.deepEqual(s.registry.threads.claudeWorker(thread.id), { harness: "fake-acp", model: null, prompt: "fix the bug", state: "pending", session: null }, "no Claude prefix and no Claude model");
   assert.deepEqual(s.registry.threads.pylon(thread.pylonId)!.boot.harnesses, harnesses, "the pylon boots with the definition that names its driver");
   assert.deepEqual(s.calls.filter(([call]) => call === "send"), [], "the brief is the worker's first prompt, not a message to the Nexus agent");
-  assert.equal((await s.call("GET", `/v1/threads/${thread.id}`)).body.claudeWorker.harness, "fake-acp");
+  assert.equal((await s.call("GET", `/v1/threads/${thread.id}`)).body.worker.harness, "fake-acp");
 
   const modelled = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix it", model: "gemini-4-neon-high" });
   assert.equal(s.registry.threads.claudeWorker(modelled.body.id)!.model, "gemini-4-neon-high");
@@ -48,6 +48,9 @@ test("a start that names an ACP agent makes that agent's worker on its default m
   assert.deepEqual(s.registry.threads.claudeWorker(claude.body.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "/work-mode fix it", state: "pending", session: null }, "naming Claude Code is a Claude worker start");
   const plain = await s.call("POST", "/v1/threads", { project: "acme", message: "fix it" });
   assert.equal(s.registry.threads.claudeWorker(plain.body.id), undefined, "no agent still starts the Nexus agent");
+  assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "fake-acp": "/plan" } })).status, 200);
+  const prefixed = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix it" });
+  assert.equal(s.registry.threads.claudeWorker(prefixed.body.id)!.prompt, "/plan fix it", "the agent's own prefix goes in front of its first prompt");
 
   const refusals: [Record<string, unknown>, RegExp][] = [
     [{ agent: "nosuch", message: "x" }, /^agent: no harness is named "nosuch"\. The harnesses are claude-code, pi, codex, antigravity, shell, fake-acp$/],
@@ -187,14 +190,14 @@ async function withAcpWorker(t: import("node:test").TestContext) {
 
 test("an ACP worker's message and abort name its harness, so the probe reaches it through its driver", async (t) => {
   const s = await withAcpWorker(t);
-  s.probeAnswers(async (command): Promise<CommandResult> => command.kind === "send-claude" ? sent("queued") : command.kind === "interrupt-claude" ? { kind: "interrupt-claude", outcome: "interrupted" } : assert.fail(command.kind));
+  s.probeAnswers(async (command): Promise<CommandResult> => command.kind === "send-worker" ? sent("queued") : command.kind === "interrupt-worker" ? { kind: "interrupt-worker", outcome: "interrupted" } : assert.fail(command.kind));
   const message = await s.call("POST", `/v1/threads/${s.thread.id}/messages`, { text: "and the tests", requestId: "msg:1" });
   assert.equal(message.status, 202, JSON.stringify(message.body));
-  assert.deepEqual(message.body, { claude: { session, outcome: "queued", resumed: false } });
+  assert.deepEqual(message.body, { worker: { session, outcome: "queued", resumed: false } });
   assert.equal((await s.call("POST", `/v1/threads/${s.thread.id}/abort`)).status, 204);
   assert.deepEqual(s.commands, [
-    [s.thread.pylonId, { kind: "send-claude", session, text: "and the tests", requestId: "msg:1", harness: "fake-acp" }],
-    [s.thread.pylonId, { kind: "interrupt-claude", session, harness: "fake-acp" }],
+    [s.thread.pylonId, { kind: "send-worker", session, text: "and the tests", requestId: "msg:1", harness: "fake-acp" }],
+    [s.thread.pylonId, { kind: "interrupt-worker", session, harness: "fake-acp" }],
   ]);
 });
 
@@ -209,7 +212,7 @@ test("an ACP worker's conversation is its log, read from the running pylon, kept
     { kind: "turn", at: 1_400, durationMs: 400 },
   ];
   await writeFile(s.log, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
-  const first = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as ClaudeConversation;
+  const first = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation;
   assert.deepEqual(first.entries, entries);
   assert.equal(first.session, session);
 
@@ -224,7 +227,7 @@ test("an ACP worker's conversation is its log, read from the running pylon, kept
 
   s.registry.threads.ingested(testObservation(node, { pylons: [stoppedPylon(s.thread.pylonId)] }), []);
   const streams = s.streams.length;
-  const paused = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as ClaudeConversation;
+  const paused = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation;
   assert.equal(s.streams.length, streams, "a paused pylon is not read");
   assert.deepEqual(paused.entries.slice(0, entries.length), entries);
   assert.deepEqual(s.commands, [], "reading is never a command");
