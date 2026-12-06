@@ -169,6 +169,17 @@ test("on a shared install each person has their own seen mark, and a teammate's 
   assert.ok((await seenAt())! >= 5_000, "bob's unread mark leaves alice's");
 });
 
+test("on a shared install a project edit refuses a reviewer seat that cannot run there and a second seat", async (t) => {
+  const s = await shared(t);
+  for (const roles of [{ reviewer: { agent: "nexus" } }, { reviewer: { rule: "other-family" } }, { secondReviewer: { agent: "claude-code" } }]) {
+    const edited = await s.call("PATCH", "/v1/projects/acme", { roles });
+    assert.equal(edited.status, 400, JSON.stringify(roles));
+    assert.match(JSON.stringify(edited.body), /a shared install/);
+  }
+  const roles = { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" }, secondReviewer: null };
+  assert.deepEqual((await s.call("PATCH", "/v1/projects/acme", { roles })).body.roles, roles);
+});
+
 test("on a shared install an item becomes the thread of the person who approves it", async (t) => {
   const s = await shared(t, { pipeline: true, deployment });
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: false } })).status, 200);

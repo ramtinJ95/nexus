@@ -5,6 +5,8 @@
  * for, or by why nothing will move them. Pure, over facts its callers read, so the registry's attention reads it too.
  */
 import { harnesses } from "../protocol/harnesses.ts";
+import { defaultClaudeModel } from "../protocol/models.ts";
+import { layered, resolveRoles, soloRoles, type RolesLayer } from "../protocol/roles.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { AutoReview } from "./project.ts";
 import { wasRead, type WatchedPr } from "./pr-watch-store.ts";
@@ -19,9 +21,11 @@ export interface OwedFacts {
   status: ThreadStatus;
   /** Whether the thread serves another builder's review, as a reviewer, check or verify thread does. */
   serves: boolean;
-  /** Whether the builder is a Claude worker, which a harness reviewer reviews. A harness builder's needs a Claude token. */
+  /** Whether the builder is a Claude worker, the builder's seat that the reviewer seat's other-family rule reads. */
   claude: boolean;
-  project: { autoReview?: AutoReview | null | undefined; secrets: readonly SecretGrant[] } | undefined;
+  /** The install's reviewer seats from control.json, under the project's. */
+  roles: RolesLayer | undefined;
+  project: { autoReview?: AutoReview | null | undefined; secrets: readonly SecretGrant[]; roles?: RolesLayer | undefined } | undefined;
   prs: readonly WatchedPr[];
   /** The builder's review, the latest one started, or null. */
   review: Review | null;
@@ -48,7 +52,12 @@ export function owedReviews(f: OwedFacts): Owed[] {
   if (prs.length === 0) return [];
   const unmoved = (why: string): Owed[] => prs.map((pr) => ({ kind: "unmoved", pr, why }));
   if (f.status !== "active") return unmoved(`its thread is ${f.status}, so no review of it starts${f.status === "archived" ? ". Unarchive the thread, and its review starts on its own" : " until it is active"}`);
-  if (!f.claude && !grantsClaude(f.project.secrets)) return unmoved("no review of it can start: its builder runs in the harness, and its project grants no Claude token for a reviewer on another model. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`)");
+  const layers = [f.roles, f.project.roles];
+  const noClaude = "rule" in layered(soloRoles, layers).reviewer
+    ? "no review of it can start: its builder runs in the harness, and its project grants no Claude token for a reviewer on another model. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`)"
+    : "no review of it can start: its reviewer seat names Claude Code, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`)";
+  const reviewer = resolveRoles(soloRoles, { nexus: { model: "harness" }, "claude-code": grantsClaude(f.project.secrets) ? { model: defaultClaudeModel } : { why: noClaude } }, { agent: f.claude ? "claude-code" : "nexus" }, layers).reviewer;
+  if ("why" in reviewer) return unmoved(reviewer.why);
   const r = f.review;
   if (r !== null && !settled(r)) {
     const why = `its review starts once review ${r.id} of #${r.pr.number} ends, which is ${r.phase.kind}${waitsOnPerson(r) ? " and waits on the person" : ""}`;

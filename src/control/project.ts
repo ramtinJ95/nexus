@@ -4,6 +4,7 @@ import type { NodeName, ProjectId } from "../ids.ts";
 import { anthropicApiHost, chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
 import { ownerBoot, type BootInputs, type GitIdentity, type PylonResources } from "../protocol/spawn.ts";
 import type { HarnessLogin } from "../protocol/harnesses.ts";
+import type { RolesLayer } from "../protocol/roles.ts";
 
 export interface Project {
   /** Removed from project pickers, not erased: archived history and its project identity remain readable. */
@@ -38,8 +39,10 @@ export interface Project {
    * on whose behalf a landing merges and deploys and a yolo waiver waives.
    */
   autoReview?: AutoReview | null | undefined;
-  /** Which pull requests a review gives an independent second reviewer on Claude Opus 5.5. Absent or null is none, as for a project that never set it. */
+  /** Which pull requests a review gives an independent second reviewer, on its seat's Claude model. Absent or null is none, as for a project that never set it. */
   secondReview?: SecondReview | null | undefined;
+  /** The project's reviewer seats, over the install's. Absent, the install's apply. */
+  roles?: RolesLayer | undefined;
   /**
    * Whether the pipeline turns this project's items into queued threads, and whether it does so on its own or once the
    * person approves each item. Null is off, which a person set, and an absent field is off too.

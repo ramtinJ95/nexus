@@ -30,10 +30,11 @@ import { roleOf } from "./agent-protocol.ts";
 import type { Need } from "./attention.ts";
 import type { ProjectId, ThreadId } from "../ids.ts";
 import type { Project } from "./project.ts";
+import type { RolesLayer } from "../protocol/roles.ts";
 
 export type Registry = ReturnType<typeof openRegistry>;
 
-export function openRegistry(path: string, clock = Date.now, log = (message: string) => console.error(message)) {
+export function openRegistry(path: string, clock = Date.now, log = (message: string) => console.error(message), roles?: RolesLayer) {
   const kernel = openDb(path);
   const { saveObservation, saveNodeState, ...nodes } = nodeStore(kernel);
   const { holdReleased, ...placement } = placementMemory(clock);
@@ -63,7 +64,7 @@ export function openRegistry(path: string, clock = Date.now, log = (message: str
         const role = roleOf(t.startedBy);
         if (!project.has(t.project)) project.set(t.project, projects.project(t.project));
         const owed = owedReviews({
-          status: t.status, serves: role === "reviewer" || role === "check" || role === "verify" || reviewers.has(id), claude: workers.has(id),
+          status: t.status, serves: role === "reviewer" || role === "check" || role === "verify" || reviewers.has(id), claude: workers.has(id), roles,
           project: project.get(t.project)!, prs: watches.get(id)!.links.map((l) => l.pr), review: reviewOf.get(id) ?? null, reviewed: reviews.prReviewed,
         });
         const since = t.archivedAt ?? Math.max(t.createdAt, t.lastAgentActivityAt);
@@ -80,6 +81,8 @@ export function openRegistry(path: string, clock = Date.now, log = (message: str
     close() { kernel.db.close(); },
     /** The registry's clock, the one time source for decisions over its records. */
     now: clock,
+    /** The install's reviewer seats from control.json, over its mode's defaults and under each project's. */
+    roles,
     threads,
     reviews,
     questions,

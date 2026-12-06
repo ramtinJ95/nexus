@@ -24,7 +24,7 @@ import { scopedFlight } from "../single-flight.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import { grantsClaude, type Owed } from "./owed-review.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import { defaultRoles, resolveRoles, soloRoles, type Effort, type Runnable } from "../protocol/roles.ts";
+import { defaultRoles, layered, resolveRoles, soloRoles, type Effort, type RolesLayer, type Runnable } from "../protocol/roles.ts";
 import type { ChangedFile, GitHub, GitHubLanding, PrSnapshot, PullRequest } from "./github.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Inbox } from "./inbox.ts";
@@ -57,7 +57,7 @@ import { lineWait } from "./placement-model.ts";
 /** The default seats of the install's mode. */
 const rolesOf = (people: People) => defaultRoles(people.shared);
 
-type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects"> & { placement: Pick<Registry["placement"], "heldFor"> };
+type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects" | "roles"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
 /** How long a turn's end may run ahead of its transcript before a reply without the block counts as missing it. */
 const replyGraceMs = 60_000;
@@ -169,26 +169,34 @@ ${why === null ? "" : `${why.text}\n`}Land waives these at ${at}, and at a rebas
 }
 
 /**
- * The reviewer's kind and model from the install's default seats: on a solo install another model family than the
- * builder's where one can run, or why none can, and on a shared install Claude on the owner's login.
+ * What can run for a review: on a shared install Claude on the owner's login and no Nexus agent, and on a solo one
+ * `nexus`, and Claude where the project grants its token, or else `noClaude`.
  */
-export function reviewerFor(builder: { claude: boolean; model: string }, secrets: readonly SecretGrant[], harnessModel: string, people: People = solo): { claude: boolean; model: string } | { why: string } {
-  const noClaude = `no reviewer on another model can run for this thread: its agent runs ${builder.model} in the harness, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`), or start the builder as a Claude worker`;
-  const agents: Runnable = {
-    nexus: people.shared ? { why: "a shared install's Nexus agent runs no person's work" } : { model: harnessModel },
-    "claude-code": people.shared || grantsClaude(secrets) ? { model: defaultClaudeModel } : { why: noClaude },
-  };
-  const seat = resolveRoles(rolesOf(people), agents, { agent: builder.claude ? "claude-code" : "nexus", model: builder.model }).reviewer;
+const runnable = (secrets: readonly SecretGrant[], people: People, nexus: Runnable["nexus"], noClaude: string): Runnable => ({
+  nexus: people.shared ? { why: "a shared install's Nexus agent runs no person's work" } : nexus,
+  "claude-code": people.shared || grantsClaude(secrets) ? { model: defaultClaudeModel } : { why: noClaude },
+});
+
+/**
+ * The reviewer's kind and model from the install's seats with `layers` over them: by default on a solo install another
+ * model family than the builder's where one can run, or why none can, and on a shared install Claude on the owner's login.
+ */
+export function reviewerFor(builder: { claude: boolean; model: string }, secrets: readonly SecretGrant[], harnessModel: string, people: People = solo, layers: readonly (RolesLayer | undefined)[] = []): { claude: boolean; model: string } | { why: string } {
+  const roles = rolesOf(people);
+  const noClaude = "rule" in layered(roles, layers).reviewer
+    ? `no reviewer on another model can run for this thread: its agent runs ${builder.model} in the harness, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`), or start the builder as a Claude worker`
+    : "the reviewer seat names Claude Code, and the project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`), or seat another reviewer";
+  const seat = resolveRoles(roles, runnable(secrets, people, { model: harnessModel }, noClaude), { agent: builder.claude ? "claude-code" : "nexus", model: builder.model }, layers).reviewer;
   return "why" in seat ? seat : { claude: seat.agent === "claude-code", model: seat.model };
 }
 
 /**
- * The second reviewer is an independent Claude read on the default model, even when another participant runs it.
- * `taken` serves only the no-token refusal message.
+ * The second reviewer is an independent Claude read, on its seat's model or the default one, even when another
+ * participant runs it. Only seats that name a second reviewer ask for it. `taken` serves only the no-token refusal message.
  */
-export function secondReviewerFor(taken: readonly string[], secrets: readonly SecretGrant[]): { model: string } | { why: string } {
+export function secondReviewerFor(taken: readonly string[], secrets: readonly SecretGrant[], layers: readonly (RolesLayer | undefined)[] = []): { model: string } | { why: string } {
   const none = { why: `the harness runs only ${taken.join(" and ")}, and the project grants no Claude token for a Claude worker. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`)` };
-  const seat = resolveRoles(soloRoles, { nexus: none, "claude-code": grantsClaude(secrets) ? { model: defaultClaudeModel } : none }).secondReviewer;
+  const seat = resolveRoles(soloRoles, runnable(secrets, solo, none, none.why), undefined, layers).secondReviewer!;
   return "why" in seat ? seat : { model: seat.model };
 }
 
@@ -367,7 +375,7 @@ export function reviewLoop(deps: ReviewDeps) {
     if (second?.kind === "claude") return registry.threads.thread(second.thread)?.status === "active" ? r : { ...r, second: starting(second.rule, second.model) };
     const project = registry.projects.project(registry.threads.thread(r.builder)!.project)!;
     const rule = await secondRule(project, r.pr.repo, r.pr.number);
-    return rule === null ? r : { ...r, second: secondFor(rule, r.models, project.secrets) };
+    return rule === null ? r : { ...r, second: secondFor(rule, r.models, project) };
   };
   const withRound = (r: Review, round: Partial<Round>): Review => ({ ...r, rounds: [...r.rounds.slice(0, -1), { ...r.rounds.at(-1)!, ...round }] });
   /** The PR's change at commit `head`, as GitHub shows it against `base`. */
@@ -1279,7 +1287,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const seat = builderSeat(builder);
     const builderModel = seat.model;
     const project = registry.projects.project(builder.project)!;
-    const kind = reviewerFor(seat, project.secrets, deps.harnessModel, people);
+    const kind = reviewerFor(seat, project.secrets, deps.harnessModel, people, [registry.roles, project.roles]);
     if ("why" in kind) throw new Refusal("conflict", kind.why);
     const models = { builder: builderModel, reviewer: kind.model };
     // A later round whose head the rule names gets a second reviewer then, which stays for every round after it.
@@ -1290,7 +1298,7 @@ export function reviewLoop(deps: ReviewDeps) {
     });
     const id = `rv-${randomBytes(4).toString("hex")}`;
     const expect = mint(id);
-    const second = rule === null ? {} : { second: secondFor(rule, models, project.secrets) };
+    const second = rule === null ? {} : { second: secondFor(rule, models, project) };
     const pr = { repo, number, url: snapshot.pr.url, title: snapshot.pr.title, branch: snapshot.detail.branch };
     const asked = reviewerRequest({ pr, models, brief }, snapshot.detail, expect, kind.model, ofReleaseRepo({ pr }));
     const at = now();
@@ -1324,15 +1332,17 @@ export function reviewLoop(deps: ReviewDeps) {
     return { claude: agent.kind === "claude", model: agent.kind === "claude" ? agent.worker.model ?? defaultClaudeModel : deps.harnessModel };
   };
   /**
-   * The effort the install's seats name for `builder`'s first and second reviewer, read when a reviewer's thread starts
-   * rather than stored with the review. Every agent counts as one that can run, since the review settled that when it began.
+   * The effort the seats name for `builder`'s first and second reviewer, the install's and its project's over the
+   * defaults, or the merge policy's high for a seat that names none. It is read when a reviewer's thread starts rather
+   * than stored with the review. Every agent counts as one that can run, since the review settled that when it began.
    */
   const reviewerEfforts = (builder: Thread): { reviewer: Effort | undefined; second: Effort | undefined } => {
     const runnable: Runnable = { nexus: { model: deps.harnessModel }, "claude-code": { model: defaultClaudeModel } };
     const seat = builderSeat(builder);
-    const { reviewer } = resolveRoles(rolesOf(people), runnable, { agent: seat.claude ? "claude-code" : "nexus", model: seat.model });
-    const { secondReviewer: second } = resolveRoles(soloRoles, runnable);
-    return { reviewer: "why" in reviewer ? undefined : reviewer.effort, second: "why" in second ? undefined : second.effort };
+    const layers = [registry.roles, registry.projects.project(builder.project)?.roles];
+    const { reviewer } = resolveRoles(rolesOf(people), runnable, { agent: seat.claude ? "claude-code" : "nexus", model: seat.model }, layers);
+    const { secondReviewer: second } = resolveRoles(soloRoles, runnable, undefined, layers);
+    return { reviewer: "why" in reviewer ? undefined : reviewer.effort ?? "high", second: second === null || "why" in second ? undefined : second.effort ?? "high" };
   };
   /**
    * A reviewer's thread on `model`, started near the builder with its first request: a Claude worker's first prompt,
@@ -1372,12 +1382,12 @@ export function reviewLoop(deps: ReviewDeps) {
     const { behind: _, ...started } = r;
     return { ...started, reviewerStarted: true };
   }
-  /** The project's rule that names the PR's change for a second reviewer, which a shared install's seats never start. */
+  /** The project's rule that names the PR's change for a second reviewer, which a shared install and seats that name none never start. */
   const secondRule = async (project: Project, repo: string, number: number): Promise<string | null> =>
-    rolesOf(people).secondReviewer === null || project.secondReview == null ? null : secondReviewRule(project.secondReview, await github.files(repo, number), ofReleaseRepo({ pr: { repo } }));
-  /** An independent second reviewer for `rule` on the default Claude model, to start, or why none can run. */
-  const secondFor = (rule: string, models: Review["models"], secrets: Project["secrets"]): SecondReviewer => {
-    const model = secondReviewerFor([models.builder, models.reviewer], secrets);
+    people.shared || layered(soloRoles, [registry.roles, project.roles]).secondReviewer === null || project.secondReview == null ? null : secondReviewRule(project.secondReview, await github.files(repo, number), ofReleaseRepo({ pr: { repo } }));
+  /** An independent second reviewer for `rule` on its seat's Claude model, to start, or why none can run. */
+  const secondFor = (rule: string, models: Review["models"], project: Project): SecondReviewer => {
+    const model = secondReviewerFor([models.builder, models.reviewer], project.secrets, [registry.roles, project.roles]);
     return "why" in model ? { kind: "none", rule, why: model.why } : starting(rule, model.model);
   };
   const starting = (rule: string, model: string): SecondReviewer => ({ kind: "starting", rule, model, since: now(), tried: null, why: null });

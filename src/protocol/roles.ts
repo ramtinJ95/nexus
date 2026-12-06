@@ -30,8 +30,11 @@ export interface Roles {
 /** A seat whose agent runs, with the model it runs, or why its agent cannot run. */
 export type ResolvedSeat = (Seat & { model: string }) | { why: string };
 
-/** Each role's resolved seat. Only a table that may seat no second reviewer resolves to none. */
-export type ResolvedRoles<R extends Roles> = { [K in Role]: null extends R[K] ? ResolvedSeat | null : ResolvedSeat };
+/** Each role's resolved seat. A null second seat resolves to none. */
+export type ResolvedRoles = Record<Exclude<Role, "secondReviewer">, ResolvedSeat> & { secondReviewer: ResolvedSeat | null };
+
+/** Seats that control.json or a project sets. Each role a layer names replaces the seat below. The builder's seat comes from the start. */
+export type RolesLayer = Partial<Pick<Roles, "reviewer" | "secondReviewer">>;
 
 /** For one start, the model each agent runs when its seat names none, or why it cannot run there. */
 export type Runnable = Record<Agent, { model: string } | { why: string }>;
@@ -64,12 +67,16 @@ const resolve = (seat: Seat, agents: Runnable): ResolvedSeat => {
   return "why" in runs ? runs : { ...seat, model: seat.model ?? runs.model };
 };
 
-/** The table's seats for one start. A builder the start names wins over the table's. */
-export function resolveRoles<R extends Roles>(roles: R, agents: Runnable, builder: Seat = roles.builder): ResolvedRoles<R> {
-  const reviewer: Seat = "rule" in roles.reviewer ? { agent: otherFamily[builder.agent], effort: "high" } : roles.reviewer;
+/** `roles` with each layer's seats over it, lowest layer first. */
+export const layered = (roles: Roles, layers: readonly (RolesLayer | undefined)[]): Roles => layers.reduce<Roles>((table, layer) => ({ ...table, ...layer }), roles);
+
+/** The table's seats, with `layers` over them, for one start. A builder the start names wins over the table's. */
+export function resolveRoles(roles: Roles, agents: Runnable, builder: Seat = roles.builder, layers: readonly (RolesLayer | undefined)[] = []): ResolvedRoles {
+  const table = layered(roles, layers);
+  const reviewer: Seat = "rule" in table.reviewer ? { agent: otherFamily[builder.agent], effort: "high" } : table.reviewer;
   return {
     builder: resolve(builder, agents),
     reviewer: resolve(reviewer, agents),
-    secondReviewer: roles.secondReviewer === null ? null : resolve(roles.secondReviewer, agents),
-  } as ResolvedRoles<R>;
+    secondReviewer: table.secondReviewer === null ? null : resolve(table.secondReviewer, agents),
+  };
 }

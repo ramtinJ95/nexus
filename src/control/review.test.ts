@@ -17,6 +17,7 @@ import { tailnet } from "../test-support/people.ts";
 import { pylonCapOf } from "./people.ts";
 import type { ImageId, Person } from "../ids.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
+import type { RolesLayer } from "../protocol/roles.ts";
 import type { ChangedFile, LabelResult, MergeResult, PrSnapshot } from "./github.ts";
 import type { AutomatedMessage } from "./inbox.ts";
 import { holdRule, personOnly, remedyOf, waivedName, type Hold, type HoldCode } from "./holds.ts";
@@ -67,11 +68,11 @@ const tempDb = () => join(registries, `${randomUUID()}.db`);
 const previous = "p".repeat(40);
 
 /** `agentState` replaces the fake that reads replies and model failures from the fixture's maps. */
-function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
-  const registry = openRegistry(options.path ?? ":memory:");
+function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
+  const registry = openRegistry(options.path ?? ":memory:", undefined, undefined, options.roles);
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   const repo = options.repo ?? "ramtinJ95/nexus";
-  const project = { id: "nexus" as ProjectId, repoUrl: `https://github.com/${repo}.git`, defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: options.secrets ?? [], logins: [], preSetup: null, autoReview: options.autoReview ?? null, ...options.secondReview && { secondReview: options.secondReview } };
+  const project = { id: "nexus" as ProjectId, repoUrl: `https://github.com/${repo}.git`, defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: options.secrets ?? [], logins: [], preSetup: null, autoReview: options.autoReview ?? null, ...options.secondReview && { secondReview: options.secondReview }, ...options.projectRoles && { roles: options.projectRoles } };
   if (registry.projects.project(project.id) === undefined) {
     registry.nodes.upsertNode({ name: node, tailnetHost: "node.ts.net", tailnetNodeId: self });
     registry.projects.createProject(project);
@@ -1386,6 +1387,16 @@ test("a review's start answers once the review is recorded, and the loop starts 
   assert.deepEqual(f.started.map((s) => s.effort), ["high", "high"], "each reviewer starts at the effort its seat names, which the review does not store");
   assert.deepEqual(f.sent.map((s) => s.to), [started.reviewer], "the first reviewer gets its first request once its thread exists");
   assert.deepEqual(f.statuses(), ["active", "active"]);
+});
+
+test("a project's seats set its reviewers' effort, and a seat that names none starts at high", async (t) => {
+  const projectRoles: RolesLayer = { secondReviewer: { agent: "claude-code", effort: "xhigh" } };
+  const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken, roles: { reviewer: { agent: "claude-code" } }, projectRoles });
+  const loop = f.loop();
+  await loop.start(f.builder, { land: "nLAPTOP" });
+  await loop.poll();
+  await loop.poll();
+  assert.deepEqual(f.started.map((s) => [s.request.title.split(" ")[0], s.effort]), [["Review", "high"], ["Second", "xhigh"]]);
 });
 
 test("a review's reviewers start at the effort their seats name even when the project's Claude grant went away after the review began", async (t) => {
@@ -5763,7 +5774,7 @@ test("a review whose rule asks for a second reviewer that no other model can run
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.deepEqual(f.merges, []);
-  const hold = `The project asks for an independent second reviewer on Claude Opus 5.5, since the project gives every pull request one, and none could run: ${review.second!.kind === "none" && review.second!.why}.`;
+  const hold = `The project asks for an independent second reviewer, since the project gives every pull request one, and none could run: ${review.second!.kind === "none" && review.second!.why}.`;
   assert.deepEqual(shown(f.review().phase), { kind: "needs-person", reasons: [hold] });
   assert.deepEqual(holdRule("no-second-reviewer"), { holdsAgain: true, waivable: true, why: "Landing on one reviewer's approval where the project asks for two is yours to accept, and pressing Land here is you accepting it." });
   loop.land(f.builder, "nLAPTOP", head1, [hold]);
@@ -5975,7 +5986,7 @@ test("a second reviewer whose thread does not start yet is tried again each minu
   await refused.poll();
   assert.deepEqual(g.review().second, { kind: "none", rule: "the project gives every pull request one", why: "its thread did not start within 30 minutes: no node has room for this pylon" });
   assert.deepEqual(g.merges, []);
-  assert.deepEqual(shown(g.review().phase), { kind: "needs-person", reasons: ["The project asks for an independent second reviewer on Claude Opus 5.5, since the project gives every pull request one, and none could run: its thread did not start within 30 minutes: no node has room for this pylon."] });
+  assert.deepEqual(shown(g.review().phase), { kind: "needs-person", reasons: ["The project asks for an independent second reviewer, since the project gives every pull request one, and none could run: its thread did not start within 30 minutes: no node has room for this pylon."] });
 });
 
 test("a second reviewer is archived once both approve and the review waits on the person, and a new round starts it again", async (t) => {
@@ -6353,6 +6364,62 @@ test("on a shared install the person's review runs one Claude worker on the defa
   await loop.poll();
   await loop.poll();
   assert.deepEqual([f.review().rounds.length, f.review().second, f.started.length], [2, undefined, 1], "round 2 asks the same reviewer and starts no second");
+});
+
+test("a project that seats its reviewer on Claude Code reviews a Claude builder with a Claude worker on the seat's model, and refuses without a Claude token", async (t) => {
+  const projectRoles: RolesLayer = { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } };
+  const f = fixture(t, { projectRoles, roles: { reviewer: { agent: "nexus" } }, secrets: claudeToken });
+  await reviewing(f);
+  assert.deepEqual([f.review().reviewerKind, f.review().models.reviewer], ["claude", "claude-sonnet-5-5"]);
+  assert.deepEqual(f.started.map((s) => [s.role, s.request.claude === undefined, s.request.model]), [["reviewer", false, "claude-sonnet-5-5"]]);
+  const g = fixture(t, { projectRoles });
+  await assert.rejects(g.loop().start(g.builder, { land: null }), /the reviewer seat names Claude Code, and the project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN/);
+});
+
+test("an install whose seats name no second reviewer starts none for a project that asks for one", async (t) => {
+  const f = fixture(t, { roles: { secondReviewer: null }, secondReview: { always: true }, secrets: claudeToken });
+  await (await reviewing(f)).poll();
+  assert.deepEqual([f.review().reviewerKind, f.review().second, f.started.length], ["harness", undefined, 1]);
+});
+
+test("a project's or the install's second seat starts the second reviewer on the seat's model", async (t) => {
+  const seat: RolesLayer = { secondReviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } };
+  for (const options of [{ projectRoles: seat }, { roles: seat }]) {
+    const f = fixture(t, { ...options, secondReview: { always: true }, secrets: claudeToken });
+    await (await reviewing(f)).poll();
+    assert.equal(secondOf(f.review()).model, "claude-sonnet-5-5", Object.keys(options).join());
+    assert.deepEqual([f.started.length, f.started[1]!.request.claude !== undefined, f.started[1]!.request.model], [2, true, "claude-sonnet-5-5"], Object.keys(options).join());
+  }
+});
+
+test("a project's second seat without a Claude token starts the review without it, and its landing holds for the person", async (t) => {
+  const f = fixture(t, { projectRoles: { secondReviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } }, secondReview: { always: true } });
+  const loop = await reviewing(f, { land: "nLAPTOP" });
+  assert.deepEqual([f.review().reviewerKind, f.review().second?.kind, f.started.length], ["harness", "none", 1]);
+  f.reply(f.review().reviewer, verdict(f.review(), {}));
+  await loop.poll();
+  assert.deepEqual(f.merges, []);
+  const phase = f.review().phase;
+  assert.deepEqual(phase.kind === "needs-person" && phase.holds.map((h) => h.code), ["no-second-reviewer"]);
+});
+
+test("a project's Nexus reviewer seat reviews a harness builder in the harness, and its approval holds as the builder's own model", async (t) => {
+  const f = fixture(t, { claudeBuilder: false, projectRoles: { reviewer: { agent: "nexus" } } });
+  const loop = await reviewing(f, { land: "nLAPTOP" });
+  assert.deepEqual([f.review().reviewerKind, f.review().models, f.started[0]!.request.claude], ["harness", { builder: "gpt-6-astra", reviewer: "gpt-6-astra" }, undefined]);
+  f.reply(f.review().reviewer, verdict(f.review(), {}));
+  await loop.poll();
+  assert.deepEqual(f.merges, []);
+  const phase = f.review().phase;
+  assert.deepEqual(phase.kind === "needs-person" && phase.holds.map((h) => h.code), ["same-model"]);
+});
+
+test("a project's Nexus reviewer seat lets a harness builder's pull request start its review on its own with no Claude token", async (t) => {
+  const f = fixture(t, { claudeBuilder: false, projectRoles: { reviewer: { agent: "nexus" } }, autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
+  assert.deepEqual(f.registry.threads.needs(f.builder), [], "no attention names a missing Claude token");
+  await f.loop().poll();
+  assert.deepEqual([f.review().auto, f.review().pr.number, f.review().reviewerKind, f.review().models.reviewer], [true, 7, "harness", "gpt-6-astra"]);
+  assert.deepEqual(f.logged.filter((line) => /review/.test(line)), []);
 });
 
 test("a solo install with the same project still reviews a Claude builder in the harness, with a second reviewer", async (t) => {
