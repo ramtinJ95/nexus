@@ -23,8 +23,8 @@ export function threadRole(registry: Pick<Registry, "reviews" | "planning">, t: 
 export const servesReview = (role: Role) => role === "reviewer" || role === "check" || role === "verify";
 
 /** The reviews thread `t` is owed (owed-review.ts), as the registry says now. */
-export const owedOf = (registry: Pick<Registry, "reviews" | "planning" | "prWatches" | "projects" | "threads">, t: Thread): Owed[] => owedReviews({
-  status: t.status, serves: servesReview(threadRole(registry, t)), claude: registry.threads.agent(t).kind === "claude",
+export const owedOf = (registry: Pick<Registry, "reviews" | "planning" | "prWatches" | "projects" | "threads" | "roles">, t: Thread): Owed[] => owedReviews({
+  status: t.status, serves: servesReview(threadRole(registry, t)), claude: registry.threads.agent(t).kind === "claude", roles: registry.roles,
   project: registry.projects.project(t.project), prs: watchedPrs(registry.prWatches.prWatch(t.id)), review: registry.reviews.review(t.id), reviewed: registry.reviews.prReviewed,
 });
 

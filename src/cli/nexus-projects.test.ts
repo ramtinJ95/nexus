@@ -172,13 +172,31 @@ test("project edit sets which pull requests get an independent second reviewer o
   await s.nexus(["project", "add", "second", "--scratch", "--node", node]);
   for (const bad of ["yes", "lines=0", "reserved,reserved", "lines=1,lines=2", "lines"]) assert.equal((await s.nexus(["project", "edit", "second", "--second-reviewer", bad])).code, 64, bad);
   const on = await s.nexus(["project", "edit", "second", "--second-reviewer", "on"]);
-  assert.equal(on.stdout, "Updated project second, auto review off, pipeline off, an independent second reviewer on Claude Opus 5.5 for a pull request with a reserved path hold or at least 150 changed lines. Existing threads keep their boot settings and grants; start a new thread to apply them.\n");
+  assert.equal(on.stdout, "Updated project second, auto review off, pipeline off, an independent second reviewer for a pull request with a reserved path hold or at least 150 changed lines, on Claude Opus 5.5 unless a seat names another model. Existing threads keep their boot settings and grants; start a new thread to apply them.\n");
   assert.deepEqual((await s.json(["project", "edit", "second", "--second-reviewer", "lines=400"])).secondReview, { always: false, lines: 400, reserved: false });
   assert.deepEqual((await s.json(["project", "edit", "second", "--second-reviewer", "always"])).secondReview, { always: true });
-  assert.match((await s.nexus(["project", "show", "second"])).stdout, /^an independent second reviewer on Claude Opus 5.5 for every pull request$/m);
+  assert.match((await s.nexus(["project", "show", "second"])).stdout, /^an independent second reviewer for every pull request, on Claude Opus 5.5 unless a seat names another model$/m);
   assert.deepEqual((await s.json(["project", "edit", "second", "--node", node])).secondReview, { always: true }, "an edit that does not name it keeps it");
   assert.equal((await s.json(["project", "edit", "second", "--second-reviewer", "off"])).secondReview, undefined);
   assert.doesNotMatch((await s.nexus(["project", "show", "second"])).stdout, /second reviewer/);
+});
+
+test("project edit seats the project's reviewers over the install's, changes only the seats it names, and project show says them", async (t) => {
+  const s = await setup(t);
+  await s.nexus(["project", "add", "seated", "--scratch", "--node", node]);
+  for (const [flag, bad] of [["--reviewer-agent", "claude"], ["--reviewer-agent", "none"], ["--reviewer-agent", "claude-code:"], ["--second-reviewer-agent", "nexus"], ["--second-reviewer-agent", "other-family"]] as const) {
+    assert.equal((await s.nexus(["project", "edit", "seated", flag, bad])).code, 64, `${flag} ${bad}`);
+  }
+  assert.match((await s.nexus(["project", "edit", "seated", "--second-reviewer-agent", "nexus"])).stderr, /--second-reviewer-agent takes none, claude-code\[:MODEL\] or default/);
+  const set = await s.nexus(["project", "edit", "seated", "--reviewer-agent", "claude-code:claude-sonnet-5-5", "--second-reviewer-agent", "none"]);
+  assert.equal(set.stdout, "Updated project seated, auto review off, pipeline off, seats: reviewer Claude Code on claude-sonnet-5-5, second reviewer none. Existing threads keep their boot settings and grants; start a new thread to apply them.\n");
+  assert.deepEqual((await s.json(["project", "edit", "seated", "--reviewer-agent", "nexus"])).roles, { reviewer: { agent: "nexus" }, secondReviewer: null }, "a flag changes only its own seat");
+  assert.deepEqual((await s.json(["project", "edit", "seated", "--node", node])).roles, { reviewer: { agent: "nexus" }, secondReviewer: null }, "an edit that names no seat keeps them");
+  assert.match((await s.nexus(["project", "show", "seated"])).stdout, /^seats: reviewer the Nexus agent, second reviewer none$/m);
+  assert.deepEqual((await s.json(["project", "edit", "seated", "--reviewer-agent", "other-family", "--second-reviewer-agent", "claude-code"])).roles, { reviewer: { rule: "other-family" }, secondReviewer: { agent: "claude-code" } });
+  assert.deepEqual((await s.json(["project", "edit", "seated", "--second-reviewer-agent", "default"])).roles, { reviewer: { rule: "other-family" } });
+  assert.match((await s.nexus(["project", "edit", "seated", "--reviewer-agent", "default"])).stdout, /, the install's reviewer seats\. /);
+  assert.doesNotMatch((await s.nexus(["project", "show", "seated"])).stdout, /seats/);
 });
 
 test("project edit sets the files that key the project's templates, project show lists them, and a path outside the repository is refused", async (t) => {

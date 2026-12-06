@@ -3,6 +3,7 @@ import { secretHostPattern, secretNamePattern } from "../../protocol/secret-gran
 import { CliError, UsageError } from "../transport.ts";
 import { type Command, listText, str, strs, request, resourcesOf, resourceOptions, table } from "../kit.ts";
 import { defaultSecondReview, projectRoutes, type LoginKind, type Project, type ProjectAnswer, type SecondReview } from "../../contract/projects.ts";
+import type { ReviewerSeat } from "../../protocol/roles.ts";
 
 /**
  * A value pasted by mistake, as in NAME=value, fails the name or host check, so it never reaches the API, and the
@@ -37,8 +38,8 @@ const autoReviewText = (project: Project) => {
 const secondReviewText = (p: Project) => {
   const rule = p.secondReview;
   if (rule == null) return "no second reviewer";
-  if (rule.always) return "an independent second reviewer on Claude Opus 5.5 for every pull request";
-  return `an independent second reviewer on Claude Opus 5.5 for a pull request with ${[...rule.reserved ? ["a reserved path hold"] : [], ...rule.lines === null ? [] : [`at least ${rule.lines} changed lines`]].join(" or ")}`;
+  const prs = rule.always ? "every pull request" : `a pull request with ${[...rule.reserved ? ["a reserved path hold"] : [], ...rule.lines === null ? [] : [`at least ${rule.lines} changed lines`]].join(" or ")}`;
+  return `an independent second reviewer for ${prs}, on Claude Opus 5.5 unless a seat names another model`;
 };
 function secondReviewOf(flag: string): SecondReview | null {
   if (flag === "off") return null;
@@ -50,6 +51,26 @@ function secondReviewOf(flag: string): SecondReview | null {
   if (!valid) throw new UsageError("--second-reviewer takes off, on, always, or reserved, lines=N or both, such as reserved,lines=150");
   return { always: false, lines: lines.length ? Number(lines[0]) : null, reserved: parts.includes("reserved") };
 }
+
+const reviewerSeats = { nexus: { agent: "nexus" }, "other-family": { rule: "other-family" }, default: "default" } as const;
+const secondSeats = { none: null, default: "default" } as const;
+/** The seat a flag names, or `default` to drop the project's, so the install's applies. The API checks a model's length. */
+function seatOf(flag: string, value: string, named: Readonly<Record<string, ReviewerSeat | null | "default">>): ReviewerSeat | null | "default" {
+  if (Object.hasOwn(named, value)) return named[value]!;
+  const claude = /^claude-code(?::(.+))?$/.exec(value);
+  if (claude === null) throw new UsageError(`--${flag} takes ${[...Object.keys(named).filter((name) => name !== "default"), "claude-code[:MODEL]"].join(", ")} or default`);
+  return { agent: "claude-code", ...claude[1] === undefined ? {} : { model: claude[1] } };
+}
+const seatText = (seat: ReviewerSeat | null) => seat === null ? "none"
+  : "rule" in seat ? "another model family than the builder's"
+  : seat.agent === "nexus" ? "the Nexus agent"
+  : `Claude Code${seat.model === undefined ? "" : ` on ${seat.model}`}${seat.effort === undefined ? "" : ` at ${seat.effort} effort`}`;
+/** The project's own seats, or none when the install's apply. */
+const seatsOf = ({ roles }: Project) => [
+  ...roles?.reviewer === undefined ? [] : [`reviewer ${seatText(roles.reviewer)}`],
+  ...roles?.secondReviewer === undefined ? [] : [`second reviewer ${seatText(roles.secondReviewer)}`],
+];
+const seatsText = (p: Project) => seatsOf(p).length === 0 ? "the install's reviewer seats" : `seats: ${seatsOf(p).join(", ")}`;
 
 /** The API trims it and refuses one that is empty or too long. */
 function rulesFileOf(path: string): string {
@@ -76,6 +97,7 @@ function projectText(p: ProjectAnswer): string {
     ...p.templateInputs === undefined || p.templateInputs.length === 0 ? [] : [`template inputs: ${listText(p.templateInputs)}`],
     `${autoReviewText(p)}, ${pipelineText(p)}`,
     ...p.secondReview == null ? [] : [secondReviewText(p)],
+    ...seatsOf(p).length === 0 ? [] : [seatsText(p)],
     "",
     rulesText(p),
   ].join("\n");
@@ -119,7 +141,9 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       "    [--template-input PATH]... [--clear-template-inputs]   repository files, such as package-lock.json, that key the project's templates with .nexus/setup",
       "    [--auto-review off|review|land|yolo]   review each builder's PR on its own, land it too, and with yolo waive the holds you may; land and yolo need a deployer",
       "    [--pipeline off|approve|start]    turn pipeline items into threads, once the person approves each or on their own",
-      "    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer on Claude Opus 5.5 for the PRs the rule names",
+      "    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer for the PRs the rule names, on Claude Opus 5.5 unless a seat names another model",
+      "    [--reviewer-agent nexus|claude-code[:MODEL]|other-family|default]   who reviews the project's PRs; default takes the install's seat",
+      "    [--second-reviewer-agent claude-code[:MODEL]|none|default]   who the second reviewer is; none seats no second reviewer",
       "    [--rules-file PATH|- | --clear-rules]   the standing rules from a file, or - for stdin, or none",
     ],
     args: [1, 1], project: true,
@@ -130,7 +154,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       "template-input": { type: "string", multiple: true }, "clear-template-inputs": { type: "boolean" },
       "git-name": { type: "string" }, "git-email": { type: "string" }, "clear-git-identity": { type: "boolean" },
       "auto-review": { type: "string" }, pipeline: { type: "string" }, "rules-file": { type: "string" }, "clear-rules": { type: "boolean" },
-      "second-reviewer": { type: "string" },
+      "second-reviewer": { type: "string" }, "reviewer-agent": { type: "string" }, "second-reviewer-agent": { type: "string" },
     },
     async run(api, [id], v) {
       const patch: Record<string, unknown> = {};
@@ -156,13 +180,24 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       }
       const second = str(v, "second-reviewer");
       if (second !== undefined) patch.secondReview = secondReviewOf(second);
+      const [reviewerAgent, secondAgent] = [str(v, "reviewer-agent"), str(v, "second-reviewer-agent")];
+      const seats = {
+        ...reviewerAgent === undefined ? {} : { reviewer: seatOf("reviewer-agent", reviewerAgent, reviewerSeats) },
+        ...secondAgent === undefined ? {} : { secondReviewer: seatOf("second-reviewer-agent", secondAgent, secondSeats) },
+      };
       const rulesFile = str(v, "rules-file");
       if (v["clear-rules"] && rulesFile !== undefined) throw new UsageError("--clear-rules conflicts with --rules-file");
       if (v["clear-rules"]) patch.standingRules = null;
       else if (rulesFile !== undefined) patch.standingRules = rulesFileOf(rulesFile);
+      if (Object.keys(seats).length) {
+        // The API replaces a project's roles whole, so the flags change only the seats they name.
+        const current = (await request(api, projectRoutes.list, { query: { removed: true } })).find((project) => project.id === id);
+        if (current === undefined) throw new CliError("not-found", `no project ${id}`);
+        patch.roles = Object.fromEntries(Object.entries({ ...current.roles, ...seats }).filter(([, seat]) => seat !== "default"));
+      }
       const p = await request(api, projectRoutes.edit, { project: id!, body: patch });
       const rules = patch.standingRules === undefined ? "" : p.standingRules?.text == null ? " It has no standing rules." : ` Builder threads started from now get its standing rules, revision ${p.standingRules.revision}.`;
-      return { json: p, text: `Updated project ${p.id}, ${autoReviewText(p)}, ${pipelineText(p)}${second === undefined ? "" : `, ${secondReviewText(p)}`}. Existing threads keep their boot settings and grants; start a new thread to apply them.${rules}${notesText(p)}` };
+      return { json: p, text: `Updated project ${p.id}, ${autoReviewText(p)}, ${pipelineText(p)}${second === undefined ? "" : `, ${secondReviewText(p)}`}${patch.roles === undefined ? "" : `, ${seatsText(p)}`}. Existing threads keep their boot settings and grants; start a new thread to apply them.${rules}${notesText(p)}` };
     },
   },
   "project add": {

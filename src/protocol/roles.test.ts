@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { defaultClaudeModel, defaultHarnessModel } from "./models.ts";
-import { resolveRoles, sharedRoles, soloRoles, type Agent, type ResolvedSeat, type Runnable } from "./roles.ts";
+import { resolveRoles, sharedRoles, soloRoles, type Agent, type ResolvedSeat, type RolesLayer, type Runnable } from "./roles.ts";
 
 /** One row of the launch-plan snapshot: what the start did, and whom its review started. */
 interface Recorded {
@@ -52,4 +52,32 @@ test("each reviewer runs at high effort, and a seat's own model wins over its ag
 test("a reviewer of the other family that cannot run says why, and the builder's own family never stands in", () => {
   const agents: Runnable = { nexus: { model: "gpt-6-astra" }, "claude-code": { why: "no Claude token" } };
   assert.deepEqual(resolveRoles(soloRoles, agents).reviewer, { why: "no Claude token" });
+});
+
+const runs: Runnable = { nexus: { model: "gpt-6-astra" }, "claude-code": { model: defaultClaudeModel } };
+const sonnet: RolesLayer = { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } };
+
+test("the install's seats win over its mode's, the project's win over the install's, and a seat no layer names stays", () => {
+  const claude = { agent: "claude-code" } as const;
+  assert.deepEqual(resolveRoles(soloRoles, runs, claude, [sonnet]).reviewer, { agent: "claude-code", model: "claude-sonnet-5-5" });
+  assert.deepEqual(resolveRoles(soloRoles, runs, claude, [sonnet, { reviewer: { agent: "nexus" } }]).reviewer, { agent: "nexus", model: "gpt-6-astra" });
+  assert.deepEqual(resolveRoles(soloRoles, runs, claude, [sonnet, undefined]).reviewer, { agent: "claude-code", model: "claude-sonnet-5-5" }, "a project with no seats keeps the install's");
+  assert.deepEqual(resolveRoles(soloRoles, runs, claude, [sonnet, {}]).secondReviewer, { agent: "claude-code", model: defaultClaudeModel, effort: "high" });
+  assert.deepEqual(resolveRoles(sharedRoles, runs, undefined, [{ secondReviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } }]).secondReviewer, { agent: "claude-code", model: "claude-sonnet-5-5" });
+});
+
+test("a project's reviewer seat may name the builder's own family", () => {
+  assert.deepEqual(resolveRoles(soloRoles, runs, { agent: "claude-code" }, [undefined, { reviewer: { agent: "claude-code" } }]).reviewer, { agent: "claude-code", model: defaultClaudeModel });
+  assert.deepEqual(resolveRoles(soloRoles, runs, { agent: "nexus" }, [undefined, { reviewer: { agent: "nexus" } }]).reviewer, { agent: "nexus", model: "gpt-6-astra" });
+});
+
+test("a reviewer seat whose agent cannot run says why, and so does a second seat", () => {
+  const noClaude: Runnable = { ...runs, "claude-code": { why: "no Claude token" } };
+  assert.deepEqual(resolveRoles(soloRoles, noClaude, { agent: "nexus" }, [sonnet]).reviewer, { why: "no Claude token" });
+  assert.deepEqual(resolveRoles(soloRoles, noClaude, undefined, [undefined, { secondReviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } }]).secondReviewer, { why: "no Claude token" });
+});
+
+test("a layer's null second seat seats no second reviewer, and a higher layer can seat one again", () => {
+  assert.equal(resolveRoles(soloRoles, runs, undefined, [{ secondReviewer: null }]).secondReviewer, null);
+  assert.deepEqual(resolveRoles(soloRoles, runs, undefined, [{ secondReviewer: null }, { secondReviewer: { agent: "claude-code" } }]).secondReviewer, { agent: "claude-code", model: defaultClaudeModel });
 });

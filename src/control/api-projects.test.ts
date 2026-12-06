@@ -201,6 +201,28 @@ test("project edits validate before saving, flag older grants, and leave checkpo
   assert.equal((await s.call("PATCH", "/v1/projects/acme", { secrets: [] })).status, 403);
 });
 
+test("a project edit sets the project's reviewer seats whole, and refuses a seat the review loop cannot run", async (t) => {
+  const s = await testApi(t);
+  await s.call("POST", "/v1/projects", project);
+  const roles = { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5", effort: "high" }, secondReviewer: null };
+  const edited = await s.call("PATCH", "/v1/projects/acme", { roles });
+  assert.equal(edited.status, 200);
+  assert.deepEqual(edited.body.roles, roles);
+  assert.deepEqual((await s.call("PATCH", "/v1/projects/acme", { roles: { reviewer: { rule: "other-family" } } })).body.roles, { reviewer: { rule: "other-family" } }, "an edit's roles replace the project's");
+  for (const bad of [
+    { reviewer: { agent: "nexus", model: "gpt-6-astra" } },
+    { secondReviewer: { agent: "nexus" } },
+    { secondReviewer: { rule: "other-family" } },
+    { reviewer: { agent: "claude-code", model: " " } },
+    { reviewer: { agent: "claude-code", effort: "huge" } },
+    { builder: { agent: "claude-code" } },
+  ]) {
+    assert.equal((await s.call("PATCH", "/v1/projects/acme", { roles: bad })).status, 400, JSON.stringify(bad));
+  }
+  assert.deepEqual(s.registry.projects.project(project.id as ProjectId)!.roles, { reviewer: { rule: "other-family" } });
+  assert.equal((await s.call("POST", "/v1/projects", { ...project, id: "acme-two", roles })).status, 400, "an add sets no seats");
+});
+
 test("a thread started with HTTPS dotfiles shows its grants current until its project's hosts change", async (t) => {
   const s = await withThread(t, { dotfiles: { repo: "https://github.com/ramtin/dotfiles.git", ref: "main" } });
   assert.ok(s.registry.threads.pylon(s.thread.pylonId)!.boot.network.allowedHosts.includes("github.com"), "the dotfiles host is in the boot's allowlist");
