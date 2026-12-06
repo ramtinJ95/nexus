@@ -406,7 +406,8 @@ different reports at the same stamp both apply. The registry cursor guarantee
 begins once control has accepted an event.
 
 `session_activity` holds at most 16 rows per thread, evicting the least recently
-updated row (insertion order breaks ties). Turn end and SessionEnd remove the row;
+updated row (insertion order breaks ties). Turn end, an interrupt read from the Claude worker's transcript
+(`turn_ended_at` below) and SessionEnd remove the row;
 reply identity stays in `lastReplyAt`. Working rows expire after 30 minutes
 without a session report, using control receipt time, never a guest timestamp.
 Waiting rows do not expire or refresh activity: an unanswered question stays
@@ -522,7 +523,12 @@ turn whose newest entry that is not bookkeeping is an error notice without
 than the turn's start says the turn ended, so the session ending after it is no death.
 `turn_ended_at` holds the pylon's stamp of the latest `session.turn-ended` of the
 `turn_session`, and `turn_beat_at` that of its latest heartbeat, or the turn's start
-without one. A turn its pylon stopped under died too: when `turn_ended_at` is older than
+without one. Claude Code runs no Stop hook for an interrupted turn, so a read of the
+`turn_session`'s transcript that finds an `Interrupted` entry no older than `turn_at`, while
+the turn has not ended or died, ends it as that hook's report would. It writes the
+entry's stamp to `turn_ended_at`, removes the session's `session_activity` rows, makes
+the session's `session_order` a turn end no older than the entry, so a late heartbeat
+of the turn revives nothing, and records a reply. A turn its pylon stopped under died too: when `turn_ended_at` is older than
 `turn_at` and nothing above ended it, and the pylon's node observes it stopped, or
 running on a boot more than a minute after `turn_at`, `Thread.turnDied` has the later
 of `turn_at` and `turn_beat_at` as its time and the reason `its pylon stopped during the turn, which ended its Claude
