@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { test, type TestContext } from "node:test";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { chmod, mkdir, open, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import fs, { chmod, mkdir, open, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -494,33 +495,42 @@ test("a backup taken while a person syncs holds each setup with the bundle it na
     await writeFile(partial, data, { flag: "wx", mode: 0o600 });
     await rename(partial, path);
   };
-  let syncing = true;
   let id = 1;
-  const syncs = (async () => {
-    while (syncing) {
-      const next = `b${++id}`;
-      await atomically(join(p.setups, "alice.bundles", `${next}.json.gz`), `bundle ${next}\n`);
-      await atomically(join(p.setups, "alice.json"), `{"files":{},"leftOut":[],"bundle":{"id":"${next}"}}\n`);
-      await rm(join(p.setups, "alice.bundles", `b${id - 1}.json.gz`), { force: true });
-      await new Promise((resolve) => setTimeout(resolve, 5));
+  const sync = async () => {
+    const next = `b${++id}`;
+    await atomically(join(p.setups, "alice.bundles", `${next}.json.gz`), `bundle ${next}\n`);
+    await atomically(join(p.setups, "alice.json"), `{"files":{},"leftOut":[],"bundle":{"id":"${next}"}}\n`);
+    await rm(join(p.setups, "alice.bundles", `b${id - 1}.json.gz`), { force: true });
+  };
+  const setup = join(await realpath(p.setups), "alice.json");
+  let syncsAsSetupOpens = 0;
+  const original = fs.open;
+  fs.open = async (path, flags, mode) => {
+    if (syncsAsSetupOpens > 0 && await realpath(path).catch(() => "") === setup) {
+      syncsAsSetupOpens--;
+      await sync();
     }
-  })();
-  const outcomes: string[] = [];
-  for (let n = 1; n <= 20; n++) {
-    const dir = await m.run(new Date(Date.UTC(2026, 9, 1, 3, 0, n))).catch((err: Error) => err);
-    if (dir instanceof Error) {
-      assert.match(dir.message, /setups changed during each of 3 copies/);
-      outcomes.push("changed");
-      continue;
+    return original(path, flags, mode);
+  };
+  syncBuiltinESMExports();
+  try {
+    for (const during of [1, 2, 3]) {
+      syncsAsSetupOpens = during;
+      const run = m.run(new Date(Date.UTC(2026, 9, 1, 3, 0, during)));
+      if (during === 3) {
+        await assert.rejects(run, /setups changed during each of 3 copies/);
+      } else {
+        const dir = await run;
+        const named = JSON.parse(await readFile(join(dir, "setups", "alice.json"), "utf8")).bundle.id as string;
+        const held = await readdir(join(dir, "setups", "alice.bundles"));
+        assert.ok(held.includes(`${named}.json.gz`), `a backup the person synced ${during} times during holds ${named}.json.gz (got ${held.join(", ")})`);
+      }
+      assert.equal(syncsAsSetupOpens, 0, `the person synced during ${during} copies`);
     }
-    const named = JSON.parse(await readFile(join(dir, "setups", "alice.json"), "utf8")).bundle.id as string;
-    const held = await readdir(join(dir, "setups", "alice.bundles"));
-    assert.ok(held.includes(`${named}.json.gz`), `the backup at ${n} holds ${named}.json.gz (got ${held.join(", ")})`);
-    outcomes.push("held");
+  } finally {
+    fs.open = original;
+    syncBuiltinESMExports();
   }
-  syncing = false;
-  await syncs;
-  assert.ok(outcomes.includes("held"), outcomes.join(" "));
 });
 
 test("a backup whose manifest puts a person's file outside its folder, or in a folder it says was missing, does not verify", linuxOnly, async (t) => {
