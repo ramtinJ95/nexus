@@ -6,10 +6,9 @@ import type { ThreadId } from "../../ids.ts";
 import type { ClaudeConversation } from "../claude-transcript.ts";
 import { agentView, type AgentView } from "../../contract/threads.ts";
 import { Html, html, ago } from "./view.ts";
-import { modelOf, type Item } from "./items.ts";
+import { modelOf, type Item, type ShownWorker } from "./items.ts";
 import { blocks, blockView } from "./conversation.ts";
 import { growParts, unticked } from "./contract.ts";
-import type { ShownWorker } from "./items.ts";
 
 /**
  * The inside of the conversation region, which the page's stream sends again whenever it changed. `model` is the

@@ -27,9 +27,8 @@ import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
 import { parseRecord, transcriptStart, type ClaudeConversation, type ClaudeEntry } from "../claude-transcript.ts";
 import { callText, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
-import { claudeItems, conversationItems, imagePaths } from "./items.ts";
+import { claudeItems, conversationItems, imagePaths, type ShownWorker } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
-import type { ShownWorker } from "./items.ts";
 import type { PromptSenders } from "../inbox.ts";
 import type { Question } from "../questions.ts";
 import { promptSenders, typeIntoClaude } from "../inbox.ts";
@@ -2385,6 +2384,9 @@ test("an ACP worker's page names it by its definition's label, with its model, a
   assert.match(textOf(unread), /Started by [^·]+ · Fake ACP, gemini-4-neon-high/, "the timeline names its worker and model");
 
   s.registry.threads.appendClaudeRead(thread.id, { session: "acp-1", from: transcriptStart, entries: [
+    { kind: "prompt", at: Date.now() - 3_000, text: "See /home/user/workspace/repo/shots/before.png", from: "person" },
+    { kind: "tool", at: Date.now() - 2_500, id: "c-1", name: "Read", input: { file_path: "/home/user/workspace/repo/shots/home.png" } },
+    { kind: "reply", at: Date.now() - 2_000, text: "Fixed in ![after](/home/user/workspace/repo/shots/fixed.png)." },
     { kind: "prompt", at: Date.now() - 1_000, text: "fix the bug", from: "person" },
     { kind: "tool", at: Date.now() - 500, id: "c0", name: "AskUserQuestion", input: { questions: [{ question: "Which file?", header: "File", options: [{ label: "a.ts", description: "" }] }] } },
     { kind: "result", at: Date.now() - 400, toolUseId: "c0", output: "a.ts", isError: false },
@@ -2395,9 +2397,10 @@ test("an ACP worker's page names it by its definition's label, with its model, a
   s.registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "acp-1" } });
   const html = await page();
   const { rows, dock } = conversationOf(html);
-  assert.equal(rows[0], "You fix the bug");
+  assert.ok(rows.includes("You fix the bug"));
+  assert.deepEqual(shotsOf(html), [], "only a terminal worker's rows show the images its text and calls name");
   assert.doesNotMatch(html, /class="ask-card"/, "only a terminal worker's hook asks, so its AskUserQuestion is a tool call");
-  assert.ok(rows[1]!.startsWith("✓ AskUserQuestion 1 line"), "the call shows as a tool");
+  assert.ok(rows.some((row) => row.startsWith("✓ AskUserQuestion 1 line")), "the call shows as a tool");
   assert.ok(rows.includes("! Fake ACP wrote a invalid record: {oops"), "a refused log line is named by the worker's label");
   assert.equal(rows.at(-1), "You queued, Fake ACP takes it when this turn ends and the docs", "a held send waits for the turn's end");
   assert.match(dock, new RegExp(`^Fake ACP is working 0s · 2 tools this turn Interrupt nexus attach ${thread.id} Copy gemini-4-neon-high Fake ACP takes it when this turn ends\\. Steer ⌘↵ Ctrl\\+↵$`));

@@ -36,14 +36,15 @@ export type ToolItem = Extract<Item, { kind: "tool" }>;
 export type AskItem = Extract<Item, { kind: "ask" }>;
 export type UserItem = Extract<Item, { kind: "user" }>;
 
-/** Who a message came from. Nexus's PR watch, review loop, usage-limit watch, nudge and resumer write into a conversation as a user. */
-type PromptFrom = PromptSource | Sender;
-/** How a bubble names who a message came from. A person's is said only to a screen reader, as the bubble's side shows it. */
 /**
  * A thread's worker as its page shows it: what its definition in the thread's pylon calls it, its model, and whether
  * its driver is `terminal`, whose Interrupt presses Esc and whose steer joins at its next step.
  */
 export interface ShownWorker { label: string; short: string; model: string | null; terminal: boolean }
+
+/** Who a message came from. Nexus's PR watch, review loop, usage-limit watch, nudge and resumer write into a conversation as a user. */
+type PromptFrom = PromptSource | Sender;
+/** How a bubble names who a message came from. A person's is said only to a screen reader, as the bubble's side shows it. */
 
 export const promptLabel: Record<PromptFrom, string> = {
   person: "You", "pr-watch": "Nexus PR watch", review: "Nexus review", "usage-limit": "Nexus usage limit", nudge: "Nexus nudge", resume: "Nexus resume", command: "Slash command", other: "Claude Code",
@@ -160,10 +161,11 @@ export function conversationItems(view: ConversationView, thread: ThreadId): Ite
 }
 
 /**
- * A Claude worker's transcript as the rows a harness conversation shows. Each result goes on its call, and a
- * background task's finish on the call that started it. A call of the current turn without a result runs while
- * Claude works. An AskUserQuestion call is its own row, with the thread's question for it. A message Claude Code
- * queued and has not taken shows queued at the end. A pull request shows once.
+ * A worker's transcript as the rows a harness conversation shows. Each result goes on its call, and a background
+ * task's finish on the call that started it. A call of the current turn without a result runs while the worker works.
+ * A terminal worker's AskUserQuestion call is its own row, with the thread's question for it, and only a terminal
+ * worker's rows show the images its text and calls name. A message the worker queued and has not taken shows queued
+ * at the end. A pull request shows once.
  */
 export function claudeItems({ entries, working }: ClaudeConversation, questions: readonly Question[], thread: ThreadId, senderOf: PromptSenders, worker: ShownWorker): Item[] {
   const from = (text: string | null | undefined): PromptFrom => (text == null ? null : senderOf(text)) ?? "person";
@@ -173,10 +175,11 @@ export function claudeItems({ entries, working }: ClaudeConversation, questions:
   const asks = new Map<string, AskItem>();
   const pullRequests = new Set<string>();
   let turn: ToolItem[] = [];
+  const shots = (paths: readonly string[]) => worker.terminal ? fileShots(thread, paths) : [];
   for (const entry of entries) {
     switch (entry.kind) {
-      case "prompt": items.push({ kind: "user", text: entry.text, queued: null, at: entry.at, from: entry.from === "person" ? from(entry.text) : entry.from, images: [...transcriptShots(thread, entry.images), ...fileShots(thread, pathsIn(entry.text))] }); break;
-      case "reply": items.push({ kind: "agent", text: entry.text, streaming: false, at: entry.at, images: fileShots(thread, pathsIn(entry.text)) }); break;
+      case "prompt": items.push({ kind: "user", text: entry.text, queued: null, at: entry.at, from: entry.from === "person" ? from(entry.text) : entry.from, images: [...transcriptShots(thread, entry.images), ...shots(pathsIn(entry.text))] }); break;
+      case "reply": items.push({ kind: "agent", text: entry.text, streaming: false, at: entry.at, images: shots(pathsIn(entry.text)) }); break;
       case "tool": {
         // Only a terminal worker's hook asks the person, so another worker's call of the same name is a tool call.
         const asked = worker.terminal ? askedIn(entry) : null;
@@ -186,7 +189,7 @@ export function claudeItems({ entries, working }: ClaudeConversation, questions:
           items.push(ask);
           break;
         }
-        const tool: ToolItem = { kind: "tool", call: { id: entry.id, name: entry.name, arguments: entry.input }, result: { state: "none" }, ms: null, images: fileShots(thread, writtenImages(entry.name, entry.input)) };
+        const tool: ToolItem = { kind: "tool", call: { id: entry.id, name: entry.name, arguments: entry.input }, result: { state: "none" }, ms: null, images: shots(writtenImages(entry.name, entry.input)) };
         tools.set(entry.id, tool);
         calledAt.set(entry.id, entry.at);
         turn.push(tool);
