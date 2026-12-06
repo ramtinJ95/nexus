@@ -29,6 +29,7 @@ import { parseRecord, transcriptStart, type ClaudeConversation, type ClaudeEntry
 import { callText, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
 import { claudeItems, conversationItems, imagePaths } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
+import type { ShownWorker } from "./context.ts";
 import type { PromptSenders } from "../inbox.ts";
 import type { Question } from "../questions.ts";
 import { promptSenders, typeIntoClaude } from "../inbox.ts";
@@ -39,10 +40,13 @@ import { bundle } from "./assets.ts";
 import { inlineSteps } from "./markdown.ts";
 import { imageTypes } from "../../image-types.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
+import { harnessDefinitionsSchema } from "../../protocol/agent-kinds.ts";
 import { testApi, type TestApiOptions } from "../../test-support/api-kit.ts";
 
 const node = "rj-firebat" as NodeName;
 const laptop = "nLAPTOP" as TailnetNodeId;
+/** A Claude Code worker as the built-in definition names it, for a stream that renders its transcript. */
+const claudeShown: ShownWorker = { label: "Claude Code", short: "Claude", model: null, terminal: true };
 const project = (id: string) => ({
   id, repoUrl: `git@example.com:${id}.git`, defaultBranch: "main", defaultNode: node,
   resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
@@ -581,7 +585,7 @@ test("an answered AskUserQuestion leaves the dock and shows in the conversation 
     toolu_1: `Claude asked Drink Which drink? ✓ Tea Hot a cup of tea Coffee Strong Notes: no rush Extras What goes in it? ✓ Milk Sugar Own answer: Oat cream Answered from ${laptop}, just now .`,
     toolu_2: `Claude asked Drink Which drink? Tea Hot Coffee Strong Extras What goes in it? Milk Sugar ${terminal} Answered in the terminal.`,
   });
-  const frame = liveFrames(thread, null, itemsWith(thread.id, () => s.registry.questions.questions(thread.id)))({ kind: "claude", session: "s1", entries: s.registry.threads.claudeEntries(thread.id), dropped: 0, readAt: 1, working: false, usageLimit: null });
+  const frame = liveFrames(thread, claudeShown, itemsWith(thread.id, () => s.registry.questions.questions(thread.id)))({ kind: "claude", session: "s1", entries: s.registry.threads.claudeEntries(thread.id), dropped: 0, readAt: 1, working: false, usageLimit: null });
   assert.equal(askCardsOf(`id="convo"${(frame as { convo: string }).convo}`)["toolu_1"], askCardsOf(page)["toolu_1"], "the page's stream shows the answer as the page does");
 });
 
@@ -2186,10 +2190,10 @@ test("a Claude worker's page stream names one view for one conversation, and ano
   const thread = await claudeThread(s, []);
   const reply = (text: string): ClaudeEntry => ({ kind: "reply", at: 1, text });
   const view = (entries: ClaudeEntry[]): ClaudeConversation => ({ kind: "claude", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
-  const shows = (entries: ClaudeEntry[]) => (liveFrames(thread, null, itemsWith(thread.id))(view(entries)) as { shows: string }).shows;
+  const shows = (entries: ClaudeEntry[]) => (liveFrames(thread, claudeShown, itemsWith(thread.id))(view(entries)) as { shows: string }).shows;
   assert.equal(shows([reply("A"), reply("Z")]), shows([reply("A"), reply("Z")]), "the same entries in another array");
   assert.notEqual(shows([reply("A"), reply("Z")]), shows([reply("B"), reply("Z")]), "a replaced transcript that ends as the old one did");
-  const frames = liveFrames(thread, null, itemsWith(thread.id));
+  const frames = liveFrames(thread, claudeShown, itemsWith(thread.id));
   const first = frames(view([reply("A")])) as { convo: string; shows: string };
   const named = frames({ ...view([reply("A")]), working: true });
   assert.deepEqual(Object.keys(named ?? {}), ["shows"], "a view whose region reads as before gets a frame of its name alone");
@@ -2203,7 +2207,7 @@ test("a Claude worker's page stream sends only the blocks after the ones a reade
   const reply = (text: string): ClaudeEntry => ({ kind: "reply", at: 1, text });
   const prompt = (text: string): ClaudeEntry => ({ kind: "prompt", at: 1, text, from: "person" });
   const view = (entries: ClaudeEntry[], dropped = 0): ClaudeConversation => ({ kind: "claude", session: "s1", entries, dropped, readAt: 1, working: false, usageLimit: null });
-  const frames = liveFrames(thread, null, itemsWith(thread.id));
+  const frames = liveFrames(thread, claudeShown, itemsWith(thread.id));
   const entries = [prompt("Count the lines"), reply("Forty")];
   assert.ok("convo" in frames(view(entries))!, "a reader's first frame is the region");
   const added = frames(view([...entries, prompt("And words?"), reply("Ninety")]));
@@ -2226,7 +2230,7 @@ test("the page streams of one thread render each view once between them, and the
   const view = (text: string): ClaudeConversation => ({ kind: "claude", session: "s1", entries: [{ kind: "reply", at: 1, text }], dropped: 0, readAt: 1, working: false, usageLimit: null });
   let renders = 0;
   const reader = liveStreams();
-  const join = () => reader(thread, null, (view) => { renders++; return itemsWith(thread.id)(view); });
+  const join = () => reader(thread, claudeShown, (view) => { renders++; return itemsWith(thread.id)(view); });
   const [a, b] = [join(), join()];
   const first = view("A");
   assert.deepEqual(a.frames(first), b.frames(first));
@@ -2360,6 +2364,36 @@ test("a Claude worker that works shows its turn's call running, the turn's clock
   assert.doesNotMatch(html, /id="queue"/, "Claude takes a message at its next step whatever its mode, so nothing queues after the turn");
   s.registry.threads.reportSession(node, { sequence: 2, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.waiting", session: "s1", message: "Claude needs your permission to use Bash" } });
   assert.doesNotMatch((await s.call("GET", `/threads/${thread.id}`)).text, />Interrupt</, "a dialog outranks the turn, and Esc would cancel it");
+});
+
+test("an ACP worker's page names it by its definition's label, with its model, and its box and Interrupt as its bridge takes them", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const harnesses = harnessDefinitionsSchema.parse({ "fake-acp": { label: "Fake ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "fake-acp-agent.mjs"] } } });
+  const s = await seeded(t, { harnesses });
+  const res = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix the bug", model: "gemini-4-neon-high" });
+  assert.equal(res.status, 201, res.text);
+  const thread = JSON.parse(res.text) as Thread;
+  claudeWorkerAt(s.registry, thread.id, "started", { session: "acp-1" });
+  s.observe(thread);
+  const page = async () => (await s.call("GET", `/threads/${thread.id}`)).text;
+
+  const unread = await page();
+  assert.match(conversationOf(unread).text, /· Fake ACP · gemini-4-neon-high Fake ACP's transcript has not been read yet\. It is read while the pylon runs\.$/);
+  assert.match(unread, /placeholder="Message Fake ACP…"/);
+  assert.match(textOf(unread), /Fake ACP worker started · gemini-4-neon-high/, "the inspector heads its worker with its label");
+  assert.match(textOf(unread), /Started by [^·]+ · Fake ACP, gemini-4-neon-high/, "the timeline names its worker and model");
+
+  s.registry.threads.appendClaudeRead(thread.id, { session: "acp-1", from: transcriptStart, entries: [
+    { kind: "prompt", at: Date.now() - 1_000, text: "fix the bug", from: "person" },
+    { kind: "tool", at: Date.now(), id: "c1", name: "Run tests", input: { command: "npm test" } },
+  ], cursor: { ...transcriptStart, offset: 1 }, reset: false, readAt: Date.now() });
+  s.registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.turn-started", session: "acp-1" } });
+  const html = await page();
+  const { rows, dock } = conversationOf(html);
+  assert.equal(rows[0], "You fix the bug");
+  assert.match(dock, new RegExp(`^Fake ACP is working 0s · 1 tool this turn Interrupt nexus attach ${thread.id} Copy gemini-4-neon-high Fake ACP takes it when this turn ends\\. Steer ⌘↵ Ctrl\\+↵$`));
+  assert.match(html, new RegExp(`<button [^>]*data-action="abort" data-thread="${thread.id}">Interrupt</button>`), "Interrupt cancels the turn through the bridge, with no Esc to press");
+  assert.doesNotMatch(`${conversationOf(html).text} ${dock}`, /Claude/, "nothing of its conversation or its box says Claude");
 });
 
 test("a Claude worker's folds say what their calls did by action, a changed file once, and count the tools past three actions", async (t) => {
@@ -2529,7 +2563,7 @@ test("a Claude worker's prompt is Nexus's only when Nexus typed it, the usage li
   const rows = conversationOf((await s.call("GET", `/threads/${thread.id}`)).text).rows;
   assert.ok(rows.includes(`Nexus usage limit ${continued}`), rows.join("\n"));
   assert.ok(rows.includes(`You ${theirs}`), rows.join("\n"));
-  const frame = liveFrames(thread, null, itemsWith(thread.id, () => [], () => promptSenders(s.registry, thread.id)))({ kind: "claude", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
+  const frame = liveFrames(thread, claudeShown, itemsWith(thread.id, () => [], () => promptSenders(s.registry, thread.id)))({ kind: "claude", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
   assert.deepEqual(conversationOf(`id="convo"${(frame as { convo: string }).convo}<div class="dock"></main>`).rows, rows, "the page's stream names them as the page does");
 });
 
@@ -3283,8 +3317,8 @@ test("a finished text renders as it did uncached, and a streaming answer keeps i
   const thread = await s.start("acme", "Fix checkout");
   const text = `Done: **${randomUUID()}** and \`code\`.\n\n- one\n- two`;
   const reply = (entries: ClaudeEntry[]): ClaudeConversation => ({ kind: "claude", session: "s1", entries, dropped: 0, readAt: 1, working: false, usageLimit: null });
-  const rendered = (liveFrames(thread, null, itemsWith(thread.id))(reply([{ kind: "reply", at: 1, text }])) as { convo: string }).convo;
-  assert.equal((liveFrames(thread, null, itemsWith(thread.id))(reply([{ kind: "reply", at: 1, text }])) as { convo: string }).convo, rendered, "a render from the cache is the render it keeps");
+  const rendered = (liveFrames(thread, claudeShown, itemsWith(thread.id))(reply([{ kind: "reply", at: 1, text }])) as { convo: string }).convo;
+  assert.equal((liveFrames(thread, claudeShown, itemsWith(thread.id))(reply([{ kind: "reply", at: 1, text }])) as { convo: string }).convo, rendered, "a render from the cache is the render it keeps");
   assert.match(rendered, /<strong>[^<]+<\/strong> and <code>code<\/code>\.<\/p><ul><li><p>one<\/p><\/li><li><p>two<\/p><\/li><\/ul>/);
 
   const caret = '<span class="caret" aria-hidden="true"></span>';
@@ -3294,7 +3328,7 @@ test("a finished text renders as it did uncached, and a streaming answer keeps i
     docs: streaming === null ? {} : { "pi.live": { run: { taskId: 1, inputs: [1] }, tools: [], generation: { attempt: 1, message: assistant([{ type: "text", text: streaming }], "pending") } } },
   }) as never;
   const streamed = `Streaming ${randomUUID()}`;
-  const carets = (view: never) => (liveFrames(thread, null, itemsWith(thread.id))(view) as { convo: string }).convo.split(caret).length - 1;
+  const carets = (view: never) => (liveFrames(thread, claudeShown, itemsWith(thread.id))(view) as { convo: string }).convo.split(caret).length - 1;
   assert.equal(carets(harness(null, streamed)), 1);
   assert.equal(carets(harness(streamed, null)), 0, "the finished text is not the streaming render");
   assert.equal(carets(harness(streamed, streamed)), 1, "nor the streaming render the finished one");

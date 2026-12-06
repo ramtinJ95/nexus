@@ -4,7 +4,7 @@
  */
 import { desiredPhase, isOpenStatus } from "../reconcile.ts";
 import { linkedPort } from "../../services-file.ts";
-import { harnesses, harnessIds, harnessNamed } from "../../protocol/harnesses.ts";
+import { harnesses, harnessIds, harnessNamed, workerNames } from "../../protocol/harnesses.ts";
 import type { ServerDetail, ThreadDetail } from "../wire.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { Preview, Thread } from "../thread-store.ts";
@@ -14,7 +14,7 @@ import type { QueuedThread, Wait } from "../../contract/threads.ts";
 import { tokenCount, type UsageTotals } from "../../contract/usage.ts";
 import { factsData } from "./contract.ts";
 import { Html, html, act, dataset, actualBadge, desiredTone, sessionTone, outputLabel, dot, state, icon, menu, threadState, ago, workingFor, type Part, type Tone } from "./view.ts";
-import type { Context, ThreadView } from "./context.ts";
+import type { Context, ShownWorker, ThreadView } from "./context.ts";
 import { prose } from "./markdown.ts";
 import { modelOf } from "./items.ts";
 import { runOf, stateBar, composer, type Run } from "./conversation.ts";
@@ -55,10 +55,10 @@ function lookOf(d: ThreadDetail, p: Preview) {
 
 /** `streaming` is a poll from a page whose stream shows the conversation. */
 export function threadPage(c: Context, page: ThreadView, streaming = false): Html {
-  const { d, row, node, role, agent, usage, view, items, renderedReplyAt, nudged, lands } = page;
+  const { d, row, node, role, agent, worker, usage, view, items, renderedReplyAt, nudged, lands } = page;
   const { thread: t } = d;
   const read = view === null || view instanceof Error ? null : view;
-  const run = runOf(d, read, items, c.now);
+  const run = runOf(d, read, worker, items, c.now);
   const model = d.claudeWorker !== undefined ? d.claudeWorker.model : read === null || read.kind === "claude" ? null : modelOf(read.view);
   const shows = streaming && read !== null ? shownKey(read, model) : null;
   const open = isOpenStatus(t.status);
@@ -77,7 +77,7 @@ ${role === "builder" ? html`<nav class="life-bar" id="life" data-live aria-label
 <div class="strip" id="strip" data-live>${strip(d)}</div>
 <div id="facts" data-live hidden>${facts(d, c.owns(t.id))}</div>
 ${life !== null && html`<section class="timeline-view" id="timeline-view" role="tabpanel" aria-label="Timeline" hidden><div class="tl-wrap" id="timeline" data-live>${timeline(c, page, life)}</div></section>`}
-<div class="scroll" id="scroll" role="tabpanel"><div class="convo" id="convo" data-rendered-reply-at="${read === null ? "" : renderedReplyAt ?? ""}"${shows !== null && html` data-shows="${shows}"`} data-live${agent.kind !== "none" && t.status !== "deleted" && html` data-stream="/threads/${t.id}/stream"`}>${shows === null && convo(t, view, items, model, c.now)}</div><button type="button" class="btn btn-xs jump-end" id="jump-end" hidden>Jump to latest</button></div>
+<div class="scroll" id="scroll" role="tabpanel"><div class="convo" id="convo" data-rendered-reply-at="${read === null ? "" : renderedReplyAt ?? ""}"${shows !== null && html` data-shows="${shows}"`} data-live${agent.kind !== "none" && t.status !== "deleted" && html` data-stream="/threads/${t.id}/stream"`}>${shows === null && convo(t, view, items, model, worker, c.now)}</div><button type="button" class="btn btn-xs jump-end" id="jump-end" hidden>Jump to latest</button></div>
 <section class="file-view" id="file-view" role="tabpanel" aria-label="File diff" hidden></section>
 ${t.status !== "deleted" && termView(t)}
 <div class="dock">
@@ -88,9 +88,9 @@ ${t.status !== "deleted" && termView(t)}
 <div id="resume" data-live>${d.resume?.state === "person" && t.turnDied?.at === d.resume.turn && resumeCard(t, d.resume.why)}</div>
 <div id="landing" data-live>${landing(c, d, lands)}</div>
 <div id="run" data-live>${(open || (t.status === "archived" && run.kind === "parked")) && stateBar(t, run, c.now)}</div>
-<div id="composer" data-live>${composer(d, agent.kind, run, model, read?.kind === "claude" ? read.view : null, c.now)}</div>
+<div id="composer" data-live>${composer(d, agent.kind, run, model, read?.kind === "claude" && worker !== null ? { transcript: read.view, shown: worker } : null, c.now)}</div>
 </div>`,
-    inspector: inspector(c, d, node, usage, agent.kind === "claude" ? agent.worker.session : null),
+    inspector: inspector(c, d, node, usage, worker),
   });
 }
 
@@ -166,7 +166,7 @@ ${q.startNow !== null && html`<p class="dim">Start now was asked ${ago(q.startNo
 <section aria-labelledby="start-h"><h2 id="start-h">What it starts with</h2>
 <dl class="kv">
 <dt>${q.worker === "claude" ? "Prompt" : "Message"}</dt><dd>${q.prompt === null ? html`<span class="dim">none</span>` : prose(q.prompt)}</dd>
-<dt>Worker</dt><dd>${q.worker === "claude" ? `Claude Code · ${q.model ?? "unknown"}` : "Nexus agent"}</dd>
+<dt>Worker</dt><dd>${q.worker === "claude" ? `${workerNames("claude-code").label} · ${q.model ?? "unknown"}` : "Nexus agent"}</dd>
 <dt>Node</dt><dd>${q.node}</dd>
 <dt>Size</dt><dd>${cpus} CPUs, ${memoryGiB} GiB memory, ${diskGiB} GiB disk</dd>
 ${q.branch !== null && html`<dt>Branch</dt><dd><code>${q.branch}</code></dd>`}
@@ -210,7 +210,7 @@ const panes = [["changes", "Changes", "changes"], ["previews", "Previews", "glob
  * The inspector's tabs are radios, so the one picked stays picked while the regions under it are swapped, and
  * shows its pane without a script. The Changes pane is filled by client.js, so it is outside every live region.
  */
-function inspector(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: string | null): Html {
+function inspector(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: ShownWorker | null): Html {
   // The Previews tab counts what its pane lists: the previews and the ports without one.
   const listed = d.previews.length + (d.ports?.filter((l) => l.preview === null).length ?? 0);
   return html`<aside class="inspect" aria-label="Thread details">
@@ -226,7 +226,7 @@ function inspector(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTo
 </aside>`;
 }
 
-function inspectorPanes(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: string | null): Html {
+function inspectorPanes(c: Context, d: ServerDetail, node: NodeRecord, usage: UsageTotals, worker: ShownWorker | null): Html {
   const { now } = c;
   const { thread: t, pylon } = d;
   const count = (n: number) => html`<span class="count">${n}</span>`;
@@ -282,7 +282,7 @@ ${d.pullRequests.map((pr) => html`<p><a href="${pr.url}" target="_blank" rel="no
 ${d.review != null && html`<p>Nexus ${reviewLine(d.review).lead}<a href="/threads/${d.review.reviewer}">${d.review.reviewer}</a>${reviewLine(d.review).tail}</p>${reviewersNote(d.review) !== null && html`<p class="dim">${reviewersNote(d.review)}</p>`}${roundNote(d.review) !== null && html`<p class="dim">${roundNote(d.review)}</p>`}${liveNote(d.review) !== null && html`<p class="dim">${liveNote(d.review)}</p>`}${d.review.phase.kind === "needs-person" && html`<ul class="error">${d.review.phase.holds.map((h) => html`<li>${h.text}</li>`)}</ul>`}${cancelReview(t.id, d.review, "btn-xs btn-ghost danger")}`}
 ${outputs.length === 0 ? html`<p class="empty">No other outputs yet.</p>` : html`<ul class="list outs">${outputs.map((o) => html`<li><span class="o-kind">${outputLabel[o.kind]}</span><code>${o.ref}</code></li>`)}</ul>`}
 </section>
-${d.claudeWorker === undefined ? "" : html`<section><h2>Claude worker</h2><p>${d.claudeWorker.state} · ${d.claudeWorker.model ?? "unknown"}</p>${d.claudeWorker.message === undefined ? "" : html`<pre>${d.claudeWorker.message}</pre>`}</section>`}
+${d.claudeWorker === undefined || worker === null ? "" : html`<section><h2>${worker.short} worker</h2><p>${d.claudeWorker.state} · ${d.claudeWorker.model ?? "unknown"}</p>${d.claudeWorker.message === undefined ? "" : html`<pre>${d.claudeWorker.message}</pre>`}</section>`}
 <section aria-labelledby="sessions-h"><h2 id="sessions-h">Sessions ${count(d.sessions.length)}</h2>
 ${d.sessions.length === 0 ? html`<p class="empty">No sessions.</p>` : html`<ul class="list outs">${d.sessions.map((s) => html`<li>
 <span class="o-kind">${harnessNamed(s.harness)?.label}</span>${s.title !== null && html`<span class="s-title">${s.title}</span>`}${s.state === "running" ? state(s.status, sessionTone[s.status])
@@ -290,7 +290,7 @@ ${d.sessions.length === 0 ? html`<p class="empty">No sessions.</p>` : html`<ul c
   : state("failed", "bad")}${s.terminal !== null && html`<code class="dim addr">${s.terminal}</code>`}
 ${s.harnessSessionId !== null && html`<code class="dim sid" title="${s.harnessSessionId}">session ${s.harnessSessionId}</code>`}
 ${s.state === "failed" && html`<p class="error s-why">It did not come back from the last wake, which the next tries again: ${s.message}</p>`}
-${t.status === "active" && sessionActions(t.id, s, worker !== null && s.harness === "claude-code" && s.harnessSessionId === worker)}
+${t.status === "active" && sessionActions(t.id, s, s.harness === "claude-code" && d.claudeWorker?.session != null && s.harnessSessionId === d.claudeWorker.session)}
 </li>`)}</ul>`}
 ${t.status === "active" && html`<div class="s-new">${newSessions.filter((harness) => !c.shared || harnesses[harness].shared).map((harness) => html`<button type="button" class="btn btn-xs"${act("open-session")} data-thread="${t.id}" data-harness="${harness}">${harnesses[harness].menu.text}</button>`)}</div>
 <p class="dim small">Show in terminal attaches the terminal tab to that session alone. herdr-app shows them all.</p>`}

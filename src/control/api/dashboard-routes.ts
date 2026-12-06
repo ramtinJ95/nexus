@@ -25,7 +25,8 @@ import type { NodeHealth } from "../../protocol/client.ts";
 import type { Features } from "../features.ts";
 import type { Review } from "../review-model.ts";
 import { ok } from "../dashboard/view.ts";
-import type { ClusterView, Context, FoldView, Latest, NodeReading, Peek, ThreadView } from "../dashboard/context.ts";
+import type { ClusterView, Context, FoldView, Latest, NodeReading, Peek, ShownWorker, ThreadView } from "../dashboard/context.ts";
+import { withBuiltIns, workerNames, type HarnessId } from "../../protocol/harnesses.ts";
 import { needsOf } from "../work.ts";
 import { isOpenStatus, openStatuses } from "../reconcile.ts";
 import { deployedForMs } from "../dashboard/lifecycle.ts";
@@ -141,6 +142,12 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
   const itemsOf = (thread: ThreadId): ItemsOf => (view) =>
     view.kind === "claude" ? claudeItems(view.view, registry.questions.questions(thread), thread, promptSenders(registry, thread)) : conversationItems(view.view, thread);
   const itemsFor = (thread: ThreadId, view: AgentView | Error | null): readonly Item[] => view === null || view instanceof Error ? [] : itemsOf(thread)(view);
+  /** The thread's worker as the definitions its pylon booted with describe it, as its driver is found (claude-launch.ts). */
+  const shownWorker = (t: Thread, worker: { harness: HarnessId; model: string | null } | undefined): ShownWorker | null => {
+    if (worker === undefined) return null;
+    const known = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses);
+    return { ...workerNames(worker.harness, known), model: worker.model, terminal: known[worker.harness]?.worker?.driver === "terminal" };
+  };
 
   /**
    * The Cluster page with this node picked: what its probe reads of its host now, or why it could not. The API takes a
@@ -235,7 +242,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
       const shown = t.status === "deleted" ? null : view;
       const c = await context(r);
       const page: ThreadView = {
-        d, row: rowOf(d), node: registry.nodes.node(d.pylon.node)!, role: threadRole(registry, t), agent: registry.threads.agent(t),
+        d, row: rowOf(d), node: registry.nodes.node(d.pylon.node)!, role: threadRole(registry, t), agent: registry.threads.agent(t), worker: shownWorker(t, d.claudeWorker),
         usage: registry.usage.usageReport({ since: null, thread: t.id }).total, view: shown, items: itemsFor(t.id, shown), renderedReplyAt: repliedAt,
         nudged: registry.nudges.nudge(t.id)?.state === "person", lands: landsOnItsOwn(registry.projects.project(t.project)?.autoReview),
         queuedAfter: registry.queue.queuedThread(t.id)?.after ?? null, item: itemOf(c, t.id),
@@ -245,7 +252,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     ["GET", /^\/threads\/([^/]+)\/stream$/, anyAllowed, ([, id], { caller }) => {
       const t = kit.thread(id!, { status: "kept" });
       const agent = kit.agentOf(t);
-      const reader = live(t, registry.threads.claudeWorker(t.id)?.model ?? null, itemsOf(t.id));
+      const reader = live(t, shownWorker(t, registry.threads.claudeWorker(t.id)), itemsOf(t.id));
       return { stream: (res) => kit.stream(res, caller, t, () => agent.watch(t), reader.frames, reader.leave) };
     }],
     ["GET", /^\/nodes\/([^/]+)$/, anyAllowed, async (m, r) => {

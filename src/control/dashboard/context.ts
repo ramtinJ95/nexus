@@ -102,8 +102,14 @@ export type Peek =
  * nudging it for the person, `lands` whether its project lands its reviews on its own, `queuedAfter` the threads
  * it waited on in the queue, or null when it started at once, and `item` the pipeline item it started for.
  */
+/**
+ * A thread's worker as its page shows it: what its definition in the thread's pylon calls it, its model, and whether
+ * its driver is `terminal`, whose Interrupt presses Esc and whose steer joins at its next step.
+ */
+export interface ShownWorker { label: string; short: string; model: string | null; terminal: boolean }
+
 export interface ThreadView {
-  d: ServerDetail; row: ThreadRow; node: NodeRecord; role: Role; agent: ThreadAgent; usage: UsageTotals;
+  d: ServerDetail; row: ThreadRow; node: NodeRecord; role: Role; agent: ThreadAgent; worker: ShownWorker | null; usage: UsageTotals;
   view: AgentView | Error | null; items: readonly Item[]; renderedReplyAt: number | null; nudged: boolean; lands: boolean;
   queuedAfter: readonly ThreadId[] | null; item: PipelineItem | undefined;
 }

@@ -9,13 +9,14 @@ import { Html, html, ago } from "./view.ts";
 import { modelOf, type Item } from "./items.ts";
 import { blocks, blockView } from "./conversation.ts";
 import { growParts, unticked } from "./contract.ts";
+import type { ShownWorker } from "./context.ts";
 
 /**
  * The inside of the conversation region, which the page's stream sends again whenever it changed. `model` is the
- * model the next message goes to, or a Claude worker's.
+ * model the next message goes to, or the worker's, and `worker` the thread's worker, which a worker's transcript needs.
  */
-export function convo(t: Thread, view: AgentView | Error | null, items: readonly Item[], model: string | null, now: number): Html {
-  const { head, blocks } = convoParts(t, view, items, model, now);
+export function convo(t: Thread, view: AgentView | Error | null, items: readonly Item[], model: string | null, worker: ShownWorker | null, now: number): Html {
+  const { head, blocks } = convoParts(t, view, items, model, worker, now);
   return new Html(`${head}${blocks.join("")}${tail}`);
 }
 
@@ -26,14 +27,15 @@ const tail = "\n";
  * The region apart: what comes before its blocks, such as the meta line or why it has none, and each block, which is
  * one element of the region, so the page can tell its blocks apart.
  */
-function convoParts(t: Thread, view: AgentView | Error | null, items: readonly Item[], model: string | null, now: number): { head: string; blocks: readonly string[] } {
+function convoParts(t: Thread, view: AgentView | Error | null, items: readonly Item[], model: string | null, worker: ShownWorker | null, now: number): { head: string; blocks: readonly string[] } {
   const claude = view !== null && !(view instanceof Error) && view.kind === "claude" ? view.view : null;
+  if (claude !== null && worker === null) throw new Error(`${t.id}'s worker transcript was rendered without its worker`);
   const meta = html`
-<p class="convo-meta"><code>${t.id}</code> · started ${ago(t.createdAt, now)}${claude !== null && " · Claude Code"}${model !== null && html` · ${model}`}</p>
+<p class="convo-meta"><code>${t.id}</code> · started ${ago(t.createdAt, now)}${claude !== null && ` · ${worker!.label}`}${model !== null && html` · ${model}`}</p>
 `;
   const empty = view === null ? html`<p class="empty">${t.status === "deleted" ? "The thread is deleted, so its conversation is gone." : "This thread has no agent conversation."}</p>`
     : view instanceof Error ? html`<p class="error">The conversation could not be read: ${view.message}</p>`
-    : claude !== null && items.length === 0 ? html`<p class="empty">${claude.readAt === null ? "Claude's transcript has not been read yet. It is read while the pylon runs." : "Claude has not written a transcript yet."}</p>`
+    : claude !== null && items.length === 0 ? html`<p class="empty">${claude.readAt === null ? `${worker!.short}'s transcript has not been read yet. It is read while the pylon runs.` : `${worker!.short} has not written a transcript yet.`}</p>`
     : items.length === 0 ? html`<p class="empty">No messages yet.</p>`
     : null;
   if (empty !== null) return { head: html`${meta}${empty}`.text, blocks: [] };
@@ -94,13 +96,13 @@ export type ItemsOf = (view: AgentView) => readonly Item[];
  * Renders the conversation region once per view. Every watch of a conversation is handed the same view, so the
  * readers of one thread's stream that share this render each view once between them.
  */
-function liveRender(t: Thread, claudeModel: string | null, items: ItemsOf): (served: ConversationView | ClaudeConversation) => LiveRender {
+function liveRender(t: Thread, worker: ShownWorker | null, items: ItemsOf): (served: ConversationView | ClaudeConversation) => LiveRender {
   let last: { served: ConversationView | ClaudeConversation; render: LiveRender } | null = null;
   return (served) => {
     if (last?.served === served) return last.render;
     const view = agentView(served);
-    const model = view.kind === "claude" ? claudeModel : modelOf(view.view);
-    const { head, blocks } = convoParts(t, view, items(view), model, Date.now());
+    const model = view.kind === "claude" ? worker?.model ?? null : modelOf(view.view);
+    const { head, blocks } = convoParts(t, view, items(view), model, worker, Date.now());
     const region = `${head}${blocks.join("")}${tail}`;
     const render = { region, ...growParts(region), head, blocks, shows: shownKey(view, model) };
     last = { served, render };
@@ -150,7 +152,7 @@ function readerFrames(render: (served: ConversationView | ClaudeConversation) =>
   };
 }
 
-export const liveFrames = (t: Thread, claudeModel: string | null, items: ItemsOf) => readerFrames(liveRender(t, claudeModel, items));
+export const liveFrames = (t: Thread, worker: ShownWorker | null, items: ItemsOf) => readerFrames(liveRender(t, worker, items));
 
 /**
  * The renders of thread pages' streams, one per thread while any of its readers has framed a view, so a view renders
@@ -159,11 +161,11 @@ export const liveFrames = (t: Thread, claudeModel: string | null, items: ItemsOf
  */
 export function liveStreams() {
   const shared = new Map<ThreadId, { render: ReturnType<typeof liveRender>; readers: number }>();
-  return (t: Thread, claudeModel: string | null, items: ItemsOf) => {
+  return (t: Thread, worker: ShownWorker | null, items: ItemsOf) => {
     let joined: { render: ReturnType<typeof liveRender>; readers: number } | null = null;
     const frames = readerFrames((served) => {
       if (joined === null) {
-        joined = shared.get(t.id) ?? { render: liveRender(t, claudeModel, items), readers: 0 };
+        joined = shared.get(t.id) ?? { render: liveRender(t, worker, items), readers: 0 };
         joined.readers++;
         shared.set(t.id, joined);
       }

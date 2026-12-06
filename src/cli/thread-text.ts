@@ -6,6 +6,7 @@ import { when, table, clip, type Tone } from "./kit.ts";
 import { needsPerson } from "../contract/attention.ts";
 import { gib } from "../util/gib.ts";
 import { operator } from "../ids.ts";
+import { workerNames } from "../protocol/harnesses.ts";
 
 const roomText = (r: Room) => `${gib(r.memoryGiB)} GiB memory, ${r.cpus} CPUs and ${gib(r.diskGiB)} GiB disk left`;
 function placementText(p: Placement): string {
@@ -64,7 +65,7 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     ...isOperatorOwned(t.owner) ? [] : [`owner: ${t.owner}`],
     ...planning ? ["planning: its proposed items become questions you accept or reject"] : [],
     ...t.standingRulesRevision === undefined ? [] : [`standing rules: revision ${t.standingRulesRevision} of the project's, sent with its first message`],
-    ...(claudeWorker === undefined ? [] : [`Claude worker: ${claudeWorker.state}, model ${claudeWorker.model ?? "unknown"}`, ...(claudeWorker.message === undefined ? [] : [`failed: ${claudeWorker.message}`])]),
+    ...(claudeWorker === undefined ? [] : [`${workerNames(claudeWorker.harness).short} worker: ${claudeWorker.state}, model ${claudeWorker.model ?? "unknown"}`, ...(claudeWorker.message === undefined ? [] : [`failed: ${claudeWorker.message}`])]),
     `attention: ${attention ?? "none"}`,
     ...deathLines(t, resume),
     ...noChange === null ? [] : [`outcome: needs no change, so it opened no pull request: ${noChange}`],
@@ -151,7 +152,7 @@ export function queuedText(q: QueuedThread): string {
     ...isOperatorOwned(q.owner) ? [] : [`owner: ${q.owner}`],
     `status: ${queuedState(q)}`,
     `node: ${q.node === "auto" ? "auto, the node with the most room once it starts" : q.node}`,
-    `worker: ${q.worker === "claude" ? `Claude worker, model ${q.model ?? "unknown"}` : "Nexus agent"}`,
+    `worker: ${q.worker === "claude" ? `${workerNames("claude-code").short} worker, model ${q.model ?? "unknown"}` : "Nexus agent"}`,
     `size: ${cpus} CPUs, ${memoryGiB} GiB memory, ${diskGiB} GiB disk`,
     ...q.branch === null ? [] : [`branch: ${q.branch}`],
     ...q.commit === null ? [] : [`commit: ${q.commit}`],

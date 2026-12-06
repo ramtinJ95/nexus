@@ -11,6 +11,7 @@ import { prose } from "./markdown.ts";
 import { promptLabel, type Item, type ToolItem, type AskItem, type UserItem } from "./items.ts";
 import { sameShots, shotsView, stepsView } from "./tools.ts";
 import { isOpenStatus } from "../reconcile.ts";
+import type { ShownWorker } from "./context.ts";
 
 /**
  * What the agent's run is doing. Busy comes from the view rather than agentTurnRunning, which a parked run
@@ -21,10 +22,10 @@ import { isOpenStatus } from "../reconcile.ts";
  */
 export type Run =
   | { kind: "idle"; paused: boolean; repliedAt: number | null }
-  | { kind: "working"; since: number | null; tools: number; claude: boolean }
+  | { kind: "working"; since: number | null; tools: number; worker: ShownWorker | null }
   | { kind: "waiting"; why: string; inTerminal: boolean }
   | { kind: "parked"; tasks: number; busy: boolean };
-export function runOf(d: ThreadDetail, view: AgentView | null, items: readonly Item[], now: number): Run {
+export function runOf(d: ThreadDetail, view: AgentView | null, worker: ShownWorker | null, items: readonly Item[], now: number): Run {
   const claude = view?.kind === "claude";
   const busy = claude ? view.view.working : (view?.view.docs["pi.live"] as LiveState | undefined)?.run !== undefined;
   const parked = d.agent?.parkedTasks ?? 0;
@@ -39,13 +40,13 @@ export function runOf(d: ThreadDetail, view: AgentView | null, items: readonly I
     return { kind: "waiting", why, inTerminal: terminal };
   }
   if (!busy) return { kind: "idle", paused: d.pylon.actualState === "paused", repliedAt: d.lastReplyAt };
-  return working(d, items, claude ? (item) => item.from !== "command" && item.from !== "other" : () => true, claude);
+  return working(d, items, claude ? (item) => item.from !== "command" && item.from !== "other" : () => true, claude ? worker : null);
 }
 
 /** A turn's calls are those after the message it answers. Its start is the registry's, so the bar and the rows agree. */
-function working(d: ThreadDetail, items: readonly Item[], asks: (item: UserItem) => boolean, claude: boolean): Run {
+function working(d: ThreadDetail, items: readonly Item[], asks: (item: UserItem) => boolean, worker: ShownWorker | null): Run {
   const turn = items.slice(items.findLastIndex((item) => item.kind === "user" && item.queued === null && asks(item)) + 1);
-  return { kind: "working", since: d.thread.workingSince ?? null, tools: turn.filter((item) => item.kind === "tool").length, claude };
+  return { kind: "working", since: d.thread.workingSince ?? null, tools: turn.filter((item) => item.kind === "tool").length, worker };
 }
 
 /**
@@ -55,14 +56,14 @@ function working(d: ThreadDetail, items: readonly Item[], asks: (item: UserItem)
 export function stateBar(t: Thread, run: Run, now: number): Html {
   const open = isOpenStatus(t.status);
   const abort = html`<button type="button" class="btn btn-xs btn-abort" id="abort"${act("abort")} data-thread="${t.id}">Abort</button>`;
-  // The abort route presses Esc in a Claude worker's terminal, as a person there interrupts a turn.
-  const interrupt = html`<button type="button" class="btn btn-xs btn-abort" id="abort"${act("abort")} data-thread="${t.id}" title="Presses Esc in Claude's terminal">Interrupt</button>`;
+  // The abort route presses Esc in a terminal worker's terminal, as a person there interrupts a turn, and cancels an ACP worker's turn.
+  const interrupt = (w: ShownWorker) => html`<button type="button" class="btn btn-xs btn-abort" id="abort"${act("abort")} data-thread="${t.id}"${w.terminal && html` title="Presses Esc in ${w.short}'s terminal"`}>Interrupt</button>`;
   const terminal = html`<button type="button" class="btn btn-xs" data-terminal>${icon("terminal")}Open terminal</button>`;
   const attach = open && html`<span class="attach-line"><code id="attach-line">nexus attach ${t.id}</code><button type="button" class="btn btn-xs btn-ghost" data-copy="attach-line" aria-label="Copy nexus attach ${t.id}">Copy</button></span>`;
   const [label, detail, end] = (() => {
     switch (run.kind) {
       case "idle": return [html`Idle`, html`${run.repliedAt !== null && html`replied ${ago(run.repliedAt, now)}`}${run.paused && html`${run.repliedAt !== null && " · "}the pylon is paused, and a message wakes it`}`, html``];
-      case "working": return [html`${run.claude ? "Claude is working" : "Working"}`, html`${run.since !== null && html`<span aria-hidden="true">${since(run.since, now)} · </span>`}${run.tools} ${run.tools === 1 ? "tool" : "tools"} this turn`, run.claude ? interrupt : abort];
+      case "working": return [html`${run.worker !== null ? `${run.worker.short} is working` : "Working"}`, html`${run.since !== null && html`<span aria-hidden="true">${since(run.since, now)} · </span>`}${run.tools} ${run.tools === 1 ? "tool" : "tools"} this turn`, run.worker !== null ? interrupt(run.worker) : abort];
       case "waiting": return [html`Waiting for you`, html`${run.why}`, open && run.inTerminal && terminal];
       case "parked": return [html`Stuck`, html`${parkedText(run.tasks)}. ${t.status === "archived" ? "Unarchive the thread to retry them." : "Retry runs them again."}`, html`${t.status !== "archived" && html`<button type="button" class="btn btn-xs" id="retry"${act("retry")} data-thread="${t.id}">Retry</button>`}${run.busy && abort}`];
     }
@@ -86,14 +87,17 @@ const sendLooks = {
 } as const;
 
 /**
- * Why a thread takes no messages, or the prompt box. A Claude worker's box is marked for client.js, which tries a
- * send again while the pylon wakes, and says how old the transcript is while the pylon does not run.
+ * Why a thread takes no messages, or the prompt box. A worker's box is marked for client.js, which tries a send again
+ * while the pylon wakes, and says how old the transcript is while the pylon does not run. A terminal worker takes a
+ * steer at its next step, and an ACP worker's bridge holds it until the turn ends.
  */
-export function composer(d: ThreadDetail, agent: ThreadAgent["kind"], run: Run, model: string | null, claude: ClaudeConversation | null, now: number): Html {
+export function composer(d: ThreadDetail, agent: ThreadAgent["kind"], run: Run, model: string | null, worker: { transcript: ClaudeConversation; shown: ShownWorker } | null, now: number): Html {
   const { thread: t } = d;
-  if (t.status === "deleted" || (agent !== "harness" && claude === null)) return html``;
+  if (t.status === "deleted" || (agent !== "harness" && worker === null)) return html``;
+  const claude = worker?.transcript ?? null;
+  const name = worker?.shown.short;
   const asOf = claude === null || d.pylon.actualState === "running" ? null
-    : claude.readAt === null ? html`The pylon is not running, and Claude's transcript has not been read yet.`
+    : claude.readAt === null ? html`The pylon is not running, and ${name}'s transcript has not been read yet.`
     : html`The pylon is not running, so the transcript is as of its last read, ${ago(claude.readAt, now)}.`;
   // Only the planner giving up holds the pylon until a human acts. A pylon the probe reports broken may still be paused and resumed.
   if (d.pylon.failed !== null) {
@@ -107,13 +111,13 @@ export function composer(d: ThreadDetail, agent: ThreadAgent["kind"], run: Run, 
   if (t.status === "archived") return html`<p class="note-box">An archived thread takes no messages, because its pylon stays paused. Unarchive the thread to send one.${asOf !== null && html` ${asOf}`}</p>`;
   const { primary, queue } = sends(run, claude !== null);
   const look = sendLooks[primary];
-  const placeholder = claude !== null && primary === "send" ? "Message Claude…" : look.placeholder;
-  const hint = claude !== null && primary === "steer" ? "Claude takes it at its next step." : look.hint;
+  const placeholder = worker !== null && primary === "send" ? `Message ${name}…` : look.placeholder;
+  const hint = worker === null || primary !== "steer" ? look.hint : worker.shown.terminal ? `${name} takes it at its next step.` : `${name} takes it when this turn ends.`;
   return html`<form id="prompt" class="composer composer-${primary}" data-thread="${t.id}"${claude !== null && " data-claude"}>
-${asOf !== null && html`<p class="comp-note">${asOf} Sending a message wakes it and resumes Claude.</p>`}
+${asOf !== null && html`<p class="comp-note">${asOf} Sending a message wakes it and resumes ${name}.</p>`}
 ${d.pylon.notAnswering !== undefined && html`<p class="comp-note" role="alert">The pylon's guest has not answered its commands since ${ago(Date.parse(d.pylon.notAnswering.since), now)}, so a message may fail. ${freshVm()}</p>`}
 <div class="comp-box">
-<textarea id="prompt-text" data-keep name="text" rows="2" required aria-label="${claude === null ? "Message the agent" : "Message Claude"}" placeholder="${placeholder}"></textarea>
+<textarea id="prompt-text" data-keep name="text" rows="2" required aria-label="${worker === null ? "Message the agent" : `Message ${name}`}" placeholder="${placeholder}"></textarea>
 <div class="comp-foot">${model !== null && html`<span class="chip chip-model">${model}</span>`}${hint !== null && html`<span class="dim small comp-hint">${hint}</span>`}<span class="comp-sends">${queue && html`<button type="submit" class="btn btn-ghost send-alt" id="queue" name="mode" value="followUp" title="Queue after this run">Queue ${shortcut("queue")}</button>`}<button type="submit" class="send send-${primary}" id="send" name="mode" value="${look.mode}" title="${look.label}">${icon("up")}<span class="send-label">${look.label}</span> ${shortcut("send")}</button></span></div>
 </div>
 </form>`;
