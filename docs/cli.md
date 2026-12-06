@@ -1552,6 +1552,9 @@ cancel, while Claude is not working, where a second Esc opens Claude's rewind pi
 reported no state yet, or when no terminal runs the session. A paused pylon runs no turn,
 so `abort` never wakes it and gets 409 until it runs. The dashboard's state bar shows
 Interrupt for a working Claude worker, which uses the same route.
+Claude Code reports no end for a turn that Esc interrupts, here or at an attached terminal, so the control plane ends
+it once it reads the turn's `Interrupted` notice from the transcript, as a watch, the dashboard or a send does. The
+thread then stops working and records a reply, which ends `watch --until-idle`. A late heartbeat of that turn does not make it work again.
 
 A send to Claude never reaches the Nexus agent. The same request ID is never typed
 twice: a repeat answers the first result. While Claude waits at a dialog in its
