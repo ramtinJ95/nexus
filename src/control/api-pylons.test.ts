@@ -195,6 +195,20 @@ test("a session opens with a harness control.json added only in a pylon whose bo
   assert.deepEqual(before.commands, [], "a pylon without the definition is never asked");
 });
 
+test("a session opens with a harness control.json added only in a pylon whose boot carried it", async (t) => {
+  const nodeRepl: HarnessDefinition = { label: "Node REPL", menu: { text: "New Node REPL", place: 9 }, activity: "herdr", signIn: null, session: { command: "node", flags: [], oneTerminal: false, prompt: false }, setup: { files: [] }, shared: false, install: { kind: "none" } };
+  const s = await withThread(t, { harnesses: { "node-repl": nodeRepl } });
+  assert.deepEqual(s.registry.threads.pylon(s.thread.pylonId)!.boot.harnesses, { "node-repl": nodeRepl }, "the start's boot carries control.json's definitions");
+  assert.deepEqual(await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, { harness: "node-repl" }), { status: 201, body: { terminal: "t1", harness: "node-repl", title: "node-repl" } });
+  assert.deepEqual(s.commands, [[s.thread.pylonId, { kind: "open-session", harness: "node-repl", title: "node-repl" }]]);
+  assert.deepEqual((await s.call("POST", `/v1/threads/${s.thread.id}/sessions`, { harness: "nope" })).body, { error: 'no harness is named "nope". The harnesses are claude-code, pi, codex, shell, node-repl', code: null, retryable: false });
+
+  const before = await withThread(t);
+  assert.equal(before.registry.threads.pylon(before.thread.pylonId)!.boot.harnesses, undefined, "with no harnesses in control.json the boot is as before");
+  assert.deepEqual((await before.call("POST", `/v1/threads/${before.thread.id}/sessions`, { harness: "node-repl" })).body, { error: 'no harness is named "node-repl". The harnesses are claude-code, pi, codex, shell', code: null, retryable: false });
+  assert.deepEqual(before.commands, [], "a pylon without the definition is never asked");
+});
+
 test("a thread's files and changes are read from its checkout through its node's probe, and reading counts as human activity", async (t) => {
   const s = await withThread(t);
   const { repo, base } = await localCheckout(t, s);
