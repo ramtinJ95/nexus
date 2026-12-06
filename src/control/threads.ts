@@ -240,6 +240,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const effort = start.effort ?? (role === "builder" && request.claude !== undefined && claudeCode(request) && roles.builder.agent === "claude-code" ? roles.builder.effort : undefined);
     const refused = request.agent === undefined ? null : notWorker(request.agent, withBuiltIns(harnesses));
     if (refused !== null) throw new Refusal("invalid", `agent: ${refused}`);
+    // As a session of it opens on a shared install only when its definition says so (pylon-routes.ts).
+    const definition = request.agent === undefined ? undefined : withBuiltIns(harnesses)[request.agent]!;
+    if (people.shared && definition !== undefined && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${request.agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
     checkStart(registry, start, people, models);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;

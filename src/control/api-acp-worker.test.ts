@@ -13,7 +13,11 @@ import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { processStream } from "../process-stream.ts";
 import { stoppedPylon, tempDir, testObservation, until } from "../test-support/kit.ts";
 import { claudeWorkerAt } from "../test-support/registry-kit.ts";
-import { node, observeRunning, sent, withThread } from "../test-support/api-kit.ts";
+import { node, observeRunning, seedApi, sent, sharedProject, testApi, withThread } from "../test-support/api-kit.ts";
+import { peopleOf } from "./people.ts";
+import { tailnet } from "../test-support/people.ts";
+import { parseWhois } from "../node-base/tailscaled.ts";
+import type { Person } from "../ids.ts";
 
 const fakeAgent = fileURLToPath(new URL("../test-support/fake-acp-agent.mjs", import.meta.url));
 /** The fake agent as control.json defines it, parsed as the control plane parses control.json. */
@@ -67,6 +71,20 @@ test("a start that names an ACP agent makes that agent's worker on its default m
   assert.equal(ruled.status, 400, "a builder's first prompt carries the project's standing rules, which its send must take too");
   assert.match(ruled.body.error, /standing rules if it has any, cannot be sent: the message holds a tab/);
   assert.equal(s.registry.threads.threads().length, threads, "a refused start records nothing");
+});
+
+test("on a shared install a start names only an agent whose definition is shared, as a session of it opens only then", async (t) => {
+  const alice = tailnet.alice.UserProfile!.LoginName as Person;
+  const both = { ...harnesses, ...harnessDefinitionsSchema.parse({ "shared-acp": { ...harnesses["fake-acp"], label: "Shared ACP", shared: true } }) };
+  const s = await testApi(t, { harnesses: both, people: peopleOf({ [alice]: "admin" }), allowed: new Set(), whois: async () => ({ id: tailnet.alice.Node.StableID, ...parseWhois(tailnet.alice).identity }) });
+  await seedApi(s, sharedProject);
+  const refused = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix it" });
+  assert.equal(refused.status, 403, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, "pylon-agents-only");
+  assert.match(refused.body.error, /^Fake ACP is off on a shared install, so no fake-acp worker starts there/);
+  const started = await s.call("POST", "/v1/threads", { project: "acme", agent: "shared-acp", message: "fix it" });
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  assert.equal(s.registry.threads.claudeWorker(started.body.id)!.harness, "shared-acp");
 });
 
 /** A started ACP worker thread whose pylon runs, with its log in a folder of this machine. */

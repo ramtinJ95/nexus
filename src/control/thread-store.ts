@@ -779,8 +779,10 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
           turnStarted(thread, session, at, event.session !== undefined);
           // A prompt submitted in any of the pylon's Claudes is the person's, at the time the hook stamped it but never
           // later than now, unless Nexus typed it or launched the worker with it. An image from before hashes no prompt,
-          // so its turns count for nobody.
-          if (event.promptSha256 !== undefined && !claude.typedByNexus(thread, event.promptSha256)) humanActivity(Math.min(at, clock()), thread);
+          // so its turns count for nobody. An ACP worker has no terminal: its bridge takes prompts from Nexus's sends alone.
+          const worker = claude.claudeWorker(thread);
+          const acp = worker !== undefined && worker.harness !== "claude-code" && worker.session === event.session;
+          if (event.promptSha256 !== undefined && !acp && !claude.typedByNexus(thread, event.promptSha256)) humanActivity(Math.min(at, clock()), thread);
         }
         // Only reports at the cursor's own stamp can still be resent and pass the stamp checks, so only their IDs are kept.
         const ids = [...(previous !== undefined && at === previous.at ? previousIds : []), ...(event.id === undefined ? [] : [event.id])];
