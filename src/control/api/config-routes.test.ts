@@ -1,0 +1,50 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { releasePins } from "../../image/recipe.ts";
+import { harnessIds } from "../../protocol/harnesses.ts";
+import { defaultClaudeModel } from "../../protocol/models.ts";
+import { seedApi, testApi } from "../../test-support/api-kit.ts";
+
+const release = await releasePins();
+
+test("with nothing set, config shows the solo defaults, this release's pins and the built-in harnesses, each from the default", async (t) => {
+  const s = await testApi(t);
+  const shown = await s.call("GET", "/v1/config");
+  assert.equal(shown.status, 200, JSON.stringify(shown.body));
+  assert.deepEqual(shown.body.roles, [
+    { role: "builder", agent: "nexus", model: "gpt-6-astra", effort: null, rule: null, source: "default" },
+    { role: "reviewer", agent: "claude-code", model: defaultClaudeModel, effort: "high", rule: "other-family", source: "default" },
+    { role: "secondReviewer", agent: "claude-code", model: defaultClaudeModel, effort: "high", rule: null, source: "default" },
+  ]);
+  assert.deepEqual(shown.body.pins, Object.entries(release).map(([name, value]) => ({ name, value, source: "default" })));
+  assert.deepEqual(shown.body.harnesses.map((h: { id: string; source: string }) => [h.id, h.source]), harnessIds.map((id) => [id, "default"]));
+});
+
+test("a seat or pin set in control.json shows control.json as its source, with --project and without, until the project names its own", async (t) => {
+  const s = await testApi(t, {
+    controlRoles: { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" }, secondReviewer: null },
+    config: { pins: { release, overrides: { claudeCode: "9.9.9" } }, harnessModel: "gpt-6-astra" },
+  });
+  await seedApi(s);
+  const reviewer = { role: "reviewer", agent: "claude-code", model: "claude-sonnet-5-5", effort: null, rule: null, source: "control.json" };
+  const second = { role: "secondReviewer", agent: null, model: null, effort: null, rule: null, source: "control.json" };
+  for (const path of ["/v1/config", "/v1/config?project=acme"]) {
+    const shown = await s.call("GET", path);
+    assert.deepEqual(shown.body.roles.slice(1), [reviewer, second], path);
+    assert.deepEqual(shown.body.pins.find((p: { name: string }) => p.name === "claudeCode"), { name: "claudeCode", value: "9.9.9", source: "control.json" }, path);
+    assert.deepEqual(shown.body.pins.find((p: { name: string }) => p.name === "pi"), { name: "pi", value: release.pi, source: "default" }, path);
+  }
+  assert.equal((await s.call("GET", "/v1/config?project=acme")).body.project, "acme");
+
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { roles: { reviewer: { agent: "nexus" } } })).status, 200);
+  assert.deepEqual((await s.call("GET", "/v1/config?project=acme")).body.roles.slice(1), [
+    { role: "reviewer", agent: "nexus", model: "gpt-6-astra", effort: null, rule: null, source: "project" },
+    second,
+  ]);
+  assert.deepEqual((await s.call("GET", "/v1/config")).body.roles[1], reviewer, "without --project the project's seat does not apply");
+});
+
+test("config for a project that does not exist is a 404 that names it", async (t) => {
+  const s = await testApi(t);
+  assert.deepEqual(await s.call("GET", "/v1/config?project=nosuch"), { status: 404, body: { error: "no project nosuch", code: null, retryable: false } });
+});

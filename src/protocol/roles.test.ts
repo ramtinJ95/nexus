@@ -81,3 +81,10 @@ test("a layer's null second seat seats no second reviewer, and a higher layer ca
   assert.equal(resolveRoles(soloRoles, runs, undefined, [{ secondReviewer: null }]).secondReviewer, null);
   assert.deepEqual(resolveRoles(soloRoles, runs, undefined, [{ secondReviewer: null }, { secondReviewer: { agent: "claude-code" } }]).secondReviewer, { agent: "claude-code", model: defaultClaudeModel });
 });
+
+test("each seat says where it came from: the default, control.json, the project, or the start that named the builder", () => {
+  assert.deepEqual(resolveRoles(soloRoles, runs).from, { builder: "default", reviewer: "default", secondReviewer: "default" });
+  assert.deepEqual(resolveRoles(soloRoles, runs, { agent: "claude-code" }, [sonnet, undefined]).from, { builder: "start", reviewer: "control.json", secondReviewer: "default" });
+  assert.deepEqual(resolveRoles(soloRoles, runs, undefined, [sonnet, { reviewer: { agent: "nexus" }, secondReviewer: null }]).from, { builder: "default", reviewer: "project", secondReviewer: "project" });
+  assert.deepEqual(resolveRoles(soloRoles, runs, undefined, [{ secondReviewer: null }, {}]).from.secondReviewer, "control.json", "a null seat is a seat its layer named");
+});
