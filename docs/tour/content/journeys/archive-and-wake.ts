@@ -27,13 +27,14 @@ export const archiveAndWake: Journey = {
         { from: "api", to: "reconciler", does: "Wakes the loop's pass over the pylon's node." }
       ],
       points: [
-        "**Archived.** The pylon should be paused. After 24 hours, once its token usage is read and backed up, it should be deleted. An unarchive then boots a fresh pylon, without the unpushed work.",
+        "**Archived.** The pylon should be paused. Once its hold is up and its token usage is read and backed up, it should be deleted. An unarchive then boots a fresh pylon, without the unpushed work.",
         "**Open.** The pylon should run while a turn runs, for 5 minutes after the agent was last active, and for 20 minutes after a person was. After that it should be paused too, and no event has to say so."
       ],
       facts: [
         { label: "Runs on after the agent", value: "5 min" },
         { label: "Runs on after a person", value: "20 min" },
-        { label: "Deleted once archived for", value: "24 hours" }
+        { label: "Disk kept, person's thread", value: "24 hours" },
+        { label: "Disk kept, Nexus's thread", value: "1 hour" }
       ],
       code: [
         { path: "src/control/reconcile.ts", symbol: "desiredPhase" },

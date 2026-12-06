@@ -7,7 +7,7 @@ import { openRegistry, type Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import { addThread as addTestThread, observeNode, seedRegistry, testRegistry } from "../test-support/registry-kit.ts";
 import { usageBackfill } from "./usage-backfill.ts";
-import { archivedDiskMs, desiredPhase, diskKept, envelope } from "./reconcile.ts";
+import { archivedDiskHoldMs, desiredPhase, diskKept, envelope } from "./reconcile.ts";
 import type { ImageId, JobId, LiveHash, NodeName, Person, PylonId, ThreadId } from "../ids.ts";
 import { peopleOf } from "./people.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
@@ -244,7 +244,7 @@ test("a thread whose pylon's image no online node holds is skipped, and woken on
 });
 
 test("a thread archived for a day, its usage read and backed up since, is skipped, as its disk is deleted, though the node still holds it", async (t) => {
-  let now = Date.now() - archivedDiskMs;
+  let now = Date.now() - archivedDiskHoldMs.person;
   const registry = seedRegistry(testRegistry(t, join(dir, `${randomUUID()}.db`), () => now), { nodes: [n1, n2] });
   const expired = addThread(registry, n1, "expired");
   now = Date.now();
@@ -355,7 +355,7 @@ test("the dry run lists each archived thread a start would read, with its node a
 });
 
 test("an archive whose last read was missed is woken for reading once its pylon paused, read whole, settled, and let go once it pauses again, and its disk goes after the next backup", async (t) => {
-  let now = Date.now() - archivedDiskMs;
+  let now = Date.now() - archivedDiskHoldMs.person;
   const registry = seedRegistry(testRegistry(t, join(dir, `${randomUUID()}.db`), () => now), { nodes: [n1, n2] });
   const a = addThread(registry, n1, "missed", "archived", false);
   now = Date.now();
@@ -415,7 +415,7 @@ test("a settle that fails keeps the disk, counts the failures in a row with the 
 });
 
 test("a settle wakes no pylon whose node has no disk for it, which is settled as it is, nor one that failed or whose image no online node holds, whose usage it records unread, so its disk goes at its 24 hours", async (t) => {
-  let now = Date.now() - archivedDiskMs;
+  let now = Date.now() - archivedDiskHoldMs.person;
   const registry = seedRegistry(testRegistry(t, join(dir, `${randomUUID()}.db`), () => now), { nodes: [n1, n2] });
   const gone = addThread(registry, n1, "gone", "archived", false);
   const failed = addThread(registry, n1, "failed", "archived", false);
@@ -658,7 +658,7 @@ test("an archive whose settle waits says why: its node is offline, or has no roo
 });
 
 test("an archive whose owner left people is never woken for reading, by a settle, a held read or a run, and its usage is recorded unread", async (t) => {
-  let now = Date.now() - archivedDiskMs;
+  let now = Date.now() - archivedDiskHoldMs.person;
   const registry = seedRegistry(testRegistry(t, join(dir, `${randomUUID()}.db`), () => now), { nodes: [n1, n2] });
   const alice = "alice@example.com" as Person;
   const bob = "bob@example.com" as Person;

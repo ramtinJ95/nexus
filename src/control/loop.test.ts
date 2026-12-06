@@ -14,7 +14,8 @@ import type { PortRange, Thread } from "./thread-store.ts";
 import { addThread, seedRegistry, claudeWorkerAt, observeNode, testPylon, testThread } from "../test-support/registry-kit.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { usageBackfill } from "./usage-backfill.ts";
-import { archivedDiskMs, desiredPhase, envelope, ingest as realIngest } from "./reconcile.ts";
+import { archivedDiskHoldMs, desiredPhase, envelope, ingest as realIngest } from "./reconcile.ts";
+import { verifyCaller } from "./agent-protocol.ts";
 import type { CheckpointId, ImageId, JobId, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import { peopleOf } from "./people.ts";
 import type { Job, JobEnvelope, JobErrorCode, JobStatus, SubmitReply } from "../protocol/jobs.ts";
@@ -346,7 +347,7 @@ function shiftedRegistry(path = tempDb()) {
 
 /**
  * Archives the thread `ms` ago. Unless `read` is false, its usage is read to the end just after and a backup begins after that,
- * as the settle and the backup feed record them, so only the 24 hours decide whether its disk goes.
+ * as the settle and the backup feed record them, so only its hold decides whether its disk goes.
  */
 async function archivedAgo(registry: Registry, shift: { ms: number }, thread: Thread, ms: number, read = true) {
   shift.ms = -ms;
@@ -358,6 +359,23 @@ async function archivedAgo(registry: Registry, shift: { ms: number }, thread: Th
   registry.threads.recordBackedUp(archivedAt + 2);
 }
 
+test("a verify pylon archived an hour ago is deleted, its thread kept, while a person's archived as long ago only pauses", async (t) => {
+  const { registry, shift } = shiftedRegistry();
+  seedRegistry(registry, { nodes: [node] });
+  const verify = addThread(registry, { node, boot: { image }, thread: { startedBy: verifyCaller } });
+  const person = addThread(registry, { node, boot: { image } });
+  const fake = fakeNode({ autoFinish: true });
+  const loop = run(t, registry, fake.probe);
+  await until("both pylons run", () => [verify, person].every((thread) => fake.pylons.get(thread.pylonId)?.phase === "running"));
+
+  for (const thread of [verify, person]) await archivedAgo(registry, shift, thread, 60 * 60_000);
+  await until("the verify pylon is gone", () => !fake.pylons.has(verify.pylonId) && registry.threads.pylon(verify.pylonId)?.submitted === null);
+  await until("the person's pylon is paused", () => fake.pylons.get(person.pylonId)?.phase === "stopped");
+  for (let i = 0; i < 5; i++) await settled(fake, loop);
+  assert.equal(fake.pylons.get(person.pylonId)?.phase, "stopped", "a person's disk stays for its 24 hours");
+  assert.equal(registry.threads.thread(verify.id)?.status, "archived");
+});
+
 test("a pylon archived 23h59m ago only pauses, and no pass deletes it", async (t) => {
   const { registry, shift } = shiftedRegistry();
   const thread = seed(registry);
@@ -365,7 +383,7 @@ test("a pylon archived 23h59m ago only pauses, and no pass deletes it", async (t
   const loop = run(t, registry, fake.probe);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
 
-  await archivedAgo(registry, shift, thread, archivedDiskMs - 60_000);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person - 60_000);
   await until("the pylon is paused", () => fake.pylons.get(thread.pylonId)?.phase === "stopped");
   for (let i = 0; i < 5; i++) await settled(fake, loop);
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh", "pause"]);
@@ -379,7 +397,7 @@ test("a pylon archived 24 hours ago keeps its disk until its usage was read to t
   const loop = run(t, registry, fake.probe);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
 
-  await archivedAgo(registry, shift, thread, archivedDiskMs, false);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person, false);
   registry.threads.recordBackedUp(Date.now());
   await until("the pylon is paused", () => fake.pylons.get(thread.pylonId)?.phase === "stopped");
   for (let i = 0; i < 5; i++) await settled(fake, loop);
@@ -404,7 +422,7 @@ test("a pylon whose archive's last read was missed is woken for reading once pau
   const fake = fakeNode({ autoFinish: true });
   const loop = run(t, registry, fake.probe);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
-  await archivedAgo(registry, shift, thread, archivedDiskMs, false);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person, false);
   await until("the pylon is paused", () => fake.pylons.get(thread.pylonId)?.phase === "stopped");
 
   const reads: string[] = [];
@@ -461,7 +479,7 @@ test("a failed archived pylon, whose usage cannot be read, is deleted 24 hours a
   const fake = fakeNode({ autoFinish: true });
   const loop = run(t, registry, fake.probe);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
-  await archivedAgo(registry, shift, thread, archivedDiskMs, false);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person, false);
   await until("the pylon is paused", () => fake.pylons.get(thread.pylonId)?.phase === "stopped" && registry.threads.pylon(thread.pylonId)?.submitted === null);
   registry.threads.savePylon({ ...registry.threads.pylon(thread.pylonId)!, failed: "gave up after 5 failed attempts, the last with backend: boom" });
   for (let i = 0; i < 3; i++) await settled(fake, loop);
@@ -490,7 +508,7 @@ test("a pylon archived 24 hours ago is deleted, its thread and conversation kept
   t.after(() => first.close());
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
 
-  await archivedAgo(registry, shift, thread, archivedDiskMs);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person);
   await until("the pylon is gone", () => !fake.pylons.has(thread.pylonId) && registry.threads.pylon(thread.pylonId)?.submitted === null);
   await first.close();
   assert.deepEqual(kinds(fake.submitted), ["spawn fresh", "delete"]);
@@ -519,7 +537,7 @@ test("a pylon unarchived 23h59m after its archive is never deleted", async (t) =
   const loop = run(t, registry, fake.probe);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
 
-  await archivedAgo(registry, shift, thread, archivedDiskMs - 60_000);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person - 60_000);
   await until("the pylon is paused", () => fake.pylons.get(thread.pylonId)?.phase === "stopped");
   registry.threads.setThreadStatus(thread.id, "active");
   registry.threads.recordActivity(thread.id, { human: Date.now() });
@@ -550,7 +568,7 @@ test("an unarchive while a pass waits on the probe gets no delete, though the pa
 
   // An envelope the probe never took, as a control plane that died mid-submit leaves, sends the pass to the probe.
   registry.threads.savePylon({ ...registry.threads.pylon(thread.pylonId)!, submitted: envelope({ kind: "pause", pylonId: thread.pylonId, checkpoint: `ckpt-${thread.id}-1` }, node, Date.now() - 60_000) });
-  await archivedAgo(registry, shift, thread, archivedDiskMs);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person);
   hold = Promise.withResolvers();
   const pass = loop.wake(node);
   await began.promise;
@@ -574,7 +592,7 @@ test("a thread unarchived while its pylon's delete runs boots fresh, its Claude 
   fake.finish(fake.running()[0]!);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running" && registry.threads.pylon(thread.pylonId)?.submitted === null);
 
-  await archivedAgo(registry, shift, thread, archivedDiskMs);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person);
   await until("the delete runs", () => fake.running().length === 1);
   registry.threads.setThreadStatus(thread.id, "active");
   registry.threads.recordActivity(thread.id, { human: Date.now() });
@@ -596,9 +614,9 @@ test("only a failed pylon whose archived disk was deleted loses its failure and 
   const deleted = add("th-deleted");
   const diskless = add("th-diskless");
   const recent = add("th-recent");
-  await archivedAgo(registry, shift, deleted, archivedDiskMs);
-  await archivedAgo(registry, shift, diskless, archivedDiskMs);
-  await archivedAgo(registry, shift, recent, archivedDiskMs - 60_000);
+  await archivedAgo(registry, shift, deleted, archivedDiskHoldMs.person);
+  await archivedAgo(registry, shift, diskless, archivedDiskHoldMs.person);
+  await archivedAgo(registry, shift, recent, archivedDiskHoldMs.person - 60_000);
   const fake = fakeNode({ autoFinish: true });
   for (const { pylonId } of [deleted, recent]) fake.pylons.set(pylonId, { pylonId, phase: "broken", detail: "setup failed", cause: "services", logTail: "" });
   const loop = run(t, registry, fake.probe);
@@ -651,7 +669,7 @@ test("a disk delete the probe forgot across a control-plane and probe restart st
   const failure = { at: 1, code: "backend" as const, message: "boom" };
   registry.threads.savePylon({ ...registry.threads.pylon(thread.pylonId)!, failed: "gave up after 5 failed attempts", attempts: { count: 5, last: failure } });
 
-  await archivedAgo(registry, shift, thread, archivedDiskMs);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person);
   await until("the delete runs", () => fake.running().length === 1);
   assert.notEqual(registry.threads.diskDeleteRequestedAt(thread.pylonId), undefined);
   await first.close();
@@ -694,7 +712,7 @@ test("an unarchive before the disk's delete ran keeps the old disk and the trans
   const loop = run(t, registry, probe);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
 
-  await archivedAgo(registry, shift, thread, archivedDiskMs);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person);
   await until("the delete is refused", () => refused > 0 && registry.threads.pylon(thread.pylonId)?.submitted === null);
   assert.notEqual(registry.threads.diskDeleteRequestedAt(thread.pylonId), undefined);
   registry.threads.setThreadStatus(thread.id, "active");
@@ -719,7 +737,7 @@ test(`a stale ${listed} listing of a pylon whose delete the probe forgot keeps t
   await until("the spawn runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running" && registry.threads.pylon(thread.pylonId)?.submitted === null);
-  await archivedAgo(registry, shift, thread, archivedDiskMs);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person);
   await until("the delete runs", () => fake.running().length === 1);
   await first.close();
   registry.close();
@@ -766,13 +784,13 @@ test("an old disk resumed after an unarchive before the disk's delete ran drops 
   await until("the spawn runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running" && registry.threads.pylon(thread.pylonId)?.submitted === null);
-  await archivedAgo(registry, shift, thread, archivedDiskMs - 60_000);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person - 60_000);
   await until("the pause runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!);
   await until("the pause is folded in", () => registry.threads.pylon(thread.pylonId)?.pauses === 1);
 
   registry.threads.setThreadStatus(thread.id, "active");
-  await archivedAgo(registry, shift, thread, archivedDiskMs);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person);
   await until("the delete is refused", () => refused > 0 && registry.threads.pylon(thread.pylonId)?.submitted === null);
   assert.notEqual(registry.threads.diskDeleteRequestedAt(thread.pylonId), undefined);
   registry.threads.setThreadStatus(thread.id, "active");
@@ -1886,7 +1904,7 @@ test("an unreachable node gets no jobs, is recorded offline after the grace peri
 test("an unreachable node gets no delete for a pylon archived 24 hours ago, and gets it once it returns", async (t) => {
   const { registry, shift } = shiftedRegistry();
   const thread = seed(registry);
-  await archivedAgo(registry, shift, thread, archivedDiskMs);
+  await archivedAgo(registry, shift, thread, archivedDiskHoldMs.person);
   const fake = fakeNode({ autoFinish: true });
   fake.pylons.set(thread.pylonId, stoppedPylon(thread.pylonId, { checkpoint: `ckpt-${thread.id}-1` }));
   fake.disconnect();
@@ -2563,7 +2581,7 @@ test("a pass over archived threads whose pylons are gone reads none of them, nor
   const { registry, shift } = shiftedRegistry();
   seedRegistry(registry, { nodes: [node] });
   const threads = Array.from({ length: 40 }, () => addThread(registry, { node, boot: { image } }));
-  for (const [i, thread] of threads.entries()) await archivedAgo(registry, shift, thread, i % 2 === 0 ? archivedDiskMs : 60_000);
+  for (const [i, thread] of threads.entries()) await archivedAgo(registry, shift, thread, i % 2 === 0 ? archivedDiskHoldMs.person : 60_000);
   const reads: string[] = [];
   const counted: Registry = {
     ...registry,
@@ -2589,7 +2607,7 @@ test("an archived thread's pylon that is gone is ticked again once its node list
   const { registry, shift } = shiftedRegistry();
   seedRegistry(registry, { nodes: [node] });
   const [listed, routed, previewed, cleaned, submitted, retried] = Array.from({ length: 6 }, () => addThread(registry, { node, boot: { image } }));
-  for (const thread of [listed, routed, previewed, cleaned, submitted, retried]) await archivedAgo(registry, shift, thread!, archivedDiskMs);
+  for (const thread of [listed, routed, previewed, cleaned, submitted, retried]) await archivedAgo(registry, shift, thread!, archivedDiskHoldMs.person);
   const fake = fakeNode({ autoFinish: true });
   const loop = run(t, registry, fake.probe);
   await until("the node is online", () => registry.nodes.node(node)?.state === "online");
@@ -2643,7 +2661,7 @@ test("an archived thread's pylon that is gone boots for a wake for reading, and 
   seedRegistry(registry, { nodes: [node] });
   const [read, unarchived] = [addThread(registry, { node, boot: { image } }), addThread(registry, { node, boot: { image } })];
   await archivedAgo(registry, shift, read, 60_000, false);
-  await archivedAgo(registry, shift, unarchived, archivedDiskMs);
+  await archivedAgo(registry, shift, unarchived, archivedDiskHoldMs.person);
   const fake = fakeNode({ autoFinish: true });
   const loop = run(t, registry, fake.probe);
   await until("the node is online", () => registry.nodes.node(node)?.state === "online");

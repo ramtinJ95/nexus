@@ -582,7 +582,7 @@ function seedHealthHistory(d: Demo) {
 const doctor = (at: number): DoctorReport => {
   const checks: Check[] = [
     { node: null, name: "release", status: "ok", text: "The control plane runs fac9ff725fd1, the desired release." },
-    { node: null, name: "backup", status: "warn", text: "The last backup is 31 hours old; one runs every 24 hours. Check the backup timer on rj-firebat." },
+    { node: null, name: "backup", status: "warn", text: "The last run failed, so the newest backup is 5 hours old; one runs every 6 hours. Check the backup timer on rj-firebat." },
     { node: null, name: "login", status: "ok", text: "The harness is signed in to ChatGPT as openai." },
     { node: null, name: "certificate", status: "ok", text: "The dashboard's certificate is valid for 58 more days." },
     { node: firebat, name: "online", status: "ok", text: "Online, last seen 4 seconds ago." },
@@ -591,7 +591,7 @@ const doctor = (at: number): DoctorReport => {
     { node: firebat, name: "pylons", status: "fail", text: "1 pylon is broken: Fix doctor's certificate check. Open the thread to judge it." },
     { node: testbench, name: "online", status: "ok", text: "Online, last seen 6 seconds ago." },
     { node: testbench, name: "release", status: "warn", text: "Runs 4209370e1c2b, two releases behind. It updates on its next probe restart." },
-    { node: testbench, name: "disk", status: "fail", text: "33 GiB free of 931 GiB for pylons, under the 50 GiB floor. Answer the cleanup question on its page." },
+    { node: testbench, name: "disk", status: "fail", text: "33 GiB free of 931 GiB for pylons, under the 50 GiB floor." },
     { node: testbench, name: "pylons", status: "warn", text: "1 pylon is broken: Fix the crash on an empty notebook." },
   ];
   return { at: new Date(at).toISOString(), status: "fail", checks };
@@ -656,7 +656,7 @@ async function seedPipeline(d: Demo, world: World) {
   ]) d.registry.pipeline.saveItem(i);
 }
 
-/** The releases each node reports, and infra-testbench's cleanup question, which waits on the person. */
+/** The releases each node reports, and what the cleanup deleted on infra-testbench in the last day. */
 function seedNodeExtras(d: Demo) {
   const current = "fac9ff725fd13db015758c7f31094f8df76077d0";
   d.registry.releases.setDesiredRelease({ commit: current, requestedBy: laptop, requestedAt: now() - 2 * hour });
@@ -664,17 +664,12 @@ function seedNodeExtras(d: Demo) {
   d.registry.releases.reportRelease({ node: firebat, role: "probe", commit: current, target: current, state: "healthy", reason: null, observedAt: now() - minute });
   d.registry.releases.reportRelease({ node: testbench, role: "probe", commit: "4209370e1c2b5d1a9f0e3b7c6d8a2e4f1b3c5d7e", target: current, state: "waiting-for-idle", reason: "2 pylons have running turns", observedAt: now() - 2 * minute });
   const gib = 1024 ** 3;
-  d.registry.questions.askQuestion({
-    kind: "cleanup", id: "cleanup:infra-testbench:1", node: testbench, reserved: null, answerer: "deployer", askedAt: now() - 3 * hour, options: ["Delete", "Keep"],
-    text: "infra-testbench has 33 GiB free for pylons. These are unused: delete them to free 61.4 GiB?",
-    cleanup: { outcomes: {}, items: [
-      { kind: "image", id: "img-3c1d9e2f0a4b" as ImageId, bytes: Math.round(14.2 * gib) },
-      { kind: "image", id: "img-8e5a7b1c2d3f" as ImageId, bytes: Math.round(13.9 * gib) },
-      { kind: "template", id: "tpl-storefront-5d2a" as never, project: "storefront" as ProjectId, bytes: Math.round(21.7 * gib) },
-      { kind: "template", id: "tpl-field-notes-91b0" as never, project: "field-notes" as ProjectId, bytes: Math.round(9.4 * gib) },
-      { kind: "release", name: "2026-10-12-3b81960", commit: "3b81960a", bytes: Math.round(2.2 * gib) },
-    ] },
-  });
+  d.registry.cleanup.recordDeletes(testbench, now() - 3 * hour, [
+    { kind: "template", item: "tpl-storefront-5d2a", bytes: Math.round(21.7 * gib) },
+    { kind: "template", item: "tpl-field-notes-91b0", bytes: Math.round(9.4 * gib) },
+    { kind: "image", item: "img-3c1d9e2f0a4b", bytes: Math.round(14.2 * gib) },
+  ]);
+  d.registry.cleanup.recordDeletes(testbench, now() - 13 * minute, [{ kind: "release", item: "3b81960a".padEnd(40, "0"), bytes: Math.round(2.2 * gib) }]);
 }
 
 const liveReplies = [

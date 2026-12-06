@@ -311,7 +311,7 @@ test("the probe role's preparation leaves a control-plane.json in the current fo
   assert.match(refused.stderr, /must belong to root and be writable by root alone/);
 });
 
-test("the control role, prepared by the deployer or installed by hand, installs the daily backup's service and timer", async (t) => {
+test("the control role, prepared by the deployer or installed by hand, installs the backup's service and timer", async (t) => {
   for (const prepare of [true, false]) {
     const m = await roleInstallers(t);
     const result = await m.run("control", prepare);

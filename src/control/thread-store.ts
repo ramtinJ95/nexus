@@ -698,7 +698,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     /** An unarchive came before the delete ran, and the old disk booted since, so nothing of it is forgotten. */
     dropDiskDelete(pylonId: PylonId) { sql("DELETE FROM disk_cleanups WHERE pylon = ?").run(pylonId); },
     /**
-     * The archived threads whose disk outlives its 24 hours for want of their usage: not settled, or settled no earlier
+     * The archived threads whose disk outlives its hold for want of their usage: not settled, or settled no earlier
      * than the newest backup began, as diskKept in reconcile.ts reads them, oldest archive first.
      */
     keptArchives: (): Thread[] => withSessions(sql(`SELECT t.* FROM threads t JOIN thread_archives a ON a.thread = t.id
@@ -726,8 +726,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       else sql("UPDATE thread_archives SET settle_failures = settle_failures + 1, settle_failure = ?, settle_failed_at = ? WHERE thread = ? AND usage_settled_at IS NULL AND usage_unread IS NULL AND archived_at = coalesce(?, archived_at)").run(failure, at, thread, archive);
     },
     /**
-     * The archive's usage cannot be read, for `reason`, so its disk goes at its 24 hours with it unread, or can be read
-     * again, with null. Its failed settles are forgotten, as no settle of it failed.
+     * The archive's usage cannot be read, for `reason`, so its disk goes at the end of its hold with it unread, or can be
+     * read again, with null. Its failed settles are forgotten, as no settle of it failed.
      */
     markUnread(thread: ThreadId, reason: string | null) {
       sql("UPDATE thread_archives SET usage_unread = ?, settle_failures = 0, settle_failure = NULL, settle_failed_at = NULL WHERE thread = ? AND usage_settled_at IS NULL AND usage_unread IS NOT ?")

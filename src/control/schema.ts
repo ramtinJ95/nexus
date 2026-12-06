@@ -354,6 +354,20 @@ export const migrations: Migrations = [
   // The harness each worker runs, by its ID in src/protocol/harnesses.ts. A worker from before ran Claude Code, the one
   // harness a worker could run.
   `ALTER TABLE claude_workers ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude-code';`,
+  // The cleanup deletes on its own, so no question asks about a node any more, and each delete is a row of its own: the
+  // node, when, the template, image or release, by its ID or name, and the space it freed. Each delete an answered
+  // cleanup question recorded becomes a row, at the time of the answer, and every node question goes, open ones too. The
+  // questions table keeps its node column, null on every row from now on, since a migration of the arc's list indexes
+  // it. Applied again, it finds no node question and changes nothing.
+  `CREATE TABLE IF NOT EXISTS cleanup_deletes (node TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('template', 'image', 'release')),
+     item TEXT NOT NULL, bytes INTEGER NOT NULL CHECK (bytes >= 0)) STRICT;
+   CREATE INDEX IF NOT EXISTS cleanup_deletes_at ON cleanup_deletes (at);
+   INSERT INTO cleanup_deletes (node, at, kind, item, bytes)
+     SELECT q.node, q.record ->> '$.answer.at', i.value ->> 'kind', CASE i.value ->> 'kind' WHEN 'release' THEN i.value ->> 'name' ELSE i.value ->> 'id' END, o.value ->> 'bytes'
+     FROM questions q, json_each(q.record, '$.cleanup.items') i, json_each(q.record, '$.cleanup.outcomes') o
+     WHERE q.node IS NOT NULL AND o.value ->> 'state' = 'deleted'
+       AND o.key = CASE i.value ->> 'kind' WHEN 'release' THEN 'release-' || (i.value ->> 'name') ELSE i.value ->> 'id' END;
+   DELETE FROM questions WHERE node IS NOT NULL;`,
 ];
 
 /**

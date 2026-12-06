@@ -13,7 +13,7 @@ import type { ClaudeResume, ClaudeSent, ClaudeWorkerState } from "./claude-worke
 import type { Output, Preview, Session, Thread } from "./thread-store.ts";
 import type { NodeRecord } from "./node-store.ts";
 import type { WatchedPr } from "./pr-watch-store.ts";
-import type { ThreadQuestion } from "./questions.ts";
+import type { Question } from "./questions.ts";
 import type { JudgmentView } from "./judgment.ts";
 import type { NodePylons } from "./placement.ts";
 import type { Review } from "./review-model.ts";
@@ -63,10 +63,10 @@ export interface ThreadDetail {
   pullRequests: readonly WatchedPr[];
   /** The thread's review, what the person's Land press does to it now and the holds it reads, or null without a review. */
   reviewView: ReviewView | null;
-  /** Why the archived thread's disk is kept past its 24 hours, or null. */
-  keptPastDay: string | null;
+  /** Why the archived thread's disk is kept past its hold, which who started the thread sets, or null. */
+  keptPastHold: string | null;
   /** Every question the thread asked, answered or not, in the order they were asked. */
-  questions: readonly ThreadQuestion[];
+  questions: readonly Question[];
   /** Every judgment of the thread's failed pylon, oldest failure first. */
   judgments: readonly JudgmentView[];
   /** A planning thread's proposals become questions, and the items the person accepts. */

@@ -6,6 +6,7 @@ import type { DiskFact } from "../protocol/observations.ts";
 import { testCapacity } from "../test-support/kit.ts";
 import { releasePins } from "../image/recipe.ts";
 import { doctorReport, type DoctorFacts } from "./doctor.ts";
+import { reviewerCaller, verifyCaller } from "./agent-protocol.ts";
 import type { Check, Status } from "./doctor-model.ts";
 import type { ImageFetch } from "./image-store.ts";
 import type { NodeSummary } from "./wire.ts";
@@ -151,7 +152,8 @@ test("the backup is ok while the newest is verified and under 26 hours old, warn
   const ran = iso(now - hour);
   expect(healthy(), null, "backup", "ok", /the newest backup, 2026-11-01T09-00-00Z, is 3 h old and verified/);
   expect(healthy({ backup: { ranAt: ran, succeeded: false, newest: { name: "2026-11-01T09-00-00Z", verified: true, createdAt: iso(now - 3 * hour) } } }), null, "backup", "warn", /the run at .* failed, so the newest backup is 2026-11-01T09-00-00Z, 3 h old\. .*journalctl -u nexus-backup/);
-  expect(healthy({ backup: { ranAt: ran, succeeded: true, newest: { name: "2026-10-31T09-00-00Z", verified: true, createdAt: iso(now - 27 * hour) } } }), null, "backup", "fail", /is 27 h old\. /);
+  expect(healthy({ backup: { ranAt: ran, succeeded: true, newest: { name: "2026-11-01T05-00-00Z", verified: true, createdAt: iso(now - 7 * hour) } } }), null, "backup", "ok", /is 7 h old and verified/);
+  expect(healthy({ backup: { ranAt: ran, succeeded: true, newest: { name: "2026-11-01T04-00-00Z", verified: true, createdAt: iso(now - 8 * hour) } } }), null, "backup", "fail", /is 8 h old\. /);
   expect(healthy({ backup: { ranAt: ran, succeeded: false, newest: { name: "2026-10-30T09-00-00Z", verified: true, createdAt: iso(now - 3 * day) } } }), null, "backup", "fail", /is 3 days old, and the run at .* failed/);
   expect(healthy({ backup: { ranAt: ran, succeeded: false, newest: { name: "2026-11-01T09-00-00Z", verified: false, createdAt: null } } }), null, "backup", "fail", /does not verify\. .*backup\.ts check says why/);
   expect(healthy({ backup: { ranAt: ran, succeeded: false, newest: null } }), null, "backup", "fail", /no complete backup exists/);
@@ -159,27 +161,33 @@ test("the backup is ok while the newest is verified and under 26 hours old, warn
   expect(healthy({ backup: { unreadable: "EACCES: permission denied" } }), null, "backup", "fail", /unreadable: EACCES/);
 });
 
-test("archived disks are ok kept for a fresh backup, warn while one waits for its usage to be read, and fail after 3 failed reads in a row, once one is unread 48 hours after its archive, or once the oldest read waits on a backup over 26 hours", () => {
+test("archived disks are ok kept for a fresh backup, warn while one waits for its usage to be read, and fail after 3 failed reads in a row, once one is unread 48 hours after its archive, or once the oldest read waits on a backup over 7 hours", () => {
   const archived = (id: string, over: Partial<DoctorFacts["keptArchives"][number]> = {}): DoctorFacts["keptArchives"][number] => ({
-    id: id as ThreadId, title: `thread ${id}`, status: "archived", agentTurnRunning: false, lastAgentActivityAt: 0, lastHumanActivityAt: 0, archivedAt: now - 25 * hour, ...over,
+    id: id as ThreadId, title: `thread ${id}`, status: "archived", agentTurnRunning: false, lastAgentActivityAt: 0, lastHumanActivityAt: 0, archivedAt: now - 25 * hour, startedBy: "nLAPTOP", ...over,
   });
   const failure = (count: number, reason = "its pylon did not boot within 10 minutes") => ({ settleFailure: { reason, at: now - hour, count } });
   const keptArchives = (...threads: DoctorFacts["keptArchives"]) => healthy({ keptArchives: threads });
-  expect(keptArchives(), null, "archived-disks", "ok", /^no archived disk is kept past its 24 hours$/);
+  expect(keptArchives(), null, "archived-disks", "ok", /^no archived disk is kept past its hold$/);
   expect(keptArchives(archived("th-young", { archivedAt: now - 23 * hour })), null, "archived-disks", "ok", /no archived disk is kept/);
   expect(keptArchives(archived("th-gone", { usageSettledAt: now - 2 * hour, backedUpAt: now - hour })), null, "archived-disks", "ok", /no archived disk is kept/);
-  expect(keptArchives(archived("th-read", { usageSettledAt: now - 2 * hour, backedUpAt: now - 3 * hour })), null, "archived-disks", "ok", /^1 archived disk waits past the 24 hours for the next backup, and then goes$/);
-  expect(keptArchives(archived("th-unread")), null, "archived-disks", "warn", /^th-unread \(thread th-unread\) is kept past its 24 hours, as its token usage is not read to its end yet\. Each is read once its pylon paused/);
-  expect(keptArchives(archived("th-a", failure(2)), archived("th-b")), null, "archived-disks", "warn", /^2 archived disks wait past the 24 hours for the token usage on them to be read to its end, 1 after a failed read, the last because its pylon did not boot/);
+  expect(keptArchives(archived("th-read", { usageSettledAt: now - 2 * hour, backedUpAt: now - 3 * hour })), null, "archived-disks", "ok", /^1 archived disk waits past its hold for the next backup, and then goes$/);
+  expect(keptArchives(archived("th-unread")), null, "archived-disks", "warn", /^th-unread \(thread th-unread\) is kept past its 24 h hold, as its token usage is not read to its end yet\. Each is read once its pylon paused/);
+  expect(keptArchives(archived("th-person", { archivedAt: now - 2 * hour })), null, "archived-disks", "ok", /^no archived disk is kept past its hold$/);
+  expect(keptArchives(archived("th-review", { archivedAt: now - 2 * hour, startedBy: reviewerCaller })), null, "archived-disks", "warn", /^th-review \(thread th-review\) is kept past its 1 h hold, as its token usage is not read to its end yet\./);
+  expect(keptArchives(archived("th-a", failure(2)), archived("th-b")), null, "archived-disks", "warn", /^2 archived disks wait past their holds for the token usage on them to be read to its end, 1 after a failed read, the last because its pylon did not boot/);
   expect(keptArchives(archived("th-a", failure(3, "its pylon failed: gave up after 5 failed attempts")), archived("th-b", failure(1))), null, "archived-disks", "fail",
     /^reading the token usage on the disk of th-a \(thread th-a\) failed 3 or more times in a row, the last because its pylon failed: gave up after 5 failed attempts, so it is kept\. nexus show says why, and nexus delete deletes a thread with its disk and the usage on it unread$/);
-  expect(keptArchives(archived("th-read", { usageSettledAt: now - 27 * hour })), null, "archived-disks", "fail",
-    /^1 archived disk waits past the 24 hours for a backup that begins after the token usage on it was read, the oldest read 27 h ago\. The backup check says why.*nexus-backup/);
+  expect(keptArchives(archived("th-read", { usageSettledAt: now - 7 * hour })), null, "archived-disks", "ok", /^1 archived disk waits past its hold for the next backup/);
+  expect(keptArchives(archived("th-read", { usageSettledAt: now - 8 * hour })), null, "archived-disks", "fail",
+    /^1 archived disk waits past its hold for a backup that begins after the token usage on it was read, the oldest read 8 h ago\. The backup check says why.*nexus-backup/);
   expect(keptArchives(archived("th-read", { usageSettledAt: now - 27 * hour, backedUpAt: now - 28 * hour })), null, "archived-disks", "fail", /the oldest read 27 h ago/);
-  expect(keptArchives(archived("th-unreadable", { archivedAt: now - 72 * hour, usageUnread: "its pylon failed: gave up after 5 failed attempts" })), null, "archived-disks", "ok", /^no archived disk is kept past its 24 hours$/);
+  expect(keptArchives(archived("th-unreadable", { archivedAt: now - 72 * hour, usageUnread: "its pylon failed: gave up after 5 failed attempts" })), null, "archived-disks", "ok", /^no archived disk is kept past its hold$/);
   expect(keptArchives(archived("th-full", { archivedAt: now - 47 * hour, settleWaiting: "infra-testbench would have 2 GiB of memory left" })), null, "archived-disks", "warn", /Its next read waits, as infra-testbench would have 2 GiB/);
   expect(keptArchives(archived("th-full", { archivedAt: now - 48 * hour, settleWaiting: "infra-testbench would have 2 GiB of memory left" })), null, "archived-disks", "fail",
     /^th-full \(thread th-full\) is still unread 2 days after its archive, so its disk is kept, the first as .*Its next read waits, as infra-testbench would have 2 GiB of memory left\. Bring its node online or free room there, or delete the thread with its disk and its unread usage$/);
+  expect(keptArchives(archived("th-verify", { archivedAt: now - 3 * hour, startedBy: verifyCaller })), null, "archived-disks", "warn", /^th-verify \(thread th-verify\) is kept past its 1 h hold/);
+  expect(keptArchives(archived("th-verify", { archivedAt: now - 47 * hour, startedBy: verifyCaller })), null, "archived-disks", "warn", /^th-verify \(thread th-verify\) is kept past its 1 h hold/);
+  expect(keptArchives(archived("th-verify", { archivedAt: now - 48 * hour, startedBy: verifyCaller })), null, "archived-disks", "fail", /^th-verify \(thread th-verify\) is still unread 2 days after its archive/);
 });
 
 test("the harness's login is ok signed in and offering its model, and fails without the provider, refusing to refresh, or not offering the model", () => {
@@ -223,10 +231,10 @@ test("a role still rolling out toward a release requested under 30 minutes ago i
   expect(rollout(2, { state: "failed", commit: older, reason: "build failed" }), null, "release", "fail", /failed toward cccccccccccc: build failed/);
 });
 
-test("a missing backup status only warns while this control plane has run under 26 hours, since the unit records a run from this release on", () => {
-  expect(healthy({ backup: "missing", upSince: now - 10 * 60_000 }), null, "backup", "warn", /no backup run is recorded yet.*its next nightly run records one/);
-  expect(healthy({ backup: "missing", upSince: now - 25 * hour }), null, "backup", "warn", /recorded yet/);
-  expect(healthy({ backup: "missing", upSince: now - 27 * hour }), null, "backup", "fail", /no backup run is recorded in the 27 h this control plane has run/);
+test("a missing backup status only warns while this control plane has run under 7 hours, since the unit records a run from this release on", () => {
+  expect(healthy({ backup: "missing", upSince: now - 10 * 60_000 }), null, "backup", "warn", /no backup run is recorded yet.*its next run, which comes every 6 h, records one/);
+  expect(healthy({ backup: "missing", upSince: now - 6 * hour }), null, "backup", "warn", /recorded yet/);
+  expect(healthy({ backup: "missing", upSince: now - 8 * hour }), null, "backup", "fail", /no backup run is recorded in the 8 h this control plane has run/);
 });
 
 test("a login that could not be read fails the login check with the error's code", () => {

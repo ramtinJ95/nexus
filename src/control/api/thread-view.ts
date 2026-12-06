@@ -5,7 +5,7 @@ import type { Registry } from "../registry.ts";
 import type { Preview, Thread } from "../thread-store.ts";
 import type { ThreadAgents } from "../thread-agent.ts";
 import type { ServerDetail, ShownThread, ThreadDetail, ThreadRow } from "../wire.ts";
-import { actualState, desiredPhase, keptPastDay, retryRefusal } from "../reconcile.ts";
+import { actualState, desiredPhase, keptPastHold, retryRefusal } from "../reconcile.ts";
 import { agentView, type AgentView } from "../../contract/threads.ts";
 import { bootNetwork } from "../threads.ts";
 import { judgmentView } from "../judgment.ts";
@@ -104,7 +104,7 @@ export function threadViews(registry: Registry, agents: ThreadAgents, options: {
       noChange: noChangeOf(registry, t.id),
       desired: desiredPhase(t, now),
       // An absent pylon has no disk to keep.
-      keptPastDay: state.actualState === "absent" ? null : keptPastDay(t, now),
+      keptPastHold: state.actualState === "absent" ? null : keptPastHold(t, now),
       pylon: pylonOf(state, registry.projects.project(t.project)!),
       sessions: registry.threads.sessions(t.pylonId),
       previews,

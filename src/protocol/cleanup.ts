@@ -1,6 +1,6 @@
 /**
  * Probe contract, cleanup: the space each image and template the node could delete takes, and deleting the
- * ones the person agreed to. The deployer deletes releases with the same outcomes (src/deploy/release-cleanup.ts).
+ * ones the control plane's cleanup names. The deployer deletes releases with the same outcomes (src/deploy/release-cleanup.ts).
  */
 import { z } from "zod";
 import { isPortableArtifactId, type PortableArtifactId } from "../ids.ts";

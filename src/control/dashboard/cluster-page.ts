@@ -1,8 +1,7 @@
 /**
  * Renders the Cluster page: a card for every node with its load, memory, disk, pylons, release and open checks, a line
- * of what each node's latest cleanup freed, and under them the picked node's detail, which `/nodes/<name>` opens: the
- * cleanup the person is asked to confirm, what its probe reads of its host's health and its pylon processes, and graphs
- * of its history.
+ * of what the cleanup freed on each node in the last day, and under them the picked node's detail, which `/nodes/<name>`
+ * opens: what its probe reads of its host's health and its pylon processes, and graphs of its history.
  */
 import type { NodeName } from "../../ids.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
@@ -11,13 +10,11 @@ import { diskText, lowDisk } from "../../disk-space.ts";
 import { overcommitted } from "../placement.ts";
 import { gib } from "../../util/gib.ts";
 import { seriesKey, seriesLabel, seriesOf, type MetricSeries, type Series } from "../node-metrics.ts";
-import { bytesText, lastCleanup } from "../cleanup-model.ts";
-import { isOpen } from "../questions.ts";
+import { bytesText } from "../cleanup-model.ts";
 import { charts, ranges } from "./graph-data.ts";
 import { Html, html, menu, dot, icon, ago, localAt, type Part } from "./view.ts";
 import { duration } from "../wording.ts";
 import type { ClusterView, Context, NodeReading } from "./context.ts";
-import { cleanupCard } from "./cards.ts";
 import { layout, statusTone } from "./shell.ts";
 import { lifeOfThread, miniTrack } from "./lifecycle.ts";
 
@@ -47,28 +44,15 @@ const graphs = (name: NodeName) => html`<section id="node-graphs" class="graphs"
 <div class="graph-plot"><p class="empty graph-empty" hidden></p></div><div class="graph-legend"></div></figure>`)}</div>
 </section>`;
 
-/** The open cleanup question, which the person answers. What an answered one did is in the cleanup line. */
-function cleanup(c: Context, cleanups: ClusterView["nodes"][number]["cleanups"]): Html {
-  const open = cleanups.findLast(isOpen);
-  return html`<section aria-labelledby="node-cleanup-h"><div class="ov-head"><h2 id="node-cleanup-h">Cleanup</h2></div>
-${open === undefined ? html`<p class="empty">No cleanup question waits on you.</p>` : cleanupCard(c, open)}
-</section>`;
-}
+/** How far back the cleanup line sums what each node's deletes freed. */
+export const freedSpanMs = 24 * 3_600_000;
 
-const itemCount = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
-
-/** One line of what each node's latest cleanup freed and when, with any item it could not delete or still waits on. */
+/** One line of the space the cleanup freed on each node in the last day and when it last deleted, naming only nodes it freed space on. */
 function cleanupLine(c: Context, nodes: ClusterView["nodes"]): Html | false {
-  const done = nodes.flatMap(({ node, cleanups }) => {
-    const last = lastCleanup(cleanups);
-    return last === null ? [] : [{ node: node.name, ...last }];
-  });
-  if (done.length === 0) return false;
-  const parts = done.map((d, i) => {
-    const left = [d.skipped > 0 && `${itemCount(d.skipped)} could not be deleted`, d.waiting > 0 && `${itemCount(d.waiting)} still to go`].filter((x) => x !== false);
-    return html`${i > 0 && (i === done.length - 1 ? " and " : ", ")}${bytesText(d.freed)}${i === 0 && " freed"} on ${d.node} ${ago(d.at, c.now)}${left.length > 0 && html` <span class="bad-text">(${left.join(", ")})</span>`}`;
-  });
-  return html`<p class="cleanup-line dim">Last cleanup: ${parts}</p>`;
+  const freed = nodes.flatMap(({ node, freed }) => freed === null ? [] : [{ node: node.name, ...freed }]);
+  if (freed.length === 0) return false;
+  const parts = freed.map((f, i) => html`${i > 0 && (i === freed.length - 1 ? ", and " : ", ")}${bytesText(f.bytes)}${i === 0 && " freed"} on ${f.node}${i === 0 && ` in the last ${duration(freedSpanMs)}`}, last ${ago(f.last, c.now)}`);
+  return html`<p class="cleanup-line dim">Cleanup: ${parts}</p>`;
 }
 
 const lowDisks = (n: NodeRecord) => n.capacity?.disks?.filter(lowDisk) ?? [];
@@ -113,7 +97,6 @@ function nodeCard(c: Context, { node: n, reading, pylons: tallies }: ClusterView
   const read = reading.kind === "read" ? reading : null;
   const disk = read?.disk;
   const problems = c.health.states.filter((s) => s.status !== "ok" && s.node === n.name);
-  const asked = c.needs.some((q) => q.kind === "cleanup" && q.question.node === n.name);
   return html`<article class="node-card${picked && " picked"}" data-node="${n.name}" aria-labelledby="node-${n.name}-h">
 <header class="node-card-h"><span>${icon("server")}<a class="link" href="/nodes/${encodeURIComponent(n.name)}" id="node-${n.name}-h"${picked && html` aria-current="page"`} title="Health of ${n.name}">${n.name}</a>${dot(n.state === "online" ? "ok" : "muted")}${n.state === "offline" && html`<em>offline</em>`}${overcommitted(n.capacity) && html`<em>overcommitted</em>`}${lowDisks(n).length > 0 && html`<em title="${lowDisks(n).map(diskText).join("; ")}">disk low</em>`}</span>${memoryLine(n, tallies)}${releases.map((r) => html`<small title="${r.reason ?? ""}">${r.role}: ${r.commit?.slice(0, 12) ?? "unknown"} · ${r.state}</small>`)}</header>
 <dl class="meters">
@@ -121,13 +104,13 @@ ${meter("Load", read?.load ?? null, read?.cpus ?? null, reading.kind !== "read" 
 ${meter("Memory", read?.memory === null || read === null ? null : read.memory.totalGiB - read.memory.availableGiB, read?.memory?.totalGiB ?? null, read?.memory == null ? html`<span class="dim">unknown</span>` : `${gib(read.memory.availableGiB)} of ${gib(read.memory.totalGiB)} GiB free`)}
 ${meter("Disk", disk === undefined ? null : disk.totalGiB - disk.freeGiB, disk?.totalGiB ?? null, disk === undefined ? html`<span class="dim">unknown</span>` : `${gib(disk.freeGiB)} of ${gib(disk.totalGiB)} GiB free`)}
 </dl>
-<p class="node-facts">${tallies === null ? html`<span class="dim">No observation yet</span>` : html`<span>${tallies.up.pylons} running</span><span>${tallies.paused.pylons} paused</span>${tallies.crashed.pylons > 0 && html`<span class="bad-text">${tallies.crashed.pylons} crashed</span>`}${tallies.stuck.length > 0 && html`<span class="bad-text" title="${tallies.stuck.map((p) => `${p.pylonId} ${p.doing} since ${p.since}`).join(", ")}">${tallies.stuck.length} stuck</span>`}`}<a class="link node-checks" href="/health">${problems.length === 0 ? "Every check ok" : `${problems.length} ${problems.length === 1 ? "check" : "checks"} failing`}</a>${asked && html`<a class="link" href="/#needs-you">Cleanup waits on you</a>`}</p>
+<p class="node-facts">${tallies === null ? html`<span class="dim">No observation yet</span>` : html`<span>${tallies.up.pylons} running</span><span>${tallies.paused.pylons} paused</span>${tallies.crashed.pylons > 0 && html`<span class="bad-text">${tallies.crashed.pylons} crashed</span>`}${tallies.stuck.length > 0 && html`<span class="bad-text" title="${tallies.stuck.map((p) => `${p.pylonId} ${p.doing} since ${p.since}`).join(", ")}">${tallies.stuck.length} stuck</span>`}`}<a class="link node-checks" href="/health">${problems.length === 0 ? "Every check ok" : `${problems.length} ${problems.length === 1 ? "check" : "checks"} failing`}</a></p>
 ${problems.length > 0 && html`<ul class="node-problems">${problems.map((p) => html`<li>${dot(statusTone[p.status], p.status)}<span>${p.name}</span></li>`)}</ul>`}
 </article>`;
 }
 
 /**
- * Every node's card, then the picked node's cleanup, health, pylon processes and graphs. The picked node's card shows
+ * Every node's card, then the picked node's health, pylon processes and graphs. The picked node's card shows
  * the read this page made, and every other node's its newest recorded sample, which a reader that may read health
  * sees, so the page asks one probe.
  */
@@ -165,7 +148,7 @@ ${health.pylons === null ? html`<p class="empty">This node's backend does not sa
 ${cleanupLine(c, nodes)}
 <div class="node-cards">${nodes.map((n) => nodeCard(c, n, releases.get(n.node.name) ?? [], n.node.name === name))}</div>
 </section>
-<div class="node-detail"><h2 class="node-detail-h">${name}</h2><div class="node-live" id="node-cleanup" data-live>${cleanup(c, nodes.find((n) => n.node.name === name)?.cleanups ?? [])}</div><div class="node-live" id="node-health" data-live>
+<div class="node-detail"><h2 class="node-detail-h">${name}</h2><div class="node-live" id="node-health" data-live>
 ${reading}
 ${pylons}
 </div>

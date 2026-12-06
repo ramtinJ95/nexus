@@ -66,7 +66,7 @@ class WaitingForControl extends Error {}
 class SchemaRefused extends Error {}
 
 /**
- * Tells the control plane which releases the node holds, and deletes those the person agreed to delete, then reports
+ * Tells the control plane which releases the node holds, and deletes those it names, then reports
  * what each delete did. A control plane from before cleanup has no such route, and its 404 asks nothing.
  */
 export async function cleanReleases(prefix: string, api: Api, proc = "/proc"): Promise<void> {
@@ -84,7 +84,7 @@ export interface RegistrySchema {
   version(): Promise<SchemaCounts | null>;
   /** How many migrations of each list the release at `dir`, relative to the prefix, applies, or null for one from before schema.ts. */
   known(dir: string): Promise<SchemaCounts | null>;
-  /** Runs the daily backup's unit now and resolves the backup's name. */
+  /** Runs the scheduled backup's unit now and resolves the backup's name. */
   backUp(): Promise<string>;
 }
 
@@ -129,7 +129,7 @@ export function nodeRegistry(paths: RegistryPaths, run: Command = command, budge
     },
     async backUp() {
       const started = Date.now();
-      // A start that joins a daily run already going returns when that run ends, so the second start runs one of its own.
+      // A start that joins a scheduled run already going returns when that run ends, so the second start runs one of its own.
       for (let tries = 0; tries < 2 && Date.now() - started < budgetMs; tries++) {
         await run("systemctl", ["start", unitNames.backup], paths.prefix, Math.max(1, budgetMs - (Date.now() - started)));
         const status = await readJson(paths.status, null) as { ranAt: string; succeeded: boolean; newest: { name: string } | null } | null;

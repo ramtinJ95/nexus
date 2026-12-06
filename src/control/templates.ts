@@ -142,7 +142,7 @@ export function chooseTemplate(project: RemoteProject, key: TemplateKey, checkou
 }
 
 /**
- * Garbage, computed by the control plane per node, which the person's yes deletes (cleanup.ts): templates past
+ * Garbage, computed by the control plane per node, which the cleanup deletes (cleanup.ts): templates past
  * templateMaxAgeMs that are not their project's newest ready one, and images that are neither current nor the
  * previous one, which `nexus image rollback` rolls out again, and back no held template or checkpoint. The type
  * cannot name a checkpoint. A wiped registry knows no templates,

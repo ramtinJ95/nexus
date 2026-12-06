@@ -1,6 +1,6 @@
 /**
  * The node's images, templates and bundles as a cleanup sees them: what each one takes on disk, and deleting the ones the
- * person or the control plane's pass named, unless the node was asked to hold one again after the request arrived.
+ * control plane's cleanup pass names, unless the node was asked to hold one again after the request arrived.
  */
 import type { VmBackend } from "../backends/backend.ts";
 import { boundedMap } from "../bounded-map.ts";
@@ -32,7 +32,7 @@ export function artifactCleanup(artifacts: VmBackend["artifacts"], log: (message
   async function dropOnce(id: PortableArtifactId): Promise<DeleteOutcome> {
     const run = (async (): Promise<DeleteOutcome> => {
       // Read as the delete starts, since another request may have deleted it while this one waited for a turn.
-      // Whether the node holds it is whether it lists it, which its observation reported, and what the person was asked about.
+      // Whether the node holds it is whether it lists it, which its observation reported, and what the cleanup pass sized.
       if (!(await artifacts.has(id))) {
         // A delete a crash cut short left what it set aside, which the backend's drop of an absent artifact removes.
         await artifacts.drop(id).catch(() => undefined);
@@ -47,7 +47,7 @@ export function artifactCleanup(artifacts: VmBackend["artifacts"], log: (message
       }
       artifactBytes.delete(id);
       deleted.set(id, bytes);
-      log(`artifact ${id}: deleted by the person's cleanup, freeing ${bytes} bytes`);
+      log(`artifact ${id}: deleted by the cleanup, freeing ${bytes} bytes`);
       return { state: "deleted", bytes };
     })();
     deleting.set(id, run);

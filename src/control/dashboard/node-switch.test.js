@@ -50,7 +50,7 @@ function page(picked) {
     new Element("main", { dataset: { pollMs: "10000" } }, [
       new Element("header", { class: "bar" }, [new Element("div", { class: "crumb" }, [crumb])]),
       live("cluster-nodes", `cards picking ${picked}`, cards),
-      new Element("div", { class: "node-detail" }, [heading, live("node-cleanup", `cleanup of ${picked}`), live("node-health", `health of ${picked}`), new Element("section", { id: "node-graphs", dataset: { node: picked } })]),
+      new Element("div", { class: "node-detail" }, [heading, live("node-health", `health of ${picked}`), new Element("section", { id: "node-graphs", dataset: { node: picked } })]),
     ]),
   ]), { title: `Cluster: ${picked}` });
 }
@@ -108,16 +108,16 @@ const shows = () => ({
   graphs: document.getElementById("node-graphs").dataset.node,
   busy: document.querySelector(".node-detail").getAttribute("aria-busy"),
 });
-const regions = () => ["cluster-nodes", "node-cleanup", "node-health"].map((id) => document.getElementById(id).innerHTML);
+const regions = () => ["cluster-nodes", "node-health"].map((id) => document.getElementById(id).innerHTML);
 
 test("a click on another node's name shows that node at once, and its detail once its page comes", async () => {
   const event = click("infra-testbench");
   assert.ok(event.defaultPrevented, "the browser loads no page");
   assert.deepEqual(pushed, ["/nodes/infra-testbench"], "the address names the node");
   assert.deepEqual(shows(), { picked: "infra-testbench", current: "/nodes/infra-testbench", heading: "infra-testbench", crumb: "infra-testbench", graphs: "infra-testbench", busy: "true" });
-  assert.deepEqual(regions(), ["cards picking rj-firebat", "cleanup of rj-firebat", "health of rj-firebat"], "the detail waits for the node's page");
+  assert.deepEqual(regions(), ["cards picking rj-firebat", "health of rj-firebat"], "the detail waits for the node's page");
   await answer("/nodes/infra-testbench");
-  assert.deepEqual(regions(), ["cards picking infra-testbench", "cleanup of infra-testbench", "health of infra-testbench"]);
+  assert.deepEqual(regions(), ["cards picking infra-testbench", "health of infra-testbench"]);
   assert.equal(document.title, "Cluster: infra-testbench");
   assert.equal(shows().busy, null, "and is no longer loading");
   assert.deepEqual(replaced, []);
@@ -129,11 +129,11 @@ test("back and forward switch the node in place", async () => {
   for (const listener of popped) listener();
   assert.equal(shows().picked, "rj-firebat");
   await answer("/nodes/rj-firebat");
-  assert.deepEqual(regions(), ["cards picking rj-firebat", "cleanup of rj-firebat", "health of rj-firebat"]);
+  assert.deepEqual(regions(), ["cards picking rj-firebat", "health of rj-firebat"]);
   go("/nodes/infra-testbench");
   for (const listener of popped) listener();
   await answer("/nodes/infra-testbench");
-  assert.deepEqual(regions(), ["cards picking infra-testbench", "cleanup of infra-testbench", "health of infra-testbench"]);
+  assert.deepEqual(regions(), ["cards picking infra-testbench", "health of infra-testbench"]);
   assert.deepEqual(pushed, [], "the history moved by itself");
 });
 
@@ -166,7 +166,7 @@ test("the poll reads the node switched to, and a poll from before the switch swa
   await answer("/nodes/spare");
   await answer("/nodes/infra-testbench");
   await before;
-  assert.deepEqual(regions(), ["cards picking spare", "cleanup of spare", "health of spare"], "the old node's detail stays out");
+  assert.deepEqual(regions(), ["cards picking spare", "health of spare"], "the old node's detail stays out");
   const poll = refreshNow();
   assert.deepEqual(reads.map((r) => r.path), ["/nodes/spare"]);
   await answer("/nodes/spare");
@@ -178,7 +178,7 @@ test("a second click before the first node's page comes is the one that shows", 
   click("infra-testbench");
   await answer("/nodes/infra-testbench");
   await answer("/nodes/rj-firebat");
-  assert.deepEqual(regions(), ["cards picking infra-testbench", "cleanup of infra-testbench", "health of infra-testbench"]);
+  assert.deepEqual(regions(), ["cards picking infra-testbench", "health of infra-testbench"]);
   assert.deepEqual(shows(), { picked: "infra-testbench", current: "/nodes/infra-testbench", heading: "infra-testbench", crumb: "infra-testbench", graphs: "infra-testbench", busy: null });
   assert.equal(location.pathname, "/nodes/infra-testbench");
   assert.deepEqual(replaced, []);
@@ -205,7 +205,7 @@ test("a switch writes the node into the live heading once, so a screen reader sa
 
 test("a poll in flight when only the address's hash changes swaps its page in, as the page is the same", async () => {
   const poll = refreshNow();
-  location.href += "#node-cleanup";
+  location.href += "#node-health";
   await answer("/nodes/spare", 200, "spare, read again");
   await poll;
   assert.equal(document.getElementById("node-health").innerHTML, "health of spare, read again");

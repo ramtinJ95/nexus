@@ -201,7 +201,7 @@ test("the doctor reads each node, the release and the control node from the regi
   assert.equal(await imageCheck(), `holds the current image ${image.id}`);
 });
 
-test("the doctor counts each archived disk kept past its 24 hours for its usage that its node still has", async (t) => {
+test("the doctor counts each archived disk kept past its hold for its usage that its node still has", async (t) => {
   let clock = Date.now() - 25 * 60 * minute;
   const registry = seedRegistry(testRegistry(t, ":memory:", () => clock), { nodes: ["rj-firebat" as NodeName] });
   const [kept, gone, young] = ["th-kept", "th-gone", "th-young"].map((id) => addThread(registry, { node: "rj-firebat" as NodeName, thread: { id: id as ThreadId, title: id } }));
@@ -216,10 +216,10 @@ test("the doctor counts each archived disk kept past its 24 hours for its usage 
     login: async () => ({ provider: "openai", modelId: "gpt-6-astra", credential: "oauth", offered: ["gpt-6-astra"], refresh: { ok: true } }),
   });
   const verdict = async () => (await doctor()).checks.find((c) => c.node === null && c.name === "archived-disks")!;
-  assert.deepEqual(await verdict(), { node: null, name: "archived-disks", status: "warn", text: "th-kept (th-kept) is kept past its 24 hours, as its token usage is not read to its end yet. Each is read once its pylon paused, while its node is online with a current probe and room for it" },
+  assert.deepEqual(await verdict(), { node: null, name: "archived-disks", status: "warn", text: "th-kept (th-kept) is kept past its 24 h hold, as its token usage is not read to its end yet. Each is read once its pylon paused, while its node is online with a current probe and room for it" },
     "a disk its node no longer has is kept nowhere, and one archived under 24 hours ago not yet");
   registry.usage.finishSettle(kept!.id, null, Date.now());
-  assert.match((await verdict()).text, /^1 archived disk waits past the 24 hours for the next backup/);
+  assert.match((await verdict()).text, /^1 archived disk waits past its hold for the next backup/);
 });
 
 test("the dashboard's certificate is read as a browser gets it, an expiring one included, and a port that does not answer says so", async (t) => {

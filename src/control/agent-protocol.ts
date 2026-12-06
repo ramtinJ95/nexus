@@ -38,6 +38,9 @@ const nexusCallers: ReadonlyMap<string, CallerRole> = new Map([[reviewerCaller, 
 export const roleOf = (startedBy: string): CallerRole =>
   nexusCallers.get(startedBy) ?? (tailnetNodeIdSchema.safeParse(startedBy).success ? "builder" : "other");
 
+/** Nexus started the thread itself, as a reviewer, check or verify thread, and no person did. */
+export const startedByNexus = (startedBy: string): boolean => nexusCallers.has(startedBy);
+
 /** A token of `id` and random hex, which only the recipient of the request it is in is told. */
 export const mint = (id: string) => `${id}:${randomBytes(6).toString("hex")}`;
 

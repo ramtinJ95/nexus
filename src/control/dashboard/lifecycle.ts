@@ -96,7 +96,7 @@ export function roleLine(c: Pick<Context, "reviews" | "thread">, id: ThreadId, r
 /** A started or queued thread's life, from its pipeline phase and what of it waits on the person. */
 export function lifeOfThread(c: Pick<Context, "stage" | "review" | "needs" | "now">, id: ThreadId): Life {
   const { phase, at } = c.stage(id);
-  const needs = c.needs.filter((n): n is ThreadNeed => n.kind !== "cleanup" && n.kind !== "held" && n.d.thread.id === id);
+  const needs = c.needs.filter((n): n is ThreadNeed => n.kind !== "held" && n.d.thread.id === id);
   const review = c.review(id);
   const said = (needs.length === 0 ? null : needWording(needs[0]!, c.now).why || null) ?? (review === null ? null : reviewNext(review));
   return { stage: stageOf(phase.kind), at, why: said ?? phase.why, needs };

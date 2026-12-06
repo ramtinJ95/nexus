@@ -252,7 +252,7 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
   }
 
   const answerRefusalOf = (caller: Caller, question: Question): AnswerRefusal | null =>
-    answerRefusal(question, { person: caller.roles.has("person"), deployer: caller.roles.has("deployer"), owner: !("thread" in question) || owns(question.thread, caller) });
+    answerRefusal(question, { person: caller.roles.has("person"), deployer: caller.roles.has("deployer"), owner: owns(question.thread, caller) });
 
   return { shared: people.shared, lookup, thread, threadRefusal, guard, current, wakeThread: threadWaker(registry, wake), roleOf, refusedAs, personAs, requirePerson, starter, threadOwner, owns, actsOn, refuseLanding, lands, enforce, answerRefusalOf };
 }

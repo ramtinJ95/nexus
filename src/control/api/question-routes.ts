@@ -90,12 +90,6 @@ export function questionRoutes(kit: ApiKit, features: Features): readonly RouteE
       return answered;
     },
     judgment: (question, body, caller) => record(question, optionOf(question, body), caller),
-    cleanup: (question, body, caller) => {
-      const answered = record(question, optionOf(question, body), caller);
-      // The deletes take as long as the node's disk does, so the answer does not wait for them.
-      void features.cleanup?.poll();
-      return answered;
-    },
   };
 
   return [
@@ -111,7 +105,7 @@ export function questionRoutes(kit: ApiKit, features: Features): readonly RouteE
       if (question.withdrawn !== undefined) throw new HttpError(409, `question ${question.id} was withdrawn when its thread was archived`);
       if (question.kind === "holds" && "option" in body && body.option === landOption) refuseLanding();
       const refused = answerRefusalOf(r, question);
-      if (refused !== null) throw new HttpError(403, `caller may not answer this question: ${answerRefusals[refused]("thread" in question ? registry.threads.thread(question.thread)?.owner : undefined)}`);
+      if (refused !== null) throw new HttpError(403, `caller may not answer this question: ${answerRefusals[refused](registry.threads.thread(question.thread)?.owner)}`);
       const answer = answering[question.kind] as (question: Question, body: Body, caller: TailnetNodeId) => Question | Promise<Question>;
       return ok(await answer(question, body, r.caller));
     }),

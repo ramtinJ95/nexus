@@ -1,9 +1,9 @@
 [Unit]
-Description=Back up the Nexus control plane once a day
+Description=Back up the Nexus control plane every 6 hours
 
 [Timer]
-OnCalendar=daily
-RandomizedDelaySec=1h
+OnCalendar=*-*-* 00/6:00:00
+RandomizedDelaySec=10min
 Persistent=true
 Unit=nexus-backup.service
 

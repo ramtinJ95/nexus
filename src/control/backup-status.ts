@@ -8,6 +8,12 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
+/**
+ * How often nexus-backup.timer runs a backup, which its OnCalendar says, as the person decided on 2026-12-06: an
+ * archived disk waits for a backup that begins after its usage is read.
+ */
+export const backupEveryMs = 6 * 60 * 60_000;
+
 const statusSchema = z.strictObject({
   ranAt: z.iso.datetime(),
   /** Whether that run wrote a backup that verified. */
