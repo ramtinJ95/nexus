@@ -188,6 +188,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `usage [--since today\|7d\|30d\|all\|DATE] [--project P] [--by owner\|model\|project\|kind\|role\|day]` | `GET /v1/usage?since=<since>[&project=P][&by=B]`, with `since=7d` unless `--since` is given | `UsageReport`. Only a shared install offers `owner`, a total for each person whose threads made the calls, and lists it first. A solo install refuses `--by owner` with 400, as any other unknown breakdown |
 | `usage backfill [--dry-run \| --stop]` | `POST /v1/usage/backfill`, or `GET` with `--dry-run`, or `DELETE` with `--stop` | `UsageBackfill`, or `{ backfill: UsageBackfill, plan: BackfillPlanRow[] }` with `--dry-run` |
 | `login claude\|github` | `PUT /v1/logins/<kind>` with `{"token": string}`, the token read from stdin. A terminal's stdin is refused, so the token never shows. A GitHub token is stored with the git identity GitHub's `GET /user` gives for it, and one GitHub refuses (400) or cannot be asked about (502) is not stored | `Logins`, `{ person: string, set: { claude: boolean, github: boolean } }`. No route answers a stored token |
+| `login antigravity` | `POST /v1/logins/antigravity/sign-in`, which answers `{"url": string, "endsAt": string}`, Google's sign-in link with a PKCE challenge, and then `PUT /v1/logins/antigravity/sign-in` with `{"code": string}`, the code that `https://antigravity.google/oauth-callback` shows once the person signs in. The control plane exchanges it at Google's token endpoint and keeps the login in `antigravity-login.json` beside `harness.credentials`, mode 0600. It refreshes the login with ten minutes left and hands its access token to every probe as `NEXUS_ANTIGRAVITY_TOKEN`. A one-person install with `antigravityClientFile` in `control.json` only: without the key, and on a shared install, both routes answer 409 and say why. Google's refusal is named by its status and OAuth error code only, such as `invalid_client` for a wrong client | `{ state: "signed-in" }`. No route answers a token |
 | `logout claude\|github` | `DELETE /v1/logins/<kind>` with `{}`. A kind that is not set stays unset | `Logins` |
 | `logins` | `GET /v1/logins` | `Logins`, the caller's own. On an install without `people` the person is `operator` |
 | `own` | `GET /v1/own` | `Own`, the caller's own hosts and secrets, by name and host. No route answers a secret's value |
@@ -2239,6 +2240,8 @@ rj-firebat
 1 failed, 1 warned, 13 ok
 ```
 
+An install whose `control.json` names `antigravityClientFile` has one more control-plane check, `antigravity-login`, after `login`. It warns before anyone signs in with `nexus login antigravity`, and fails once Google refused the login's refresh with `invalid_grant`, which signs it out until the next sign-in. An install without the key has no such check.
+
 `--json` prints the report:
 
 <!-- types: src/control/doctor-model.ts DoctorReport statuses Status Check Verdict NodeCheckName ControlCheckName -->
@@ -2258,7 +2261,7 @@ type Check = Verdict & ({ node: NodeName; name: NodeCheckName } | { node: null; 
 /** `text` is one line: what is wrong and what to do, or what was found when nothing is. */
 interface Verdict { status: Status; text: string }
 type NodeCheckName = "online" | "release" | "disk" | "pylons" | "tailnet-key" | "image";
-type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs" | "image-pins" | "claude-models";
+type ControlCheckName = "release" | "event-loop" | "backup" | "login" | "antigravity-login" | "github-token" | "certificate" | "archived-disks" | "unreviewed-prs" | "image-pins" | "claude-models";
 ```
 
 The control plane runs the same checks every 5 minutes and keeps each change of a check's status that two passes in a row confirmed, for 30 days, as [the design's health alerts](design.md#doctor-and-health-alerts) describe. Any allowed caller may read them, as it may `nodes` and `release`. `GET /v1/checks` serves a `HealthView`, and `GET /v1/checks/changes` every `HealthChange` kept, newest first. `POST /v1/checks/seen` with `{"through": number}` marks each open problem whose change's `id` is `through` or lower seen, and answers 204. The dashboard's Health page sends it, and any caller may, since what the person saw changes no check. Each change is also a `health.changed` event, with the `HealthChange` as its payload and no thread.

@@ -666,6 +666,35 @@ What each place holds:
 - Each probe holds the current access token in memory, and so does the controller of each running pylon. Root on a node can read it there, as it can read `secrets.env`, and use it until it expires. Neither process writes it to disk or to a log, and it never reaches the registry, the events or the observation.
 - A pylon holds only a placeholder, which changes on every boot. Its agents can spend the ChatGPT subscription through `api.openai.com`, but cannot read the token.
 
+### Antigravity's Google login
+
+A one-person install can hold one Sign in with Google for Antigravity, as it holds the harness's ChatGPT login. The control plane signs in with `agy`'s own OAuth client, keeps the login, refreshes it, and hands its access token to every probe as `NEXUS_ANTIGRAVITY_TOKEN`. A pylon granted it reaches `daily-cloudcode-pa.googleapis.com`, `aicode.googleapis.com`, `www.googleapis.com` and `play.googleapis.com` through a placeholder, so the login never enters a pylon. Only the control plane calls Google's token endpoint, `oauth2.googleapis.com`, so its machine must reach it. A shared install has no such login, and `nexus login antigravity` there says why.
+
+The client's ID and secret ship in `agy`'s public binary and are not in this repository. Read both from your own `agy`:
+
+- The client ID is the `client_id` of the link that `agy acp --login` prints.
+- The client secret is the one `agy` sends with its refresh. The command that reads it from the binary is in [the W0 spike's notes](../interrogate/acp-worker/README.md#3-sign-in-and-refresh-without-agy).
+
+A new `agy` release may change both. A wrong pair shows as Google's `invalid_client` when `nexus login antigravity` exchanges its code.
+
+`antigravityClientFile` is a key that a control plane from before this release refuses, so deploy this release first, and remove the key before a rollback past it. Then write the file with mode 0600, owned by `nexus-control`, and name it in `control.json`:
+
+```sh
+sudo install -o nexus-control -g nexus-control -m 0600 /dev/null /etc/nexus/antigravity-client.json
+sudoedit /etc/nexus/antigravity-client.json   # {"clientId": "<client ID>", "clientSecret": "<client secret>"}
+# add "antigravityClientFile": "/etc/nexus/antigravity-client.json" to /etc/nexus/control.json
+sudo systemctl restart nexus-control
+nexus login antigravity
+```
+
+The control plane refuses a client file that others can read, or that holds anything but those two strings. It reads the file at each sign-in and refresh, so a new pair needs no restart. `nexus login antigravity` prints Google's sign-in link. Open it, sign in, and paste the code that `https://antigravity.google/oauth-callback` shows.
+
+What each place holds:
+
+- The control plane holds the refresh and access tokens in `antigravity-login.json` beside `harness.credentials`, mode 0600. The daily backup does not copy it, so after a restore sign in again. The control plane refreshes the access token when less than 10 minutes remain, and hands it to every probe every 60 seconds and at once to a probe that reports it has none. A refresh that Google refuses with `invalid_grant`, as after a revocation, signs the login out: nothing refreshes it again, and `nexus doctor`'s `antigravity-login` check fails until `nexus login antigravity` signs in again. A refresh that fails for any other reason, such as a timeout, is tried again at the next pass. No log line, error or answer holds a token or what Google answered beyond its status and error code.
+- Each probe holds the current access token in memory, as it holds the ChatGPT one, and a node's `secrets.env` may not set `NEXUS_ANTIGRAVITY_TOKEN`. A project may grant it only to the four hosts above, so the token goes nowhere else.
+- A pylon's boot login writes `~/.gemini/antigravity-cli/antigravity-oauth-token`, mode 0600, with the placeholder as its access token, an expiry in 2100 and no refresh token, so `agy` never refreshes it.
+
 ### Daily backup
 
 The control role installs `nexus-backup.timer`, which runs `nexus-backup.service` as root once a day, at a random time in the hour after midnight, and on the next boot after a missed day. The control plane's unit wants the timer, so the start that follows a deploy starts it too. Each run writes one directory, `/var/backups/nexus/<UTC time>`, such as `2026-10-31T00-23-41Z`, on the control plane's machine only. It holds credentials, so `/var/backups/nexus` and each backup are `root:root`, mode 0700, and every file in them is mode 0600. A `/var/backups/nexus` that is a link or not root's is refused. A backup holds:

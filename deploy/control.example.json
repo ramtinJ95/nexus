@@ -18,5 +18,6 @@
     "model": { "provider": "openai", "modelId": "gpt-6-astra" }
   },
   "previewPorts": { "first": 10200, "last": 10999 },
-  "guideFile": "/etc/nexus/pylon-guide.md"
+  "guideFile": "/etc/nexus/pylon-guide.md",
+  "antigravityClientFile": "/etc/nexus/antigravity-client.json"
 }

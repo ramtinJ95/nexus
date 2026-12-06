@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { chatgptTokenHandoff } from "./chatgpt-token.ts";
+import { tokenHandoff } from "./chatgpt-token.ts";
 import { startLoop, type Ingest, type Loop, type LoopOptions } from "./loop.ts";
 import { nodePylons, roomLeft } from "./placement.ts";
 import { openRegistry, type Registry } from "./registry.ts";
@@ -2774,7 +2774,7 @@ test("a boot asking for the ChatGPT token right after a probe restart boots once
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
   const fake = fakeNode({ autoFinish: true, heldSecrets: [chatgptTokenGrant.name] });
   let token: string | undefined;
-  const handoff = chatgptTokenHandoff({ probes: () => [fake.probe], token: async () => token, log: assert.fail });
+  const handoff = tokenHandoff({ grant: chatgptTokenGrant, probes: () => [fake.probe], token: async () => token, log: assert.fail });
   const heard: string[] = [];
   run(t, registry, fake.probe, {
     onSnapshot(n, observation) {

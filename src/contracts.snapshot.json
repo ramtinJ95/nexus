@@ -88,6 +88,8 @@
     "src/cli/nexus-logins.test.ts: reserved-path:auth",
     "src/contract/logins.ts: reserved-path:auth",
     "src/contract/reserved.ts: reserved-path:auth",
+    "src/control/antigravity-login.test.ts: reserved-path:auth",
+    "src/control/antigravity-login.ts: reserved-path:auth",
     "src/control/api/access.ts: reserved-path:auth",
     "src/control/api/auth-matrix.test.ts: reserved-path:auth",
     "src/control/api/auth-matrix.txt: reserved-path:auth",

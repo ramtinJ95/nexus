@@ -311,6 +311,19 @@ test("project add and edit refuse a grant of the ChatGPT token, which comes with
   assert.deepEqual(s.registry.projects.project(project.id as ProjectId), before);
 });
 
+test("a grant of the Antigravity token reaches only its own hosts, so the held Google token goes nowhere else", async (t) => {
+  const s = await withThread(t);
+  const before = s.registry.projects.project(project.id as ProjectId);
+  const elsewhere = [{ name: "NEXUS_ANTIGRAVITY_TOKEN", hosts: ["aicode.googleapis.com", "evil.example.com"] }];
+  const added = await s.call("POST", "/v1/projects", { ...project, id: "granted", secrets: elsewhere });
+  assert.equal(added.status, 400);
+  assert.match(added.body.error, /NEXUS_ANTIGRAVITY_TOKEN reaches only daily-cloudcode-pa\.googleapis\.com, aicode\.googleapis\.com, www\.googleapis\.com, play\.googleapis\.com/);
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { secrets: elsewhere })).status, 400);
+  assert.deepEqual(s.registry.projects.project(project.id as ProjectId), before);
+  const own = [{ name: "NEXUS_ANTIGRAVITY_TOKEN", hosts: ["daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com", "www.googleapis.com", "play.googleapis.com"] }];
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { secrets: own })).status, 200);
+});
+
 test("project add and edit refuse duplicate secret names instead of merging their grants", async (t) => {
   const s = await withThread(t);
   const before = s.registry.projects.project(project.id as ProjectId);
