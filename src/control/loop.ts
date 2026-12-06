@@ -36,7 +36,7 @@ import { gitIdentityOf } from "./project.ts";
 import { elsewhere, freeHeldRoom, wakeShort } from "./placement.ts";
 import type { HeldFor } from "./placement-model.ts";
 import { pylonCapOf, solo, type People } from "./people.ts";
-import { claudeLaunch } from "./claude-launch.ts";
+import { claudeLaunch, workerDriver } from "./claude-launch.ts";
 import type { Registry } from "./registry.ts";
 import type { PortRange, StoredPylon, Thread } from "./thread-store.ts";
 import { tickTemplateBuild } from "./template-builds.ts";
@@ -269,6 +269,8 @@ export function startLoop(options: LoopOptions): Loop {
           if (current === undefined || current.status !== "active") return undefined;
           const worker = registry.threads.claudeWorker(current.id);
           if (worker === undefined || (worker.state !== "pending" && (worker.state !== "starting" || worker.session === null))) return undefined;
+          // An ACP worker's first launch is the send that starts its bridge, which its launch step makes once the pylon runs.
+          if (workerDriver(registry, current, worker.harness) !== "terminal") return undefined;
           if (worker.prompt.length > inlinePromptChars && observation(node)?.longPrompts !== true) return undefined;
           const session = worker.state === "starting" ? worker.session! : randomUUID();
           if (worker.state === "pending") registry.threads.moveClaudeWorker(current.id, { to: "starting", session });

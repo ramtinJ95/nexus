@@ -42,7 +42,7 @@ import { ensureCore } from "../guest-contract.ts";
 import { checkoutReader } from "../checkout-files.ts";
 import type { HostBridge, HostBridgeAnswer } from "../host-bridge.ts";
 import { tempDir, testImage, until } from "../test-support/kit.ts";
-import { outputsDir, sessionsFile } from "../../images/pylon/nexus-contract.ts";
+import { acpBridge, outputsDir, sessionsFile, workersDir } from "../../images/pylon/nexus-contract.ts";
 
 const node = "test-node" as NodeName;
 const controlPlane = "nCONTROL" as TailnetNodeId;
@@ -901,6 +901,29 @@ test("an open-session of a harness control.json added runs where the pylon's gue
   await running(bare.client);
   const refused = await fetch(`${bare.base}/v1/pylons/${pylonId}/commands`, { method: "POST", body: JSON.stringify({ kind: "open-session", harness: "node-repl", title: "repl" }) });
   assert.deepEqual([refused.status, await refused.text()], [400, 'command.harness: no harness is named "node-repl". The harnesses are claude-code, pi, codex, antigravity, shell']);
+});
+
+test("a send to a worker of a harness control.json added reaches its ACP bridge with the definition's command, and is refused where the guest lacks it", async (t) => {
+  const fakeAcp = {
+    label: "Fake ACP", menu: { text: "New Fake ACP", place: 9 }, activity: "herdr", signIn: null,
+    session: { command: "node", flags: [], oneTerminal: false, prompt: false }, setup: { files: [] }, shared: false, install: { kind: "none" },
+    worker: { driver: "acp", argv: ["node", "/opt/fake-acp-agent.mjs"] },
+  } as const;
+  const guest = fakeGuest((argv) => ({ exitCode: 0, output: argv.includes("cancel") ? "interrupted\n" : `${JSON.stringify({ outcome: "sent", resumed: true })}\n` }));
+  const { client } = await setup(t, {}, { ...guest, harnesses: async () => ({ "fake-acp": fakeAcp }) });
+  await running(client);
+  const sent = await client.command(pylonId, { kind: "send-claude", harness: "fake-acp", session: "s-1", text: "fix it", requestId: "msg:1" });
+  assert.deepEqual(sent, { kind: "send-claude", outcome: "sent", terminal: `${workersDir}/s-1.jsonl`, resumed: true });
+  assert.deepEqual(guest.execs[0]!.slice(1, 3), [acpBridge, "send"]);
+  assert.deepEqual(guest.execs[0]!.slice(-4), ["msg:1", "--", "node", "/opt/fake-acp-agent.mjs"]);
+  assert.deepEqual(await client.command(pylonId, { kind: "send-claude-outcome", harness: "fake-acp", requestId: "msg:1" }), { kind: "send-claude-outcome", send: { outcome: "sent", terminal: `${workersDir}/s-1.jsonl`, resumed: true } });
+  assert.deepEqual(await client.command(pylonId, { kind: "interrupt-claude", harness: "fake-acp", session: "s-1" }), { kind: "interrupt-claude", outcome: "interrupted" });
+  assert.deepEqual(guest.execs.at(-1)!.slice(1), [acpBridge, "cancel", "s-1"]);
+
+  const bare = await setup(t, {}, fakeGuest(() => { throw new Error("no exec expected"); }));
+  await running(bare.client);
+  const refused = await fetch(`${bare.base}/v1/pylons/${pylonId}/commands`, { method: "POST", body: JSON.stringify({ kind: "send-claude", harness: "fake-acp", session: "s-1", text: "fix it" }) });
+  assert.deepEqual([refused.status, await refused.text()], [400, 'command.harness: no harness is named "fake-acp". The harnesses are claude-code, pi, codex, shell']);
 });
 
 test("a command for a pylon that is not running is refused as not-running", async (t) => {

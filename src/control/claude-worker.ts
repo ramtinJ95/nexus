@@ -211,8 +211,8 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
   }
 
   return {
-    addWorker(thread: ThreadId, prompt: string, model: string) {
-      sql("INSERT INTO claude_workers (thread, prompt, state, model) VALUES (?, ?, 'pending', ?)").run(thread, prompt, model);
+    addWorker(thread: ThreadId, prompt: string, harness: HarnessId, model: string | null) {
+      sql("INSERT INTO claude_workers (thread, prompt, state, model, harness) VALUES (?, ?, 'pending', ?, ?)").run(thread, prompt, model, harness);
     },
     claudeStops,
     workerFailed(thread: ThreadId): boolean {

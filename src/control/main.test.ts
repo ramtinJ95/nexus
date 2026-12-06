@@ -492,11 +492,14 @@ test("harnesses in control.json take a definition of data fields only, which a p
   assert.deepEqual(parseConfig(withHarness(keyed)).harnesses?.["node-repl"]?.signIn, keyed.signIn);
   const npm = { kind: "npm", package: "@example/repl", version: "1.2.3", sha256: "a".repeat(64) };
   assert.deepEqual(parseConfig(withHarness({ ...nodeRepl, install: npm })).harnesses?.["node-repl"]?.install, npm);
+  const worker = { driver: "acp", argv: ["node", "/opt/agent/acp.mjs", "--stdio"] };
+  assert.deepEqual(parseConfig(withHarness({ ...nodeRepl, worker })).harnesses?.["node-repl"]?.worker, worker);
 });
 
 test("harnesses in control.json refuse what only a built-in has, each by name", () => {
   const refusals: [string, unknown, RegExp][] = [
-    ["a terminal driver", { ...nodeRepl, worker: { driver: "terminal" } }, /cannot be a worker: the terminal driver is Claude Code's own code/],
+    ["a terminal driver", { ...nodeRepl, worker: { driver: "terminal" } }, /uses the acp driver, as the terminal driver is Claude Code's own code/],
+    ["an acp worker with no command", { ...nodeRepl, worker: { driver: "acp", argv: [] } }, /worker\.argv/],
     ["prompt: true", { ...nodeRepl, session: { ...nodeRepl.session, prompt: true } }, /only a built-in takes a first prompt/],
     ["a recipe install", { ...nodeRepl, install: { kind: "recipe", name: "codex" } }, /A recipe is a step of the repository's Dockerfile/],
     ["a pinned npm install", { ...nodeRepl, install: { kind: "npm", package: "@example/repl", pin: "pi" } }, /only a built-in takes a pin of pins.json/],

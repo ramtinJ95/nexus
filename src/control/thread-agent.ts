@@ -22,6 +22,7 @@ import { viewFrames, type Frames, type Watch } from "./conversation-view.ts";
 import { claudeFrames } from "../contract/streams.ts";
 import { Refusal } from "./refusal.ts";
 import { typeIntoClaude } from "./inbox.ts";
+import { harnessField } from "./claude-launch.ts";
 import type { Planning } from "./planning.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
@@ -150,9 +151,9 @@ export function threadAgents(options: {
        * cancelled.
        */
       async abort(t) {
-        const { session } = worker(t);
+        const { session, harness } = worker(t);
         if (session === null) throw new Refusal("conflict", `the Claude worker of ${t.id} has not started a session yet, so it has no turn to interrupt`);
-        const { outcome } = await whileRunning(t, (probe, pylonId) => probe.command(pylonId, { kind: "interrupt-claude", session })) as Extract<CommandResult, { kind: "interrupt-claude" }>;
+        const { outcome } = await whileRunning(t, (probe, pylonId) => probe.command(pylonId, { kind: "interrupt-claude", session, ...harnessField(harness) })) as Extract<CommandResult, { kind: "interrupt-claude" }>;
         if (outcome === "interrupted") return;
         throw new Refusal("conflict", {
           blocked: `Claude waits at a prompt in its terminal, which Esc would cancel, so nothing was pressed. Attach to the pylon (\`nexus attach ${t.id}\`) and answer it`,

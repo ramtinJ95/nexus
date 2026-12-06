@@ -1,21 +1,21 @@
 /**
- * The model calls agents in a pylon recorded on its disk: Claude Code's transcripts, its subagents' included, and pi's
- * sessions, such as a harness reviewer's. agent-usage.py reads them in the guest from the offsets the last read reached
+ * The model calls agents in a pylon recorded on its disk: Claude Code's transcripts, its subagents' included, pi's
+ * sessions, such as a harness reviewer's, and the `usage` entries of each ACP worker's log. agent-usage.py reads them in the guest from the offsets the last read reached
  * and prints only each call's usage, so a transcript of many megabytes costs a few hundred bytes a call over the pipe.
  */
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { parseJson } from "../parse.ts";
 import { openPython, pipeOutput, type OpenPipe } from "../pipe.ts";
-import { claudeProjects, piSessions } from "../../images/pylon/nexus-contract.ts";
+import { claudeProjects, piSessions, workersDir } from "../../images/pylon/nexus-contract.ts";
 
-export type AgentKind = "claude" | "pi";
+export type AgentKind = "claude" | "pi" | "acp";
 export interface Tokens { input: number; output: number; cacheWrite: number; cacheRead: number }
 
 /**
  * One model call as an agent recorded it. `id` names the call wherever it is read from: `claude:<message ID>` for
- * Claude Code, `pi:<response ID>` for pi, or `pi:<entry>@<entry's time>` for a pi entry without one, and
- * `harness:<conversation>/<entry>` for the Nexus agent.
+ * Claude Code, `pi:<response ID>` for pi, or `pi:<entry>@<entry's time>` for a pi entry without one,
+ * `acp:<session>@<entry's time>` for an ACP worker's prompt, and `harness:<conversation>/<entry>` for the Nexus agent.
  */
 export interface AgentCall extends Tokens { id: string; agent: AgentKind; model: string; at: number }
 
@@ -23,7 +23,7 @@ const helper = readFileSync(new URL("./agent-usage.py", import.meta.url));
 const sealHelper = readFileSync(new URL("./agent-seal.py", import.meta.url));
 
 /** Where a pylon's agents keep their transcripts. */
-export const agentLogs = { claude: claudeProjects, pi: piSessions };
+export const agentLogs = { claude: claudeProjects, pi: piSessions, workers: workersDir };
 /** The calls one read prints at most, roughly. A pylon with more is read again from where this read stopped. */
 const limitBytes = 1 << 20;
 const maxReplyBytes = 4 * limitBytes;
@@ -35,7 +35,7 @@ const usageReadDeadlineMs = 60_000;
  */
 const tokens = z.int().nonnegative().max(1e9);
 const callSchema = z.strictObject({
-  id: z.string().max(1000), agent: z.enum(["claude", "pi"]), model: z.string().min(1).max(200), at: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  id: z.string().max(1000), agent: z.enum(["claude", "pi", "acp"]), model: z.string().min(1).max(200), at: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   input: tokens, output: tokens, cacheWrite: tokens, cacheRead: tokens,
 }).refine((c) => c.id.startsWith(`${c.agent}:`) && c.id.length > c.agent.length + 1, "a call's ID must name its agent");
 /** Where a read of a file stopped, and the SHA-256 of the up to 4 KiB before it, which a replaced file does not match. */

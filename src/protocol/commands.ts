@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { reservedPortMessage, reservedPorts } from "./ports.ts";
 import { claudeSessionId, claudeTextProblem, harnessIdSchema, maxOpenPromptChars } from "./agent-kinds.ts";
-import { harnesses, harnessIds, isHarness, isWorkerHarness, takesOf, unknownHarness, type HarnessDefinitions, type HarnessId, type WorkerHarness } from "./harnesses.ts";
+import { harnesses, isHarness, notWorker, takesOf, unknownHarness, type HarnessDefinitions, type HarnessId } from "./harnesses.ts";
 export { maxOpenPromptChars };
 import { asSent, nonEmpty, parseJson, unchecked } from "../parse.ts";
 import type { ServiceFact, SessionIdentity } from "./observations.ts";
@@ -35,17 +35,17 @@ export type PylonCommand =
    * `model` if given, when no live terminal runs it. `text` holds no control character but newlines (claudeTextProblem).
    * The probe remembers the send under `requestId`, for send-claude-outcome. A control plane older than it sends none.
    */
-  | { kind: "send-claude"; session: string; text: string; model?: string; requestId?: string; harness?: WorkerHarness }
+  | { kind: "send-claude"; session: string; text: string; model?: string; requestId?: string; harness?: HarnessId }
   /**
    * What became of the send-claude under `requestId`, answered once it settles. It never types: a send still waiting
    * behind another to the same session is waited for, so a control plane whose wait ran out asks this, not again.
    */
-  | { kind: "send-claude-outcome"; requestId: string; harness?: WorkerHarness }
+  | { kind: "send-claude-outcome"; requestId: string; harness?: HarnessId }
   /**
    * Presses Esc in the terminal that runs the Claude Code session `session`, which interrupts its turn as it does at the
    * terminal. It presses no other key, and none at all unless Claude is working.
    */
-  | { kind: "interrupt-claude"; session: string; harness?: WorkerHarness }
+  | { kind: "interrupt-claude"; session: string; harness?: HarnessId }
   | { kind: "service"; op: "ensure" | "restart" | "stop" | "logs"; name?: string; lines?: number }
   /** Previews a port that already listens, or will, as `nexus preview <port>` in the pylon does. */
   | { kind: "link-port"; port: number }
@@ -146,11 +146,7 @@ function untaken(harness: HarnessId, known: HarnessDefinitions, sent: z.infer<ty
   ];
 }
 const claudeSession = z.string().regex(claudeSessionId, "expected a Claude Code session ID");
-const workerHarness = harnessIdSchema.pipe(z.custom<WorkerHarness>((id) => isWorkerHarness(id as string), {
-  error: ({ input }) => isHarness(input as string)
-    ? `a ${input as string} session cannot be a worker. A worker runs ${harnessIds.filter(isWorkerHarness).join(", ")}`
-    : unknownHarness(input as string),
-})).exactOptional();
+const workerHarness = harnessIdSchema.exactOptional();
 const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("exec"), argv: z.array(z.string()).min(1), cwd: z.string().startsWith("/", "expected an absolute path"), timeoutMs: z.int().min(1).max(60_000) }),
   openSessionSchema,
@@ -180,10 +176,14 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("unlink-port"), port }),
 ]) satisfies z.ZodType<Exclude<PylonCommand, { kind: "open-session" }> | z.infer<typeof openSessionSchema>>;
 
-/** Whether `body` is an open-session command, the one command that needs the pylon's harness definitions to parse. */
-export function opensSession(body: string): boolean {
+/**
+ * Whether `body` needs the pylon's harness definitions to parse: an open-session command, or a worker command that
+ * names a harness no built-in is.
+ */
+export function needsHarnesses(body: string): boolean {
   try {
-    return (JSON.parse(body) as { kind?: unknown } | null)?.kind === "open-session";
+    const sent = JSON.parse(body) as { kind?: unknown; harness?: unknown } | null;
+    return sent?.kind === "open-session" || (typeof sent?.harness === "string" && !isHarness(sent.harness));
   } catch {
     return false;
   }
@@ -195,6 +195,11 @@ export function opensSession(body: string): boolean {
  */
 export function parsePylonCommand(body: string, known: HarnessDefinitions = harnesses): PylonCommand {
   const command = parseJson(asSent(pylonCommandSchema), body, "command");
+  if (command.kind === "send-claude" || command.kind === "send-claude-outcome" || command.kind === "interrupt-claude") {
+    const refused = command.harness === undefined ? null : notWorker(command.harness, known);
+    if (refused !== null) throw new Error(`command.harness: ${refused}`);
+    return command;
+  }
   if (command.kind !== "open-session") return command;
   const { harness } = command;
   if (!Object.hasOwn(known, harness)) throw new Error(`command.harness: ${unknownHarness(harness, known)}`);
