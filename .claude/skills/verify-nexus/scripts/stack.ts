@@ -28,7 +28,9 @@
  * of the control plane's 5 and 20 minutes, so a check that needs a paused pylon does not wait 20 minutes for one.
  *
  * With NEXUS_VERIFY_HARNESSES=<json>, control.json's `harnesses` is that JSON. SIGUSR1 restarts the probe on a new
- * Docker backend, as a probe restart on a node does, while the pylons run on.
+ * Docker backend, as a probe restart on a node does, while the pylons run on. On a stack without people, SIGUSR2
+ * restarts the control plane on the same config, as a restart of its unit on an install does, while the probe and the
+ * pylons run on.
  *
  * Everything Docker holds for the run carries the label nexus.verify=<run>. The process writes <runDir>/state.json
  * once a thread can be started, and closes the probe and the control plane on SIGTERM or SIGINT. Containers
@@ -169,8 +171,11 @@ async function buildImage() {
   const dir = join(runDir, "image");
   await mkdir(dir, { recursive: true });
   await copyFile(packagedDaemon({ platform: "linux", arch: daemonArch }), join(dir, "pi-env"));
-  // The in-pylon CLI and the one module it imports, side by side as in the pylon image.
-  for (const file of ["nexus", "nexus-contract.ts"]) await copyFile(join(repoRoot, "images/pylon", file), join(dir, file));
+  // The in-pylon CLI, the ACP bridge and the modules they import, side by side as in the pylon image, and the fake ACP
+  // agent with the logs it replays from beside it, for a harness whose worker runs `node /usr/local/bin/fake-acp-agent.mjs`.
+  for (const file of ["nexus", "nexus-contract.ts", "nexus-outbox.ts", "nexus-acp-bridge.mjs"]) await copyFile(join(repoRoot, "images/pylon", file), join(dir, file));
+  await copyFile(join(repoRoot, "src/test-support/fake-acp-agent.mjs"), join(dir, "fake-acp-agent.mjs"));
+  await cp(join(repoRoot, "src/test-support/acp-fixtures"), join(dir, "acp-fixtures"), { recursive: true });
   await cp(templateRepo, join(dir, "template.git"), { recursive: true });
   if (reviews) await cp(reviewRepo, join(dir, "review.git"), { recursive: true });
   // The slice test's image, plus the harness's daemon, the in-pylon CLI and git, so `git status` outputs read a checkout,
@@ -193,7 +198,8 @@ async function buildImage() {
     ] : [],
     "RUN mkdir -p /root/.config/herdr-core && printf 'notes = false\\n' > /root/.config/herdr-core/config.toml",
     "COPY pi-env /usr/local/libexec/nexus/pi-env",
-    "COPY nexus nexus-contract.ts /usr/local/bin/",
+    "COPY nexus nexus-contract.ts nexus-outbox.ts nexus-acp-bridge.mjs fake-acp-agent.mjs /usr/local/bin/",
+    "COPY acp-fixtures /usr/local/bin/acp-fixtures",
     `COPY --chown=user:user template.git ${templateRepo}`,
     ...reviews ? [`COPY --chown=user:user review.git ${reviewRepo}`, `RUN git config --system url.${reviewRepo}.insteadOf ${reviewUrl}`] : [],
     "RUN chmod 0755 /usr/local/libexec/nexus/pi-env /usr/local/bin/nexus",
@@ -477,14 +483,15 @@ const startStackControlPlane = async (people: Record<string, PersonEntry>) => st
 });
 let controlPlane = await startStackControlPlane(peopleOf([tailnet.alice, tailnet.bob]));
 closers.push(() => controlPlane.close());
-// SIGUSR2 does to the stack what deploy/install.sh --remove-person bob does to an install: bob's stored logins go, and
-// the control plane starts again on people without him. The probe and the pylons keep running.
-if (shared) process.on("SIGUSR2", () => void (async () => {
-  log(`control plane: ${await forgetLogins(personStore(credentials), tailnet.bob.UserProfile!.LoginName)}`);
+// With people, SIGUSR2 does to the stack what deploy/install.sh --remove-person bob does to an install: bob's stored
+// logins go, and the control plane starts again on people without him. Without people, it starts again on the same
+// config. The probe and the pylons keep running.
+process.on("SIGUSR2", () => void (async () => {
+  if (shared) log(`control plane: ${await forgetLogins(personStore(credentials), tailnet.bob.UserProfile!.LoginName)}`);
   await controlPlane.close();
-  controlPlane = await startStackControlPlane(peopleOf([tailnet.alice]));
-  log("control plane: restarted on people without bob");
-})().catch((err: unknown) => log(`control plane: the restart without bob failed: ${(err as Error).stack}`)));
+  controlPlane = await startStackControlPlane(peopleOf(shared ? [tailnet.alice] : [tailnet.alice, tailnet.bob]));
+  log(shared ? "control plane: restarted on people without bob" : "control plane: restarted");
+})().catch((err: unknown) => log(`control plane: the restart failed: ${(err as Error).stack}`)));
 
 if (seededThreads === 0) await call("POST", "/v1/projects", project);
 
