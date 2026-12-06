@@ -180,6 +180,10 @@ function login(f: DoctorFacts): Verdict {
     : `. Pylons of ${f.tokenProjects.join(", ")} reach OpenAI with its token, so none of them boots or wakes on a node whose probe has restarted since, which \`nexus show\` says of each thread it holds`;
   const signIn = `Stop the control plane and sign it in with node src/control/login.ts as nexus-control${boots}`;
   if (offered === null) return fail(`harness.model names provider ${provider}, which the harness does not have. Fix control.json`);
+  // An install with a Claude credential only is a healthy one, unless a project asks for the ChatGPT token it lacks.
+  if (credential === null && offered.length === 0) {
+    return (f.tokenProjects.length === 0 ? ok : warn)(`the harness has no ${provider} login, so the Nexus agent is off: a Nexus agent thread, a planning thread and a failure judgment are refused, and so are pi and Codex sessions, which sign in with its ChatGPT token. Stop the control plane and sign it in with node src/control/login.ts as nexus-control to turn them on${boots}`);
+  }
   if (credential === null || offered.length === 0) return fail(`the harness is not signed in to ${provider}, so every thread fails at its first turn. ${signIn}`);
   if (!refresh.ok) return fail(`the harness's ${provider} login no longer resolves, with pi-ai's ${refresh.code} error. ${signIn}`);
   if (!offered.includes(modelId)) return fail(`the harness's ${provider} login does not offer harness.model ${modelId}. Name one of ${offered.toSorted().join(", ")} in control.json`);

@@ -191,7 +191,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const bundlesDelivery = owners ?? bundleDelivery({ setups, probes });
   const services = threadServices({
     registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, roles, models: operatorModels, owners, setups, bundles: bundlesDelivery,
-    queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null, guide, harnesses,
+    queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null, guide, harnesses, nexusAgentOff: apiOptions.nexusAgentOff,
   });
   const { startThread, queue, pipeline, planning: plans } = services.api;
   const pins = await releasePins();

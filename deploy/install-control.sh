@@ -9,8 +9,7 @@
 # /opt/nexus/control-current points at the newest, apart from the probe's /opt/nexus/current.
 #
 # The control plane restarts only when its release, unit file or config differs from what it was last started with
-# (/opt/nexus/control-active-release). It refuses to start before its harness is signed in, so until then the unit
-# is installed and enabled but left stopped.
+# (/opt/nexus/control-active-release). Before its harness is signed in it runs with the Nexus agent off.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,9 +28,4 @@ fi
 ensure_probe_key_perms "$etc/control-probe-key" nexus-control
 control_configs=("$etc/control.json")
 [ -f "$etc/control-probe-key" ] && control_configs+=("$etc/control-probe-key")
-# A credentials file that is not JSON also leaves the unit stopped, and says why on stderr.
-if PATH=$service_path node "$repo/src/deploy/setup.ts" signed-in "$etc/control.json"; then
-  start_unit nexus-control.service "$prefix/control-active-release" "${control_configs[@]}"
-else
-  echo "nexus-control.service is installed and waits for the harness's ChatGPT login"
-fi
+start_unit nexus-control.service "$prefix/control-active-release" "${control_configs[@]}"

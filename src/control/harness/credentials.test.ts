@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
-import { chatgptToken, harnessModels, openCredentials, requireModel } from "./credentials.ts";
+import { chatgptToken, harnessModels, nexusAgentOff, openCredentials } from "./credentials.ts";
 import { tempDir } from "../../test-support/kit.ts";
 
 async function credentialsPath(t: import("node:test").TestContext): Promise<string> {
@@ -92,8 +92,8 @@ test("a ChatGPT login offers only the models ChatGPT offers through Codex, and t
   const credentials = await openCredentials(await credentialsPath(t));
   await credentials.store.modify("openai", async () => oauth("a"));
   const models = harnessModels(credentials);
-  await requireModel(models, { provider: "openai", modelId: "gpt-6-astra" });
-  await assert.rejects(requireModel(models, { provider: "openai", modelId: "gpt-5.5" }), {
+  assert.equal(await nexusAgentOff(models, { provider: "openai", modelId: "gpt-6-astra" }), null);
+  await assert.rejects(nexusAgentOff(models, { provider: "openai", modelId: "gpt-5.5" }), {
     message: `harness.model gpt-5.5 is not offered to the harness's openai login. It offers ${chatGptModels}`,
   });
 });
@@ -102,17 +102,17 @@ test("an API key offers the API's whole catalog, but no model it lacks", async (
   const credentials = await openCredentials(await credentialsPath(t));
   await credentials.store.modify("openai", async () => ({ type: "api_key", key: "sk-test" }));
   const models = harnessModels(credentials);
-  await requireModel(models, { provider: "openai", modelId: "gpt-5.5" });
-  await assert.rejects(requireModel(models, { provider: "openai", modelId: "gpt-5.5-typo" }), /gpt-5\.5-typo is not offered .* It offers .*gpt-5\.5, /);
+  assert.equal(await nexusAgentOff(models, { provider: "openai", modelId: "gpt-5.5" }), null);
+  await assert.rejects(nexusAgentOff(models, { provider: "openai", modelId: "gpt-5.5-typo" }), /gpt-5\.5-typo is not offered .* It offers .*gpt-5\.5, /);
 });
 
-test("a harness that is not signed in, or a provider it does not have, has no model", async (t) => {
+test("a harness that is not signed in turns the Nexus agent off and says how to sign it in, and a provider it does not have is a config error", async (t) => {
   const key = process.env.OPENAI_API_KEY;
   delete process.env.OPENAI_API_KEY;
   t.after(() => { if (key !== undefined) process.env.OPENAI_API_KEY = key; });
   const models = harnessModels(await openCredentials(await credentialsPath(t)));
-  await assert.rejects(requireModel(models, { provider: "openai", modelId: "gpt-6-astra" }), /not signed in to openai.*login\.ts/);
-  await assert.rejects(requireModel(models, { provider: "openai-codex", modelId: "gpt-6-astra" }), /names provider openai-codex, but the harness has only openai/);
+  assert.match((await nexusAgentOff(models, { provider: "openai", modelId: "gpt-6-astra" }))!, /^The control plane has no openai login, so the Nexus agent is off and pylons get no ChatGPT token\. .*node src\/control\/login\.ts/);
+  await assert.rejects(nexusAgentOff(models, { provider: "openai-codex", modelId: "gpt-6-astra" }), /names provider openai-codex, but the harness has only openai/);
 });
 
 test("the token probes are handed is the ChatGPT login's access token, refreshed with ten minutes left, and never an API key", async (t) => {

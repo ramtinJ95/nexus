@@ -182,19 +182,22 @@ test("archived disks are ok kept for a fresh backup, warn while one waits for it
     /^th-full \(thread th-full\) is still unread 2 days after its archive, so its disk is kept, the first as .*Its next read waits, as infra-testbench would have 2 GiB of memory left\. Bring its node online or free room there, or delete the thread with its disk and its unread usage$/);
 });
 
-test("the harness's login is ok signed in and offering its model, and fails without the provider, signed out, refusing to refresh, or not offering the model", () => {
+test("the harness's login is ok signed in and offering its model, and fails without the provider, refusing to refresh, or not offering the model", () => {
   const login = healthy().login;
   expect(healthy(), null, "login", "ok", /signed in to openai with ChatGPT, which offers gpt-6-astra/);
   expect(healthy({ login: { ...login, credential: "api_key" } }), null, "login", "ok", /an API key for openai, which Nexus cannot check without calling a model/);
   expect(healthy({ login: { ...login, provider: "anthropic", credential: null, offered: null } }), null, "login", "fail", /provider anthropic, which the harness does not have/);
-  expect(healthy({ login: { ...login, credential: null, offered: [] } }), null, "login", "fail", /not signed in to openai.*src\/control\/login\.ts/);
+  // With no login at all the Nexus agent is off, which a healthy install with a Claude credential only may be.
+  expect(healthy({ login: { ...login, credential: null, offered: [] } }), null, "login", "ok",
+    /^the harness has no openai login, so the Nexus agent is off: a Nexus agent thread, a planning thread and a failure judgment are refused, and so are pi and Codex sessions, which sign in with its ChatGPT token\. Stop the control plane and sign it in with node src\/control\/login\.ts as nexus-control to turn them on$/);
+  assert.equal(doctorReport(healthy({ login: { ...login, credential: null, offered: [] } })).status, "ok");
   expect(healthy({ login: { ...login, refresh: { ok: false, code: "oauth" } } }), null, "login", "fail", /no longer resolves, with pi-ai's oauth error\. Stop the control plane and sign it in/);
   expect(healthy({ login: { ...login, offered: ["gpt-6-mini"] } }), null, "login", "fail", /does not offer harness\.model gpt-6-astra\. Name one of gpt-6-mini/);
   // A dead sign-in stops more than the reviews: the probes get no token, so the pylons granted it stop booting.
   const granted = { tokenProjects: ["first-game", "nexus"] as ProjectId[] };
   const stopsBoots = /sign it in with node src\/control\/login\.ts as nexus-control\. Pylons of first-game, nexus reach OpenAI with its token, so none of them boots or wakes on a node whose probe has restarted since, which `nexus show` says of each thread it holds$/;
   expect(healthy({ ...granted, login: { ...login, refresh: { ok: false, code: "oauth" } } }), null, "login", "fail", stopsBoots);
-  expect(healthy({ ...granted, login: { ...login, credential: null, offered: [] } }), null, "login", "fail", stopsBoots);
+  expect(healthy({ ...granted, login: { ...login, credential: null, offered: [] } }), null, "login", "warn", /to turn them on\. Pylons of first-game, nexus reach OpenAI with its token, so none of them boots/);
   expect(healthy(granted), null, "login", "ok", /^signed in to openai with ChatGPT, which offers gpt-6-astra$/);
   expect(healthy({ ...granted, login: { ...login, provider: "anthropic", credential: null, offered: ["claude"] } }), null, "login", "fail", /as nexus-control$/);
 });

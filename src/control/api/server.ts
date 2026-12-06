@@ -93,6 +93,8 @@ export interface ApiOptions {
   dotfiles?: import("../overlay.ts").PylonOverlay["dotfiles"];
   https?: { port: number; certificate(): Promise<Certificate>; renewalMs?: number; retryMs?: number };
   prWatchEnabled?: boolean;
+  /** Why the Nexus agent is off (credentials.ts nexusAgentOff), which health reports and a pi or Codex session is refused by. */
+  nexusAgentOff?: string | undefined;
   features: Features;
   deployment?: DeploymentOptions;
   /** The drain gate every turn start passes. */
@@ -249,7 +251,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const httpsState: { status: "disabled" | "waiting" | "ready" | "degraded"; error: string | null; nextAttemptAt: number | null } = {
     status: options.https ? "waiting" : "disabled", error: null, nextAttemptAt: null,
   };
-  const health = () => ({ commit: runningCommit, version, https: { ...httpsState }, loop: options.loop() });
+  const health = () => ({ commit: runningCommit, version, https: { ...httpsState }, loop: options.loop(), nexusAgentOff: options.nexusAgentOff ?? null });
 
   const callerOf = <T>(req: IncomingMessage, who: (address: string, port: number) => Promise<T | null>) => {
     const { remoteAddress, remotePort } = req.socket;

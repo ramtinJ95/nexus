@@ -72,7 +72,7 @@ interface World {
 
 /** The control plane's registry and harness on files in `dir`, with the judgment pass over them, as main.ts wires them. */
 /** `pass` is the registry the judgment pass reads through. */
-async function open(t: TestContext, dir: string, options: { held?: () => Promise<void> | null; clock?: () => number; pass?: (registry: Registry) => Registry; owners?: Parameters<typeof judgmentPass>[0]["owners"] } = {}): Promise<World> {
+async function open(t: TestContext, dir: string, options: { held?: () => Promise<void> | null; clock?: () => number; pass?: (registry: Registry) => Registry; owners?: Parameters<typeof judgmentPass>[0]["owners"]; nexusAgentOff?: string } = {}): Promise<World> {
   const registry = openRegistry(join(dir, "registry.db"));
   if (registry.nodes.nodes().length === 0) seed(registry);
   const seen: ScriptedRequest[] = [];
@@ -85,7 +85,7 @@ async function open(t: TestContext, dir: string, options: { held?: () => Promise
   const wakes: NodeName[] = [];
   const logs: string[] = [];
   const probes = new Map([nodeA, nodeB].map((node) => [node, { health: async () => health(node) }]));
-  const judge = judgmentPass({ guide: undefined, registry: options.pass?.(registry) ?? registry, harness: host, probes, wake: (node) => wakes.push(node), log: (m) => logs.push(m), ...(options.clock ? { now: options.clock } : {}), ...(options.owners ? { owners: options.owners } : {}) });
+  const judge = judgmentPass({ guide: undefined, registry: options.pass?.(registry) ?? registry, harness: host, probes, wake: (node) => wakes.push(node), log: (m) => logs.push(m), ...(options.clock ? { now: options.clock } : {}), ...(options.owners ? { owners: options.owners } : {}), nexusAgentOff: options.nexusAgentOff });
   let closed = false;
   const close = async () => {
     if (closed) return;
@@ -167,6 +167,21 @@ test("a retry answer retries the pylon on its node, closes the judgment and coun
   assert.match(j.request!.brief, /retry-elsewhere: it moves the pylon to node-b/);
   assert.equal(w.located(), 0, "nothing looked for a pylon");
   assert.equal(w.logs.filter((l) => l.includes("retried the pylon on node-a")).length, 1);
+});
+
+test("with the Nexus agent off, no judgment runs: the failure goes to the person with the reason, and the model is never asked", async (t) => {
+  const off = "The control plane has no openai login, so the Nexus agent is off and pylons get no ChatGPT token. Stop the control plane, sign it in with node src/control/login.ts as nexus-control, and start it again";
+  const w = await world(t, { nexusAgentOff: off });
+  const id = builder(w.registry, "th-off");
+  fail(w.registry, id, brokenWith("retry"));
+  await w.until(() => phaseOf(w, id) === "asked");
+
+  const j = only(w.registry, id);
+  const why = `no judgment ran, so this failure is the person's. ${off}`;
+  assert.deepEqual([j.phase, j.request, j.conversation], [{ kind: "asked", verdict: { answer: "person", why, by: "control plane" } }, null, null]);
+  assert.ok(w.registry.questions.question(`judgment:${j.failure}`)!.text.includes(why), "the person's question says why");
+  assert.equal(w.seen.length, 0, "no model request");
+  assert.equal(w.registry.threads.pylon(`pylon-${id}` as PylonId)!.failed, brokenWith("retry"), "nothing retried it");
 });
 
 test("a retry-elsewhere answer moves a pylon its node holds nothing of to the other node, to boot fresh there", async (t) => {

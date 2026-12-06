@@ -9,7 +9,7 @@ import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { anyAllowed, type Caller } from "./access.ts";
 import { Refusal } from "../refusal.ts";
 import type { LoginStore } from "../logins.ts";
-import { ownerGrants } from "../../protocol/secret-grants.ts";
+import { chatgptTokenGrant, ownerGrants } from "../../protocol/secret-grants.ts";
 import { unknownHarness, withBuiltIns, type HarnessDefinition, type HarnessId } from "../../protocol/harnesses.ts";
 import { pylonRoutes as routes, type ImageSource, type OpenedSession } from "../../contract/pylon.ts";
 import { changesBaseSchema, checkoutPath, diffPaths, imageSourceSchema, previewSchema, sessionSchema } from "../../contract/pylon-parse.ts";
@@ -27,7 +27,7 @@ function imageType(bytes: Buffer): string | null {
   return null;
 }
 
-export function pylonRoutes(kit: ApiKit, { previewPorts, logins }: { previewPorts: PortRange; logins: Pick<LoginStore, "kinds" | "broken"> }): readonly RouteEntry[] {
+export function pylonRoutes(kit: ApiKit, { previewPorts, logins, nexusAgentOff }: { previewPorts: PortRange; logins: Pick<LoginStore, "kinds" | "broken">; nexusAgentOff?: string | undefined }): readonly RouteEntry[] {
   const { thread, guard, wakeThread, inPylon, whileRunning, asReader, owns, pylonCommand, registry, agents, shared } = kit;
 
   /** What each source of a conversation's image reads it with. Null is an image that is gone. */
@@ -100,10 +100,14 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins }: { previewPort
   /**
    * Codex runs only on a ChatGPT login its pylon was granted: on a one-person install the install's own, which the
    * project's chatgpt login brings, and on a shared install its owner's, which a pylon started before Codex came to the
-   * install lacks. pi is off on a shared install. Only the owner opens a session, so the refusal speaks to them.
+   * install lacks. pi is off on a shared install. A one-person install with no model login has no ChatGPT token to hand
+   * pi or Codex. Only the owner opens a session, so the refusal speaks to them.
    */
   async function refuseUnsigned(t: Thread, harness: HarnessId, definition: HarnessDefinition): Promise<void> {
     if (shared && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${harness} session opens there. Open a Codex or Claude Code session instead`, "pylon-agents-only");
+    if (!shared && nexusAgentOff !== undefined && definition.signIn?.grants.some((grant) => grant.name === chatgptTokenGrant.name) === true) {
+      throw new Refusal("conflict", `${definition.label} signs in with the control plane's ChatGPT token, so no ${harness} session opens. ${nexusAgentOff}`, "no-login");
+    }
     if (harness !== "codex") return;
     const grant = registry.threads.pylon(t.pylonId)?.boot.network.secrets.find((s) => s.name === ownerGrants.chatgpt.name);
     if (!shared) {

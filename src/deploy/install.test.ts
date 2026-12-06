@@ -334,19 +334,13 @@ test("outside preparation the same stand-ins see the role installers switch and 
   assert.ok(ran.includes("start_unit nexus-probe.service"), ran.join("\n"));
 });
 
-test("the control installer starts its service once the harness is signed in, and leaves it stopped and says why when its credentials are not JSON", async (t) => {
-  const m = await roleInstallers(t);
-  const started = await m.run("control", false);
-  assert.equal(started.code, 0, started.stderr);
-  assert.ok((await m.ran()).includes("start_unit nexus-control.service"));
-  for (const [credentials, why] of [[{ deviceId: "d", credentials: {} }, ""], ["{ not json", "is not valid JSON"]] as const) {
-    const n = await roleInstallers(t);
-    await writeFile(n.harness, typeof credentials === "string" ? credentials : JSON.stringify(credentials));
-    const result = await n.run("control", false);
+test("the control installer starts its service whether or not the harness is signed in, since it runs with the Nexus agent off until it is", async (t) => {
+  for (const signedIn of [true, false]) {
+    const m = await roleInstallers(t);
+    if (!signedIn) await writeFile(m.harness, JSON.stringify({ deviceId: "8c1c3a51-7d5e-4a8e-9a43-2b1f4c1e0d9a", credentials: {} }));
+    const result = await m.run("control", false);
     assert.equal(result.code, 0, result.stderr);
-    assert.ok(!(await n.ran()).includes("start_unit nexus-control.service"));
-    if (why === "") assert.doesNotMatch(result.stderr, /install:/);
-    else assert.match(result.stderr, new RegExp(`install: .*${why}`));
+    assert.ok((await m.ran()).includes("start_unit nexus-control.service"), `signed in: ${signedIn}`);
   }
 });
 
