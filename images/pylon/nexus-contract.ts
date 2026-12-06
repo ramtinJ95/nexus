@@ -18,6 +18,8 @@ export const pylonInfoFile = `${home}/.nexus/pylon.json`;
 export const pylonGuideFile = `${home}/.nexus/PYLON.md`;
 export const sessionsFile = `${home}/.nexus/sessions.json`;
 export const claudeLaunchesDir = `${home}/.nexus/claude-launches`;
+/** Each ACP worker's entries as `<session>.jsonl`, which its bridge appends to, with the bridge's own files beside them. */
+export const workersDir = `${home}/.nexus/workers`;
 export const outputsDir = `${home}/.nexus/outputs`;
 /** The dotfiles layer every boot pulls into, cloned first from bakedDotfilesDir. */
 export const dotfilesDir = `${home}/.nexus/dotfiles`;
@@ -39,6 +41,8 @@ export const claudeHook = `${helpersDir}/nexus-claude-hook`;
 /** Carries the hook's events to NEXUS_API. Every boot starts it for the events a pause left behind. */
 export const nexusOutbox = `${helpersDir}/nexus-outbox.ts`;
 export const nexusTurn = `${helpersDir}/nexus-turn.ts`;
+/** Runs an ACP worker's agent, for the probe's `acp` driver (src/probe/guest/acp-driver.ts). */
+export const acpBridge = `${helpersDir}/nexus-acp-bridge.mjs`;
 /** The image's copy of checkout-files.py, which the control plane reads a turn's snapshot back with. */
 export const checkoutHelper = "/usr/local/lib/nexus/checkout-files.py";
 /** Claude Code's managed settings, which no user, project or --settings file overrides. */
