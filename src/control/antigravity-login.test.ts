@@ -12,7 +12,8 @@ import { tokenHandoff } from "./chatgpt-token.ts";
 import { parseConfig } from "./main.ts";
 import { antigravityRedirect } from "../contract/logins.ts";
 import { antigravityTokenGrant } from "../protocol/secret-grants.ts";
-import { agyLogin } from "../probe/guest/launchers.ts";
+import { agyLogin, agyLoginScript } from "../probe/guest/launchers.ts";
+import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 import type { NodeName } from "../ids.ts";
 
 const run = promisify(execFile);
@@ -229,12 +230,12 @@ test("control.json takes antigravityClientFile as an absolute path, and without 
   assert.throws(() => parseConfig(JSON.stringify({ ...without, antigravityClientFile: "antigravity-client.json" })), /antigravityClientFile/);
 });
 
-test("the boot login writes agy's token file with the placeholder and no refresh token, mode 0600, and without the placeholder leaves the file as it is", async () => {
+test("the boot login writes agy's token file with the placeholder and no refresh token, mode 0600, trusts the checkout keeping settings.json's other keys, refuses to trust root or HOME, and without the placeholder leaves the file as it is", async () => {
   const home = await mkdtemp(join(tmpdir(), "agy-home-"));
   const file = join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
   const placeholder = `${"a1".repeat(24)}.antigravity_token`;
   const { stdout } = await run("bash", ["-c", agyLogin], { env: { ...process.env, HOME: home, NEXUS_ANTIGRAVITY_TOKEN: placeholder } });
-  assert.equal(stdout, "agy: signed in to Google through NEXUS_ANTIGRAVITY_TOKEN\n");
+  assert.equal(stdout, "agy: signed in to Google through NEXUS_ANTIGRAVITY_TOKEN\nagy: trusts the checkout\n");
   const written = JSON.parse(await readFile(file, "utf8")) as { token: Record<string, unknown>; auth_method: unknown };
   assert.deepEqual(Object.keys(written).toSorted(), ["auth_method", "token"]);
   assert.deepEqual(Object.keys(written.token).toSorted(), ["access_token", "expiry", "token_type"]);
@@ -243,6 +244,24 @@ test("the boot login writes agy's token file with the placeholder and no refresh
   assert.equal(written.token["expiry"], "2100-01-01T00:00:00Z");
   assert.equal(written.auth_method, "consumer");
   assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const settings = join(home, ".gemini", "antigravity-cli", "settings.json");
+  assert.deepEqual(JSON.parse(await readFile(settings, "utf8")), { trustedWorkspaces: [checkoutDir] });
+
+  const own = JSON.stringify({ theme: "dark", trustedWorkspaces: ["/elsewhere"] });
+  await writeFile(settings, own);
+  await run("bash", ["-c", agyLogin], { env: { ...process.env, HOME: home, NEXUS_ANTIGRAVITY_TOKEN: placeholder } });
+  const trusted = await readFile(settings, "utf8");
+  assert.deepEqual(JSON.parse(trusted), { theme: "dark", trustedWorkspaces: ["/elsewhere", checkoutDir] }, "the checkout is added and the other keys stay");
+  await run("bash", ["-c", agyLogin], { env: { ...process.env, HOME: home, NEXUS_ANTIGRAVITY_TOKEN: placeholder } });
+  assert.equal(await readFile(settings, "utf8"), trusted, "a file that lists the checkout is left as it is");
+
+  await writeFile(settings, own);
+  for (const checkout of ["/", home]) {
+    const refused = await run("python3", ["-S", "-c", agyLoginScript, checkout], { env: { ...process.env, HOME: home, NEXUS_ANTIGRAVITY_TOKEN: placeholder } }).then(() => null, (err: { code: number; stdout: string }) => err);
+    assert.equal(refused?.code, 1);
+    assert.match(refused!.stdout, /agy: refusing to trust root or HOME\n$/);
+    assert.equal(await readFile(settings, "utf8"), own);
+  }
 
   await writeFile(file, "the person's own file\n");
   const { NEXUS_ANTIGRAVITY_TOKEN: _, ...env } = process.env;
