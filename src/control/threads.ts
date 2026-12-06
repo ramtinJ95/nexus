@@ -99,7 +99,7 @@ function ownerSetupOf(owner: Person, setup: FrozenSetup | null): Pick<BootInputs
   return { ownerSetup: { person: owner, files: setup.files, ...setup.bundle === null ? {} : { bundle: { id: setup.bundle.id, sha256: setup.bundle.sha256 } } } };
 }
 
-/** What a shared install's refusal of a start on the Nexus agent names, by the thread's role. */
+/** What a refusal of a start on the Nexus agent names, by the thread's role, on a shared install or with the agent off. */
 const harnessStarts = {
   builder: "A start must name a pylon agent, and a message brief is the Nexus agent's first message",
   planning: "A planning thread runs on the Nexus agent, so it cannot start",
@@ -121,11 +121,15 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
  * thread with a conversation must run a pylon agent, since the harness would run it on the install's one model login.
  * A Claude worker's model must not be one the install's managed settings deny, since Claude Code in the pylon would
  * run another in its place without a word, while the thread recorded the one it was asked for. Without `models`, no
- * model is denied.
+ * model is denied. With `nexusAgentOff`, why the Nexus agent is off, a thread with a conversation must run a pylon agent
+ * too, and a solo install's project must not grant the chatgpt login, whose token the pylon would wait for.
  */
-export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, models: ClaudeModelPolicy | undefined, prefix: string | null = null): Project {
+export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string): Project {
   const { request } = start;
-  if (people.shared && request.claude === undefined && hasConversation(start.role)) throw pylonAgentsOnly(harnessStarts[start.role]);
+  if (request.claude === undefined && hasConversation(start.role)) {
+    if (people.shared) throw pylonAgentsOnly(harnessStarts[start.role]);
+    if (nexusAgentOff !== undefined) throw new Refusal("conflict", `${harnessStarts[start.role]}. ${nexusAgentOff}`, "no-login");
+  }
   const model = request.claude === undefined || !claudeCode(request) ? undefined : request.model ?? defaultClaudeModel;
   const denied = model === undefined || models === undefined ? undefined : deniedEntry(models.deniedModels, model);
   if (denied !== undefined) {
@@ -136,6 +140,9 @@ export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start
   const project = registry.projects.project(request.project as ProjectId);
   if (project === undefined) throw new Refusal("missing", `no project ${request.project}`);
   if (project.removed !== undefined) throw new Refusal("conflict", `project ${project.id} is removed; its history is read-only`);
+  if (!people.shared && nexusAgentOff !== undefined && project.logins.includes("chatgpt")) {
+    throw new Refusal("conflict", `Project ${project.id} grants its pylons the chatgpt login, the control plane's ChatGPT token, so its pylons cannot boot. ${nexusAgentOff}`, "no-login");
+  }
   checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start));
   if (request.node !== undefined && request.node !== "auto" && registry.nodes.node(request.node as NodeName) === undefined) throw new Refusal("invalid", `no node ${request.node}`);
   if (!hasRemote(project) && request.commit !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, so it has no commit to check out`);
@@ -170,8 +177,8 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
  * `people`. A solo install boots with the project's grants, the node's values and the configured git identity, while
  * reading the operator's synced setup from `setups` and putting its bundle through `bundles`.
  */
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; roles?: Roles | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; harnesses?: BootInputs["harnesses"] }) {
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, roles = defaultRoles(people.shared), models, owners, setups, bundles = owners, githubApp = false, guide, harnesses } = options;
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; roles?: Roles | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; harnesses?: BootInputs["harnesses"]; nexusAgentOff?: string | undefined }) {
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, roles = defaultRoles(people.shared), models, owners, setups, bundles = owners, githubApp = false, guide, harnesses, nexusAgentOff } = options;
   if (people.shared && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
   const auth = templateAuth(people.shared, githubApp);
 
@@ -273,14 +280,14 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const seat = layered(roles, [registry.roles, registry.projects.project(request.project as ProjectId)?.roles]).builder;
     const effort = start.effort ?? (role === "builder" && request.claude !== undefined && claudeCode(request) && seat.agent === "claude-code" ? seat.effort : undefined);
     checkAgent(request.agent, withBuiltIns(harnesses), people.shared);
-    checkStart(registry, start, people, models);
+    checkStart(registry, start, people, models, null, nexusAgentOff);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
     const ownerSetup = ownerLogins?.setup ?? (setups === undefined ? null : await setups.frozen(owner));
     const prefix = ownerSetup?.claudePromptPrefix ?? null;
     // Re-check synchronously after reading logins/setup so a project removal or edit during the await is observed before
     // placing the pylon and reserving the project.
-    const project = checkStart(registry, start, people, models, prefix);
+    const project = checkStart(registry, start, people, models, prefix, nexusAgentOff);
     // Decided once from the project as read now, so the thread records the rules its first message carries.
     const rules = standingRulesFor(project, start);
     const prompt = claudePromptOf(start, prefix);

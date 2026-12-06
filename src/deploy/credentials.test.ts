@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { parseConfig } from "../control/main.ts";
-import { harnessModels, openCredentials, requireModel } from "../control/harness/credentials.ts";
+import { harnessModels, nexusAgentOff, openCredentials } from "../control/harness/credentials.ts";
 import { harnessSignedIn, heldNames, provision, rotate, scripted, stores, system, type Answers, type FollowUp, type Host } from "./credentials.ts";
 import { heldSecrets } from "../protocol/observations.ts";
 import { snapshot, tempDir } from "../test-support/kit.ts";
@@ -115,7 +115,8 @@ test("a first install asks for each credential, keeps each where Nexus keeps it,
 
   assert.deepEqual(asked, ["NEXUS_HARNESS_LOGIN", "NEXUS_CLAUDE_TOKEN", "NEXUS_GH_TOKEN", "NEXUS_GITHUB_WATCH", "NEXUS_GIT_KEY"]);
   assert.deepEqual([...next].sort(), ["config", "control", "probe", "watch"]);
-  assert.deepEqual(m.runs[0], ["runuser", "-u", "nexus-control", "--", "env", "PATH=/usr/local/bin:/usr/bin", "node", "/opt/nexus/control-current/src/control/login.ts", "/etc/nexus/control.json"]);
+  assert.deepEqual(m.runs[0], ["systemctl", "stop", "nexus-control.service"], "the control plane, which runs without a login, stops for the sign-in");
+  assert.deepEqual(m.runs[1], ["runuser", "-u", "nexus-control", "--", "env", "PATH=/usr/local/bin:/usr/bin", "node", "/opt/nexus/control-current/src/control/login.ts", "/etc/nexus/control.json"]);
 
   const secrets = await readFile(m.at(stores.claude.file), "utf8");
   assert.ok(secrets.startsWith(await readFile(join(repo, "deploy/secrets.example.env"), "utf8")), "secrets.env keeps what it had");
@@ -144,12 +145,13 @@ test("an OpenAI API key signs the harness in the way the harness reads one, unde
   await m.put(harnessFile, `${JSON.stringify({ deviceId, credentials: {} })}\n`, 0o600);
   const { answers } = answering({ NEXUS_HARNESS_LOGIN: "api-key", NEXUS_OPENAI_API_KEY: "sk-proj-abc_DEF-123", NEXUS_CLAUDE_TOKEN: undefined, NEXUS_GH_TOKEN: undefined, NEXUS_GIT_KEY: "no" });
   assert.deepEqual([...await provision("control", m.host, answers, silent)], ["control"]);
+  assert.deepEqual(m.runs, [["systemctl", "stop", "nexus-control.service"]], "the running control plane stops, and the installer starts it again on the key");
   assert.equal((await stat(m.at(harnessFile))).mode & 0o777, 0o600);
   assert.deepEqual(m.owners, [`nexus-control:nexus-control ${harnessFile}`]);
   const credentials = await openCredentials(m.at(harnessFile));
   assert.equal(credentials.deviceId, deviceId);
   assert.deepEqual(await credentials.store.read("openai"), { type: "api_key", key: "sk-proj-abc_DEF-123" });
-  await requireModel(harnessModels(credentials), { provider: "openai", modelId: "gpt-6-astra" });
+  assert.equal(await nexusAgentOff(harnessModels(credentials), { provider: "openai", modelId: "gpt-6-astra" }), null);
 });
 
 test("a failed ChatGPT login offers the choice again, and an API key then keeps the device ID the login made", async (t) => {
@@ -157,6 +159,7 @@ test("a failed ChatGPT login offers the choice again, and an API key then keeps 
   const deviceId = "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d";
   m.host.run = async (program) => {
     m.runs.push([program]);
+    if (program === "systemctl") return "";
     await m.put(harnessFile, `${JSON.stringify({ deviceId, credentials: {} })}\n`, 0o600);
     throw new Error("runuser exited with 1");
   };
@@ -273,6 +276,25 @@ test("a skipped credential writes nothing, and the next run asks for it again", 
   const again = answering({ ...skip, NEXUS_GIT_KEY: "yes" });
   assert.deepEqual([...await provision("control", m.host, again.answers, silent)], ["config"]);
   assert.deepEqual(again.asked, ["NEXUS_HARNESS_LOGIN", "NEXUS_CLAUDE_TOKEN", "NEXUS_GH_TOKEN", "NEXUS_GIT_KEY"]);
+});
+
+test("a skipped harness login says what turns off, and seats Claude Code only in a control.json this run wrote first", async (t) => {
+  for (const [what, NEXUS_HARNESS_LOGIN, extra] of [["skip", "skip", {}], ["an API key left empty", "api-key", { NEXUS_OPENAI_API_KEY: undefined }]] as const) {
+    const m = await machine(t, "control");
+    const before = await snapshot(m.root);
+    const said: string[] = [];
+    const answers = answering({ NEXUS_HARNESS_LOGIN, ...extra, NEXUS_CLAUDE_TOKEN: undefined, NEXUS_GH_TOKEN: undefined, NEXUS_GIT_KEY: "no" }).answers;
+    assert.deepEqual([...await provision("control", m.host, answers, (line) => said.push(line), new Set(), true)].sort(), ["control", "roles"], what);
+    assert.deepEqual(await snapshot(m.root), before, `${what}: the installer writes the seats under the deployer's lock, after this step`);
+    assert.deepEqual(m.runs, [], `${what}: the control plane keeps running`);
+    assert.match(said.join("\n"), /^The harness has no login, so the Nexus agent is off: a Nexus agent thread, a planning thread and a failure judgment are refused, and so are pi and Codex sessions, which sign in with its ChatGPT token\. Claude Code workers and reviewers run on the Claude token\./m, what);
+    assert.ok(said.includes("Seats Claude Code as builder and reviewer in /etc/nexus/control.json, with no second reviewer, so nexus start --message starts a Claude worker."), what);
+  }
+  const m = await machine(t, "control");
+  const said: string[] = [];
+  const skip = answering({ NEXUS_HARNESS_LOGIN: "skip", NEXUS_CLAUDE_TOKEN: undefined, NEXUS_GH_TOKEN: undefined, NEXUS_GIT_KEY: "no" }).answers;
+  assert.deepEqual([...await provision("control", m.host, skip, (line) => said.push(line), new Set(), false)], [], "an install that had a control.json gets no seats");
+  assert.ok(said.includes("Left the roles in /etc/nexus/control.json alone, since this run did not write it first."));
 });
 
 test("a further node asks for its own Claude token, GitHub token and git key, and nothing that is the control plane's", async (t) => {

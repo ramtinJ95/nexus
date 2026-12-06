@@ -192,10 +192,14 @@ export function judgmentPass(options: {
   owners?: BundleDelivery | null;
   /** The text of control.json's guideFile, which takes the built-in "Review before a pull request" section's place. */
   guide: string | undefined;
+  /** Why the Nexus agent is off (credentials.ts nexusAgentOff). With it, no judgment runs, and every failure is the person's. */
+  nexusAgentOff?: string | undefined;
   log?: (message: string) => void;
   now?: () => number;
 }) {
-  const { registry, harness, probes, wake, owners = null, guide, log = (message: string) => console.error(message), now = Date.now } = options;
+  const { registry, harness, probes, wake, owners = null, guide, nexusAgentOff, log = (message: string) => console.error(message), now = Date.now } = options;
+  /** With the Nexus agent off, every failure, a judgment saved before the restart included, goes to the person with this. */
+  const off = nexusAgentOff === undefined ? undefined : `no judgment ran, so this failure is the person's. ${nexusAgentOff}`;
   /** The last error each thread's judgments hit, so a pass logs one only when it changes. */
   const errors = new Map<ThreadId, string>();
 
@@ -286,8 +290,10 @@ export function judgmentPass(options: {
     if (failure === undefined || failure <= registry.judgments.judgmentSince() || registry.judgments.judgment(failure) !== null) return;
     const pylon = registry.threads.pylon(t.pylonId)!;
     const base = { failure, thread: t.id, node: pylon.node, failed: pylon.failed!, startedAt: now(), conversation: null, reply: null };
-    if (retriesSpent(t.id) >= maxRetries) {
-      const verdict = rule(`Nexus already retried this thread's pylon ${maxRetries} times on its own, so this failure is the person's`);
+    const ruled = off !== undefined ? off
+      : retriesSpent(t.id) >= maxRetries ? `Nexus already retried this thread's pylon ${maxRetries} times on its own, so this failure is the person's` : null;
+    if (ruled !== null) {
+      const verdict = rule(ruled);
       const record: Judgment = { ...base, request: null, phase: { kind: "acting", verdict } };
       if (save(null, record)) await acting(record, verdict);
       return;
@@ -306,6 +312,7 @@ export function judgmentPass(options: {
     if (!isOpenStatus(t.status)) {
       return decided(j, { ...j, phase: { kind: "acting", verdict: rule(`the thread was ${t.status} before the judgment answered`) } });
     }
+    if (off !== undefined) return decided(j, { ...j, phase: { kind: "acting", verdict: rule(off) } });
     if (j.conversation === null) {
       const conversation = await harness.startJudgment();
       const next = { ...j, conversation };

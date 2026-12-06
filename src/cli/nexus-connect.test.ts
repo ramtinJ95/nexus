@@ -156,7 +156,7 @@ test("connect finds the API on the dashboard's HTTPS port, saves it, and the nex
   assert.equal(plain.code, 0, plain.stderr);
   assert.deepEqual(JSON.parse(plain.stdout), {
     url: `http://${apiName}:7470`, socks: `127.0.0.1:${proxy.port}`, config,
-    caller: { node: laptop, allowed: true, person: true, deployer: true, login: null }, versions: { cli: version, control: version },
+    caller: { node: laptop, allowed: true, person: true, deployer: true, login: null }, versions: { cli: version, control: version }, nexusAgentOff: null,
   }, "a certificate this device does not trust falls back to HTTP, and the saved proxy is kept");
   assert.deepEqual(JSON.parse(await readFile(config, "utf8")), { url: `http://${apiName}:7470`, socks: `127.0.0.1:${proxy.port}` });
 });
@@ -171,6 +171,20 @@ test("connect checks an IP address URL's certificate against that address", asyn
   const res = await new Promise<{ code: number; stderr: string }>((resolve) => execFile(process.execPath, [cli, "connect", url], { env },
     (err, _stdout, stderr) => resolve({ code: err === null ? 0 : (err as { code: number }).code, stderr })));
   assert.equal(res.code, 0, res.stderr);
+});
+
+test("connect says when the control plane's Nexus agent is off, and why", async (t) => {
+  const off = "The control plane has no openai login, so the Nexus agent is off and pylons get no ChatGPT token. Stop the control plane, sign it in with node src/control/login.ts as nexus-control, and start it again";
+  const s = await setup(t, { nexusAgentOff: off });
+  s.callAs(laptop);
+  const env = { NEXUS_URL: "", NEXUS_SOCKS: "" };
+  const connected = await s.nexus(["connect", s.localUrl, "--socks", "none"], env);
+  assert.equal(connected.code, 0, connected.stderr);
+  assert.equal(connected.stdout.split("\n").at(-2), off);
+  assert.equal(JSON.parse((await s.nexus(["connect", s.localUrl, "--socks", "none", "--json"], env)).stdout).nexusAgentOff, off);
+  const on = await setup(t);
+  on.callAs(laptop);
+  assert.doesNotMatch((await on.nexus(["connect", on.localUrl, "--socks", "none"], env)).stdout, /Nexus agent is off/);
 });
 
 test("connect says what this device may do, and the line that admits it when it may not", async (t) => {

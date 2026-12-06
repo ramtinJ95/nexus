@@ -25,8 +25,8 @@ import { linuxTailscaledSocket, localApiWhois, localApiWhoisCaller, localApiWhoi
 import { readProbeKey } from "../node-base/probe-key.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
 import type { Models } from "@earendil-works/pi-ai/models";
-import { chatgptToken, harnessModels, loginState, openCredentials, requireModel } from "./harness/credentials.ts";
-import { gateTurns, openHarnessHost, type ConversationId } from "./harness/host.ts";
+import { chatgptToken, harnessModels, loginState, nexusAgentOff, openCredentials } from "./harness/credentials.ts";
+import { agentOff, gateTurns, openHarnessHost, type ConversationId } from "./harness/host.ts";
 import { startApi } from "./api/server.ts";
 import { retentionPass } from "./retention-pass.ts";
 import { retentionPassMs } from "./retention.ts";
@@ -212,10 +212,12 @@ export interface ControlPlaneOptions {
   githubIdentity?: (token: string) => Promise<GitIdentity>;
   /** Stands in for GitHub's API in the verify stack, so its review loop runs. It lands nothing. */
   github?: GitHub & { token(): Promise<TokenAnswer> };
+  /** Why the Nexus agent is off, with no model login (credentials.ts). Its threads, judgments, planning threads, and pi and Codex sessions are refused with it. */
+  nexusAgentOff?: string;
 }
 
 /** Everything but the model login, so src/checks/control/thread-on-node.ts runs this same wiring with a scripted model. */
-export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, chatgptSignIn, chatgptAccess, probe, githubIdentity, github: standIn }: ControlPlaneOptions = {}): Promise<ControlPlane> {
+export async function startControlPlane(config: ControlPlaneConfig, models: Models, { chatgptToken, chatgptSignIn, chatgptAccess, probe, githubIdentity, github: standIn, nexusAgentOff: off }: ControlPlaneOptions = {}): Promise<ControlPlane> {
   const claudeManaged = await readClaudeManagedSettings(config.claudeManagedSettingsFile);
   let token: string | null = null;
   let appInstallation: ReturnType<typeof installationTokenSource> | null = null;
@@ -323,7 +325,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   }));
 
   const gate = turnGate(() => isDraining(registry.releases.drain(), registry.now()));
-  const harness = gateTurns(rawHarness, gate);
+  const harness = gateTurns(off === undefined ? rawHarness : agentOff(rawHarness, off), gate);
   const recipe = () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile, claudeManagedSettings: claudeManaged.content, imagePins: config.imagePins, harnesses: config.harnesses });
   const images = services.start(startImageRollout({
     registry, probes: probeMap, buildNode: config.imageBuildNode,
@@ -348,7 +350,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const threads = services.start(threadServices({
     registry, harness, mirror, dotfiles: config.dotfiles, gitIdentity: config.gitIdentity, wake, gate, log,
     queue: github !== null, planning: { replies: agents.replies }, people, models: claudeManaged.policy, owners: owners ?? undefined, setups, bundles,
-    githubApp: appInstallation !== null, guide, harnesses: config.harnesses,
+    githubApp: appInstallation !== null, guide, harnesses: config.harnesses, nexusAgentOff: off,
   }));
   const { startThread, queue, pipeline, planning } = threads.api;
   const deployment = { self: config.self.tailnetNodeId, deployers: new Set(config.deployers ?? []), keys: config.deployKeys ?? {} };
@@ -380,7 +382,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   services.start(github === null ? null : { everyMs: passMs, ...builderNudger({ registry, github, inbox, personWroteTo: agents.personWrote, replies: agents.replies, wake: wakeThread, watch }) });
   services.start({ everyMs: passMs, ...deadTurnResumer({ registry, inbox, personWroteTo: agents.personWrote }) });
   // Judgments need no GitHub, so they run without a token too.
-  services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners: bundles, guide }) });
+  services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners: bundles, guide, nexusAgentOff: off }) });
   const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, people, setups, log }) });
   const startedAt = Date.now();
   const pins = { release: await releasePins(), overrides: config.imagePins ?? {} };
@@ -410,6 +412,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     dotfiles: config.dotfiles,
     ...(config.https ? { https: { port: ports.dashboard, certificate: () => localApiCertificate(config.https!.hostname, tailscaled) } } : {}),
     prWatchEnabled: github !== null,
+    nexusAgentOff: off,
     features: { reviews, queue, pipeline, planning, cleanup, images, usageBackfill: backfill, doctor },
     startThread,
     gate,
@@ -462,12 +465,17 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   };
 }
 
-async function main(configPath: string) {
-  const config = await readConfig(configPath);
+/** The control plane on the model login in harness.credentials, which it creates when absent. Without a login the Nexus agent is off. */
+export async function startSignedIn(config: ControlPlaneConfig, options: Pick<ControlPlaneOptions, "probe"> = {}): Promise<ControlPlane> {
   const credentials = await openCredentials(config.harness.credentials);
   const models = harnessModels(credentials);
-  await requireModel(models, config.harness.model);
-  const controlPlane = await startControlPlane(config, models, { chatgptToken: () => chatgptToken(models, credentials) });
+  const off = await nexusAgentOff(models, config.harness.model);
+  if (off !== null) console.error(`nexus control plane: ${off}`);
+  return startControlPlane(config, models, { ...options, chatgptToken: () => chatgptToken(models, credentials), ...off === null ? {} : { nexusAgentOff: off } });
+}
+
+async function main(configPath: string) {
+  const controlPlane = await startSignedIn(await readConfig(configPath));
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => { controlPlane.close().then(() => process.exit(0), (err: unknown) => { console.error(err); process.exit(1); }); });
   }

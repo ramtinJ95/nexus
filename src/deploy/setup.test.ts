@@ -471,6 +471,16 @@ test("--github-watch names the control plane's token file in the control.json on
   assert.match(errors(run(["--node", "rj-firebat", "--github-watch"])).join("\n"), /--github-watch is for the control machine/);
 });
 
+test("--claude-roles seats Claude Code as builder and reviewer with no second reviewer, which the control plane takes, and keeps roles control.json names", () => {
+  const first = onDisk(files(run(["--dotfiles", dotfiles])));
+  assert.equal(value(files(run([], first)), paths.control).roles, undefined, "a write without the flag seats nothing");
+  const control = parseConfig(JSON.stringify(value(files(run(["--claude-roles"], first)), paths.control)));
+  assert.deepEqual(control.roles, { builder: { agent: "claude-code" }, reviewer: { agent: "claude-code" }, secondReviewer: null });
+  const seated = { ...first, control: { ...(first.control as Record<string, Json>), roles: { reviewer: { rule: "other-family" } } } };
+  assert.deepEqual(value(files(run(["--claude-roles"], seated)), paths.control).roles, { reviewer: { rule: "other-family" } });
+  assert.match(errors(run(["--node", "rj-firebat", "--claude-roles"])).join("\n"), /--claude-roles is for the control machine/);
+});
+
 test("a name two devices share is ambiguous, and the full MagicDNS name picks one", () => {
   const shared = tailnetDevices(parseTailscaleStatus(JSON.stringify({
     ...JSON.parse(status),
@@ -483,7 +493,7 @@ test("a name two devices share is ambiguous, and the full MagicDNS name picks on
 
 const freshControl: Facts = {
   self: tailnet.self, secretNames: [], gitKey: false,
-  role: "control", signedIn: false, admitted: false, docker: { kind: "missing" }, dockerGroup: false, image: false,
+  role: "control", admitted: false, docker: { kind: "missing" }, dockerGroup: false, image: false,
 };
 
 test("a fresh control machine is left every step: setup, then the agents' credentials, then the first image", () => {
@@ -492,7 +502,8 @@ test("a fresh control machine is left every step: setup, then the agents' creden
   assert.deepEqual(items.map((item) => item.stage), ["setup", "setup", "setup", "setup", "credentials", "image"]);
   const credentials = items.find((item) => item.stage === "credentials")!;
   assert.deepEqual(credentials.run, ["sudo deploy/install.sh"]);
-  for (const missing of [/the harness's login, with ChatGPT or an OpenAI API key/, /a Claude token, which `claude setup-token` prints/, /a GitHub token, fine-grained for all repositories with Administration and Contents read and write/, /a git SSH key/]) {
+  assert.doesNotMatch(credentials.say, /harness/, "the control plane starts with no harness login, its Nexus agent off");
+  for (const missing of [/a Claude token, which `claude setup-token` prints/, /a GitHub token, fine-grained for all repositories with Administration and Contents read and write/, /a git SSH key/]) {
     assert.match(credentials.say, missing);
   }
   const all = runs.flat().join("\n");
@@ -508,10 +519,10 @@ test("a fresh control machine is left every step: setup, then the agents' creden
 
 test("the credentials item names only what is missing, and an Anthropic API key counts as the Claude token", () => {
   const say = (facts: Partial<Facts>) => left({ ...freshControl, ...facts } as Facts).find((item) => item.stage === "credentials")?.say ?? "";
-  const partly = say({ signedIn: true, secretNames: ["ANTHROPIC_API_KEY"], gitKey: true });
+  const partly = say({ secretNames: ["ANTHROPIC_API_KEY"], gitKey: true });
   assert.match(partly, /a GitHub token/);
   assert.doesNotMatch(partly, /harness|Claude|SSH/);
-  assert.equal(say({ signedIn: true, secretNames: ["ANTHROPIC_API_KEY", "GH_TOKEN"], gitKey: true }), "");
+  assert.equal(say({ secretNames: ["ANTHROPIC_API_KEY", "GH_TOKEN"], gitKey: true }), "");
 });
 
 test("a host without Docker is told to install Docker with buildx and start it, before joining its group", () => {
@@ -547,11 +558,11 @@ test("the credentials are printed under their own heading as the next step, and 
   assert.match(text, /^What is left:\n1\. /);
   assert.match(text, /\n\nNext, give the agents their credentials, on this machine:\n5\. Rerun the installer in a terminal/);
   assert.match(text, /\n\nThen, with the control plane running:\n6\. Build the first pylon image/);
-  assert.doesNotMatch(formatLeft(left({ ...freshControl, secretNames: ["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"], gitKey: true, signedIn: true })), /credentials/);
+  assert.doesNotMatch(formatLeft(left({ ...freshControl, secretNames: ["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"], gitKey: true })), /credentials/);
 });
 
 test("a finished control machine is left nothing, and one with every step done but the image is left the Mac CLI and the image", () => {
-  const done: Facts = { ...freshControl, secretNames: ["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"], gitKey: true, signedIn: true, admitted: true, docker: { kind: "ready" }, dockerGroup: true, image: true };
+  const done: Facts = { ...freshControl, secretNames: ["CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"], gitKey: true, admitted: true, docker: { kind: "ready" }, dockerGroup: true, image: true };
   assert.deepEqual(left(done), []);
   assert.equal(formatLeft(left(done)), "Nothing is left to do.");
   const items = left({ ...done, image: false });
@@ -648,6 +659,7 @@ test("after the credentials, a new git key rewrites the configs and reinstalls t
     lockDir, write("--github-watch"), "systemctl try-restart nexus-probe.service", "bash ./deploy/install-control.sh",
   ], "control.json gains github.tokenFile under the deployer's lock, from the file as it is then");
   assert.deepEqual(await after(["config", "watch"]), [lockDir, write("--github-watch"), "bash ./deploy/install-probe.sh"], "one config write does both");
+  assert.deepEqual(await after(["roles", "control"]), [lockDir, write("--claude-roles"), "bash ./deploy/install-control.sh"], "a skipped harness login on a new install seats Claude Code, and the control plane starts again on it");
   assert.deepEqual(await after(["probe"]), ["systemctl try-restart nexus-probe.service"]);
   assert.deepEqual(await after([]), [], "a run that changed no credential restarts nothing");
 });
@@ -699,8 +711,9 @@ test("install.sh names the package manager it found, and parseFlags refuses one 
   assert.throws(() => parseFlags(["install", "--package-manager", "pacman"]), /--package-manager pacman: give apt, dnf, other/);
 });
 
-test("install refuses --github-watch, which names a token file only the credentials step writes, and a second --package-manager", async () => {
+test("install refuses --github-watch, which names a token file only the credentials step writes, --claude-roles, which follows a skipped login, and a second --package-manager", async () => {
   assert.match(String((await installing(["--github-watch", "--dotfiles", dotfiles])).code), /--github-watch is for setup\.ts write/);
+  assert.match(String((await installing(["--claude-roles"])).code), /--claude-roles is for setup\.ts write/);
   assert.match(String((await installing(["--package-manager", "apt", "--dotfiles", dotfiles, "--package-manager", "other"])).code), /--package-manager is install\.sh's/);
   assert.deepEqual((await installing(["--github-watch"])).ran, [], "nothing runs");
 });

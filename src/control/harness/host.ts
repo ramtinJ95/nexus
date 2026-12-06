@@ -27,6 +27,7 @@ import { type Sender, senders } from "../agent-protocol.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import type { TurnGate } from "../drain.ts";
 import { pylonAgentsOnly } from "../people.ts";
+import { Refusal } from "../refusal.ts";
 
 export type { ConversationId };
 
@@ -132,9 +133,14 @@ const threadTurns = {
  * The harness of a shared install, which runs failure judgments alone: every method that would start a turn of a
  * thread's conversation is refused, whoever calls it, so no person's work spends the install's one model login.
  */
-export function judgmentsOnly(host: HarnessHost): HarnessHost {
+export const judgmentsOnly = (host: HarnessHost): HarnessHost => refusingTurns(host, pylonAgentsOnly);
+
+/** The harness with no model login, whose every turn of a thread's conversation is refused with `why` (credentials.ts nexusAgentOff). */
+export const agentOff = (host: HarnessHost, why: string): HarnessHost => refusingTurns(host, (what) => new Refusal("conflict", `${what}. ${why}`, "no-login"));
+
+function refusingTurns(host: HarnessHost, refusal: (what: string) => Refusal): HarnessHost {
   const refusing = { ...host };
-  for (const [method, what] of Object.entries(threadTurns)) Object.assign(refusing, { [method]: () => Promise.reject(pylonAgentsOnly(what)) });
+  for (const [method, what] of Object.entries(threadTurns)) Object.assign(refusing, { [method]: () => Promise.reject(refusal(what)) });
   return refusing;
 }
 
