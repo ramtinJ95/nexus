@@ -33,8 +33,8 @@ export const startCommands: Readonly<Record<string, Command>> = {
       if (v.watch === true && ["message", "message-file", "claude", "claude-file"].every((flag) => v[flag] === undefined)) throw new UsageError("--watch waits for the reply to the first message, so it needs --message, --claude or their -file flags");
       if (v.watch === true && v.after !== undefined) throw new UsageError("--watch cannot go with --after, since a queued thread has no run yet");
       // One request: the control plane sends the first message once the thread starts, as the person's.
-      // A queued or planning start keeps the Nexus agent unless it names an agent.
-      const body = await briefOf(v, await projectOf(api, v, "start"), startRules, io.stdin, v.after === undefined && v.plan !== true);
+      // A planning start is a Nexus agent thread, so it names no agent.
+      const body = await briefOf(v, await projectOf(api, v, "start"), startRules, io.stdin, v.plan !== true);
       if (body.after !== undefined) {
         const q = await request(api, routes.start, { body });
         // A repeat of the request ID after the queued thread started answers the thread.

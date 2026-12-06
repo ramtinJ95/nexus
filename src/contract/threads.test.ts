@@ -110,5 +110,6 @@ test("a start or item keeps agent default with its message for the builder seat,
     assert.deepEqual(schema.parse({ project: "p", message: "fix it" }), { project: "p", title: "fix it", message: "fix it" });
     assert.throws(() => schema.parse({ project: "p", agent: "default", claude: "fix it" }), /agent starts that agent's worker with message as its first prompt/);
   }
-  assert.throws(() => startSchema.parse({ project: "p", agent: "default", message: "fix it", after: ["th-1"] }), /agent starts its worker now, so it takes neither after nor planning/);
+  assert.deepEqual(startSchema.parse({ project: "p", agent: "default", message: "fix it", after: ["th-1"] }).agent, "default", "a queued start takes the builder seat too");
+  assert.throws(() => startSchema.parse({ project: "p", agent: "default", message: "fix it", planning: true }), /agent starts that agent's worker, and planning a Nexus agent thread/);
 });

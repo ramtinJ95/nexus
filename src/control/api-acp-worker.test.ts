@@ -54,8 +54,7 @@ test("a start that names an ACP agent makes that agent's worker on its default m
     [{ agent: "pi", message: "x" }, /^agent: a pi session cannot be a worker\. A worker runs claude-code, antigravity, fake-acp$/],
     [{ agent: "fake-acp", claude: "x" }, /agent starts that agent's worker with message as its first prompt/],
     [{ agent: "fake-acp", title: "no brief" }, /agent starts that agent's worker with message as its first prompt/],
-    [{ agent: "fake-acp", message: "x", after: [thread.id] }, /agent starts its worker now, so it takes neither after nor planning/],
-    [{ agent: "fake-acp", message: "x", planning: true }, /agent starts its worker now, so it takes neither after nor planning/],
+    [{ agent: "fake-acp", message: "x", planning: true }, /agent starts that agent's worker, and planning a Nexus agent thread/],
     [{ agent: "Fake ACP", message: "x" }, /expected a harness ID/],
     [{ agent: "fake-acp", message: "fix\tit" }, /^fake-acp's first prompt, with project acme's standing rules if it has any, cannot be sent: the message holds a tab/],
     [{ agent: "fake-acp", message: "x".repeat(16_385) }, /expected string to have <=16384 characters\n  → at message$/],
@@ -125,6 +124,18 @@ test("a pipeline item carries its agent, the builder seat's for default, and an 
     assert.match(refused.body.error, /^agent: /);
   }
   assert.equal(s.registry.pipeline.items().length, items, "a refused item records nothing");
+});
+
+test("a queued start of agent default keeps the builder seat's agent, and its thread starts that worker", async (t) => {
+  const s = await testApi(t, { harnesses, queue: true, controlRoles: { builder: { agent: "fake-acp", model: "m-1" } } });
+  await seedApi(s);
+  const builder = await s.call("POST", "/v1/threads", { project: "acme", title: "Builder" });
+  const queued = await s.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix the bug", after: [builder.body.id] });
+  assert.equal(queued.status, 201, JSON.stringify(queued.body));
+  const id = queued.body.id as ThreadId;
+  assert.deepEqual([s.registry.queue.queuedThread(id)!.request.agent, s.registry.queue.queuedThread(id)!.request.model], ["fake-acp", "m-1"], "resolved when it is queued");
+  assert.equal((await s.call("POST", `/v1/threads/${id}/start`)).status, 201);
+  assert.deepEqual(s.registry.threads.claudeWorker(id), { harness: "fake-acp", model: "m-1", prompt: "fix the bug", state: "pending", session: null });
 });
 
 test("a repeat of a default start under its request ID is refused once the builder seat names another agent", async (t) => {

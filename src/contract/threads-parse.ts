@@ -17,7 +17,7 @@ const workerRules: readonly BriefRule[] = [
 const agentRule: BriefRule = { broken: (b) => b.agent !== undefined && (b.claude !== undefined || b.message == null), message: (name) => `${name("agent")} starts that agent's worker with ${name("message")} as its first prompt, so it takes ${name("message")} and no ${name("claude")}` };
 export const startRules: readonly BriefRule[] = [
   agentRule,
-  { broken: (b) => b.agent !== undefined && (b.after !== undefined || b.planning === true), message: (name) => `${name("agent")} starts its worker now, so it takes neither ${name("after")} nor ${name("planning")}` },
+  { broken: (b) => b.agent !== undefined && b.planning === true, message: (name) => `${name("agent")} starts that agent's worker, and ${name("planning")} a Nexus agent thread, so a start takes one of them` },
   ...workerRules,
   { broken: (b) => b.planning === true && (b.claude !== undefined || b.after !== undefined), message: (name) => `${name("planning")} starts a Nexus agent thread now, so it takes neither ${name("claude")} nor ${name("after")}` },
   { broken: (b) => b.title === undefined && b.message == null && b.claude === undefined, message: (name) => `start needs ${name("title")}, ${name("message")} or ${name("claude")}` },
