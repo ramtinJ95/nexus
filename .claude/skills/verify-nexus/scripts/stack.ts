@@ -28,7 +28,9 @@
  * of the control plane's 5 and 20 minutes, so a check that needs a paused pylon does not wait 20 minutes for one.
  *
  * With NEXUS_VERIFY_HARNESSES=<json>, control.json's `harnesses` is that JSON. SIGUSR1 restarts the probe on a new
- * Docker backend, as a probe restart on a node does, while the pylons run on.
+ * Docker backend, as a probe restart on a node does, while the pylons run on. On a stack without people, SIGUSR2
+ * restarts the control plane on the same config, as a restart of its unit on an install does, while the probe and the
+ * pylons run on.
  *
  * Everything Docker holds for the run carries the label nexus.verify=<run>. The process writes <runDir>/state.json
  * once a thread can be started, and closes the probe and the control plane on SIGTERM or SIGINT. Containers
@@ -481,14 +483,15 @@ const startStackControlPlane = async (people: Record<string, PersonEntry>) => st
 });
 let controlPlane = await startStackControlPlane(peopleOf([tailnet.alice, tailnet.bob]));
 closers.push(() => controlPlane.close());
-// SIGUSR2 does to the stack what deploy/install.sh --remove-person bob does to an install: bob's stored logins go, and
-// the control plane starts again on people without him. The probe and the pylons keep running.
-if (shared) process.on("SIGUSR2", () => void (async () => {
-  log(`control plane: ${await forgetLogins(personStore(credentials), tailnet.bob.UserProfile!.LoginName)}`);
+// With people, SIGUSR2 does to the stack what deploy/install.sh --remove-person bob does to an install: bob's stored
+// logins go, and the control plane starts again on people without him. Without people, it starts again on the same
+// config. The probe and the pylons keep running.
+process.on("SIGUSR2", () => void (async () => {
+  if (shared) log(`control plane: ${await forgetLogins(personStore(credentials), tailnet.bob.UserProfile!.LoginName)}`);
   await controlPlane.close();
-  controlPlane = await startStackControlPlane(peopleOf([tailnet.alice]));
-  log("control plane: restarted on people without bob");
-})().catch((err: unknown) => log(`control plane: the restart without bob failed: ${(err as Error).stack}`)));
+  controlPlane = await startStackControlPlane(peopleOf(shared ? [tailnet.alice] : [tailnet.alice, tailnet.bob]));
+  log(shared ? "control plane: restarted on people without bob" : "control plane: restarted");
+})().catch((err: unknown) => log(`control plane: the restart failed: ${(err as Error).stack}`)));
 
 if (seededThreads === 0) await call("POST", "/v1/projects", project);
 
