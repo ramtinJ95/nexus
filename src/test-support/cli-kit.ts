@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import type { Thread } from "../control/thread-store.ts";
 import { claudeWorkerAt } from "./registry-kit.ts";
 import type { ReviewLoop } from "../control/review.ts";
+import { Refusal } from "../control/refusal.ts";
 import type { People } from "../control/people.ts";
 import type { LoginStore } from "../control/logins.ts";
 import type { GithubLogins } from "../control/login-flows.ts";
@@ -148,6 +149,8 @@ export async function socksProxy(t: TestContext, reply: number | "close" = 0, po
 /** What `nexus deploy main` resolves to in the CLI tests, by the branch the control plane releases from, in Nexus's own repository and in any other. */
 export const branchTips: Readonly<Record<string, string>> = { main: "a".repeat(40), multiplayer: "c".repeat(40) };
 export const forkTips: Readonly<Record<string, string>> = { main: "d".repeat(40) };
+/** What `nexus deploy latest` resolves to in the CLI tests, by the release branch. Another branch has no release tag. */
+export const releaseTags: Readonly<Record<string, string>> = { main: "e".repeat(40) };
 
 export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; harnessDefinitions?: Readonly<Record<string, HarnessDefinition>>; harnesses?: Readonly<Record<string, HarnessDefinition>>; controlRoles?: RolesLayer; nexusAgentOff?: string } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cli-"));
@@ -183,6 +186,7 @@ export async function setup(t: TestContext, setupOptions: { queue?: boolean; htt
     ...setupOptions.nexusAgentOff === undefined ? {} : { nexusAgentOff: setupOptions.nexusAgentOff },
     deployment: {
       self: "nFIREBAT" as TailnetNodeId, deployers: new Set([laptop]), keys: {}, resolveMain: async (branch, remote) => (remote === defaultReleaseRepository ? branchTips : forkTips)[branch]!,
+      resolveLatest: async (branch, remote) => releaseTags[branch] ?? Promise.reject(new Refusal("missing", `${remote} has no release tag on ${branch}`)),
       ...setupOptions.releaseBranch === undefined ? {} : { releaseBranch: setupOptions.releaseBranch },
       ...setupOptions.releaseRepository === undefined ? {} : { releaseRepository: setupOptions.releaseRepository },
     },

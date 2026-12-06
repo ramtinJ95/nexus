@@ -270,7 +270,7 @@ test("a usage error points at its command's help, and an error that is not about
   assert.deepEqual(await s.nexus(["show"]), { code: 64, stdout: "", stderr: "nexus: show takes 1 argument, got 0. Run nexus show --help for usage\n" });
   assert.deepEqual(await s.nexus(["session", "open"]), { code: 64, stdout: "", stderr: "nexus: session open takes 1 argument, got 0. Run nexus session open --help for usage\n" });
   assert.deepEqual(await s.nexus(["diff", "th-x", "--turn", "--uncommitted"]), { code: 64, stdout: "", stderr: "nexus: --turn and --uncommitted cannot be used together. Run nexus diff --help for usage\n" });
-  assert.equal((await s.nexus(["deploy", "abc"])).stderr, "nexus: deploy takes main or a full lower-case commit hash. Run nexus deploy --help for usage\n");
+  assert.equal((await s.nexus(["deploy", "abc"])).stderr, "nexus: deploy takes main, latest or a full lower-case commit hash. Run nexus deploy --help for usage\n");
   assert.deepEqual(await s.nexus(["projects"], { NEXUS_URL: "", NEXUS_SOCKS: "" }), { code: 64, stdout: "", stderr: "nexus: no control plane is set. Run nexus connect <host> with its tailnet name, or give --url or NEXUS_URL\n" });
   const json = await s.nexus(["show", "--json"]);
   assert.equal(JSON.parse(json.stderr).error, "show takes 1 argument, got 0", "--json's error has no pointer");

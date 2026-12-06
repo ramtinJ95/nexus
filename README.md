@@ -16,8 +16,11 @@ On the Linux machine, over SSH:
 ```sh
 sudo apt-get install -y git
 git clone https://github.com/ramtinJ95/nexus.git && cd nexus
+git checkout "$(git tag --merged origin/main --sort=-v:refname | grep -Ex 'v[0-9]+(\.[0-9]+)*' | head -n 1)"
 sudo deploy/install.sh --admit <your Mac's tailnet name>
 ```
+
+The checkout is the newest release, the highest `v` tag on `main`. Later, `nexus deploy latest --wait` moves the install to the next release, as [Deploy a release](deploy/README.md#deploy-a-merged-commit) describes.
 
 A pylon boots with the image's baked dotfiles layer. To give pylons your own, add `--dotfiles <git URL>` to the first install, naming a repository whose `main` branch every pylon pulls on boot and whose executable `install` at the root, if it has one, then runs as `user`. The installer checks the URL with `git ls-remote` and refuses one it cannot reach.
 
@@ -26,7 +29,8 @@ The first run checks every prerequisite, prints the command that fixes each one 
 On the Mac:
 
 ```sh
-git clone https://github.com/ramtinJ95/nexus.git && nexus/deploy/mac/install
+git clone https://github.com/ramtinJ95/nexus.git && cd nexus
+git checkout "$(git tag --merged origin/main --sort=-v:refname | grep -Ex 'v[0-9]+(\.[0-9]+)*' | head -n 1)" && deploy/mac/install
 export PATH="$HOME/.local/bin:$PATH"   # and add this line to ~/.zprofile
 nexus connect <the Linux machine's full MagicDNS name>
 nexus image build --wait && nexus image rollout <the image ID it printed> --wait
