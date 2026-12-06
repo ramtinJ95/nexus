@@ -160,8 +160,9 @@ function healthLink(c: Context, open: boolean): Html {
 }
 
 /**
- * The dialog starts a Claude Code worker unless the reader picks the Nexus agent, which a shared install does not offer. A Claude worker's title is its
- * prompt's first line unless given, as `nexus start --claude` does. client.js disables the fields of the worker not
+ * The dialog starts a Claude Code worker unless the reader picks the Nexus agent or another agent, which a shared install
+ * does not offer: a harness ID, or none for the builder seat's, which the form sends as `default`. A worker's title is its prompt's first line unless given, as `nexus start
+ * --claude` does. client.js disables the fields of the worker not
  * picked, so the form never sends them, and makes the title required for the Nexus agent.
  */
 function startDialog(c: Context, start: Shell["start"]): Html {
@@ -175,7 +176,9 @@ ${image === null && html`<p class="error">No image is current yet, so a new pylo
 ${c.shared ? html`<input type="hidden" name="worker" value="claude">` : html`<fieldset class="seg" id="start-worker"><legend>Worker</legend>
 <label class="seg-opt"><input type="radio" name="worker" value="claude" checked><span class="seg-name">Claude Code</span><span class="seg-repo">for code work</span></label>
 <label class="seg-opt"><input type="radio" name="worker" value="harness"><span class="seg-name">Nexus agent</span><span class="seg-repo">the control plane's own harness</span></label>
-</fieldset>`}
+<label class="seg-opt"><input type="radio" name="worker" value="agent"><span class="seg-name">Another agent</span><span class="seg-repo">the builder seat's, or one by its ID</span></label>
+</fieldset>
+<fieldset id="start-agent-fields" hidden disabled><label for="start-agent">Agent</label><input id="start-agent" name="agent" autocomplete="off" placeholder="The builder seat's agent"></fieldset>`}
 <div id="start-claude-fields">
 <label for="start-claude">Prompt</label>
 <textarea id="start-claude" name="claude" required placeholder="What should Claude do?" autofocus></textarea>

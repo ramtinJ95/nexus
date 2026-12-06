@@ -55,16 +55,16 @@ function secondReviewOf(flag: string): SecondReview | null {
 const reviewerSeats = { nexus: { agent: "nexus" }, "other-family": { rule: "other-family" }, default: "default" } as const;
 const secondSeats = { none: null, default: "default" } as const;
 /** The seat a flag names, or `default` to drop the project's, so the install's applies. The API checks a model's length. */
-function seatOf(flag: string, value: string, named: Readonly<Record<string, ReviewerSeat | null | "default">>): ReviewerSeat | null | "default" {
+function seatOf(flag: string, value: string, named: Readonly<Record<string, ReviewerSeat | null | "default">>, agent: "AGENT" | "claude-code"): ReviewerSeat | null | "default" {
   if (Object.hasOwn(named, value)) return named[value]!;
-  const claude = /^claude-code(?::(.+))?$/.exec(value);
-  if (claude === null) throw new UsageError(`--${flag} takes ${[...Object.keys(named).filter((name) => name !== "default"), "claude-code[:MODEL]"].join(", ")} or default`);
-  return { agent: "claude-code", ...claude[1] === undefined ? {} : { model: claude[1] } };
+  const worker = /^([a-z][a-z0-9-]{0,39})(?::(.+))?$/.exec(value);
+  if (worker === null || (agent === "claude-code" && worker[1] !== "claude-code")) throw new UsageError(`--${flag} takes ${[...Object.keys(named).filter((name) => name !== "default"), `${agent}[:MODEL]`].join(", ")} or default`);
+  return { agent: worker[1]!, ...worker[2] === undefined ? {} : { model: worker[2] } };
 }
 const seatText = (seat: ReviewerSeat | null) => seat === null ? "none"
   : "rule" in seat ? "another model family than the builder's"
   : seat.agent === "nexus" ? "the Nexus agent"
-  : `Claude Code${seat.model === undefined ? "" : ` on ${seat.model}`}${seat.effort === undefined ? "" : ` at ${seat.effort} effort`}`;
+  : `${seat.agent === "claude-code" ? "Claude Code" : seat.agent}${seat.model === undefined ? "" : ` on ${seat.model}`}${seat.effort === undefined ? "" : ` at ${seat.effort} effort`}`;
 /** The project's own seats, or none when the install's apply. */
 const seatsOf = ({ roles }: Project) => [
   ...roles?.reviewer === undefined ? [] : [`reviewer ${seatText(roles.reviewer)}`],
@@ -142,7 +142,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       "    [--auto-review off|review|land|yolo]   review each builder's PR on its own, land it too, and with yolo waive the holds you may; land and yolo need a deployer",
       "    [--pipeline off|approve|start]    turn pipeline items into threads, once the person approves each or on their own",
       "    [--second-reviewer off|on|always|reserved,lines=N]   an independent second reviewer for the PRs the rule names, on Claude Opus 5.5 unless a seat names another model",
-      "    [--reviewer-agent nexus|claude-code[:MODEL]|other-family|default]   who reviews the project's PRs; default takes the install's seat",
+      "    [--reviewer-agent nexus|AGENT[:MODEL]|other-family|default]   who reviews the project's PRs: any harness whose worker can run, such as claude-code; default takes the install's seat",
       "    [--second-reviewer-agent claude-code[:MODEL]|none|default]   who the second reviewer is; none seats no second reviewer",
       "    [--rules-file PATH|- | --clear-rules]   the standing rules from a file, or - for stdin, or none",
     ],
@@ -182,8 +182,8 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       if (second !== undefined) patch.secondReview = secondReviewOf(second);
       const [reviewerAgent, secondAgent] = [str(v, "reviewer-agent"), str(v, "second-reviewer-agent")];
       const seats = {
-        ...reviewerAgent === undefined ? {} : { reviewer: seatOf("reviewer-agent", reviewerAgent, reviewerSeats) },
-        ...secondAgent === undefined ? {} : { secondReviewer: seatOf("second-reviewer-agent", secondAgent, secondSeats) },
+        ...reviewerAgent === undefined ? {} : { reviewer: seatOf("reviewer-agent", reviewerAgent, reviewerSeats, "AGENT") },
+        ...secondAgent === undefined ? {} : { secondReviewer: seatOf("second-reviewer-agent", secondAgent, secondSeats, "claude-code") },
       };
       const rulesFile = str(v, "rules-file");
       if (v["clear-rules"] && rulesFile !== undefined) throw new UsageError("--clear-rules conflicts with --rules-file");

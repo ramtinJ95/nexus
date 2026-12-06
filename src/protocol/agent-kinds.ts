@@ -54,6 +54,7 @@ const definitionSchema = z.strictObject({
     argv: z.tuple([z.string().min(1)], z.string()),
   }).exactOptional(),
   shared: z.boolean().default(false),
+  models: z.strictObject({ family: z.string().trim().min(1).max(40).exactOptional() }).exactOptional(),
   install: z.discriminatedUnion("kind", [
     z.strictObject({
       kind: z.literal("npm"),
@@ -74,6 +75,8 @@ const definitionSchema = z.strictObject({
 /** control.json's `harnesses`, each by its ID, which no built-in has. */
 export const harnessDefinitionsSchema = z.record(harnessIdSchema, definitionSchema).superRefine((added, ctx) => {
   for (const id of Object.keys(added)) if (Object.hasOwn(harnesses, id)) ctx.addIssue({ code: "custom", path: [id], message: `${id} is a built-in harness, which control.json cannot define again` });
+  // A seat's agent and a start's agent take these two words, so no harness can be named either.
+  for (const id of ["nexus", "default"]) if (Object.hasOwn(added, id)) ctx.addIssue({ code: "custom", path: [id], message: `${id} names the Nexus agent or the builder seat's agent wherever an agent is named, so no harness can be named ${id}` });
 });
 
 /**

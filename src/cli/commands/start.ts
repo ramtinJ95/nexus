@@ -15,9 +15,11 @@ const listed = (names: readonly string[]) => names.length < 2 ? names.join("") :
 export const startCommands: Readonly<Record<string, Command>> = {
   start: {
     help: [
-      "  nexus start [--project P] [--title T] [--message M | --claude PROMPT [--model ID]] [--node N|auto] [--branch B] [--commit C]",
+      "  nexus start [--project P] [--title T] [--message M [--agent ID] [--model ID] | --claude PROMPT [--model ID]] [--node N|auto] [--branch B] [--commit C]",
       "              [--cpus n] [--memory GiB] [--disk GiB] [--after THREAD[,THREAD...]] [--request-id ID] [--plan] [--watch [--interval MS]]",
       "    --message-file PATH|- and --claude-file PATH|- read the message or prompt from a file or stdin",
+      "    --message starts the builder seat's agent, the Nexus agent unless control.json's roles.builder names another; --agent names it",
+      "    --agent ID starts that harness's worker with the message as its first prompt; --claude P is short for --agent claude-code --message P",
       "    --after queues it to start once each of those threads' pull requests has merged",
       "    --plan makes it a planning thread, whose proposed items become questions you accept or reject",
       "    a shared install takes --claude alone: --message, --plan and a start with neither are the Nexus agent's, which runs no person's work there",
@@ -31,7 +33,8 @@ export const startCommands: Readonly<Record<string, Command>> = {
       if (v.watch === true && ["message", "message-file", "claude", "claude-file"].every((flag) => v[flag] === undefined)) throw new UsageError("--watch waits for the reply to the first message, so it needs --message, --claude or their -file flags");
       if (v.watch === true && v.after !== undefined) throw new UsageError("--watch cannot go with --after, since a queued thread has no run yet");
       // One request: the control plane sends the first message once the thread starts, as the person's.
-      const body = await briefOf(v, await projectOf(api, v, "start"), startRules, io.stdin);
+      // A queued or planning start keeps the Nexus agent unless it names an agent.
+      const body = await briefOf(v, await projectOf(api, v, "start"), startRules, io.stdin, v.after === undefined && v.plan !== true);
       if (body.after !== undefined) {
         const q = await request(api, routes.start, { body });
         // A repeat of the request ID after the queued thread started answers the thread.

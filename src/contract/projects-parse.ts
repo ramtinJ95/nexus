@@ -4,9 +4,10 @@ import type { NodeName, ProjectId } from "../ids.ts";
 import { antigravityTokenGrant, chatgptTokenGrant, secretHostPattern, secretNamePattern } from "../protocol/secret-grants.ts";
 import { gitIdentitySchema } from "../protocol/spawn.ts";
 import { harnessLogins } from "../protocol/harnesses.ts";
+import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { defaultProjectResources, gitUrl } from "../control/project.ts";
 import { standingRulesLimit } from "../control/standing-rules.ts";
-import { briefSchema, itemRules, resourcesSchema, startFields } from "./threads-parse.ts";
+import { agentField, briefSchema, itemRules, resourcesSchema, startFields, withAgent } from "./threads-parse.ts";
 import type { RolesLayer } from "../protocol/roles.ts";
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
@@ -15,14 +16,20 @@ const host = z.string().min(1);
 const repoPath = z.string().min(1).max(256)
   .refine((path) => !/[\0\n\r]/.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== ".."), "a template input is a path inside the repository, such as package-lock.json, with no leading or trailing slash and no . or .. parts");
 export const templateInputsLimit = 16;
-const claudeSeat = z.strictObject({
-  agent: z.literal("claude-code"),
+const workerSeat = <A extends z.ZodType<string>>(agent: A) => z.strictObject({
+  agent,
   model: z.string().trim().min(1).max(200).exactOptional(),
   effort: z.enum(["low", "medium", "high", "xhigh", "max"]).exactOptional(),
 });
+const claudeSeat = workerSeat(z.literal("claude-code"));
+/** Any harness's worker, which the start or the review checks against the definitions it knows. */
+const anyWorkerSeat = workerSeat(harnessIdSchema.refine((id) => id !== "nexus" && id !== "default", "the Nexus agent's seat names no model or effort"));
+const nexusSeat = z.strictObject({ agent: z.literal("nexus") });
+/** The builder seat, which only control.json sets, as the start that names an agent wins over it. */
+export const builderSeatSchema = z.union([nexusSeat, anyWorkerSeat]);
 /** Reviewer seats over the ones below. The Nexus agent always runs the harness model, and a second reviewer runs only as a Claude worker. */
 export const rolesLayerSchema = z.strictObject({
-  reviewer: z.union([z.strictObject({ agent: z.literal("nexus") }), claudeSeat, z.strictObject({ rule: z.literal("other-family") })]).exactOptional(),
+  reviewer: z.union([nexusSeat, anyWorkerSeat, z.strictObject({ rule: z.literal("other-family") })]).exactOptional(),
   secondReviewer: claudeSeat.nullable().exactOptional(),
 });
 /** Why a shared install cannot run `roles`, or null: its Nexus agent runs no person's work, and its review runs one reviewer. */
@@ -76,4 +83,4 @@ export const projectEditSchema = projectSchema.omit({ id: true, repoUrl: true, p
   }).partial();
 
 /** A pipeline item: what its queued thread starts with, after the items whose threads must merge first. */
-export const itemSchema = briefSchema(startFields.omit({ after: true, requestId: true, planning: true }).extend({ after: z.array(z.string().min(1)).max(32).optional() }), itemRules);
+export const itemSchema = briefSchema(startFields.omit({ after: true, requestId: true, planning: true }).extend({ after: z.array(z.string().min(1)).max(32).optional(), ...agentField }), itemRules).transform(withAgent);

@@ -15,18 +15,26 @@ const workerRules: readonly BriefRule[] = [
   { broken: (b) => b.model !== undefined && b.claude === undefined && b.agent === undefined, message: (name) => `${name("model")} requires ${name("claude")}` },
   { broken: (b) => b.message != null && b.claude !== undefined, message: (name) => `${name("message")} is for a Nexus agent thread. A Claude worker's first prompt is its ${name("claude")}` },
 ];
+const agentRule: BriefRule = { broken: (b) => b.agent !== undefined && (b.claude !== undefined || b.message == null), message: (name) => `${name("agent")} starts that agent's worker with ${name("message")} as its first prompt, so it takes ${name("message")} and no ${name("claude")}` };
 export const startRules: readonly BriefRule[] = [
-  { broken: (b) => b.agent !== undefined && (b.claude !== undefined || b.message == null), message: (name) => `${name("agent")} starts that agent's worker with ${name("message")} as its first prompt, so it takes ${name("message")} and no ${name("claude")}` },
+  agentRule,
   { broken: (b) => b.agent !== undefined && (b.after !== undefined || b.planning === true), message: (name) => `${name("agent")} starts its worker now, so it takes neither ${name("after")} nor ${name("planning")}` },
   ...workerRules,
   { broken: (b) => b.planning === true && (b.claude !== undefined || b.after !== undefined), message: (name) => `${name("planning")} starts a Nexus agent thread now, so it takes neither ${name("claude")} nor ${name("after")}` },
   { broken: (b) => b.title === undefined && b.message == null && b.claude === undefined, message: (name) => `start needs ${name("title")}, ${name("message")} or ${name("claude")}` },
 ];
 export const itemRules: readonly BriefRule[] = [
+  agentRule,
   ...workerRules,
   { broken: (b) => b.message == null && b.claude === undefined, message: (name) => `an item needs a brief: ${name("message")} for a Nexus agent thread, or ${name("claude")} for a Claude worker` },
 ];
 export const brokenRule = (rules: readonly BriefRule[], b: Brief, name = (field: keyof Brief): string => field) => rules.find((rule) => rule.broken(b))?.message(name, b);
+/** A parsed start's fields as its caller's brief gave them: a named agent's first prompt is its message. */
+export const briefOfRequest = <R extends Brief>(request: R, message: string | null): Brief => {
+  if (request.agent === undefined) return { ...request, message };
+  const { claude, ...worker } = request;
+  return { ...worker, message: claude };
+};
 
 /**
  * Without a title, it takes its brief's first line, which the rules make sure it has, in
@@ -67,20 +75,29 @@ export const startFields = z.strictObject({
   /** A Nexus agent thread that plans: its proposals become questions for the person. */
   planning: z.literal(true).optional(),
 });
+/** `default` names the agent of the install's builder seat, which the API reads when it starts the thread. */
+export const defaultAgent = "default";
+/** Why `text` cannot be a worker's first prompt, or null. */
+export const promptProblem = (text: string): string | null => {
+  const parsed = startFields.shape.claude.unwrap().safeParse(text);
+  return parsed.success ? null : parsed.error.issues.map((issue) => issue.message).join("; ");
+};
 /**
  * `agent` is the harness of the thread's worker, one whose definition names a driver, and the worker's first prompt is
- * the message, which the thread starter takes as `claude`, so it is checked as `claude` is. A start without it is a
- * Nexus agent thread or a Claude worker, as `claude` says. Only the API takes it, so it is not among `startFields`,
- * which give the CLI its flags.
+ * the message, which the thread starter takes as `claude`, so it is checked as `claude` is. `default` keeps the
+ * message until the builder seat says whose it is. A start without `agent` is a Nexus agent thread or a Claude worker,
+ * as `claude` says.
  */
-export const startSchema = briefSchema(startFields.extend({ agent: harnessIdSchema.optional() }), startRules).transform((b, ctx) => {
-  if (b.agent === undefined) return b;
-  const { message, ...worker } = b;
-  const claude = startFields.shape.claude.safeParse(message);
+export const withAgent = <B extends Brief & { message?: string | undefined }>(b: B, ctx: z.RefinementCtx): B | (Omit<B, "message" | "claude"> & { message?: undefined; claude: string }) => {
+  if (b.agent === undefined || b.agent === defaultAgent) return b;
+  const { message, claude: _, ...worker } = b;
+  const claude = startFields.shape.claude.unwrap().safeParse(message);
   if (claude.success) return { ...worker, claude: claude.data };
   for (const issue of claude.error.issues) ctx.addIssue({ code: "custom", path: ["message"], message: issue.message });
   return z.NEVER;
-});
+};
+export const agentField = { agent: harnessIdSchema.optional() };
+export const startSchema = briefSchema(startFields.extend(agentField), startRules).transform(withAgent);
 
 export const seenSchema = z.strictObject({ lastReplyAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional() });
 // Agent activity comes from the harness.

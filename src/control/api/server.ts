@@ -161,7 +161,7 @@ export function featureRoutes(kit: ApiKit, options: ApiOptions, nodeHealth: (nam
     ...dashboardRoutes(kit, options, nodeHealth),
     ...releaseRoutes(kit, options),
     ...streamRoutes(kit),
-    ...projectRoutes(kit, options.features),
+    ...projectRoutes(kit, options.features, options.harnessDefinitions ?? harnesses),
     ...usageRoutes(kit, options.features),
     ...nodeRoutes(kit, nodeHealth, options.dotfiles),
     ...threadRoutes(kit, options.features),

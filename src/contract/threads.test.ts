@@ -102,3 +102,13 @@ test("a start or item takes any model by name, which the control plane checks ag
     }
   }
 });
+
+test("a start or item keeps agent default with its message for the builder seat, takes a named agent's message as its prompt, and leaves one that names none as it was", () => {
+  for (const schema of [startSchema, itemSchema]) {
+    assert.deepEqual(schema.parse({ project: "p", agent: "default", message: "fix it", model: "m-1" }), { model: "m-1", project: "p", title: "fix it", message: "fix it", agent: "default" });
+    assert.deepEqual(schema.parse({ project: "p", agent: "fake-acp", message: " fix it " }), { project: "p", title: "fix it", agent: "fake-acp", claude: "fix it" });
+    assert.deepEqual(schema.parse({ project: "p", message: "fix it" }), { project: "p", title: "fix it", message: "fix it" });
+    assert.throws(() => schema.parse({ project: "p", agent: "default", claude: "fix it" }), /agent starts that agent's worker with message as its first prompt/);
+  }
+  assert.throws(() => startSchema.parse({ project: "p", agent: "default", message: "fix it", after: ["th-1"] }), /agent starts its worker now, so it takes neither after nor planning/);
+});

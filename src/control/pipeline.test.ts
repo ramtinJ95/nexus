@@ -218,7 +218,7 @@ test("an item is queued once across passes and restarts, under its request ID", 
   assert.equal(thread(second.registry, a), ta);
   assert.equal(second.registry.threads.thread(ta)?.title, "A");
   assert.deepEqual(itemView(second.registry, second.registry.pipeline.item(b)!, Date.now()), {
-    id: b, project: "acme", title: "B", addedBy: laptop, addedAt: second.registry.pipeline.item(b)!.addedAt, after: [a], worker: "claude", model: "claude-opus-5-5",
+    id: b, project: "acme", title: "B", addedBy: laptop, addedAt: second.registry.pipeline.item(b)!.addedAt, after: [a], worker: "claude", agent: "claude-code", model: "claude-opus-5-5",
     brief: "Build B", thread: tb, phase: { kind: "queued", why: "waits for A: has no pull request yet" }, approved: null,
   });
 });

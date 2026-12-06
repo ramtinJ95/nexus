@@ -22,9 +22,10 @@ import { attentionLabels } from "./plain-wording.ts";
 import { owedOf, personNeeds, prLocationOf, type PersonNeed } from "./work-model.ts";
 import { checkStart, startKey } from "./threads.ts";
 import type { StartRequest } from "./start-request.ts";
+import type { HarnessId } from "../protocol/harnesses.ts";
 import type { SetupStore } from "./setups.ts";
 import type { ItemRecord } from "./pipeline-store.ts";
-import { brokenRule, itemRules } from "../contract/threads-parse.ts";
+import { brokenRule, itemRules, briefOfRequest } from "../contract/threads-parse.ts";
 import { isOpenStatus } from "./reconcile.ts";
 
 type PipelineRegistry = Pick<Registry, "threads" | "images" | "reviews" | "pipeline" | "nodeMetrics" | "nodes" | "now" | "nudges" | "planning" | "prWatches" | "projects" | "queue" | "placement" | "roles">;
@@ -53,7 +54,9 @@ export interface PipelineItem {
   /** Items of the same project whose threads must merge first. */
   after: readonly ItemId[];
   worker: "harness" | "claude";
-  /** A Claude worker's model, null for a Nexus agent thread. */
+  /** The harness of its worker, null for a Nexus agent thread. An item added before items named theirs is a Claude worker's or none. */
+  agent: HarnessId | null;
+  /** Its worker's model, null for a Nexus agent thread or a worker on its agent's default. */
   model: string | null;
   /** The first message, or the Claude prompt without any configured first-prompt prefix. */
   brief: string | null;
@@ -175,9 +178,10 @@ export function itemPhase(registry: PipelineRegistry, item: ItemRecord, now: num
 
 export function itemView(registry: PipelineRegistry, item: ItemRecord, now: number): PipelineItem {
   const claude = item.request.claude !== undefined;
+  const agent = claude ? item.request.agent ?? "claude-code" : null;
   return {
     id: item.id, project: item.project, title: item.title, addedBy: item.addedBy, addedAt: item.addedAt, after: item.after,
-    worker: claude ? "claude" : "harness", model: claude ? item.request.model ?? defaultClaudeModel : null, brief: item.message ?? item.request.claude ?? null,
+    worker: claude ? "claude" : "harness", agent, model: item.request.model ?? (agent === "claude-code" ? defaultClaudeModel : null), brief: item.message ?? item.request.claude ?? null,
     thread: itemThread(registry, item.id), phase: itemPhase(registry, item, now), approved: item.approved === null ? null : { by: item.approved.by, at: item.approved.at },
   };
 }
@@ -256,7 +260,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
   }
 
   function recordItem(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, id: ItemId, prefix: string | null): ItemRecord {
-    const broken = brokenRule(itemRules, { ...request, message });
+    const broken = brokenRule(itemRules, briefOfRequest(request, message));
     if (broken !== undefined) throw new Refusal("invalid", broken);
     const project = checkStart(registry, { request, role: "builder" }, people, models, prefix);
     if (project.pipeline == null) throw new Refusal("conflict", `the pipeline does not run for project ${project.id}. nexus project edit ${project.id} --pipeline start turns it on`);

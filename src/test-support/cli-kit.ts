@@ -4,6 +4,7 @@
  * knows MagicDNS. A test runs the CLI in its own process with `main`, and as a child process only for what needs one:
  * an exit status, a closed pipe, a signal, a terminal, stdin or NODE_EXTRA_CA_CERTS.
  */
+import type { RolesLayer } from "../protocol/roles.ts";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
@@ -148,7 +149,7 @@ export async function socksProxy(t: TestContext, reply: number | "close" = 0, po
 export const branchTips: Readonly<Record<string, string>> = { main: "a".repeat(40), multiplayer: "c".repeat(40) };
 export const forkTips: Readonly<Record<string, string>> = { main: "d".repeat(40) };
 
-export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; harnessDefinitions?: Readonly<Record<string, HarnessDefinition>> } = {}) {
+export async function setup(t: TestContext, setupOptions: { queue?: boolean; https?: boolean; reviews?: ReviewLoop; releaseBranch?: string; releaseRepository?: string; people?: People; logins?: LoginStore; githubLogins?: GithubLogins; harnessDefinitions?: Readonly<Record<string, HarnessDefinition>>; harnesses?: Readonly<Record<string, HarnessDefinition>>; controlRoles?: RolesLayer } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cli-"));
   const certificate = setupOptions.https === true ? await testCertificate(dir, apiName) : null;
   /** What the node's probe answers a guest command with. Tests replace it. */
@@ -177,6 +178,8 @@ export async function setup(t: TestContext, setupOptions: { queue?: boolean; htt
     ...setupOptions.logins === undefined ? {} : { logins: setupOptions.logins },
     ...setupOptions.githubLogins === undefined ? {} : { githubLogins: setupOptions.githubLogins },
     ...setupOptions.harnessDefinitions === undefined ? {} : { harnessDefinitions: setupOptions.harnessDefinitions },
+    ...setupOptions.harnesses === undefined ? {} : { harnesses: setupOptions.harnesses },
+    ...setupOptions.controlRoles === undefined ? {} : { controlRoles: setupOptions.controlRoles },
     deployment: {
       self: "nFIREBAT" as TailnetNodeId, deployers: new Set([laptop]), keys: {}, resolveMain: async (branch, remote) => (remote === defaultReleaseRepository ? branchTips : forkTips)[branch]!,
       ...setupOptions.releaseBranch === undefined ? {} : { releaseBranch: setupOptions.releaseBranch },

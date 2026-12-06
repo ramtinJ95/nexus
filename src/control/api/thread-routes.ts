@@ -9,7 +9,7 @@ import { observedPylon } from "../observed.ts";
 import { queuedView } from "../queue.ts";
 import { feature, type Features } from "../features.ts";
 import { isOpenStatus, openStatuses, retryRefusal, type ThreadStatus } from "../reconcile.ts";
-import { startKey } from "../threads.ts";
+import { startKey, withBuilderSeat } from "../threads.ts";
 import { ok, created, noContent, parse, on, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed, type Caller, type OwnerPolicy } from "./access.ts";
 import { threadRoutes as routes, type QueuedThread } from "../../contract/threads.ts";
@@ -91,7 +91,9 @@ export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEnt
   function start(body: unknown, by: Starter): Promise<Thread | QueuedThread> {
     const { requestId, ...fields } = parse(startSchema, body);
     if (requestId !== undefined && isPipelineRequestId(requestId)) throw new HttpError(400, "request IDs that start with pipeline: are the pipeline's own, which names each item's thread by one");
-    if (requestId === undefined) return startOnce(fields, by);
+    const { agent, message, model, ...rest } = fields;
+    const seated = { ...rest, ...withBuilderSeat(registry, kit.shared, fields.project, { agent, message, model }) };
+    if (requestId === undefined) return startOnce(seated, by);
     const key = startKey(requestId, fields);
     const pending = starting.get(requestId);
     const made = registry.threads.startRequest(requestId);
@@ -105,7 +107,7 @@ export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEnt
     }
     if (pending !== undefined) return pending.answer;
     if (made !== undefined) refuseEnded(requestId, made.thread);
-    const answer = startOnce(fields, by, key, made?.thread).finally(() => starting.delete(requestId));
+    const answer = startOnce(seated, by, key, made?.thread).finally(() => starting.delete(requestId));
     starting.set(requestId, { body: key.body, owner: by.owner, answer });
     return answer;
   }

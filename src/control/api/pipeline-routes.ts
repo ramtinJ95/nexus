@@ -1,5 +1,6 @@
 import { HttpError } from "../http-error.ts";
 import { itemView } from "../pipeline.ts";
+import { withBuilderSeat } from "../threads.ts";
 import { feature, type Features } from "../features.ts";
 import type { ItemId } from "../../ids.ts";
 import { ok, created, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";
@@ -24,9 +25,11 @@ export function pipelineRoutes(kit: ApiKit, features: Features): readonly RouteE
       return ok(cancelled === false ? items.filter((i) => i.phase.kind !== "cancelled") : items);
     }),
     on(routes.add, { role: "person", action: "add an item" }, async (_, r) => {
-      const { after, message, ...request } = parse(itemSchema, await r.body());
+      const { after, agent, message, model, ...brief } = parse(itemSchema, await r.body());
+      const { message: first, ...seated } = withBuilderSeat(registry, kit.shared, brief.project, { agent, message, model });
+      const request = { ...brief, ...seated };
       const pipeline = pipelineOrRefuse();
-      const added = await pipeline.add(request, message ?? null, after ?? [], kit.starter(r));
+      const added = await pipeline.add(request, first ?? null, after ?? [], kit.starter(r));
       await pipeline.poll();
       return created(itemView(registry, registry.pipeline.item(added.id) ?? added, Date.now()));
     }),

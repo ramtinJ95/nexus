@@ -12,7 +12,7 @@ function itemText(i: PipelineItem): string {
     `project: ${i.project}`,
     `phase: ${i.phase.kind}, ${i.phase.why}`,
     `thread: ${i.thread ?? "none yet"}`,
-    `worker: ${i.worker === "claude" ? `Claude worker, model ${i.model ?? "unknown"}` : "Nexus agent"}`,
+    `worker: ${i.worker === "claude" ? `${i.agent === "claude-code" ? "Claude worker" : `${i.agent} worker`}, model ${i.model ?? (i.agent === "claude-code" ? "unknown" : "its default")}` : "Nexus agent"}`,
     ...i.after.map((id) => `after: ${id}`),
     ...i.brief === null ? [] : [`brief: ${clip(i.brief.split("\n").find((line) => line.trim() !== "")?.trim() ?? "", 120)}`],
     `added by ${i.addedBy} ${when(i.addedAt)}`,
@@ -33,16 +33,17 @@ export const itemsCommands: Readonly<Record<string, Command>> = {
   },
   "item add": {
     help: [
-      "  nexus item add [--project P] [--title T] (--message M | --claude PROMPT [--model ID]) [--after ITEM[,ITEM...]]",
+      "  nexus item add [--project P] [--title T] (--message M [--agent ID] [--model ID] | --claude PROMPT [--model ID]) [--after ITEM[,ITEM...]]",
       "                 [--node N|auto] [--branch B] [--commit C] [--cpus n] [--memory GiB] [--disk GiB]",
       "    --message-file PATH|- and --claude-file PATH|- read the brief from a file or stdin",
+      "    --message is for the builder seat's agent when the item is added, and --agent names another, as nexus start takes them",
       "    a shared install takes --claude alone, since a --message item would be a Nexus agent thread",
       "    an item becomes a queued thread once the items it is after are, and starts once their pull requests merge",
     ],
     args: [0, 0],
     options: briefOptions,
     async run(api, _, v, _follow, local) {
-      const i = await request(api, itemRoutes.add, { body: await briefOf(v, await projectOf(api, v, "item add"), itemRules, local.io.stdin) });
+      const i = await request(api, itemRoutes.add, { body: await briefOf(v, await projectOf(api, v, "item add"), itemRules, local.io.stdin, true) });
       return { json: i, text: `Added ${i.id} to ${i.project}: ${i.title}. It is ${i.phase.kind}: ${i.phase.why}.` };
     },
   },
