@@ -42,8 +42,8 @@ import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { ByteStream } from "../protocol/streams.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import type { BundleManifest } from "../protocol/images.ts";
-import { readClaudeManagedSettings } from "../image/recipe.ts";
-import type { Roles } from "../protocol/roles.ts";
+import { readClaudeManagedSettings, releasePins } from "../image/recipe.ts";
+import type { Roles, RolesLayer } from "../protocol/roles.ts";
 
 /** The denied models of an install without claudeManagedSettingsFile: the repository's managed settings. */
 const repositoryModels = (await readClaudeManagedSettings()).policy;
@@ -88,6 +88,8 @@ export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features"
   deployment?: DeploymentOptions | null;
   /** The seats a start reads, the install's default ones without it. */
   roles?: Roles;
+  /** control.json's roles, which the registry holds. */
+  controlRoles?: RolesLayer;
   images?(registry: Registry): ImageRollout;
   usageBackfill?(registry: Registry): UsageBackfillJob;
   /** Each turns on the queue, which brings the pipeline with it, as in production. */
@@ -107,8 +109,8 @@ export type TestApiOptions = Omit<Partial<ApiOptions>, "deployment" | "features"
 };
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
-  const { deployment, roles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), guide, ...apiOptions } = options;
-  const registry = openRegistry(db, clock);
+  const { deployment, roles, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), guide, ...apiOptions } = options;
+  const registry = openRegistry(db, clock, undefined, controlRoles);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
@@ -187,6 +189,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null, guide,
   });
   const { startThread, queue, pipeline, planning: plans } = services.api;
+  const pins = await releasePins();
   /** The options of an API on `port`, so a restart serves the same registry and services. */
   const optionsAt = (port: number): ApiOptions => ({
     registry, host: "127.0.0.1", port,
@@ -207,6 +210,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     features: { ...noFeatures, reviews, cleanup, doctor, queue, pipeline, planning: plans, images: images ?? null, usageBackfill: backfill ?? null },
     gate: turnGate(() => isDraining(registry.releases.drain(), registry.now())),
     health: () => null,
+    config: { pins: { release: pins, overrides: {} }, harnessModel: "gpt-6-astra" },
     loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }),
     hostnames: new Set(["127.0.0.1"]),
     harness,

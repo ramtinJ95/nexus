@@ -1,0 +1,43 @@
+import type { ProjectId } from "../../ids.ts";
+import { HttpError } from "../http-error.ts";
+import { harnesses, harnessIds } from "../../protocol/harnesses.ts";
+import type { BuildPins, ImagePins } from "../../protocol/images.ts";
+import { defaultClaudeModel } from "../../protocol/models.ts";
+import { defaultRoles, layered, resolveRoles, type ResolvedSeat, type Role } from "../../protocol/roles.ts";
+import { configRoutes as routes, type ConfigPin, type ConfigSeat } from "../../contract/config.ts";
+import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
+import { anyAllowed } from "./access.ts";
+
+/** What the view reads of control.json beyond the registry: the pins image builds merge, and the Nexus agent's model. */
+export interface ConfigFacts { pins: { release: BuildPins; overrides: ImagePins }; harnessModel: string }
+
+export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEntry[] {
+  const { registry } = kit;
+  const { release, overrides } = facts.pins;
+  const pins: readonly ConfigPin[] = Object.entries({ ...release, ...overrides }).flatMap(([name, value]) =>
+    value === undefined ? [] : [{ name, value, source: Object.hasOwn(overrides, name) ? "control.json" as const : "default" as const }]);
+  const harnessRows = harnessIds.map((id) => ({ id, label: harnesses[id].label, source: "default" as const }));
+  return [
+    on(routes.show, anyAllowed, (_, r) => {
+      const id = r.query.get("project");
+      const project = id === null ? undefined : registry.projects.project(id as ProjectId);
+      if (id !== null && project === undefined) throw new HttpError(404, `no project ${id}`);
+      const roles = defaultRoles(kit.shared);
+      const layers = [registry.roles, project?.roles];
+      const resolved = resolveRoles(roles, { nexus: { model: facts.harnessModel }, "claude-code": { model: defaultClaudeModel } }, undefined, layers);
+      const rule = "rule" in layered(roles, layers).reviewer ? "other-family" as const : null;
+      const seat = (role: Role, s: ResolvedSeat | null): ConfigSeat => {
+        if (s !== null && "why" in s) throw new Error(`the ${role} seat cannot run, yet every agent counts as one that can: ${s.why}`);
+        const source = resolved.from[role];
+        if (source === "start") throw new Error(`the ${role} seat came from a start, yet the view names none`);
+        return { role, agent: s?.agent ?? null, model: s?.model ?? null, effort: s?.effort ?? null, rule: role === "reviewer" ? rule : null, source };
+      };
+      return ok({
+        project: id,
+        roles: [seat("builder", resolved.builder), seat("reviewer", resolved.reviewer), seat("secondReviewer", resolved.secondReviewer)],
+        pins,
+        harnesses: harnessRows,
+      });
+    }),
+  ];
+}
