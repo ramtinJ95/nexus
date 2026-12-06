@@ -1006,7 +1006,7 @@ test("dropping a failed session in no terminal removes it from the sessions file
   assert.equal(await dropFailedSession(pylon(fakeCore()), "t91"), false, "nor does a pylon that never paused");
 });
 
-test("Claude user state merges onboarding, trust and bypass acceptance without losing login or hooks", async (t) => {
+test("Claude user state merges onboarding, trust, bypass acceptance and the autocompact notice's answer without losing login or hooks", async (t) => {
   const { mkdtemp, mkdir, writeFile, readFile, rm, realpath } = await import("node:fs/promises");
   const { execFileSync } = await import("node:child_process");
   const home = await realpath(await mkdtemp(join(tmpdir(), "nexus-claude-state-")));
@@ -1014,14 +1014,15 @@ test("Claude user state merges onboarding, trust and bypass acceptance without l
   await mkdir(checkout);
   t.after(() => rm(home, { recursive: true, force: true }));
   await mkdir(join(home, ".claude"));
-  const original = { oauthAccount: { accountUuid: "keep" }, projects: { [checkout]: { allowedTools: ["Read"] }, "/elsewhere": { hasTrustDialogAccepted: false } } };
+  const userID = "a".repeat(64);
+  const original = { oauthAccount: { accountUuid: "keep" }, userID, lowerAutoWindowAnsweredBy: ["b".repeat(64)], projects: { [checkout]: { allowedTools: ["Read"] }, "/elsewhere": { hasTrustDialogAccepted: false } } };
   const settings = { theme: "light", effortLevel: "low", model: "claude-sonnet-5-5", attribution: { commit: "old trailer", pr: "old footer", extra: "keep" }, hooks: { Stop: [{ hooks: [{ command: "keep" }] }] }, enabledPlugins: { pstack: true } };
   await writeFile(join(home, ".claude.json"), JSON.stringify(original));
   await writeFile(join(home, ".claude/settings.json"), JSON.stringify(settings));
   await writeFile(join(home, "pylon.json"), JSON.stringify({ pylonId: "pylon-th-000000000001" }));
   await writeFile(join(home, "managed-settings.json"), JSON.stringify({ deniedModels: ["fable"] }));
   for (let i = 0; i < 2; i++) execFileSync("node", ["-e", seedClaudeState, checkout, join(home, "pylon.json"), join(home, "managed-settings.json")], { env: { ...process.env, HOME: home } });
-  assert.deepEqual(JSON.parse(await readFile(join(home, ".claude.json"), "utf8")), { ...original, hasCompletedOnboarding: true, projects: { ...original.projects, [checkout]: { allowedTools: ["Read"], hasTrustDialogAccepted: true } } });
+  assert.deepEqual(JSON.parse(await readFile(join(home, ".claude.json"), "utf8")), { ...original, hasCompletedOnboarding: true, lowerAutoWindowAnsweredBy: ["b".repeat(64), userID], lowerAutoWindowToldTo: [userID], projects: { ...original.projects, [checkout]: { allowedTools: ["Read"], hasTrustDialogAccepted: true } } });
   assert.deepEqual(JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")), { ...settings, attribution: { commit: "", pr: "", extra: "keep" }, skipDangerousModePermissionPrompt: true });
 });
 
@@ -1080,6 +1081,7 @@ test("the seed denies a synced model exactly when deniedEntry, which a start ref
 test("Claude seeding remerges concurrent updates, preserves modes and writes nothing once seeded", async (t) => {
   const fs = await import("node:fs");
   const path = await import("node:path");
+  const crypto = await import("node:crypto");
   const { runInNewContext } = await import("node:vm");
   const home = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "nexus-claude-race-")));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -1093,7 +1095,7 @@ test("Claude seeding remerges concurrent updates, preserves modes and writes not
   fs.writeFileSync(path.join(home, "managed-settings.json"), "{}");
   let interleaved = false;
   const run = (guestFs: unknown) => runInNewContext(seedClaudeState, {
-    require: (name: string) => name === "node:fs" ? guestFs : path,
+    require: (name: string) => ({ "node:fs": guestFs, "node:path": path, "node:crypto": crypto })[name],
     process: { env: { HOME: home }, argv: ["node", checkout, path.join(home, "pylon.json"), path.join(home, "managed-settings.json")], pid: process.pid },
   });
   run({ ...fs, writeFileSync: (target: string, ...args: [data: string, options: { mode: number }]) => {
@@ -1108,6 +1110,8 @@ test("Claude seeding remerges concurrent updates, preserves modes and writes not
   assert.equal(state.oauthAccount, "new");
   assert.deepEqual(state.mcpServers, { added: { command: "new-server" } });
   assert.equal(state.projects[checkout].hasTrustDialogAccepted, true);
+  assert.match(state.userID, /^[0-9a-f]{64}$/);
+  assert.deepEqual([state.lowerAutoWindowAnsweredBy, state.lowerAutoWindowToldTo], [[state.userID], [state.userID]]);
   assert.equal(fs.statSync(file).mode & 0o777, 0o640);
   run({ ...fs, writeFileSync: () => assert.fail("already seeded state must not write"), renameSync: () => assert.fail("already seeded state must not rename") });
   let writes = 0;

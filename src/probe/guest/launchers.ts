@@ -345,6 +345,12 @@ async function seedClaude(guest: Guest): Promise<void> {
  * checkout, pylon.json and Claude Code's managed settings. The seat in pylon.json sets Claude's model and effort. Without
  * one, a synced model stays unless the managed settings deny it, by deniedEntry's rule in src/protocol/models.ts, and a
  * synced effort stays, and each that is missing gets the default.
+ *
+ * It also answers Claude Code's one-time "Autocompact now defaults to 400k tokens" notice as Esc does, keeping the
+ * window, so a worker never waits at it. Claude Code records that answer as its local userID, a random 64-hex ID it
+ * makes on first start and keeps once one exists, in two lists of ~/.claude.json. These keys are undocumented and were
+ * checked against Claude Code 2.1.337; should a later one show the notice anyway, the session reads blocked and
+ * `nexus send` refuses by naming the prompt.
  */
 export const seedClaudeState = `
 const fs = require('node:fs');
@@ -390,6 +396,11 @@ merge(path.join(home, '.claude.json'), state => {
   state.projects ??= {};
   state.projects[cwd] ??= {};
   state.projects[cwd].hasTrustDialogAccepted = true;
+  state.userID ??= require('node:crypto').randomBytes(32).toString('hex');
+  for (const key of ['lowerAutoWindowAnsweredBy', 'lowerAutoWindowToldTo']) {
+    state[key] ??= [];
+    if (!state[key].includes(state.userID)) state[key].push(state.userID);
+  }
 });
 merge(path.join(home, '.claude/settings.json'), state => {
   state.theme ??= 'dark';
