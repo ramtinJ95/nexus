@@ -6,9 +6,8 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Guest } from "../../backends/backend.ts";
-import type { InterruptClaudeOutcome } from "../../protocol/commands.ts";
+import type { CommandResult, InterruptClaudeOutcome } from "../../protocol/commands.ts";
 import { acpBridge, checkoutDir, workersDir } from "../../../images/pylon/nexus-contract.ts";
-import type { WorkerDriver } from "../run.ts";
 
 /** A start runs the agent's `initialize`, then `session/new` or `session/load`, which the bridge gives 45 s. */
 const bridgeMs = 60_000;
@@ -16,7 +15,10 @@ const bridgeMs = 60_000;
 const cancelOutcomes = ["interrupted", "idle", "not-running"] as const satisfies readonly InterruptClaudeOutcome[];
 
 /** The driver for a worker whose agent's ACP server `agent` runs. `paths` are the image's, which a test moves. */
-export function acpDriver(agent: readonly [string, ...string[]], paths = { bridge: acpBridge, workers: workersDir }): Pick<WorkerDriver, "send" | "interrupt"> {
+export function acpDriver(agent: readonly [string, ...string[]], paths = { bridge: acpBridge, workers: workersDir }): {
+  send(guest: Guest, message: { session: string; text: string; model?: string; requestId?: string }): Promise<Omit<Extract<CommandResult, { kind: "send-claude" }>, "kind">>;
+  interrupt(guest: Guest, session: string): Promise<InterruptClaudeOutcome>;
+} {
   async function bridge(guest: Guest, args: readonly string[]): Promise<string> {
     const { exitCode, output } = await guest.exec(["node", paths.bridge, ...args], { cwd: checkoutDir, timeoutMs: bridgeMs });
     if (exitCode !== 0) throw new Error(`the ACP bridge ${args[0]} exited with ${exitCode ?? "a timeout"}: ${output.trim()}`);

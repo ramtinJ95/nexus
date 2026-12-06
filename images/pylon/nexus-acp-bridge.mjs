@@ -76,13 +76,14 @@ function readState(path) {
   try {
     state = JSON.parse(readFileSync(path, "utf8"));
   } catch (err) {
-    if (err.code === "ENOENT") return { requests: [] };
+    if (err.code === "ENOENT") return { requests: [], held: [] };
     throw new Error(`the bridge's state ${path} cannot be read: ${err.message}`);
   }
   return {
     ...typeof state.agentSession === "string" ? { agentSession: state.agentSession } : {},
     ...typeof state.model === "string" ? { model: state.model } : {},
     requests: Array.isArray(state.requests) ? state.requests : [],
+    held: Array.isArray(state.held) ? state.held.filter((text) => typeof text === "string") : [],
   };
 }
 
@@ -117,7 +118,6 @@ async function serve(session, agent, model) {
   let reply = null;
   /** At most one prompt is in flight, since an agent answers a running prompt early when a second arrives. */
   let running = false;
-  const held = [];
 
   const write = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   const call = (method, params) => new Promise((resolve, reject) => {
@@ -202,11 +202,16 @@ async function serve(session, agent, model) {
     entry({ kind: "turn", at: now, durationMs: now - at });
     void report("session.turn-ended", now);
     running = false;
-    const next = held.shift();
-    if (next !== undefined) {
-      entry({ kind: "queue", at: Date.now(), op: "dequeue", text: cut(next, limits.prompt) });
-      prompt(next);
-    }
+    sendHeld();
+  }
+
+  /** Sends the oldest held text. The state keeps the texts held, so a bridge that starts again sends what one that died held. */
+  function sendHeld() {
+    const next = state.held.shift();
+    if (next === undefined) return;
+    writeState(stateFile, state);
+    entry({ kind: "queue", at: Date.now(), op: "dequeue", text: cut(next, limits.prompt) });
+    prompt(next);
   }
 
   /** Sends `text` now, or holds it while a prompt runs. A request ID it has taken before sends nothing. */
@@ -217,13 +222,11 @@ async function serve(session, agent, model) {
     if (outcome === "sent") {
       prompt(text);
     } else {
-      held.push(text);
+      state.held.push(text);
       entry({ kind: "queue", at: Date.now(), op: "enqueue", text: cut(text, limits.prompt) });
     }
-    if (requestId !== undefined) {
-      state.requests = [...state.requests, [requestId, outcome]].slice(-keptRequests);
-      writeState(stateFile, state);
-    }
+    if (requestId !== undefined) state.requests = [...state.requests, [requestId, outcome]].slice(-keptRequests);
+    writeState(stateFile, state);
     return outcome;
   }
 
@@ -257,6 +260,7 @@ async function serve(session, agent, model) {
     Object.assign(state, { agentSession, ...wanted === undefined ? {} : { model: wanted } });
     writeState(stateFile, state);
     started = true;
+    sendHeld();
   }
 
   child.stdin.on("error", () => {});

@@ -189,6 +189,21 @@ test("a killed agent reports session.ended, and a restart loads its session, set
   assert.equal(lines.find((l) => l.dir === ">" && l.msg.method === "session/set_model" && lines.indexOf(l) > loadAnswer)?.msg.params.modelId, "claude-sonnet-5-5-low");
 });
 
+test("a send held when the agent dies is sent when the bridge starts again, and a repeat of its request ID sends nothing more", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  await p.driver.send(p.guest, { session: p.session, text: toCancel });
+  assert.equal((await p.driver.send(p.guest, { session: p.session, text: ready, requestId: "r-held" })).outcome, "queued");
+  const [{ pid }] = p.traced() as [{ pid: number }];
+  process.kill(pid, "SIGKILL");
+  await until("the bridge reports the session ended", () => p.events.some((e) => e.kind === "session.ended"));
+
+  assert.deepEqual(await p.driver.send(p.guest, { session: p.session, text: ready, requestId: "r-held" }), { outcome: "queued", terminal: p.log, resumed: true });
+  await until("the held send's turn ends", () => p.turns() === 1);
+  assert.deepEqual(p.kinds().filter((k) => k !== "tool" && k !== "result"), ["prompt", "queue", "notice", "queue", "prompt", "reply", "usage", "turn"]);
+  assert.deepEqual(p.entries().filter((e) => e.kind === "prompt").map((e) => e.kind === "prompt" && e.text), [toCancel, ready]);
+  assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load", "session/prompt"], "the restarted agent got the held text once");
+});
+
 test("a verdict block that the agent splits over chunks is one reply entry, in which tokenBlocks finds one answer", linuxOnly, async (t) => {
   const p = await pylon(t);
   const token = "th-0123456789ab:5f1e2d3c4b5a";
