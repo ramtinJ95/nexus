@@ -918,7 +918,7 @@ test("a send to a worker of a harness control.json added reaches its ACP bridge 
   assert.deepEqual(guest.execs[0]!.slice(-4), ["msg:1", "--", "node", "/opt/fake-acp-agent.mjs"]);
   assert.deepEqual(await client.command(pylonId, { kind: "send-claude-outcome", harness: "fake-acp", requestId: "msg:1" }), { kind: "send-claude-outcome", send: { outcome: "sent", terminal: `${workersDir}/s-1.jsonl`, resumed: true } });
   assert.deepEqual(await client.command(pylonId, { kind: "interrupt-claude", harness: "fake-acp", session: "s-1" }), { kind: "interrupt-claude", outcome: "interrupted" });
-  assert.deepEqual(guest.execs.at(-1)!.slice(1), [acpBridge, "cancel", "s-1"]);
+  assert.deepEqual(guest.execs.at(-1)!.slice(1), [acpBridge, "cancel", "s-1", "--workers", workersDir]);
 
   const bare = await setup(t, {}, fakeGuest(() => { throw new Error("no exec expected"); }));
   await running(bare.client);

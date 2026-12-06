@@ -2,17 +2,17 @@
  * Runs one agent's Agent Client Protocol server over stdio as a thread's worker, and serves the probe's `acp` driver
  * (src/probe/guest/acp-driver.ts). One bridge serves one Nexus session, on an abstract socket that is also its lock.
  *
- *   send <session> <text-file> [--request <id>] [--model <model>] -- <agent argv>
+ *   send <session> <text-file> --workers <dir> [--request <id>] [--model <model>] -- <agent argv>
  *     Sends the file's text, then removes the file. It starts the session's bridge when none serves it, and prints
  *     {"outcome":"sent"|"queued","resumed":<whether it started one>}.
- *   cancel <session>
+ *   cancel <session> --workers <dir>
  *     Prints `interrupted` when a prompt ran, `idle` when none did, and `not-running` when no bridge serves the session.
- *   serve <session> [--model <model>] -- <agent argv>
+ *   serve <session> --workers <dir> [--model <model>] -- <agent argv>
  *     The bridge itself, which `send` starts detached.
  *
  * The agent's ACP session is its own: an agent ignores an ID the caller picks, so the session ID that `session/new`
- * returns is kept in ~/.nexus/workers/<session>.json and loaded on every later start. The bridge appends WorkerEntry
- * lines (src/contract/worker-entry.ts) to ~/.nexus/workers/<session>.jsonl and reports turns through the outbox. What
+ * returns is kept in <dir>/<session>.json and loaded on every later start. The bridge appends WorkerEntry lines
+ * (src/contract/worker-entry.ts) to <dir>/<session>.jsonl and reports turns through the outbox. What
  * the agent sends is the pylon's own output, so only fields of the expected types become entries, cut to the limits
  * that src/control/claude-transcript.ts's textLimits sets for a Claude transcript.
  * docs/explorations/plug-and-play.md, "What the bridge must do", gives the reason for each rule below.
@@ -21,13 +21,13 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { enqueue, startSender } from "./nexus-outbox.ts";
 
-const workers = join(homedir(), ".nexus", "workers");
+/** The folder of each session's files, which the driver names from the contract's workersDir. The control plane reads that folder, so the home of whoever runs the bridge must not move it. */
+const workers = argsOf(process.argv.slice(4)).flag("--workers");
 const limits = { prompt: 32 << 10, reply: 64 << 10, input: 4 << 10, output: 8 << 10, summary: 500 };
 /** In W0, `session/new` took up to 1.4 s and `session/load` 1.1 s. The rest is room for a refresh of an expired sign-in, after which a turn took 11.6 s to its first chunk. */
 const startMs = 45_000;
@@ -332,7 +332,7 @@ async function startAndAsk(session, request, agent, model) {
   const { errors } = files(session);
   const from = (() => { try { return statSync(errors).size; } catch { return 0; } })();
   const stderr = openSync(errors, "a");
-  const args = [import.meta.filename, "serve", session, ...model === undefined ? [] : ["--model", model], "--", ...agent];
+  const args = [import.meta.filename, "serve", session, "--workers", workers, ...model === undefined ? [] : ["--model", model], "--", ...agent];
   const child = spawn(process.execPath, args, { detached: true, stdio: ["ignore", "ignore", stderr] });
   closeSync(stderr);
   let exit = null;
@@ -363,6 +363,7 @@ if (import.meta.main) {
   const { positional, flag, agent } = argsOf(rest);
   try {
     if (!/^[A-Za-z0-9-]{1,200}$/.test(session ?? "")) throw new Error(`expected a session ID, not ${JSON.stringify(session)}`);
+    if (workers === undefined) throw new Error("expected the folder of the session's files after --workers");
     if ((mode === "send" || mode === "serve") && agent.length === 0) throw new Error("expected the agent's command after --");
     if (mode === "serve") {
       await serve(session, agent, flag("--model"));

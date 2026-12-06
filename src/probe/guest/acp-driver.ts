@@ -29,7 +29,7 @@ export function acpDriver(agent: readonly [string, ...string[]], paths = { bridg
       const file = `${paths.workers}/send-${randomUUID()}.txt` as `/${string}`;
       await guest.writeFiles([{ path: file, mode: 0o600, owner: "user", content: text }]);
       const flags = [...requestId === undefined ? [] : ["--request", requestId], ...model === undefined ? [] : ["--model", model]];
-      const line = await bridge(guest, ["send", session, file, ...flags, "--", ...agent]);
+      const line = await bridge(guest, ["send", session, file, "--workers", paths.workers, ...flags, "--", ...agent]);
       const answer: unknown = JSON.parse(line);
       if (typeof answer !== "object" || answer === null || !("outcome" in answer) || (answer.outcome !== "sent" && answer.outcome !== "queued") || !("resumed" in answer) || typeof answer.resumed !== "boolean") {
         throw new Error(`the ACP bridge answered a send with ${line}`);
@@ -38,7 +38,7 @@ export function acpDriver(agent: readonly [string, ...string[]], paths = { bridg
       return { outcome: answer.outcome, terminal: `${paths.workers}/${session}.jsonl`, resumed: answer.resumed };
     },
     async interrupt(guest, session) {
-      const line = await bridge(guest, ["cancel", session]);
+      const line = await bridge(guest, ["cancel", session, "--workers", paths.workers]);
       const outcome = cancelOutcomes.find((o) => o === line);
       if (outcome === undefined) throw new Error(`the ACP bridge answered an interrupt with ${line}`);
       return outcome;
