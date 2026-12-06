@@ -31,6 +31,8 @@ interface PylonOptions {
   seed?: ExecReply;
   /** Whether a prompted launch's UserPromptSubmit receipt shows up. */
   submitted?: boolean;
+  /** Whether an earlier launch's receipt is there before this one starts. */
+  promptedBefore?: boolean;
   /** What an ensureCore that starts no core answers, or undefined for one that starts the fake core. */
   coreStart?: ExecReply;
 }
@@ -54,6 +56,7 @@ function pylon(core: FakeCore, options: PylonOptions = {}) {
       return { exitCode: transcripts === true || (transcripts !== false && transcripts.includes(argv[3]!)) ? 0 : 1, output: "" };
     }
     if (argv[0] === "sh" && argv[3] === "claude-submitted") return { exitCode: options.submitted === false ? 1 : 0, output: "" };
+    if (argv[0] === "sh" && argv[3] === "exists" && argv[4]!.endsWith("/submitted")) return { exitCode: options.promptedBefore === true ? 0 : 1, output: "" };
     return assert.fail(`unexpected exec ${argv.join(" ")}`);
   }
   return guest;
@@ -291,6 +294,22 @@ test("a launch whose session already has a transcript starts nothing, and one un
   await assert.rejects(openSession(pylon(core, { transcripts: [launched] }), prompted), /already has a transcript, so its first prompt went in before this launch, which started nothing/);
   await assert.rejects(openSession(pylon(core), { ...prompted, resume: "not an id" }), /needs a session ID of letters, digits and dashes/);
   assert.deepEqual([runs(core), core.terminals], [[], []]);
+});
+
+test("a launch that continues an imported transcript resumes it with the prompt, and without the transcript starts nothing rather than a new conversation", async () => {
+  const imported = { ...prompted, history: "imported" as const, model: "claude-opus-5-5" };
+  const core = fakeCore();
+  assert.equal(await openSession(pylon(core, { transcripts: [launched] }), imported), "t1");
+  const argv = program(core.terminals[0]!);
+  assert.deepEqual(argv.slice(0, -2), ["claude", "--resume", launched, "--model", "claude-opus-5-5", "--permission-mode", "bypassPermissions", "--settings"]);
+  assert.equal(argv.at(-1), prompted.prompt);
+  assert.deepEqual(settingsOf(argv), { hooks: { SessionStart: hook(labelClaudeSession), UserPromptSubmit: hook(`mkdir -p ${launchDir} && touch ${launchDir}/submitted`) } });
+
+  const missing = fakeCore();
+  await assert.rejects(openSession(pylon(missing, { transcripts: false }), imported), /has no transcript in this pylon to continue, and a launch without one would start a new conversation in its place, so nothing was started/);
+  const again = fakeCore();
+  await assert.rejects(openSession(pylon(again, { transcripts: [launched], promptedBefore: true }), imported), /already took a launch's prompt, so its first prompt went in before this launch, which started nothing/);
+  assert.deepEqual([runs(missing), missing.terminals, runs(again), again.terminals], [[], [], [], []]);
 });
 
 test("session facts read each terminal's harness from its foreground, its session from its label over its command line, its status from Core's word and its title from its label or name", async () => {
