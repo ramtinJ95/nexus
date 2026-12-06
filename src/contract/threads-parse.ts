@@ -2,10 +2,9 @@
 import { z } from "zod";
 import { maxPromptChars } from "../protocol/commands.ts";
 import { harnessIdSchema } from "../protocol/agent-kinds.ts";
-import { minPylonMemoryGiB, minPylonMemoryReason } from "../protocol/spawn.ts";
 import { titleOf } from "../thread-title.ts";
 
-export const resourcesSchema = z.strictObject({ cpus: z.int().positive(), memoryGiB: z.int().min(minPylonMemoryGiB, minPylonMemoryReason), diskGiB: z.int().positive() });
+export const resourcesSchema = z.strictObject({ cpus: z.int().positive(), memoryGiB: z.int().positive(), diskGiB: z.int().positive() });
 
 interface Brief { title?: string | undefined; message?: string | null | undefined; claude?: string | undefined; agent?: string | undefined; model?: string | undefined; after?: readonly string[] | undefined; planning?: true | undefined }
 /** `name` gives a field as the caller knows it: the API's field, or the CLI's flag. */

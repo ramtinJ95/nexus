@@ -56,7 +56,7 @@ Then work out how many pylons fit. A running pylon holds its full memory and abo
 pylons that fit = (total memory in GiB - 4 for the host and the control plane) / (pylon size in GiB + 0.15)
 ```
 
-The project on the personal install uses 8 GiB pylons. The smallest pylon is 3 GiB. The 4 GiB for the host is an estimate, not a measurement. With two pylons for each engineer and eight engineers, the machine would need room for 16 at once, so this number decides the cap.
+The project on the personal install uses 8 GiB pylons. A project's default pylon is 3 GiB. The 4 GiB for the host is an estimate, not a measurement. With two pylons for each engineer and eight engineers, the machine would need room for 16 at once, so this number decides the cap.
 
 - [ ] Write down the number for 8 GiB pylons and for 4 GiB pylons.
 

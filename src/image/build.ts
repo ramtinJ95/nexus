@@ -552,7 +552,6 @@ async function smokeBoot(assets: string, checks: readonly SmokeCheck[], id: Imag
   const vm = await VM.create({
     sandbox: { vmm: "qemu", accel: "kvm", imagePath: assets },
     rootfs: { mode: "memory" },
-    // A 2 GiB Gondolin 0.13.0 guest hangs at boot on infra-testbench (pylon-vm-backend.ts).
     memory: "4G",
     cpus: 2,
     httpHooks: createHttpHooks({ allowedHosts: [smokeHost] }).httpHooks,

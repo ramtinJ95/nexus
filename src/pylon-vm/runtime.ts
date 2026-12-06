@@ -261,6 +261,17 @@ export function rootfsOptionsFor(
 	return { mode: "cow", size: `${diskGiB}G` };
 }
 
+/**
+ * A 2 GiB pylon gets 2047 MiB, because a guest of exactly 2048 MiB can hang at boot. QEMU's microvm machine leaves no
+ * room for the ACPI tables when it places the initramfs at the top of RAM. Its boot ROM moves the initramfs 64 KiB
+ * lower, except when the initramfs ends on the page of the kernel's load limit, 0x7fffffff, which happens only at
+ * 2048 MiB. There the initramfs stays on the last page, where SeaBIOS puts the ACPI tables, and an initramfs whose
+ * size mod 4096 is above 3072 overwrites the DSDT, so the kernel hangs after "ACPI: Core revision".
+ */
+export function vmMemory(memoryGiB: number): string {
+	return memoryGiB === 2 ? "2047M" : `${memoryGiB}G`;
+}
+
 export function sandboxOptionsFor(
 	vmm: VmmBackend,
 	image: string | undefined,
@@ -459,7 +470,7 @@ export class SandboxRuntime {
 		});
 		const options: VMOptions = {
 			cpus: resources.cpus,
-			memory: `${resources.memoryGiB}G`,
+			memory: vmMemory(resources.memoryGiB),
 			tmpfs: {},
 			rootfs: rootfsOptionsFor(config.diskGiB, resume ? disk : undefined),
 			sessionLabel: `pi-sandbox:${this.record.name}`,
