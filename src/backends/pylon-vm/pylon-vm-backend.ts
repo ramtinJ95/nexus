@@ -17,7 +17,7 @@ import { artifactDirectory, manifestFileOf, manifestFiles, tarCodec } from "../.
 import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type SecretSource, type VmBackend } from "../backend.ts";
 import { JobFailure } from "../../protocol/jobs.ts";
 import { buildImage as buildPylonImage } from "../../image/build.ts";
-import { minPylonMemoryGiB, minPylonMemoryReason, ownerBoot, requiredArtifacts, sshRefusal, type BootInputs, type LiveSpec, type RepoInit } from "../../protocol/spawn.ts";
+import { ownerBoot, requiredArtifacts, sshRefusal, type BootInputs, type LiveSpec, type RepoInit } from "../../protocol/spawn.ts";
 import { type CheckpointId, type ImageId, type TemplateId, isCheckpointId, isImageId, isTemplateId, maxPylonIdLength, type PortableArtifactId, type PylonId } from "../../ids.ts";
 import { pylonIdSchema } from "../../protocol/fields.ts";
 import { pausedSessionsSchema, type PausedSession } from "../../protocol/observations.ts";
@@ -350,9 +350,6 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
    * its parts: the hook only removes them again.
    */
   async function bootSpec(boot: BootInputs, live: LiveSpec, first: boolean, unpacked = false): Promise<BootSpec> {
-    if (boot.resources.memoryGiB < minPylonMemoryGiB) {
-      throw new JobFailure("invalid", `${boot.pylonId} asks for ${boot.resources.memoryGiB} GiB, but ${minPylonMemoryReason}`);
-    }
     const secrets: BootSpec["secrets"] = {};
     for (const grant of boot.network.secrets) {
       const value = options.secrets.value(grant.name, boot.pylonId, grant.owner);
@@ -721,7 +718,6 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
 
     async buildTemplate(template, inputs, signal) {
       const { key, repo, resources } = inputs;
-      if (resources.memoryGiB < minPylonMemoryGiB) throw new JobFailure("invalid", `template ${template} asks for ${resources.memoryGiB} GiB, but pylon VMs need at least ${minPylonMemoryGiB} GiB`);
       const remote = sshRemoteOf(repo.url);
       const github = templateGithub(template, inputs, options.secrets);
       await holding([key.image], async () => templates.buildTemplate(stateRoot, sandbox, store, {
