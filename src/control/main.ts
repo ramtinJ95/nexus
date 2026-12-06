@@ -436,7 +436,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     probes: probeMap,
     previewPorts: config.previewPorts,
     health: health.latest,
-    config: { pins, harnessModel: config.harness.model.modelId },
+    config: { pins, harnessModel: config.harness.model.modelId, harnesses: config.harnesses ?? {} },
     loop: loopDelay.latest,
     log,
   }));

@@ -6,6 +6,10 @@ import { defaultClaudeModel } from "../../protocol/models.ts";
 import { seedApi, testApi } from "../../test-support/api-kit.ts";
 
 const release = await releasePins();
+const nodeRepl = {
+  label: "Node REPL", menu: { text: "New Node REPL", place: 9 }, activity: "herdr", signIn: null,
+  session: { command: "node", flags: [], oneTerminal: false, prompt: false }, setup: { files: [] }, shared: false, install: { kind: "none" },
+} as const;
 
 test("with nothing set, config shows the solo defaults, this release's pins and the built-in harnesses, each from the default", async (t) => {
   const s = await testApi(t);
@@ -20,10 +24,10 @@ test("with nothing set, config shows the solo defaults, this release's pins and 
   assert.deepEqual(shown.body.harnesses.map((h: { id: string; source: string }) => [h.id, h.source]), harnessIds.map((id) => [id, "default"]));
 });
 
-test("a seat or pin set in control.json shows control.json as its source, with --project and without, until the project names its own", async (t) => {
+test("a seat, pin or harness set in control.json shows control.json as its source, with --project and without, until the project names its own", async (t) => {
   const s = await testApi(t, {
     controlRoles: { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" }, secondReviewer: null },
-    config: { pins: { release, overrides: { claudeCode: "9.9.9" } }, harnessModel: "gpt-6-astra" },
+    config: { pins: { release, overrides: { claudeCode: "9.9.9" } }, harnessModel: "gpt-6-astra", harnesses: { "node-repl": nodeRepl } },
   });
   await seedApi(s);
   const reviewer = { role: "reviewer", agent: "claude-code", model: "claude-sonnet-5-5", effort: null, rule: null, source: "control.json" };
@@ -33,6 +37,7 @@ test("a seat or pin set in control.json shows control.json as its source, with -
     assert.deepEqual(shown.body.roles.slice(1), [reviewer, second], path);
     assert.deepEqual(shown.body.pins.find((p: { name: string }) => p.name === "claudeCode"), { name: "claudeCode", value: "9.9.9", source: "control.json" }, path);
     assert.deepEqual(shown.body.pins.find((p: { name: string }) => p.name === "pi"), { name: "pi", value: release.pi, source: "default" }, path);
+    assert.deepEqual(shown.body.harnesses.map((h: { id: string; source: string }) => [h.id, h.source]), [...harnessIds.map((id) => [id, "default"]), ["node-repl", "control.json"]], path);
   }
   assert.equal((await s.call("GET", "/v1/config?project=acme")).body.project, "acme");
 

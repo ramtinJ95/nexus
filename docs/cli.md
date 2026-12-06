@@ -247,7 +247,7 @@ interface SetupStored {
 }
 ```
 
-`ConfigView`, which `config show` prints with `--json`. Each role's seat is the one a start that names no builder resolves, so a start with `--claude` picks its reviewer by the other-family rule against a Claude builder. The pins are those of images/pylon/pins.json with control.json's `imagePins` over them. Every harness is a built-in definition, so each shows `default`:
+`ConfigView`, which `config show` prints with `--json`. Each role's seat is the one a start that names no builder resolves, so a start with `--claude` picks its reviewer by the other-family rule against a Claude builder. The pins are those of images/pylon/pins.json with control.json's `imagePins` over them. The built-in harnesses show `default`, and those control.json's `harnesses` adds show `control.json`:
 
 <!-- types: src/contract/config.ts ConfigSource ConfigSeat ConfigPin ConfigHarness ConfigView -->
 ```ts
