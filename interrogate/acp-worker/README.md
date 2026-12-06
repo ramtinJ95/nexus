@@ -309,10 +309,10 @@ POST oauth2.googleapis.com/token -> 200
     expires_in: 3599
 ```
 
-The binary holds three OAuth client IDs and three `GOCSPX-` client secrets. Their places in the binary do not pair them. The client ID comes from the sign-in link. The secret is the one the proxy saw `agy` send, the second of the three in `sort -u` order, which starts with `GOCSPX-K58F`. This page does not spell out the whole secret, so that a push does not trip a secret scanner. Get it from the binary:
+The binary holds three OAuth client IDs and three `GOCSPX-` client secrets. Their places in the binary do not pair them. The client ID comes from the sign-in link. The secret is the one the proxy saw `agy` send, the second of the three in byte order, which starts with `GOCSPX-K58F`. Plain `sort` orders by the locale, and under `en_US.UTF-8` another secret comes second, so the command sets `LC_ALL=C`. This page does not spell out the whole secret, so that a push does not trip a secret scanner. Get it from the binary:
 
 ```sh
-strings -n 8 ~/.local/bin/agy | grep -o -E 'GOCSPX-[A-Za-z0-9_-]{28}' | sort -u | sed -n 2p
+strings -n 8 ~/.local/bin/agy | grep -o -E 'GOCSPX-[A-Za-z0-9_-]{28}' | LC_ALL=C sort -u | sed -n 2p
 ```
 
 `node placeholder/refresh.mjs <client_id> <client_secret>` made one refresh by hand from this pylon, with the real file's refresh token:
