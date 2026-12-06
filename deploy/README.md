@@ -860,7 +860,7 @@ Landing a Nexus pull request deploys it, so the caller who asks for the landing 
 
 ### A Claude worker's shepherdr reviewer
 
-A Claude worker has a shepherdr `reviewer` check its diff before each pull request, as PYLON.md tells it. The reviewer is pi, so it runs only in a pylon whose project has the `chatgpt` login, as [pi's ChatGPT login in pylons](#pis-chatgpt-login-in-pylons) describes. Nobody signs in per thread. Without the login, Claude says the review was skipped and why. Your `reviewer` profile names `openai-codex/gpt-6-astra`, which the image installs as `openai/gpt-6-astra`, the provider that login signs in.
+A Claude worker has a shepherdr `reviewer` check its diff before each pull request when the install's `guideFile` tells it to in PYLON.md, as the operator's does. Without `guideFile`, PYLON.md asks for no review. The reviewer is pi, so it runs only in a pylon whose project has the `chatgpt` login, as [pi's ChatGPT login in pylons](#pis-chatgpt-login-in-pylons) describes. Nobody signs in per thread. Without the login, Claude says the review was skipped and why. Your `reviewer` profile names `openai-codex/gpt-6-astra`, which the image installs as `openai/gpt-6-astra`, the provider that login signs in.
 
 Once, after the change that ships shepherdr merges, on the Mac:
 
