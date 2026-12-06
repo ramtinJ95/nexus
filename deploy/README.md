@@ -14,8 +14,10 @@ On a Linux machine that boots with systemd, from a checkout of this repository:
 
 ```sh
 git clone https://github.com/ramtinJ95/nexus.git && cd nexus
-sudo deploy/install.sh --admit <your Mac's tailnet name> [--dotfiles <dotfiles git URL>]
+git checkout "$(git tag --merged origin/main --sort=-v:refname | grep -Ex 'v[0-9]+(\.[0-9]+)*' | head -n 1)" && sudo deploy/install.sh --admit <your Mac's tailnet name> [--dotfiles <dotfiles git URL>]
 ```
+
+The checkout command picks the newest release, the tag `nexus deploy latest` follows, as [Deploy a merged commit](#deploy-a-merged-commit) describes.
 
 This installs the control plane, a probe and the deployer on one machine, for you alone. For a shared install, name people instead of devices, as [A shared install](#a-shared-install) describes. On each further machine, install only a probe and the deployer, and name the control plane's machine and a join token minted there, as [Add a node](#add-a-node) describes:
 
@@ -294,11 +296,14 @@ Nodes in `control.json` stay as they are. At each start the control plane follow
 From an allowed Mac or other tailnet caller with CLI 0.13.0:
 
 ```sh
+nexus deploy latest --wait
 nexus deploy main --wait
 nexus deploy <full-40-character-commit> --json
 nexus release
 nexus release --json
 ```
+
+`latest` is resolved by the control plane to the commit of the newest release tag on the release branch, in the repository `releaseRepository` names. A release tag is `v` and numbers, such as `v1.10.0`. The newest is the highest version, compared number by number, so `v1.10.0` is newer than `v1.9.0`. A tag on a commit that is not on the release branch is no release, and neither is a tag such as `v1.1.0-rc.1`. An annotated tag resolves to the commit it tags. The control plane reads the tags with `git ls-remote` and fetches the branch's commits, without their files, to check each tag is on it. With no release tag on the branch it refuses the deploy, and the CLI exits 4 with `<repository> has no release tag on <branch>`. It never falls back to the branch's tip. So an install from a release moves from one tag to the next. After the deploy, move the Mac's CLI to the same release in its checkout with `git fetch origin && git checkout "$(git tag --merged origin/main --sort=-v:refname | grep -Ex 'v[0-9]+(\.[0-9]+)*' | head -n 1)" && deploy/mac/install`. The operator cuts a release by pushing a `v` tag on a commit of the release branch.
 
 `main` is resolved by the control plane to the current tip on GitHub of the release branch, `releaseBranch` in `control.json`, which is `main` unless `--release-branch` named another, in the repository `releaseRepository` names. The registry records the full commit, authenticated caller and request time. Each root deployer independently fetches the release branch its own `deployer.json` names, `main` by default, from the repository it names, and verifies the commit is an ancestor before building it. A requested unmerged commit is recorded but fails at the node without changing the running release. The dashboard's node list shows the desired release and each reported component.
 

@@ -8,7 +8,7 @@ import { pinsSchema } from "../protocol/images.ts";
 import { isImageId, type ImageId, type NodeName } from "../ids.ts";
 
 export const commitSchema = z.string().regex(fullCommit);
-export const deploySchema = z.strictObject({ commit: z.union([z.literal("main"), commitSchema]) });
+export const deploySchema = z.strictObject({ commit: z.union([z.enum(["main", "latest"]), commitSchema]) });
 export const reportSchema = z.strictObject({
   role: z.enum(["control", "probe"] satisfies Role[]), commit: commitSchema.nullable(), target: commitSchema.nullable(),
   state: z.enum(reportStates),

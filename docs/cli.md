@@ -128,7 +128,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `review --cancel <thread>` | `POST /v1/threads/<thread>/review/cancel` with `{}`. It takes no `--pr`, `--rounds`, `--land` or `--replace` | `Review` with `said`, ended `cancelled` |
 | `land <thread> [--waive]` | `POST /v1/threads/<thread>/land` with `{}`, or with `--waive` `{"head", "waive"?}` read from `GET /v1/threads/<thread>` | `Review` with `said`, moved back to its check. A `--waive` that answered the review's question prints the thread's `reviewView` from `GET /v1/threads/<thread>` |
 | `answer <question\|thread> [option]` | `GET /v1/questions/<question>`, or when that answers 404 `GET /v1/threads/<thread>` with `<thread>` as above. With an option, once the person typed `yes` on a terminal, `POST /v1/questions/<id>/answer` with `{"option": string}`, as [Questions](#questions) describes | Without an option, `Question[]`: the question, answered or not, or the thread's open questions. With one, the `Question` as stored |
-| `deploy <commit\|main> [--wait]` | `PUT /v1/release` with `{"commit": string}`, then `GET /v1/release` while waiting | `ReleaseView`, described below |
+| `deploy <commit\|main\|latest> [--wait]` | `PUT /v1/release` with `{"commit": string}`, then `GET /v1/release` while waiting | `ReleaseView`, described below |
 | `release` | `GET /v1/release` | `ReleaseView` |
 | `image build [--wait]` | `POST /v1/images/build` with `{}`, then `GET /v1/images` while waiting | `ImageOperation`, the build, or `ImagesView` with `--wait` |
 | `image rollout <image> [--wait]` | `POST /v1/images/rollout` with `{"image": string}`, then `GET /v1/images` while waiting | `ImageOperation`, the rollout, or `ImagesView` with `--wait` |
@@ -603,7 +603,7 @@ PR-watch feedback is forwarded only for GitHub `author_association` values `OWNE
 
 ## Deployments
 
-`deploy` accepts `main` or a full lower-case 40-character commit. The control plane resolves main, records the authenticated caller and time, and returns the same `ReleaseView` that `release` reads:
+`deploy` accepts `main`, `latest` or a full lower-case 40-character commit. The control plane resolves `latest` to the commit of the newest release tag on the release branch, a `v` tag such as `v1.10.0` compared number by number, as [the deploy guide](../deploy/README.md#deploy-a-merged-commit) describes, and refuses with exit code 4 when the branch has none. The control plane resolves main, records the authenticated caller and time, and returns the same `ReleaseView` that `release` reads:
 
 <!-- types: src/protocol/deploy.ts ReleaseView DesiredRelease ReleaseReport Role reportStates -->
 ```ts

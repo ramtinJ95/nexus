@@ -1,8 +1,12 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { NexusEvent } from "./events.ts";
 import type { Registry } from "./registry.ts";
 import type { ReleaseView } from "../protocol/deploy.ts";
 import { command } from "../deploy/install.ts";
 import { commitSchema } from "../contract/release-parse.ts";
+import { Refusal } from "./refusal.ts";
 
 type ReleasesRegistry = Pick<Registry, "releases" | "nodes">;
 
@@ -37,4 +41,40 @@ export async function resolveMain(branch: string, remote: string): Promise<strin
   const line = result.split("\n").map((l) => l.split(/\s+/)).find(([, name]) => name === ref);
   if (line === undefined) throw new Error(`${remote} has no branch ${branch}`);
   return commitSchema.parse(line[0]);
+}
+
+/** A release tag, `v` and numbers such as v1.10.0, and the `^{}` line `git ls-remote` adds for an annotated one. */
+const releaseTag = /^refs\/tags\/v(\d+(?:\.\d+)*)(\^\{\})?$/;
+
+function newestFirst(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (b[i] ?? 0) - (a[i] ?? 0);
+  return 0;
+}
+
+/** The commit of the newest release tag on `branch` of control.json's `releaseRepository`, which `nexus deploy latest` names. A tag off the branch is no release. */
+export async function resolveLatest(branch: string, remote: string): Promise<string> {
+  // An annotated tag's own line names the tag object, and its `^{}` line names the commit, which is the release.
+  const commits = new Map<string, string>();
+  for (const [object, ref] of (await command("git", ["ls-remote", remote, "refs/tags/v*"], "/tmp", 10_000)).split("\n").map((l) => l.split(/\s+/))) {
+    const match = releaseTag.exec(ref ?? "");
+    if (match !== null && (match[2] !== undefined || !commits.has(match[1]!))) commits.set(match[1]!, object!);
+  }
+  const tags = [...commits].map(([version, commit]) => ({ version: version.split(".").map(Number), commit })).sort((a, b) => newestFirst(a.version, b.version));
+  const dir = await mkdtemp(join(tmpdir(), "nexus-latest-"));
+  try {
+    const git = (...args: string[]) => command("git", args, dir, 15_000);
+    await git("init", "--quiet", "--bare");
+    await git("remote", "add", "origin", remote);
+    await git("fetch", "--quiet", "--no-tags", "--filter=tree:0", "origin", `+refs/heads/${branch}:refs/heads/${branch}`, "+refs/tags/v*:refs/tags/v*");
+    for (const { commit } of tags) {
+      const onBranch = await git("merge-base", "--is-ancestor", commit, `refs/heads/${branch}`).then(() => true, (error: { code?: unknown }) => {
+        if (error.code === 1) return false;
+        throw error;
+      });
+      if (onBranch) return commitSchema.parse(commit);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  throw new Refusal("missing", `${remote} has no release tag on ${branch}, a tag such as v1.0.0 on a commit of that branch`);
 }
