@@ -878,13 +878,13 @@ Once, after the change that ships shepherdr merges, on the Mac:
 	Leave `~/.pi/agent/shepherdr/.profiles-initialized` out. It is pi-shepherdr's own marker, and the image writes its own.
 2. Capture, deploy, build and roll out the image, as [Build the pylon image](#build-the-pylon-image) says. The dry run should list `shepherdr@claude-mods` among the Claude plugins and count the profiles in its `pi` line.
 
-`guideFile` in `/etc/nexus/control.json` names a Markdown file whose text takes the place of PYLON.md's built-in "Review before a pull request" section in every pylon, so the review instructions live with the install instead of in the release:
+`guideFile` in `/etc/nexus/control.json` names a Markdown file whose text every pylon's PYLON.md shows after its `## Logins` section, so instructions such as how to review a diff before a pull request live with the install instead of in the release:
 
 ```json
 "guideFile": "/etc/nexus/pylon-guide.md"
 ```
 
-The file replaces the whole section, heading included, so open it with its own `## ` heading. Without one, its text runs on inside PYLON.md's `## Logins` section. `nexus-control` reads the file on startup, so an edit to it needs a `nexus-control` restart, and it refuses to start when the file holds no text. Without `guideFile`, PYLON.md keeps the built-in section for now. The key is one-way, because the control plane refuses a `control.json` key it does not know. Deploy a release that supports `guideFile` first, then add it and restart `nexus-control`. Remove it before a rollback to a release from before it, or `nexus-control` refuses to start.
+Open the file with its own `## ` heading. Without one, its text runs on inside PYLON.md's `## Logins` section. `nexus-control` reads the file on startup, so an edit to it needs a `nexus-control` restart, and it refuses to start when the file holds no text. An install without `guideFile` gets no such text, so its PYLON.md says nothing about reviewing a diff and names no reviewer tool. The key is one-way, because the control plane refuses a `control.json` key it does not know. Deploy a release that supports `guideFile` first, then add it and restart `nexus-control`. Remove it before a rollback to a release from before it, or `nexus-control` refuses to start.
 
 ## Git identity and editable projects
 

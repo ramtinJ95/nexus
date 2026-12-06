@@ -24,11 +24,14 @@ const section = (heading: string) => guide.split(`\n## ${heading}\n`)[1]!.split(
 const guideOf = (o: PylonOverlay) => renderOverlay(o).find((f) => f.path === "/home/user/.nexus/PYLON.md")!.content;
 const sectionOf = (o: PylonOverlay, heading: string) => guideOf(o).split(`\n## ${heading}\n`)[1]!.split("\n## ")[0]!;
 
-test("the guide's reviewer spawn names every field shepherdr requires for it", () => {
-  const review = section("Review before a pull request");
-  assert.match(review, /`agent_type: "reviewer"`/);
-  assert.match(review, /`label`/);
-  assert.match(review, /`base`/);
+test("without a guideFile, the guide has no review section and no empty heading where it was", () => {
+  for (const o of [overlay, { ...overlay, reviewsBuilders: true, secrets: [chatgptTokenGrant] }]) {
+    const md = guideOf(o);
+    const headings = md.split("\n").filter((line) => line.startsWith("## "));
+    assert.deepEqual(headings.slice(headings.indexOf("## Logins"), headings.indexOf("## Shell")), ["## Logins", ...o.reviewsBuilders ? ["## When the task needs no change"] : []]);
+    assert.doesNotMatch(md, /Review before a pull request|shepherdr|reviewer/);
+    assert.doesNotMatch(md, /\n\n\n/);
+  }
 });
 
 test("in a project that reviews its builders, the guide shows the no-change block under the thread's own token, which the nudger reads", () => {
@@ -71,7 +74,7 @@ test("an owner's boot tells the agent Codex runs on the owner's ChatGPT login an
   assert.ok(!logins.includes("pi is already signed in"));
 });
 
-test("the guide's Logins section says whether a pi agent can run on pi's openai provider, for each ChatGPT grant, and the review section does not", () => {
+test("the guide's Logins section says whether a pi agent can run on pi's openai provider, for each ChatGPT grant", () => {
   const variants: [PylonOverlay["secrets"], RegExp][] = [
     [[chatgptTokenGrant], /A pi agent you start runs on pi's `openai` provider, which is signed in here\./],
     [Object.values(ownerGrants), /pi is off on a shared install, so its `openai` provider is not signed in and a pi agent you start on it stops with `Provider is not configured: openai`\./],
@@ -82,11 +85,10 @@ test("the guide's Logins section says whether a pi agent can run on pi's openai 
     const logins = sectionOf(o, "Logins");
     assert.match(logins, paragraph);
     assert.match(logins, /say in your reply and in the pull request what was skipped and why, and go on with the work\./i);
-    assert.doesNotMatch(sectionOf(o, "Review before a pull request"), /openai|Provider is not configured/);
   }
 });
 
-test("guideFile's text takes the built-in review section's place, after Logins", () => {
+test("guideFile's text follows Logins", () => {
   const custom = { ...overlay, reviewsBuilders: true, guide: "## Pull requests\n\nHave the operator's reviewer check your diff before you open a pull request.\n" };
   const md = guideOf(custom);
   const headings = md.split("\n").filter((line) => line.startsWith("## "));
@@ -98,11 +100,4 @@ test("guideFile's text takes the built-in review section's place, after Logins",
 test("a guideFile that opens with an indented code block keeps its indentation", () => {
   const md = guideOf({ ...overlay, guide: "\n    npm run lint\n    npm test\n\n" });
   assert.match(md, /\n\n {4}npm run lint\n {4}npm test\n\n## Shell\n/);
-});
-
-test("a guideFile that holds the built-in review section renders the same PYLON.md as no guideFile", () => {
-  for (const o of [overlay, { ...overlay, reviewsBuilders: true, secrets: [chatgptTokenGrant] }]) {
-    const builtIn = `## Review before a pull request\n${sectionOf(o, "Review before a pull request")}`;
-    assert.equal(guideOf({ ...o, guide: builtIn }), guideOf(o));
-  }
 });
