@@ -194,14 +194,14 @@ test("claudeManagedSettingsFile replaces the repository's managed settings in th
 
 /**
  * Runs an install script as the Dockerfile's step does, with a PATH whose npm, mkdir, tar and ln only log their
- * arguments, and whose curl logs and writes `download` to the file it names. sha256sum is the real one.
+ * arguments, and whose curl logs and writes `download` to the file it names. sha256sum is the real one unless `fake` names it.
  */
-async function runInstall(t: import("node:test").TestContext, script: string, download = "") {
+async function runInstall(t: import("node:test").TestContext, script: string, download = "", fake: readonly string[] = []) {
   const root = await tempDir("nexus-harness-install-", t);
   const bin = join(root, "bin");
   await mkdir(bin);
   const log = join(root, "log");
-  for (const name of ["npm", "mkdir", "tar", "ln"]) await writeFile(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${log}\n`, { mode: 0o755 });
+  for (const name of ["npm", "mkdir", "tar", "ln", ...fake]) await writeFile(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${log}\n`, { mode: 0o755 });
   await writeFile(join(root, "download"), download);
   await writeFile(join(bin, "curl"), `#!/bin/sh\necho "curl $*" >> ${log}\ncp ${join(root, "download")} "$2"\n`, { mode: 0o755 });
   await writeFile(join(root, "install.sh"), script);
@@ -214,7 +214,7 @@ async function runInstall(t: import("node:test").TestContext, script: string, do
 
 test("the install step installs the Claude Code and pi that trunk's hand-written step did, at the pins, and Codex stays its own step", async (t) => {
   const recipe = await loadImageRecipe();
-  const install = await runInstall(t, recipe.files.find((f) => f.path === harnessInstallFile)!.content);
+  const install = await runInstall(t, recipe.files.find((f) => f.path === harnessInstallFile)!.content, "", ["sha256sum"]);
   // The step the Dockerfile held before the definitions, with the build args buildImage passed it.
   const trunk = install.run(
     ["-c", 'npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@earendil-works/pi-coding-agent@${PI_VERSION}"'],
@@ -225,7 +225,7 @@ test("the install step installs the Claude Code and pi that trunk's hand-written
   await writeFile(install.log, "");
   const step = install.run([install.script]);
   assert.equal(step.status, 0);
-  assert.deepEqual(await step.log, [trunkInstall]);
+  assert.deepEqual((await step.log).filter((line) => line.startsWith("npm ")), [trunkInstall]);
   assert.equal(trunkInstall, `npm install --global @anthropic-ai/claude-code@${recipe.pins.claudeCode} @earendil-works/pi-coding-agent@${recipe.pins.pi}`);
   assert.deepEqual(harnesses.codex.install, { kind: "recipe", name: "codex" });
   assert.match(recipe.files.find((f) => f.path === "Dockerfile")!.content, /^ARG CODEX_VERSION$/m, "Codex keeps its hand-written step");
@@ -233,10 +233,10 @@ test("the install step installs the Claude Code and pi that trunk's hand-written
 
 test("an imagePins override of Claude Code reaches the install step", async (t) => {
   const recipe = await loadImageRecipe(pylonRecipeDir, recipePaths, { imagePins: imagePinsSchema.parse({ claudeCode: "9.9.9" }) });
-  const install = await runInstall(t, recipe.files.find((f) => f.path === harnessInstallFile)!.content);
+  const install = await runInstall(t, recipe.files.find((f) => f.path === harnessInstallFile)!.content, "", ["sha256sum"]);
   const step = install.run([install.script]);
   assert.equal(step.status, 0);
-  assert.deepEqual(await step.log, [`npm install --global @anthropic-ai/claude-code@9.9.9 @earendil-works/pi-coding-agent@${recipe.pins.pi}`]);
+  assert.deepEqual((await step.log).filter((line) => line.startsWith("npm ")), [`npm install --global @anthropic-ai/claude-code@9.9.9 @earendil-works/pi-coding-agent@${recipe.pins.pi}`]);
 });
 
 const definition = (install: HarnessDefinition["install"]): HarnessDefinition =>

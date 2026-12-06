@@ -3,7 +3,7 @@
  * starts each from its launcher (probe/guest/launchers.ts), which holds the behaviour that cannot be data, such as a
  * seed or a sign-in script, keyed by the same IDs. It loads no zod, so the CLI can name the harnesses.
  */
-import { chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
+import { antigravityTokenGrant, chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
 import type { BuildPins } from "./images.ts";
 
 /** How a terminal session of a harness starts and resumes. */
@@ -128,6 +128,22 @@ export const harnesses = {
     shared: true,
     install: { kind: "recipe", name: "codex" },
   },
+  // agy 1.5.25, as spike W0 measured it (interrogate/acp-worker/README.md). Its archive holds one binary, antigravity, and
+  // its command line names no conversation, so a session comes back fresh.
+  antigravity: {
+    label: "Antigravity", menu: { text: "New Antigravity", place: 4 }, activity: "herdr",
+    signIn: { grants: [antigravityTokenGrant], held: true },
+    session: { command: "antigravity", flags: [], oneTerminal: false, prompt: false },
+    setup: { files: [] },
+    shared: false,
+    install: {
+      kind: "archive",
+      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz",
+      sha256: "1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210",
+      bin: "antigravity",
+    },
+    worker: { driver: "acp", argv: ["antigravity", "acp"] },
+  },
   shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, setup: { files: [] }, shared: true, install: { kind: "none" } },
 } as const satisfies Record<string, HarnessDefinition>;
 
@@ -135,8 +151,8 @@ export type SessionHarness = keyof typeof harnesses;
 export const harnessIds: readonly [SessionHarness, ...SessionHarness[]] = Object.keys(harnesses) as [SessionHarness, ...SessionHarness[]];
 
 /** The project logins that sign a harness in, in the order of the harnesses. */
-export type HarnessLogin = NonNullable<(typeof harnesses)[SessionHarness]["signIn"]>["login"];
-export const harnessLogins: readonly [HarnessLogin, ...HarnessLogin[]] = [...new Set(harnessIds.flatMap((h) => harnesses[h].signIn?.login ?? []))] as [HarnessLogin, ...HarnessLogin[]];
+export type HarnessLogin = Extract<(typeof harnesses)[SessionHarness]["signIn"], { login: string }>["login"];
+export const harnessLogins: readonly [HarnessLogin, ...HarnessLogin[]] = [...new Set(Object.values<HarnessDefinition>(harnesses).flatMap(({ signIn }) => signIn?.login ?? []))] as [HarnessLogin, ...HarnessLogin[]];
 
 /** The open-session fields a harness takes. One with no session resumes nothing, and one with no model flag takes no model. */
 export const takesOf = ({ session }: HarnessDefinition) =>
