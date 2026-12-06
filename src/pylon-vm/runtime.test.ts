@@ -8,7 +8,7 @@ import { fakeVm, type WritePhase } from "./fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
-import { holdsResume, hooksThenSetup, loadKvm, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk } from "./runtime.ts";
+import { holdsResume, hooksThenSetup, loadKvm, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk, vmMemory } from "./runtime.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { GuestProcesses } from "./processes.ts";
 import { tempDir } from "../test-support/kit.ts";
@@ -522,6 +522,13 @@ test("sandboxOptionsFor omits QEMU-only flags for krun and enables quiet fast bo
 		append: "console=ttyAMA0 quiet loglevel=3 rcupdate.rcu_expedited=1 initramfs_async=1",
 		debug: ["protocol"],
 	});
+});
+
+test("vmMemory never hands QEMU exactly 2048 MiB, and gives every other size in whole GiB", () => {
+	assert.equal(vmMemory(2), "2047M");
+	assert.equal(vmMemory(1), "1G");
+	assert.equal(vmMemory(3), "3G");
+	assert.equal(vmMemory(16), "16G");
 });
 
 test("qcow2VirtualSizeBytes and rootfsOptionsFor skip redundant resize when resumed disk already meets diskGiB", async (t) => {
