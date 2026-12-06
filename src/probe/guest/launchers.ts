@@ -84,24 +84,45 @@ const piChatgptLogin = [
 
 /**
  * Writes agy's token file with the Antigravity login's placeholder as its access token, which the host swaps for the real
- * token toward the grant's hosts only. With no refresh token and an expiry in 2100, agy never refreshes the file.
+ * token toward the grant's hosts only. With no refresh token and an expiry in 2100, agy never refreshes the file. It then
+ * adds the checkout, its first argument, to trustedWorkspaces in ~/.gemini/antigravity-cli/settings.json, keeping the
+ * file's other keys, so an agy that starts there asks nothing first.
  */
-export const agyLogin = `python3 -S -c ${q([
+export const agyLoginScript = [
   "import json,os,sys",
   `a=os.environ.get(${JSON.stringify(antigravityTokenGrant.name)})`,
   "if not a:",
   ` print(${JSON.stringify(`agy: ${antigravityTokenGrant.name} is not set, so ~/.gemini/antigravity-cli/antigravity-oauth-token is left as it is`)})`,
   " sys.exit(1)",
   "d=os.path.join(os.environ['HOME'],'.gemini','antigravity-cli')",
-  "f=os.path.join(d,'antigravity-oauth-token')",
-  "os.makedirs(d,mode=0o700,exist_ok=True)",
-  "tmp=f+'.nexus-tmp'",
-  "fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)",
-  "with os.fdopen(fd,'w',encoding='utf-8') as fh: json.dump({'token':{'access_token':a,'token_type':'Bearer','expiry':'2100-01-01T00:00:00Z'},'auth_method':'consumer'},fh)",
-  "os.chmod(tmp,0o600)",
-  "os.replace(tmp,f)",
+  "def put(f,v):",
+  " os.makedirs(d,mode=0o700,exist_ok=True)",
+  " tmp=f+'.nexus-tmp'",
+  " fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)",
+  " with os.fdopen(fd,'w',encoding='utf-8') as fh: json.dump(v,fh)",
+  " os.chmod(tmp,0o600)",
+  " os.replace(tmp,f)",
+  "put(os.path.join(d,'antigravity-oauth-token'),{'token':{'access_token':a,'token_type':'Bearer','expiry':'2100-01-01T00:00:00Z'},'auth_method':'consumer'})",
   `print("agy: signed in to Google through ${antigravityTokenGrant.name}")`,
-].join("\n"))}`;
+  "c=os.path.realpath(sys.argv[1])",
+  "if c==os.path.dirname(c) or c==os.path.realpath(os.environ['HOME']):",
+  ` print("agy: refusing to trust root or HOME")`,
+  " sys.exit(1)",
+  "f=os.path.join(d,'settings.json')",
+  "try:",
+  " with open(f,'r',encoding='utf-8') as fh: s=json.load(fh)",
+  "except FileNotFoundError: s={}",
+  "except Exception: s=None",
+  "w=s.get('trustedWorkspaces',[]) if isinstance(s,dict) else None",
+  "if not isinstance(w,list):",
+  " print('agy: ~/.gemini/antigravity-cli/settings.json is not a JSON object with a list of trustedWorkspaces, so it is left as it is')",
+  " sys.exit(1)",
+  "if c not in w:",
+  " s['trustedWorkspaces']=w+[c]",
+  " put(f,s)",
+  `print("agy: trusts the checkout")`,
+].join("\n");
+export const agyLogin = `python3 -S -c ${q(agyLoginScript)} ${q(checkoutDir)}`;
 
 /** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. */
 export const codexModel = defaultHarnessModel.modelId;
