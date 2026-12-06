@@ -5,7 +5,7 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, stat, utimes } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { promisify } from "node:util";
@@ -62,7 +62,13 @@ async function scratchEnv(top: string, scratch: string): Promise<NodeJS.ProcessE
   const [objects, index] = (await git(top, ["rev-parse", "--git-path", "objects", "--git-path", "index"])).split("\n").map((path) => resolve(top, path));
   await mkdir(join(scratch, "objects"), { recursive: true });
   // A checkout with nothing staged yet has no index file, and git reads a missing one as empty.
-  await copyFile(index!, join(scratch, "index")).catch((err: NodeJS.ErrnoException) => { if (err.code !== "ENOENT") throw err; });
+  const copied = await stat(index!).then(async (was) => {
+    await copyFile(index!, join(scratch, "index"));
+    return was;
+  }, (err: NodeJS.ErrnoException) => { if (err.code !== "ENOENT") throw err; return null; });
+  // git compares by content each file changed no earlier than its index was written, since its size and times may
+  // not show the change. A copy written now would be newer than every file, so it keeps the index's own time.
+  if (copied !== null) await utimes(join(scratch, "index"), copied.atime, new Date(Math.floor(copied.mtimeMs / 1000) * 1000));
   return { ...process.env, GIT_INDEX_FILE: join(scratch, "index"), GIT_OBJECT_DIRECTORY: join(scratch, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: objects };
 }
 
