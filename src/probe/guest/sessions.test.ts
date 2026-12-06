@@ -1022,7 +1022,7 @@ test("Claude user state merges onboarding, trust, bypass acceptance and the auto
   await writeFile(join(home, "pylon.json"), JSON.stringify({ pylonId: "pylon-th-000000000001" }));
   await writeFile(join(home, "managed-settings.json"), JSON.stringify({ deniedModels: ["fable"] }));
   for (let i = 0; i < 2; i++) execFileSync("node", ["-e", seedClaudeState, checkout, join(home, "pylon.json"), join(home, "managed-settings.json")], { env: { ...process.env, HOME: home } });
-  assert.deepEqual(JSON.parse(await readFile(join(home, ".claude.json"), "utf8")), { ...original, hasCompletedOnboarding: true, lowerAutoWindowAnsweredBy: ["b".repeat(64), userID], lowerAutoWindowToldTo: [userID], projects: { ...original.projects, [checkout]: { allowedTools: ["Read"], hasTrustDialogAccepted: true } } });
+  assert.deepEqual(JSON.parse(await readFile(join(home, ".claude.json"), "utf8")), { ...original, hasCompletedOnboarding: true, lowerAutoWindowAskedOf: ["keep"], lowerAutoWindowAnsweredBy: ["b".repeat(64), "keep"], lowerAutoWindowToldTo: ["keep"], projects: { ...original.projects, [checkout]: { allowedTools: ["Read"], hasTrustDialogAccepted: true } } });
   assert.deepEqual(JSON.parse(await readFile(join(home, ".claude/settings.json"), "utf8")), { ...settings, attribution: { commit: "", pr: "", extra: "keep" }, skipDangerousModePermissionPrompt: true });
 });
 
@@ -1111,7 +1111,7 @@ test("Claude seeding remerges concurrent updates, preserves modes and writes not
   assert.deepEqual(state.mcpServers, { added: { command: "new-server" } });
   assert.equal(state.projects[checkout].hasTrustDialogAccepted, true);
   assert.match(state.userID, /^[0-9a-f]{64}$/);
-  assert.deepEqual([state.lowerAutoWindowAnsweredBy, state.lowerAutoWindowToldTo], [[state.userID], [state.userID]]);
+  assert.deepEqual([state.lowerAutoWindowAskedOf, state.lowerAutoWindowAnsweredBy, state.lowerAutoWindowToldTo], [[state.userID], [state.userID], [state.userID]]);
   assert.equal(fs.statSync(file).mode & 0o777, 0o640);
   run({ ...fs, writeFileSync: () => assert.fail("already seeded state must not write"), renameSync: () => assert.fail("already seeded state must not rename") });
   let writes = 0;
