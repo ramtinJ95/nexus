@@ -1405,6 +1405,24 @@ test("a project's seats set its reviewers' effort, and a seat that names none st
   assert.deepEqual(f.started.map((s) => [s.request.title.split(" ")[0], s.effort]), [["Review", "high"], ["Second", "xhigh"]]);
 });
 
+test("the first reviewer starts in a 2 GiB pylon, and the second in its project's size", async (t) => {
+  const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
+  const loop = f.loop();
+  await loop.start(f.builder, { land: "nLAPTOP" });
+  await loop.poll();
+  await loop.poll();
+  assert.deepEqual(f.started.map((s) => [s.request.title.split(" ")[0], s.request.resources]), [["Review", { memoryGiB: 2 }], ["Second", undefined]]);
+});
+
+test("a project sized under 2 GiB keeps its memory for its first reviewer", async (t) => {
+  const f = fixture(t);
+  f.registry.projects.editProject(f.registry.threads.thread(f.builder)!.project, (p) => ({ ...p, resources: { ...p.resources, memoryGiB: 1 } }));
+  const loop = f.loop();
+  await loop.start(f.builder, { land: "nLAPTOP" });
+  await loop.poll();
+  assert.deepEqual(f.started.map((s) => s.request.resources), [{ memoryGiB: 1 }]);
+});
+
 test("a review's reviewers start at the effort their seats name even when the project's Claude grant went away after the review began", async (t) => {
   const f = fixture(t, { secondReview: { always: true }, secrets: claudeToken });
   const loop = f.loop();
@@ -6760,7 +6778,7 @@ test("on a shared install a reviewer no node has room for is made beside its bui
   assert.equal(r.pylon.node, "rj-firebat", "the reviewer is made beside its builder");
   assert.equal(r.inLine(), true);
   assert.match(r.plan() ?? "",
-    new RegExp(`^rj-firebat has 16 of 16 GiB of memory committed, and the pylon needs 4 GiB, so it waits for memory, 4 GiB short\\. The room is held by ${r.login}'s ${r.builder.id}`));
+    new RegExp(`^rj-firebat has 16 of 16 GiB of memory committed, and the pylon needs 2 GiB, so it waits for memory, 2 GiB short\\. The room is held by ${r.login}'s ${r.builder.id}`));
   await r.after(31 * 60_000);
   const review = r.s.registry.reviews.review(r.builder.id)!;
   assert.deepEqual([review.phase.kind, review.reviewerStarted], ["reviewing", true], "its 30 minutes do not run while it waits in line");
