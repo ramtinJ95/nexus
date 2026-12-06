@@ -268,6 +268,7 @@ const slots = {
     fresh: () => [],
     login: `node -e ${q(codexLogin)}`,
   },
+  antigravity: { resume: async () => ({ args: [], hasHistory: false }), fresh: () => [], login: agyLogin },
   shell: null,
 } satisfies { [H in SessionHarness]: SlotsOf<H> };
 
