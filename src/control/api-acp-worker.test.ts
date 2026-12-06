@@ -53,7 +53,8 @@ test("a start that names an ACP agent makes that agent's worker on its default m
     [{ agent: "fake-acp", message: "x", planning: true }, /agent starts its worker now, so it takes neither after nor planning/],
     [{ agent: "Fake ACP", message: "x" }, /expected a harness ID/],
     [{ agent: "fake-acp", message: "fix\tit" }, /^fake-acp's first prompt, with project acme's standing rules if it has any, cannot be sent: the message holds a tab/],
-    [{ agent: "fake-acp", message: "x".repeat(16_385) }, /^Claude prompt exceeds 16384 characters$/],
+    [{ agent: "fake-acp", message: "x".repeat(16_385) }, /expected string to have <=16384 characters\n  → at message$/],
+    [{ agent: "claude-code", message: "fix\0it" }, /a Claude prompt cannot hold a NUL character, which no command-line argument can\n  → at message$/],
   ];
   const threads = s.registry.threads.threads().length;
   for (const [body, why] of refusals) {

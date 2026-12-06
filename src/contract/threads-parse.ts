@@ -69,13 +69,17 @@ export const startFields = z.strictObject({
 });
 /**
  * `agent` is the harness of the thread's worker, one whose definition names a driver, and the worker's first prompt is
- * the message, which the thread starter takes as `claude`. A start without it is a Nexus agent thread or a Claude
- * worker, as `claude` says. Only the API takes it, so it is not among `startFields`, which give the CLI its flags.
+ * the message, which the thread starter takes as `claude`, so it is checked as `claude` is. A start without it is a
+ * Nexus agent thread or a Claude worker, as `claude` says. Only the API takes it, so it is not among `startFields`,
+ * which give the CLI its flags.
  */
-export const startSchema = briefSchema(startFields.extend({ agent: harnessIdSchema.optional() }), startRules).transform((b) => {
+export const startSchema = briefSchema(startFields.extend({ agent: harnessIdSchema.optional() }), startRules).transform((b, ctx) => {
   if (b.agent === undefined) return b;
   const { message, ...worker } = b;
-  return { ...worker, claude: message };
+  const claude = startFields.shape.claude.safeParse(message);
+  if (claude.success) return { ...worker, claude: claude.data };
+  for (const issue of claude.error.issues) ctx.addIssue({ code: "custom", path: ["message"], message: issue.message });
+  return z.NEVER;
 });
 
 export const seenSchema = z.strictObject({ lastReplyAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional() });
