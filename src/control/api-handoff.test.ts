@@ -1,0 +1,174 @@
+/**
+ * A handoff through the API: the start that makes a thread whose Claude worker waits, and the seed route that ends
+ * the wait. The pylon's script is stood in for here. src/cli/nexus-handoff.test.ts runs the real one end to end.
+ */
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { WebSocket } from "ws";
+import { seedPath } from "../contract/handoff.ts";
+import { processStream } from "../process-stream.ts";
+import { attachTo, node, observeNode, observeRunning, seedApi, testApi } from "../test-support/api-kit.ts";
+import type { Thread } from "./thread-store.ts";
+
+const commit = "c".repeat(40);
+const handoff = { from: { host: "laptop", path: "/work/acme" }, git: { head: "1".repeat(40), index: "2".repeat(40), worktree: "3".repeat(40) }, conversation: { harness: "claude-code" } };
+const start = { project: "acme", claude: "Then run the tests.", branch: "feature", commit, handoff, requestId: "handoff:one" };
+const hash = "ab".repeat(32);
+
+async function handedOff(t: TestContext) {
+  const s = await testApi(t);
+  await seedApi(s);
+  observeNode(s, node, { total: 64, committed: 0 });
+  const started = await s.call("POST", "/v1/threads", start);
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  const c = { ...s, thread: started.body as Thread };
+  return { ...c, running: () => observeRunning(c, {}) };
+}
+
+/** Sends `bytes` down the seed route and answers what came back and the exit it was told. */
+async function seed(port: number, thread: string, transcript: number, bytes: Buffer) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${seedPath(thread, transcript)}`, { perMessageDeflate: false });
+  await once(ws, "open");
+  const out: Buffer[] = [];
+  let exit: number | undefined;
+  ws.on("message", (data, binary) => { if (binary) out.push(Buffer.from(data as Buffer)); else exit = (JSON.parse(data.toString()) as { code: number }).code; });
+  ws.send(bytes, { binary: true });
+  ws.send('{"type":"eof"}');
+  await once(ws, "close");
+  return { exit, output: Buffer.concat(out).toString() };
+}
+
+test("a handoff start makes a thread whose Claude worker waits for its seed and takes no message, and a repeat of it answers the same thread", async (t) => {
+  const s = await handedOff(t);
+  const worker = (await s.call("GET", `/v1/threads/${s.thread.id}`)).body.claudeWorker;
+  assert.deepEqual({ state: worker.state, session: worker.session, handoff: worker.handoff }, { state: "seeding", session: null, handoff: { from: handoff.from } });
+  const stored = s.registry.threads.claudeWorker(s.thread.id)!;
+  assert.match(stored.handoff!.session, /^[0-9a-f-]{36}$/, "Nexus picks the session the conversation continues under");
+  assert.ok(stored.prompt.startsWith("This conversation was handed off to Nexus with `nexus handoff`. It began on laptop in /work/acme") && stored.prompt.endsWith("\n\nThen run the tests."));
+  assert.deepEqual(s.registry.threads.pylon(s.thread.pylonId)!.boot.repo, { kind: "clone", url: "git@example.com:acme.git", checkout: { branch: "feature", commit } }, "its pylon clones at the commit origin has");
+
+  const message = await s.call("POST", `/v1/threads/${s.thread.id}/messages`, { text: "are you there?", requestId: "msg:1" });
+  assert.equal(message.status, 409);
+  assert.equal(message.body.error, `thread ${s.thread.id} waits for its handoff from laptop:/work/acme, so its Claude session has not started and it takes no messages yet. \`nexus handoff\` there sends the checkout and the conversation, and run again it finishes a handoff that stopped halfway`);
+  assert.notEqual(message.body.retryable, true, "no retry of the message ends the wait");
+
+  const again = await s.call("POST", "/v1/threads", start);
+  assert.equal(again.status, 201);
+  assert.equal(again.body.id, s.thread.id);
+  assert.equal(s.registry.threads.claudeWorker(s.thread.id)!.handoff!.session, stored.handoff!.session);
+  const other = await s.call("POST", "/v1/threads", { ...start, claude: "Something else." });
+  assert.equal(other.status, 409);
+  assert.match(other.body.error, new RegExp(`request ID handoff:one started thread ${s.thread.id} with another body`));
+  assert.equal(s.registry.threads.threads().length, 1);
+});
+
+test("a handoff start is refused, with nothing started, for what a pylon could not continue", async (t) => {
+  const s = await testApi(t);
+  await seedApi(s);
+  const unreported = await s.call("POST", "/v1/threads", start);
+  assert.equal(unreported.status, 409);
+  assert.match(unreported.body.error, /probe has not reported yet, so whether it can continue a handed-off Claude session is unknown/);
+  observeNode(s, node, { total: 64, committed: 0 });
+
+  const refused = async (body: unknown, error: RegExp) => {
+    const r = await s.call("POST", "/v1/threads", body);
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.match(r.body.error, error);
+  };
+  await refused({ ...start, handoff: { ...handoff, conversation: { harness: "codex" } } }, /only a Claude Code session can be handed off/);
+  const { claude: _, ...noMessage } = start;
+  await refused({ ...noMessage, title: "No message" }, /handoff continues a Claude Code session now, so it needs claude/);
+  // The seed gives git the branch and the object IDs, so none may read as an option or a path.
+  await refused({ ...start, branch: "--upload-pack=evil" }, /handoff needs branch, the checkout's branch by its git name, and commit/);
+  await refused({ ...start, branch: "a..b" }, /handoff needs branch/);
+  await refused({ ...start, commit: "c0ffee" }, /handoff needs branch, .* and commit, the full ID of the commit the pylon clones at/);
+  await refused({ ...start, handoff: { ...handoff, git: { ...handoff.git, worktree: "HEAD" } } }, /expected a full git object ID, 40 hex digits/);
+  await refused({ ...start, handoff: { ...handoff, from: { host: "laptop", path: "work/acme" } } }, /expected an absolute path/);
+  await refused({ ...start, handoff: { ...handoff, script: "rm -rf /" } }, /handoff/);
+
+  const { importedHistory: __, ...older } = s.registry.nodes.node(node)!.observation!;
+  s.registry.threads.ingested(older, []);
+  const old = await s.call("POST", "/v1/threads", start);
+  assert.equal(old.status, 409);
+  assert.equal(old.body.code, "probe-too-old");
+  assert.match(old.body.error, /probe cannot continue a handed-off Claude session from its transcript, so it needs this release of Nexus on its probe/);
+  assert.deepEqual(s.registry.threads.threads(), []);
+});
+
+test("the seed route wakes a pylon that does not run and is refused until it does, and takes only a thread that waits for a seed", async (t) => {
+  const s = await handedOff(t);
+  s.probePipes(async () => assert.fail("no pipe opens to a pylon that does not run"));
+  const early = await attachTo(s.port, seedPath(s.thread.id, 5));
+  assert.ok("status" in early);
+  assert.deepEqual([early.status, early.body.code, early.body.retryable], [409, "not-running", true]);
+  assert.deepEqual(s.woken.slice(-1), [node], "asking wakes the pylon");
+  assert.ok(s.registry.threads.thread(s.thread.id)!.lastHumanActivityAt !== null, "as a person's request does");
+
+  for (const query of ["", "?transcript=0", "?transcript=-5", "?transcript=1e3", `?transcript=${2 ** 31}`]) {
+    const bad = await attachTo(s.port, `/v1/threads/${s.thread.id}/seed${query}`);
+    assert.ok("status" in bad);
+    assert.equal(bad.status, 400, query);
+    assert.match(bad.body.error, /transcript must be the size of the conversation's transcript in bytes/);
+  }
+  const page = await attachTo(s.port, seedPath(s.thread.id, 5), { origin: "https://evil.example" });
+  assert.ok("status" in page);
+  assert.equal(page.status, 403);
+
+  const plain = await s.call("POST", "/v1/threads", { project: "acme", claude: "fix it" });
+  const other = await attachTo(s.port, seedPath(plain.body.id, 5));
+  assert.ok("status" in other);
+  assert.equal(other.status, 409);
+  assert.equal(other.body.error, `thread ${plain.body.id} was not started by a handoff, so it takes no seed`);
+});
+
+test("a seed the pylon's script applied ends the wait at where its transcript ends, and one it did not leaves the thread waiting", async (t) => {
+  const s = await handedOff(t);
+  s.running();
+  const ran: (readonly string[])[] = [];
+  let script = "cat > /dev/null; echo 'fatal: early EOF'; echo 'nexus handoff: the pack of the checkout'\\''s objects did not come whole'; exit 65";
+  s.probePipes(async (argv) => {
+    ran.push(argv);
+    return processStream("sh", ["-c", script], () => {});
+  });
+  const waiting = () => s.registry.threads.claudeWorker(s.thread.id)!.state;
+  const { session } = s.registry.threads.claudeWorker(s.thread.id)!.handoff!;
+
+  const cut = await seed(s.port, s.thread.id, 5, Buffer.from("hello"));
+  assert.equal(cut.exit, 65);
+  assert.match(cut.output, /fatal: early EOF\nnexus handoff: the pack of the checkout's objects did not come whole/, "the client reads what the pylon said");
+  assert.equal(waiting(), "seeding");
+  // What the pylon is asked to run is the control plane's script, given the start's values as arguments of their own.
+  const [sh, c, text, name, ...args] = ran[0]!;
+  assert.deepEqual([sh, c, name], ["sh", "-c", "nexus-handoff"]);
+  assert.ok(text!.includes("git index-pack --stdin") && !text!.includes("feature") && !text!.includes(handoff.git.head), "the script holds no value a client gave");
+  assert.deepEqual(args, ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, `/home/user/.claude/projects/-home-user-workspace-repo/${session}.jsonl`, "5", "4096"]);
+
+  script = "cat > /dev/null; echo done";
+  const unsaid = await seed(s.port, s.thread.id, 5, Buffer.from("hello"));
+  assert.equal(unsaid.exit, 70, "a script that does not say what it seeded is not taken as a seed");
+  assert.equal(waiting(), "seeding");
+  assert.ok(s.logged.some((line) => line.includes("a seed the pylon applied was not recorded")), s.logged.join("\n"));
+  script = `cat > /dev/null; echo 'seeded 9 ${hash}'`;
+  assert.equal((await seed(s.port, s.thread.id, 5, Buffer.from("hello"))).exit, 70, "nor one that says another size than the route was asked for");
+  assert.equal(waiting(), "seeding");
+
+  script = `cat > /dev/null; echo 'seeded 5 ${hash}'`;
+  const woken = s.woken.length;
+  const applied = await seed(s.port, s.thread.id, 5, Buffer.from("hello"));
+  assert.equal(applied.exit, 0);
+  const worker = s.registry.threads.claudeWorker(s.thread.id)!;
+  assert.equal(worker.state, "pending", "the launch may go");
+  assert.deepEqual(worker.handoff!.seeded, { offset: 5, skipping: false, before: hash });
+  assert.ok(s.woken.length > woken, "and the node is woken for it");
+  assert.deepEqual(s.registry.threads.claudeTranscript(s.thread.id), { session, cursor: { offset: 5, skipping: false, before: hash }, dropped: 0, readAt: s.registry.threads.claudeTranscript(s.thread.id)!.readAt });
+  assert.deepEqual(s.registry.threads.claudeEntries(s.thread.id).map((e) => e.kind === "notice" ? e.text : e.kind), [
+    "This thread continues a Claude Code session from laptop:/work/acme. Its earlier turns are in the session's own history and are not shown or counted here.",
+  ]);
+
+  const second = await attachTo(s.port, seedPath(s.thread.id, 5));
+  assert.ok("status" in second);
+  assert.equal(second.status, 409);
+  assert.equal(second.body.error, `thread ${s.thread.id} has its handoff's seed already, and a second would overwrite what its session did since`);
+  assert.equal(ran.length, 4);
+});

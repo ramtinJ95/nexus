@@ -31,7 +31,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { NodeName, TailnetNodeId, ThreadId } from "../../ids.ts";
 import { probeError, type ProbeError } from "../../protocol/http.ts";
-import { runsSealed } from "../locator.ts";
+import { runningNode, runsSealed } from "../locator.ts";
+import { applyArgv, recordSeed, seedPipe } from "../handoff.ts";
+import { maxTranscriptBytes, seedRoute } from "../../contract/handoff.ts";
+import type { ByteStream } from "../../protocol/streams.ts";
 import type { NodeHealth, ProbeClient } from "../../protocol/client.ts";
 import type { TailnetCaller, TailnetIdentity, WhoisCaller, WhoisNode } from "../../node-base/tailscaled.ts";
 import { joinNode, joinRequestSchema } from "../join.ts";
@@ -420,8 +423,42 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     return { t, pylon, probe, line };
   }
 
+  /** The threads whose seed's script runs in their pylon now, where a second beside it would write the same files. */
+  const seeding = new Set<ThreadId>();
+
+  /**
+   * GET /v1/threads/<thread>/seed?transcript=N as a WebSocket: the seed of a handoff (control/handoff.ts), on the exec
+   * route's pipe. Only a thread a handoff started takes one, and only until one is applied, since a seed over a
+   * session that has started would overwrite its work. The owner's asking wakes the pylon, as a message does, and is
+   * refused until it runs.
+   */
+  function seedable(id: string, query: URLSearchParams, caller: TailnetNodeId) {
+    if (stopping) throw new Refusal("unavailable", "the control plane is stopping");
+    const given = query.get("transcript") ?? "";
+    const transcript = /^[1-9]\d{0,14}$/.test(given) ? Number(given) : 0;
+    if (transcript === 0 || transcript > maxTranscriptBytes) throw new Refusal("invalid", `transcript must be the size of the conversation's transcript in bytes, from 1 to ${maxTranscriptBytes}`);
+    const t = thread(id);
+    guard(t, { status: "active" });
+    const worker = registry.threads.claudeWorker(t.id);
+    const handoff = worker?.handoff;
+    if (worker === undefined || handoff === undefined) throw new Refusal("conflict", `thread ${t.id} was not started by a handoff, so it takes no seed`);
+    if (worker.state !== "seeding") throw new Refusal("conflict", `thread ${t.id} has its handoff's seed already, and a second would overwrite what its session did since`);
+    if (seeding.has(t.id)) throw new Refusal("conflict", `another seed of thread ${t.id} runs in its pylon now. Hand off again once it has ended`);
+    const pylon = registry.threads.pylon(t.pylonId)!;
+    const probe = probes.get(pylon.node);
+    if (probe === undefined) throw new Refusal("unavailable", `no probe is configured for ${pylon.node}`);
+    if (execs.size >= maxExecs) throw new Refusal("unavailable", `${maxExecs} execs are open, the most this control plane serves at once`);
+    if ([...execs].filter((e) => e.caller === caller).length >= maxExecsPerCaller) throw new Refusal("unavailable", `${maxExecsPerCaller} execs of ${caller} are open, the most one caller holds at once`);
+    registry.threads.recordActivity(t.id, { human: Date.now() });
+    wake(pylon.node);
+    if (runningNode(registry, pylon.pylonId, "work") === null) throw new Refusal("conflict", `pylon ${pylon.pylonId} is not running yet. This request wakes it, so ask again once it runs`, "not-running");
+    const branch = pylon.boot.repo.kind === "clone" ? pylon.boot.repo.checkout.branch : pylon.boot.repo.branch;
+    return { t, pylon, probe, argv: applyArgv(handoff, branch, transcript), record: (output: string) => recordSeed(registry, t.id, handoff, transcript, output) };
+  }
+
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     if (execRoute.test(pathOf(req.url) ?? "")) return await upgradeExec(req, socket, head);
+    if (seedRoute.test(pathOf(req.url) ?? "")) return await upgradeSeed(req, socket, head);
     const { caller, identity, roles } = await admitted(req, attach);
     const id = attachRoute.exec(pathOf(req.url)!)![1]!;
     enforce(attach, { caller, identity, roles }, id);
@@ -458,11 +495,38 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     const foreign = foreignSite(req);
     if (foreign !== null) throw new Refusal("forbidden", `the exec route does not answer pages from ${foreign}`);
     const { t, pylon, probe, line } = execable(id, new URL(req.url ?? "/", "http://nexus").searchParams, caller);
+    await servePipe(req, socket, head, t.id, caller, () => probe.stream(pylon.pylonId, ["sh", "-c", line]));
+  }
+
+  async function upgradeSeed(req: IncomingMessage, socket: Duplex, head: Buffer) {
+    const { caller, identity, roles } = await admitted(req, seed);
+    const id = seedRoute.exec(pathOf(req.url)!)![1]!;
+    enforce(seed, { caller, identity, roles }, id);
+    const foreign = foreignSite(req);
+    if (foreign !== null) throw new Refusal("forbidden", `the seed route does not answer pages from ${foreign}`);
+    const { t, pylon, probe, argv, record } = seedable(id, new URL(req.url ?? "/", "http://nexus").searchParams, caller);
+    seeding.add(t.id);
+    try {
+      await servePipe(req, socket, head, t.id, caller, async () => seedPipe(await probe.stream(pylon.pylonId, argv), (output) => {
+        record(output);
+        wake(pylon.node);
+      }, (message) => options.log(`${pylon.pylonId}: ${message}`)));
+    } catch (err) {
+      // The probe refuses a pylon that stopped since its node last reported it running.
+      if ((err as Partial<ProbeError>).code === "not-running") throw new Refusal("conflict", `pylon ${pylon.pylonId} is not running yet. This request wakes it, so ask again once it runs`, "not-running");
+      throw err;
+    } finally {
+      seeding.delete(t.id);
+    }
+  }
+
+  /** Serves the pipe `opened` gives over the request's WebSocket, as control/exec.ts does, in one of the execs' places. */
+  async function servePipe(req: IncomingMessage, socket: Duplex, head: Buffer, thread: ThreadId, caller: TailnetNodeId, opened: () => Promise<ByteStream>) {
     const stop = new AbortController();
-    const handle = { thread: t.id, caller, end: () => stop.abort("deleted" satisfies Ending) };
+    const handle = { thread, caller, end: () => stop.abort("deleted" satisfies Ending) };
     execs.add(handle);
     try {
-      const stream = await probe.stream(pylon.pylonId, ["sh", "-c", line]);
+      const stream = await opened();
       if (socket.destroyed || stop.signal.aborted) return stream.abort();
       const ws = await new Promise<WebSocket | null>((resolve) => {
         socket.once("close", () => resolve(null));
@@ -481,8 +545,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   function makeServer(certificate?: Certificate) {
     const serverOptions = {
       keepAliveTimeout: apiKeepAliveMs,
-      // Only a WebSocket to the attach or exec route upgrades. Any other request is handled as one, Upgrade header or not.
-      shouldUpgradeCallback: (req: IncomingMessage) => req.headers.upgrade?.toLowerCase() === "websocket" && [attachRoute, execRoute].some((route) => route.test(pathOf(req.url) ?? "")),
+      // Only a WebSocket to the attach, exec or seed route upgrades. Any other request is handled as one, Upgrade header or not.
+      shouldUpgradeCallback: (req: IncomingMessage) => req.headers.upgrade?.toLowerCase() === "websocket" && [attachRoute, execRoute, seedRoute].some((route) => route.test(pathOf(req.url) ?? "")),
     };
     const server = certificate ? createHttpsServer({ ...serverOptions, ...certificate }) : createServer(serverOptions);
     server.on("request", (req, res) => {
@@ -575,6 +639,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
 
 const attach = { role: "owner", action: "attach to a thread's pylon" } satisfies Policy;
 const exec = { role: "owner", action: "run a command in a thread's pylon" } satisfies Policy;
+const seed = { role: "owner", action: "seed a thread's handoff" } satisfies Policy;
 const execRoute = /^\/v1\/threads\/([^/]+)\/exec$/;
 export const maxExecs = 64;
 export const maxExecsPerCaller = 32;
