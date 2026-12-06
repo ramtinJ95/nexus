@@ -134,6 +134,13 @@ test("a queued start of agent default keeps the builder seat's agent, and its th
   assert.equal(queued.status, 201, JSON.stringify(queued.body));
   const id = queued.body.id as ThreadId;
   assert.deepEqual([s.registry.queue.queuedThread(id)!.request.agent, s.registry.queue.queuedThread(id)!.request.model], ["fake-acp", "m-1"], "resolved when it is queued");
+  const queuedCount = s.registry.queue.queuedThreads().length;
+  for (const agent of ["nosuch", "pi"]) {
+    const refused = await s.call("POST", "/v1/threads", { project: "acme", agent, message: "work", after: [builder.body.id] });
+    assert.equal(refused.status, 400, `a queued start whose agent cannot be a worker is refused when it is queued: ${agent}`);
+    assert.match(refused.body.error, /^agent: /);
+  }
+  assert.equal(s.registry.queue.queuedThreads().length, queuedCount, "and records nothing");
   assert.equal((await s.call("POST", `/v1/threads/${id}/start`)).status, 201);
   assert.deepEqual(s.registry.threads.claudeWorker(id), { harness: "fake-acp", model: "m-1", prompt: "fix the bug", state: "pending", session: null });
 });

@@ -11,6 +11,13 @@ import type { ProjectId, ThreadId } from "../ids.ts";
 import type { ThreadStatus } from "./reconcile.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 
+/**
+ * The model a worker builder runs when it named none and Nexus knows no default of its harness's. No reviewer can be
+ * shown to run another, so its landing holds as the builder's own model would.
+ */
+export const unknownModel = (harness: HarnessId) => `${harness}'s default model`;
+export const isUnknownModel = (model: string) => /^[a-z][a-z0-9-]*'s default model$/.test(model);
+
 /** The most rounds a review runs, and how many it runs unless asked for fewer. */
 export const maxRounds = 5;
 export const humanLabel = "needs human review";

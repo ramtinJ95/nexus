@@ -15,7 +15,7 @@ import type { ChangedFile, PrSnapshot } from "./github.ts";
 import type { SecondReview } from "./project.ts";
 import { holdRule, personOnly, remedyOf, waivable, type Hold, type HoldCode } from "./holds.ts";
 import { reservedNames, type ReservedCase } from "../contract/reserved.ts";
-import { answered, blocks, changedPaths, descriptionDigest, findingsOf, seatsFor, unapprovedSeat, type Change, type Review, type Round } from "./review-model.ts";
+import { answered, blocks, changedPaths, descriptionDigest, findingsOf, isUnknownModel, seatsFor, unapprovedSeat, type Change, type Review, type Round } from "./review-model.ts";
 
 /** What the approved head alone decides its holds from: the review's record and the PR's files at that head. */
 interface HeadFacts {
@@ -65,7 +65,8 @@ const reservedPaths: readonly { case: ReservedCase; matches(path: string, patch:
 
 const hold = (code: HoldCode, text: string): Hold => ({ code, text });
 
-const sameModel = (review: Review): Hold[] => review.models.reviewer === review.models.builder ? [hold("same-model", `The reviewer ran the builder's own model, ${review.models.builder}.`)] : [];
+const sameModel = (review: Review): Hold[] => review.models.reviewer === review.models.builder ? [hold("same-model", `The reviewer ran the builder's own model, ${review.models.builder}.`)]
+  : isUnknownModel(review.models.builder) ? [hold("same-model", `The builder ran ${review.models.builder}, which Nexus does not know, so the reviewer may have run the same model.`)] : [];
 
 /**
  * The holds the review's record alone decides: they hold every landing of its approved head, whatever GitHub says. A

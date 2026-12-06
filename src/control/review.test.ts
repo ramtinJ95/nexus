@@ -70,7 +70,7 @@ const tempDb = () => join(registries, `${randomUUID()}.db`);
 const previous = "p".repeat(40);
 
 /** `agentState` replaces the fake that reads replies and model failures from the fixture's maps. */
-function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; harnesses?: HarnessDefinitions; builderHarness?: HarnessId; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
+function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; harnesses?: HarnessDefinitions; builderHarness?: HarnessId; builderModel?: string | null; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
   const registry = openRegistry(options.path ?? ":memory:", undefined, undefined, options.roles);
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   const repo = options.repo ?? "ramtinJ95/nexus";
@@ -84,7 +84,7 @@ function fixture(t: import("node:test").TestContext, options: { path?: string; r
     if (registry.threads.thread(id as ThreadId) !== undefined) return id as ThreadId;
     const thread = testThread({ id: id as ThreadId, title: id, project: project.id, conversationId: claude || bare ? null : "1", startedBy, createdAt: 1, lastHumanActivityAt: 1 });
     const pylon = testPylon(thread, { node, boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "feature", commit: "origin/feature" } }, dotfiles: { repo: project.repoUrl, ref: "main" } }, liveHash: "hash" });
-    registry.threads.createThread(thread, pylon, claude ? { claude: { prompt: "fix it", model: "claude-opus-5-5", harness } } : {});
+    registry.threads.createThread(thread, pylon, claude ? { claude: { prompt: "fix it", model: harness !== undefined && options.builderModel === null ? undefined : options.builderModel ?? "claude-opus-5-5", harness } } : {});
     return thread.id;
   }
   const builder = add("th-builder", options.claudeBuilder ?? true, "test", false, options.builderHarness);
@@ -6427,6 +6427,17 @@ test("other-family reviews a worker builder by its definition's model family, an
   }
   const g = fixture(t, { harnesses: fakeHarnesses, builderHarness: "fake-acp", secrets: claudeToken });
   await assert.rejects(g.loop().start(g.builder, { land: null }), /the builder's agent, fake-acp, names no model family/);
+});
+
+test("a worker builder on its agent's default model, which Nexus does not know, holds its landing as its own model would", async (t) => {
+  const f = fixture(t, { harnesses: fakeHarnesses, builderHarness: "as-claude", builderModel: null });
+  const loop = await reviewing(f, { land: "nLAPTOP" });
+  assert.deepEqual([f.review().reviewerKind, f.review().models], ["harness", { builder: "as-claude's default model", reviewer: "gpt-6-astra" }]);
+  f.reply(f.review().reviewer, verdict(f.review(), {}));
+  await loop.poll();
+  assert.deepEqual(f.merges, []);
+  const phase = f.review().phase;
+  assert.deepEqual(phase.kind === "needs-person" && phase.holds.map((h) => [h.code, h.text]), [["same-model", "The builder ran as-claude's default model, which Nexus does not know, so the reviewer may have run the same model."]]);
 });
 
 test("an install whose seats name no second reviewer starts none for a project that asks for one", async (t) => {
