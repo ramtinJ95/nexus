@@ -211,7 +211,7 @@ check_prerequisites() {
   fi
   if ! in_service_path git; then
     case $manager in
-      apt) packages="sudo apt-get install -y git" ;;
+      apt) packages="sudo apt-get update && sudo apt-get install -y git" ;;
       dnf) packages="sudo dnf install -y git" ;;
       *) packages="Install git so that it is in $service_path." ;;
     esac

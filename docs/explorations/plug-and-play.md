@@ -2,7 +2,7 @@
 
 This page plans how Nexus becomes a product that another person installs and runs with their own agents. It covers three things. The operator's own choices become configuration. A new agent, such as the Antigravity CLI on Gemini 4 Neon, is added as a definition and can be a thread's worker. A stranger reaches a first reply from a tagged release.
 
-Written on 2026-12-05 against Nexus at `3c30b165`. It is a plan of 36 pull requests in landing order, each with its own check. On 2026-12-06, 35 of them are landed, and I5 is open.
+Written on 2026-12-05 against Nexus at `3c30b165`. It is a plan of 36 pull requests in landing order, each with its own check. On 2026-12-06, 35 of them are landed. The owner skipped I5 on 2026-12-06, and it was not run, so the plan ends at 35 of 36.
 
 Three reviewers attacked the first draft the same day and ran probes against the code and against `agy`. They found 16 faults. This version folds in all 16, and [Interrogation on 2026-12-05](#interrogation-on-2026-12-05) says where each one landed.
 
@@ -271,7 +271,7 @@ Each line is a check that can fail.
 - **Worker.** On a VM host, an Antigravity builder on a Neon model that is not its account's default opens a pull request, and a Claude reviewer reaches a verdict on it. Then the two swap seats.
   - Status on 2026-12-06: shown on the real install in `docs/verification/plug-and-play/W9.md`, both ways, on `gemini-4-neon-xhigh`. No line from Google's side names the model.
 - **Install.** A fresh Debian 12 machine and a client reach a first reply from a tagged release, with a Claude credential only. Every command typed is in the quickstart or was printed by the installer.
-  - Status on 2026-12-06: not shown. I5 is in progress on a Debian 12 VM with nested KVM, and not done.
+  - Status on 2026-12-06: not shown, and this plan will not show it. The owner skipped I5 on 2026-12-06, and it was not run.
 
 ## Landing order and dependencies
 
@@ -467,7 +467,7 @@ Landed as #863 (3997a436).
 - [x] Result: a new install can start a worker on any model its Claude Code offers. The operator's install is unchanged.
 - [x] Unit: `node --test src/image/`, and the start's test from R3 with no file set.
 - [ ] Live: build node. Build and roll out an image with no `claudeManagedSettingsFile`. A start with `--model` set to a model the old file refused is accepted, and Claude Code in the pylon runs on it.
-  - Owed: the whole box, on an install without `claudeManagedSettingsFile`. I5 carries it.
+  - Owed: the whole box, on an install without `claudeManagedSettingsFile`. Not run, since the owner skipped I5.
 - [x] Perf: none.
 - [x] The change is under `images/`, so it holds for the person and needs an image build and rollout.
 
@@ -830,9 +830,12 @@ Landed as #881 (5c2aef26).
 - [x] Result: the run's commands and output, kept where the review can read them.
 - [x] Unit: none.
 - [x] Live: VM host, in a scratch project. An Antigravity builder opens a pull request and a Claude reviewer reaches a verdict. Then a Claude builder, and an Antigravity reviewer. The Antigravity worker runs on a model that is not its account's default, such as `gemini-4-neon-xhigh`, so a model that was never set cannot pass. It passes when both reviews reach a verdict, the run's record shows that model for the Antigravity worker's turns, and `nexus show` counts its tokens.
-- [ ] Perf: the time from start to the first turn's end, for each worker. Record both. It fails when Antigravity takes more than twice Claude's time.
-  - Owed: Antigravity within twice Claude's time in the reviewer seat. It failed again like for like: 3.56 times, a mean of 104.0 s against a median of 29.2 s.
-  - Ran: `docs/verification/plug-and-play/W9.md` (3.64 times on unequal work), and the like-for-like rerun in a #881 comment.
+- [x] Perf: the time from start to the first turn's end, for each worker. Record both. It fails when Antigravity takes more than twice Claude's time.
+  - Passed: the builder seat, 1.90 times, with Antigravity at `xhigh`.
+  - Passed: the same prompt, 0.92 times, with Antigravity at `xhigh`.
+  - Passed: the reviewer seat, 1.36 times, with Antigravity at `high`, like for like on one pull request: a median of 53.5 s against a mean of 39.3 s.
+  - Failed at `xhigh`: the reviewer seat took 3.56 times like for like. The owner's rule keeps a reviewer at `high` at most. Nothing in the product refuses a reviewer above `high`: `roles.reviewer.effort` takes `xhigh` and `max`, and an Antigravity model carries its effort in its name.
+  - Ran: `docs/verification/plug-and-play/W9.md` (3.64 times on unequal work), and the like-for-like reruns at `xhigh` and at `high` in two #881 comments.
 
 ## Phase I: an install for strangers
 
@@ -848,7 +851,7 @@ Landed as #836 (e89c354b).
 - [x] Result: a fork deploys from itself.
 - [x] Unit: `resolveMain` against a local bare repository.
 - [ ] Live: the fresh-install rig, from a fork's URL. `nexus deploy main` resolves the fork's tip.
-  - Owed: the whole box, from a fork's URL on the fresh-install rig. I5 carries it.
+  - Owed: the whole box, from a fork's URL on the fresh-install rig. Not run, since the owner skipped I5.
 - [x] Perf: none.
 
 ### I2: tags, and `nexus deploy latest`
@@ -877,7 +880,7 @@ Landed as #880 (807f9fad).
 - [x] Result: a person with a Claude credential only gets a working install.
 - [x] Unit: the control plane's start with no credentials file, and the refusals of each feature that needs the Nexus agent.
 - [ ] Live: the fresh-install rig with a Claude token only. `nexus start --project hello --message "Say hello"` starts a Claude worker.
-  - Owed: the whole box, on the fresh-install rig with a Claude token only. I5 carries it.
+  - Owed: the whole box, on the fresh-install rig with a Claude token only. Not run, since the owner skipped I5.
 - [x] Perf: none.
 
 ### I4: first-run fixes
@@ -890,15 +893,19 @@ Landed as #830 (ff375625).
 - [x] Result: two fewer places where a new person stalls.
 - [x] Unit: none. A script's output and a doc.
 - [ ] Live: the fresh-install rig. On a client with no `~/.local/bin` on `PATH`, the installer prints the line.
-  - Owed: the box on the fresh-install rig. I5 carries it.
+  - Owed: the box on the fresh-install rig. Not run, since the owner skipped I5.
   - Ran: `deploy/mac/install` with a fresh `HOME` in the builder's pylon, in #830's description.
 - [x] Perf: none.
 
 ### I5: a real fresh install from a tag
 
-Not built. It needs the fresh-install rig. It also carries the Live boxes of S6, I1, I3 and I4.
+Skipped by the owner on 2026-12-06, not run. Setting up the machine, the tailnet join and the credentials was not worth it to them. The Live boxes of S6, I1, I3 and I4, which I5 carried, are not run either.
 
-On 2026-12-06 a run on a Debian 12 VM with nested KVM is in progress and not done.
+A partial run before the skip, on a Debian 12 generic cloud image in a VM with nested KVM, stopped at `sudo tailscale up`, before the tailnet join. It showed three things, and no record file of it is kept:
+
+- The quickstart's first command failed. `sudo apt-get install -y git` printed `E: Unable to locate package git`, because a fresh cloud image has empty package lists. `sudo apt-get update` fixed it. The quickstart now runs it first, and so does the installer's printed fix for a missing git.
+- The quickstart's checkout line picked `v1.0.1`.
+- The installer's first run named four missing prerequisites (Node 26, QEMU, Tailscale and the tailscaled certificate drop-in), printed a fix for each and changed nothing. Its printed fixes for Node 26, QEMU and Tailscale's install ran clean.
 
 - [ ] Depends on: I2, I3, I4.
 - [ ] Files: `docs/verification/fresh-install/`, which exists only in history at `2c88196`, and the README's link to it.

@@ -179,7 +179,7 @@ test("a fresh machine reports every miss at once, each with its fix", async () =
   for (const fix of [
     "    sudo deploy/install.sh\n",
     "curl -fsSL https://deb.nodesource.com/setup_26.x | sudo bash - && sudo apt-get install -y nodejs",
-    "sudo apt-get install -y git",
+    "sudo apt-get update && sudo apt-get install -y git",
     "sudo apt-get install -y qemu-system-x86 qemu-utils",
     "sudo modprobe kvm_intel || sudo modprobe kvm_amd",
     "curl -fsSL https://tailscale.com/install.sh | sh",
@@ -283,7 +283,7 @@ main --admit macbook`);
   assert.equal(run.code, 1);
   assert.match(run.stderr, /^Warnings:\n- This machine's Tailscale key expires at 2027-05-01T00:00:00Z\. Then it leaves the tailnet, and Nexus loses it until someone logs it in again\.\n {4}Turn off key expiry for this machine at https:\/\/login\.tailscale\.com\/admin\/machines\n/);
   assert.match(run.stderr, /\nThis machine is missing 9 prerequisite\(s\)\. Nothing was changed\./, "the key expiry is a warning, not a miss");
-  for (const fix of ["sudo apt-get install -y git", "sudo ss -ltnp 'sport = :7470' names the process", "sudo userdel nexus", "sudo mv /opt/nexus /opt/nexus.other"]) assert.ok(run.stderr.includes(fix), fix);
+  for (const fix of ["sudo apt-get update && sudo apt-get install -y git", "sudo ss -ltnp 'sport = :7470' names the process", "sudo userdel nexus", "sudo mv /opt/nexus /opt/nexus.other"]) assert.ok(run.stderr.includes(fix), fix);
 });
 
 test("a key that expires warns, and the install goes on", async () => {

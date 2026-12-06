@@ -14,7 +14,7 @@ You need:
 On the Linux machine, over SSH:
 
 ```sh
-sudo apt-get install -y git
+sudo apt-get update && sudo apt-get install -y git
 git clone https://github.com/ramtinJ95/nexus.git && cd nexus
 git checkout "$(git tag --merged origin/main --sort=-v:refname | grep -Ex 'v[0-9]+(\.[0-9]+)*' | head -n 1)" && sudo deploy/install.sh --admit <your Mac's tailnet name>
 ```
