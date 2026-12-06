@@ -17,7 +17,8 @@ import { node, observeRunning, seedApi, sent, sharedProject, testApi, withThread
 import { peopleOf } from "./people.ts";
 import { tailnet } from "../test-support/people.ts";
 import { parseWhois } from "../node-base/tailscaled.ts";
-import type { Person } from "../ids.ts";
+import type { Person, ThreadId } from "../ids.ts";
+import type { PipelineItem } from "./pipeline.ts";
 
 const fakeAgent = fileURLToPath(new URL("../test-support/fake-acp-agent.mjs", import.meta.url));
 /** The fake agent as control.json defines it, parsed as the control plane parses control.json. */
@@ -53,8 +54,7 @@ test("a start that names an ACP agent makes that agent's worker on its default m
     [{ agent: "pi", message: "x" }, /^agent: a pi session cannot be a worker\. A worker runs claude-code, antigravity, fake-acp$/],
     [{ agent: "fake-acp", claude: "x" }, /agent starts that agent's worker with message as its first prompt/],
     [{ agent: "fake-acp", title: "no brief" }, /agent starts that agent's worker with message as its first prompt/],
-    [{ agent: "fake-acp", message: "x", after: [thread.id] }, /agent starts its worker now, so it takes neither after nor planning/],
-    [{ agent: "fake-acp", message: "x", planning: true }, /agent starts its worker now, so it takes neither after nor planning/],
+    [{ agent: "fake-acp", message: "x", planning: true }, /agent starts that agent's worker, and planning a Nexus agent thread/],
     [{ agent: "Fake ACP", message: "x" }, /expected a harness ID/],
     [{ agent: "fake-acp", message: "fix\tit" }, /^fake-acp's first prompt, with project acme's standing rules if it has any, cannot be sent: the message holds a tab/],
     [{ agent: "fake-acp", message: "x".repeat(16_385) }, /expected string to have <=16384 characters\n  → at message$/],
@@ -71,6 +71,91 @@ test("a start that names an ACP agent makes that agent's worker on its default m
   assert.equal(ruled.status, 400, "a builder's first prompt carries the project's standing rules, which its send must take too");
   assert.match(ruled.body.error, /standing rules if it has any, cannot be sent: the message holds a tab/);
   assert.equal(s.registry.threads.threads().length, threads, "a refused start records nothing");
+});
+
+test("agent default starts the builder seat's agent, an explicit agent starts that one, and a start that names none keeps its meaning", async (t) => {
+  const plain = await testApi(t, { harnesses });
+  await seedApi(plain);
+  const defaulted = await plain.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix the bug" });
+  assert.equal(defaulted.status, 201, JSON.stringify(defaulted.body));
+  assert.equal(plain.registry.threads.claudeWorker(defaulted.body.id), undefined, "with no roles the builder seat is the Nexus agent");
+  assert.equal(plain.fake.transcript(defaulted.body.id).messages[0]!.content, "fix the bug", "which gets the message as its first");
+  const modelled = await plain.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix it", model: "m-2" });
+  assert.equal(modelled.status, 400);
+  assert.match(modelled.body.error, /the builder seat is the Nexus agent/);
+
+  const s = await testApi(t, { harnesses, controlRoles: { builder: { agent: "fake-acp", model: "m-1" } } });
+  await seedApi(s);
+  const seated = await s.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix the bug" });
+  assert.equal(seated.status, 201, JSON.stringify(seated.body));
+  assert.deepEqual(s.registry.threads.claudeWorker(seated.body.id), { harness: "fake-acp", model: "m-1", prompt: "fix the bug", state: "pending", session: null }, "control.json's builder seat names the worker and its model");
+  assert.equal(s.registry.threads.claudeWorker((await s.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix it", model: "m-2" })).body.id)!.model, "m-2", "a start's model wins over the seat's");
+  assert.equal(s.registry.threads.claudeWorker((await s.call("POST", "/v1/threads", { project: "acme", message: "fix it" })).body.id), undefined, "a start with no agent is still a Nexus agent thread");
+  assert.equal(s.registry.threads.claudeWorker((await s.call("POST", "/v1/threads", { project: "acme", agent: "claude-code", message: "fix it" })).body.id)!.harness, "claude-code", "an explicit agent wins over the seat");
+  assert.equal(s.registry.threads.claudeWorker((await s.call("POST", "/v1/threads", { project: "acme", claude: "fix it" })).body.id)!.harness, "claude-code");
+  const long = await s.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "x".repeat(16_385) });
+  assert.equal(long.status, 400, "the seat's worker takes the message as a worker's first prompt is taken");
+});
+
+test("a pipeline item carries its agent, the builder seat's for default, and an item that names none starts what it did", async (t) => {
+  const s = await testApi(t, { harnesses, pipeline: true, controlRoles: { builder: { agent: "fake-acp" } } });
+  await seedApi(s);
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: true } })).status, 200);
+  const add = async (body: Record<string, unknown>) => {
+    const added = await s.call("POST", "/v1/items", { project: "acme", ...body });
+    assert.equal(added.status, 201, JSON.stringify(added.body));
+    return added.body as PipelineItem;
+  };
+  const seated = await add({ title: "A", agent: "default", message: "Build A." });
+  const named = await add({ title: "B", agent: "fake-acp", message: "Build B.", model: "m-1" });
+  const none = await add({ title: "C", message: "Build C." });
+  const claude = await add({ title: "D", claude: "Build D." });
+  assert.deepEqual([seated, named, none, claude].map((i) => [i.agent, i.model]), [["fake-acp", null], ["fake-acp", "m-1"], [null, null], ["claude-code", "claude-opus-5-5"]]);
+  await s.queue!.poll();
+  const threadOf = async (i: PipelineItem) => ((await s.call("GET", `/v1/items/${i.id}`)).body as PipelineItem).thread as ThreadId;
+  assert.deepEqual(s.registry.threads.claudeWorker(await threadOf(seated)), { harness: "fake-acp", model: null, prompt: "Build A.", state: "pending", session: null });
+  assert.equal(s.registry.threads.claudeWorker(await threadOf(named))!.model, "m-1");
+  assert.equal(s.registry.threads.claudeWorker(await threadOf(none)), undefined, "an item with no agent is a Nexus agent thread, as one added before items carried an agent is");
+  assert.equal(s.fake.transcript(await threadOf(none)).messages[0]!.content, "Build C.");
+  const items = s.registry.pipeline.items().length;
+  for (const agent of ["nosuch", "pi"]) {
+    const refused = await s.call("POST", "/v1/items", { project: "acme", title: "E", agent, message: "Build E." });
+    assert.equal(refused.status, 400, `an item whose agent cannot be a worker is refused when added, not held: ${agent}`);
+    assert.match(refused.body.error, /^agent: /);
+  }
+  assert.equal(s.registry.pipeline.items().length, items, "a refused item records nothing");
+});
+
+test("a queued start of agent default keeps the builder seat's agent, and its thread starts that worker", async (t) => {
+  const s = await testApi(t, { harnesses, queue: true, controlRoles: { builder: { agent: "fake-acp", model: "m-1" } } });
+  await seedApi(s);
+  const builder = await s.call("POST", "/v1/threads", { project: "acme", title: "Builder" });
+  const queued = await s.call("POST", "/v1/threads", { project: "acme", agent: "default", message: "fix the bug", after: [builder.body.id] });
+  assert.equal(queued.status, 201, JSON.stringify(queued.body));
+  const id = queued.body.id as ThreadId;
+  assert.deepEqual([s.registry.queue.queuedThread(id)!.request.agent, s.registry.queue.queuedThread(id)!.request.model], ["fake-acp", "m-1"], "resolved when it is queued");
+  const queuedCount = s.registry.queue.queuedThreads().length;
+  for (const agent of ["nosuch", "pi"]) {
+    const refused = await s.call("POST", "/v1/threads", { project: "acme", agent, message: "work", after: [builder.body.id] });
+    assert.equal(refused.status, 400, `a queued start whose agent cannot be a worker is refused when it is queued: ${agent}`);
+    assert.match(refused.body.error, /^agent: /);
+  }
+  assert.equal(s.registry.queue.queuedThreads().length, queuedCount, "and records nothing");
+  assert.equal((await s.call("POST", `/v1/threads/${id}/start`)).status, 201);
+  assert.deepEqual(s.registry.threads.claudeWorker(id), { harness: "fake-acp", model: "m-1", prompt: "fix the bug", state: "pending", session: null });
+});
+
+test("a repeat of a default start under its request ID is refused once the builder seat names another agent", async (t) => {
+  const start = { project: "acme", agent: "default", message: "fix the bug", requestId: "r-seat" };
+  const before = await testApi(t, { harnesses });
+  await seedApi(before);
+  assert.equal((await before.call("POST", "/v1/threads", start)).status, 201);
+  assert.equal((await before.call("POST", "/v1/threads", start)).status, 201, "a repeat while the seat is the same answers its thread");
+  await before.close();
+  const after = await testApi(t, { harnesses, db: before.db, controlRoles: { builder: { agent: "fake-acp", model: "m-1" } } });
+  const repeat = await after.call("POST", "/v1/threads", start);
+  assert.equal(repeat.status, 409, "the Nexus agent thread it made never becomes the seat's new worker");
+  assert.match(repeat.body.error, /with another body/);
 });
 
 test("on a shared install a start names only an agent whose definition is shared, as a session of it opens only then", async (t) => {

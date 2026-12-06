@@ -2161,7 +2161,8 @@ test("the start dialog picks Claude Code for a prompt unless the reader picks th
   const s = await seeded(t);
   const dialog = (await s.call("GET", "/threads/new")).text.split('<dialog id="start-dialog"')[1]!.split("</dialog>")[0]!;
   assert.deepEqual([...dialog.matchAll(/<input type="radio" name="worker" value="([^"]*)"( checked)?><span class="seg-name">([^<]*)<\/span><span class="seg-repo">([^<]*)</g)].map((m) => [m[1], m[2] !== undefined, m[3], m[4]]),
-    [["claude", true, "Claude Code", "for code work"], ["harness", false, "Nexus agent", "the control plane's own harness"]]);
+    [["claude", true, "Claude Code", "for code work"], ["harness", false, "Nexus agent", "the control plane's own harness"], ["agent", false, "Another agent", "the builder seat's, or one by its ID"]]);
+  assert.match(dialog, /<fieldset id="start-agent-fields" hidden disabled><label for="start-agent">Agent<\/label><input id="start-agent" name="agent" autocomplete="off" placeholder="The builder seat's agent"><\/fieldset>/, "another agent's ID, sent only once that worker is picked, and default when left blank");
   const field = (name: string) => new RegExp(`<(?:input|textarea)[^>]* name="${name}"[^>]*>`).exec(dialog)?.[0];
   assert.match(field("claude")!, /^<textarea [^>]*required/, "Claude Code's prompt is required");
   assert.equal(/placeholder="([^"]*)"/.exec(field("model")!)?.[1], defaultClaudeModel, "the model the loop runs unless named");

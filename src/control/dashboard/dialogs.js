@@ -28,11 +28,14 @@ function updateStartHint() {
 }
 
 /**
- * Shows the fields of the worker picked and disables the others', so the form sends none of them. A Claude worker's
- * title is optional, as it defaults to the prompt's first line.
+ * Shows the fields of the worker picked and disables the others', so the form sends none of them. Another agent's
+ * worker takes the prompt and the model as Claude's does, and a blank agent is the builder seat's. A worker's title is optional, as it defaults to the prompt's
+ * first line.
  */
 function syncWorker(form) {
-  const claude = form.elements.worker.value === "claude";
+  const named = form.elements.worker.value === "agent", claude = named || form.elements.worker.value === "claude";
+  const agent = form.querySelector("#start-agent-fields");
+  if (agent !== null) agent.hidden = agent.disabled = !named;
   form.querySelector("#start-claude-fields").hidden = !claude;
   // A shared install offers Claude Code alone, so its form has no Nexus agent fields.
   const harness = form.querySelector("#start-harness-fields");
@@ -97,6 +100,12 @@ document.addEventListener("submit", async (event) => {
   const resources = Object.fromEntries(Object.entries({ cpus, memoryGiB, diskGiB }).flatMap(([key, value]) => value === undefined ? [] : [[key, Number(value)]]));
   if (Object.keys(resources).length > 0) body.resources = resources;
   if (body.planning !== undefined) body.planning = true;
+  // The API takes another agent's first prompt as its message, and resolves `default` from the builder seat.
+  if (form.elements.worker.value === "agent") {
+    body.agent ??= "default";
+    body.message = body.claude;
+    delete body.claude;
+  }
   form.querySelector("button[type=submit]").disabled = true;
   try {
     const thread = await request(threadRoutes.start, { body });

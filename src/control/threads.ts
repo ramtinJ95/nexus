@@ -14,9 +14,10 @@ import type { Placement } from "./placement-model.ts";
 import type { Thread } from "./thread-store.ts";
 import { pylonLive } from "./live.ts";
 import { defaultClaudeModel, deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
-import { defaultRoles, type Roles } from "../protocol/roles.ts";
-import { notWorker, withBuiltIns } from "../protocol/harnesses.ts";
+import { defaultRoles, layered, type Roles } from "../protocol/roles.ts";
+import { notWorker, withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import { claudeTextProblem } from "../protocol/agent-kinds.ts";
+import { defaultAgent, promptProblem } from "../contract/threads-parse.ts";
 import type { Registry } from "./registry.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
@@ -24,10 +25,44 @@ import { pylonAgentsOnly, solo, type People } from "./people.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
 import type { BundleDelivery, FrozenBundle, FrozenSetup, SetupStore } from "./setups.ts";
 
-type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles">;
+type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles" | "roles">;
 
 /** A start's request ID with a hash of what it asks for, so a repeat of the ID with another body is told apart. */
 export const startKey = (requestId: string, fields: unknown): StartKey => ({ requestId, body: createHash("sha256").update(JSON.stringify(fields)).digest("hex") });
+
+/** The builder seat of `project`: its mode's default, with control.json's seats and the project's over it. */
+const builderSeat = (registry: Pick<Registry, "roles" | "projects">, shared: boolean, project: string) =>
+  layered(defaultRoles(shared), [registry.roles, registry.projects.project(project as ProjectId)?.roles]).builder;
+
+/** A brief's agent, message and model, as a start or an item gives them, and a named agent's first prompt. */
+interface Named { agent?: string | undefined; message?: string | undefined; model?: string | undefined; claude?: string | undefined }
+
+/**
+ * A start's or an item's `agent`, `message` and `model`, with an agent of `default` read from the builder seat: a Nexus
+ * agent thread with the message as its first, or the seat's worker with the message as its first prompt, on the seat's
+ * model unless the start names one. Any other brief is as it was given.
+ */
+export function withBuilderSeat(registry: Pick<Registry, "roles" | "projects">, shared: boolean, project: string, { agent, message, model }: Omit<Named, "claude">): Named {
+  if (agent !== defaultAgent) return { agent, message, model };
+  const seat = builderSeat(registry, shared, project);
+  if (seat.agent === "nexus") {
+    if (model !== undefined) throw new Refusal("invalid", "model names a worker's model, and the builder seat is the Nexus agent, which runs the harness's model. Name an agent, or leave out the model");
+    return { message };
+  }
+  const problem = promptProblem(message ?? "");
+  if (problem !== null) throw new Refusal("invalid", `message: ${problem}`);
+  return { agent: seat.agent, claude: message!.trim(), model: model ?? seat.model };
+}
+
+/** Refuses a start's or an item's `agent` that no definition names as a worker, or that a shared install has off. */
+export function checkAgent(agent: string | undefined, known: HarnessDefinitions, shared: boolean): void {
+  if (agent === undefined) return;
+  const refused = notWorker(agent, known);
+  if (refused !== null) throw new Refusal("invalid", `agent: ${refused}`);
+  // As a session of it opens on a shared install only when its definition says so (pylon-routes.ts).
+  const definition = known[agent]!;
+  if (shared && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
+}
 
 /** Whether a start's worker, if it has one, is Claude Code, whose model, effort and first-prompt prefix are the owner's Claude settings. */
 const claudeCode = (request: Pick<StartRequest, "agent">) => (request.agent ?? "claude-code") === "claude-code";
@@ -235,12 +270,9 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
   return async function startThread(start: Start): Promise<Thread> {
     const { request, caller, owner, role, queued, key } = start;
     // A Claude builder runs at its seat's effort only when the table seats Claude Code as the builder.
-    const effort = start.effort ?? (role === "builder" && request.claude !== undefined && claudeCode(request) && roles.builder.agent === "claude-code" ? roles.builder.effort : undefined);
-    const refused = request.agent === undefined ? null : notWorker(request.agent, withBuiltIns(harnesses));
-    if (refused !== null) throw new Refusal("invalid", `agent: ${refused}`);
-    // As a session of it opens on a shared install only when its definition says so (pylon-routes.ts).
-    const definition = request.agent === undefined ? undefined : withBuiltIns(harnesses)[request.agent]!;
-    if (people.shared && definition !== undefined && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${request.agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
+    const seat = layered(roles, [registry.roles, registry.projects.project(request.project as ProjectId)?.roles]).builder;
+    const effort = start.effort ?? (role === "builder" && request.claude !== undefined && claudeCode(request) && seat.agent === "claude-code" ? seat.effort : undefined);
+    checkAgent(request.agent, withBuiltIns(harnesses), people.shared);
     checkStart(registry, start, people, models);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;

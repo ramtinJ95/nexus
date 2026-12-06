@@ -24,7 +24,8 @@ import { scopedFlight } from "../single-flight.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import { grantsClaude, type Owed } from "./owed-review.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import { defaultRoles, layered, resolveRoles, soloRoles, type Effort, type RolesLayer, type Runnable } from "../protocol/roles.ts";
+import { defaultRoles, familyIn, layered, resolveRoles, soloRoles, type Agent, type Effort, type RolesLayer, type Runnable } from "../protocol/roles.ts";
+import { harnesses, notWorker, withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { ChangedFile, GitHub, GitHubLanding, PrSnapshot, PullRequest } from "./github.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Inbox } from "./inbox.ts";
@@ -41,7 +42,7 @@ import { holdOptions, landOption } from "../contract/reviews.ts";
 import { askingHolds, isOpen, type HeldQuestion, type HoldsQuestion, type Unanswered } from "./questions.ts";
 import {
   answered, approves, behindOf, blocks, cancellable, cannotLand, changedPaths, changeOf, checkOutput, checkThread, descriptionDigest, ended, type EndedKind, findingsOf, gateAhead, gateFailure, gateRun, heldForGate, humanLabel,
-  inLanding, landable, landingVerb, liveOutput, maxRounds, personPhase, pushedHead, reviewerApproved, reviewersFindings, roundsSpent, sameBehind, seatsFor, settled, seatsOf, verdictAt, verdictsFor, waitsOnPerson,
+  inLanding, landable, landingVerb, liveOutput, maxRounds, unknownModel, personPhase, pushedHead, reviewerApproved, reviewersFindings, roundsSpent, sameBehind, seatsFor, settled, seatsOf, verdictAt, verdictsFor, waitsOnPerson,
   type Behind, type GateRun, type HoldCause, type Refused, type ModelFailure, type Phase, type PhaseKind, type Review, type Round, type Seat, type SecondReviewer, type Talk, type Waiver,
 } from "./review-model.ts";
 import { landsOnItsOwn, type Project } from "./project.ts";
@@ -100,6 +101,8 @@ export interface ReviewDeps {
   startThread(start: Start): Promise<Thread>;
   /** The model the harness runs every thread on. */
   harnessModel: string;
+  /** control.json's harness definitions, whose workers a reviewer seat can name. */
+  harnesses?: HarnessDefinitions | undefined;
   /** The control plane's own node, for the release view, the repository its releases come from, and the branch it releases from. */
   release: { self: string | undefined; repo: string; branch: string };
   /**
@@ -175,11 +178,18 @@ ${why === null ? "" : `${why.text}\n`}Land waives these at ${at}, and at a rebas
   return { kind: "holds", id, thread: r.builder, text, options: holdOptions, reserved: holds.map((h) => caseOf(h.code)).find((c) => c !== null) ?? null, answerer: "deployer", askedAt, holds: asked };
 }
 
+/** Each worker of `definitions` other than Claude Code, which runs on the model its seat names, where the install lets it run. */
+const otherWorkers = (definitions: HarnessDefinitions, people: People): Record<string, Runnable["nexus"]> => Object.fromEntries(Object.entries(definitions).map(([id, definition]) => {
+  const why = notWorker(id, definitions) ?? (people.shared && !definition.shared ? `${definition.label} is off on a shared install` : null);
+  return [id, why === null ? { model: undefined } : { why }];
+}));
+
 /**
  * What can run for a review: on a shared install Claude on the owner's login and no Nexus agent, and on a solo one
- * `nexus`, and Claude where the project grants its token, or else `noClaude`.
+ * `nexus`, and Claude where the project grants its token, or else `noClaude`. Another worker runs on its seat's model.
  */
-const runnable = (secrets: readonly SecretGrant[], people: People, nexus: Runnable["nexus"], noClaude: string): Runnable => ({
+const runnable = (secrets: readonly SecretGrant[], people: People, nexus: Runnable["nexus"], noClaude: string, definitions: HarnessDefinitions = harnesses): Runnable => ({
+  ...otherWorkers(definitions, people),
   nexus: people.shared ? { why: "a shared install's Nexus agent runs no person's work" } : nexus,
   "claude-code": people.shared || grantsClaude(secrets) ? { model: defaultClaudeModel } : { why: noClaude },
 });
@@ -188,13 +198,13 @@ const runnable = (secrets: readonly SecretGrant[], people: People, nexus: Runnab
  * The reviewer's kind and model from the install's seats with `layers` over them: by default on a solo install another
  * model family than the builder's where one can run, or why none can, and on a shared install Claude on the owner's login.
  */
-export function reviewerFor(builder: { claude: boolean; model: string }, secrets: readonly SecretGrant[], harnessModel: string, people: People = solo, layers: readonly (RolesLayer | undefined)[] = []): { claude: boolean; model: string } | { why: string } {
+export function reviewerFor(builder: { agent: Agent; model: string }, secrets: readonly SecretGrant[], harnessModel: string, people: People = solo, layers: readonly (RolesLayer | undefined)[] = [], definitions: HarnessDefinitions = harnesses): { agent: Agent; model: string } | { why: string } {
   const roles = rolesOf(people);
   const noClaude = "rule" in layered(roles, layers).reviewer
     ? `no reviewer on another model can run for this thread: its agent runs ${builder.model} in the harness, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`), or start the builder as a Claude worker`
     : "the reviewer seat names Claude Code, and the project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`), or seat another reviewer";
-  const seat = resolveRoles(roles, runnable(secrets, people, { model: harnessModel }, noClaude), { agent: builder.claude ? "claude-code" : "nexus", model: builder.model }, layers).reviewer;
-  return "why" in seat ? seat : { claude: seat.agent === "claude-code", model: seat.model };
+  const seat = resolveRoles(roles, runnable(secrets, people, { model: harnessModel }, noClaude, definitions), builder, layers, familyIn(definitions)).reviewer;
+  return "why" in seat ? seat : { agent: seat.agent, model: seat.model };
 }
 
 /**
@@ -209,6 +219,7 @@ export function secondReviewerFor(taken: readonly string[], secrets: readonly Se
 
 export function reviewLoop(deps: ReviewDeps) {
   const { registry, github, inbox, agentState, release, lands, log, people = solo } = deps;
+  const definitions = withBuiltIns(deps.harnesses);
   const now = deps.now ?? Date.now;
   const startedAt = now();
   // The failures each pass retries. Never log transport errors' text: a fetch implementation may put authorization headers in them.
@@ -1294,7 +1305,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const seat = builderSeat(builder);
     const builderModel = seat.model;
     const project = registry.projects.project(builder.project)!;
-    const kind = reviewerFor(seat, project.secrets, deps.harnessModel, people, [registry.roles, project.roles]);
+    const kind = reviewerFor(seat, project.secrets, deps.harnessModel, people, [registry.roles, project.roles], definitions);
     if ("why" in kind) throw new Refusal("conflict", kind.why);
     const models = { builder: builderModel, reviewer: kind.model };
     // A later round whose head the rule names gets a second reviewer then, which stays for every round after it.
@@ -1310,13 +1321,13 @@ export function reviewLoop(deps: ReviewDeps) {
     const asked = reviewerRequest({ pr, models, brief }, snapshot.detail, expect, kind.model, ofReleaseRepo({ pr }));
     const at = now();
     const started: Review = {
-      id, expect, sent: 0, builder: builder.id, reviewer: newThreadId(), reviewerStarted: false, pr, models, reviewerKind: kind.claude ? "claude" : "harness",
+      id, expect, sent: 0, builder: builder.id, reviewer: newThreadId(), reviewerStarted: false, pr, models, reviewerKind: kind.agent === "nexus" ? "harness" : "claude", ...kind.agent === "nexus" || kind.agent === "claude-code" ? {} : { reviewerHarness: kind.agent },
       maxRounds: rounds, earlierRounds, land: request.land, auto: request.auto, brief, ...second,
       rounds: [{ head: snapshot.detail.head, base: snapshot.detail.base, describedFrom: descriptionDigest(snapshot.detail.body), ...verdictsFor(seatsFor(second)), check: null, answers: null }], merged: null, waiver: null, phase: { kind: "reviewing" }, outbox: null,
       since: at, nudges: 0, startedAt: at, asked,
     };
-    // A Claude reviewer's first request is its first prompt, which still takes the first message's number.
-    const review = kind.claude ? { ...started, sent: 1 } : resend(started, "reviewer");
+    // A worker reviewer's first request is its first prompt, which still takes the first message's number.
+    const review = kind.agent === "nexus" ? resend(started, "reviewer") : { ...started, sent: 1 };
     // Again, since another start of the PR may have recorded its review while this one read GitHub. An automatic start
     // also gives way to any review of the PR since, and to the builder's review that has not settled, which it would replace.
     refuseIfReviewed(builder.id, repo, number);
@@ -1333,10 +1344,12 @@ export function reviewLoop(deps: ReviewDeps) {
     return review;
   }
 
-  /** The builder as its reviewers' seats are resolved against: whether it is a Claude worker, and the model it runs. */
-  const builderSeat = (builder: Thread) => {
+  /** The builder as its reviewers' seats are resolved against: its agent, and the model it runs, or its agent's default. */
+  const builderSeat = (builder: Thread): { agent: Agent; model: string } => {
     const agent = registry.threads.agent(builder);
-    return { claude: agent.kind === "claude", model: agent.kind === "claude" ? agent.worker.model ?? defaultClaudeModel : deps.harnessModel };
+    if (agent.kind !== "claude") return { agent: "nexus", model: deps.harnessModel };
+    const { harness, model } = agent.worker;
+    return { agent: harness, model: model ?? (harness === "claude-code" ? defaultClaudeModel : unknownModel(harness)) };
   };
   /**
    * The effort the seats name for `builder`'s first and second reviewer, the install's and its project's over the
@@ -1344,19 +1357,18 @@ export function reviewLoop(deps: ReviewDeps) {
    * than stored with the review. Every agent counts as one that can run, since the review settled that when it began.
    */
   const reviewerEfforts = (builder: Thread): { reviewer: Effort | undefined; second: Effort | undefined } => {
-    const runnable: Runnable = { nexus: { model: deps.harnessModel }, "claude-code": { model: defaultClaudeModel } };
-    const seat = builderSeat(builder);
+    const runnable: Runnable = { ...otherWorkers(definitions, solo), nexus: { model: deps.harnessModel }, "claude-code": { model: defaultClaudeModel } };
     const layers = [registry.roles, registry.projects.project(builder.project)?.roles];
-    const { reviewer } = resolveRoles(rolesOf(people), runnable, { agent: seat.claude ? "claude-code" : "nexus", model: seat.model }, layers);
+    const { reviewer } = resolveRoles(rolesOf(people), runnable, builderSeat(builder), layers, familyIn(definitions));
     const { secondReviewer: second } = resolveRoles(soloRoles, runnable, undefined, layers);
     return { reviewer: "why" in reviewer ? undefined : reviewer.effort ?? "high", second: second === null || "why" in second ? undefined : second.effort ?? "high" };
   };
   /**
-   * A reviewer's thread on `model`, started near the builder with its first request: a Claude worker's first prompt,
-   * or else the harness reviewer's first message, which its review sends. `resources` overrides the project's size.
+   * A reviewer's thread on `model`, started near the builder with its first request: a worker's first prompt, or else
+   * the harness reviewer's first message, which its review sends. `resources` overrides the project's size.
    */
-  const startReviewer = (builder: Thread, title: string, branch: string, model: string, effort: Effort | undefined, claude: boolean, request: string, id?: ThreadId, resources?: StartRequest["resources"]) => deps.startThread({
-    request: { project: builder.project, title: title.slice(0, 200), near: registry.threads.pylon(builder.pylonId)!.node, branch, ...(claude ? { claude: request, model } : {}), ...resources && { resources } },
+  const startReviewer = (builder: Thread, title: string, branch: string, model: string, effort: Effort | undefined, agent: Agent, request: string, id?: ThreadId, resources?: StartRequest["resources"]) => deps.startThread({
+    request: { project: builder.project, title: title.slice(0, 200), near: registry.threads.pylon(builder.pylonId)!.node, branch, ...agent === "nexus" ? {} : { claude: request, model, ...agent === "claude-code" ? {} : { agent } }, ...resources && { resources } },
     caller: reviewerCaller, owner: builder.owner, role: "reviewer", id, effort,
   });
   /**
@@ -1379,7 +1391,7 @@ export function reviewLoop(deps: ReviewDeps) {
       }
       try {
         const memoryGiB = Math.min(firstReviewerMemoryGiB, registry.projects.project(builder.project)!.resources.memoryGiB);
-        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, reviewerEfforts(builder).reviewer, r.reviewerKind === "claude", r.asked, r.reviewer, { memoryGiB });
+        await startReviewer(builder, `Review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, r.models.reviewer, reviewerEfforts(builder).reviewer, r.reviewerKind === "claude" ? r.reviewerHarness ?? "claude-code" : "nexus", r.asked, r.reviewer, { memoryGiB });
       } catch (err) {
         // A start refused for room waits for it, as one that failed otherwise does.
         if (err instanceof Refusal && !(err instanceof NoRoom)) return toPerson(r, "thread", `The reviewer thread ${r.reviewer} did not start: ${err.message}.`);
@@ -1411,7 +1423,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const asked = reviewerRequest(r, { ...detail, head: round.head, base: round.base ?? detail.base }, expect, second.model, ofReleaseRepo(r));
     const builder = registry.threads.thread(r.builder)!;
     try {
-      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, reviewerEfforts(builder).second, true, asked);
+      const thread = await startReviewer(builder, `Second review of #${r.pr.number}: ${r.pr.title}`, r.pr.branch, second.model, reviewerEfforts(builder).second, "claude-code", asked);
       return { ...r, second: { kind: "claude", rule: second.rule, thread: thread.id, model: second.model, expect, asked, since: now(), nudges: 0, outbox: null } };
     } catch (err) {
       // A start fails before it records the thread, so trying again later starts none twice.

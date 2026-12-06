@@ -31,7 +31,7 @@ test("an item is added to a project the pipeline runs for, becomes a queued thre
   assert.equal(a.status, 201, JSON.stringify(a.body));
   const item = a.body as PipelineItem;
   assert.deepEqual(item, {
-    id: item.id, project: "acme", title: "A", addedBy: laptop, addedAt: item.addedAt, after: [], worker: "harness", model: null, brief: "Build A.", thread: null,
+    id: item.id, project: "acme", title: "A", addedBy: laptop, addedAt: item.addedAt, after: [], worker: "harness", agent: null, model: null, brief: "Build A.", thread: null,
     phase: { kind: "held", why: `project acme waits for the person to approve each item: nexus item approve ${item.id}` }, approved: null,
   });
   assert.match(item.id, /^it-[0-9a-f]{12}$/);

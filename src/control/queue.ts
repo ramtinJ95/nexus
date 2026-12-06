@@ -24,7 +24,7 @@ import type { QueuedRecord } from "./queue-store.ts";
 import type { QueuedThread, Wait } from "../contract/threads.ts";
 import { deliverDurable } from "./durable-message.ts";
 import { noChangeOf, prLocationOf, servesReview, threadRole } from "./work-model.ts";
-import { brokenRule, startRules } from "../contract/threads-parse.ts";
+import { brokenRule, startRules, briefOfRequest } from "../contract/threads-parse.ts";
 import { isOpenStatus } from "./reconcile.ts";
 import { behindOf, gateAhead } from "./review-model.ts";
 import { behindGate } from "./wording.ts";
@@ -183,7 +183,7 @@ export function threadQueue(options: {
   }
 
   function addWithPrefix(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, prefix: string | null, key?: StartKey): QueuedRecord {
-    const broken = brokenRule(startRules, { ...request, message });
+    const broken = brokenRule(startRules, briefOfRequest(request, message));
     if (broken !== undefined) throw new Refusal("invalid", broken);
     const project = checkStart(registry, { request, role: "builder" }, people, models, prefix);
     const ids = [...new Set(after)] as ThreadId[];

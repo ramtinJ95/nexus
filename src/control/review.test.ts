@@ -18,6 +18,8 @@ import { pylonCapOf } from "./people.ts";
 import type { ImageId, Person } from "../ids.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { RolesLayer } from "../protocol/roles.ts";
+import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
+import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import type { ChangedFile, LabelResult, MergeResult, PrSnapshot } from "./github.ts";
 import type { AutomatedMessage } from "./inbox.ts";
 import { holdRule, personOnly, remedyOf, waivedName, type Hold, type HoldCode } from "./holds.ts";
@@ -68,7 +70,7 @@ const tempDb = () => join(registries, `${randomUUID()}.db`);
 const previous = "p".repeat(40);
 
 /** `agentState` replaces the fake that reads replies and model failures from the fixture's maps. */
-function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
+function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; harnesses?: HarnessDefinitions; builderHarness?: HarnessId; builderModel?: string | null; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
   const registry = openRegistry(options.path ?? ":memory:", undefined, undefined, options.roles);
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   const repo = options.repo ?? "ramtinJ95/nexus";
@@ -78,14 +80,14 @@ function fixture(t: import("node:test").TestContext, options: { path?: string; r
     registry.projects.createProject(project);
   }
   /** A Claude worker thread, a harness thread, or with `bare` one with neither agent. */
-  function add(id: string, claude: boolean, startedBy = "test", bare = false): ThreadId {
+  function add(id: string, claude: boolean, startedBy = "test", bare = false, harness?: HarnessId): ThreadId {
     if (registry.threads.thread(id as ThreadId) !== undefined) return id as ThreadId;
     const thread = testThread({ id: id as ThreadId, title: id, project: project.id, conversationId: claude || bare ? null : "1", startedBy, createdAt: 1, lastHumanActivityAt: 1 });
     const pylon = testPylon(thread, { node, boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "feature", commit: "origin/feature" } }, dotfiles: { repo: project.repoUrl, ref: "main" } }, liveHash: "hash" });
-    registry.threads.createThread(thread, pylon, claude ? { claude: { prompt: "fix it", model: "claude-opus-5-5" } } : {});
+    registry.threads.createThread(thread, pylon, claude ? { claude: { prompt: "fix it", model: harness !== undefined && options.builderModel === null ? undefined : options.builderModel ?? "claude-opus-5-5", harness } } : {});
     return thread.id;
   }
-  const builder = add("th-builder", options.claudeBuilder ?? true);
+  const builder = add("th-builder", options.claudeBuilder ?? true, "test", false, options.builderHarness);
   const pr = testPr({ repo, number: 7, title: "Add the cache" });
   registry.prWatches.savePrWatch(builder, { links: [{ pr, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
 
@@ -157,7 +159,7 @@ function fixture(t: import("node:test").TestContext, options: { path?: string; r
   const woken: ThreadId[] = [];
   const logged: string[] = [];
   const loop = () => reviewLoop({
-    registry, harnessModel: "gpt-6-astra", people: options.people,
+    registry, harnessModel: "gpt-6-astra", people: options.people, harnesses: options.harnesses,
     github: {
       find: async () => [7],
       async poll(_, n) { polls++; onPoll(); if (heldPoll !== null && heldPoll.skip-- <= 0) { heldPoll.entered(); await heldPoll.released; } return structuredClone(read(n)); },
@@ -356,6 +358,10 @@ function heldTurn(f: ReturnType<typeof fixture>, text: string) {
 const archive = (registry: ReturnType<typeof openRegistry>, id: ThreadId) => registry.threads.setThreadStatus(id, "archived");
 /** Saves a record in a shape an older control plane wrote, as the registry's upgrade when it opens leaves it. */
 const saveOlder = (f: { registry: Registry }, record: unknown) => f.registry.reviews.saveReview(upgradeReview(record as Review));
+/** Workers control.json defines: the fake agent with no family, and two of the families the Nexus agent and Claude Code run. */
+const fakeHarnesses = harnessDefinitionsSchema.parse(Object.fromEntries([["fake-acp", undefined], ["as-claude", "anthropic"], ["as-gpt", "openai"]].map(([id, family]) => [id, {
+  label: id, session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "fake-acp-agent.mjs"] }, ...family === undefined ? {} : { models: { family } },
+}])));
 const verdict = (r: Review, fields: Record<string, unknown>) => `Done.\n\`\`\`nexus-review\n${JSON.stringify({ token: r.expect, verdict: "approve", findings: [], reserved: [], notCheckedLive: "the cache under real traffic", ...fields })}\n\`\`\``;
 const answers = (r: Review, list: unknown[]) => `Fixed.\n\`\`\`nexus-review-answers\n${JSON.stringify({ token: r.expect, answers: list })}\n\`\`\``;
 const serious = { id: "F1", priority: "P1", where: "src/cache.ts:1", summary: "The cache never expires", detail: "Add a TTL." };
@@ -5637,8 +5643,8 @@ test("each builder model gets the same first and second reviewer", () => {
     [{ claude: false, model: "gpt-6-astra-mini" }, "claude-opus-5-5", "claude-opus-5-5"],
   ];
   for (const [builder, first, second] of table) {
-    const reviewer = reviewerFor(builder, claudeToken, "gpt-6-astra");
-    assert.deepEqual(reviewer, { claude: !builder.claude, model: first }, builder.model);
+    const reviewer = reviewerFor({ agent: builder.claude ? "claude-code" : "nexus", model: builder.model }, claudeToken, "gpt-6-astra");
+    assert.deepEqual(reviewer, { agent: builder.claude ? "nexus" : "claude-code", model: first }, builder.model);
     assert.deepEqual(secondReviewerFor([builder.model, first], claudeToken), { model: second }, builder.model);
   }
 });
@@ -6392,6 +6398,46 @@ test("a project that seats its reviewer on Claude Code reviews a Claude builder 
   assert.deepEqual(f.started.map((s) => [s.role, s.request.claude === undefined, s.request.model]), [["reviewer", false, "claude-sonnet-5-5"]]);
   const g = fixture(t, { projectRoles });
   await assert.rejects(g.loop().start(g.builder, { land: null }), /the reviewer seat names Claude Code, and the project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN/);
+});
+
+test("a reviewer seat may name any worker harness: the fake agent reviews on its seat's model, and its approval holds for the person", async (t) => {
+  const f = fixture(t, { harnesses: fakeHarnesses, projectRoles: { reviewer: { agent: "fake-acp", model: "m-1" } } });
+  const loop = await reviewing(f, { land: "nLAPTOP" });
+  assert.deepEqual([f.review().reviewerKind, f.review().reviewerHarness, f.review().models.reviewer], ["claude", "fake-acp", "m-1"]);
+  assert.deepEqual(f.started.map((s) => [s.role, s.request.agent, s.request.model, s.request.claude === f.review().asked]), [["reviewer", "fake-acp", "m-1", true]], "its first request is its first prompt");
+  f.reply(f.review().reviewer, verdict(f.review(), {}));
+  await loop.poll();
+  assert.equal(f.review().rounds.at(-1)!.verdict?.verdict, "approve");
+  assert.deepEqual(f.merges, []);
+  const phase = f.review().phase;
+  assert.deepEqual(phase.kind === "needs-person" && phase.holds.map((h) => h.code), ["claude-approved"], "a verdict read in its pylon lands only by the person, as a Claude reviewer's");
+
+  const unmodelled = fixture(t, { harnesses: fakeHarnesses, projectRoles: { reviewer: { agent: "fake-acp" } } });
+  await assert.rejects(unmodelled.loop().start(unmodelled.builder, { land: null }), /names fake-acp and no model/);
+  const unknown = fixture(t, { harnesses: fakeHarnesses, projectRoles: { reviewer: { agent: "nosuch", model: "m-1" } } });
+  await assert.rejects(unknown.loop().start(unknown.builder, { land: null }), /nosuch agent cannot run/);
+});
+
+test("other-family reviews a worker builder by its definition's model family, and refuses one whose definition names none", async (t) => {
+  const cases: [builder: string, kind: Review["reviewerKind"], model: string][] = [["as-claude", "harness", "gpt-6-astra"], ["as-gpt", "claude", "claude-opus-5-5"]];
+  for (const [builderHarness, kind, model] of cases) {
+    const f = fixture(t, { harnesses: fakeHarnesses, builderHarness, secrets: claudeToken });
+    await reviewing(f);
+    assert.deepEqual([f.review().reviewerKind, f.review().reviewerHarness, f.review().models.reviewer], [kind, undefined, model], builderHarness);
+  }
+  const g = fixture(t, { harnesses: fakeHarnesses, builderHarness: "fake-acp", secrets: claudeToken });
+  await assert.rejects(g.loop().start(g.builder, { land: null }), /the builder's agent, fake-acp, names no model family/);
+});
+
+test("a worker builder on its agent's default model, which Nexus does not know, holds its landing as its own model would", async (t) => {
+  const f = fixture(t, { harnesses: fakeHarnesses, builderHarness: "as-claude", builderModel: null });
+  const loop = await reviewing(f, { land: "nLAPTOP" });
+  assert.deepEqual([f.review().reviewerKind, f.review().models], ["harness", { builder: "as-claude's default model", reviewer: "gpt-6-astra" }]);
+  f.reply(f.review().reviewer, verdict(f.review(), {}));
+  await loop.poll();
+  assert.deepEqual(f.merges, []);
+  const phase = f.review().phase;
+  assert.deepEqual(phase.kind === "needs-person" && phase.holds.map((h) => [h.code, h.text]), [["same-model", "The builder ran as-claude's default model, which Nexus does not know, so the reviewer may have run the same model."]]);
 });
 
 test("an install whose seats name no second reviewer starts none for a project that asks for one", async (t) => {

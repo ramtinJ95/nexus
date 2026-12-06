@@ -9,8 +9,9 @@ import { projectRoutes as routes, type ProjectAnswer } from "../../contract/proj
 import { projectAddSchema, projectEditSchema, projectSchema, sharedSeatsWhy } from "../../contract/projects-parse.ts";
 import { openStatuses } from "../reconcile.ts";
 import { sshGitUrl } from "../../protocol/spawn.ts";
+import { notWorker, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 
-export function projectRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
+export function projectRoutes(kit: ApiKit, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
   const { registry, lands, shared } = kit;
 
   function answered(project: Project): ProjectAnswer {
@@ -42,6 +43,9 @@ export function projectRoutes(kit: ApiKit, features: Features): readonly RouteEn
       if (mode === "land" || mode === "yolo") lands(r);
       const seats = shared ? sharedSeatsWhy(patch.roles) : null;
       if (seats !== null) throw new HttpError(400, seats);
+      const reviewer = patch.roles?.reviewer;
+      const refused = reviewer === undefined || !("agent" in reviewer) || reviewer.agent === "nexus" ? null : notWorker(reviewer.agent, known);
+      if (refused !== null) throw new HttpError(400, `the reviewer seat cannot run: ${refused}`);
       const project = registry.projects.editProject(id as ProjectId, ({ autoReview: kept, pipeline: running, standingRules: standing, secondReview: second, ...previous }) => {
         if (previous.removed !== undefined) throw new HttpError(409, `project ${id} is removed; its history is read-only`);
         const updated: Project = parse(projectSchema, { ...previous, ...patch, resources: { ...previous.resources, ...patch.resources } });

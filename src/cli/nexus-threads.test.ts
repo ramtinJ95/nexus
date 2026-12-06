@@ -25,6 +25,7 @@ import type { Api } from "./kit.ts";
 import { threadsCommands } from "./commands/threads.ts";
 import { node, project, withHealth, listening, setup, claudeWatched, timeless } from "../test-support/cli-kit.ts";
 import { localTime } from "./kit.ts";
+import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 
 test("a thread is named by a unique prefix of its ID, with or without th-, or by @last, and a full ID costs no lookup", async (t) => {
   const s = await setup(t);
@@ -140,6 +141,25 @@ test("start --claude queues a poteto worker without sending a harness message", 
   assert.equal(thread.conversationId, null);
   assert.deepEqual(s.registry.threads.claudeWorker(thread.id), { harness: "claude-code", model: "claude-opus-5-5", prompt: "/poteto-mode fix it", state: "pending", session: null });
   assert.equal((await s.nexus(["start", "--project", "acme", "--claude", "fix", "--message", "also fix"])).code, 64);
+});
+
+test("start --message starts the builder seat's agent, the Nexus agent with no roles, --agent names one, and --claude is --agent claude-code", async (t) => {
+  const harnesses = harnessDefinitionsSchema.parse({ "fake-acp": { label: "Fake ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "fake-acp-agent.mjs"] } } });
+  const plain = await setup(t, { harnesses });
+  const nexus: Thread = await plain.json(["start", "--project", "acme", "--message", "fix it"]);
+  assert.equal(plain.registry.threads.claudeWorker(nexus.id), undefined, "with no roles --message starts a Nexus agent thread");
+  assert.equal(plain.registry.threads.claudeWorker((await plain.json(["start", "--project", "acme", "--agent", "fake-acp", "--message", "fix it", "--model", "m-1"])).id)!.model, "m-1");
+  assert.deepEqual((await plain.nexus(["start", "--project", "acme", "--agent", "fake-acp", "--claude", "fix it"])).code, 64);
+
+  const s = await setup(t, { harnesses, controlRoles: { builder: { agent: "fake-acp" } } });
+  const seated: Thread = await s.json(["start", "--project", "acme", "--message", "fix it"]);
+  assert.equal(s.registry.threads.claudeWorker(seated.id)!.harness, "fake-acp", "a builder seat that names an agent makes --message its worker's first prompt");
+  const claude: Thread = await s.json(["start", "--project", "acme", "--claude", "fix it"]);
+  assert.equal(s.registry.threads.claudeWorker(claude.id)!.harness, "claude-code");
+  const named: Thread = await s.json(["start", "--project", "acme", "--agent", "claude-code", "--message", "fix it"]);
+  assert.deepEqual(s.registry.threads.claudeWorker(named.id), s.registry.threads.claudeWorker(claude.id), "--agent claude-code --message is --claude");
+  const planning: Thread = await s.json(["start", "--project", "acme", "--plan", "--message", "plan it"]);
+  assert.equal(s.registry.threads.claudeWorker(planning.id), undefined, "a planning thread names no agent, so it stays the Nexus agent's");
 });
 
 test("show exposes the registry's failed worker and its selected model", async (t) => {
@@ -493,7 +513,7 @@ test("start and item add check their worker flags alike, the control plane refus
   const s = await setup(t, { queue: true });
   for (const command of [["start"], ["item", "add"]]) {
     const res = await s.nexus([...command, "--project", "acme", "--message", "Build A", "--model", "claude-opus-5-5"]);
-    assert.deepEqual([res.code, res.stderr], [64, `nexus: --model requires --claude. Run nexus ${command.join(" ")} --help for usage\n`], command.join(" "));
+    assert.deepEqual([res.code, res.stderr], [64, "nexus: model names a worker's model, and the builder seat is the Nexus agent, which runs the harness's model. Name an agent, or leave out the model\n"], command.join(" "));
     const asked = s.requests();
     const fable = await s.nexus([...command, "--project", "acme", "--claude", "Build A", "--model", "claude-fable-5-1"]);
     assert.equal(fable.code, 64, command.join(" "));

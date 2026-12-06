@@ -34,6 +34,7 @@ import type { UsageBackfillJob } from "../control/usage-backfill.ts";
 import type { ProjectMirror } from "../control/templates.ts";
 import { processStream } from "../process-stream.ts";
 import { tokenDigest } from "../protocol/deploy.ts";
+import { withBuiltIns } from "../protocol/harnesses.ts";
 import { tailnet, type WhoisAnswer } from "./people.ts";
 import { call as callJson, runningPylon, tempDir, testCapacity, testImage, testObservation } from "./kit.ts";
 import type { ImageId, NodeName, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
@@ -230,6 +231,8 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     // callAs switches who calls on a connection already open, which no real machine can, so whois is asked for every
     // request unless a test keeps its answers, and `requests` counts each.
     callerTtlMs: 0,
+    // As main.ts gives the routes the definitions it gives the starter.
+    ...harnesses === undefined ? {} : { harnessDefinitions: withBuiltIns(harnesses) },
     ...apiOptions,
   });
   let api = await startApi(optionsAt(0));

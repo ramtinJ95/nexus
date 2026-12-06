@@ -9,11 +9,12 @@ import { observedPylon } from "../observed.ts";
 import { queuedView } from "../queue.ts";
 import { feature, type Features } from "../features.ts";
 import { isOpenStatus, openStatuses, retryRefusal, type ThreadStatus } from "../reconcile.ts";
-import { startKey } from "../threads.ts";
+import { checkAgent, startKey, withBuilderSeat } from "../threads.ts";
+import type { HarnessDefinitions } from "../../protocol/harnesses.ts";
 import { ok, created, noContent, parse, on, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed, type Caller, type OwnerPolicy } from "./access.ts";
 import { threadRoutes as routes, type QueuedThread } from "../../contract/threads.ts";
-import { activitySchema, messageSchema, seenSchema, startSchema } from "../../contract/threads-parse.ts";
+import { activitySchema, defaultAgent, messageSchema, seenSchema, startSchema } from "../../contract/threads-parse.ts";
 
 /** A visit is the owner's activity alone, so a teammate who browses a thread leaves its pylon paused. */
 const keepsAwake: OwnerPolicy = { role: "owner", action: "record activity on a thread, which keeps its pylon awake" };
@@ -21,7 +22,7 @@ const keepsAwake: OwnerPolicy = { role: "owner", action: "record activity on a t
 /** What `deleted=false` lists. The record fails to typecheck when a status is added, so none is left out unseen. */
 const keptStatuses = Object.keys({ active: true, idle: true, archived: true } satisfies Record<Exclude<ThreadStatus, "deleted">, true>) as ThreadStatus[];
 
-export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEntry[] {
+export function threadRoutes(kit: ApiKit, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
   const { lookup, thread, guard, wakeThread, rows, shown, registry, harness, startThread, agents, agentOf, deleteThread, starter, personAs, actsOn } = kit;
 
   /**
@@ -91,8 +92,14 @@ export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEnt
   function start(body: unknown, by: Starter): Promise<Thread | QueuedThread> {
     const { requestId, ...fields } = parse(startSchema, body);
     if (requestId !== undefined && isPipelineRequestId(requestId)) throw new HttpError(400, "request IDs that start with pipeline: are the pipeline's own, which names each item's thread by one");
-    if (requestId === undefined) return startOnce(fields, by);
-    const key = startKey(requestId, fields);
+    const { agent, message, model, ...rest } = fields;
+    const seated = { ...rest, ...withBuilderSeat(registry, kit.shared, fields.project, { agent, message, model }) };
+    // A queued start runs its worker only once the threads it is after merge, so its agent is checked now.
+    checkAgent(seated.agent, known, kit.shared);
+    if (requestId === undefined) return startOnce(seated, by);
+    // A start for the builder seat is keyed by the agent it resolved to, so a repeat after the seat changed is refused
+    // rather than answered by a thread of another agent that never took its message.
+    const key = startKey(requestId, agent === defaultAgent ? seated : fields);
     const pending = starting.get(requestId);
     const made = registry.threads.startRequest(requestId);
     const owner = pending?.owner ?? (made === undefined ? undefined : kit.threadOwner(made.thread));
@@ -105,7 +112,7 @@ export function threadRoutes(kit: ApiKit, features: Features): readonly RouteEnt
     }
     if (pending !== undefined) return pending.answer;
     if (made !== undefined) refuseEnded(requestId, made.thread);
-    const answer = startOnce(fields, by, key, made?.thread).finally(() => starting.delete(requestId));
+    const answer = startOnce(seated, by, key, made?.thread).finally(() => starting.delete(requestId));
     starting.set(requestId, { body: key.body, owner: by.owner, answer });
     return answer;
   }

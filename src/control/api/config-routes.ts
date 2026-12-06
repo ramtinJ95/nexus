@@ -1,9 +1,9 @@
 import type { ProjectId } from "../../ids.ts";
 import { HttpError } from "../http-error.ts";
-import { harnesses, harnessIds, type HarnessDefinitions } from "../../protocol/harnesses.ts";
+import { harnesses, harnessIds, withBuiltIns, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 import type { BuildPins, ImagePins } from "../../protocol/images.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
-import { defaultRoles, layered, resolveRoles, type ResolvedSeat, type Role } from "../../protocol/roles.ts";
+import { defaultRoles, familyIn, layered, resolveRoles, type ResolvedSeat, type Role } from "../../protocol/roles.ts";
 import { configRoutes as routes, type ConfigPin, type ConfigSeat } from "../../contract/config.ts";
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
@@ -27,10 +27,14 @@ export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEnt
       if (id !== null && project === undefined) throw new HttpError(404, `no project ${id}`);
       const roles = defaultRoles(kit.shared);
       const layers = [registry.roles, project?.roles];
-      const resolved = resolveRoles(roles, { nexus: { model: facts.harnessModel }, "claude-code": { model: defaultClaudeModel } }, undefined, layers);
-      const rule = "rule" in layered(roles, layers).reviewer ? "other-family" as const : null;
-      const seat = (role: Role, s: ResolvedSeat | null): ConfigSeat => {
-        if (s !== null && "why" in s) throw new Error(`the ${role} seat cannot run, yet every agent counts as one that can: ${s.why}`);
+      const added = Object.fromEntries(Object.keys(facts.harnesses).map((id) => [id, { model: undefined }]));
+      const resolved = resolveRoles(roles, { ...added, nexus: { model: facts.harnessModel }, "claude-code": { model: defaultClaudeModel } }, undefined, layers, familyIn(withBuiltIns(facts.harnesses)));
+      const table = layered(roles, layers);
+      const rule = "rule" in table.reviewer ? "other-family" as const : null;
+      const seat = (role: Role, resolvedSeat: ResolvedSeat | null): ConfigSeat => {
+        // A seat that names a control.json agent and no model, or a rule its builder's family cannot settle, shows as it is set.
+        const set = table[role];
+        const s = resolvedSeat !== null && "why" in resolvedSeat ? (set === null || "rule" in set ? null : set) : resolvedSeat;
         const source = resolved.from[role];
         if (source === "start") throw new Error(`the ${role} seat came from a start, yet the view names none`);
         return { role, agent: s?.agent ?? null, model: s?.model ?? null, effort: s?.effort ?? null, rule: role === "reviewer" ? rule : null, source };

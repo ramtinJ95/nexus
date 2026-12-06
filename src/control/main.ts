@@ -18,7 +18,7 @@ import { bundleDelivery, setupStore } from "./setups.ts";
 import { personSetups, personStore } from "../node-base/people-layout.ts";
 import { antigravityTokenGrant, chatgptTokenGrant, tokenChecks } from "../protocol/secret-grants.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
-import { rolesLayerSchema, sharedSeatsWhy } from "../contract/projects-parse.ts";
+import { builderSeatSchema, rolesLayerSchema, sharedSeatsWhy } from "../contract/projects-parse.ts";
 import { gitUrl } from "./project.ts";
 import { ingest } from "./reconcile.ts";
 import { linuxTailscaledSocket, localApiWhois, localApiWhoisCaller, localApiWhoisNode, localApiCertificate, localApiStatus } from "../node-base/tailscaled.ts";
@@ -58,7 +58,7 @@ import { startImageRollout } from "./image-rollout.ts";
 import { loadImageRecipe, readClaudeManagedSettings, releasePins } from "../image/recipe.ts";
 import { imageIdOf, imagePinsSchema } from "../protocol/images.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
-import { withBuiltIns } from "../protocol/harnesses.ts";
+import { notWorker, withBuiltIns } from "../protocol/harnesses.ts";
 import { runningCommit } from "../deploy/health.ts";
 import { tokenHandoff } from "./chatgpt-token.ts";
 import { antigravityLoginFile, antigravityLogins } from "./antigravity-login.ts";
@@ -147,8 +147,8 @@ const configSchema = z.strictObject({
   guideFile: absolutePath.optional(),
   /** Claude Code managed settings read in place of images/pylon/claude-managed-settings.json, by image builds and by a start's model check. */
   claudeManagedSettingsFile: absolutePath.optional(),
-  /** The install's reviewer seats, over its mode's defaults and under each project's. */
-  roles: rolesLayerSchema.optional(),
+  /** The install's seats, over its mode's defaults and under each project's. Its builder seat is the agent a start of `default` runs. */
+  roles: rolesLayerSchema.extend({ builder: builderSeatSchema.exactOptional() }).optional(),
   /** A file only its owner can read, with the client ID and secret of `agy`'s own OAuth client, for a one-person install's Sign in with Google for Antigravity. */
   antigravityClientFile: absolutePath.optional(),
 });
@@ -177,6 +177,11 @@ export function parseConfig(text: string): ControlPlaneConfig {
   if (people !== undefined && devices.length > 0) throw new Error(`invalid control plane config: people admits callers by tailnet login, so ${devices.join(" and ")} must be absent`);
   const seats = people === undefined ? null : sharedSeatsWhy(result.data.roles);
   if (seats !== null) throw new Error(`invalid control plane config: ${seats} with people`);
+  for (const [role, seat] of Object.entries(result.data.roles ?? {})) {
+    const agent = seat !== null && "agent" in seat && seat.agent !== "nexus" ? seat.agent : null;
+    const why = agent === null ? null : notWorker(agent, withBuiltIns(result.data.harnesses));
+    if (why !== null) throw new Error(`invalid control plane config: roles.${role}: ${why}`);
+  }
   if (people === undefined && result.data.github !== undefined && "appId" in result.data.github) {
     throw new Error("invalid control plane config: github App configuration requires people (a shared install)");
   }
@@ -349,7 +354,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const deployment = { self: config.self.tailnetNodeId, deployers: new Set(config.deployers ?? []), keys: config.deployKeys ?? {} };
   const checkRunDeps = { registry, probes: probeMap, startThread, wake: wakeThread };
   const reviews = services.start(github === null ? null : { everyMs: passMs, ...reviewLoop({
-    registry, github, inbox, harnessModel: config.harness.model.modelId, startThread,
+    registry, github, inbox, harnessModel: config.harness.model.modelId, harnesses: config.harnesses, startThread,
     agentState: agents.state,
     brief: agents.brief,
     personWrote: agents.personWrote,

@@ -6,7 +6,7 @@
 import type { Readable } from "node:stream";
 import type { ParseArgsOptionsConfig } from "node:util";
 import type { z } from "zod";
-import { brokenRule, startFields } from "../contract/threads-parse.ts";
+import { brokenRule, defaultAgent, startFields } from "../contract/threads-parse.ts";
 import type { itemSchema } from "../contract/projects-parse.ts";
 import { UsageError } from "./transport.ts";
 import { resourceOptions, resourcesOf, str, textFrom, type Values } from "./kit.ts";
@@ -20,12 +20,15 @@ const textFields = Object.keys(startFields.shape).filter((field) => !["resources
 const fileFields = ["message", "claude"] as const;
 export const briefOptions = {
   ...Object.fromEntries(textFields.map((field) => [field, { type: "string" }])), ...Object.fromEntries(fileFields.map((field) => [`${field}-file`, { type: "string" }])),
-  ...resourceOptions, after: { type: "string" },
+  ...resourceOptions, after: { type: "string" }, agent: { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
 const flagOf = (field: string) => `--${field === "planning" ? "plan" : field}`;
 
-/** `project` is --project, or what `projectOf` made of this checkout. */
-export async function briefOf(v: Values, project: string, rules: Parameters<typeof brokenRule>[0], stdin: Readable): Promise<z.input<typeof itemSchema> & { requestId?: string; planning?: true }> {
+/**
+ * `project` is --project, or what `projectOf` made of this checkout. A message with no --agent and no --claude names the
+ * builder seat's agent where `seated` says the brief starts a builder of its own.
+ */
+export async function briefOf(v: Values, project: string, rules: Parameters<typeof brokenRule>[0], stdin: Readable, seated: boolean): Promise<z.input<typeof itemSchema> & { requestId?: string; planning?: true }> {
   const files = fileFields.flatMap((field) => {
     const path = str(v, `${field}-file`);
     if (path !== undefined && v[field] !== undefined) throw new UsageError(`--${field} and --${field}-file cannot be used together`);
@@ -37,10 +40,11 @@ export async function briefOf(v: Values, project: string, rules: Parameters<type
   if (after?.length === 0) throw new UsageError("--after needs a thread");
   const resources = resourcesOf(v);
   const requestId = str(v, "request-id");
+  const agent = str(v, "agent") ?? (seated && v.message !== undefined && v.claude === undefined ? defaultAgent : undefined);
   const body = {
     ...Object.fromEntries(textFields.flatMap((field) => v[field] === undefined ? [] : [[field, v[field]]])), project,
     ...resources === undefined ? {} : { resources }, ...after === undefined ? {} : { after },
-    ...requestId === undefined ? {} : { requestId }, ...v.plan === true ? { planning: true as const } : {},
+    ...requestId === undefined ? {} : { requestId }, ...v.plan === true ? { planning: true as const } : {}, ...agent === undefined ? {} : { agent },
   };
   const broken = brokenRule(rules, body, (field) => files.some((file) => file.field === field) ? `--${field}-file` : flagOf(field));
   if (broken !== undefined) throw new UsageError(broken);

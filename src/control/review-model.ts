@@ -9,6 +9,14 @@ import type { Hold, HoldCode } from "./holds.ts";
 import { reservedCases } from "../contract/reserved.ts";
 import type { ProjectId, ThreadId } from "../ids.ts";
 import type { ThreadStatus } from "./reconcile.ts";
+import type { HarnessId } from "../protocol/harnesses.ts";
+
+/**
+ * The model a worker builder runs when it named none and Nexus knows no default of its harness's. No reviewer can be
+ * shown to run another, so its landing holds as the builder's own model would.
+ */
+export const unknownModel = (harness: HarnessId) => `${harness}'s default model`;
+export const isUnknownModel = (model: string) => /^[a-z][a-z0-9-]*'s default model$/.test(model);
 
 /** The most rounds a review runs, and how many it runs unless asked for fewer. */
 export const maxRounds = 5;
@@ -280,6 +288,8 @@ export interface Review extends Talk<Outbox & { to: "builder" | "reviewer" }> {
    * transcript in its pylon, where code it runs could write, so its approval never lands without the person.
    */
   reviewerKind: "harness" | "claude";
+  /** The harness of a worker reviewer other than Claude Code, which a review recorded before reviewers could be any worker lacks. */
+  reviewerHarness?: HarnessId;
   /** Absent when the project's rule gave the review no second reviewer. */
   second?: SecondReviewer;
   /** The builder's brief, its first message, cut as the description is, which each reviewer's first request carries. */

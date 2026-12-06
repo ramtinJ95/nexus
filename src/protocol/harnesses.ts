@@ -70,6 +70,8 @@ export interface HarnessDefinition {
   install: HarnessInstall;
   /** How the probe drives a thread's worker that runs it. A harness without one cannot be a worker. */
   worker?: WorkerDefinition;
+  /** The family of models its agent runs, which a reviewer seat's other-family rule compares. One with none compares with nothing. */
+  models?: { readonly family?: string };
 }
 
 /** `terminal` types into the agent's Herdr Core terminal. `acp` runs `argv`, the agent's Agent Client Protocol server on stdio, through the pylon's bridge. */
@@ -103,6 +105,7 @@ export const harnesses = {
     shared: true,
     install: { kind: "npm", package: "@anthropic-ai/claude-code", pin: "claudeCode" },
     worker: { driver: "terminal" },
+    models: { family: "anthropic" },
   },
   pi: {
     label: "pi", menu: { text: "New pi", place: 1 }, activity: "herdr",
@@ -143,6 +146,7 @@ export const harnesses = {
       bin: "antigravity",
     },
     worker: { driver: "acp", argv: ["antigravity", "acp"] },
+    models: { family: "google" },
   },
   shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, setup: { files: [] }, shared: true, install: { kind: "none" } },
 } as const satisfies Record<string, HarnessDefinition>;
