@@ -183,6 +183,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `node <name>` | `GET /v1/nodes/<name>/health` | `NodeHealth` |
 | `node show <name>` | The same as `node <name>` | `NodeHealth` |
 | `doctor` | `GET /v1/doctor` | `DoctorReport`, as [Doctor](#doctor) describes. It exits 1 with its report on stdout when a check failed |
+| `config show [--project P]` | `GET /v1/config`, or `GET /v1/config?project=P`, which layers that project's seats over control.json's. An unknown project answers 404 and exit code 4 | `ConfigView` |
 | none: the dashboard's Cluster page reads it | `GET /v1/nodes/<name>/metrics?from=<ms>[&to=<ms>]` | `NodeMetrics` |
 | `usage [--since today\|7d\|30d\|all\|DATE] [--project P] [--by owner\|model\|project\|kind\|role\|day]` | `GET /v1/usage?since=<since>[&project=P][&by=B]`, with `since=7d` unless `--since` is given | `UsageReport`. Only a shared install offers `owner`, a total for each person whose threads made the calls, and lists it first. A solo install refuses `--by owner` with 400, as any other unknown breakdown |
 | `usage backfill [--dry-run \| --stop]` | `POST /v1/usage/backfill`, or `GET` with `--dry-run`, or `DELETE` with `--stop` | `UsageBackfill`, or `{ backfill: UsageBackfill, plan: BackfillPlanRow[] }` with `--dry-run` |
@@ -243,6 +244,27 @@ interface SetupStored {
   bundle: (BundleRef & { bytes: number }) | null;
   claudePromptPrefix?: string;
 }
+```
+
+`ConfigView`, which `config show` prints with `--json`. Each role's seat is the one a start that names no builder resolves, so a start with `--claude` picks its reviewer by the other-family rule against a Claude builder. The pins are those of images/pylon/pins.json with control.json's `imagePins` over them. Every harness is a built-in definition, so each shows `default`:
+
+<!-- types: src/contract/config.ts ConfigSource ConfigSeat ConfigPin ConfigHarness ConfigView -->
+```ts
+// src/contract/config.ts
+/** Where a value of the install's configuration came from: the release's default, control.json, or the project. */
+type ConfigSource = Exclude<SeatSource, "start">;
+/**
+ * A role's seat as a start with no builder of its own resolves it, with every agent counted as one that can run.
+ * `agent` and `model` are null for a second seat that names no second reviewer. `effort` is null where the seat names
+ * none: a builder then runs at its owner's synced effort, or high, and a reviewer at high. `rule` is the reviewer's
+ * other-family rule, which picks the agent against the builder a start runs.
+ */
+interface ConfigSeat { role: Role; agent: Agent | null; model: string | null; effort: Effort | null; rule: "other-family" | null; source: ConfigSource }
+/** A pin an image build installs at, from images/pylon/pins.json, or control.json's imagePins over it. */
+interface ConfigPin { name: string; value: string; source: ConfigSource }
+interface ConfigHarness { id: string; label: string; source: ConfigSource }
+/** What `GET /v1/config` answers: names, values and where each came from, never a secret or a file's content. */
+interface ConfigView { project: string | null; roles: readonly ConfigSeat[]; pins: readonly ConfigPin[]; harnesses: readonly ConfigHarness[] }
 ```
 
 These commands need more explanation:

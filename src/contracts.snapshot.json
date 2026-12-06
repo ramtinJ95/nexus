@@ -162,6 +162,7 @@
     "src/backends/pylon-vm/pylon-vm-stop-race.check.ts: reserved-path:egress",
     "src/backends/pylon-vm/pylon-vm-templates.ts: reserved-path:auth",
     "src/backends/pylon-vm/pylon-vm-templates.ts: reserved-path:egress",
+    "src/control/api/config-routes.ts: reserved-path:auth",
     "src/control/api/dashboard-routes.ts: reserved-path:auth",
     "src/control/api/doctor-routes.ts: reserved-path:auth",
     "src/control/api/encoding.ts: reserved-path:auth",

@@ -30,8 +30,11 @@ export interface Roles {
 /** A seat whose agent runs, with the model it runs, or why its agent cannot run. */
 export type ResolvedSeat = (Seat & { model: string }) | { why: string };
 
-/** Each role's resolved seat. A null second seat resolves to none. */
-export type ResolvedRoles = Record<Exclude<Role, "secondReviewer">, ResolvedSeat> & { secondReviewer: ResolvedSeat | null };
+/** Where a seat came from: the install mode's defaults, control.json, the project, or the start that named the builder. */
+export type SeatSource = "default" | "control.json" | "project" | "start";
+
+/** Each role's resolved seat, and where each came from. A null second seat resolves to none. */
+export type ResolvedRoles = Record<Exclude<Role, "secondReviewer">, ResolvedSeat> & { secondReviewer: ResolvedSeat | null; from: Record<Role, SeatSource> };
 
 /** Seats that control.json or a project sets. Each role a layer names replaces the seat below. The builder's seat comes from the start. */
 export type RolesLayer = Partial<Pick<Roles, "reviewer" | "secondReviewer">>;
@@ -70,13 +73,24 @@ const resolve = (seat: Seat, agents: Runnable): ResolvedSeat => {
 /** `roles` with each layer's seats over it, lowest layer first. */
 export const layered = (roles: Roles, layers: readonly (RolesLayer | undefined)[]): Roles => layers.reduce<Roles>((table, layer) => ({ ...table, ...layer }), roles);
 
-/** The table's seats, with `layers` over them, for one start. A builder the start names wins over the table's. */
-export function resolveRoles(roles: Roles, agents: Runnable, builder: Seat = roles.builder, layers: readonly (RolesLayer | undefined)[] = []): ResolvedRoles {
+/** The layer that last names `role`, control.json's first and each after it the project's, or the default. */
+const sourceOf = (role: keyof RolesLayer, layers: readonly (RolesLayer | undefined)[]): SeatSource => {
+  const last = layers.findLastIndex((layer) => layer !== undefined && Object.hasOwn(layer, role));
+  return last === -1 ? "default" : last === 0 ? "control.json" : "project";
+};
+
+/**
+ * The table's seats, with `layers` over them, for one start. `layers` are control.json's, then the project's. A builder
+ * the start names wins over the table's.
+ */
+export function resolveRoles(roles: Roles, agents: Runnable, builder?: Seat, layers: readonly (RolesLayer | undefined)[] = []): ResolvedRoles {
   const table = layered(roles, layers);
-  const reviewer: Seat = "rule" in table.reviewer ? { agent: otherFamily[builder.agent], effort: "high" } : table.reviewer;
+  const builderSeat = builder ?? roles.builder;
+  const reviewer: Seat = "rule" in table.reviewer ? { agent: otherFamily[builderSeat.agent], effort: "high" } : table.reviewer;
   return {
-    builder: resolve(builder, agents),
+    builder: resolve(builderSeat, agents),
     reviewer: resolve(reviewer, agents),
     secondReviewer: table.secondReviewer === null ? null : resolve(table.secondReviewer, agents),
+    from: { builder: builder === undefined ? "default" : "start", reviewer: sourceOf("reviewer", layers), secondReviewer: sourceOf("secondReviewer", layers) },
   };
 }
