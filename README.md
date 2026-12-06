@@ -16,8 +16,7 @@ On the Linux machine, over SSH:
 ```sh
 sudo apt-get install -y git
 git clone https://github.com/ramtinJ95/nexus.git && cd nexus
-git checkout "$(git tag --merged origin/main --sort=-v:refname | grep -Ex 'v[0-9]+(\.[0-9]+)*' | head -n 1)"
-sudo deploy/install.sh --admit <your Mac's tailnet name>
+git checkout "$(git tag --merged origin/main --sort=-v:refname | grep -Ex 'v[0-9]+(\.[0-9]+)*' | head -n 1)" && sudo deploy/install.sh --admit <your Mac's tailnet name>
 ```
 
 The checkout is the newest release, the highest `v` tag on `main`. Later, `nexus deploy latest --wait` moves the install to the next release, as [Deploy a release](deploy/README.md#deploy-a-merged-commit) describes.

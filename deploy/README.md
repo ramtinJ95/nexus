@@ -14,8 +14,7 @@ On a Linux machine that boots with systemd, from a checkout of this repository:
 
 ```sh
 git clone https://github.com/ramtinJ95/nexus.git && cd nexus
-git checkout "$(git tag --merged origin/main --sort=-v:refname | grep -Ex 'v[0-9]+(\.[0-9]+)*' | head -n 1)"
-sudo deploy/install.sh --admit <your Mac's tailnet name> [--dotfiles <dotfiles git URL>]
+git checkout "$(git tag --merged origin/main --sort=-v:refname | grep -Ex 'v[0-9]+(\.[0-9]+)*' | head -n 1)" && sudo deploy/install.sh --admit <your Mac's tailnet name> [--dotfiles <dotfiles git URL>]
 ```
 
 The checkout command picks the newest release, the tag `nexus deploy latest` follows, as [Deploy a merged commit](#deploy-a-merged-commit) describes.
