@@ -169,8 +169,11 @@ async function buildImage() {
   const dir = join(runDir, "image");
   await mkdir(dir, { recursive: true });
   await copyFile(packagedDaemon({ platform: "linux", arch: daemonArch }), join(dir, "pi-env"));
-  // The in-pylon CLI and the one module it imports, side by side as in the pylon image.
-  for (const file of ["nexus", "nexus-contract.ts"]) await copyFile(join(repoRoot, "images/pylon", file), join(dir, file));
+  // The in-pylon CLI, the ACP bridge and the modules they import, side by side as in the pylon image, and the fake ACP
+  // agent with the logs it replays from beside it, for a harness whose worker runs `node /usr/local/bin/fake-acp-agent.mjs`.
+  for (const file of ["nexus", "nexus-contract.ts", "nexus-outbox.ts", "nexus-acp-bridge.mjs"]) await copyFile(join(repoRoot, "images/pylon", file), join(dir, file));
+  await copyFile(join(repoRoot, "src/test-support/fake-acp-agent.mjs"), join(dir, "fake-acp-agent.mjs"));
+  await cp(join(repoRoot, "src/test-support/acp-fixtures"), join(dir, "acp-fixtures"), { recursive: true });
   await cp(templateRepo, join(dir, "template.git"), { recursive: true });
   if (reviews) await cp(reviewRepo, join(dir, "review.git"), { recursive: true });
   // The slice test's image, plus the harness's daemon, the in-pylon CLI and git, so `git status` outputs read a checkout,
@@ -193,7 +196,8 @@ async function buildImage() {
     ] : [],
     "RUN mkdir -p /root/.config/herdr-core && printf 'notes = false\\n' > /root/.config/herdr-core/config.toml",
     "COPY pi-env /usr/local/libexec/nexus/pi-env",
-    "COPY nexus nexus-contract.ts /usr/local/bin/",
+    "COPY nexus nexus-contract.ts nexus-outbox.ts nexus-acp-bridge.mjs fake-acp-agent.mjs /usr/local/bin/",
+    "COPY acp-fixtures /usr/local/bin/acp-fixtures",
     `COPY --chown=user:user template.git ${templateRepo}`,
     ...reviews ? [`COPY --chown=user:user review.git ${reviewRepo}`, `RUN git config --system url.${reviewRepo}.insteadOf ${reviewUrl}`] : [],
     "RUN chmod 0755 /usr/local/libexec/nexus/pi-env /usr/local/bin/nexus",
