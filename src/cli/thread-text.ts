@@ -1,5 +1,6 @@
 import { queuedState, usageLimitText, type Placement, type QueuedThread, type Room, type ThreadDetail, type ThreadRow, type ThreadSetup, type Wait } from "../contract/threads.ts";
 import type { Question } from "../contract/reviews.ts";
+import { handoffLine } from "../contract/handoff.ts";
 import { reservedNames } from "../contract/reserved.ts";
 import type { Changes, Listing } from "../contract/pylon.ts";
 import { when, table, clip, type Tone } from "./kit.ts";
@@ -65,6 +66,7 @@ export function detailText({ thread: t, pylon: p, agent, sessions, previews, por
     ...planning ? ["planning: its proposed items become questions you accept or reject"] : [],
     ...t.standingRulesRevision === undefined ? [] : [`standing rules: revision ${t.standingRulesRevision} of the project's, sent with its first message`],
     ...(claudeWorker === undefined ? [] : [`Claude worker: ${claudeWorker.state}, model ${claudeWorker.model ?? "unknown"}`, ...(claudeWorker.message === undefined ? [] : [`failed: ${claudeWorker.message}`])]),
+    ...claudeWorker?.handoff === undefined ? [] : [`handoff: ${handoffLine(claudeWorker.handoff, claudeWorker.state === "seeding")}`],
     `attention: ${attention ?? "none"}`,
     ...deathLines(t, resume),
     ...noChange === null ? [] : [`outcome: needs no change, so it opened no pull request: ${noChange}`],
