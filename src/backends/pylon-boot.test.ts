@@ -10,8 +10,8 @@ import { gzipSync } from "node:zlib";
 import { coreHome, tempDir, unixSockets } from "../test-support/kit.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
 import { bootHooks, commitMissing, ownerBundleParts, repoInitCommand, setupRemoved, templateCheckout } from "./pylon-boot.ts";
-import { launchers } from "../probe/guest/launchers.ts";
-import { chatgptTokenGrant, ownerGrants, type SecretGrant } from "../protocol/secret-grants.ts";
+import { agyLogin, launchers } from "../probe/guest/launchers.ts";
+import { antigravityTokenGrant, chatgptTokenGrant, ownerGrants, type SecretGrant } from "../protocol/secret-grants.ts";
 import { bundleParts } from "./owner-setup.ts";
 import { artifactDirectory, tarCodec } from "../image/artifacts.ts";
 import { bakedDotfilesDir, home } from "../../images/pylon/nexus-contract.ts";
@@ -294,6 +294,15 @@ test("pi signs in on the install's ChatGPT grant alone, and Codex on it or on an
   assert.deepEqual(signedIn([chatgptTokenGrant]), ["pi", "codex"]);
   assert.deepEqual(signedIn([ownerGrants.chatgpt]), ["codex"]);
   assert.deepEqual(signedIn([]), []);
+});
+
+test("agy's token file is written at boot on the Antigravity grant alone, before the core's start", () => {
+  const after = (secrets: readonly SecretGrant[]) => userScript(bootHooks({ network: { allowedHosts: [], secrets } }).at(-1)!);
+  assert.equal(launchers.antigravity.login, agyLogin);
+  const granted = after([antigravityTokenGrant]);
+  assert.ok(granted.includes(agyLogin) && granted.indexOf(agyLogin) < granted.indexOf("herdr-core: running"));
+  assert.ok(!after([]).includes(agyLogin));
+  assert.ok(!after([chatgptTokenGrant]).includes(agyLogin));
 });
 
 test("the steps after the dotfiles pull are one hook that runs each in order, logs a step that failed and runs the next, and ends at once at one that fails the boot", async (t) => {

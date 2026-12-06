@@ -134,8 +134,8 @@ test("a probe names the harness field a session open or close fails on, and why"
     return assert.fail(`${JSON.stringify(command)} was taken`);
   });
   assert.deepEqual(messages, [
-    'command.harness: no harness is named "nosuchagent". The harnesses are claude-code, pi, codex, shell',
-    'command.harness: no harness is named "constructor". The harnesses are claude-code, pi, codex, shell',
+    'command.harness: no harness is named "nosuchagent". The harnesses are claude-code, pi, codex, antigravity, shell',
+    'command.harness: no harness is named "constructor". The harnesses are claude-code, pi, codex, antigravity, shell',
     "command.model: only a Claude Code session takes it",
     "command.prompt: only a Claude Code session takes it",
     "command.model: only a Claude Code session takes it",
@@ -158,9 +158,9 @@ test("a spawn's boot carries control.json's harness definitions, and its pylon's
   const open = JSON.stringify({ kind: "open-session", harness: "node-repl", title: "repl" });
   const known = withBuiltIns({ "node-repl": nodeRepl });
   assert.deepEqual(parsePylonCommand(open, known), { kind: "open-session", harness: "node-repl", title: "repl" });
-  assert.throws(() => parsePylonCommand(open), { message: 'command.harness: no harness is named "node-repl". The harnesses are claude-code, pi, codex, shell' });
+  assert.throws(() => parsePylonCommand(open), { message: 'command.harness: no harness is named "node-repl". The harnesses are claude-code, pi, codex, antigravity, shell' });
   assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "open-session", harness: "node-repl", title: "repl", model: "m" }), known), { message: "command.model: only a Claude Code session takes it" });
-  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "open-session", harness: "nope", title: "x" }), known), { message: 'command.harness: no harness is named "nope". The harnesses are claude-code, pi, codex, shell, node-repl' });
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "open-session", harness: "nope", title: "x" }), known), { message: 'command.harness: no harness is named "nope". The harnesses are claude-code, pi, codex, antigravity, shell, node-repl' });
 });
 
 const commands: PylonCommand[] = [
@@ -198,10 +198,10 @@ test("a worker command may name its worker's harness, and one from either side o
     const named = { ...command, harness: "claude-code" };
     assert.deepEqual(parsePylonCommand(JSON.stringify(named)), named);
     assert.deepEqual(parsePylonCommand(JSON.stringify({ ...named, ...unknown })), { ...named, ...unknown }, "a field a probe does not know is taken, as an older probe takes `harness`");
-    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "shell" })), { message: "command.harness: a shell session cannot be a worker. A worker runs claude-code" });
-    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "pi" })), { message: "command.harness: a pi session cannot be a worker. A worker runs claude-code" });
+    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "shell" })), { message: "command.harness: a shell session cannot be a worker. A worker runs claude-code, antigravity" });
+    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "pi" })), { message: "command.harness: a pi session cannot be a worker. A worker runs claude-code, antigravity" });
     assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "nosuchagent" })), {
-      message: 'command.harness: no harness is named "nosuchagent". The harnesses are claude-code, pi, codex, shell',
+      message: 'command.harness: no harness is named "nosuchagent". The harnesses are claude-code, pi, codex, antigravity, shell',
     });
     assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "No Such Agent" })), { message: /^command\.harness: expected a harness ID/ });
   }

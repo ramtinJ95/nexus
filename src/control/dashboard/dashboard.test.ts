@@ -1283,6 +1283,7 @@ test("the thread page's sessions open, show in the terminal and close from the p
     "open-session pi",
     "open-session codex",
     "open-session claude-code",
+    "open-session antigravity",
   ]);
   assert.equal((await s.call("POST", `/v1/threads/${worker.id}/archive`)).status, 200);
   assert.deepEqual(await buttons(), []);
@@ -1335,7 +1336,7 @@ test("the thread page shows its pylon, sessions with how to attach, previews as 
   assert.match(sessions, /^Sessions 3 /);
   assert.match(sessions, /Claude Code review working t1 session 5f0c/);
   assert.match(sessions, /pi idle t2 session \/home\/user\/\.pi\/sessions\/a\.jsonl/);
-  assert.match(sessions, /Shell idle t3 Show in terminal Close New shell New pi New Codex New Claude Show in terminal attaches the terminal tab to that session alone\. herdr-app shows them all\. Attach from a shell in the pylon hc Copy$/);
+  assert.match(sessions, /Shell idle t3 Show in terminal Close New shell New pi New Codex New Claude New Antigravity Show in terminal attaches the terminal tab to that session alone\. herdr-app shows them all\. Attach from a shell in the pylon hc Copy$/);
 
   const previews = sectionOf(res.text, "previews-h");
   assert.ok(previews.includes('href="https://rj-firebat.tail.ts.net:8443/"'), "a ready preview links to its tailnet HTTPS URL");
