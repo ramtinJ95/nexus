@@ -11,7 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Thread } from "../control/thread-store.ts";
-import type { ThreadDetail } from "../control/wire.ts";
+import type { ShownThread } from "../control/wire.ts";
 import { detailText } from "./thread-text.ts";
 import { personPhase } from "../control/review-model.ts";
 import { reviewSaid } from "../control/wording.ts";
@@ -34,12 +34,12 @@ test("show says why an archived thread's disk is kept past its 24 hours, and not
   const { id } = await s.json(["start", "--project", "acme", "--title", "Old spike"]);
   await s.json(["archive", id]);
   s.registry.usage.finishSettle(id, "its pylon did not boot within 10 minutes", Date.now());
-  const detail: ThreadDetail = await s.json(["show", id]);
+  const detail: ShownThread = await s.json(["show", id]);
   assert.equal(detail.thread.settleFailure?.count, 1, "show --json carries the archive's settle");
-  const disk = (d: ThreadDetail) => detailText(d).split("\n").filter((line) => line.startsWith("disk:"));
+  const disk = (d: ShownThread) => detailText(d).split("\n").filter((line) => line.startsWith("disk:"));
   assert.deepEqual(disk(detail), []);
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 25 * 60 * 60_000 });
-  const dayOld: ThreadDetail = await s.json(["show", id]);
+  const dayOld: ShownThread = await s.json(["show", id]);
   assert.deepEqual(disk(dayOld), ["disk: kept past its 24 hours, as its token usage is not read to its end yet, and reading it failed once, the last because its pylon did not boot within 10 minutes"]);
   observeAbsent(s);
   assert.deepEqual(disk(await s.json(["show", id])), [], "the API's keptPastDay is null for an absent pylon");
@@ -50,23 +50,40 @@ test("show says why an archived thread's disk is kept past its 24 hours, and not
 test("show prints why a builder needs no change while it has no pull request", async (t) => {
   const s = await setup(t);
   const { id } = await s.json(["start", "--project", "acme", "--title", "Already done"]);
-  const outcome = (d: ThreadDetail) => detailText(d).split("\n").filter((line) => line.startsWith("outcome:"));
+  const outcome = (d: ShownThread) => detailText(d).split("\n").filter((line) => line.startsWith("outcome:"));
   const reason = "U55 (#545) already made every change this task asks for";
   s.registry.nudges.saveNudge(id, { state: "no-change", turn: 1, reason, archived: true });
-  const detail: ThreadDetail = await s.json(["show", id]);
+  const detail: ShownThread = await s.json(["show", id]);
   assert.equal(detail.noChange, reason);
   assert.deepEqual(outcome(detail), [`outcome: needs no change, so it opened no pull request: ${reason}`]);
   s.registry.prWatches.savePrWatch(id, { links: [{ pr: testPr({ number: 546, title: "Do it after all" }), seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
-  const linked: ThreadDetail = await s.json(["show", id]);
+  const linked: ShownThread = await s.json(["show", id]);
   assert.equal(linked.noChange, null, "a pull request linked since decides instead");
   assert.deepEqual(outcome(linked), []);
+});
+
+test("show counts the tokens of every call of the thread, however old, and of no other thread, and says when none is counted", async (t) => {
+  const s = await setup(t);
+  const { id } = await s.json(["start", "--project", "acme", "--title", "Fix checkout"]);
+  const { id: other } = await s.json(["start", "--project", "acme", "--title", "Other"]);
+  const tokens = (d: ShownThread) => detailText(d).split("\n").filter((line) => line.startsWith("tokens:"));
+  const none: ShownThread = await s.json(["show", id]);
+  assert.deepEqual(none.usage, { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, total: 0, calls: 0 });
+  assert.deepEqual(tokens(none), ["tokens: none counted"]);
+  const call = (key: string, at: number, [input, output, cacheWrite, cacheRead]: number[]) => ({ id: `claude:${key}`, agent: "claude" as const, model: "claude-opus-5-5", at, input: input!, output: output!, cacheWrite: cacheWrite!, cacheRead: cacheRead! });
+  s.registry.usage.recordUsage(id, [call("m1", Date.now() - 40 * 86_400_000, [300_000, 20_000, 100_000, 800_000]), call("m2", Date.now(), [1_000, 500, 0, 0])]);
+  s.registry.usage.recordUsage(other, [call("m3", Date.now(), [9_000_000, 0, 0, 0])]);
+  const counted: ShownThread = await s.json(["show", id]);
+  assert.deepEqual(counted.usage, { input: 301_000, output: 20_500, cacheWrite: 100_000, cacheRead: 800_000, total: 1_221_500, calls: 2 });
+  assert.deepEqual(counted.usage, s.registry.usage.usageReport({ since: null, thread: id }).total, "the totals the dashboard's thread page reads");
+  assert.deepEqual(tokens(counted), ["tokens: 1.2M (in 301k, out 20.5k, cache write 100k, cache read 800k)"]);
 });
 
 test("show says a pylon's guest is not answering, since when and what to do, and nothing while it answers", async (t) => {
   const s = await setup(t);
   const { id } = await s.json(["start", "--project", "acme", "--title", "Mute guest"]);
-  const detail: ThreadDetail = await s.json(["show", id]);
-  const guest = (d: ThreadDetail) => detailText(d).split("\n").filter((line) => line.startsWith("guest:"));
+  const detail: ShownThread = await s.json(["show", id]);
+  const guest = (d: ShownThread) => detailText(d).split("\n").filter((line) => line.startsWith("guest:"));
   assert.deepEqual(guest(detail), []);
   const since = new Date(Date.now() - 3 * 60_000).toISOString();
   observeRunning(s, detail.thread, [], [], { since, timeouts: 5 });
@@ -83,10 +100,10 @@ test("show says the planner holds a pylon's boot, since when and why, and nothin
   s.registry.threads.holdBoot(pylonId, id, "rj-firebat has 62 of 64 GiB of memory committed, and the pylon needs 4 GiB");
   const { since } = s.registry.threads.bootHold(pylonId)!;
   assert.deepEqual(await held(), [`held: since ${localTime(since)}. The planner holds its pylon's boot, as rj-firebat has 62 of 64 GiB of memory committed, and the pylon needs 4 GiB`]);
-  assert.deepEqual((await s.json(["show", id]) as ThreadDetail).pylon.held, { why: "rj-firebat has 62 of 64 GiB of memory committed, and the pylon needs 4 GiB", since, lasting: false });
+  assert.deepEqual((await s.json(["show", id]) as ShownThread).pylon.held, { why: "rj-firebat has 62 of 64 GiB of memory committed, and the pylon needs 4 GiB", since, lasting: false });
   s.registry.threads.holdBoot(pylonId, id, null);
   assert.deepEqual(await held(), []);
-  assert.equal((await s.json(["show", id]) as ThreadDetail).pylon.held, undefined);
+  assert.equal((await s.json(["show", id]) as ShownThread).pylon.held, undefined);
 });
 
 test("show says how long a start has waited for its first boot, and nothing once it has booted", async (t) => {
@@ -101,7 +118,7 @@ test("show says how long a start has waited for its first boot, and nothing once
 test("show prints a review's lines as the API words them, then what it needs from the person and its waiver", async (t) => {
   const s = await setup(t);
   const { id } = await s.json(["start", "--project", "acme", "--title", "Held review"]);
-  const detail: ThreadDetail = await s.json(["show", id]);
+  const detail: ShownThread = await s.json(["show", id]);
   const pending = "The pull request's GitHub checks are pending.";
   const review = testReview({ builder: id, phase: personPhase("policy", { code: "github-checks", text: pending }), waiver: { head: "1".repeat(40), holds: ["Changes to auth."], codes: ["reserved-path:auth"], by: laptop, at: 0, change: null } });
   const shown = detailText({ ...detail, said: { ...detail.said, review: reviewSaid(review) } }).split("\n");
@@ -116,11 +133,11 @@ test("show says an archived thread's usage is unread when its pylon could not be
   const { id } = await s.json(["start", "--project", "acme", "--title", "Failed spike"]);
   await s.json(["archive", id]);
   s.registry.threads.markUnread(id, "its pylon failed: gave up after 5 failed attempts");
-  const detail: ThreadDetail = await s.json(["show", id]);
+  const detail: ShownThread = await s.json(["show", id]);
   assert.equal(detail.thread.usageUnread, "its pylon failed: gave up after 5 failed attempts", "show --json carries it");
-  const lines = (d: ThreadDetail) => detailText(d).split("\n").filter((line) => line.startsWith("usage:") || line.startsWith("disk:"));
+  const lines = (d: ShownThread) => detailText(d).split("\n").filter((line) => line.startsWith("usage:") || line.startsWith("disk:"));
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 25 * 60 * 60_000 });
-  const dayOld: ThreadDetail = await s.json(["show", id]);
+  const dayOld: ShownThread = await s.json(["show", id]);
   assert.deepEqual(lines(dayOld), ["usage: unread, as its pylon failed: gave up after 5 failed attempts, so its disk goes 24 hours after the archive without it"], "a disk whose usage cannot be read is not kept for it");
   observeAbsent(s);
   assert.deepEqual(lines(await s.json(["show", id])), ["usage: unread, as its pylon failed: gave up after 5 failed attempts, so its disk went without it"]);
@@ -560,7 +577,7 @@ test("preview --wait rides through a restart of the control plane and prints the
 test("show names a worker by its definition's label, Claude Code's as before, and one this CLI has no definition of by its ID", async (t) => {
   const s = await setup(t);
   const { id } = await s.json(["start", "--project", "acme", "--title", "Fix it"]);
-  const detail: ThreadDetail = await s.json(["show", id]);
+  const detail: ShownThread = await s.json(["show", id]);
   const worker = (harness: string, model: string | null) => detailText({ ...detail, worker: { harness, model, state: "started", session: "s1" } }).split("\n").filter((line) => line.includes(" worker: "));
   assert.deepEqual(worker("claude-code", "claude-opus-5-5"), ["Claude worker: started, model claude-opus-5-5"]);
   assert.deepEqual(worker("fake-acp", null), ["fake-acp worker: started, model unknown"], "control.json defines it on the control plane only");

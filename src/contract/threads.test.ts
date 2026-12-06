@@ -5,7 +5,7 @@ import { matchedParams, pathPattern } from "../util/route-path.ts";
 import { threadRoutes } from "./threads.ts";
 import { noContent, ok, on } from "../control/api/kit.ts";
 import { anyAllowed } from "../control/api/access.ts";
-import type { ThreadDetail } from "../control/wire.ts";
+import type { ShownThread, ThreadDetail } from "../control/wire.ts";
 import { startSchema } from "./threads-parse.ts";
 import { itemSchema } from "./projects-parse.ts";
 
@@ -82,7 +82,9 @@ test("a call of either of two routes takes what both take, and a handler answers
   on(threadRoutes.show, anyAllowed, () => noContent);
   // @ts-expect-error show answers a thread's detail, which a 200 must carry
   on(threadRoutes.show, anyAllowed, () => ({ status: 200 }));
+  // @ts-expect-error show answers the thread's token totals with its detail
   on(threadRoutes.show, anyAllowed, () => ok({} as ThreadDetail));
+  on(threadRoutes.show, anyAllowed, () => ok({} as ShownThread));
   // @ts-expect-error abort answers 204
   on(threadRoutes.abort, { role: "person", action: "abort" }, () => ok({}));
 });

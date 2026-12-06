@@ -18,6 +18,7 @@ import type { JudgmentView } from "./judgment.ts";
 import type { NodePylons } from "./placement.ts";
 import type { Review } from "./review-model.ts";
 import type { ReviewView } from "./review-view.ts";
+import type { UsageTotals } from "../contract/usage.ts";
 
 /** One card of the inbox for a thread. */
 export type ThreadNeed = PersonNeed & { d: ServerDetail };
@@ -76,6 +77,12 @@ export interface ThreadDetail {
   agent: { parkedTasks: number } | null;
   said: ThreadSaid;
 }
+
+/**
+ * What `GET /v1/threads/<thread>` serves: the detail, and the tokens the thread's calls used as the usage store has
+ * counted them so far, the totals the dashboard's thread page reads for its own.
+ */
+export type ShownThread = ThreadDetail & { usage: UsageTotals };
 
 /** The sentences `nexus show` prints of a thread's state, as control/wording.ts words them, null where the state is not. */
 export interface ThreadSaid {

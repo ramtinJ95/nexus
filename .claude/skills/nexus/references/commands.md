@@ -25,7 +25,7 @@ Global flags work before or after any command name. Precedence per setting is Fl
 
 ### Threads, Inspection & Previews
 - `nexus threads [--project P] [--all] [--open] [--active] [--needs-me] [--limit N] [--queued]` — lists threads then queued threads (`--all` includes deleted/cancelled; `--open` active+idle; `--active` active only; `--needs-me` waiting on person).
-- `nexus show <thread>` (alias `nexus thread show <thread>`) — status, attention, pylon, sessions, previews, ports, PRs, review, questions, judgments, attach hint. Works for queued threads.
+- `nexus show <thread>` (alias `nexus thread show <thread>`) — status, attention, token totals, pylon, sessions, previews, ports, PRs, review, questions, judgments, attach hint. Works for queued threads.
 - `nexus conversation <thread> [--last [N]]` — harness or Claude worker transcript (`--last` newest reply; `--last N` newest N printable entries).
 - `nexus watch <thread> [--interval MS] [--until-idle]` — streams transcript + polls state/ports (default 2000 ms). `--json` emits NDJSON (`reset`, `entry`, `worker-reset`, `worker-entry`, `state`, `live`, `error`).
 - `nexus files <thread> [path]` — lists a checkout directory (waking).
