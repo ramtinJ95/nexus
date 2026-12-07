@@ -230,7 +230,7 @@ test("a send held when the agent dies is sent when the bridge starts again, and 
   await until("the held send's turn ends", () => p.turns() === 1);
   assert.deepEqual(p.kinds().filter((k) => k !== "tool" && k !== "result"), ["prompt", "queue", "notice", "queue", "prompt", "reply", "usage", "turn"]);
   assert.deepEqual(p.entries().filter((e) => e.kind === "prompt").map((e) => e.kind === "prompt" && e.text), [toCancel, ready]);
-  assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load", "session/prompt"], "the restarted agent got the held text once");
+  assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load", "_nexus/barrier", "session/prompt"], "the restarted agent got the held text once");
 });
 
 test("a verdict block that the agent splits over chunks is one reply entry, in which tokenBlocks finds one answer", linuxOnly, async (t) => {
