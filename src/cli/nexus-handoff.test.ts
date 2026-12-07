@@ -287,9 +287,9 @@ test("a handoff is refused before anything starts when no session or several are
   const both = await h.handoff(["--agent", "antigravity", "--session", laptopSession, "--message", "Go."], {});
   assert.equal(both.code, 64, both.stderr);
   assert.match(both.stderr, /--agent moves this checkout alone to a new worker and leaves the conversation behind, so it takes neither --harness nor --session/);
-  const shell = await h.handoff(["--agent", "codex", "--message", "Go."], {});
+  const shell = await h.handoff(["--agent", "shell", "--message", "Go."], {});
   assert.equal(shell.code, 64, shell.stderr);
-  assert.match(shell.stderr, /codex cannot be a thread's worker\. A worker runs claude-code, pi, antigravity/);
+  assert.match(shell.stderr, /shell cannot be a thread's worker\. A worker runs claude-code, pi, codex, antigravity/);
   assert.equal(h.threads().length, 0);
 
   await h.laptop.git("remote", "set-url", "origin", "https://example.com/not/a-project.git");

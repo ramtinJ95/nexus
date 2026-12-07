@@ -83,7 +83,7 @@ test("a handoff start is refused, with nothing started, for what a pylon could n
   await refused({ ...noMessage, title: "No message" }, /handoff starts a worker on the work, so it needs agent with the message the worker gets first, or claude for a Claude Code worker/);
   await refused({ ...start, handoff: { ...handoff, conversation: { ...conversation, harness: "codex" } } }, /handoff moves a codex session, which only a codex worker continues, so its agent is codex/);
   await refused({ ...noMessage, agent: "antigravity", message: "Then run the tests." }, /handoff moves a claude-code session, which only a claude-code worker continues, so its agent is claude-code/);
-  await refused({ ...noMessage, agent: "codex", message: "Go.", handoff: { ...handoff, conversation: { ...conversation, harness: "codex" } } }, /agent: a codex session cannot be a worker/);
+  await refused({ ...noMessage, agent: "shell", message: "Go.", handoff: { ...handoff, conversation: { ...conversation, harness: "shell" } } }, /agent: a shell session cannot be a worker/);
   for (const path of ["projects/-work-acme/other.jsonl", "projects/../laptop-1.jsonl", "projects/x/y/laptop-1.jsonl", "/home/someone/.claude/projects/x/laptop-1.jsonl"]) {
     await refused({ ...start, handoff: { ...handoff, conversation: { ...conversation, files: [{ path }] } } }, /handoff: the files of claude-code session laptop-1 are projects\/\*\/laptop-1\.jsonl under its store, where \* is one folder or part of a name, and the start named /);
   }
