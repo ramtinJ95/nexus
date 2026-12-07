@@ -242,6 +242,7 @@ An item's thread is not stored. It is the thread the start request ID `pipeline:
 |---|---|---|---|
 | A Claude Code session in a pylon, such as a Claude worker, its subagents and a Claude reviewer | `claude:<message.id>` | `claude` | Each `assistant` record's `message.usage` in every `*.jsonl` under `~/.claude/projects` |
 | A pi session in a pylon, such as a harness reviewer | `pi:<responseId>`, or `pi:<entry id>@<entry timestamp>` for an entry without one, which a fork copies unchanged | `pi` | Each assistant `message` entry and each `usage` entry under `~/.pi/agent/sessions` |
+| An ACP worker, such as Antigravity's or Codex's | `acp:<session>@<entry at>` | `acp` | Each `usage` entry in `~/.nexus/workers/<session>.jsonl`, which the bridge writes from a prompt's answer. Codex's own `~/.codex/sessions` are not read, so a Codex worker's call counts once |
 | The Nexus agent | `harness:<conversation>/<entry>` | `pi` | Each assistant message in the conversation's pi-durable entries |
 
 - `input`, `output`, `cacheWrite` and `cacheRead` are token counts. For Claude Code they are `input_tokens`, `output_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens`. A call's total is their sum.

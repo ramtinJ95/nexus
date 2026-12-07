@@ -5649,6 +5649,11 @@ test("each builder model gets the same first and second reviewer", () => {
   }
 });
 
+test("a reviewer seat can name Codex, whose worker runs on the seat's model, and a Codex builder gets a reviewer of another family", () => {
+  assert.deepEqual(reviewerFor({ agent: "claude-code", model: "claude-opus-5-5" }, claudeToken, "gpt-6-astra", solo, [{ reviewer: { agent: "codex", model: "gpt-6-astra" } }]), { agent: "codex", model: "gpt-6-astra" });
+  assert.deepEqual(reviewerFor({ agent: "codex", model: "gpt-6-astra" }, claudeToken, "gpt-6-astra"), { agent: "claude-code", model: "claude-opus-5-5" });
+});
+
 test("the second reviewer always runs Opus, even when another participant does, or refuses without a token", () => {
   assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
   assert.deepEqual(secondReviewerFor(["claude-fable-5-1", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });

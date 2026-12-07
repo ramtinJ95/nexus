@@ -272,3 +272,82 @@ test("the fake agent answers a running prompt end_turn when a second arrives and
     "Created [w0-note.txt](file:///home/user/acp-work/w0-note.txt) and ran `wc -c w0-note.txt`, which output `9 w0-note.txt`.ready",
     "so the first prompt's reply lands inside the second turn");
 });
+
+/**
+ * An agent that sends a command's output and a cancelled command's end as codex-acp 2.13.0 does, in spike S0's
+ * recorded messages (interrogate/handoff/acp-adapters/out/codex-acp-tool.jsonl:49 and codex-acp-cancel.jsonl:34): the
+ * output only in `_meta.terminal_output_delta`, over two updates, and after a cancel the command's `completed` update
+ * once the next prompt runs.
+ */
+const codexShapedAgent = `
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+if (process.env.NEXUS_FAKE_ACP_TRACE) appendFileSync(process.env.NEXUS_FAKE_ACP_TRACE, JSON.stringify({ pid: process.pid }) + "\\n");
+const out = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+const update = (sessionId, u) => out({ method: "session/update", params: { sessionId, update: u } });
+const delta = (id, data) => ({ terminal_output_delta: { data, terminal_id: id } });
+const exit = (id) => ({ terminal_exit: { exit_code: 0, signal: null, terminal_id: id } });
+const usage = { totalTokens: 22392, inputTokens: 426, cachedReadTokens: 21888, cachedWriteTokens: 0, outputTokens: 78, thoughtTokens: 0 };
+let cancelled = null;
+let late = null;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") return out({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  if (method === "session/new") return out({ id, result: { sessionId: "codex-1", models: { currentModelId: "gpt-6-astra", availableModels: [{ modelId: "gpt-6-astra", name: "6 Astra" }] } } });
+  if (method === "session/cancel") {
+    out({ id: cancelled, result: { stopReason: "cancelled", usage } });
+    return;
+  }
+  if (method !== "session/prompt") return out({ id, error: { code: -32601, message: "Method not found" } });
+  const { sessionId, prompt: [{ text }] } = params;
+  if (late !== null) {
+    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: late, name: "exec_command", status: "completed", _meta: { ...delta(late, "late\\n"), ...exit(late) } });
+    late = null;
+  }
+  const tool = (call, command) => update(sessionId, { sessionUpdate: "tool_call", toolCallId: call, name: "exec_command", kind: "execute", title: command, status: "in_progress", content: [{ type: "terminal", terminalId: call }], rawInput: { command }, _meta: { terminal_info: { terminal_id: call } } });
+  if (text.startsWith("sleep")) {
+    tool("exec-sleep", text);
+    cancelled = id;
+    late = "exec-sleep";
+    return;
+  }
+  if (text.startsWith("echo")) {
+    tool("exec-echo", text);
+    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "exec-echo", _meta: delta("exec-echo", "al") });
+    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "exec-echo", status: "completed", _meta: { ...delta("exec-echo", "pha\\n"), ...exit("exec-echo") } });
+  }
+  update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
+  out({ id, result: { stopReason: "end_turn", usage } });
+});
+`;
+
+/** The pylon of `pylon`, with a driver whose agent is codexShapedAgent. */
+async function codexPylon(t: TestContext) {
+  const p = await pylon(t);
+  const script = join(dirname(dirname(dirname(p.log))), "codex-shaped-agent.mjs");
+  await writeFile(script, codexShapedAgent);
+  return { ...p, driver: acpDriver([process.execPath, script], { bridge, workers: dirname(p.log) as `/${string}` }) };
+}
+
+test("a command's output that the agent sends only as terminal output deltas is its result entry's output", linuxOnly, async (t) => {
+  const p = await codexPylon(t);
+  await p.driver.send(p.guest, { session: p.session, text: "echo alpha" });
+  await until("the turn ends", () => p.turns() === 1);
+  assert.deepEqual(p.kinds(), ["prompt", "tool", "result", "reply", "usage", "turn"]);
+  const result = p.entries()[2]!;
+  assert.deepEqual(result, { kind: "result", at: result.at, toolUseId: "exec-echo", output: "alpha\n", isError: false });
+});
+
+test("a cancelled command that finishes after its turn ended writes nothing into the next turn and opens none", linuxOnly, async (t) => {
+  const p = await codexPylon(t);
+  await p.driver.send(p.guest, { session: p.session, text: "sleep 43" });
+  await until("the command starts", () => p.kinds().includes("tool"));
+  assert.equal(await p.driver.interrupt(p.guest, p.session), "interrupted");
+  await until("the turn ends", () => p.turns() === 1);
+  await p.driver.send(p.guest, { session: p.session, text: "Say ok." });
+  await until("the next turn ends", () => p.turns() === 2);
+  assert.deepEqual(p.kinds(), ["prompt", "tool", "usage", "notice", "turn", "prompt", "reply", "usage", "turn"], "the late update of the cancelled command writes no result");
+  await until("the turn events reach the host", () => p.events.length === 4);
+  await sleep(200);
+  assert.deepEqual(p.events.map((e) => e.kind), ["session.turn-started", "session.turn-ended", "session.turn-started", "session.turn-ended"]);
+});

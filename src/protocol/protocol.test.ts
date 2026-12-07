@@ -222,8 +222,8 @@ test("a worker command may name its worker's harness, and one from either side o
     const named = { ...command, harness: "claude-code" };
     assert.deepEqual(parsePylonCommand(JSON.stringify(named)), named);
     assert.deepEqual(parsePylonCommand(JSON.stringify({ ...named, ...unknown })), { ...named, ...unknown }, "a field a probe does not know is taken, as an older probe takes `harness`");
-    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "shell" })), { message: "command.harness: a shell session cannot be a worker. A worker runs claude-code, antigravity" });
-    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "pi" })), { message: "command.harness: a pi session cannot be a worker. A worker runs claude-code, antigravity" });
+    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "shell" })), { message: "command.harness: a shell session cannot be a worker. A worker runs claude-code, codex, antigravity" });
+    assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "pi" })), { message: "command.harness: a pi session cannot be a worker. A worker runs claude-code, codex, antigravity" });
     assert.throws(() => parsePylonCommand(JSON.stringify({ ...command, harness: "nosuchagent" })), {
       message: 'command.harness: no harness is named "nosuchagent". The harnesses are claude-code, pi, codex, antigravity, shell',
     });

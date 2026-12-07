@@ -111,6 +111,13 @@ RUN curl -fsSLo codex-linux.tgz "https://registry.npmjs.org/@openai/codex/-/code
  && tar -xzf codex-linux.tgz -C /usr/local/lib/node_modules/@openai/codex --strip-components=1 --no-same-owner package/vendor \
  && ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
  && rm codex-linux.tgz
+# codex-acp, the ACP server a Codex worker runs. --omit=optional leaves out the Codex binary its own @openai/codex
+# would take, 429 MB, since the worker's CODEX_PATH runs the Codex above (src/protocol/harnesses.ts). npm ignores
+# --omit with --global, so it goes into a folder of its own, and only codex-acp is linked onto PATH.
+ARG CODEX_ACP_VERSION
+RUN npm install --prefix /opt/nexus/codex-acp --omit=optional "@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" \
+ && ln -s /opt/nexus/codex-acp/node_modules/@agentclientprotocol/codex-acp/dist/index.js /usr/local/bin/codex-acp \
+ && npm cache clean --force
 
 # Go toolchain (go, gofmt) from its official release tarball, checked like Node. Symlinks in /usr/local/bin keep go
 # and gofmt on every default PATH as well as gondolin.json's PATH.

@@ -62,14 +62,17 @@ function tokensOf(usage) {
   return { input: usage.inputTokens, output: usage.outputTokens, cacheWrite: count(usage.cachedWriteTokens) ?? 0, cacheRead: count(usage.cachedReadTokens) ?? 0 };
 }
 
-/** A finished tool call's text output, and the files it edited. */
-function outputOf(update) {
-  return (Array.isArray(update.content) ? update.content : []).flatMap((c) => {
+/** A finished tool call's text output, and the files it edited, after `streamed`, the terminal output its updates carried. */
+function outputOf(update, streamed) {
+  return [streamed, ...(Array.isArray(update.content) ? update.content : []).flatMap((c) => {
     if (isFields(c) && c.type === "content" && isFields(c.content) && c.content.type === "text" && typeof c.content.text === "string") return [c.content.text];
     if (isFields(c) && c.type === "diff" && typeof c.path === "string") return [`edited ${c.path}`];
     return [];
-  }).join("\n");
+  })].filter((text) => text !== "").join("\n");
 }
+
+/** The command output an update carries outside its content, as codex-acp sends it. */
+const terminalOutputOf = (update) => typeof update._meta?.terminal_output_delta?.data === "string" ? update._meta.terminal_output_delta.data : "";
 
 function readState(path) {
   let state;
@@ -118,6 +121,11 @@ async function serve(session, agent, model) {
   let reply = null;
   /** At most one prompt is in flight, since an agent answers a running prompt early when a second arrives. */
   let running = false;
+  /**
+   * The running turn's tool calls that have not finished, each with the terminal output its updates carried so far. A
+   * call that outlives its turn, as a command Codex lets finish after a cancel, writes nothing into a later one.
+   */
+  const tools = new Map();
 
   const write = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   const call = (method, params) => new Promise((resolve, reject) => {
@@ -143,8 +151,13 @@ async function serve(session, agent, model) {
     if (u.sessionUpdate === "tool_call" && typeof u.toolCallId === "string") {
       const name = [u.name, u.kind, u.title].find((n) => typeof n === "string" && n !== "") ?? "tool";
       entry({ kind: "tool", at, id: cut(u.toolCallId, limits.summary), name: cut(name, limits.summary), input: isFields(u.rawInput) ? cutStrings(u.rawInput) : {} });
-    } else if (u.sessionUpdate === "tool_call_update" && typeof u.toolCallId === "string" && (u.status === "completed" || u.status === "failed")) {
-      entry({ kind: "result", at, toolUseId: cut(u.toolCallId, limits.summary), output: cut(outputOf(u), limits.output), isError: u.status === "failed" });
+      tools.set(u.toolCallId, "");
+    } else if (u.sessionUpdate === "tool_call_update" && tools.has(u.toolCallId)) {
+      const streamed = cut(tools.get(u.toolCallId) + terminalOutputOf(u), limits.output);
+      tools.set(u.toolCallId, streamed);
+      if (u.status !== "completed" && u.status !== "failed") return;
+      tools.delete(u.toolCallId);
+      entry({ kind: "result", at, toolUseId: cut(u.toolCallId, limits.summary), output: cut(outputOf(u, streamed), limits.output), isError: u.status === "failed" });
     }
   }
 
@@ -202,6 +215,7 @@ async function serve(session, agent, model) {
     entry({ kind: "turn", at: now, durationMs: now - at });
     void report("session.turn-ended", now);
     running = false;
+    tools.clear();
     sendHeld();
   }
 

@@ -67,6 +67,7 @@ export interface ImageRecipe {
     codex?: string; // "0.172.0", the Codex CLI. An image built before the pin has none, nor its digests
     codexSha256?: string; // of @openai/codex's npm tarball, the wrapper that runs the platform's binary
     codexLinuxX64Sha256?: string; // of @openai/codex's <codex>-linux-x64 npm tarball, which holds that binary
+    codexAcp?: string; // "2.13.0", @agentclientprotocol/codex-acp, a Codex worker's ACP server. An image built before the pin has none
     herdr?: string; // "0.9.5", Herdr before Core. Only an image built before Herdr left the image has it
     herdrSha256?: string; // of herdr-linux-x86_64, that release asset's digest on GitHub. An image built before the pin, or after Herdr left, has none
     herdrCore?: string; // "0.1.20", which every session runs in. An image built before the pin has none, nor its digest
@@ -101,6 +102,7 @@ export const pinsSchema = z.strictObject({
   codex: semver.exactOptional(),
   codexSha256: hexSha256.exactOptional(),
   codexLinuxX64Sha256: hexSha256.exactOptional(),
+  codexAcp: semver.exactOptional(),
   herdr: z.string().min(1).exactOptional(),
   herdrSha256: hexSha256.exactOptional(),
   herdrCore: semver.exactOptional(),
@@ -128,6 +130,7 @@ export const buildPinsSchema = pinsSchema.omit({ herdr: true, herdrSha256: true 
   codex: semver,
   codexSha256: hexSha256,
   codexLinuxX64Sha256: hexSha256,
+  codexAcp: semver,
   go: semver,
   goSha256: hexSha256,
   task: semver,
@@ -143,6 +146,7 @@ export const pinGroups = {
   claudeCode: ["claudeCode"],
   pi: ["pi"],
   codex: ["codex", "codexSha256", "codexLinuxX64Sha256"],
+  codexAcp: ["codexAcp"],
   herdrCore: ["herdrCore", "herdrCoreSha256"],
   piEnv: ["piEnv", "piEnvSha256"],
   gondolin: ["gondolin", "alpineKernel"],
