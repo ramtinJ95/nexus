@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, readlink, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, readlink, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -193,10 +193,13 @@ test("a harness's files land at their paths under its store, in the home of the 
   assert.throws(() => placesOf(handoff, withBuiltIns()), /this control plane's definition of notes no longer says where its conversation goes/);
 });
 
-/** A `sudo` on `PATH` that logs what it is asked, takes only `-n`, and runs the command once the folder `NEXUS_LOCKED` names is writable again. */
+/**
+ * A `sudo` on `PATH` that logs what it is asked, takes only `-n`, and runs the command as root would reach the folder
+ * `NEXUS_LOCKED` names: open to it for the command, and back to mode `NEXUS_LOCKED_MODE` after.
+ */
 async function stubSudo(t: TestContext) {
   const bin = await tempDir("nexus-handoff-sudo-", t);
-  await writeFile(join(bin, "sudo"), `#!/bin/sh\necho "$*" >> "${bin}/log"\n[ "$1" = -n ] || exit 1\nshift\nchmod u+w "$NEXUS_LOCKED"\nexec "$@"\n`, { mode: 0o755 });
+  await writeFile(join(bin, "sudo"), `#!/bin/sh\necho "$*" >> "${bin}/log"\n[ "$1" = -n ] || exit 1\nshift\nchmod 700 "$NEXUS_LOCKED"\n"$@"\ncode=$?\nchmod "$NEXUS_LOCKED_MODE" "$NEXUS_LOCKED"\nexit $code\n`, { mode: 0o755 });
   return { env: { PATH: `${bin}:${process.env.PATH}` }, asked: async () => existsSync(join(bin, "log")) ? (await readFile(join(bin, "log"), "utf8")).trimEnd().split("\n") : [] };
 }
 
@@ -237,17 +240,27 @@ test("the handoff folder becomes a link to the pylon's checkout, a second seed c
   assert.ok(!existsSync(join(pylon.repo, "nested")));
 });
 
-test("a handoff folder whose making is refused is made through sudo -n", { skip: process.getuid?.() === 0 && "nothing is refused to root" }, async (t) => {
+test("a handoff folder whose making is refused is made through sudo -n, and one its user cannot reach fails the seed", { skip: process.getuid?.() === 0 && "nothing is refused to root" }, async (t) => {
   const { laptop, state, pack, handoff } = await handedOff(t);
   const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
   const sudo = await stubSudo(t);
+  const seed = (path: string, locked: string, mode: string) => apply(pylon.root, { ...handoff, from: { host: "laptop", path } }, state.branch, [transcript.length], [transcript, pack], withBuiltIns(), { ...sudo.env, NEXUS_LOCKED: locked, NEXUS_LOCKED_MODE: mode });
   const locked = join(pylon.root, "locked");
   await mkdir(locked, { mode: 0o555 });
 
-  const applied = await apply(pylon.root, { ...handoff, from: { host: "laptop", path: "/locked/laptop/acme" } }, state.branch, [transcript.length], [transcript, pack], withBuiltIns(), { ...sudo.env, NEXUS_LOCKED: locked });
+  const applied = await seed("/locked/laptop/acme", locked, "555");
   assert.equal(applied.code, 0, applied.output);
   assert.deepEqual(await sudo.asked(), [`-n mkdir -p ${locked}/laptop`]);
   assert.equal(await readlink(join(locked, "laptop/acme")), pylon.repo);
+
+  // As /root is to a pylon's user: root makes the link, and the user cannot pass the folder above it.
+  const sealed = join(pylon.root, "sealed");
+  await mkdir(sealed, { mode: 0o600 });
+  const unreachable = await seed("/sealed/acme", sealed, "600");
+  await Promise.all([chmod(locked, 0o700), chmod(sealed, 0o700)]);
+  assert.equal(unreachable.code, 1, unreachable.output);
+  assert.match(unreachable.output, new RegExp(`nexus handoff: ${sealed}/acme links to the checkout, but \\S+ cannot reach it through the folders above it\n$`));
+  assert.equal(await readlink(join(sealed, "acme")), pylon.repo);
 });
 
 test("a checkout a handoff cannot carry is refused with what to do about it", async (t) => {

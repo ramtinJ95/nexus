@@ -68,13 +68,13 @@ export function placesOf(handoff: WorkerHandoff, known: HarnessDefinitions): rea
 /**
  * Applies a seed. $6 is how many bytes of each file's end the last line hashes, $7 the handoff folder, and each pair of
  * arguments after it a file: its place, absolute or under $HOME, and its bytes. Its stdin is each file's bytes in turn,
- * and then a git pack to its end. Nothing in the pylon changes until all have come whole: the pack's objects are only added to the
- * repository, and each file waits beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3
+ * and then a git pack to its end. Nothing in the pylon changes until all have come whole: the pack's objects are only
+ * added to the repository, and each file waits beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3
  * on branch $2, the working tree tree $5's with every untracked file that is not ignored removed, and the index tree
  * $4's, the handoff folder becomes a link to the checkout, and each file moves into its place. The link is made
  * directly, and through `sudo -n` where that is refused: a pylon's user has `sudo`, and the local stack runs as root
- * without one. A handoff folder that is the checkout makes nothing, and one that is already something else fails the
- * seed with exit 1, since the checkout changed. Applying it again gives the same state. Its last line is `seeded`, the
+ * without one. A handoff folder that is the checkout makes nothing, and one that is already something else, or that the
+ * user it runs as cannot reach, fails the seed with exit 1, since the checkout changed. Applying it again gives the same state. Its last line is `seeded`, the
  * first file's bytes and the SHA-256 of its last $6, 0 and the empty hash for a handoff with no file, which is where the
  * control plane's reader of Claude Code's transcript starts. stderr joins stdout, since a pipe carries only stdout.
  */
@@ -115,6 +115,7 @@ if [ "$from" != "$repo" ] && ! { [ -L "$from" ] && [ "$(readlink "$from")" = "$r
   asRoot mkdir -p "$(dirname "$from")" || fail "could not make $(dirname "$from") for the link at $from" 1
   asRoot ln -s "$repo" "$from" || fail "could not link $from to $repo" 1
 fi
+[ -d "$from/.git" ] || fail "$from links to the checkout, but $(id -un) cannot reach it through the folders above it" 1
 while [ $# -gt 0 ]; do
   mv -f "$1.seed" "$1"
   shift 2
