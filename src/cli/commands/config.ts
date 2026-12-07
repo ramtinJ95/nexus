@@ -2,9 +2,12 @@ import { request, str, table, type Command } from "../kit.ts";
 import { configRoutes, type ConfigHarness, type ConfigSeat, type ConfigView } from "../../contract/config.ts";
 
 const seatSource = (s: ConfigSeat) => s.rule === null ? s.source : `${s.source}, ${s.rule} of the builder`;
-/** Where a handoff finds a harness's conversation: its store under the home, the variable that moves the store, and its files. Empty when none can move. */
+/**
+ * Where a handoff finds a harness's conversation: its store under the home, the variable that moves the store, and its
+ * files. Empty when none can move, as for every harness of a control plane from before the field, which omits it.
+ */
 const conversationText = ({ conversation: c }: ConfigHarness) =>
-  c === null ? "" : `~/${c.store.path}${c.store.env === undefined ? "" : ` ($${c.store.env})`}: ${c.files.map((f) => f.path).join(", ")}`;
+  c === null || c === undefined ? "" : `~/${c.store.path}${c.store.env === undefined ? "" : ` ($${c.store.env})`}: ${c.files.map((f) => f.path).join(", ")}`;
 
 export function configText(view: ConfigView): string {
   return [
