@@ -157,6 +157,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `start --plan ...` | One `POST /v1/threads` with `"planning": true`, as for any start | `Thread`, the planning thread that was started |
 | `start ... --after THREAD[,THREAD...]` | One `POST /v1/threads` with `"after": string[]`, and `"message"` and `"requestId"` as for any start, which answers 201 | `QueuedThread`, the thread that was queued |
 | `start ... --watch [--interval MS]` | The start, then the watch of [Waiting for the reply](#waiting-for-the-reply). It needs `--message`, `--message-file`, `--claude` or `--claude-file`, and cannot go with `--after` | `Thread` as one compact line, then the watch stream. The exit code is the watch's |
+| `handoff [--project P] [--session ID] [--message M \| --message-file PATH\|-] [--title T] [--model ID] [--node N\|auto] [--new]` | Without `--project`, `GET /v1/projects` first, as above. Then one `POST /v1/threads` with `"handoff"`, `GET /v1/threads/<thread>`, `GET /v1/threads/<thread>/seed`, a WebSocket, and `GET /v1/threads/<thread>` until the session has started, as [Handing work off](#handing-work-off) describes | `{ "thread": Thread, "from", "branch", "head", "base", "ahead", "session": { "id", "bytes" }, "seeded": "now" \| "before", "worker" }`, where `worker` is the Claude worker's state |
 | `start-queued <thread>` | `POST /v1/threads/<thread>/start` with no body, which answers 201 | `Thread`, the thread that was started |
 | `items [--project P] [--all]` | `GET /v1/items?cancelled=false[&project=P]`, or `GET /v1/items[?project=P]` with `--all` | `PipelineItem[]`, in the order they were added. Cancelled items are left out unless `--all` is given |
 | `item add [--project P] [--title T] (--message M \| --message-file PATH\|- [--agent ID] \| --claude PROMPT \| --claude-file PATH\|-) [--model ID] [--after ITEM[,ITEM...]] [--node N\|auto] [--branch B] [--commit C] [--cpus n] [--memory GiB] [--disk GiB]` | Without `--project`, `GET /v1/projects` first, as above. Then `POST /v1/items` with the fields of a start, its brief as `"message"` or `"claude"`, with a message its `"agent"`, `--agent`'s ID or else `"default"`, and `"after": string[]`, which answers 201 | `PipelineItem`, the item that was added |
@@ -375,7 +376,7 @@ The shapes are TypeScript types. `Thread`, `Session` and `Preview` are in [`src/
 | `attention`, `desired`, `pylon` | | In `ThreadRow` only. `ThreadDetail` has them at its top level, beside `thread` |
 | `pullRequestNumbers` | `number[]` | In `ThreadRow` only: the number of each pull request linked to the thread, in the order linked. `ThreadDetail` has the pull requests whole in `pullRequests` |
 
-`ThreadDetail` has `thread`, `attention`, `seenAt`, `lastReplyAt`, `desired`, `pylon` (`id`, `node`, `actualState`, `failed`, `observedAt`, `grantsOutdated` and `retryRefused`, why a retry cannot help or null, `notAnswering` while its guest gives no answer to its guest commands, and `held`, `{ why, since, lasting }`, while the planner holds its boot or wake, where `lasting` says the hold has gone on for a minute and is the thread's `boot-held` attention), `sessions`, `previews`, `ports`, `outputs`, `prWatch`, `pullRequests`, `reviewView` (the thread's latest review as a builder and what a Land press does to it now, described below, or null), `keptPastHold` (why an archived thread's disk is kept past its hold, which who started the thread sets, or null), `questions` (every question the thread asked, answered or not, as [Questions](#questions) describes), `judgments` (every judgment of its failed pylon, as [Failure judgments](#failure-judgments) describes), `attach`, `said` (the sentences plain `show` prints of the thread's state and review: `held`, `guest`, `disk`, `usage`, `paused`, `prWatch` and `review`, each null where the state is not, apart from `paused` and `prWatch`), `agent` (`{ parkedTasks }`, or null for a thread without a Nexus agent conversation), and for a Claude worker thread `worker` (`harness`, the ID of the harness the worker runs, `model`, `state`, `session`, the Claude Code session ID the worker runs, which its session's `harnessSessionId` matches, or null before its launch, and optional `message`) and `resume`, Nexus resuming its turns that died, or null.
+`ThreadDetail` has `thread`, `attention`, `seenAt`, `lastReplyAt`, `desired`, `pylon` (`id`, `node`, `actualState`, `failed`, `observedAt`, `grantsOutdated` and `retryRefused`, why a retry cannot help or null, `notAnswering` while its guest gives no answer to its guest commands, and `held`, `{ why, since, lasting }`, while the planner holds its boot or wake, where `lasting` says the hold has gone on for a minute and is the thread's `boot-held` attention), `sessions`, `previews`, `ports`, `outputs`, `prWatch`, `pullRequests`, `reviewView` (the thread's latest review as a builder and what a Land press does to it now, described below, or null), `keptPastHold` (why an archived thread's disk is kept past its hold, which who started the thread sets, or null), `questions` (every question the thread asked, answered or not, as [Questions](#questions) describes), `judgments` (every judgment of its failed pylon, as [Failure judgments](#failure-judgments) describes), `attach`, `said` (the sentences plain `show` prints of the thread's state and review: `held`, `guest`, `disk`, `usage`, `paused`, `prWatch` and `review`, each null where the state is not, apart from `paused` and `prWatch`), `agent` (`{ parkedTasks }`, or null for a thread without a Nexus agent conversation), and for a Claude worker thread `worker` (`harness`, the ID of the harness the worker runs, `model`, `state`, `session`, the Claude Code session ID the worker runs, which its session's `harnessSessionId` matches, or null before its launch, optional `message`, and for a thread a handoff started `handoff`, `{ from: { host, path } }`, with `state` `seeding` until its seed is applied, as [Handing work off](#handing-work-off) describes) and `resume`, Nexus resuming its turns that died, or null.
 
 ### Attention and shared seen state
 
@@ -1796,6 +1797,67 @@ The control plane stores the request ID with the thread it made, or with the que
 `"message"` on a start without `"after"` is a Nexus agent thread's first message. The control plane sends it once the thread has started, as the person's, under the request ID `brief:<thread>`, and answers only after the harness took it. If the send fails, the start fails with the send's error, prefixed `started <thread>, but its first message was not sent:`. A repeat of the start's request ID sends the message again under the same `brief:<thread>`, which the harness answers with its first submission, so the thread gets its first message once, whichever attempt delivered it. A thread archived or deleted before the repeat is not sent it again. A Claude worker's first prompt is its `"claude"`, so `"message"` with `"claude"` is refused with 400. A queued start's message is still sent once it starts, under `queued:<thread>`.
 
 The dashboard's start dialog sends no request ID, and guards against a second press itself.
+
+## Handing work off
+
+`nexus handoff`, run in a checkout, moves the work in it and the Claude Code conversation that did it to a new thread. The thread's pylon gets the same branch at the same commit, with the commits that were never pushed, the same index and the same working tree, and Claude Code there resumes the same conversation. The agent in a Claude Code session can run it itself, from its Bash tool.
+
+```sh
+nexus handoff --message "Run the tests, then open the pull request."
+```
+
+What it carries is the checkout's git state and one conversation:
+
+- `HEAD` on a local branch of the same name, whether or not origin has the branch or its commits.
+- The index, so what is staged there is staged in the pylon.
+- The working tree: unstaged changes, deletions, and untracked files that are not ignored.
+- The session's transcript, as far as its last whole line, byte for byte.
+
+It does not carry ignored files, anything outside the repository, stashes, other local branches, submodule working trees, the session's `tool-results` and `subagents` folders, or the machine's environment. So `node_modules`, build output and `.env` files are what the pylon's own setup makes, and background processes and open shells do not move. The command's output says so each time.
+
+Only a Claude Code session moves. The session is `--session ID` when given. Otherwise it is the one whose Bash tool runs the command, which Claude Code names in `CLAUDE_CODE_SESSION_ID`. Otherwise it is the newest transcript in `~/.claude/projects/<folder>/`, where the folder is the absolute path of the directory the command runs in with every character outside `A-Z`, `a-z` and `0-9` turned into `-`, and the checkout's top folder when that directory has none. The command names a session it chose as the newest, and when it was last written, on stderr. `CLAUDE_CONFIG_DIR` takes `~/.claude`'s place when set. Without `--session`, it refuses to run in a Codex, Pi or Antigravity session, which `CODEX_THREAD_ID`, `PI_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID` names, even one started from inside Claude Code, since `CLAUDE_CODE_SESSION_ID` there names Claude Code's session and not that agent's.
+
+| Flag | What it does |
+|---|---|
+| `--project P` | The project the thread starts on. Without it, the one project whose repository is the checkout's `origin` |
+| `--session ID` | The Claude Code session to move, when it is not the one the command would find |
+| `--message M`, `--message-file PATH\|-` | What the session is told in the pylon after the note that it moved. Without either, `Continue where you left off.` |
+| `--title T` | The thread's title. Without it, `Handoff of <branch> from <host>` |
+| `--model ID` | The Claude model the session runs on in the pylon, as `start --model`. The session's model on the machine it came from is not read |
+| `--node N\|auto` | The node the pylon goes to, as `start --node` |
+| `--new` | Starts another thread from a checkout and conversation that were handed off before |
+
+The command refuses, with exit code 64 and before it starts anything, a directory that is not in a git checkout, a checkout with a merge, rebase, cherry-pick, revert or bisect in progress, a detached `HEAD`, a checkout with no commit or no `origin`, a history with no commit that origin has as the checkout last fetched it, a checkout whose `origin` no project has, and a directory with no Claude Code session. Each refusal says what to do. The control plane refuses, with 400 and before it makes a thread, a scratch project, since its pylon has no remote to clone, a conversation of any other harness, and a commit its project's remote does not have.
+
+The handoff goes in three steps, and a pylon runs nothing of the conversation before the last.
+
+1. The start. `POST /v1/threads` carries `"handoff"`, with `"claude"`, the message, `"branch"`, the checkout's branch, and `"commit"`, the nearest commit in the branch's history that origin has. The thread's pylon clones at that commit. Its Claude worker's state is `seeding`: no session is launched, and a message to the thread is refused with 409, `thread <thread> waits for its handoff from <host>:<path>, so its Claude session has not started and it takes no messages yet`.
+2. The seed. Once the pylon runs, the command opens `GET /v1/threads/<thread>/seed?transcript=<bytes>`, a WebSocket as [the exec route](#the-exec-route) is, and sends the transcript's `<bytes>` bytes and then a git pack of every object `HEAD`, the index and the working tree hold that the commit does not reach, as binary messages, then `{"type":"eof"}`. The control plane pipes them through the node's probe to one script of its own in the pylon and writes none of them to disk. The script, its paths and its git commands are the control plane's. The object IDs and the branch name the start gave reach it as arguments, and it unpacks only git objects, so nothing the command sends names a path in the pylon. The script changes nothing until the transcript and the pack have come whole. Then it sets the branch to the commit, the working tree to the handed-off tree with every other untracked file that is not ignored removed, and the index to the handed-off one, and puts the transcript at `~/.claude/projects/-home-user-workspace-repo/<session>.jsonl`, where `<session>` is a session ID the control plane picked at the start. The route answers what the script printed, then `{"type":"exit","code":n}`: 0 once the seed is applied and recorded, and 65 when what came was not whole, which changed nothing.
+3. The launch. The worker's state is then `pending`, and the control plane launches Claude Code with `--resume <session>` and a first prompt that says where the conversation came from, that paths under the old folder are under `/home/user/workspace/repo` now, what came along and what did not, and that the `nexus handoff` call the conversation may end on succeeded, followed by the message. A launch that finds no transcript in the pylon fails and starts nothing, so a handed-off thread never opens a new conversation under the same session ID. The command waits up to 90 seconds for the session to start and fails if it did not.
+
+<!-- types: src/contract/handoff.ts Handoff -->
+```ts
+// src/contract/handoff.ts
+/**
+ * What a handoff start carries beside its brief. `git` names the checkout's state by object, whatever agent ran in it:
+ * the commit `HEAD` is at, the tree of the index, and the tree of the working tree with its untracked files that are
+ * not ignored. `conversation` is the agent's part, one shape per harness that can move, which today is Claude Code alone.
+ */
+interface Handoff {
+  /** The machine and the checkout's top folder the work comes from, which the thread shows and the first prompt names. */
+  from: { host: string; path: string };
+  git: { head: string; index: string; worktree: string };
+  conversation: { harness: "claude-code" };
+}
+```
+
+The seed route admits only the thread's owner, with the attach route's Origin and site rules. Asking for it is human activity and wakes the pylon, and a pylon that does not run yet is a 409 with `"code": "not-running"` and `"retryable": true`, which the command waits out for up to 10 minutes, as `send` waits for a Claude worker's pylon. A thread that no handoff started, one whose seed is already applied, and one whose seed runs now are each a 409. A transcript is at most 1 GiB and a seed 4 GiB. A seed takes one of the execs' places.
+
+The command is safe to run again. The start's request ID is `handoff:` and a hash of the project, the branch, the commit, the `"handoff"` and the session's ID on this machine, so the same checkout and conversation find the thread they started. A run that finds the thread still `seeding`, as after a dropped connection or a run that was cut off while the pylon booted, sends the seed and finishes the handoff. Applying a seed twice leaves the pylon as applying it once does. A run that finds the seed applied sends nothing, waits for the session to start as the first run does when its launch is still to come, and prints `Thread <thread> on <project> already has this handoff, so nothing was sent again`, with the worker's state. When that state is `failed` or `stalled`, it exits 1 instead and says the thread has the work but its session did not start, as the first run did, since no session runs there to continue the work. A change in the checkout, or a new commit, is another handoff and starts another thread. The same checkout and conversation with another `--message`, `--title`, `--model` or `--node` is refused with exit code 5, and so is one whose thread is archived or deleted, each saying that `--new` starts another thread.
+
+The turns the conversation had before are context, not the thread's activity. `nexus conversation`, the dashboard and the watch stream start with one notice, `This thread continues a Claude Code session from <host>:<path>`, and show what the session does in the pylon after it. The control plane's reader of the transcript starts after the bytes the seed wrote, so the earlier prompts are not the person's messages to this thread, and the earlier model calls are not in `nexus usage`. `nexus show` prints `handoff: continues a Claude Code session from <host>:<path>`, from `worker.handoff`, and while the worker is `seeding`, that it waits for the handoff.
+
+After a handoff the work continues in the thread. Changes made in the checkout afterward are not in it, so stop working there, or hand off again to a new thread.
 
 ## Questions
 

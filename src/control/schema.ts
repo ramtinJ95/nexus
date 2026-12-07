@@ -454,4 +454,8 @@ export const arcMigrations: Migrations = [
      json((SELECT json_group_array(CASE value WHEN 'claude-approved' THEN 'worker-approved' ELSE value END) FROM json_each(payload, '$.codes'))))
      WHERE kind = 'review.waived' AND EXISTS (SELECT 1 FROM json_each(payload, '$.codes') WHERE value = 'claude-approved');
    UPDATE events SET payload = json_set(payload, '$.cause', 'worker') WHERE kind = 'thread.failed' AND json_extract(payload, '$.cause') = 'claude-worker';`,
+  // What a handoff's start gave its worker (handoff.ts): where it comes from, the git state its seed applies, and the
+  // session Nexus picked for it. Null for every other worker, and its state `seeding` until the seed is applied.
+  // One-way: a control plane from before cannot read a worker that waits for its seed.
+  `ALTER TABLE workers ADD COLUMN handoff TEXT;`,
 ];

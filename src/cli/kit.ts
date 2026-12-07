@@ -209,16 +209,16 @@ export async function pollUntil<T>(o: { deadlineMs: number; everyMs: number | ((
   }
 }
 
-/** Each try is human activity, so the first wakes a paused pylon. */
-export async function whenRunning<T>(api: Api, io: Io, id: string, send: () => Promise<T>, undone: string): Promise<T> {
+/** Each try is human activity, so the first wakes a paused pylon. `deadlineMs` is longer for a pylon that boots for the first time. */
+export async function whenRunning<T>(api: Api, io: Io, id: string, send: () => Promise<T>, undone: string, deadlineMs = waitMs): Promise<T> {
   let refused: CliError | undefined;
   let sending = false;
   return pollUntil({
-    deadlineMs: waitMs, everyMs: waitPollMs, tolerateUnreachable: false,
-    timedOut: () => new CliError("failed", `the pylon of ${id} did not run within ${waitMs / 1000} s, so ${undone}. ${refused!.message}`),
+    deadlineMs, everyMs: waitPollMs, tolerateUnreachable: false,
+    timedOut: () => new CliError("failed", `the pylon of ${id} did not run within ${deadlineMs / 1000} s, so ${undone}. ${refused!.message}`),
     shown: {
       to: io.stderr,
-      state: () => refused && `Waiting up to ${waitMs / 1000} s for the pylon of ${id} to run: ${refused.message}`,
+      state: () => refused && `Waiting up to ${deadlineMs / 1000} s for the pylon of ${id} to run: ${refused.message}`,
       stopped: () => sending ? `Stopped waiting while a try was out, so it may have gone through. The pylon of ${id} keeps waking` : `Stopped waiting, so ${undone}. The pylon of ${id} keeps waking`,
     },
   }, async () => {
@@ -230,6 +230,8 @@ export async function whenRunning<T>(api: Api, io: Io, id: string, send: () => P
       sending = false;
       const { thread: { status }, pylon, said } = await request(api, threadRoutes.show, { thread: id });
       if (status === "archived" || status === "deleted") throw err;
+      // A failed pylon runs again only once it is retried, which no wait does.
+      if (pylon.actualState === "failed") throw new CliError("failed", `the pylon of ${id} failed, so ${undone}${pylon.failed === null ? "" : `: ${pylon.failed}`}. \`nexus retry-pylon ${id}\` retries it`);
       // A hold that has lasted ends no sooner for the wait, so the answer is its reason now, not the deadline's in two minutes.
       if (pylon.held?.lasting && said.held) throw new CliError("failed", `the pylon of ${id} does not run, so ${undone}. ${said.held}`);
       refused = pylon.held === undefined || !said.held ? err : new CliError(err.kind, `${err.message}. ${said.held}`, err.status, err.code, err.retryable);

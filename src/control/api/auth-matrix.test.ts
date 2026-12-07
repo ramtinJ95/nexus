@@ -117,6 +117,9 @@ test("each caller gets the allow, deny or 404 auth-matrix.txt records for every 
     const attach = await attachTo(s.port, `/v1/threads/${t0}/attach?cols=100&rows=30`, authorization);
     assert.ok("status" in attach, `${who} opened no terminal`);
     lines.push(`${who} attach -> ${attach.status} ${attach.body.error}`);
+    const seed = await attachTo(s.port, `/v1/threads/${t0}/seed?transcript=1`, authorization);
+    assert.ok("status" in seed, `${who} opened no seed`);
+    lines.push(`${who} seed -> ${seed.status} ${seed.body.error}`);
   }
   lines.push(...await sharedLines(t));
   const text = `${lines.join("\n")}\n`;

@@ -74,6 +74,11 @@ export interface NodeObservation {
    * the VM is running, overlapping it with snapshot publication and the control plane's follow-up `open-session` command.
    */
   initialLaunch?: true;
+  /**
+   * True from a probe whose prompted launch continues a transcript put in the pylon before it, when its `open-session`
+   * says the history is imported. An older probe would take that transcript for a prompt already sent and start nothing.
+   */
+  importedHistory?: true;
   /** The heldSecrets this probe takes from the control plane. */
   heldSecrets: readonly string[];
 }
@@ -273,6 +278,7 @@ const observationSchema = z.looseObject({
   longPrompts: unchecked<true>(),
   ownerGrants: unchecked<true>(),
   initialLaunch: unchecked<true>(),
+  importedHistory: unchecked<true>(),
   heldSecrets: unchecked<readonly string[]>(),
 }) satisfies z.ZodType<NodeObservation>;
 

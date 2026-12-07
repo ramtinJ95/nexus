@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# What the Docker stack shows of `nexus handoff` (docs/cli.md, Handing work off). A checkout of the stack's templateRepo,
+# cloned on this machine, gets a branch origin does not have with one commit, a staged change, an unstaged change, a
+# deletion, an untracked file and an ignored file, and a made-up Claude Code transcript under a CLAUDE_CONFIG_DIR of
+# its own. `nexus handoff` in it starts a thread of ladle. While its pylon boots the thread waits: its worker is
+# seeding and `nexus send` is refused with why. Once the seed is applied the pylon's checkout is read for the same
+# branch, commit, index and status as the checkout here, each changed file's content, no ignored file, and the
+# transcript byte for byte under ~/.claude/projects. `nexus show` and `nexus conversation` then say where the thread
+# continues from, and a second `nexus handoff` finds the same thread and sends nothing.
+# The stack's image has no Claude Code and no login, so the launch that follows the seed cannot reach a turn here: the
+# command then exits 1 saying the thread has the work but its session did not start, which this check takes as the
+# stack's limit. That Claude Code resumes the conversation in a pylon needs a VM node, or an image with Claude Code and
+# a real login, and is not shown here.
+# The wait is seen in the time the pylon takes to boot. A run that misses it fails and says so.
+# Exits 0 only if every step did what it should.
+set -euo pipefail
+V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
+base="$(cd "$(dirname "$0")/../../../.." && pwd)/.verify/nexus"
+fail() { echo "handoff check: $*" >&2; exit 1; }
+
+# Named before the trap, so a down after an up that refused stops only this check's own run, never a stack already up.
+run="handoff-check-$(date +%s)-$$"
+export NEXUS_VERIFY_RUN=$run
+work=$(cd "$(mktemp -d)" && pwd -P)
+trap '"$V" down >&2 || true; rm -rf "$work"' EXIT
+"$V" up
+"$V" doctor
+state() { node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]])' "$base/runs/$run/state.json" "$1"; }
+repo=$(state templateRepo) stackNode=$(state node)
+"$V" cli hc-project -- project add ladle "$repo" --node "$stackNode" --cpus 1 --memory 3 --disk 1 --json >/dev/null
+
+laptop="$work/laptop"
+git clone -q "$repo" "$laptop"
+g() { git -C "$laptop" -c user.name=verify -c user.email=verify@example.com "$@"; }
+origin=$(g rev-parse HEAD)
+g switch -q -c handoff-check
+printf '*.log\n' > "$laptop/.gitignore"
+printf 'committed\n' > "$laptop/committed.txt"
+printf 'to delete\n' > "$laptop/gone.txt"
+printf 'before\n' > "$laptop/staged.txt"
+g add --all
+g commit -q -m "a commit origin does not have"
+printf 'staged\n' > "$laptop/staged.txt"
+g add staged.txt
+printf 'unstaged\n' > "$laptop/committed.txt"
+rm "$laptop/gone.txt"
+printf 'new\n' > "$laptop/untracked.txt"
+printf 'ignored\n' > "$laptop/debug.log"
+head=$(g rev-parse HEAD)
+facts() { git symbolic-ref --short HEAD; git rev-parse HEAD; git ls-files --stage; git status --porcelain=v2 --untracked-files=all; cat committed.txt staged.txt untracked.txt; }
+here=$(cd "$laptop" && facts)
+echo "the checkout here: branch handoff-check at $head, one commit past origin's $origin"
+
+session=$(node -e 'console.log(require("node:crypto").randomUUID())')
+claude="$work/claude"
+folder="$claude/projects/$(printf '%s' "$laptop" | sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$folder"
+transcript="$folder/$session.jsonl"
+marker="handoff-check-prompt-$run"
+{
+  printf '{"type":"user","sessionId":"%s","message":{"role":"user","content":"%s"}}\n' "$session" "$marker"
+  printf '{"type":"assistant","sessionId":"%s","message":{"role":"assistant","content":[{"type":"text","text":"Working on it."}]}}\n' "$session"
+} > "$transcript"
+sent=$(sha256sum < "$transcript" | cut -d' ' -f1)
+# As Claude Code leaves it while the command runs: the next line begun and not ended, which a handoff does not send.
+printf '{"type":"assistant","message":{"id":"msg_half' >> "$transcript"
+
+title="handoff check $run"
+handoff() { (cd "$laptop" && CLAUDE_CONFIG_DIR="$claude" CLAUDE_CODE_SESSION_ID="$session" "$V" cli "$1" -- handoff --project ladle --title "$title" --message "Say where you are."); }
+threads() { "$V" cli hc-threads -- threads --json 2>/dev/null | jq -r --arg t "$title" '[.[] | select(.title == $t) | .id] | join(" ")'; }
+
+code=0
+handoff hc-handoff > "$work/handoff.out" 2> "$work/handoff.err" &
+pid=$!
+T=""
+for _ in $(seq 120); do
+  T=$(threads)
+  [ -n "$T" ] && break
+  sleep 0.5
+done
+[ -n "$T" ] || fail "nexus handoff started no thread within 60 s: $(cat "$work/handoff.err")"
+waiting=$("$V" cli hc-show-waiting -- show "$T" --json | jq -c '.worker | {state, session, handoff}')
+echo "$T while its pylon boots: $waiting"
+[ "$(jq -r .state <<< "$waiting")" = seeding ] || fail "$T's worker was $(jq -r .state <<< "$waiting") when first read, so its wait was not seen. Run the check again"
+[ "$(jq -r .handoff.from.path <<< "$waiting")" = "$laptop" ] || fail "$T's handoff does not name $laptop"
+refused=0
+"$V" cli hc-send-waiting -- send "$T" "are you there?" > /dev/null 2> "$work/send.err" || refused=$?
+echo "nexus send while it waits: exit $refused $(tail -1 "$work/send.err")"
+[ "$refused" = 5 ] || fail "a message to the waiting thread exited $refused, not 5"
+grep -q "waits for its handoff from .*, so its Claude session has not started and it takes no messages yet" "$work/send.err" || fail "the refusal does not say the thread waits for its handoff"
+
+wait "$pid" || code=$?
+cat "$work/handoff.out"
+cat "$work/handoff.err" >&2
+case "$code" in
+  0) echo "nexus handoff exited 0: Claude Code resumed the conversation in the pylon" ;;
+  1) grep -q "has the checkout and the conversation, but its Claude session did not start" "$work/handoff.err" || fail "nexus handoff exited 1 before the pylon had the work"
+     echo "nexus handoff exited 1 after the seed: the stack's image runs no Claude Code, so the session did not start" ;;
+  *) fail "nexus handoff exited $code" ;;
+esac
+
+there=$("$V" pylon hc-facts "$T" -- sh -c "$(declare -f facts); facts")
+[ "$there" = "$here" ] || fail "the pylon's checkout is not the checkout here: $(diff <(echo "$here") <(echo "$there") || true)"
+echo "the pylon's checkout: branch, commit, index, status and file contents are the checkout's here"
+left=$("$V" pylon hc-left "$T" -- sh -c 'ls -A; git rev-parse refs/nexus/base')
+if grep -qx -e debug.log -e gone.txt <<< "$left"; then fail "the pylon holds an ignored or a deleted file: $left"; fi
+grep -qx "$origin" <<< "$left" || fail "the pylon's refs/nexus/base is not the commit it booted at, $origin"
+got=$("$V" pylon hc-transcript "$T" -- sh -c 'for f in /home/user/.claude/projects/-home-user-workspace-repo/*.jsonl; do echo "$(basename "$f" .jsonl) $(sha256sum < "$f" | cut -d" " -f1)"; done')
+echo "the pylon's transcripts: $got"
+[ "$(wc -l <<< "$got" | tr -d ' ')" = 1 ] || fail "the pylon holds more than one transcript"
+[ "${got#* }" = "$sent" ] || fail "the pylon's transcript is not the conversation's whole lines, byte for byte"
+[ "${got%% *}" != "$session" ] || fail "the pylon's transcript is under the session ID of this machine, not one Nexus picked"
+
+shown=$("$V" cli hc-show -- show "$T")
+grep -q "^handoff: continues a Claude Code session from .*:$laptop\$" <<< "$shown" || fail "nexus show does not say where the thread continues from"
+entries=$("$V" cli hc-conversation -- conversation "$T" --json | jq -c .entries)
+jq -e '.[0].kind == "notice" and (.[0].text | startswith("This thread continues a Claude Code session from "))' <<< "$entries" >/dev/null || fail "the conversation does not start with where it continues from: $entries"
+if grep -q "$marker" <<< "$entries"; then fail "the conversation shows a turn from before the handoff"; fi
+echo "nexus show and nexus conversation say where the thread continues from, and show no turn from before"
+
+# A second run finds the thread. It says so when the session started, and exits 1 again when it did not, as here.
+again=0
+handoff hc-handoff-again > "$work/again.out" 2> "$work/again.err" || again=$?
+head -1 "$work/again.out" "$work/again.err" 2>/dev/null | grep -v '^$' | tail -2
+case "$again" in
+  0) grep -q "^Thread $T on ladle already has this handoff, so nothing was sent again" "$work/again.out" || fail "a second nexus handoff did not find $T" ;;
+  1) grep -q "thread $T has the checkout and the conversation, but its Claude session did not start" "$work/again.err" || fail "a second nexus handoff did not find $T: $(cat "$work/again.err")" ;;
+  *) fail "a second nexus handoff exited $again" ;;
+esac
+[ "$(threads)" = "$T" ] || fail "a second nexus handoff started another thread: $(threads)"
+echo "handoff check: $T waited for its seed and refused a message, its pylon got the checkout's branch, commit, index, working tree and transcript, the thread says where it continues from, and a second handoff found it and sent nothing"

@@ -1,0 +1,23 @@
+   1047ms update agent_message_chunk {"content":{"type":"text","text":"pi v1.5.0\n---\n\n---\nNew version available: v1.8.0 (installed v1.5.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n"}}
+   1048ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+   1079ms update session_info_update {"title":"Run the shell command `sleep 15.1; echo alpha` and then tell me what it printed.","updatedAt":"2026-12-07T09:40:42.374Z"}
+   3306ms update tool_call {"toolCallId":"call_c5bf7735851e43808b2b3b3a4d1ced98|fc_0a5a9d62340716b5016b167f1c47a087d2a41f4d8e4500993e","title":"sleep 15.1; echo alpha","kind":"execute","status":"pending"}
+   3356ms update tool_call_update {"toolCallId":"call_c5bf7735851e43808b2b3b3a4d1ced98|fc_0a5a9d62340716b5016b167f1c47a087d2a41f4d8e4500993e","title":"sleep 15.1; echo alpha","kind":"execute","status":"in_progress"}
+   3358ms update tool_call_update {"toolCallId":"call_c5bf7735851e43808b2b3b3a4d1ced98|fc_0a5a9d62340716b5016b167f1c47a087d2a41f4d8e4500993e","status":"in_progress"}
+   7380ms update agent_message_chunk {"content":{"type":"text","text":"Queued message (position 1)."}}
+   7380ms update session_info_update {"_meta":{"piAcp":{"queueDepth":1,"running":true}}}
+  18464ms update tool_call_update {"toolCallId":"call_c5bf7735851e43808b2b3b3a4d1ced98|fc_0a5a9d62340716b5016b167f1c47a087d2a41f4d8e4500993e","status":"in_progress"}
+  18465ms update tool_call_update {"toolCallId":"call_c5bf7735851e43808b2b3b3a4d1ced98|fc_0a5a9d62340716b5016b167f1c47a087d2a41f4d8e4500993e","status":"completed"}
+  20235ms update agent_message_chunk {"content":{"type":"text","text":"It"}}
+  20236ms update agent_message_chunk {"content":{"type":"text","text":" printed"}}
+  20236ms update agent_message_chunk {"content":{"type":"text","text":" `"}}
+  20236ms update agent_message_chunk {"content":{"type":"text","text":"alpha"}}
+  20236ms update agent_message_chunk {"content":{"type":"text","text":"`."}}
+  20360ms update agent_message_chunk {"content":{"type":"text","text":"Starting queued message. (0 remaining)"}}
+  20361ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+  20361ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":16,"reply":"pi v1.5.0\n---\n\n---\nNew version available: v1.8.0 (installed v1.5.0). Run: `npm i -g @earendil-works/pi-coding-agent`\nQueued message (position 1).It printed `alpha`.Starting queued message. (0 remaining)","tools":[["sleep 15.1; echo alpha","new:pending>in_progress>in_progress>in_progress>completed"]]}
+  21760ms update agent_message_chunk {"content":{"type":"text","text":"beta"}}
+  21864ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+  21865ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":1,"reply":"Queued message (position 1).It printed `alpha`.Starting queued message. (0 remaining)beta","tools":[[null,"in_progress>completed"]]}
+overlap: processes left behind: []
+exit 0

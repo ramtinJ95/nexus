@@ -1,0 +1,27 @@
+    248ms AGENT notification _auth/status_update
+    248ms AGENT notification auth/status_update
+    310ms update session_info_update {"_meta":{"codex":{"threadStatus":{"type":"active","activeFlags":[]}}}}
+   2343ms update session_info_update {"title":"Run sleep command"}
+   2664ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":"I"}}
+   2665ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":"’ll"}}
+   2665ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":" run"}}
+   2665ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":" the"}}
+   2665ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":" command"}}
+   2665ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":" and"}}
+   2744ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":" wait"}}
+   2956ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":" for"}}
+   2956ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":" it"}}
+   2956ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":" to"}}
+   2956ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":" finish"}}
+   2956ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b16857f4be087d296de99b529897fd7","content":{"type":"text","text":"."}}
+   3635ms update tool_call {"toolCallId":"exec-1cc7df45…","title":"sleep 41.3","kind":"execute","status":"in_progress"}
+6622ms >>> session/cancel
+   6633ms update session_info_update {"_meta":{"codex":{"threadStatus":{"type":"idle"}}}}
+   6634ms turn answered {"answer":{"stopReason":"cancelled","usage":{"totalTokens":11064,"inputTokens":1926,"cachedReadTokens":9088,"cachedWriteTokens":0,"outputTokens":50,"thoughtTokens":0},"_meta":{"quota":{"token_count":{"totalTokens":11064,"inputTokens":1926,"cachedInputTokens":9088,"cacheWriteInputTokens":0,"outputTokens":50,"reasoningOutputTokens":0},"model_usage":[{"model":"gpt-6-astra","token_count":{"totalTokens":11064,"inputTokens":1926,"cachedInputTokens":9088,"cacheWriteInputTokens":0,"outputTokens":50,"reasoningOutputTokens":0}}]}}},"firstChunkMs":2385,"reply":"I’ll run the command and wait for it to finish.","tools":[["sleep 41.3","new:in_progress"]]}
+  44820ms update tool_call_update {"toolCallId":"exec-1cc7df45…","status":"completed"}
+  45130ms update session_info_update {"_meta":{"codex":{"threadStatus":{"type":"active","activeFlags":[]}}}}
+  49233ms update agent_message_chunk {"messageId":"msg_0f59fe87739beb4b016b1685ade5e087d297f0b912ad816a7b","content":{"type":"text","text":"ok"}}
+  49393ms update session_info_update {"_meta":{"codex":{"threadStatus":{"type":"idle"}}}}
+  49394ms turn answered {"answer":{"stopReason":"end_turn","usage":{"totalTokens":11183,"inputTokens":298,"cachedReadTokens":10880,"cachedWriteTokens":0,"outputTokens":5,"thoughtTokens":0},"_meta":{"quota":{"token_count":{"totalTokens":11183,"inputTokens":298,"cachedInputTokens":10880,"cacheWriteInputTokens":0,"outputTokens":5,"reasoningOutputTokens":0},"model_usage":[{"model":"gpt-6-astra","token_count":{"totalTokens":11183,"inputTokens":298,"cachedInputTokens":10880,"cacheWriteInputTokens":0,"outputTokens":5,"reasoningOutputTokens":0}}]}}},"firstChunkMs":4115,"reply":"ok","tools":[]}
+cancel: processes left behind: []
+exit 0

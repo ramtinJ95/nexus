@@ -1,0 +1,143 @@
+/**
+ * The control plane's side of a handoff (contract/handoff.ts): the first prompt its Claude worker is launched with,
+ * and the seed, which runs one script of the control plane's in the pylon over a raw pipe. The client only sends
+ * bytes down that pipe. Every path the script touches comes from the guest contract, and every value a client gave,
+ * parsed when the thread started, reaches it as an argument of its own, never as shell text.
+ */
+import { checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
+import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, type Handoff } from "../contract/handoff.ts";
+import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
+import type { ThreadId } from "../ids.ts";
+import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
+import type { WorkerHandoff } from "./claude-worker.ts";
+import type { Registry } from "./registry.ts";
+
+const cameFrom = ({ from }: Handoff) => `${from.host}:${from.path}`;
+
+/** Why a thread whose worker waits for its seed takes no message, and what ends the wait. */
+export const waitsForSeed = (thread: string, handoff: Handoff): string =>
+  `thread ${thread} waits for its handoff from ${cameFrom(handoff)}, so its Claude session has not started and it takes no messages yet. \`nexus handoff\` there sends the checkout and the conversation, and run again it finishes a handoff that stopped halfway`;
+
+/** The one line a handed-off thread's conversation starts with, in place of the turns its session had before. */
+export const continuesFrom = (handoff: Handoff): string => `This thread continues a Claude Code session from ${cameFrom(handoff)}. Its earlier turns are in the session's own history and are not shown or counted here.`;
+
+/**
+ * A session's transcript under `projects`, Claude Code's folder of them, which in a pylon is the guest contract's
+ * `claudeProjects`: in the folder of the pylon's checkout, named by the session Nexus picked.
+ */
+export const transcriptIn = (projects: string, session: string): string => `${projects}/${claudeProjectSlug(checkoutDir)}/${session}.jsonl`;
+
+/**
+ * Applies a seed. Its stdin is the transcript, $7 bytes of it, and then a git pack to its end. Nothing in the pylon
+ * changes until both have come whole: the pack's objects are only added to the repository, and the transcript waits
+ * beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3 on branch $2, the working tree
+ * tree $5's with every untracked file that is not ignored removed, and the index tree $4's. Applying it again gives
+ * the same state. Its last line is `seeded`, the transcript's bytes and the SHA-256 of its last $8, which is where
+ * the control plane's readers of the transcript start. stderr joins stdout, since a pipe carries only stdout.
+ */
+const applyScript = `exec 2>&1
+set -eu
+repo=$1 branch=$2 head=$3 index=$4 tree=$5 file=$6 bytes=$7 before=$8
+fail() { echo "nexus handoff: $1"; exit ${badSeed}; }
+cd "$repo"
+git check-ref-format --branch "$branch" > /dev/null || fail "$branch is not a branch name git takes"
+mkdir -p "$(dirname "$file")"
+tmp=$file.seed
+(umask 077; head -c "$bytes" > "$tmp")
+got=$(($(wc -c < "$tmp")))
+[ "$got" -eq "$bytes" ] || fail "the transcript came as $got of $bytes bytes"
+git index-pack --stdin > /dev/null || fail "the pack of the checkout's objects did not come whole"
+for object in "$head^{commit}" "$index^{tree}" "$tree^{tree}"; do
+  git cat-file -e "$object" || fail "the pack and the pylon's clone lack $object"
+done
+git checkout --quiet --force -B "$branch" "$head"
+git read-tree --reset -u "$tree"
+git clean -fdq
+git read-tree "$index"
+mv -f "$tmp" "$file"
+n=$((bytes < before ? bytes : before))
+echo "seeded $bytes $(tail -c "$n" "$file" | sha256sum | cut -d' ' -f1)"
+`;
+
+/** The argv that applies `handoff`'s seed in the pylon, whose transcript is `transcript` bytes. */
+export const applyArgv = (handoff: WorkerHandoff, branch: string, transcript: number): string[] => [
+  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree,
+  transcriptIn(claudeProjects, handoff.session), String(transcript), String(beforeBytes),
+];
+
+/** Where the transcript the apply script wrote ends, as its output says, or null when its last line is not the script's `seeded` of `transcript` bytes. */
+export function seededBy(transcript: number, output: string): TranscriptCursor | null {
+  const said = /^seeded (\d{1,15}) ([0-9a-f]{64})$/.exec(output.trimEnd().split("\n").at(-1) ?? "");
+  if (said === null || Number(said[1]) !== transcript) return null;
+  return { offset: transcript, skipping: false, before: said[2]! };
+}
+
+/**
+ * Stores the seed the script's `output` says it applied, which ends the worker's wait, so its launch goes on the
+ * node's next pass. Throws when the output is not the script's, or the worker no longer waits for a seed.
+ */
+export function recordSeed(registry: Pick<Registry, "threads" | "now">, thread: ThreadId, handoff: WorkerHandoff, transcript: number, output: string): void {
+  const seeded = seededBy(transcript, output);
+  if (seeded === null) throw new Error("the seed's script did not end with the line that says what it seeded");
+  const at = registry.now();
+  if (!registry.threads.seedClaudeWorker(thread, seeded, { kind: "notice", at, tone: "info", text: continuesFrom(handoff) }, at)) throw new Error(`the Claude worker of ${thread} no longer waits for a seed`);
+}
+
+/** What the pipe's client is told when the script ran but the control plane could not record its seed. */
+export const unrecorded = 70;
+
+/**
+ * The seed's pipe as the exec route serves it: what the script prints goes to the client as it comes, so a person
+ * reads git's own words for a failure. A script that exits 0 has applied the seed, which `record` then stores, given
+ * what it printed last. The pipe's end waits for that, so a client told 0 finds the worker past its seed, and one
+ * whose record failed is told `unrecorded`. A client that sends more than a seed may hold is dropped.
+ */
+export function seedPipe(stream: ByteStream, record: (output: string) => void, log: (message: string) => void): ByteStream {
+  let sent = 0;
+  let tail = "";
+  const done = stream.done.then((end): StreamEnd => {
+    if (end.kind !== "exited" || end.code !== 0) return end;
+    try {
+      record(tail);
+      return end;
+    } catch (err) {
+      log(`a seed the pylon applied was not recorded: ${(err as Error).message}`);
+      return { kind: "exited", code: unrecorded };
+    }
+  });
+  return {
+    async write(chunk) {
+      sent += chunk.length;
+      if (sent > maxSeedBytes) {
+        stream.abort();
+        throw new Error(`a seed is at most ${maxSeedBytes} bytes`);
+      }
+      await stream.write(chunk);
+    },
+    close: () => stream.close(),
+    abort: () => stream.abort(),
+    done,
+    async *[Symbol.asyncIterator]() {
+      for await (const chunk of stream) {
+        // Only the script's last line is read, and it is short.
+        tail = (tail + Buffer.from(chunk).toString("latin1")).slice(-4096);
+        yield chunk;
+      }
+    },
+  };
+}
+
+/**
+ * The first prompt a handed-off session gets in the pylon: where it came from, where its paths are now, what came
+ * along and what did not, and that the `nexus handoff` call it may have been running went through, since the
+ * transcript it resumes from was copied while that call still ran and so records no result. Then the person's message.
+ */
+export const handoffPrompt = (handoff: Handoff, branch: string, message: string): string => [
+  `This conversation was handed off to Nexus with \`nexus handoff\`. It began on ${handoff.from.host} in ${handoff.from.path}, and you now run in a Nexus pylon, a machine of this thread's own.`,
+  `The repository is at ${checkoutDir} here. A path under ${handoff.from.path} earlier in this conversation is the same path under ${checkoutDir} now.`,
+  `What came along: branch ${branch} at the same commit with its unpushed commits, the staged and unstaged changes, and the untracked files that are not ignored.`,
+  `What did not: ${notCarried}. So dependencies and build output are what this pylon's setup made, and background processes and shells from before are gone.`,
+  "If the last thing in this conversation is a `nexus handoff` command with no result, it succeeded: this is where it brought you. Do not run it again.",
+  "",
+  message,
+].join("\n");

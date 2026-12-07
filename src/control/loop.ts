@@ -272,6 +272,9 @@ export function startLoop(options: LoopOptions): Loop {
           // An ACP worker's first launch is the send that starts its bridge, which its launch step makes once the pylon runs.
           if (workerDriver(registry, current, worker.harness) !== "terminal") return undefined;
           if (worker.prompt.length > inlinePromptChars && observation(node)?.longPrompts !== true) return undefined;
+          // A handoff's launch continues the transcript its seed wrote, which a spawn's own launch does not say, so it
+          // goes as the open-session that follows.
+          if (worker.handoff !== undefined) return undefined;
           const session = worker.state === "starting" ? worker.session! : randomUUID();
           if (worker.state === "pending") registry.threads.moveClaudeWorker(current.id, { to: "starting", session });
           return { harness: "claude-code", title: current.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel };

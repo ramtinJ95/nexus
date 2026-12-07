@@ -23,6 +23,7 @@ import { workerFrames } from "../contract/streams.ts";
 import { Refusal } from "./refusal.ts";
 import { typeIntoClaude } from "./inbox.ts";
 import { harnessField } from "./claude-launch.ts";
+import { waitsForSeed } from "./handoff.ts";
 import type { Planning } from "./planning.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
@@ -125,7 +126,9 @@ export function threadAgents(options: {
         const problem = claudeTextProblem(text);
         if (problem !== null) throw new Refusal("invalid", `Claude cannot take this message as typed: ${problem}`);
         if (text.length > maxPromptChars) throw new Refusal("invalid", `a message to Claude is at most ${maxPromptChars} characters, and this one is ${text.length}`);
-        const { session, model } = worker(t);
+        const { session, model, state, handoff } = worker(t);
+        // No retry of the message ends this wait, so the refusal carries no code a client would wait on.
+        if (state === "seeding" && handoff !== undefined) throw new Refusal("conflict", waitsForSeed(t.id, handoff));
         if (session === null) throw new Refusal("conflict", `the Claude worker of ${t.id} has not started a session yet, so it takes no messages. Send it once it has started`, "not-ready");
         const stored = registry.threads.claudeMessage(t.id, message.requestId);
         if (stored?.state === "sent") return { worker: stored.result };
@@ -164,8 +167,8 @@ export function threadAgents(options: {
       },
       latestTurn: async (t) => registry.threads.latestClaudeTurn(t.id),
       detail(t) {
-        const { harness, model, state, session, message } = worker(t);
-        return { worker: { harness, model, state, session, ...message === undefined ? {} : { message } }, agent: null };
+        const { harness, model, state, session, message, handoff } = worker(t);
+        return { worker: { harness, model, state, session, ...message === undefined ? {} : { message }, ...handoff === undefined ? {} : { handoff: { from: handoff.from } } }, agent: null };
       },
       // A read that finds the thread deleted lets its reader go.
       delete: async (t) => { void claude.refresh(t); },

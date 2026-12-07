@@ -255,11 +255,11 @@ async function driverOf(guest: Guest, harness: HarnessId = "claude-code"): Promi
 
 async function openSessionCommand(
   guest: Guest,
-  session: { harness: HarnessId; title: string; resume?: string; prompt?: string; model?: string },
+  session: { harness: HarnessId; title: string; resume?: string; prompt?: string; model?: string; history?: "imported" },
 ): Promise<Extract<CommandResult, { kind: "open-session" }>> {
-  const { harness, title, resume, prompt, model } = session;
+  const { harness, title, resume, prompt, model, history } = session;
   try {
-    return { kind: "open-session", terminal: await openSession(guest, { harness, title, cwd: checkoutDir, ...(model === undefined ? {} : { model }), ...(prompt === undefined ? {} : { prompt }), ...(resume === undefined ? {} : { resume }) }) };
+    return { kind: "open-session", terminal: await openSession(guest, { harness, title, cwd: checkoutDir, ...(model === undefined ? {} : { model }), ...(prompt === undefined ? {} : { prompt }), ...(resume === undefined ? {} : { resume }), ...(history === undefined ? {} : { history }) }) };
   } catch (err) {
     // An unprompted open's caller reads only the terminal, so it would take a stall for a session that started.
     if (!(err instanceof LaunchStalled) || prompt === undefined) throw err;
