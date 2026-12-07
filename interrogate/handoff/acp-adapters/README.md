@@ -78,16 +78,16 @@ Four more facts bear on the verdicts.
 
 ## Latency
 
-Spread over every run in `out/`, one pylon, one login. Each `initialize` time starts at the spawn, so it includes the adapter's start. These numbers show the order of magnitude. They are not a benchmark.
+Spread over every run in `out/`, one pylon, one login. A one-word turn is any prompt that asks for one word, including the `Say ok.` that follows a cancel. Each `initialize` time starts at the spawn, so it includes the adapter's start. These numbers show the order of magnitude. They are not a benchmark.
 
 | | `initialize` | `session/new` | `session/load` | First chunk of a one-word turn |
 | --- | --- | --- | --- | --- |
-| `pi-acp` | 100 to 252 ms, median 105, 13 runs | 926 to 1526 ms, 7 runs | 270 to 288 ms, 2 runs | 1.4 to 2.0 s, 3 turns |
-| `@geohar/pi-acp` | 98 to 271 ms, median 103, 13 runs | 918 to 1419 ms, 7 runs | 260 to 288 ms, 2 runs | 1.9 to 3.5 s, 4 turns |
-| `codex-acp` | 180 to 541 ms, median 237, 16 runs | 33 to 60 ms, 7 runs | 54 to 70 ms, 5 runs | 2.0 to 2.6 s, 4 turns |
+| `pi-acp` | 100 to 252 ms, median 105, 13 runs | 926 to 1526 ms, 7 runs | 270 to 288 ms, 2 runs | 1.4 to 2.0 s, 4 turns |
+| `@geohar/pi-acp` | 98 to 271 ms, median 103, 13 runs | 918 to 1419 ms, 7 runs | 260 to 288 ms, 2 runs | 1.9 to 6.7 s, 5 turns |
+| `codex-acp` | 180 to 541 ms, median 234, 16 runs | 33 to 60 ms, 7 runs | 54 to 70 ms, 5 runs | 2.0 to 4.1 s, 6 turns |
 | Antigravity, W0 | 154 ms on the laptop, median 240 in a pylon | 963 to 1355 ms | 1136 ms | 4.5 s on the laptop, 2.7 to 3.8 s in a pylon |
 
-A Pi adapter starts `pi` at `session/new`, which is where its second goes (read from the adapters' source). That `codex-acp` starts the app server during `initialize` is inferred from the times. The first-chunk column leaves out Pi's first turn, whose first chunk is the banner.
+A Pi adapter starts `pi` at `session/new`, which is where its second goes (read from the adapters' source). That `codex-acp` starts the app server during `initialize` is inferred from the times. The first-chunk column leaves out Pi's first turn, whose first chunk is the banner. The slowest turn of each of `@geohar/pi-acp` and `codex-acp` is the `Say ok.` right after a cancel (`geohar-pi-acp-cancel.jsonl:30`, `codex-acp-cancel.jsonl:42`).
 
 ## Verdicts
 
@@ -97,7 +97,7 @@ A Pi adapter starts `pi` at `session/new`, which is where its second goes (read 
 
 This verdict is a judgment for the person. If P1 changes the bridge to set models with `session/set_config_option`, and accepts lost errors, no `usage` entries and the banner, then `@geohar/pi-acp` 0.5.0 as it is answers every handoff question (`geohar-pi-acp-handoff.jsonl:8`, `:70`). It also keeps the command input and output that `pi-acp` drops (`geohar-pi-acp-bridge.jsonl:18`). If an adapter is used as it is, choose that one over `pi-acp`.
 
-**Codex: `@agentclientprotocol/codex-acp` 2.13.0 as it is.** It loads a session file it did not create by the thread ID and recalls the planted fact through the link (`codex-acp-handoff.jsonl:203`). It refuses a file whose two provider fields name `openai` (`:224`). The copy must rewrite both fields to the pylon's provider, as `codex.md` found. That refusal comes from Codex itself, so a thin adapter over `codex app-server` would get it too (inferred from the same text in `codex.md`). Every bridge rule holds except one. A cancel leaves the running command to finish (`codex-acp-cancel.jsonl:35`).
+**Codex: `@agentclientprotocol/codex-acp` 2.13.0 as it is.** It loads a session file it did not create by the thread ID and recalls the planted fact through the link (`codex-acp-handoff.jsonl:203`). It refuses a file whose two provider fields name `openai` (`:224`). The copy must rewrite both fields to the pylon's provider, as `codex.md` found. That refusal comes from Codex itself, so a thin adapter over `codex app-server` would get it too (inferred from the same text in `codex.md`). Two bridge rules fail. A cancel leaves the running command to finish (`codex-acp-cancel.jsonl:35`). The bridge's `result` entry for a command has `output: ""` (`codex-acp-bridge.jsonl:19`), because `codex-acp` sends the output in `_meta.terminal_output_delta` (`codex-acp-tool.jsonl:49`) and the bridge reads only text `content`. Neither failure loses the turn or its reply, so the verdict stands, and the missing output is a bridge change for C1.
 
 C1 and C2 must handle these:
 

@@ -11,3 +11,4 @@ status=${PIPESTATUS[0]}
 echo "exit $status" >> "$here/out/$1-$2${S0_RUN:+-$S0_RUN}.txt"
 left="$(ps -e -o pid=,args= | awk '$2 ~ /^\/tmp\/s0\// || ($2 ~ /node$/ && ($3 ~ /^\/tmp\/s0\// || $3 ~ /nexus-acp-bridge|nexus-outbox/)) || $2 == "pi" || ($2 ~ /node$/ && $3 ~ /bin\/pi$/) || $2 ~ /codex$/ || ($2 == "sleep" && $3 ~ /^(12|15|41|42|43)\./)')"
 echo "${left:-nothing left running}"
+exit "$status"
