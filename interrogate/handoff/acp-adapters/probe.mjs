@@ -1,6 +1,6 @@
 // S0's scenarios, one per run: node probe.mjs <adapter> <scenario>. run.sh wraps it with a timeout and a log of the console.
 // Each run writes out/<adapter>-<scenario>.jsonl. Its "note" lines are what the README cites.
-// Scenarios: init, tool, cancel, overlap, kill, setmodel, handoff, bridge.
+// Scenarios: init, nosignin, tool, cancel, overlap, kill, setmodel, handoff, bridge, bridgemodel.
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";

@@ -53,14 +53,14 @@ Codex's `session/list` needs two more facts.
 
 ## The bridge's rules
 
-The rules come from [What the bridge must do](../../../docs/explorations/plug-and-play.md#what-the-bridge-must-do-from-what-agy-does). The probe checked each rule twice: once through its own client, and once through the real bridge, `images/pylon/nexus-acp-bridge.mjs`, which ran unchanged with its turn events sent to a local recorder (the `bridge` and `bridgemodel` runs).
+The rules come from [What the bridge must do](https://github.com/ramtinJ95/nexus/blob/5d4d63bf2685ddcda05e5599b1f34db2bd12f0b3/docs/explorations/plug-and-play.md#what-the-bridge-must-do-from-what-agy-does). The probe checked each rule twice: once through its own client, and once through the real bridge, `images/pylon/nexus-acp-bridge.mjs`, which ran unchanged with its turn events sent to a local recorder (the `bridge` and `bridgemodel` runs).
 
 | Rule | `pi-acp` | `@geohar/pi-acp` | `codex-acp` |
 | --- | --- | --- | --- |
 | A tool turn ends `end_turn`, with `tool_call` and a terminal `tool_call_update` | Holds (`pi-acp-tool.jsonl:46`) | Holds (`geohar-pi-acp-tool.jsonl:46`) | Holds (`codex-acp-tool.jsonl:56`) |
 | The bridge's `tool` and `result` entries carry the command and its output | No. A command's `tool` has `input: {}` and its `result` has `output: ""` (`pi-acp-bridge.jsonl:19`). | Yes, `input.command` and `output: "alpha\n"` (`geohar-pi-acp-bridge.jsonl:18`) | The input yes, the output no, `output: ""` (`codex-acp-bridge.jsonl:19`) |
 | The prompt's answer carries `usage`, which becomes a `usage` entry | No. The answer is `{"stopReason":"end_turn"}` only (`pi-acp-tool.jsonl:46`). | No (`geohar-pi-acp-tool.jsonl:46`) | Yes (`codex-acp-bridge.jsonl:19`) |
-| `session/cancel` answers the prompt `cancelled` and stops the command | Holds. 7 ms, the tool ends `failed`, no `sleep` is left (`pi-acp-cancel.jsonl:22`, `:23`). | Holds. 6 ms (`geohar-pi-acp-cancel.jsonl:22`, `:23`). | Half. `cancelled` in 12 ms (`codex-acp-cancel.jsonl:32`), but the command runs to its end, 38.5 s later (`:35`). The same in mode `agent-full-access` (`codex-acp-cancel-full-access.jsonl:35`). |
+| `session/cancel` answers the prompt `cancelled` and stops the command | Holds. 7 ms, the tool ends `failed`, no `sleep` is left (`pi-acp-cancel.jsonl:22`, `:23`). | Holds. 6 ms (`geohar-pi-acp-cancel.jsonl:22`, `:23`). | Half. `cancelled` in 12 ms (`codex-acp-cancel.jsonl:32`), but the command runs to its end, 38.5 s later (`:35`). The same in mode `agent-full-access` (`codex-acp-cancel-full-access.jsonl:35`). The command's last update comes after the turn ended, marked `completed` with exit code 0 (`codex-acp-cancel.jsonl:34`). |
 | A second prompt during a turn does not end the first early | Holds. The adapter queues it, and the first answers 1.9 s after its command ends (`pi-acp-overlap.jsonl:36`). | Holds (`geohar-pi-acp-overlap.jsonl:36`) | Holds. The first answers 2.4 s after its command ends (`codex-acp-overlap.jsonl:45`). |
 | After SIGKILL, a new process loads the session and recalls | Holds. Nothing is left running (`pi-acp-kill.jsonl:25`). The load replays before its answer (`:35`), and the turn recalls `KILN-7731` (`:57`). | Holds (`geohar-pi-acp-kill.jsonl:25`, `:35`, `:57`) | Holds (`codex-acp-kill.jsonl:34`, `:51`, `:72`) |
 | The load's answer has `models`, which the bridge requires | Yes (`pi-acp-kill.jsonl:35`) | Yes (`geohar-pi-acp-kill.jsonl:35`) | Yes (`codex-acp-kill.jsonl:51`) |
@@ -91,7 +91,7 @@ A Pi adapter starts `pi` at `session/new`, which is where its second goes (read 
 
 ## Verdicts
 
-**Pi: a thin adapter of Nexus's own over `pi --mode rpc`.** Both adapters failed a bridge rule. The bridge refused to start a Pi worker that names a model (`pi-acp-bridgemodel.jsonl:1`, `geohar-pi-acp-bridgemodel.jsonl:1`). Both adapters also reported a turn whose model call failed as a successful empty turn (`*-setmodel-unserved.jsonl:26` against `:27`). An unattended worker that hits a provider error or a usage limit would then end its turn with no reply and no error. Neither failure can be fixed in the bridge without code for one agent.
+**Pi: a thin adapter of Nexus's own over `pi --mode rpc`.** Both adapters failed a bridge rule. The bridge refused to start a Pi worker that names a model (`pi-acp-bridgemodel.jsonl:1`, `geohar-pi-acp-bridgemodel.jsonl:1`). Both adapters also reported a turn whose model call failed as a successful empty turn (`*-setmodel-unserved.jsonl:26` against `:27`). An unattended worker that hits a provider error or a usage limit would then end its turn with no reply and no error. The model failure has a fix in the bridge that works for any agent. Every adapter here advertises a config option with category `model` (`pi-acp-init.jsonl:17`, `geohar-pi-acp-init.jsonl:17`, `codex-acp-init.jsonl:21`), so the bridge can fall back from `session/set_model` to `session/set_config_option`. The lost error has no such fix, because no ACP message in the turn carries it.
 
 `pi --mode rpc` carries what the adapters drop. `pi.md` measured its `message_end` with `stopReason` and `errorMessage` on an abort, and its per-message `usage`. That it reports a provider error the same way is inferred. Both adapters set Pi's model over that same RPC when asked with `session/set_config_option` (`pi-acp-setmodel.jsonl:28`). The thin adapter can keep what the spike measured here: a load by Pi's session ID, which is `pi --mode rpc --session <file>` in the recorded folder through the link (`geohar-pi-acp-handoff.jsonl:70`), and a `session/list` that reads each file's first line.
 
@@ -105,6 +105,8 @@ C1 and C2 must handle these:
 - Start `codex-acp` with `INITIAL_AGENT_MODE=agent-full-access`, since the pylon is the sandbox.
 - Read the recorded folder before the seed makes the link, because Codex lists a link's target (`codex-acp-handoff.jsonl:236`).
 - A laptop session made by `codex exec` is not listed at all (`codex-acp-handoff.jsonl:10`).
+- A cancelled command reports `completed` with exit code 0 after its turn ended (`codex-acp-cancel.jsonl:34`). What the bridge does with that update was not recorded.
+- `codex-acp` was still running 2 s after the bridge's SIGKILL, where both Pi adapters were gone (`codex-acp-bridge.jsonl:16`). Whether it exits later was not measured.
 
 ## The probes
 
