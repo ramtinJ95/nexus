@@ -279,7 +279,8 @@ async function serve(session, agent, model) {
       // An agent can send text just after it opens a session, and the bridge would read it only after a prompt sent
       // at once. The agent writes that text before it answers a later request, so one answered request keeps the text
       // out of the first turn. Setting the model is that request when a model is wanted. Otherwise it is a method no
-      // agent knows, whose error answer serves as well.
+      // agent knows, whose error answer serves as well. An agent that answers no unknown request fails the start when
+      // startMs runs out.
       await call("_nexus/barrier", {}).catch((err) => { if (!err.answered) throw err; });
     }
     Object.assign(state, { agentSession, ...wanted === undefined ? {} : { model: wanted } });
