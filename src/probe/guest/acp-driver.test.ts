@@ -264,6 +264,18 @@ test("a handoff's first start loads the session it names, writes none of the rep
   assert.equal(p.sentByProcess()[1]!.filter((m) => m === "session/prompt").length, 1, "and sends the agent nothing");
 });
 
+test("text a handoff's agent sends after the first start's load answers is an info notice before the turn, and the replay still writes nothing", linuxOnly, async (t) => {
+  const said = "Warning: 2 settings in config.toml are ignored.\n";
+  const p = await pylon(t, { NEXUS_FAKE_ACP_ON_LOAD: said });
+  const placed = await laptopSession(p);
+  const handedOff = randomUUID();
+  await p.driver.send(p.guest, { session: handedOff, text: "recall", requestId: `launch:${handedOff}`, load: placed });
+  await until("the handed-off turn ends", () => entriesOf(p.log, handedOff).some((e) => e.kind === "turn"));
+  const entries = entriesOf(p.log, handedOff);
+  assert.deepEqual(entries.map((e) => e.kind === "reply" ? e.text : e.kind), ["notice", "prompt", "the word is lantern", "usage", "turn"]);
+  assert.deepEqual(entries[0], { kind: "notice", at: entries[0]!.at, tone: "info", text: said });
+});
+
 test("a handoff's load that replays nothing fails the start and names the session, since its conversation did not arrive", linuxOnly, async (t) => {
   const p = await pylon(t);
   await p.driver.send(p.guest, { session: p.session, text: toCancel });
