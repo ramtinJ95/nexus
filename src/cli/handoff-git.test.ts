@@ -326,7 +326,7 @@ test("a Codex session lands with its two provider fields naming the pylon's prov
   const seed = (bytes: Buffer) => apply(pylon.root, handoff, state.branch, [bytes.length], [bytes, pack], known, { NEXUS_FAKE_ACP_NO_LIST: "1" });
   const landed = join(pylon.root, ".codex", file);
 
-  for (const refused of [rollout("openai", "exec"), Buffer.from(`${JSON.stringify({ type: "user", message: "hi" })}\n`), Buffer.from(rollout("openai").toString().replace(`"model_provider":"openai"`, `"model_provider": "openai"`))]) {
+  for (const refused of [rollout("openai", "exec"), Buffer.from(`${JSON.stringify({ type: "user", message: "hi" })}\n`), ...[`"model_provider": "openai"`, `"model_provider_id" :"openai"`].map((spaced) => Buffer.from(rollout("openai").toString().replace(spaced.replace(/ /g, ""), spaced)))]) {
     const seeded = await seed(refused);
     assert.equal(seeded.code, 1, seeded.output);
     assert.ok(!existsSync(landed), "a file Codex cannot resume here never lands");

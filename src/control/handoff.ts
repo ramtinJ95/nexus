@@ -72,7 +72,7 @@ const meta = header?.type === "session_meta" ? header.payload : undefined;
 if (typeof meta?.model_provider !== "string") refuse("its first line is not the session_meta of a Codex session that names its model_provider, so it cannot be pointed at this pylon's provider, " + provider);
 if (meta.source === "exec") refuse("\x60codex exec\x60 made this session, and codex-acp, which runs a pylon's Codex, does not list such sessions, so it cannot resume there. A session of Codex's interactive terminal moves");
 retarget(0, first, "model_provider", meta.model_provider);
-const key = Buffer.from('"model_provider_id":');
+const key = Buffer.from('"model_provider_id"');
 for (let at = bytes.indexOf(key, first); at >= 0;) {
   const start = bytes.lastIndexOf(10, at) + 1;
   const next = bytes.indexOf(10, at);
