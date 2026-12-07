@@ -223,10 +223,11 @@ test("the handoff folder becomes a link to the pylon's checkout, a second seed c
   assert.equal(await readlink(link), pylon.repo);
   assert.deepEqual(await stateOf(link), await stateOf(laptop.repo), "git at the handoff folder finds the laptop's checkout");
   assert.deepEqual(await sudo.asked(), [], "a path the script may make is made directly");
-  const made = await lstat(link);
+  const linked = async () => { const at = await lstat(link); return { ino: at.ino, ctimeMs: at.ctimeMs, mtimeMs: at.mtimeMs, symlink: at.isSymbolicLink(), target: await readlink(link) }; };
+  const made = await linked();
   const again = await seed("/work/acme");
   assert.equal(again.code, 0, again.output);
-  assert.deepEqual(await lstat(link), made, "a second seed leaves the link as it was");
+  assert.deepEqual(await linked(), made, "a second seed leaves the link as it was");
 
   const entries = await readdir(pylon.root);
   const same = await seed(checkoutDir);

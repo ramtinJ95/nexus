@@ -13,6 +13,9 @@
  * - `session/new` ignores a session ID the caller names. `session/load` of an ID it never made answers
  *   `Session not found`. A load replays the session's conversation as updates before it answers, and its answer
  *   names the default model, whatever `session/set_model` set before.
+ * - With NEXUS_FAKE_ACP_ON_LOAD set, a load's answer is followed by that text as an `agent_message_chunk`, sent before
+ *   the agent reads another message, as codex-acp 2.13.0 sends Codex's warning about its config. It waits 20 ms after
+ *   the answer, so that a client that sends its prompt at once has sent it before the text.
  * - With NEXUS_FAKE_ACP_SIGNED_OUT=1, `session/new` answers without models, as with a refused sign-in, and each
  *   prompt gets the recorded error reply and `end_turn`.
  * - `session/list` gives each session's ID and the `cwd` it was made in, as agy's does. With NEXUS_FAKE_ACP_NO_LIST=1
@@ -37,6 +40,7 @@ const fixtures = new URL("./acp-fixtures/", import.meta.url);
 const logs = Object.fromEntries(readdirSync(fixtures).map((name) => [name.split("-")[0], readFileSync(new URL(name, fixtures), "utf8").trim().split("\n").map((l) => JSON.parse(l))]));
 const speed = Number(process.env.NEXUS_FAKE_ACP_SPEED ?? 1);
 const signedOut = process.env.NEXUS_FAKE_ACP_SIGNED_OUT === "1";
+const onLoad = process.env.NEXUS_FAKE_ACP_ON_LOAD;
 const lists = process.env.NEXUS_FAKE_ACP_NO_LIST !== "1";
 const trace = process.env.NEXUS_FAKE_ACP_TRACE;
 const store = join(homedir(), ".fake-acp-agent");
@@ -132,6 +136,8 @@ const runs = [];
 const asked = new Map();
 let nextRequest = 1;
 let modelChanged = false;
+/** Once a load has text to send after its answer, the chain every later message waits on, so none is handled before that text is out. */
+let backlog = null;
 
 function answer(run, result) {
   run.answered = true;
@@ -228,7 +234,12 @@ function handle(msg) {
       if (history === undefined) return fail({ ...notFound, message: `Session not found: ${msg.params.sessionId}` });
       replay(msg.params.sessionId, history);
       loadedHere.add(msg.params.sessionId);
-      return reply({ ...loaded, sessionId: msg.params.sessionId });
+      reply({ ...loaded, sessionId: msg.params.sessionId });
+      if (onLoad !== undefined) {
+        const said = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: onLoad } };
+        backlog = sleep(20).then(() => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: said } }));
+      }
+      return;
     }
     case "session/list": {
       if (!lists) return fail({ code: -32601, message: `Method not found: ${msg.method}` });
@@ -255,6 +266,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity })
   .on("line", (line) => {
     const msg = JSON.parse(line);
     if (trace !== undefined) appendFileSync(trace, `${JSON.stringify({ t: Date.now(), dir: ">", msg, ...msg.method === "session/prompt" && runs.some((r) => !r.answered) ? { busy: true } : {} })}\n`);
-    handle(msg);
+    if (backlog === null) handle(msg);
+    else backlog = backlog.then(() => handle(msg));
   })
   .on("close", () => process.exit(0));
