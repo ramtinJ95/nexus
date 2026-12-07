@@ -72,8 +72,8 @@ def pi(record):
     add(call_id, "pi", message.get("model"), at, tokens)
 
 
-# A pi session file's name ends in `_<session ID>.jsonl`.
-pi_sessions = {name[: -len(".jsonl")].rpartition("_")[2] for _, _, files in os.walk(state["pi"]) for name in files if name.endswith(".jsonl")}
+# The agent's session ID of each ACP worker call, which decides at the end whether a pi session file counts it instead.
+acp_sessions = {}
 
 
 def acp(path):
@@ -86,13 +86,12 @@ def acp(path):
         bridge = None
     bridge = bridge if isinstance(bridge, dict) else {}
     model = bridge.get("model") if isinstance(bridge.get("model"), str) else "default"
-    agent_session = bridge.get("agentSession")
-    if isinstance(agent_session, str) and agent_session in pi_sessions:
-        return lambda record: None
+    agent_session = bridge.get("agentSession") if isinstance(bridge.get("agentSession"), str) else None
 
     def parse(record):
         at = record.get("at")
         if record.get("kind") == "usage" and type(at) is int:
+            acp_sessions[f"acp:{session}@{at}"] = agent_session
             add(f"acp:{session}@{at}", "acp", model, at, [count(record.get(k)) for k in ("input", "output", "cacheWrite", "cacheRead")])
 
     return parse
@@ -132,6 +131,14 @@ for root, parser in ((state["claude"], lambda _: claude), (state["pi"], lambda _
             if name.endswith(".jsonl") and printed <= limit:
                 path = os.path.join(directory, name)
                 read(path, parser(path))
+
+# A pi worker's calls are its session file's. Pi writes each call there before its bridge logs the prompt's usage, so
+# the pi sessions listed after the logs were read hold every worker whose usage was read, and its file counts its calls
+# in this read or the next. A pi session file's name ends in `_<session ID>.jsonl`.
+pi_sessions = {name[: -len(".jsonl")].rpartition("_")[2] for _, _, files in os.walk(state["pi"]) for name in files if name.endswith(".jsonl")}
+for call_id, agent_session in acp_sessions.items():
+    if agent_session in pi_sessions:
+        calls.pop(call_id, None)
 
 out = sys.stdout
 for call_id, (agent, model, at, *tokens) in calls.items():
