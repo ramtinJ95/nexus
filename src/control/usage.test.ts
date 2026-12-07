@@ -139,7 +139,7 @@ test("an ACP worker's log counts each usage entry once, under the model its brid
   assert.deepEqual(totals(registry), sum(sum(claudeFixture, piFixture), { ...acp, calls: 3, input: 71, output: 21, cacheRead: 300 }), "a later entry counts once, and the earlier ones are not counted again");
 });
 
-test("a pi session that an ACP worker runs counts once, from its worker's log, and its own file is not read", async (t) => {
+test("a pi session that an ACP worker runs counts once, from its own file, and its worker's usage entries are not counted", async (t) => {
   const registry = openOnline(t);
   addThread(registry);
   const { logs } = pylonHome();
@@ -149,8 +149,8 @@ test("a pi session that an ACP worker runs counts once, from its worker's log, a
   const counter = usageCounter({ registry, probes: new Map([[node, localProbe()]]), harness: noHarness, logs, sweepMs: 3_600_000 });
   t.after(() => counter.close());
   await counter.sweep();
-  assert.deepEqual(totals(registry), sum(claudeFixture, { ...piFixture, calls: 1 }), "the worker's one usage entry, and not the two calls of the pi file it names");
-  assert.deepEqual(registry.usage.usageReport({ since: null, by: ["kind"] }).by.kind!.map((r) => r.key), ["claude", "acp"]);
+  assert.deepEqual(totals(registry), sum(claudeFixture, piFixture), "the pi file's two calls, and not the worker's entry that sums them");
+  assert.deepEqual(registry.usage.usageReport({ since: null, by: ["kind"] }).by.kind!.map((r) => r.key), ["claude", "pi"]);
 });
 
 test("a sealed whole read seals the pylon's transcripts as root after any read before it and before its own, and one whose seal throws or fails seals or reads nothing", async (t) => {
