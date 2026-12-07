@@ -261,6 +261,20 @@ test("a handoff's load that replays nothing fails the start and names the sessio
   assert.ok(!existsSync(join(dirname(p.log), `${handedOff}.jsonl`)), "and writes no entry");
 });
 
+test("a handoff's load that replays only what an agent sends of any session, its commands, fails the start as one that replays nothing", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  const agent = `require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+    const { id, method, params } = JSON.parse(line);
+    const out = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+    if (method === "session/load") out({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "available_commands_update", availableCommands: [] } } });
+    out({ id, result: { models: { availableModels: [{ modelId: "m" }] } } });
+  });`;
+  const driver = acpDriver([process.execPath, "-e", agent], { bridge, workers: dirname(p.log) as `/${string}` });
+  await assert.rejects(driver.send(p.guest, { session: p.session, text: "recall", requestId: `launch:${p.session}`, load: "s-empty" }), {
+    message: /nexus-acp-bridge: the agent replayed nothing when it loaded session s-empty, so the conversation the handoff placed did not arrive/,
+  });
+});
+
 test("a restart after a handoff loads the session its state names, ignores --load, and a repeated launch request sends nothing", linuxOnly, async (t) => {
   const p = await pylon(t);
   const placed = await laptopSession(p);

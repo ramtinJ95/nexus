@@ -43,6 +43,8 @@ const files = (session) => ({ log: join(workers, `${session}.jsonl`), state: joi
 /** The kernel frees an abstract socket when its process dies, so no stale socket or lock outlives a bridge. */
 const address = (session) => `\0nexus-acp-${createHash("sha256").update(join(workers, session)).digest("hex").slice(0, 24)}`;
 const isFields = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** The updates a load replays of the conversation itself, beside the commands, usage and title an agent sends of any session. */
+const turnUpdates = new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
 
 function cut(text, limit) {
   if (text.length <= limit) return text;
@@ -121,7 +123,8 @@ async function serve(session, agent, model, load) {
   let agentSession = null;
   /**
    * The ID of the `session/load` that has not answered. A load replays the conversation as updates before its answer,
-   * which the log holds already or, for a handoff's, the conversation's own history does. `replayed` counts them.
+   * which the log holds already or, for a handoff's, the conversation's own history does. `replayed` counts those of
+   * its turns.
    */
   let loading = null;
   let replayed = 0;
@@ -150,7 +153,7 @@ async function serve(session, agent, model, load) {
   function onUpdate(params) {
     if (!isFields(params) || params.sessionId !== agentSession || !isFields(params.update)) return;
     if (loading !== null) {
-      replayed++;
+      if (turnUpdates.has(params.update.sessionUpdate)) replayed++;
       return;
     }
     const u = params.update;
