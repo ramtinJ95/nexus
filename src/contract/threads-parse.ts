@@ -3,7 +3,7 @@ import { z } from "zod";
 import { maxPromptChars } from "../protocol/commands.ts";
 import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { fullCommit } from "../protocol/deploy.ts";
-import { sessionIdPattern, type Handoff } from "./handoff.ts";
+import { isNormalPath, sessionIdPattern, type Handoff } from "./handoff.ts";
 import { titleOf } from "../thread-title.ts";
 
 /** A branch name as git's check-ref-format takes one. None starts with a dash, so none reads as an option. */
@@ -17,7 +17,7 @@ const objectId = z.string().regex(fullCommit, "expected a full git object ID, 40
 export const handoffSchema = z.strictObject({
   from: z.strictObject({
     host: z.string().regex(/^[A-Za-z0-9._-]{1,255}$/, "expected a host name"),
-    path: z.string().max(4096).regex(/^\/[^\x00-\x1f\x7f]*$/, "expected an absolute path"),
+    path: z.string().max(4096).regex(/^\/[^\x00-\x1f\x7f]*$/, "expected an absolute path").refine(isNormalPath, "expected a normal path below /, with no empty, . or .. folder"),
   }),
   git: z.strictObject({ head: objectId, index: objectId, worktree: objectId }),
   conversation: z.strictObject({
