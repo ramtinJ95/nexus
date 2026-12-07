@@ -32,6 +32,7 @@ import { githubChecksMs, reviewerFor, reviewLoop, secondReviewerFor, type Review
 import { upgradeReview } from "./record-upgrade.ts";
 import { commentCap, prWatchMs } from "./pr-watch-model.ts";
 import { personNeeds } from "./work-model.ts";
+import { waitOf } from "./queue.ts";
 import { threadStage } from "./pipeline.ts";
 import { runDoctor } from "./doctor-run.ts";
 import { parseTailscaleStatus } from "../tailscale.ts";
@@ -3608,6 +3609,34 @@ test("a review held for the person ends once the person closes its PR or archive
     await loop.poll();
     assert.deepEqual(f.review().phase, ending, `a held review whose ${how === "closed" ? "PR was closed" : `builder was ${how}`}`);
     assert.notEqual(f.attention().at(-1), "decision", "the builder no longer needs a decision");
+  }
+});
+
+test("a review whose rounds ran out reads landed once its PR merges outside it, archived or not, and stays held while the PR is open", async (t) => {
+  for (const land of [null, "nLAPTOP"]) {
+    const f = fixture(t);
+    const loop = await changesAsked(f, { land, rounds: 1 });
+    const stage = () => threadStage(f.registry, f.builder, f.now).phase;
+    const held = stage();
+    assert.equal(held.kind, "held", `land ${land}`);
+    assert.match(held.why, /^its review ended for the person: /);
+    await loop.poll();
+    assert.deepEqual(stage(), held, `land ${land}: an open pull request keeps it held`);
+
+    f.watched("merged");
+    f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, state: "merged" }, detail: { ...f.snapshot.detail, mergeCommit: merged } };
+    await loop.poll();
+    const landed = { kind: "landed", why: `PR #${f.review().pr.number} merged outside its review` };
+    assert.deepEqual(stage(), landed, `land ${land}: nexus items and nexus item show read it landed`);
+    assert.deepEqual(f.merges, [], "Nexus merged nothing");
+    assert.notEqual(f.attention().at(-1), "decision", "it no longer waits on the person");
+    assert.deepEqual(personNeeds(f.registry, f.registry.threads.thread(f.builder)!, f.now), []);
+    assert.equal(waitOf(f.registry, f.builder).state, "landed", "a thread queued after it starts");
+
+    archive(f.registry, f.builder);
+    assert.deepEqual(stage(), landed, `land ${land}: its thread archived, it reads landed, not archived or held`);
+    await loop.poll();
+    assert.deepEqual(stage(), landed);
   }
 });
 

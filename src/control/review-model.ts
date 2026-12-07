@@ -389,7 +389,7 @@ export const trackStep = (r: Review): TrackStep | null => {
 export const landingAt = (r: Review) => rowOf(r.phase).landingStep?.(r.phase, r) ?? null;
 /**
  * A landing under way is seen through, so the person cannot cancel it. A review that ended for the person can be, so
- * it stops waiting on them, as nothing else ends it once its pull request merged outside it.
+ * it stops waiting on them.
  */
 export const cancellable = (r: Pick<Review, "phase">) => rowOf(r.phase).cancellable && landingVerb(r) === null;
 /**
