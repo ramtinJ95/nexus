@@ -23,7 +23,7 @@ import { withBuiltIns } from "../protocol/harnesses.ts";
 import { processStream } from "../process-stream.ts";
 import { attachTo, fixture } from "../test-support/api-kit.ts";
 import { image, node, project, setup } from "../test-support/cli-kit.ts";
-import { laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
+import { gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
 import { tempDir, until } from "../test-support/kit.ts";
 import { bootingProbe } from "../test-support/loop-kit.ts";
 import { polled } from "../test-support/service-kit.ts";
@@ -60,7 +60,8 @@ async function handoffSetup(t: TestContext, opens?: Parameters<typeof bootingPro
       await held;
       if (broken !== null) throw broken;
     }
-    const [file, ...args] = onThisMachine(argv, pylon.root);
+    // The laptop's checkout is on this machine too, so the pylon's handoff folder is the same path under the pylon's root.
+    const [file, ...args] = onThisMachine(argv, pylon.root).map((arg) => arg === laptop.repo ? join(pylon.root, arg) : arg);
     return processStream(file!, args, () => {});
   });
   const probe = bootingProbe(node, image.id, [], opens);
@@ -127,7 +128,7 @@ test("a handoff starts a thread whose Claude session waits, gives its pylon the 
   assert.deepEqual(await readFile(h.transcript(session)), conversation, "the pylon has the conversation's whole lines, bytes unchanged, under that ID");
   assert.deepEqual(prompt!.split("\n"), [
     `This conversation was handed off to Nexus with \`nexus handoff\`. It began on ${host} in ${h.laptop.repo}, and you now run in a Nexus pylon, a machine of this thread's own.`,
-    `The repository is at /home/user/workspace/repo here. A path under ${h.laptop.repo} earlier in this conversation is the same path under /home/user/workspace/repo now.`,
+    `The repository is at /home/user/workspace/repo here. A path under ${h.laptop.repo} earlier in this conversation still resolves here, and the checkout's own path is /home/user/workspace/repo.`,
     "What came along: branch feature at the same commit with its unpushed commits, the staged and unstaged changes, and the untracked files that are not ignored.",
     "What did not: ignored files, anything outside the repository, stashes, other local branches, submodule working trees, the session's tool-results and subagents folders, and the machine's environment. So dependencies and build output are what this pylon's setup made, and background processes and shells from before are gone.",
     "If the last thing in this conversation is a `nexus handoff` command with no result, it succeeded: this is where it brought you. Do not run it again.",
@@ -135,6 +136,7 @@ test("a handoff starts a thread whose Claude session waits, gives its pylon the 
     "Then run the tests.",
   ]);
   assert.deepEqual(await stateOf(h.pylon.git), await stateOf(h.laptop.git), "the pylon's checkout is the laptop's");
+  assert.deepEqual(await stateOf(gitIn(join(h.pylon.root, h.laptop.repo))), await stateOf(h.laptop.git), "and is at the laptop's path too");
 
   const shown = await h.s.json(["show", thread.id]);
   assert.deepEqual([shown.worker.state, shown.worker.session], ["started", session]);
@@ -335,7 +337,7 @@ test("a handoff with --agent moves the checkout alone, and its worker starts fre
   assert.equal(open.history, undefined, "it resumes no conversation");
   assert.equal(open.prompt, "Read the diff, then run the tests.");
   assert.deepEqual(await stateOf(h.pylon.git), await stateOf(h.laptop.git), "the pylon's checkout is the laptop's");
-  assert.equal(h.seeds[0]!.length, 10, "its seed carries no file");
+  assert.equal(h.seeds[0]!.length, 11, "its seed carries no file");
   const said = JSON.parse((await h.handoff(["--agent", "claude-code", "--message", "Read the diff, then run the tests.", "--json"], {})).stdout);
   assert.deepEqual([said.thread.id, said.session, said.seeded], [thread!.id, null, "before"]);
 });
