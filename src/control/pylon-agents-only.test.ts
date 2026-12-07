@@ -186,7 +186,7 @@ test("a shared pylon booted before mp-16 with the harness's ChatGPT grant loses 
   before.close();
   // The registry as a control plane before this slice left it: its migration and those after it not yet applied.
   const db = new DatabaseSync(path);
-  db.exec(`ALTER TABLE pylons DROP COLUMN booted_at; DROP INDEX workers_starting; ALTER TABLE workers RENAME TO claude_workers;
+  db.exec(`ALTER TABLE pylons DROP COLUMN booted_at; ALTER TABLE workers DROP COLUMN handoff; DROP INDEX workers_starting; ALTER TABLE workers RENAME TO claude_workers;
     ALTER TABLE worker_transcripts RENAME TO claude_transcripts; ALTER TABLE worker_entries RENAME TO claude_entries;
     ALTER TABLE worker_messages RENAME TO claude_messages; ALTER TABLE worker_senders RENAME TO claude_senders;
     UPDATE arc_schema SET version = ${arcMigrations.findIndex((sql) => sql.includes("NEXUS_CHATGPT_TOKEN"))}`);

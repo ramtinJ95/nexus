@@ -12,7 +12,8 @@ import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { alice, image, node, project as kitProject, sharedProject, testApi } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";
-import { runningPylon, tempDir, testObservation, until } from "../test-support/kit.ts";
+import { tempDir, until } from "../test-support/kit.ts";
+import { bootingProbe } from "../test-support/loop-kit.ts";
 import { testPr } from "../test-support/registry-kit.ts";
 import { loginStore } from "./logins.ts";
 import { openRegistry } from "./registry.ts";
@@ -24,11 +25,9 @@ import { heard } from "./agent-conversation.ts";
 import { Refusal } from "./refusal.ts";
 import type { Start } from "./start-request.ts";
 import type { Thread } from "./thread-store.ts";
-import type { ImageId, JobId, Person, PylonId, ThreadId } from "../ids.ts";
-import type { Job, JobStatus } from "../protocol/jobs.ts";
+import type { ImageId, Person, PylonId, ThreadId } from "../ids.ts";
+import type { Job } from "../protocol/jobs.ts";
 import type { PylonCommand } from "../protocol/commands.ts";
-import type { NodeObservation, ProbeEvent, PylonObservation } from "../protocol/observations.ts";
-import type { ProbeClient } from "../protocol/client.ts";
 import type { OverlayFile } from "../protocol/spawn.ts";
 import { claudeGrants } from "../protocol/secret-grants.ts";
 import { pylonGuideFile, pylonInfoFile } from "../../images/pylon/nexus-contract.ts";
@@ -49,64 +48,7 @@ openRegistry(migrated).close();
  */
 interface Row { body: { project: string; title?: string; message?: string; claude?: string }; shared: boolean; grant: boolean; prefix: boolean; second: boolean; review: boolean; guide?: string }
 
-/** A node's probe that runs every job at once and boots each spawned pylon, recording the jobs and commands it takes. */
-function fakeProbe() {
-  const jobs: Job[] = [];
-  const commands: [PylonId, PylonCommand][] = [];
-  const statuses = new Map<JobId, JobStatus>();
-  const pylons = new Map<PylonId, PylonObservation>();
-  const streams = new Set<(event: ProbeEvent | null) => void>();
-  const observation = (): NodeObservation => testObservation(node, {
-    artifacts: [image.id as ImageId], pylons: [...pylons.values()], jobs: [...statuses.values()], grants: { secrets: ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN", claudeGrant.name], gitSsh: true },
-  });
-  const emit = (event: ProbeEvent | null) => { for (const push of streams) push(event); };
-  const probe = {
-    node,
-    async submit(env) {
-      const known = statuses.get(env.jobId);
-      if (known !== undefined) return { accepted: known };
-      jobs.push(env.job);
-      const subject = "pylonId" in env.job ? env.job.pylonId : "";
-      const startedAt = new Date().toISOString();
-      const running: JobStatus = { jobId: env.jobId, subject: subject as PylonId, kind: env.job.kind, state: "running", startedAt };
-      statuses.set(env.jobId, running);
-      setTimeout(() => {
-        if (env.job.kind === "spawn") pylons.set(env.job.pylonId, runningPylon(env.job.pylonId, { liveHash: env.job.liveHash, bootedAt: new Date().toISOString(), sessions: [] }));
-        const done: JobStatus = { jobId: env.jobId, subject: subject as PylonId, kind: env.job.kind, state: "succeeded", finishedAt: new Date().toISOString() };
-        statuses.set(env.jobId, done);
-        emit({ type: "job", status: done });
-        emit({ type: "snapshot", observation: observation() });
-      }, 5);
-      return { accepted: running };
-    },
-    async job(jobId) { return statuses.get(jobId) ?? "unknown"; },
-    async *observe(signal) {
-      const queue: (ProbeEvent | null)[] = [{ type: "snapshot", observation: observation() }];
-      let notify = () => {};
-      const push = (event: ProbeEvent | null) => { queue.push(event); notify(); };
-      streams.add(push);
-      signal.addEventListener("abort", () => push(null));
-      try {
-        for (;;) {
-          while (queue.length > 0) {
-            const event = queue.shift()!;
-            if (event === null) return;
-            yield event;
-          }
-          await new Promise<void>((resolve) => { notify = resolve; });
-        }
-      } finally {
-        streams.delete(push);
-      }
-    },
-    async command(pylonId, command) {
-      commands.push([pylonId, command]);
-      if (command.kind === "open-session") return { kind: "open-session", terminal: "t1" };
-      throw new Error(`the fake probe takes no ${command.kind} command`);
-    },
-  } satisfies Partial<ProbeClient>;
-  return { probe: probe as unknown as ProbeClient, observation, jobs, commands };
-}
+const fakeProbe = () => bootingProbe(node, image.id as ImageId, ["STRIPE_KEY", "NEXUS_CHATGPT_TOKEN", claudeGrant.name]);
 
 /** What the loop launched for `thread`: its spawn's boot inputs, guide, info file and initial session, and its open-session commands. */
 function launched(thread: Thread, jobs: readonly Job[], commands: readonly [PylonId, PylonCommand][]) {

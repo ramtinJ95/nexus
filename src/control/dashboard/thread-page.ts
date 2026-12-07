@@ -12,6 +12,7 @@ import type { ThreadId } from "../../ids.ts";
 import { bootHeldText, freshVm, liveNote, plannerGaveUp, prWatchText, reviewersNote, reviewLine, roundNote, sessionPaused } from "../wording.ts";
 import type { QueuedThread, Wait } from "../../contract/threads.ts";
 import { tokenCount, type UsageTotals } from "../../contract/usage.ts";
+import { handoffLine } from "../../contract/handoff.ts";
 import { factsData } from "./contract.ts";
 import { Html, html, act, dataset, actualBadge, desiredTone, sessionTone, outputLabel, dot, state, icon, menu, threadState, ago, workingFor, type Part, type Tone } from "./view.ts";
 import type { Context, ThreadView } from "./context.ts";
@@ -282,7 +283,7 @@ ${d.pullRequests.map((pr) => html`<p><a href="${pr.url}" target="_blank" rel="no
 ${d.review != null && html`<p>Nexus ${reviewLine(d.review).lead}<a href="/threads/${d.review.reviewer}">${d.review.reviewer}</a>${reviewLine(d.review).tail}</p>${reviewersNote(d.review) !== null && html`<p class="dim">${reviewersNote(d.review)}</p>`}${roundNote(d.review) !== null && html`<p class="dim">${roundNote(d.review)}</p>`}${liveNote(d.review) !== null && html`<p class="dim">${liveNote(d.review)}</p>`}${d.review.phase.kind === "needs-person" && html`<ul class="error">${d.review.phase.holds.map((h) => html`<li>${h.text}</li>`)}</ul>`}${cancelReview(t.id, d.review, "btn-xs btn-ghost danger")}`}
 ${outputs.length === 0 ? html`<p class="empty">No other outputs yet.</p>` : html`<ul class="list outs">${outputs.map((o) => html`<li><span class="o-kind">${outputLabel[o.kind]}</span><code>${o.ref}</code></li>`)}</ul>`}
 </section>
-${d.worker === undefined || worker === null ? "" : html`<section><h2>${worker.short} worker</h2><p>${d.worker.state} · ${d.worker.model ?? "unknown"}</p>${d.worker.message === undefined ? "" : html`<pre>${d.worker.message}</pre>`}</section>`}
+${d.worker === undefined || worker === null ? "" : html`<section><h2>${worker.short} worker</h2><p>${d.worker.state} · ${d.worker.model ?? "unknown"}</p>${d.worker.handoff === undefined ? "" : html`<p>Handoff: ${handoffLine(d.worker.handoff, d.worker.state === "seeding")}</p>`}${d.worker.message === undefined ? "" : html`<pre>${d.worker.message}</pre>`}</section>`}
 <section aria-labelledby="sessions-h"><h2 id="sessions-h">Sessions ${count(d.sessions.length)}</h2>
 ${d.sessions.length === 0 ? html`<p class="empty">No sessions.</p>` : html`<ul class="list outs">${d.sessions.map((s) => html`<li>
 <span class="o-kind">${harnessNamed(s.harness)?.label}</span>${s.title !== null && html`<span class="s-title">${s.title}</span>`}${s.state === "running" ? state(s.status, sessionTone[s.status])

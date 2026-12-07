@@ -54,7 +54,7 @@ export interface WorkerConversation {
 export interface TranscriptCursor { offset: number; skipping: boolean; before: string }
 
 /** Claude's records end alike, with its cwd, session, version and branch, so the check spans whole records. */
-const beforeBytes = 4 << 10;
+export const beforeBytes = 4 << 10;
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 export const transcriptStart: TranscriptCursor = { offset: 0, skipping: false, before: sha256(new Uint8Array()) };
 

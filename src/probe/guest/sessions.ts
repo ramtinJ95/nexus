@@ -120,7 +120,7 @@ function launches(argv: readonly string[], agent: Launcher): boolean {
  * under it: its terminal is named after the session, and Core's names are unique among live terminals, so a second
  * launch finds the first one's terminal instead of starting Claude in another.
  */
-export async function openSession(guest: Guest, session: { harness: HarnessId; title: string; cwd: string; resume?: string; prompt?: string; model?: string; seeded?: boolean }): Promise<string> {
+export async function openSession(guest: Guest, session: { harness: HarnessId; title: string; cwd: string; resume?: string; prompt?: string; model?: string; seeded?: boolean; history?: "imported" }): Promise<string> {
   const known = await knownBy(guest);
   const agent = launcherIn(known, session.harness);
   if (agent === undefined) throw new Error(`this pylon has no definition of harness ${JSON.stringify(session.harness)}`);
@@ -276,7 +276,7 @@ const launchName = (session: string) => `claude-${session.toLowerCase().replaceA
  * fails after Core may have started Claude does the same if the name is live by then, and is otherwise as uncertain
  * as a stalled one.
  */
-async function promptedLaunch(guest: Guest, agent: Launcher, harness: HarnessId, session: Start & { title: string; cwd: string; prompt: string }, known: HarnessDefinitions): Promise<string> {
+async function promptedLaunch(guest: Guest, agent: Launcher, harness: HarnessId, session: Start & { title: string; cwd: string; prompt: string; history?: "imported" }, known: HarnessDefinitions): Promise<string> {
   const id = session.resume ?? randomUUID();
   if (!claudeSessionId.test(id)) throw new Error(`a prompted Claude launch needs a session ID of letters, digits and dashes, not ${JSON.stringify(id)}`);
   const launchDir = `${claudeLaunchesDir}/${id}`;
@@ -298,7 +298,14 @@ async function promptedLaunch(guest: Guest, agent: Launcher, harness: HarnessId,
   }
   const label = labelOf(known, harness);
   const { args, hasHistory } = await launchArgs(guest, agent, { ...session, resume: id }, `mkdir -p ${launchDir} && touch ${launchDir}/submitted`);
-  if (hasHistory) throw new Error(`${label} session ${id} already has a transcript, so its first prompt went in before this launch, which started nothing. Attach to check before starting another session`);
+  const promptedBefore = "its first prompt went in before this launch, which started nothing. Attach to check before starting another session";
+  if (session.history === "imported") {
+    // The transcript is the conversation this launch continues, so only the launch's own receipt says its prompt went in.
+    if (!hasHistory) throw new Error(`${label} session ${id} has no transcript in this pylon to continue, and a launch without one would start a new conversation in its place, so nothing was started. \`nexus handoff --new\` where the session ran hands the work off to another thread`);
+    if (await exists(guest, `${launchDir}/submitted`)) throw new Error(`${label} session ${id} already took a launch's prompt, so ${promptedBefore}`);
+  } else if (hasHistory) {
+    throw new Error(`${label} session ${id} already has a transcript, so ${promptedBefore}`);
+  }
   let address: string;
   try {
     address = (await core(guest, "terminal.run", { argv: launchArgv(agent, [...args, await inlinePrompt(guest, launchDir, session.prompt)]), cwd: session.cwd, name, labels: agentLabels(agent, harness, session.title, args), no_parent: true, keep: true })).address;
@@ -309,6 +316,14 @@ async function promptedLaunch(guest: Guest, agent: Launcher, harness: HarnessId,
   }
   await awaitSubmission(guest, address, launchDir, "");
   return address;
+}
+
+/** Whether `path` exists in the guest. */
+async function exists(guest: Guest, path: string): Promise<boolean> {
+  const argv = ["sh", "-c", 'test -e "$1"', "exists", path];
+  const { exitCode, output } = guest.directExec !== undefined ? await guest.directExec(argv, { timeoutMs: callTimeoutMs }) : await guest.exec(argv, { cwd: home, timeoutMs: callTimeoutMs });
+  if (exitCode !== 0 && exitCode !== 1) throw new Error(`looking for ${path} failed with exit ${exitCode}: ${output}`);
+  return exitCode === 0;
 }
 
 /**

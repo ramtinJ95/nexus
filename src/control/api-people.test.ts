@@ -96,7 +96,7 @@ test("on a shared install a teammate is refused every route that acts on a threa
     assert.equal(r.status, 403, `bob ${method} ${path}`);
     assert.match(r.body.error, new RegExp(`thread ${id} is alice@example\\.com's, so only alice@example\\.com`), `bob ${method} ${path}`);
   }
-  for (const path of [attachPathOf(id), `/v1/threads/${id}/exec?line=true`]) {
+  for (const path of [attachPathOf(id), `/v1/threads/${id}/exec?line=true`, `/v1/threads/${id}/seed?transcript=1`]) {
     const upgrade = await attachTo(s.port, path);
     assert.ok("status" in upgrade, `bob's ${path} upgraded`);
     assert.equal(upgrade.status, 403, path);

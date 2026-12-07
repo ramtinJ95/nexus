@@ -2,11 +2,33 @@
 import { z } from "zod";
 import { maxPromptChars } from "../protocol/commands.ts";
 import { harnessIdSchema } from "../protocol/agent-kinds.ts";
+import { fullCommit } from "../protocol/deploy.ts";
+import type { Handoff } from "./handoff.ts";
 import { titleOf } from "../thread-title.ts";
+
+/** A branch name as git's check-ref-format takes one. None starts with a dash, so none reads as an option. */
+const isBranchName = (name: string) => name.length <= 255 && name !== "@" && !/^[-./]|[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\/|\/\.|\.lock(?:\/|$)|[/.]$/.test(name);
+
+const objectId = z.string().regex(fullCommit, "expected a full git object ID, 40 hex digits");
+/**
+ * A handoff as a start carries it (contract/handoff.ts). The host and path are only shown and named in the first
+ * prompt. The object IDs are what the seed's git commands are given in the pylon.
+ */
+export const handoffSchema = z.strictObject({
+  from: z.strictObject({
+    host: z.string().regex(/^[A-Za-z0-9._-]{1,255}$/, "expected a host name"),
+    path: z.string().max(4096).regex(/^\/[^\x00-\x1f\x7f]*$/, "expected an absolute path"),
+  }),
+  git: z.strictObject({ head: objectId, index: objectId, worktree: objectId }),
+  conversation: z.strictObject({ harness: z.literal("claude-code", { error: "only a Claude Code session can be handed off" }) }),
+}) satisfies z.ZodType<Handoff>;
 
 export const resourcesSchema = z.strictObject({ cpus: z.int().positive(), memoryGiB: z.int().positive(), diskGiB: z.int().positive() });
 
-interface Brief { title?: string | undefined; message?: string | null | undefined; claude?: string | undefined; agent?: string | undefined; model?: string | undefined; after?: readonly string[] | undefined; planning?: true | undefined }
+interface Brief {
+  title?: string | undefined; message?: string | null | undefined; claude?: string | undefined; agent?: string | undefined; model?: string | undefined; after?: readonly string[] | undefined; planning?: true | undefined;
+  handoff?: Handoff | undefined; branch?: string | undefined; commit?: string | undefined;
+}
 /** `name` gives a field as the caller knows it: the API's field, or the CLI's flag. */
 interface BriefRule { broken(b: Brief): boolean; message(name: (field: keyof Brief) => string, b: Brief): string }
 
@@ -21,6 +43,15 @@ export const startRules: readonly BriefRule[] = [
   ...workerRules,
   { broken: (b) => b.planning === true && (b.claude !== undefined || b.after !== undefined), message: (name) => `${name("planning")} starts a Nexus agent thread now, so it takes neither ${name("claude")} nor ${name("after")}` },
   { broken: (b) => b.title === undefined && b.message == null && b.claude === undefined, message: (name) => `start needs ${name("title")}, ${name("message")} or ${name("claude")}` },
+  {
+    broken: (b) => b.handoff !== undefined && ((b.agent === undefined ? b.claude === undefined : b.agent !== "claude-code" || b.message == null) || b.after !== undefined),
+    message: (name) => `${name("handoff")} continues a Claude Code session now, so it needs ${name("claude")}, the message the session gets first, or ${name("agent")} claude-code with that ${name("message")}, and takes no ${name("after")}`,
+  },
+  // The seed runs git in the pylon with both, where a short ID or a ref may have moved and a name may read as an option.
+  {
+    broken: (b) => b.handoff !== undefined && !(b.commit !== undefined && fullCommit.test(b.commit) && b.branch !== undefined && isBranchName(b.branch)),
+    message: (name) => `${name("handoff")} needs ${name("branch")}, the checkout's branch by its git name, and ${name("commit")}, the full ID of the commit the pylon clones at`,
+  },
 ];
 export const itemRules: readonly BriefRule[] = [
   agentRule,
@@ -73,6 +104,11 @@ export const startFields = z.strictObject({
   requestId: z.string().min(1).max(200).optional(),
   /** A Nexus agent thread that plans: its proposals become questions for the person. */
   planning: z.literal(true).optional(),
+  /**
+   * Continues work begun elsewhere: the thread's Claude worker launches only once the seed route has given the pylon
+   * the checkout's state and the conversation's transcript, and `claude` is the message it then gets first.
+   */
+  handoff: handoffSchema.optional(),
 });
 /** `default` names the agent of the install's builder seat, which the API reads when it starts the thread. */
 export const defaultAgent = "default";

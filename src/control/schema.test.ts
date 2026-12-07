@@ -133,8 +133,8 @@ test("the arc's first migration gives every thread that came before it the opera
   assert.equal(after.threads.thread(old.id)?.owner, operator);
 });
 
-/** A registry's worker tables as they were named before the arc's worker migration, which an arc wound back applies again. */
-const workerTablesBefore = `ALTER TABLE workers RENAME TO claude_workers; ALTER TABLE worker_transcripts RENAME TO claude_transcripts;
+/** A registry's worker tables as they were before the arc's worker migration, which an arc wound back applies again. */
+const workerTablesBefore = `ALTER TABLE workers DROP COLUMN handoff; ALTER TABLE workers RENAME TO claude_workers; ALTER TABLE worker_transcripts RENAME TO claude_transcripts;
   ALTER TABLE worker_entries RENAME TO claude_entries; ALTER TABLE worker_messages RENAME TO claude_messages; ALTER TABLE worker_senders RENAME TO claude_senders;
   DROP INDEX workers_starting; CREATE INDEX claude_workers_starting ON claude_workers (thread) WHERE state = 'starting';`;
 
@@ -150,6 +150,7 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
   seeded.close();
 
   // The registry as the release before made it: Claude's table names, and the values it stored.
+  const rename = arcMigrations.findIndex((sql) => sql.includes("ALTER TABLE claude_workers RENAME TO workers"));
   const db = new DatabaseSync(path);
   const second = { kind: "claude", rule: "always", thread: reviewer.id, model: "claude-sonnet-5-5", expect: "rv-1:s", asked: "", since: 0, nudges: 0, outbox: null };
   const waiver = { head: "1".repeat(40), holds: ["A Claude reviewer approved it."], codes: ["claude-approved", "conflict"], by: "operator", at: 3, change: null };
@@ -160,9 +161,9 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
       (1, '${builder.id}', NULL, 'thread.failed', '{"message":"it stalled","cause":"claude-worker"}'),
       (2, '${builder.id}', NULL, 'review.changed', '{"review":"rv-1","phase":{"kind":"needs-person","holds":[{"code":"claude-approved","text":"A Claude reviewer approved it."}]}}'),
       (3, '${builder.id}', NULL, 'review.waived', '{"branch":"claude-approved","codes":["claude-approved"]}');
-    UPDATE arc_schema SET version = ${arcMigrations.length - 1}; COMMIT`);
+    UPDATE arc_schema SET version = ${rename}; COMMIT`);
   const before = new DatabaseSync(":memory:");
-  migrate(before, { main: migrations, arc: arcMigrations.slice(0, -1) });
+  migrate(before, { main: migrations, arc: arcMigrations.slice(0, rename) });
   const objects = (d: DatabaseSync) => d.prepare("SELECT type, name, tbl_name, replace(sql, '\"', '') AS sql FROM sqlite_master WHERE name <> 'sqlite_sequence' ORDER BY type, name").all();
   assert.deepEqual(objects(db), objects(before), "the registry has the schema from before the migration");
   before.close();
@@ -182,7 +183,11 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
   const raw = new DatabaseSync(path);
   t.after(() => raw.close());
   const renamed = { claude_workers: "workers", claude_transcripts: "worker_transcripts", claude_entries: "worker_entries", claude_messages: "worker_messages", claude_senders: "worker_senders" };
-  for (const [from, to] of Object.entries(renamed)) assert.deepEqual(raw.prepare(`SELECT * FROM ${to} ORDER BY 1, 2`).all(), old[from], `${from} is ${to}, with its rows`);
+  // The column a later migration of the arc adds, which no worker from before has.
+  const added = (table: string) => table === "workers" ? { handoff: null } : {};
+  for (const [from, to] of Object.entries(renamed)) {
+    assert.deepEqual(raw.prepare(`SELECT * FROM ${to} ORDER BY 1, 2`).all().map((row) => ({ ...row })), old[from]!.map((row) => ({ ...row, ...added(to) })), `${from} is ${to}, with its rows`);
+  }
   assert.deepEqual(raw.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%claude%'").all(), [], "no table or index keeps Claude's name");
   assert.deepEqual(raw.prepare("EXPLAIN QUERY PLAN SELECT thread FROM workers WHERE state = 'starting'").all().map((p) => p.detail), ["SCAN workers USING COVERING INDEX workers_starting"]);
   assert.deepEqual(raw.prepare("SELECT kind, payload FROM events WHERE time < 4 ORDER BY time").all().map((e) => [e.kind, JSON.parse(e.payload as string)]), [
@@ -190,6 +195,39 @@ test("the arc's worker migration renames the worker tables and index, keeps thei
     ["review.changed", { review: "rv-1", phase: { kind: "needs-person", holds: [{ code: "worker-approved", text: "A Claude reviewer approved it." }] } }],
     ["review.waived", { branch: "claude-approved", codes: ["worker-approved"] }],
   ]);
+});
+
+test("the arc's handoff migration gives every worker from before it no handoff, and keeps its rows otherwise", async (t) => {
+  const path = join(await tempDir("nexus-schema-handoff-", t), "registry.db");
+  const seeded = seedRegistry(openRegistry(path));
+  const pending = addThread(seeded, { claudePrompt: "fix the build" });
+  const started = addThread(seeded, { claudePrompt: "review it" });
+  seeded.threads.moveClaudeWorker(started.id, { to: "starting", session: "s1" });
+  seeded.threads.moveClaudeWorker(started.id, { to: "started" });
+  seeded.close();
+
+  const handoff = arcMigrations.findIndex((sql) => sql.includes("ADD COLUMN handoff"));
+  const db = new DatabaseSync(path);
+  db.exec(`BEGIN; ALTER TABLE workers DROP COLUMN handoff; UPDATE arc_schema SET version = ${handoff}; COMMIT`);
+  const before = new DatabaseSync(":memory:");
+  migrate(before, { main: migrations, arc: arcMigrations.slice(0, handoff) });
+  const objects = (d: DatabaseSync) => d.prepare("SELECT type, name, tbl_name, replace(sql, '\"', '') AS sql FROM sqlite_master WHERE name <> 'sqlite_sequence' ORDER BY type, name").all();
+  assert.deepEqual(objects(db), objects(before), "the registry has the schema from before the migration");
+  before.close();
+  const rows = (d: DatabaseSync) => d.prepare("SELECT * FROM workers ORDER BY thread").all().map((row) => ({ ...row }));
+  const old = rows(db);
+  assert.equal(old.length, 2);
+  db.close();
+
+  const after = openRegistry(path);
+  assert.deepEqual([pending.id, started.id].map((id) => {
+    const { state, session, handoff: moved } = after.threads.claudeWorker(id)!;
+    return { state, session, moved };
+  }), [{ state: "pending", session: null, moved: undefined }, { state: "started", session: "s1", moved: undefined }]);
+  after.close();
+  const raw = new DatabaseSync(path);
+  t.after(() => raw.close());
+  assert.deepEqual(rows(raw), old.map((row) => ({ ...row, handoff: null })));
 });
 
 test("the arc's owner migration sums each day's usage by the owner of each call's thread, and a call no longer recorded under the operator", async (t) => {

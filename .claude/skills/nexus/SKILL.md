@@ -3,7 +3,8 @@ name: nexus
 description: >-
   Operate Nexus threads and pylons via the Mac `nexus` CLI, Herdr (`hc`/`herdr-app`),
   or the webview dashboard. Use when inspecting, attaching to, starting, steering,
-  reviewing, or troubleshooting Nexus work.
+  reviewing, or troubleshooting Nexus work, or when asked to move or hand off the
+  work in the current checkout to Nexus.
 ---
 
 # Nexus
@@ -38,6 +39,21 @@ On the Mac, `nexus` (`src/cli/`, `~/.local/bin/nexus`) talks to the control plan
   - **`exec`** requires a running pylon (exits 5 / HTTP 409 when paused) and records human presence only once a Herdr viewer attaches.
 - **Human-gated actions** (require a real human TTY or browser click): `nexus attach <thread>`, `nexus answer <question|thread> <option>` (confirms `yes`), `nexus land <thread> --waive` (confirms `yes`), and Claude's `AskUserQuestion` (webview card or `nexus attach`). Inspect read-only (`nexus show`, `nexus answer <id>`), then hand off the exact command or `<url>/threads/<thread>`.
 - **CLI shortcuts**: Global `--json`, `--url`, `--socks`, `--timeout` go before or after the command. `<thread>` accepts a full ID, an unambiguous prefix (with or without `th-`), or `@last`. `start` and `item add` infer `--project` from `git remote get-url origin`.
+
+## Moving Your Own Work to Nexus: `nexus handoff`
+
+When the user asks you to move, hand off, or continue **the work you are doing in this checkout** on Nexus, and you are a Claude Code session:
+
+```sh
+nexus handoff --message "<what to do next, in the user's words>"   # from anywhere in the checkout; allow 10 minutes
+```
+
+1. **Run it once, from your own Bash tool**, so it finds your session (`CLAUDE_CODE_SESSION_ID`). Do not commit, push or stash first: it carries the branch, its unpushed commits, staged and unstaged changes, and untracked files that are not ignored. Leave out `--message` to continue where you left off.
+   _Done when it exits 0 and prints `Handed off to <thread>` (or `already has this handoff`)._
+2. **If it fails**, read the message: exit 64 names what to fix (finish or abort a merge/rebase, `git switch -c <branch>` for a detached `HEAD`, `--project`, `--session`). If it was cut off or timed out, run the same command again: it finds the same thread and finishes. Never pass `--new` unless the user asks for a second thread.
+3. **Then stop working locally.** The conversation continues in the thread's pylon with your history, so do not edit, commit, or run anything more for the task in this checkout. Report the thread ID, `nexus watch <thread>`, and what was not carried (ignored files such as `node_modules` and `.env`, stashes, other branches, the local environment), then end your turn.
+
+Only Claude Code sessions move. From another harness, say so and offer `git push` plus `nexus start --branch <branch> --claude "<brief>"` instead.
 
 ## Inspecting & Attaching to Threads
 

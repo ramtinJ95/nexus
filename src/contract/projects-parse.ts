@@ -83,4 +83,4 @@ export const projectEditSchema = projectSchema.omit({ id: true, repoUrl: true, p
   }).partial();
 
 /** A pipeline item: what its queued thread starts with, after the items whose threads must merge first. */
-export const itemSchema = briefSchema(startFields.omit({ after: true, requestId: true, planning: true }).extend({ after: z.array(z.string().min(1)).max(32).optional(), ...agentField }), itemRules).transform(withAgent);
+export const itemSchema = briefSchema(startFields.omit({ after: true, requestId: true, planning: true, handoff: true }).extend({ after: z.array(z.string().min(1)).max(32).optional(), ...agentField }), itemRules).transform(withAgent);

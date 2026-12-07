@@ -22,6 +22,7 @@ export const commandModules = {
     load: async () => (await import("./threads.ts")).threadsCommands,
   },
   start: { names: ["start"], load: async () => (await import("./start.ts")).startCommands },
+  handoff: { names: ["handoff"], load: async () => (await import("./handoff.ts")).handoffCommands },
   watch: { names: ["conversation", "watch"], load: async () => (await import("./watch.ts")).watchCommands },
   items: { names: ["items", "item add", "item show", "item approve", "item cancel"], load: async () => (await import("./items.ts")).itemsCommands },
   projects: { names: ["projects", "project show", "project remove", "project edit", "project add"], load: async () => (await import("./projects.ts")).projectsCommands },
@@ -40,7 +41,7 @@ export const commandModules = {
 export const sections: readonly { title: string; names: readonly string[] }[] = [
   { title: "Setup", names: ["connect", "doctor", "config show", "completion", "login", "logout", "logins", "own", "host add", "host remove", "secret set", "secret remove", "people", "setup sync", "setup show"] },
   { title: "Threads", names: ["threads", "show", "thread show", "ports", "preview", "unpreview", "files", "cat", "changes", "diff", "conversation", "session open", "session close", "attach", "exec"] },
-  { title: "Work", names: ["start", "start-queued", "send", "answer", "watch", "seen", "abort", "retry", "retry-pylon", "wake", "archive", "unarchive", "delete"] },
+  { title: "Work", names: ["start", "handoff", "start-queued", "send", "answer", "watch", "seen", "abort", "retry", "retry-pylon", "wake", "archive", "unarchive", "delete"] },
   { title: "Pipeline", names: ["items", "item add", "item show", "item approve", "item cancel"] },
   { title: "Projects", names: ["projects", "project show", "project edit", "project add", "project remove"] },
   { title: "Review and release", names: ["review", "land", "deploy", "release"] },
