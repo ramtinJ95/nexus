@@ -1,0 +1,4 @@
+{"ms":451,"dir":"note","msg":{"what":"send","text":"Reply with the single word ready.","code":0,"out":"{\"outcome\":\"sent\",\"resumed\":true}"}}
+{"ms":2472,"dir":"note","msg":{"what":"outbox event","kind":"session.turn-started","session":"s0-codex-acp"}}
+{"ms":3457,"dir":"note","msg":{"what":"worker log","entries":[{"kind":"prompt","at":1796637811537,"text":"Reply with the single word ready.","from":"person"},{"kind":"reply","at":1796637814262,"text":"ready"},{"kind":"usage","at":1796637814267,"input":1798,"output":5,"cacheWrite":0,"cacheRead":10368},{"kind":"turn","at":1796637814267,"durationMs":2730}]}}
+{"ms":3458,"dir":"note","msg":{"what":"bridge stderr","text":""}}

@@ -1,0 +1,34 @@
+planted {"fact":"QUINCE-8636","cli":"OK","file":"agent/sessions/--tmp-s0-work-pi-acp-laptop-proj--/2026-12-07T09-50-26-127Z_01a24fe9….jsonl","homeAFiles":["agent/auth.json","agent/models-store.json","agent/sessions/--tmp-s0-work-pi-acp-laptop-proj--/2026-12-07T09-50-26-127Z_01a24fe9….jsonl"],"sessionId":"01a24fe9…","cwd":"/tmp/s0/work/pi-acp-laptop/proj","providers":["openai/gpt-6.1-sol"]}
+file name holds the ID {"fileIdMatches":true}
+nolink: processes left behind: []
+link     379ms update session_info_update {"title":"Remember the codeword QUINCE-8636. Reply only OK."}
+link     380ms update user_message_chunk {"content":{"type":"text","text":"Remember the codeword QUINCE-8636. Reply only OK."}}
+link     381ms update agent_message_chunk {"content":{"type":"text","text":"OK"}}
+link     383ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+link    2778ms update tool_call {"toolCallId":"call_084019bd900f4386876d6d85feaee40d|fc_0b8d41dd061b03d3016b168169528087d2bb228ed442ef7116","title":"pwd","kind":"execute","status":"pending"}
+link    2819ms update tool_call_update {"toolCallId":"call_084019bd900f4386876d6d85feaee40d|fc_0b8d41dd061b03d3016b168169528087d2bb228ed442ef7116","title":"pwd","kind":"execute","status":"in_progress"}
+link    2821ms update tool_call_update {"toolCallId":"call_084019bd900f4386876d6d85feaee40d|fc_0b8d41dd061b03d3016b168169528087d2bb228ed442ef7116","status":"in_progress"}
+link    2826ms update tool_call_update {"toolCallId":"call_084019bd900f4386876d6d85feaee40d|fc_0b8d41dd061b03d3016b168169528087d2bb228ed442ef7116","status":"in_progress"}
+link    2827ms update tool_call_update {"toolCallId":"call_084019bd900f4386876d6d85feaee40d|fc_0b8d41dd061b03d3016b168169528087d2bb228ed442ef7116","status":"completed"}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"QU"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"IN"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"CE"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"-"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"863"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"6"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"\n"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"/tmp"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"/s"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"0"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"/work"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"/pi"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"-ac"}}
+link    4721ms update agent_message_chunk {"content":{"type":"text","text":"p"}}
+link    4752ms update agent_message_chunk {"content":{"type":"text","text":"-p"}}
+link    4752ms update agent_message_chunk {"content":{"type":"text","text":"ylon"}}
+link    4752ms update agent_message_chunk {"content":{"type":"text","text":"/"}}
+link    4752ms update agent_message_chunk {"content":{"type":"text","text":"checkout"}}
+link    4853ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+   4853ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":4340,"reply":"QUINCE-8636\n/tmp/s0/work/pi-acp-pylon/checkout","tools":[["pwd","new:pending>in_progress>in_progress>in_progress>completed"]]}
+link: processes left behind: []
+exit 0
