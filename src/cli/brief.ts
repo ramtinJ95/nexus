@@ -13,9 +13,9 @@ import { resourceOptions, resourcesOf, str, textFrom, type Values } from "./kit.
 
 /**
  * The fields left out have flags of their own: --cpus, --memory and --disk give `resources`, --after a list, and
- * start's --request-id and --plan `requestId` and `planning`.
+ * start's --request-id and --plan `requestId` and `planning`. `handoff` is what `nexus handoff` reads from a checkout.
  */
-const textFields = Object.keys(startFields.shape).filter((field) => !["resources", "after", "requestId", "planning"].includes(field));
+const textFields = Object.keys(startFields.shape).filter((field) => !["resources", "after", "requestId", "planning", "handoff"].includes(field));
 /** A brief's message or Claude prompt may come from a file or stdin, as --message-file and --claude-file. */
 const fileFields = ["message", "claude"] as const;
 export const briefOptions = {

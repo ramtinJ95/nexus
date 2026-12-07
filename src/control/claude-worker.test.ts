@@ -5,10 +5,12 @@ import { addThread, claudeWorkerAt, seedRegistry, testNode, testRegistry } from 
 import type { Registry } from "./registry.ts";
 import type { ThreadId } from "../ids.ts";
 
-const states: ClaudeWorkerState[] = ["pending", "starting", "started", "stalled", "failed"];
+/** The states of a launch. A handoff's worker waits in `seeding` before them, which api-handoff.test.ts covers. */
+type LaunchState = Exclude<ClaudeWorkerState, "seeding">;
+const states: LaunchState[] = ["pending", "starting", "started", "stalled", "failed"];
 
 /** Every state change the worker made before its states were a table, by what made it. */
-const oldChanges: [from: ClaudeWorkerState, to: ClaudeWorkerState, by: string][] = [
+const oldChanges: [from: LaunchState, to: LaunchState, by: string][] = [
   ["pending", "starting", "the launch is sent"],
   ["starting", "starting", "the launch is sent again under its session"],
   ["starting", "started", "the launch reached a turn"],
@@ -20,14 +22,14 @@ const oldChanges: [from: ClaudeWorkerState, to: ClaudeWorkerState, by: string][]
   ["failed", "started", "a turn of the launch's session started"],
 ];
 
-function workerThread(t: Parameters<typeof testRegistry>[0], from: ClaudeWorkerState): { registry: Registry; id: ThreadId } {
+function workerThread(t: Parameters<typeof testRegistry>[0], from: LaunchState): { registry: Registry; id: ThreadId } {
   const registry = seedRegistry(testRegistry(t));
   const { id } = addThread(registry, { claudePrompt: "fix it" });
   if (from !== "pending") claudeWorkerAt(registry, id, from, { session: "s1", message: `it went ${from}` });
   return { registry, id };
 }
 
-const moveTo = (to: ClaudeWorkerState): ClaudeMove => to === "starting" ? { to, session: "s2" } : to === "started" ? { to } : { to: to as "stalled" | "failed", message: `went ${to}` };
+const moveTo = (to: LaunchState): ClaudeMove => to === "starting" ? { to, session: "s2" } : to === "started" ? { to } : { to: to as "stalled" | "failed", message: `went ${to}` };
 const failedEvents = (registry: Registry) => registry.threads.events("0", { kinds: ["thread.failed"] }).map((e) => e.payload.message);
 
 test("the worker's moves are the state changes it made before they were a table", () => {
