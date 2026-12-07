@@ -74,6 +74,7 @@
     "images/pylon/nexus-heartbeat.ts: reserved-path:image-rebuild",
     "images/pylon/nexus-kvm: reserved-path:image-rebuild",
     "images/pylon/nexus-outbox.ts: reserved-path:image-rebuild",
+    "images/pylon/nexus-pi-acp.mjs: reserved-path:image-rebuild",
     "images/pylon/nexus-turn.ts: reserved-path:image-rebuild",
     "images/pylon/pins.json: reserved-path:image-rebuild",
     "images/pylon/rootfs-init-extra.sh: reserved-path:image-rebuild",

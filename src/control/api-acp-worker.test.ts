@@ -54,7 +54,7 @@ test("a start that names an ACP agent makes that agent's worker on its default m
 
   const refusals: [Record<string, unknown>, RegExp][] = [
     [{ agent: "nosuch", message: "x" }, /^agent: no harness is named "nosuch"\. The harnesses are claude-code, pi, codex, antigravity, shell, fake-acp$/],
-    [{ agent: "pi", message: "x" }, /^agent: a pi session cannot be a worker\. A worker runs claude-code, antigravity, fake-acp$/],
+    [{ agent: "shell", message: "x" }, /^agent: a shell session cannot be a worker\. A worker runs claude-code, pi, antigravity, fake-acp$/],
     [{ agent: "fake-acp", claude: "x" }, /agent starts that agent's worker with message as its first prompt/],
     [{ agent: "fake-acp", title: "no brief" }, /agent starts that agent's worker with message as its first prompt/],
     [{ agent: "fake-acp", message: "x", planning: true }, /agent starts that agent's worker, and planning a Nexus agent thread/],
@@ -121,7 +121,7 @@ test("a pipeline item carries its agent, the builder seat's for default, and an 
   assert.equal(s.registry.threads.claudeWorker(await threadOf(none)), undefined, "an item with no agent is a Nexus agent thread, as one added before items carried an agent is");
   assert.equal(s.fake.transcript(await threadOf(none)).messages[0]!.content, "Build C.");
   const items = s.registry.pipeline.items().length;
-  for (const agent of ["nosuch", "pi"]) {
+  for (const agent of ["nosuch", "shell"]) {
     const refused = await s.call("POST", "/v1/items", { project: "acme", title: "E", agent, message: "Build E." });
     assert.equal(refused.status, 400, `an item whose agent cannot be a worker is refused when added, not held: ${agent}`);
     assert.match(refused.body.error, /^agent: /);
@@ -138,7 +138,7 @@ test("a queued start of agent default keeps the builder seat's agent, and its th
   const id = queued.body.id as ThreadId;
   assert.deepEqual([s.registry.queue.queuedThread(id)!.request.agent, s.registry.queue.queuedThread(id)!.request.model], ["fake-acp", "m-1"], "resolved when it is queued");
   const queuedCount = s.registry.queue.queuedThreads().length;
-  for (const agent of ["nosuch", "pi"]) {
+  for (const agent of ["nosuch", "shell"]) {
     const refused = await s.call("POST", "/v1/threads", { project: "acme", agent, message: "work", after: [builder.body.id] });
     assert.equal(refused.status, 400, `a queued start whose agent cannot be a worker is refused when it is queued: ${agent}`);
     assert.match(refused.body.error, /^agent: /);

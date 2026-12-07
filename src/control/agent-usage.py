@@ -3,7 +3,8 @@
 Takes {"claude": dir, "pi": dir, "workers": dir, "offsets": {path: [offset, before]}, "limit": bytes} on stdin, where
 `before` is the SHA-256 of the up to 4 KiB just before the offset. Every *.jsonl under the Claude dir is a Claude Code
 transcript, a subagent's included, every one under the pi dir a pi session, and every one under the workers dir an ACP
-worker's log, which its bridge writes. Prints one JSON line per call, then
+worker's log, which its bridge writes. A pi session that an ACP worker runs is counted from its worker's log alone, so
+its file under the pi dir is not read. Prints one JSON line per call, then
 {"offsets": {...}, "more": bool} with each file read further. A file shorter than its offset, or whose bytes before
 it no longer hash to `before`, was replaced, so it is read from the start. Only whole lines are read. Once the calls
 printed pass `limit` bytes, the files left keep their offsets and `more` is true.
@@ -117,10 +118,27 @@ def read(path, parse):
             moved[path] = [position, before(f, position)]
 
 
-for root, parser in ((state["claude"], lambda _: claude), (state["pi"], lambda _: pi), (state["workers"], acp)):
+def worker_sessions(root):
+    """The agent's own session ID of each ACP worker, which its bridge keeps as `agentSession` in <session>.json."""
+    found = set()
+    for name in os.listdir(root) if os.path.isdir(root) else []:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(root, name)) as f:
+                session = json.load(f).get("agentSession")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(session, str):
+            found.add(session)
+    return found
+
+
+# A pi session file's name ends in `_<session ID>.jsonl`.
+for root, parser, skipped in ((state["claude"], lambda _: claude, set()), (state["pi"], lambda _: pi, worker_sessions(state["workers"])), (state["workers"], acp, set())):
     for directory, _, files in sorted(os.walk(root)):
         for name in sorted(files):
-            if name.endswith(".jsonl") and printed <= limit:
+            if name.endswith(".jsonl") and printed <= limit and name[: -len(".jsonl")].rpartition("_")[2] not in skipped:
                 path = os.path.join(directory, name)
                 read(path, parser(path))
 

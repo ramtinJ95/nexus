@@ -5,6 +5,7 @@
  */
 import { antigravityTokenGrant, chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
 import type { BuildPins } from "./images.ts";
+import { helpersDir } from "../../images/pylon/nexus-contract.ts";
 
 /** How a terminal session of a harness starts and resumes. */
 export interface HarnessSession {
@@ -114,6 +115,9 @@ export const harnesses = {
     setup: { files: [] },
     shared: false,
     install: { kind: "npm", package: "@earendil-works/pi-coding-agent", pin: "pi" },
+    // Pi speaks no ACP, so Nexus's own adapter runs `pi --mode rpc` (interrogate/handoff/acp-adapters/README.md).
+    worker: { driver: "acp", argv: ["node", `${helpersDir}/nexus-pi-acp.mjs`] },
+    models: { family: "openai" },
   },
   // Its own sandbox is off, because the pylon is the sandbox.
   codex: {
