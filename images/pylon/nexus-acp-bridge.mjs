@@ -2,19 +2,23 @@
  * Runs one agent's Agent Client Protocol server over stdio as a thread's worker, and serves the probe's `acp` driver
  * (src/probe/guest/acp-driver.ts). One bridge serves one Nexus session, on an abstract socket that is also its lock.
  *
- *   send <session> <text-file> --workers <dir> [--request <id>] [--model <model>] -- <agent argv>
+ *   send <session> <text-file> --workers <dir> [--request <id>] [--model <model>] [--load <agent session>] -- <agent argv>
  *     Sends the file's text, then removes the file. It starts the session's bridge when none serves it, and prints
- *     {"outcome":"sent"|"queued","resumed":<whether it started one>}.
+ *     {"outcome":"sent"|"queued","resumed":<whether it started one>}. `--load` names an agent session that a handoff
+ *     placed, which the session's first start loads in place of a new one. A later start loads the one its state names.
  *   cancel <session> --workers <dir>
  *     Prints `interrupted` when a prompt ran, `idle` when none did, and `not-running` when no bridge serves the session.
- *   serve <session> --workers <dir> [--model <model>] -- <agent argv>
+ *   serve <session> --workers <dir> [--model <model>] [--load <agent session>] -- <agent argv>
  *     The bridge itself, which `send` starts detached.
+ *   recorded <agent session> -- <agent argv>
+ *     Prints the folder the agent session started in, as the agent's `session/list` gives it, and nothing when the
+ *     agent does not offer `session/list`. It fails when the agent lists no such session.
  *
  * The agent's ACP session is its own: an agent ignores an ID the caller picks, so the session ID that `session/new`
- * returns is kept in <dir>/<session>.json and loaded on every later start. The bridge appends WorkerEntry lines
- * (src/contract/worker-entry.ts) to <dir>/<session>.jsonl and reports turns through the outbox. What
- * the agent sends is the pylon's own output, so only fields of the expected types become entries, cut to the limits
- * that src/control/claude-transcript.ts's textLimits sets for a Claude transcript.
+ * returns, or the one `--load` names, is kept in <dir>/<session>.json and loaded on every later start. The bridge
+ * appends WorkerEntry lines (src/contract/worker-entry.ts) to <dir>/<session>.jsonl and reports turns through the
+ * outbox. What the agent sends is the pylon's own output, so only fields of the expected types become entries, cut to
+ * the limits that src/control/claude-transcript.ts's textLimits sets for a Claude transcript.
  * docs/explorations/plug-and-play.md, "What the bridge must do", gives the reason for each rule below.
  */
 import { spawn } from "node:child_process";
@@ -39,6 +43,8 @@ const files = (session) => ({ log: join(workers, `${session}.jsonl`), state: joi
 /** The kernel frees an abstract socket when its process dies, so no stale socket or lock outlives a bridge. */
 const address = (session) => `\0nexus-acp-${createHash("sha256").update(join(workers, session)).digest("hex").slice(0, 24)}`;
 const isFields = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** The updates a load replays of the conversation itself, beside the commands, usage and title an agent sends of any session. */
+const turnUpdates = new Set(["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
 
 function cut(text, limit) {
   if (text.length <= limit) return text;
@@ -95,7 +101,7 @@ function writeState(path, state) {
   renameSync(`${path}.tmp`, path);
 }
 
-async function serve(session, agent, model) {
+async function serve(session, agent, model, load) {
   mkdirSync(workers, { recursive: true });
   const { log, state: stateFile } = files(session);
   const state = readState(stateFile);
@@ -115,8 +121,13 @@ async function serve(session, agent, model) {
   let nextId = 1;
   let started = false;
   let agentSession = null;
-  /** The ID of the `session/load` that has not answered. A load replays the conversation as updates before its answer, and the log holds it already. */
+  /**
+   * The ID of the `session/load` that has not answered. A load replays the conversation as updates before its answer,
+   * which the log holds already or, for a handoff's, the conversation's own history does. `replayed` counts those of
+   * its turns.
+   */
   let loading = null;
+  let replayed = 0;
   /** The text of consecutive `agent_message_chunk` updates, which become one `reply` entry. */
   let reply = null;
   /** At most one prompt is in flight, since an agent answers a running prompt early when a second arrives. */
@@ -140,7 +151,11 @@ async function serve(session, agent, model) {
   };
 
   function onUpdate(params) {
-    if (loading !== null || !isFields(params) || params.sessionId !== agentSession || !isFields(params.update)) return;
+    if (!isFields(params) || params.sessionId !== agentSession || !isFields(params.update)) return;
+    if (loading !== null) {
+      if (turnUpdates.has(params.update.sessionUpdate)) replayed++;
+      return;
+    }
     const u = params.update;
     if (u.sessionUpdate === "agent_message_chunk" && isFields(u.content) && u.content.type === "text" && typeof u.content.text === "string") {
       reply = (reply ?? "") + u.content.text;
@@ -255,13 +270,15 @@ async function serve(session, agent, model) {
     await call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
     const where = { cwd: process.cwd(), mcpServers: [] };
     let opened;
-    if (state.agentSession === undefined) {
+    if (state.agentSession === undefined && load === undefined) {
       opened = await call("session/new", where);
       if (!isFields(opened) || typeof opened.sessionId !== "string") throw new Error(`the agent answered session/new without a session ID: ${cut(JSON.stringify(opened), limits.summary)}`);
       agentSession = opened.sessionId;
     } else {
-      agentSession = state.agentSession;
+      agentSession = state.agentSession ?? load;
       opened = await call("session/load", { sessionId: agentSession, ...where });
+      // A conversation that did not arrive loads as an empty one, which only its replay tells apart.
+      if (state.agentSession === undefined && replayed === 0) throw new Error(`the agent replayed nothing when it loaded session ${agentSession}, so the conversation the handoff placed did not arrive`);
     }
     const models = Array.isArray(opened?.models?.availableModels) ? opened.models.availableModels.flatMap((m) => isFields(m) && typeof m.modelId === "string" ? [m.modelId] : []) : null;
     // An agent whose sign-in failed opens a session with no models, and answers each prompt `end_turn` with an error as its reply.
@@ -342,12 +359,12 @@ function ask(session, request) {
 }
 
 /** Starts a bridge for `session`, and sends `request` once it listens. */
-async function startAndAsk(session, request, agent, model) {
+async function startAndAsk(session, request, agent, model, load) {
   mkdirSync(workers, { recursive: true });
   const { errors } = files(session);
   const from = (() => { try { return statSync(errors).size; } catch { return 0; } })();
   const stderr = openSync(errors, "a");
-  const args = [import.meta.filename, "serve", session, "--workers", workers, ...model === undefined ? [] : ["--model", model], "--", ...agent];
+  const args = [import.meta.filename, "serve", session, "--workers", workers, ...model === undefined ? [] : ["--model", model], ...load === undefined ? [] : ["--load", load], "--", ...agent];
   const child = spawn(process.execPath, args, { detached: true, stdio: ["ignore", "ignore", stderr] });
   closeSync(stderr);
   let exit = null;
@@ -366,6 +383,64 @@ async function startAndAsk(session, request, agent, model) {
   }
 }
 
+/** The folder `agent` says its session `agentSession` started in, from its `session/list`, or null when it offers none. */
+async function recorded(agentSession, agent) {
+  const child = spawn(agent[0], agent.slice(1), { stdio: ["pipe", "pipe", "inherit"] });
+  const closed = new Promise((resolve) => child.on("close", resolve));
+  const pending = new Map();
+  let nextId = 1;
+  const write = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  const call = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { method, resolve, reject });
+    write({ id, method, params });
+  });
+  const failAll = (err) => { for (const p of pending.values()) p.reject(err); pending.clear(); };
+  child.stdin.on("error", () => {});
+  child.on("error", failAll);
+  child.on("close", (code, signal) => failAll(new Error(`${agent[0]} exited with ${signal ?? code}`)));
+  createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!isFields(message)) return;
+    if (typeof message.method === "string") {
+      if ("id" in message) write({ id: message.id, error: { code: -32601, message: `the Nexus bridge serves no ${message.method}` } });
+      return;
+    }
+    const answered = pending.get(message.id);
+    if (answered === undefined) return;
+    pending.delete(message.id);
+    if ("error" in message) answered.reject(new Error(`the agent answered ${answered.method} with an error: ${cut(JSON.stringify(message.error), limits.summary)}`));
+    else answered.resolve(message.result);
+  });
+  const late = sleep(startMs, undefined, { ref: false }).then(() => { throw new Error(`the agent did not list its sessions within ${startMs / 1000} s`); });
+  async function find() {
+    const init = await call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
+    if (!isFields(init?.agentCapabilities?.sessionCapabilities?.list)) return null;
+    for (let cursor; ;) {
+      const page = await call("session/list", cursor === undefined ? {} : { cursor });
+      const sessions = isFields(page) && Array.isArray(page.sessions) ? page.sessions.filter(isFields) : [];
+      const listed = sessions.find((s) => s.sessionId === agentSession);
+      if (listed !== undefined) {
+        if (typeof listed.cwd !== "string" || !/^\/[^\0-\x1f]*$/.test(listed.cwd)) throw new Error(`the agent lists session ${agentSession} in ${cut(JSON.stringify(listed.cwd), limits.summary)}, which is not an absolute path`);
+        return listed.cwd;
+      }
+      if (typeof page?.nextCursor !== "string") throw new Error(`the agent lists no session ${agentSession}`);
+      cursor = page.nextCursor;
+    }
+  }
+  try {
+    return await Promise.race([find(), late]);
+  } finally {
+    child.kill();
+    await closed;
+  }
+}
+
 function argsOf(rest) {
   const dash = rest.indexOf("--");
   const own = dash === -1 ? rest : rest.slice(0, dash);
@@ -378,10 +453,12 @@ if (import.meta.main) {
   const { positional, flag, agent } = argsOf(rest);
   try {
     if (!/^[A-Za-z0-9-]{1,200}$/.test(session ?? "")) throw new Error(`expected a session ID, not ${JSON.stringify(session)}`);
-    if (workers === undefined) throw new Error("expected the folder of the session's files after --workers");
-    if ((mode === "send" || mode === "serve") && agent.length === 0) throw new Error("expected the agent's command after --");
+    if (workers === undefined && mode !== "recorded") throw new Error("expected the folder of the session's files after --workers");
+    if ((mode === "send" || mode === "serve" || mode === "recorded") && agent.length === 0) throw new Error("expected the agent's command after --");
+    const load = flag("--load");
+    if (load !== undefined && !/^[A-Za-z0-9-]{1,200}$/.test(load)) throw new Error(`expected an agent session ID after --load, not ${JSON.stringify(load)}`);
     if (mode === "serve") {
-      await serve(session, agent, flag("--model"));
+      await serve(session, agent, flag("--model"), load);
     } else if (mode === "send") {
       const [textFile] = positional;
       if (textFile === undefined) throw new Error("expected the file that holds the text");
@@ -390,13 +467,16 @@ if (import.meta.main) {
       const request = { op: "send", text, ...flag("--request") === undefined ? {} : { requestId: flag("--request") } };
       const answer = await ask(session, request);
       const resumed = answer === null;
-      const { outcome } = answer ?? await startAndAsk(session, request, agent, flag("--model"));
+      const { outcome } = answer ?? await startAndAsk(session, request, agent, flag("--model"), load);
       process.stdout.write(`${JSON.stringify({ outcome, resumed })}\n`);
+    } else if (mode === "recorded") {
+      const cwd = await recorded(session, agent);
+      if (cwd !== null) process.stdout.write(`${cwd}\n`);
     } else if (mode === "cancel") {
       const answer = await ask(session, { op: "cancel" });
       process.stdout.write(`${answer?.outcome ?? "not-running"}\n`);
     } else {
-      throw new Error(`expected send, cancel or serve, not ${JSON.stringify(mode)}`);
+      throw new Error(`expected send, cancel, serve or recorded, not ${JSON.stringify(mode)}`);
     }
   } catch (err) {
     process.stderr.write(`nexus-acp-bridge: ${err.message}\n`);

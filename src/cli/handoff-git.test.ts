@@ -7,12 +7,13 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, readdir, readFile, readlink, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { checkoutDir, claudeProjects, home } from "../../images/pylon/nexus-contract.ts";
+import { acpBridge, checkoutDir, claudeProjects, home } from "../../images/pylon/nexus-contract.ts";
 import { applyArgv, placesOf, seededBy, transcriptIn } from "../control/handoff.ts";
 import type { WorkerHandoff } from "../control/claude-worker.ts";
 import { withBuiltIns } from "../protocol/harnesses.ts";
@@ -21,6 +22,11 @@ import { claudeConversation, gitIn, laptopCheckout, notesHarness, onThisMachine,
 import { checkoutOf, snapshot } from "./handoff-git.ts";
 
 const run = promisify(execFile);
+/** The pylon's bridge and an agent's ACP server as the files here, put in after the pylon's home is, since this checkout may be under a home of the same path. */
+const onDisk: Record<string, string> = {
+  [acpBridge]: fileURLToPath(new URL("../../images/pylon/nexus-acp-bridge.mjs", import.meta.url)),
+  "fake-acp-agent.mjs": fileURLToPath(new URL("../test-support/fake-acp-agent.mjs", import.meta.url)),
+};
 const session = "0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11";
 const transcript = Buffer.from(`${JSON.stringify({ type: "user", message: { role: "user", content: "fix the app" } })}\n${JSON.stringify({ type: "assistant", message: { role: "assistant", content: "x".repeat(6000) } })}\n`);
 
@@ -32,7 +38,7 @@ const transcript = Buffer.from(`${JSON.stringify({ type: "user", message: { role
 async function apply(root: string, handoff: WorkerHandoff, branch: string, bytes: readonly number[], sent: readonly Buffer[], known = withBuiltIns(), env: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; output: string }> {
   const files = placesOf(handoff, known).map((place, i) => ({ place, bytes: bytes[i]! }));
   const from = handoff.from.path.startsWith(`${home}/`) ? handoff.from.path : join(root, handoff.from.path);
-  const [file, ...args] = onThisMachine(applyArgv({ ...handoff, from: { ...handoff.from, path: from } }, branch, files), root);
+  const [file, ...args] = onThisMachine(applyArgv({ ...handoff, from: { ...handoff.from, path: from } }, branch, files, known), root).map((arg) => onDisk[arg] ?? arg);
   const child = spawn(file!, args, { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, HOME: root, ...env } });
   child.stdin.on("error", () => undefined);
   for (const chunk of sent) child.stdin.write(chunk);
@@ -168,12 +174,14 @@ test("a checkout with nothing unpushed and nothing changed hands off an empty pa
 test("a harness's files land at their paths under its store, in the home of the user the script runs as, and applying them twice gives the same state", async (t) => {
   const { laptop, state, pack, handoff: claude } = await handedOff(t);
   const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
-  const known = withBuiltIns({ notes: notesHarness });
+  // An agent that offers no session/list, so the script asks it nothing more.
+  const known = withBuiltIns({ notes: { ...notesHarness, worker: { driver: "acp", argv: [process.execPath, "fake-acp-agent.mjs"] } } });
+  const unlisted = { NEXUS_FAKE_ACP_NO_LIST: "1" };
   const handoff: WorkerHandoff = { ...claude, conversation: { harness: "notes", session: "n-1", files: [{ path: "log/2026/n-1.jsonl" }, { path: "db/n-1.db" }] }, session: "n-1" };
   const db = Buffer.from("SQLite format 3\u0000 and its pages");
   assert.deepEqual(placesOf(handoff, known), [".notes/log/2026/n-1.jsonl", ".notes/db/n-1.db"]);
 
-  const applied = await apply(pylon.root, handoff, state.branch, [transcript.length, db.length], [transcript, db, pack], known);
+  const applied = await apply(pylon.root, handoff, state.branch, [transcript.length, db.length], [transcript, db, pack], known, unlisted);
   assert.equal(applied.code, 0, applied.output);
   const facts = async () => ({ git: await stateOf(pylon.repo), log: await readFile(join(pylon.root, ".notes/log/2026/n-1.jsonl")), db: await readFile(join(pylon.root, ".notes/db/n-1.db")) });
   const once = await facts();
@@ -182,7 +190,7 @@ test("a harness's files land at their paths under its store, in the home of the 
   assert.ok(!existsSync(join(pylon.root, ".claude")), "nothing is placed as Claude Code's is");
   assert.equal(seededBy(transcript.length, applied.output)?.offset, transcript.length);
 
-  const again = await apply(pylon.root, handoff, state.branch, [transcript.length, db.length], [transcript, db, pack], known);
+  const again = await apply(pylon.root, handoff, state.branch, [transcript.length, db.length], [transcript, db, pack], known, unlisted);
   assert.equal(again.code, 0, again.output);
   assert.deepEqual(await facts(), once, "applying the seed twice gives the same state");
 
@@ -261,6 +269,42 @@ test("a handoff folder whose making is refused is made through sudo -n, and one 
   assert.equal(unreachable.code, 1, unreachable.output);
   assert.match(unreachable.output, new RegExp(`nexus handoff: ${sealed}/acme links to the checkout, but \\S+ cannot reach it through the folders above it\n$`));
   assert.equal(await readlink(join(sealed, "acme")), pylon.repo);
+});
+
+test("an ACP worker's session gets the folder its agent lists it in, made empty when it does not resolve, and an agent that lists no such session fails the seed", async (t) => {
+  const { laptop, state, pack, handoff: claude } = await handedOff(t);
+  const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
+  const fake = { ...notesHarness, worker: { driver: "acp", argv: [process.execPath, "fake-acp-agent.mjs"] }, conversation: { store: { path: ".fake-acp-agent" }, files: [{ path: "{id}.jsonl", snapshot: "lines" }] } } as const;
+  const known = withBuiltIns({ fake });
+  const seed = async (cwd: string, file = "f-1.jsonl", env: NodeJS.ProcessEnv = {}) => {
+    const conversation = Buffer.from(`${JSON.stringify({ cwd })}\n${JSON.stringify({ prompt: "remember lantern", reply: "ok", tools: [] })}\n`);
+    const handoff: WorkerHandoff = { ...claude, conversation: { harness: "fake", session: "f-1", files: [{ path: file }] }, session: "f-1" };
+    return apply(pylon.root, handoff, state.branch, [conversation.length], [conversation, pack], known, env);
+  };
+  const main = join(pylon.root, "laptop/main");
+
+  const applied = await seed(main);
+  assert.equal(applied.code, 0, applied.output);
+  assert.deepEqual(await readdir(main), [], "the folder the session started in is made, empty");
+  assert.equal(await readlink(join(pylon.root, "work/acme")), pylon.repo, "beside the link at the handoff folder");
+  const made = await stat(main);
+  const again = await seed(main);
+  assert.equal(again.code, 0, again.output);
+  assert.deepEqual(await stat(main), made, "a second seed leaves it as it was");
+
+  const inside = await seed(join(pylon.root, "work/acme/src"));
+  assert.equal(inside.code, 0, inside.output);
+  assert.deepEqual(await readdir(join(pylon.root, "work")), ["acme"], "a folder under the handoff folder resolves through the link, so nothing is made");
+
+  await rm(join(pylon.root, ".fake-acp-agent/f-1.jsonl"));
+  const unlisted = await seed(join(pylon.root, "elsewhere"), "f-2.jsonl");
+  assert.equal(unlisted.code, 1, unlisted.output);
+  assert.match(unlisted.output, /nexus-acp-bridge: the agent lists no session f-1\nnexus handoff: the agent did not say which folder the session started in, so it cannot resume here\n$/);
+  assert.ok(!existsSync(join(pylon.root, "elsewhere")));
+
+  const withoutList = await seed(join(pylon.root, "elsewhere"), "f-1.jsonl", { NEXUS_FAKE_ACP_NO_LIST: "1" });
+  assert.equal(withoutList.code, 0, withoutList.output);
+  assert.ok(!existsSync(join(pylon.root, "elsewhere")), "an agent without session/list gets the link only");
 });
 
 test("a checkout a handoff cannot carry is refused with what to do about it", async (t) => {

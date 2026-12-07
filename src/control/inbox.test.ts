@@ -5,7 +5,8 @@ import { agentInbox, promptSenders } from "./inbox.ts";
 import { cut, textLimits } from "./claude-transcript.ts";
 import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import { maxMessageChars, type CommandResult, type PylonCommand } from "../protocol/commands.ts";
-import { textSha256, typedForm } from "./claude-worker.ts";
+import { textSha256, typedForm, type WorkerHandoff } from "./claude-worker.ts";
+import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import { runningPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 
@@ -98,4 +99,28 @@ test("a message to an ACP worker longer than its log keeps is Nexus's own in the
   assert.equal(registry.threads.thread(thread.id)!.lastHumanActivityAt, 1, "the worker's own turn is not the person's");
   turn(2, "another-claude");
   assert.ok(registry.threads.thread(thread.id)!.lastHumanActivityAt > 1, "a prompt Nexus did not type in another Claude of the pylon is still the person's");
+});
+
+test("a message that reaches a handed-off ACP worker names the session its seed placed, so the bridge loads it if the message starts the worker", async (t) => {
+  const registry = testRegistry(t);
+  const project = { id: "project" as ProjectId, repoUrl: "https://github.com/acme/repo.git", defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null };
+  registry.nodes.upsertNode({ name: node, tailnetHost: "node.ts.net", tailnetNodeId: "nNODE" as TailnetNodeId });
+  registry.projects.createProject(project);
+  const thread = testThread({ id: "th-1" as ThreadId, title: "test", project: project.id, startedBy: "test", createdAt: 1, lastHumanActivityAt: 1 });
+  const harnesses = harnessDefinitionsSchema.parse({ "fake-acp": { label: "Fake ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "fake-acp-agent.mjs"] } } });
+  const handoff = {
+    from: { host: "laptop", path: "/work/acme" }, git: { head: "1".repeat(40), index: "2".repeat(40), worktree: "3".repeat(40) },
+    conversation: { harness: "fake-acp", session: "s-laptop", files: [{ path: "s-laptop.jsonl" }] }, session: "s-laptop", seeded: null,
+  } satisfies WorkerHandoff;
+  registry.threads.createThread(thread, testPylon(thread, { node, liveHash: "hash", boot: { harnesses } }), { claude: { prompt: "recall", harness: "fake-acp" as HarnessId, handoff } });
+  registry.threads.seedClaudeWorker(thread.id, null, { kind: "notice", at: 1, tone: "info", text: "continues" }, 1);
+  claudeWorkerAt(registry, thread.id, "starting", { session: "s-laptop" });
+  registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
+  registry.threads.ingested(testObservation(node, { pylons: [runningPylon(thread.pylonId, { liveHash: "hash" as LiveHash })], longPrompts: true }), []);
+  const sent: PylonCommand[] = [];
+  const probe = { async command(_: PylonId, command: PylonCommand): Promise<CommandResult> { sent.push(command); return { kind: "send-worker", outcome: "sent", terminal: "t1", resumed: true }; } };
+  const inbox = agentInbox({ log() {}, registry, harness: { async send() { throw new Error("unused"); } }, probes: new Map([[node, probe]]), wake() {} });
+
+  assert.equal(await inbox(registry.threads.thread(thread.id)!, { id: "r-1", text: "check the review", sender: "review" }), "delivered");
+  assert.deepEqual(sent, [{ kind: "send-worker", session: "s-laptop", text: "check the review", requestId: "r-1", harness: "fake-acp", load: "s-laptop" }]);
 });

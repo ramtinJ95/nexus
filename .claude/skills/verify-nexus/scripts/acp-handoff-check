@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# What the Docker stack shows of `nexus handoff` for an ACP worker that only the stack's control.json defines
+# (docs/explorations/handoff-any-harness.md, L5's live box and the definition of done's custom-harness line). The
+# harness `verify-notes` runs the fake ACP agent and names its session file as its conversation. A session of it on
+# this machine, under a home of the check's own, started in a folder that is not the checkout and whose first prompt
+# holds a made-up word, is handed off with `--harness` and `--session` from a git worktree. The thread's worker then
+# gets `recall`, which the fake agent answers with the first prompt of the session it loaded. It passes when the reply
+# holds the word, the folder the session started in exists in the pylon and is empty, `nexus conversation` starts with
+# the notice and shows no turn from before, and neither src/protocol/harnesses.ts nor the repository's diff holds the
+# harness.
+# Each run prints `seed-to-turn-ms`, the time from the seed's end, the notice's stamp, to the first turn's start, the
+# worker's first prompt entry's stamp. `--runs N` hands off N sessions, each its own thread, archived once measured.
+# `--measure-only` checks no recall, for a trunk whose bridge loads nothing, so its worker starts a fresh session.
+# Exits 0 only if every step did what it should. It needs `jq`.
+set -euo pipefail
+V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
+root="$(cd "$(dirname "$0")/../../../.." && pwd)"
+base="$root/.verify/nexus"
+fail() { echo "acp handoff check: $*" >&2; exit 1; }
+runs=1 measureOnly=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --runs) runs=$2; shift 2 ;;
+    --measure-only) measureOnly=1; shift ;;
+    *) fail "expected --runs N or --measure-only, not $1" ;;
+  esac
+done
+
+harness=verify-notes
+if grep -q "$harness" "$root/src/protocol/harnesses.ts"; then fail "src/protocol/harnesses.ts names $harness, so it is not defined in control.json only"; fi
+export NEXUS_VERIFY_HARNESSES='{"verify-notes":{"label":"Verify Notes","session":{"command":"node","sessionEnv":"VERIFY_NOTES_SESSION"},"install":{"kind":"none"},"worker":{"driver":"acp","argv":["node","/usr/local/bin/fake-acp-agent.mjs"]},"conversation":{"store":{"path":".fake-acp-agent"},"files":[{"path":"{id}.jsonl","snapshot":"lines"}]}}}'
+
+run="acp-handoff-check-$(date +%s)-$$"
+export NEXUS_VERIFY_RUN=$run
+work=$(cd "$(mktemp -d)" && pwd -P)
+trap '"$V" down >&2 || true; rm -rf "$work"' EXIT
+"$V" up
+"$V" doctor
+state() { node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[process.argv[2]])' "$base/runs/$run/state.json" "$1"; }
+repo=$(state templateRepo) stackNode=$(state node)
+"$V" cli ah-project -- project add ladle "$repo" --node "$stackNode" --cpus 1 --memory 3 --disk 1 --json >/dev/null
+
+laptop="$work/laptop" worktree="$work/laptop-wt" started="$work/notes" home="$work/home"
+git clone -q "$repo" "$laptop"
+git -C "$laptop" worktree add -q -b acp-handoff-check "$worktree"
+mkdir -p "$started" "$home/.fake-acp-agent"
+
+for i in $(seq "$runs"); do
+  session=$(node -e 'console.log(require("node:crypto").randomUUID())')
+  word="lantern-$i-$$"
+  # The file the fake agent keeps a session in: the folder it started in, then its one turn.
+  printf '{"cwd":"%s"}\n{"prompt":"remember the word %s","reply":"remembered","tools":[]}\n' "$started" "$word" > "$home/.fake-acp-agent/$session.jsonl"
+  title="acp handoff check $run $i"
+  (cd "$worktree" && HOME="$home" "$V" cli "ah-handoff-$i" -- handoff --harness "$harness" --session "$session" --project ladle --title "$title" --message "Say where you are." --json) > "$work/handoff.json" \
+    || fail "nexus handoff exited non-zero"
+  T=$(jq -r .thread.id "$work/handoff.json")
+  entries() { "$V" cli "ah-conversation-$i-$1" -- conversation "$T" --json | jq -c .entries; }
+  for _ in $(seq 120); do
+    seen=$(entries turn)
+    jq -e 'any(.[]; .kind == "prompt")' <<< "$seen" > /dev/null && break
+    sleep 0.5
+  done
+  jq -e 'any(.[]; .kind == "prompt")' <<< "$seen" > /dev/null || fail "$T's worker started no turn within 60 s: $seen"
+  jq -e '.[0].kind == "notice" and (.[0].text | startswith("This thread continues a Verify Notes session from "))' <<< "$seen" > /dev/null || fail "$T's conversation does not start with where it continues from: $seen"
+  echo "run $i: $T seed-to-turn-ms $(jq '(first(.[] | select(.kind == "prompt")).at) - .[0].at' <<< "$seen")"
+
+  if [ "$measureOnly" = 0 ]; then
+    "$V" cli "ah-recall-$i" -- send "$T" recall > /dev/null
+    for _ in $(seq 120); do
+      seen=$(entries recall)
+      jq -e --arg w "$word" 'any(.[]; .kind == "reply" and (.text | contains($w)))' <<< "$seen" > /dev/null && break
+      sleep 0.5
+    done
+    jq -e --arg w "$word" 'any(.[]; .kind == "reply" and (.text | contains($w)))' <<< "$seen" > /dev/null || fail "$T's worker did not answer recall with the word its session holds: $seen"
+    jq -e --arg w "$word" '[.[] | select(tostring | contains($w))] | length == 1' <<< "$seen" > /dev/null || fail "$T's conversation shows a turn from before the handoff: $seen"
+    echo "run $i: $T answered recall with $word, which only the handed-off session held"
+    left=$("$V" pylon "ah-started-$i" "$T" -- sh -c "test -d '$started' && ls -A '$started' | wc -l")
+    [ "$left" = 0 ] || fail "$started, where the session started, is not an empty folder in the pylon: $left"
+    echo "run $i: $started, where the session started, is an empty folder in the pylon"
+  fi
+  "$V" cli "ah-archive-$i" -- archive "$T" > /dev/null
+done
+
+[ -z "$(git -C "$root" status --porcelain)" ] || fail "the repository has changes: $(git -C "$root" status --short)"
+echo "acp handoff check: $runs handoff(s) of $harness, which only control.json defines, and the repository's diff is empty"

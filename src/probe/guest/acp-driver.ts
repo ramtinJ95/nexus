@@ -16,7 +16,7 @@ const cancelOutcomes = ["interrupted", "idle", "not-running"] as const satisfies
 
 /** The driver for a worker whose agent's ACP server `agent` runs. `paths` are the image's, which a test moves. */
 export function acpDriver(agent: readonly [string, ...string[]], paths = { bridge: acpBridge, workers: workersDir }): {
-  send(guest: Guest, message: { session: string; text: string; model?: string; requestId?: string }): Promise<Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">>;
+  send(guest: Guest, message: { session: string; text: string; model?: string; requestId?: string; load?: string }): Promise<Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">>;
   interrupt(guest: Guest, session: string): Promise<InterruptWorkerOutcome>;
 } {
   async function bridge(guest: Guest, args: readonly string[]): Promise<string> {
@@ -25,10 +25,10 @@ export function acpDriver(agent: readonly [string, ...string[]], paths = { bridg
     return output.trim().split("\n").at(-1) ?? "";
   }
   return {
-    async send(guest, { session, text, model, requestId }) {
+    async send(guest, { session, text, model, requestId, load }) {
       const file = `${paths.workers}/send-${randomUUID()}.txt` as `/${string}`;
       await guest.writeFiles([{ path: file, mode: 0o600, owner: "user", content: text }]);
-      const flags = [...requestId === undefined ? [] : ["--request", requestId], ...model === undefined ? [] : ["--model", model]];
+      const flags = [...requestId === undefined ? [] : ["--request", requestId], ...model === undefined ? [] : ["--model", model], ...load === undefined ? [] : ["--load", load]];
       const line = await bridge(guest, ["send", session, file, "--workers", paths.workers, ...flags, "--", ...agent]);
       const answer: unknown = JSON.parse(line);
       if (typeof answer !== "object" || answer === null || !("outcome" in answer) || (answer.outcome !== "sent" && answer.outcome !== "queued") || !("resumed" in answer) || typeof answer.resumed !== "boolean") {

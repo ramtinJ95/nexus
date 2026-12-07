@@ -88,7 +88,11 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
     try {
       // A send names its request after the session, so one sent again sends nothing more.
       const result = await launchClaude(link, pylonId, workerDriver(registry, thread, worker.harness) === "acp"
-        ? { kind: "send-worker", harness: worker.harness, session, text: worker.prompt, requestId: `launch:${session}`, ...worker.model === null ? {} : { model: worker.model } }
+        ? {
+          kind: "send-worker", harness: worker.harness, session, text: worker.prompt, requestId: `launch:${session}`, ...worker.model === null ? {} : { model: worker.model },
+          // The agent's session its seed placed, which the bridge's first start loads.
+          ...worker.handoff?.conversation === undefined ? {} : { load: worker.handoff.conversation.session },
+        }
         : {
           kind: "open-session", harness: "claude-code", title: thread.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel,
           ...worker.handoff?.conversation === undefined ? {} : { history: "imported" as const },

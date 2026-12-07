@@ -228,7 +228,7 @@ type WorkerSend = Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">;
 
 /** How the probe reaches a thread's worker. A worker's harness names its driver in its definition. */
 export interface WorkerDriver {
-  send(guest: Guest, message: { session: string; text: string; model?: string; requestId?: string }): Promise<WorkerSend>;
+  send(guest: Guest, message: { session: string; text: string; model?: string; requestId?: string; load?: string }): Promise<WorkerSend>;
   interrupt(guest: Guest, session: string): Promise<InterruptWorkerOutcome>;
 }
 
@@ -282,8 +282,8 @@ export async function runCommand(pylonId: PylonId, command: PylonCommand, deps: 
     case "drop-failed-session":
       return { kind: "drop-failed-session", dropped: await dropFailedSession(guest, command.id) };
     case "send-worker": {
-      const { session, text, model, requestId } = command;
-      return { kind: "send-worker", ...await (await driverOf(guest, command.harness)).send(guest, { session, text, ...(model === undefined ? {} : { model }), ...(requestId === undefined ? {} : { requestId }) }) };
+      const { session, text, model, requestId, load } = command;
+      return { kind: "send-worker", ...await (await driverOf(guest, command.harness)).send(guest, { session, text, ...(model === undefined ? {} : { model }), ...(requestId === undefined ? {} : { requestId }), ...(load === undefined ? {} : { load }) }) };
     }
     case "interrupt-worker":
       return { kind: "interrupt-worker", outcome: await (await driverOf(guest, command.harness)).interrupt(guest, command.session) };

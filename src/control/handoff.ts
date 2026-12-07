@@ -6,7 +6,7 @@
  * own, never as shell text.
  */
 import { randomUUID } from "node:crypto";
-import { checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
+import { acpBridge, checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, type Handoff } from "../contract/handoff.ts";
 import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
@@ -66,15 +66,28 @@ export function placesOf(handoff: WorkerHandoff, known: HarnessDefinitions): rea
 }
 
 /**
- * Applies a seed. $6 is how many bytes of each file's end the last line hashes, $7 the handoff folder, and each pair of
- * arguments after it a file: its place, absolute or under $HOME, and its bytes. Its stdin is each file's bytes in turn,
- * and then a git pack to its end. Nothing in the pylon changes until all have come whole: the pack's objects are only
- * added to the repository, and each file waits beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3
- * on branch $2, the working tree tree $5's with every untracked file that is not ignored removed, and the index tree
- * $4's, the handoff folder becomes a link to the checkout, and each file moves into its place. The link is made
- * directly, and through `sudo -n` where that is refused: a pylon's user has `sudo`, and the local stack runs as root
- * without one. A handoff folder that is the checkout makes nothing, and one that is already something else, or that the
- * user it runs as cannot reach, fails the seed with exit 1, since the checkout changed. Applying it again gives the same state. Its last line is `seeded`, the
+ * A `--` and the command that prints the folder a handoff's session started in, which its agent's ACP server lists,
+ * for a harness whose worker runs one and whose files keep their places. Nothing for any other.
+ */
+function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions): string[] {
+  if (conversation === undefined || placementOf(conversation.harness) !== undefined) return [];
+  const worker = Object.hasOwn(known, conversation.harness) ? known[conversation.harness]!.worker : undefined;
+  return worker?.driver === "acp" ? ["--", "node", acpBridge, "recorded", conversation.session, "--", ...worker.argv] : [];
+}
+
+/**
+ * Applies a seed. $6 is how many bytes of each file's end the last line hashes, $7 the handoff folder, each pair of
+ * arguments after it up to a `--` a file: its place, absolute or under $HOME, and its bytes, and the arguments after the
+ * `--` the command recordedBy gives, if any. Its stdin is each file's bytes in turn, and then a git pack to its end.
+ * Nothing in the pylon changes until all have come whole: the pack's objects are only added to the repository, and each
+ * file waits beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3 on branch $2, the
+ * working tree tree $5's with every untracked file that is not ignored removed, and the index tree $4's, the handoff
+ * folder becomes a link to the checkout, and each file moves into its place. The link is made directly, and through
+ * `sudo -n` where that is refused: a pylon's user has `sudo`, and the local stack runs as root without one. A handoff
+ * folder that is the checkout makes nothing, and one that is already something else, or that the user it runs as cannot
+ * reach, fails the seed with exit 1, since the checkout changed. Then the command, once the files are in place, prints
+ * the folder the session started in, which is made as the link is when it does not resolve, and an agent that lists no
+ * such session fails the seed with exit 1. Applying it again gives the same state. Its last line is `seeded`, the
  * first file's bytes and the SHA-256 of its last $6, 0 and the empty hash for a handoff with no file, which is where the
  * control plane's reader of Claude Code's transcript starts. stderr joins stdout, since a pipe carries only stdout.
  */
@@ -86,9 +99,15 @@ fail() { echo "nexus handoff: $1"; exit "\${2:-${badSeed}}"; }
 asRoot() { "$@" 2> /dev/null || sudo -n "$@"; }
 cd "$repo"
 git check-ref-format --branch "$branch" > /dev/null || fail "$branch is not a branch name git takes"
-# Each pair goes from the front of the list to its back, with its place made absolute.
-first= firstBytes=0
-n=$(($# / 2))
+# Each pair up to a -- goes from the front of the list to its back, with its place made absolute. Then the -- is
+# dropped and the command after it goes to the back too, so the files are first again.
+files=0
+for arg; do
+  [ "$arg" != -- ] || break
+  files=$((files + 1))
+done
+files=$((files / 2))
+first= firstBytes=0 n=$files
 while [ "$n" -gt 0 ]; do
   case $1 in /*) file=$1 ;; *) file=$HOME/$1 ;; esac
   bytes=$2
@@ -99,6 +118,13 @@ while [ "$n" -gt 0 ]; do
   [ "$got" -eq "$bytes" ] || fail "$file came as $got of $bytes bytes"
   [ -n "$first" ] || first=$file firstBytes=$bytes
   set -- "$@" "$file" "$bytes"
+  n=$((n - 1))
+done
+n=$(($# - 2 * files))
+[ "$n" -eq 0 ] || { shift; n=$((n - 1)); }
+while [ "$n" -gt 0 ]; do
+  set -- "$@" "$1"
+  shift
   n=$((n - 1))
 done
 git index-pack --stdin > /dev/null || fail "the pack of the checkout's objects did not come whole"
@@ -116,10 +142,18 @@ if [ "$from" != "$repo" ] && ! { [ -L "$from" ] && [ "$(readlink "$from")" = "$r
   asRoot ln -s "$repo" "$from" || fail "could not link $from to $repo" 1
 fi
 [ -d "$from/.git" ] || fail "$from links to the checkout, but $(id -un) cannot reach it through the folders above it" 1
-while [ $# -gt 0 ]; do
+while [ "$files" -gt 0 ]; do
   mv -f "$1.seed" "$1"
   shift 2
+  files=$((files - 1))
 done
+if [ $# -gt 0 ]; then
+  recorded=$("$@") || fail "the agent did not say which folder the session started in, so it cannot resume here" 1
+  if [ -n "$recorded" ] && [ ! -d "$recorded" ]; then
+    asRoot mkdir -p "$recorded" || fail "could not make $recorded, the folder the session started in" 1
+  fi
+  [ -z "$recorded" ] || (cd "$recorded") || fail "$recorded is the folder the session started in, but $(id -un) cannot reach it" 1
+fi
 n=$((firstBytes < before ? firstBytes : before))
 echo "seeded $firstBytes $({ [ -z "$first" ] || tail -c "$n" "$first"; } | sha256sum | cut -d' ' -f1)"
 `;
@@ -127,10 +161,10 @@ echo "seeded $firstBytes $({ [ -z "$first" ] || tail -c "$n" "$first"; } | sha25
 /** A file of a seed: where it lands in the pylon, as placesOf says, and its bytes. */
 export interface SeedFile { place: string; bytes: number }
 
-/** The argv that applies `handoff`'s seed in the pylon, with its `files` in the handoff's order. */
-export const applyArgv = (handoff: WorkerHandoff, branch: string, files: readonly SeedFile[]): string[] => [
+/** The argv that applies `handoff`'s seed in the pylon, with its `files` in the handoff's order, among the harnesses `known`. */
+export const applyArgv = (handoff: WorkerHandoff, branch: string, files: readonly SeedFile[], known: HarnessDefinitions): string[] => [
   "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes), handoff.from.path,
-  ...files.flatMap(({ place, bytes }) => [place, String(bytes)]),
+  ...files.flatMap(({ place, bytes }) => [place, String(bytes)]), ...recordedBy(handoff, known),
 ];
 
 /** Where the first file the apply script wrote ends, as its output says, or null when its last line is not the script's `seeded` of `first` bytes. */
@@ -206,6 +240,9 @@ export function seedPipe(stream: ByteStream, record: (output: string) => void, l
 export const handoffPrompt = (handoff: Handoff, branch: string, message: string): string => [
   `This conversation was handed off to Nexus with \`nexus handoff\`. It began on ${handoff.from.host} in ${handoff.from.path}, and you now run in a Nexus pylon, a machine of this thread's own.`,
   `The repository is at ${checkoutDir} here. A path under ${handoff.from.path} earlier in this conversation still resolves here, and the checkout's own path is ${checkoutDir}.`,
+  ...handoff.conversation === undefined || placementOf(handoff.conversation.harness) !== undefined ? [] : [
+    `You may resume in the folder this session started in on ${handoff.from.host}. When that folder is outside ${handoff.from.path}, the work is not in it here: it is in ${checkoutDir}.`,
+  ],
   `What came along: branch ${branch} at the same commit with its unpushed commits, the staged and unstaged changes, and the untracked files that are not ignored.`,
   `What did not: ${notCarried}. So dependencies and build output are what this pylon's setup made, and background processes and shells from before are gone.`,
   "If the last thing in this conversation is a `nexus handoff` command with no result, it succeeded: this is where it brought you. Do not run it again.",

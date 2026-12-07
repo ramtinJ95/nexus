@@ -15,7 +15,7 @@ import { runningProbe } from "./locator.ts";
 import type { Registry } from "./registry.ts";
 import { textSha256, typedForm, type ClaudeSent } from "./claude-worker.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
-import { harnessField } from "./claude-launch.ts";
+import { harnessField, workerDriver } from "./claude-launch.ts";
 import { cut, textLimits } from "./claude-transcript.ts";
 import type { Thread } from "./thread-store.ts";
 
@@ -84,10 +84,15 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     }
     // Claude's transcript shows what was typed, which for a long message is the pointer to its file. An ACP worker's
     // bridge sends the text itself, and its log shows the text cut to the prompt's limit.
-    const harness = registry.threads.claudeWorker(thread)?.harness ?? "claude-code";
+    const worker = registry.threads.claudeWorker(thread);
+    const harness = worker?.harness ?? "claude-code";
+    // A message that reaches a handed-off ACP worker before its launch did loads the session its seed placed, as the
+    // launch would (claude-launch.ts). The bridge ignores it once its state names a session.
+    const handedOff = worker?.handoff?.conversation;
+    const load = handedOff !== undefined && t !== undefined && workerDriver(registry, t, harness) === "acp" ? { load: handedOff.session } : {};
     registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(harness === "claude-code" ? typedForm(session, text) : cut(text, textLimits.prompt)) });
     try {
-      result = await ask({ kind: "send-worker", session, text, requestId, ...(model === null ? {} : { model }), ...harnessField(harness) }) as Extract<CommandResult, { kind: "send-worker" }>;
+      result = await ask({ kind: "send-worker", session, text, requestId, ...(model === null ? {} : { model }), ...harnessField(harness), ...load }) as Extract<CommandResult, { kind: "send-worker" }>;
     } catch (err) {
       if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setClaudeMessage(thread, requestId, null);
       throw err;
