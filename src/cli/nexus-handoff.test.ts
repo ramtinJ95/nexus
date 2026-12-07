@@ -177,6 +177,29 @@ test("a handoff run again finds its thread: it finishes one that stopped halfway
   assert.equal(h.threads().length, 2);
 });
 
+test("a handoff run again while its seeded session is still launching waits for the launch, and fails as the launch does", async (t) => {
+  const launch = Promise.withResolvers<void>();
+  const h = await handoffSetup(t, async () => {
+    await launch.promise;
+    throw new Error("the launch failed");
+  });
+  const first = h.handoff();
+  await until("the seeded session's launch is under way", () => {
+    const [thread] = h.threads();
+    return thread !== undefined && h.s.registry.threads.claudeWorker(thread.id)?.state === "starting";
+  });
+  const again = h.handoff();
+  await sleep(300);
+  launch.resolve();
+  const [ran, reran] = await Promise.all([first, again]);
+  const [thread] = h.threads();
+  for (const run of [ran, reran]) {
+    assert.equal(run.code, 1, run.stdout);
+    assert.match(run.stderr, new RegExp(`thread ${thread!.id} has the checkout and the conversation, but its Claude session did not start: .*the launch failed`));
+  }
+  assert.deepEqual([h.threads().length, h.seeds.length], [1, 1], "the run again started no thread and sent no seed");
+});
+
 test("a handed-off session whose transcript is gone at its launch fails, and no new conversation starts in its place", async (t) => {
   // What the probe answers a launch that continues an imported transcript it cannot find (src/probe/guest/sessions.test.ts).
   const gone = "Claude Code session has no transcript in this pylon to continue, and a launch without one would start a new conversation in its place, so nothing was started. `nexus handoff --new` where the session ran hands the work off to another thread";

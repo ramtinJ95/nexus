@@ -107,21 +107,18 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
         if (before === undefined) throw new CliError("failed", `thread ${t.id} has no Claude worker, so it takes no handoff`);
         // A rerun that exited 0 here would tell an agent to stop working while no session runs in the thread.
         if (before.state === "failed" || before.state === "stalled") throw notStarted(t.id, before.message ?? before.state);
-        if (before.state !== "seeding") {
-          return result("before", before.state, [
-            `Thread ${t.id} on ${t.project} already has this handoff, so nothing was sent again: ${t.title}`, ...carried,
-            `Its Claude session is ${before.state}${before.message === undefined ? "" : `: ${before.message}`}. \`nexus watch ${t.id}\` follows it.`,
-          ]);
+        if (before.state === "seeding") {
+          note(`Thread ${t.id} waits for its handoff. Sending it once its pylon runs.`);
+          const ws = await whenRunning(api, io, t.id, () => connect(seedPath(t.id, session.bytes)), `nothing was sent to it. \`nexus handoff\` run again finishes this handoff`, bootWaitMs);
+          const printed: Buffer[] = [];
+          const code = await pipe(ws, `the seed of ${t.id}`, seedOf(session, pack), new Writable({ write(chunk: Buffer, _encoding, done) { printed.push(chunk); done(); } }));
+          if (code !== 0) {
+            const said = Buffer.concat(printed).toString("utf8").trim();
+            throw new CliError("failed", `the pylon of ${t.id} did not take the handoff (exit ${code})${code === badSeed ? ", and its checkout is as it was" : ""}. \`nexus handoff\` run again sends it again${said === "" ? "" : `:\n${said}`}`);
+          }
         }
-        note(`Thread ${t.id} waits for its handoff. Sending it once its pylon runs.`);
-        const ws = await whenRunning(api, io, t.id, () => connect(seedPath(t.id, session.bytes)), `nothing was sent to it. \`nexus handoff\` run again finishes this handoff`, bootWaitMs);
-        const printed: Buffer[] = [];
-        const code = await pipe(ws, `the seed of ${t.id}`, seedOf(session, pack), new Writable({ write(chunk: Buffer, _encoding, done) { printed.push(chunk); done(); } }));
-        if (code !== 0) {
-          const said = Buffer.concat(printed).toString("utf8").trim();
-          throw new CliError("failed", `the pylon of ${t.id} did not take the handoff (exit ${code})${code === badSeed ? ", and its checkout is as it was" : ""}. \`nexus handoff\` run again sends it again${said === "" ? "" : `:\n${said}`}`);
-        }
-        const launched = await pollUntil({
+        // A rerun that finds the seed applied and the launch still to come waits for it as the run that sent the seed does.
+        const launched = before.state === "started" ? before : await pollUntil({
           deadlineMs: launchWaitMs, everyMs: waitPollMs,
           timedOut: () => new CliError("failed", `thread ${t.id} has the checkout and the conversation, but its Claude session had not started ${launchWaitMs / 1000} s later. \`nexus show ${t.id}\` says whether it has since. Do not hand off again: the thread has the work`),
         }, async () => {
@@ -130,6 +127,12 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
         });
         if (launched.state !== "started") {
           throw notStarted(t.id, launched.message ?? launched.state);
+        }
+        if (before.state !== "seeding") {
+          return result("before", launched.state, [
+            `Thread ${t.id} on ${t.project} already has this handoff, so nothing was sent again: ${t.title}`, ...carried,
+            `Its Claude session is ${launched.state}. \`nexus watch ${t.id}\` follows it.`,
+          ]);
         }
         return result("now", launched.state, [
           `Handed off to ${t.id} on ${t.project}: ${t.title}`, ...carried,
