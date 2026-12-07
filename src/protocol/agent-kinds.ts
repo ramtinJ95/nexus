@@ -21,6 +21,15 @@ export const harnessIdSchema = z.string().regex(harnessIdPattern, "expected a ha
 const hexSha256 = /^[0-9a-f]{64}$/;
 const sha256 = z.string().regex(hexSha256, "expected a sha256 in lowercase hex");
 const npmVersion = "an npm install in control.json names its version and its tarball's sha256, as only a built-in takes a pin of pins.json";
+const envName = z.string().regex(secretNamePattern, "expected an environment variable's name");
+/** A path a handoff writes in the pylon, under `folder`, which it cannot leave. */
+const pathUnder = (folder: string) => z.string().min(1)
+  .refine((path) => !path.startsWith("/"), `expected a path under ${folder}, not an absolute one`)
+  .refine((path) => !path.split("/").includes(".."), `expected a path that stays under ${folder}, with no .. segment`);
+const conversationFile = z.strictObject({
+  path: pathUnder("the store").refine((path) => path.includes("{id}"), "expected {id} in the path, which the session's ID fills, so a handoff finds that session's file and no other"),
+  snapshot: z.enum(["lines", "sqlite"], { error: "expected snapshot lines, for a file its agent appends lines to, or sqlite, for a SQLite database" }),
+});
 
 /**
  * A harness definition with data fields only, as control.json's `harnesses` gives one. What is code stays a built-in's:
@@ -47,6 +56,7 @@ const definitionSchema = z.strictObject({
     sessionLabel: z.string().min(1).exactOptional(),
     oneTerminal: z.boolean().default(false),
     prompt: z.literal(false, { error: "only a built-in takes a first prompt, as its receipt needs hooks, which are code" }).default(false),
+    sessionEnv: envName.exactOptional(),
   }, { error: "expected a session with the command it runs, as one with none would be the built-in shell" }),
   setup: z.strictObject({ files: z.tuple([], { error: "nexus setup sync runs on the person's machine, which never reads control.json, so a definition here syncs no files" }) }).default({ files: [] }),
   worker: z.strictObject({
@@ -55,6 +65,10 @@ const definitionSchema = z.strictObject({
   }).exactOptional(),
   shared: z.boolean().default(false),
   models: z.strictObject({ family: z.string().trim().min(1).max(40).exactOptional() }).exactOptional(),
+  conversation: z.strictObject({
+    store: z.strictObject({ path: pathUnder("the home"), env: envName.exactOptional() }),
+    files: z.tuple([conversationFile], conversationFile),
+  }).exactOptional(),
   install: z.discriminatedUnion("kind", [
     z.strictObject({
       kind: z.literal("npm"),
@@ -70,6 +84,10 @@ const definitionSchema = z.strictObject({
     }),
     z.strictObject({ kind: z.literal("none") }),
   ], { error: "expected install.kind npm, archive or none. A recipe is a step of the repository's Dockerfile, so only a built-in has one" }),
+}).superRefine(({ conversation, worker, session }, ctx) => {
+  if (conversation === undefined) return;
+  if (worker === undefined) ctx.addIssue({ code: "custom", path: ["conversation"], message: "a conversation is carried for a thread's worker to continue, so a definition with one names a worker too" });
+  if (session.sessionEnv === undefined) ctx.addIssue({ code: "custom", path: ["session", "sessionEnv"], message: "a definition with a conversation names session.sessionEnv, the variable that holds the session's ID in the commands its agent runs, so a handoff knows which conversation to carry" });
 }).transform(({ menu, ...definition }): HarnessDefinition => ({ ...definition, menu: menu ?? { text: `New ${definition.label}`, place: Number.MAX_SAFE_INTEGER } }));
 
 /** control.json's `harnesses`, each by its ID, which no built-in has. */

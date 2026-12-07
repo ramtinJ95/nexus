@@ -53,3 +53,22 @@ test("config for a project that does not exist is a 404 that names it", async (t
   const s = await testApi(t);
   assert.deepEqual(await s.call("GET", "/v1/config?project=nosuch"), { status: 404, body: { error: "no project nosuch", code: null, retryable: false } });
 });
+
+test("GET /v1/harnesses answers every definition, built-in and control.json's, with its worker, its session variable and its conversation", async (t) => {
+  const conversation = { store: { path: ".acme" }, files: [{ path: "sessions/{id}.jsonl", snapshot: "lines" }] } as const;
+  const acme = { ...nodeRepl, label: "Acme", session: { ...nodeRepl.session, command: "acme", sessionEnv: "ACME_SESSION_ID" }, worker: { driver: "acp", argv: ["acme", "acp"] }, conversation } as const;
+  const s = await testApi(t, { config: { pins: { release, overrides: {} }, harnessModel: "gpt-6-astra", harnesses: { acme, "node-repl": nodeRepl } } });
+  const shown = await s.call("GET", "/v1/harnesses");
+  assert.equal(shown.status, 200, JSON.stringify(shown.body));
+  assert.deepEqual(shown.body.map((h: { id: string }) => h.id), [...harnessIds, "acme", "node-repl"]);
+  const byId = Object.fromEntries(shown.body.map((h: { id: string }) => [h.id, h]));
+  assert.deepEqual(byId["claude-code"], {
+    id: "claude-code", label: "Claude Code", worker: true, sessionEnv: "CLAUDE_CODE_SESSION_ID",
+    conversation: { store: { path: ".claude", env: "CLAUDE_CONFIG_DIR" }, files: [{ path: "projects/*/{id}.jsonl", snapshot: "lines" }] },
+  });
+  assert.deepEqual(byId["pi"], { id: "pi", label: "pi", worker: false, sessionEnv: "PI_SESSION_ID", conversation: null });
+  assert.deepEqual(byId["shell"], { id: "shell", label: "Shell", worker: false, sessionEnv: null, conversation: null });
+  assert.deepEqual(byId["acme"], { id: "acme", label: "Acme", worker: true, sessionEnv: "ACME_SESSION_ID", conversation });
+  assert.deepEqual(byId["node-repl"], { id: "node-repl", label: "Node REPL", worker: false, sessionEnv: null, conversation: null });
+  assert.deepEqual((await s.call("GET", "/v1/config")).body.harnesses.filter((h: { conversation: unknown }) => h.conversation !== null).map((h: { id: string }) => h.id), ["claude-code", "acme"], "config shows which harnesses carry a conversation");
+});

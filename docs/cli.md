@@ -184,6 +184,7 @@ With `--json`, a command prints one JSON value on stdout, pretty-printed. The va
 | `node show <name>` | The same as `node <name>` | `NodeHealth` |
 | `doctor` | `GET /v1/doctor` | `DoctorReport`, as [Doctor](#doctor) describes. It exits 1 with its report on stdout when a check failed |
 | `config show [--project P]` | `GET /v1/config`, or `GET /v1/config?project=P`, which layers that project's seats over control.json's. An unknown project answers 404 and exit code 4 | `ConfigView` |
+| none: a client reads it to learn what each harness is | `GET /v1/harnesses`, which every caller `GET /v1/config` answers may call | `HarnessView[]`, the built-ins' and control.json's in one list |
 | none: the dashboard's Cluster page reads it | `GET /v1/nodes/<name>/metrics?from=<ms>[&to=<ms>]` | `NodeMetrics` |
 | `usage [--since today\|7d\|30d\|all\|DATE] [--project P] [--by owner\|model\|project\|kind\|role\|day]` | `GET /v1/usage?since=<since>[&project=P][&by=B]`, with `since=7d` unless `--since` is given | `UsageReport`. Only a shared install offers `owner`, a total for each person whose threads made the calls, and lists it first. A solo install refuses `--by owner` with 400, as any other unknown breakdown |
 | `usage backfill [--dry-run \| --stop]` | `POST /v1/usage/backfill`, or `GET` with `--dry-run`, or `DELETE` with `--stop` | `UsageBackfill`, or `{ backfill: UsageBackfill, plan: BackfillPlanRow[] }` with `--dry-run` |
@@ -249,7 +250,7 @@ interface SetupStored {
 }
 ```
 
-`ConfigView`, which `config show` prints with `--json`. Each role's seat is the one a start that names no builder resolves, so a start with `--claude` picks its reviewer by the other-family rule against a Claude builder. The pins are those of images/pylon/pins.json with control.json's `imagePins` over them. The built-in harnesses show `default`, and those control.json's `harnesses` adds show `control.json`:
+`ConfigView`, which `config show` prints with `--json`. Each role's seat is the one a start that names no builder resolves, so a start with `--claude` picks its reviewer by the other-family rule against a Claude builder. The pins are those of images/pylon/pins.json with control.json's `imagePins` over them. The built-in harnesses show `default`, and those control.json's `harnesses` adds show `control.json`. A harness's `conversation` says where a handoff finds the files of its conversation, which the text prints as the store under the home, the variable that moves the store in parentheses, and the files' paths under it. Only Claude Code's built-in definition has one:
 
 <!-- types: src/contract/config.ts ConfigSource ConfigSeat ConfigPin ConfigHarness ConfigView -->
 ```ts
@@ -265,9 +266,34 @@ type ConfigSource = Exclude<SeatSource, "start">;
 interface ConfigSeat { role: Role; agent: Agent | null; model: string | null; effort: Effort | null; rule: "other-family" | null; source: ConfigSource }
 /** A pin an image build installs at, from images/pylon/pins.json, or control.json's imagePins over it. */
 interface ConfigPin { name: string; value: string; source: ConfigSource }
-interface ConfigHarness { id: string; label: string; source: ConfigSource }
+/** A harness and where its definition came from. `conversation` is null for one whose conversation no handoff can carry. */
+interface ConfigHarness { id: string; label: string; source: ConfigSource; conversation: HarnessConversation | null }
 /** What `GET /v1/config` answers: names, values and where each came from, never a secret or a file's content. */
 interface ConfigView { project: string | null; roles: readonly ConfigSeat[]; pins: readonly ConfigPin[]; harnesses: readonly ConfigHarness[] }
+```
+
+`HarnessView`, what `GET /v1/harnesses` answers for each definition. `worker` is whether it can be a thread's worker. `sessionEnv` is the variable its agent sets in the commands it runs, which holds that session's ID, and every built-in but the shell names one. Each file of a `conversation` is a path under its store, where `{id}` is the session's ID and `*` is one path segment:
+
+<!-- types: src/contract/config.ts HarnessView src/protocol/harnesses.ts HarnessConversation ConversationFile -->
+```ts
+// src/contract/config.ts
+/**
+ * A harness's definition as `GET /v1/harnesses` answers it: whether it can be a thread's worker, the variable that names
+ * its session in the commands its agent runs, and where its conversation's files are. A null is a field it lacks.
+ */
+interface HarnessView { id: string; label: string; worker: boolean; sessionEnv: string | null; conversation: HarnessConversation | null }
+// src/protocol/harnesses.ts
+interface HarnessConversation {
+  /** The folder under the home that holds its files, and the variable that moves that folder on a person's machine when it has one. */
+  store: { path: string; env?: string };
+  /**
+   * The session's files, as paths under the store. `{id}` is the session's ID and `*` is one path segment.
+   * Each lands at the same path under the store in the pylon.
+   */
+  files: readonly [ConversationFile, ...ConversationFile[]];
+}
+/** `lines` is carried up to its last line break. `sqlite` is carried as a backup taken through SQLite. */
+interface ConversationFile { path: string; snapshot: "lines" | "sqlite" }
 ```
 
 These commands need more explanation:
