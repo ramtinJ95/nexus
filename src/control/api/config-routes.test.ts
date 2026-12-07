@@ -70,5 +70,5 @@ test("GET /v1/harnesses answers every definition, built-in and control.json's, w
   assert.deepEqual(byId["shell"], { id: "shell", label: "Shell", worker: false, sessionEnv: null, markEnv: null, conversation: null });
   assert.deepEqual(byId["acme"], { id: "acme", label: "Acme", worker: true, sessionEnv: "ACME_SESSION_ID", markEnv: "ACME_AGENT", conversation });
   assert.deepEqual(byId["node-repl"], { id: "node-repl", label: "Node REPL", worker: false, sessionEnv: null, markEnv: null, conversation: null });
-  assert.deepEqual((await s.call("GET", "/v1/config")).body.harnesses.filter((h: { conversation: unknown }) => h.conversation !== null).map((h: { id: string }) => h.id), ["claude-code", "acme"], "config shows which harnesses carry a conversation");
+  assert.deepEqual((await s.call("GET", "/v1/config")).body.harnesses.filter((h: { conversation: unknown }) => h.conversation !== null).map((h: { id: string }) => h.id), ["claude-code", "codex", "acme"], "config shows which harnesses carry a conversation");
 });
