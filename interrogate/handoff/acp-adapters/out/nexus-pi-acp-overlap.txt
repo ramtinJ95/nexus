@@ -1,0 +1,12 @@
+   9682ms update tool_call {"toolCallId":"call_a1417c94246e41e28868a3b38e3b7132|fc_01c97c457c06edf6016b169b24c6ac87d29f957a9ef9691e46","title":"sleep 15.4; echo alpha","kind":"execute","status":"in_progress"}
+  25092ms update tool_call_update {"toolCallId":"call_a1417c94246e41e28868a3b38e3b7132|fc_01c97c457c06edf6016b169b24c6ac87d29f957a9ef9691e46","status":"completed"}
+  26568ms update agent_message_chunk {"content":{"type":"text","text":"It"}}
+  26568ms update agent_message_chunk {"content":{"type":"text","text":" printed"}}
+  26568ms update agent_message_chunk {"content":{"type":"text","text":" `"}}
+  26568ms update agent_message_chunk {"content":{"type":"text","text":"alpha"}}
+  26568ms update agent_message_chunk {"content":{"type":"text","text":"`."}}
+  26657ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":2274,"outputTokens":38,"cachedReadTokens":0,"cachedWriteTokens":0,"totalTokens":2312}},"firstChunkMs":26130,"reply":"It printed `alpha`.","tools":[["sleep 15.4; echo alpha","new:in_progress>completed"]]}
+  27991ms update agent_message_chunk {"content":{"type":"text","text":"beta"}}
+  28078ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":152,"outputTokens":5,"cachedReadTokens":1024,"cachedWriteTokens":0,"totalTokens":1181}},"firstChunkMs":12826,"reply":"It printed `alpha`.beta","tools":[[null,"completed"]]}
+overlap: processes left behind: []
+exit 0

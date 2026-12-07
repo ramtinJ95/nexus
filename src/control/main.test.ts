@@ -50,7 +50,8 @@ test("a config's roles seat the install's reviewers, and a seat the review loop 
   assert.throws(() => parseConfig(JSON.stringify({ ...rest, roles: { secondReviewer: { agent: "nexus" } } })), /roles/);
   assert.deepEqual(parseConfig(JSON.stringify({ ...rest, roles: { builder: { agent: "claude-code", effort: "max" } } })).roles, { builder: { agent: "claude-code", effort: "max" } }, "the builder seat is control.json's");
   assert.throws(() => parseConfig(JSON.stringify({ ...rest, roles: { builder: { agent: "nosuch" } } })), /roles.builder: no harness is named "nosuch"/);
-  assert.throws(() => parseConfig(JSON.stringify({ ...rest, roles: { reviewer: { agent: "pi", model: "x" } } })), /roles.reviewer: a pi session cannot be a worker/);
+  assert.deepEqual(parseConfig(JSON.stringify({ ...rest, roles: { reviewer: { agent: "pi", model: "openai/gpt-6.1-sol" } } })).roles, { reviewer: { agent: "pi", model: "openai/gpt-6.1-sol" } }, "pi is a worker, so a reviewer seat can name it");
+  assert.throws(() => parseConfig(JSON.stringify({ ...rest, roles: { reviewer: { agent: "shell", model: "x" } } })), /roles.reviewer: a shell session cannot be a worker/);
   const { callers: _, deployers: __, ...shared } = { ...rest, people: { "alice@example.com": "admin" } };
   assert.deepEqual(parseConfig(JSON.stringify({ ...shared, roles })).roles, roles);
   assert.throws(() => parseConfig(JSON.stringify({ ...shared, roles: { secondReviewer: { agent: "claude-code" } } })), /a shared install runs one reviewer/);
