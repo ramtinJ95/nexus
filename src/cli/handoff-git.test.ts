@@ -363,11 +363,13 @@ test("a Pi session the seed copies loads in Pi's adapter, which never saw it, on
     assert.deepEqual(listed.map((s: { cwd: string }) => s.cwd), [recorded], "the adapter lists a file it never saw, with the folder Pi recorded");
     const refused = await bare("session/load", { sessionId: id, cwd: pylon.repo, mcpServers: [] });
     assert.match(refused.error?.message ?? "", new RegExp(`^pi exited with 1: Stored session working directory does not exist: ${recorded}$`), "a plain copy, with nothing at that folder, is refused");
+    await rm(copied);
 
     const handoff: WorkerHandoff = { ...claude, conversation: { harness: "pi", session: id, files: [{ path: file }] }, session: id };
     assert.deepEqual(placesOf(handoff, withBuiltIns()), [`.pi/${file}`]);
     const applied = await apply(pylon.root, handoff, state.branch, [conversation.length], [conversation, pack]);
     assert.equal(applied.code, 0, applied.output);
+    assert.deepEqual(await readFile(copied), conversation, "the seed puts the file at its path under Pi's store");
     assert.ok(existsSync(recorded), "the seed makes the folder the session started in resolve");
 
     const seeded = piAdapter(t, pylon.root, bin);
