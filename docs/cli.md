@@ -273,16 +273,17 @@ interface ConfigHarness { id: string; label: string; source: ConfigSource; conve
 interface ConfigView { project: string | null; roles: readonly ConfigSeat[]; pins: readonly ConfigPin[]; harnesses: readonly ConfigHarness[] }
 ```
 
-`HarnessView`, what `GET /v1/harnesses` answers for each definition. `worker` is whether it can be a thread's worker. `sessionEnv` is the variable its agent sets in the commands it runs, which holds that session's ID, and every built-in but the shell names one. Each file of a `conversation` is a path under its store, where `{id}` is the session's ID and `*` is one path segment:
+`HarnessView`, what `GET /v1/harnesses` answers for each definition. `worker` is whether it can be a thread's worker. `sessionEnv` is the variable its agent sets in the commands it runs, which holds that session's ID, and every built-in but the shell names one. `markEnv` is a variable its agent sets in every command it runs, whether or not it names its session there, which every built-in but the shell names too. Each file of a `conversation` is a path under its store, where `{id}` is the session's ID and `*` is one path segment:
 
 <!-- types: src/contract/config.ts HarnessView src/protocol/harnesses.ts HarnessConversation ConversationFile -->
 ```ts
 // src/contract/config.ts
 /**
  * A harness's definition as `GET /v1/harnesses` answers it: whether it can be a thread's worker, the variable that names
- * its session in the commands its agent runs, and where its conversation's files are. A null is a field it lacks.
+ * its session in the commands its agent runs, the one that marks every command its agent runs, and where its
+ * conversation's files are. A null is a field it lacks.
  */
-interface HarnessView { id: string; label: string; worker: boolean; sessionEnv: string | null; conversation: HarnessConversation | null }
+interface HarnessView { id: string; label: string; worker: boolean; sessionEnv: string | null; markEnv: string | null; conversation: HarnessConversation | null }
 // src/protocol/harnesses.ts
 interface HarnessConversation {
   /** The folder under the home that holds its files, and the variable that moves that folder on a person's machine when it has one. */
@@ -1822,6 +1823,7 @@ The command finds the session from the harness definitions `GET /v1/harnesses` s
 1. `--harness H` names the agent. `--session ID` names the session, and without it H's variable does.
 2. Without `--harness`, the one definition whose variable is set names the agent and the session, and `--session ID` names another session of that agent.
 3. When more than one is set, as for Pi started from Claude Code's Bash tool, which inherits `CLAUDE_CODE_SESSION_ID`, the command refuses, lists them, and names `--harness`. When none is set, it refuses and names `--harness` and `--session`.
+4. An agent can run a command without naming its session there, so a variable set is not proof of which agent runs the command. Each definition's `markEnv` names a variable its agent sets in every command it runs: `CLAUDECODE` for Claude Code, `PI_CODING_AGENT` for Pi, `CODEX_CI` for Codex and `ANTIGRAVITY_AGENT` for Antigravity. When an agent's mark is set and its own session variable is not, the command refuses and starts nothing, and another agent's variable set there is not taken for its session. Pi sets `PI_SESSION_ID` only in commands of its built-in `bash` tool, so a command that another of its tools runs, such as `exec_command` of the package `@howaboua/pi-codex-conversion`, inside a Claude Code session sees `CLAUDE_CODE_SESSION_ID` and `PI_CODING_AGENT` and no `PI_SESSION_ID`. The refusal names the agent and says it did not name its session to this command. Then type `nexus handoff --harness pi --session ID`, with the ID of the Pi session to move, or `nexus handoff --agent A --message M` to move the checkout alone. `--harness` without `--session`, or `--session` without `--harness`, does not settle it, since either would take a variable the command inherited.
 
 An agent whose definition names no variable, run inside one that does, looks like that one, and the command cannot tell them apart. A session found whose harness's definition names no `conversation`, as Pi's, Codex's and Antigravity's do not yet, is refused, and the refusal names `--agent A --message M`.
 

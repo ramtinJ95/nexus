@@ -28,6 +28,12 @@ export interface HarnessSession {
   prompt: boolean;
   /** The variable its agent sets in the commands it runs, which holds the ID of the session that runs them. */
   sessionEnv?: string;
+  /**
+   * A variable its agent sets in every command it runs, also one it names no session to, as pi's tools other than bash
+   * name none. A command that sees it and not `sessionEnv` runs in this agent, or in one it started, so another agent's
+   * `sessionEnv` there is not this agent's session.
+   */
+  markEnv?: string;
 }
 
 /** A file of the person's home, or a folder whose `.md` files are, that `nexus setup sync` reads for a harness. */
@@ -112,6 +118,7 @@ export const harnesses = {
       oneTerminal: true,
       prompt: true,
       sessionEnv: "CLAUDE_CODE_SESSION_ID",
+      markEnv: "CLAUDECODE",
     },
     setup: {
       files: [
@@ -130,7 +137,7 @@ export const harnesses = {
   pi: {
     label: "pi", menu: { text: "New pi", place: 1 }, activity: "herdr",
     signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt" },
-    session: { command: "pi", flags: [], sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false, prompt: false, sessionEnv: "PI_SESSION_ID" },
+    session: { command: "pi", flags: [], sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false, prompt: false, sessionEnv: "PI_SESSION_ID", markEnv: "PI_CODING_AGENT" },
     setup: { files: [] },
     shared: false,
     install: { kind: "npm", package: "@earendil-works/pi-coding-agent", pin: "pi" },
@@ -150,6 +157,7 @@ export const harnesses = {
       oneTerminal: true,
       prompt: false,
       sessionEnv: "CODEX_THREAD_ID",
+      markEnv: "CODEX_CI",
     },
     setup: { files: [{ path: ".codex/config.toml", what: "Codex's config" }, { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" }] },
     shared: true,
@@ -165,7 +173,7 @@ export const harnesses = {
   antigravity: {
     label: "Antigravity", menu: { text: "New Antigravity", place: 4 }, activity: "herdr",
     signIn: { grants: [antigravityTokenGrant], held: true },
-    session: { command: "antigravity", flags: [], oneTerminal: false, prompt: false, sessionEnv: "ANTIGRAVITY_CONVERSATION_ID" },
+    session: { command: "antigravity", flags: [], oneTerminal: false, prompt: false, sessionEnv: "ANTIGRAVITY_CONVERSATION_ID", markEnv: "ANTIGRAVITY_AGENT" },
     setup: { files: [{ path: ".gemini/antigravity-cli/cache/onboarding.json", what: "Antigravity's answers to its first-run screens" }] },
     shared: false,
     install: {

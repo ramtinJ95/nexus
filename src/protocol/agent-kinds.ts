@@ -57,6 +57,7 @@ const definitionSchema = z.strictObject({
     oneTerminal: z.boolean().default(false),
     prompt: z.literal(false, { error: "only a built-in takes a first prompt, as its receipt needs hooks, which are code" }).default(false),
     sessionEnv: envName.exactOptional(),
+    markEnv: envName.refine((name) => name !== "AI_AGENT", "AI_AGENT cannot mark one agent: Claude Code and pi each set it to their own name, and Codex passes on the value of the agent that started it. Name a variable only this agent sets, as pi's PI_CODING_AGENT").exactOptional(),
   }, { error: "expected a session with the command it runs, as one with none would be the built-in shell" }),
   setup: z.strictObject({ files: z.tuple([], { error: "nexus setup sync runs on the person's machine, which never reads control.json, so a definition here syncs no files" }) }).default({ files: [] }),
   worker: z.strictObject({
@@ -85,6 +86,7 @@ const definitionSchema = z.strictObject({
     z.strictObject({ kind: z.literal("none") }),
   ], { error: "expected install.kind npm, archive or none. A recipe is a step of the repository's Dockerfile, so only a built-in has one" }),
 }).superRefine(({ conversation, worker, session }, ctx) => {
+  if (session.markEnv !== undefined && session.markEnv === session.sessionEnv) ctx.addIssue({ code: "custom", path: ["session", "markEnv"], message: "expected a variable other than session.sessionEnv. The mark says this agent runs a command that does not name its session, so it is a variable the agent sets in every command it runs, as pi's PI_CODING_AGENT" });
   if (conversation === undefined) return;
   if (worker === undefined) ctx.addIssue({ code: "custom", path: ["conversation"], message: "a conversation is carried for a thread's worker to continue, so a definition with one names a worker too" });
   if (session.sessionEnv === undefined) ctx.addIssue({ code: "custom", path: ["session", "sessionEnv"], message: "a definition with a conversation names session.sessionEnv, the variable that holds the session's ID in the commands its agent runs, so a handoff knows which conversation to carry" });
@@ -93,6 +95,16 @@ const definitionSchema = z.strictObject({
 /** control.json's `harnesses`, each by its ID, which no built-in has. */
 export const harnessDefinitionsSchema = z.record(harnessIdSchema, definitionSchema).superRefine((added, ctx) => {
   for (const id of Object.keys(added)) if (Object.hasOwn(harnesses, id)) ctx.addIssue({ code: "custom", path: [id], message: `${id} is a built-in harness, which control.json cannot define again` });
+  // A mark that another agent's variable shares says nothing of which agent runs a command.
+  const all = Object.entries<HarnessDefinition>({ ...harnesses, ...added });
+  for (const [id, { session }] of Object.entries(added)) {
+    const mark = session?.markEnv;
+    if (mark === undefined) continue;
+    for (const [other, { session: theirs }] of all) {
+      const field = other === id ? undefined : theirs?.markEnv === mark ? "markEnv" : theirs?.sessionEnv === mark ? "sessionEnv" : undefined;
+      if (field !== undefined) ctx.addIssue({ code: "custom", path: [id, "session", "markEnv"], message: `${mark} is ${other}'s session.${field} too, so a command that sees it cannot tell ${id} from ${other}. Name a variable only this agent sets` });
+    }
+  }
   // A seat's agent and a start's agent take these two words, so no harness can be named either.
   for (const id of ["nexus", "default"]) if (Object.hasOwn(added, id)) ctx.addIssue({ code: "custom", path: [id], message: `${id} names the Nexus agent or the builder seat's agent wherever an agent is named, so no harness can be named ${id}` });
 });
