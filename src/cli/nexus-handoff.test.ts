@@ -28,6 +28,7 @@ import { tempDir, until } from "../test-support/kit.ts";
 import { bootingProbe } from "../test-support/loop-kit.ts";
 import { polled } from "../test-support/service-kit.ts";
 import { carried, sessionOf } from "./handoff-session.ts";
+import { UsageError } from "./transport.ts";
 
 const laptopSession = "0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11";
 /** The conversation the laptop's session had: the first thirty lines of a real Claude Code transcript. */
@@ -278,6 +279,11 @@ test("a handoff is refused before anything starts when no session or several are
   const nested = await h.handoff([], { CLAUDE_CODE_SESSION_ID: laptopSession, PI_SESSION_ID: "019a0000-0000-7000-8000-000000000001" });
   assert.equal(nested.code, 64, nested.stderr);
   assert.match(nested.stderr, /this runs inside 2 agent sessions at once, as when one agent is started from inside another, which inherits its variable: CLAUDE_CODE_SESSION_ID names a Claude Code session, and PI_SESSION_ID names a pi session\. Nothing moved\. Name the agent whose conversation moves with --harness, as --harness claude-code/);
+  // Pi's exec_command tool, from @howaboua/pi-codex-conversion, run from Claude Code's Bash tool: Pi marks the command
+  // and gives it no PI_SESSION_ID, so Claude Code's variable stands alone.
+  const unnamed = await h.handoff([], { CLAUDE_CODE_SESSION_ID: laptopSession, CLAUDECODE: "1", AI_AGENT: "pi", PI_CODING_AGENT: "true" });
+  assert.equal(unnamed.code, 64, unnamed.stderr);
+  assert.match(unnamed.stderr, /PI_CODING_AGENT says pi runs this command, or started the agent that does, and pi did not name its session to this command, since PI_SESSION_ID is not set\. CLAUDE_CODE_SESSION_ID names a Claude Code session, not a pi session, so it is not taken\. Nothing moved\. Name the session with --harness pi --session ID, or move this checkout alone with --agent A --message M/);
   const fromCodex = await h.handoff([], { CODEX_THREAD_ID: "019a0000-0000-7000-8000-000000000000" });
   assert.equal(fromCodex.code, 64, fromCodex.stderr);
   assert.match(fromCodex.stderr, /this is a Codex session, and its conversation cannot be handed off, since codex's definition says where none of its files are\. --agent A --message M moves this checkout alone to a new worker of agent A, which starts on M/);
@@ -336,8 +342,39 @@ test("a handoff with --agent moves the checkout alone, and its worker starts fre
 
 /** The built-ins and `notes` as the CLI reads them, each a `HarnessView`. */
 const known: readonly HarnessView[] = Object.entries(withBuiltIns({ notes: notesHarness })).map(([id, d]) => ({
-  id, label: d.label, worker: d.worker !== undefined, sessionEnv: d.session?.sessionEnv ?? null, conversation: d.conversation ?? null,
+  id, label: d.label, worker: d.worker !== undefined, sessionEnv: d.session?.sessionEnv ?? null, markEnv: d.session?.markEnv ?? null, conversation: d.conversation ?? null,
 }));
+
+test("a command an agent marks without naming its session is refused, and another agent's session variable is not taken for that agent's", async (t) => {
+  const home = await tempDir("nexus-handoff-marks-", t);
+  const transcript = join(home, ".claude", "projects", claudeProjectSlug("/work/acme"), "older.jsonl");
+  await mkdir(join(transcript, ".."), { recursive: true });
+  await writeFile(transcript, '{"n":1}\n');
+  const found = async (env: Record<string, string>, named: { harness?: string; session?: string } = {}) => {
+    const { harness, id, by } = await sessionOf({ HOME: home, ...env }, known, { harness: named.harness, session: named.session });
+    return { harness: harness.id, id, by };
+  };
+  const refused = (env: Record<string, string>, message: RegExp) => assert.rejects(found(env), (err: unknown) => {
+    assert.ok(err instanceof UsageError, String(err));
+    assert.match(err.message, message);
+    return true;
+  });
+  // What a command of each agent saw in a pylon on 2026-12-07: Claude Code 2.1.337's Bash tool, and pi 1.5.0's default
+  // exec_command tool, which names no session, and its built-in bash tool, which does.
+  const claude = { CLAUDE_CODE_SESSION_ID: "older", CLAUDECODE: "1", AI_AGENT: "claude-code_2-1-337_agent" };
+  const piUnnamed = { AI_AGENT: "pi", PI_CODING_AGENT: "true" };
+  const piNamed = { ...piUnnamed, PI_SESSION_ID: "p-1" };
+
+  await refused({ ...claude, ...piUnnamed }, /^PI_CODING_AGENT says pi runs this command, or started the agent that does, and pi did not name its session to this command, since PI_SESSION_ID is not set\. CLAUDE_CODE_SESSION_ID names a Claude Code session, not a pi session, so it is not taken\. Nothing moved\. Name the session with --harness pi --session ID, or move this checkout alone with --agent A --message M$/);
+  await refused(piUnnamed, /^PI_CODING_AGENT says pi runs this command, .* since PI_SESSION_ID is not set\. Nothing moved\. Name the session with --harness pi --session ID/);
+  assert.deepEqual(await found(claude), { harness: "claude-code", id: "older", by: "CLAUDE_CODE_SESSION_ID" });
+  await refused(piNamed, /^this is a pi session, and its conversation cannot be handed off/);
+  await refused({ ...claude, ...piNamed }, /^this runs inside 2 agent sessions at once, .*: CLAUDE_CODE_SESSION_ID names a Claude Code session, and PI_SESSION_ID names a pi session\. Nothing moved/);
+  assert.deepEqual(await found({ ...claude, ...piUnnamed }, { harness: "claude-code", session: "older" }), { harness: "claude-code", id: "older", by: "--session" });
+
+  await refused({ ...claude, NOTES_AGENT: "1" }, /^NOTES_AGENT says Notes runs this command, or started the agent that does, and Notes did not name its session to this command, since NOTES_SESSION is not set\. CLAUDE_CODE_SESSION_ID names a Claude Code session, not a Notes session, so it is not taken\. Nothing moved\. Name the session with --harness notes --session ID/);
+  await refused({ NOTES_SESSION: "n-1", NOTES_AGENT: "1" }, /^Notes session n-1, which NOTES_SESSION names, has no file/);
+});
 
 test("the session handed off is named by the one agent variable set, or by --harness and --session, and its files are found under its store", async (t) => {
   const home = await tempDir("nexus-handoff-home-", t);
