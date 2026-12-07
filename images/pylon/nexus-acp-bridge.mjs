@@ -128,7 +128,10 @@ async function serve(session, agent, model, load) {
    */
   let loading = null;
   let replayed = 0;
-  /** The text of consecutive `agent_message_chunk` updates, which become one `reply` entry. */
+  /**
+   * The text of consecutive `agent_message_chunk` updates. A turn's start and end flush it, so text inside a turn
+   * becomes its `reply` and text outside one, such as an agent's warning about its own config, an info `notice`.
+   */
   let reply = null;
   /** At most one prompt is in flight, since an agent answers a running prompt early when a second arrives. */
   let running = false;
@@ -146,7 +149,7 @@ async function serve(session, agent, model, load) {
     write({ id, method, params });
   });
   const flush = () => {
-    if (reply !== null) entry({ kind: "reply", at: Date.now(), text: cut(reply, limits.reply) });
+    if (reply !== null) entry(running ? { kind: "reply", at: Date.now(), text: cut(reply, limits.reply) } : { kind: "notice", at: Date.now(), tone: "info", text: cut(reply, limits.output) });
     reply = null;
   };
 
@@ -206,13 +209,14 @@ async function serve(session, agent, model, load) {
     if (message.id === loading) loading = null;
     if ("error" in message) {
       const why = isFields(message.error) && typeof message.error.message === "string" ? message.error.message : JSON.stringify(message.error);
-      call.reject(new Error(`the agent answered ${call.method} with an error: ${cut(why ?? "none given", limits.summary)}`));
+      call.reject(Object.assign(new Error(`the agent answered ${call.method} with an error: ${cut(why ?? "none given", limits.summary)}`), { answered: true }));
     } else {
       call.resolve(message.result);
     }
   });
 
   function prompt(text) {
+    flush();
     const at = Date.now();
     running = true;
     entry({ kind: "prompt", at, text: cut(text, limits.prompt), from: "person" });
@@ -288,6 +292,13 @@ async function serve(session, agent, model, load) {
       if (!models.includes(wanted)) throw new Error(`the agent offers no model ${wanted}. It offers ${models.join(", ")}`);
       // A loaded session comes back on the agent's default model, so the model is set after every load as after every new session.
       await call("session/set_model", { sessionId: agentSession, modelId: wanted });
+    } else {
+      // An agent can send text just after it opens a session, and the bridge would read it only after a prompt sent
+      // at once. The agent writes that text before it answers a later request, so one answered request keeps the text
+      // out of the first turn. Setting the model is that request when a model is wanted. Otherwise it is a method no
+      // agent knows, whose error answer serves as well. An agent that answers no unknown request fails the start when
+      // startMs runs out.
+      await call("_nexus/barrier", {}).catch((err) => { if (!err.answered) throw err; });
     }
     Object.assign(state, { agentSession, ...wanted === undefined ? {} : { model: wanted } });
     writeState(stateFile, state);
