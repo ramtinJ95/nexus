@@ -1,6 +1,6 @@
 # W0: Antigravity over ACP in a VM pylon
 
-This folder holds spike W0 of [the plug-and-play plan](../../docs/explorations/plug-and-play.md). The spike ran the official `agy acp` as `user` in a Nexus VM pylon on 2026-12-05 and recorded every ACP message. Nothing under `src/` changed.
+This folder holds spike W0 of [the plug-and-play plan](https://github.com/ramtinJ95/nexus/blob/5d4d63bf2685ddcda05e5599b1f34db2bd12f0b3/docs/explorations/plug-and-play.md). The spike ran the official `agy acp` as `user` in a Nexus VM pylon on 2026-12-05 and recorded every ACP message. Nothing under `src/` changed.
 
 The spike passes the plan's Live box:
 

@@ -1,5 +1,5 @@
 /**
- * W8 of docs/explorations/plug-and-play.md: renames each name on the wire and in the registry that says `claude` where
+ * W8 of the plug-and-play plan, https://github.com/ramtinJ95/nexus/blob/5d4d63bf2685ddcda05e5599b1f34db2bd12f0b3/docs/explorations/plug-and-play.md#w8-rename-claude-to-worker-on-the-wire-and-in-the-registry, renames each name on the wire and in the registry that says `claude` where
  * any worker fits. Run it from the repository's root with `node scripts/rename-claude-worker.ts`. It prints each rule's
  * count of replacements and changes nothing on a second run, since no replacement matches its own rule.
  *
