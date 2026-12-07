@@ -67,6 +67,20 @@ test("without a terminal, a command that runs against a control plane too old pr
   assert.deepEqual(old.asked, ["GET /v1/health", "GET /v1/release", "GET /v1/health"], "projects sends nothing past health");
 });
 
+test("config show reads a control plane from before harnesses carried a conversation, which lists none", async (t) => {
+  const { env } = await home(t);
+  const view = { project: null, roles: [], pins: [], harnesses: [{ id: "claude-code", label: "Claude Code", source: "default" }] };
+  const server = createServer((req, res) => {
+    req.resume();
+    const key = `${req.method} ${req.url}`;
+    const reply = key === "GET /v1/health" ? { commit: null, version: minControlVersion } : key === "GET /v1/config" ? view : undefined;
+    res.writeHead(reply === undefined ? 404 : 200, { "content-type": "application/json" }).end(JSON.stringify(reply ?? { error: `no route ${key}` }));
+  });
+  const shown = await inProcess(["config", "show"], { ...env, NEXUS_URL: `http://127.0.0.1:${await listening(t, server)}` });
+  assert.equal(shown.code, 0, shown.stderr);
+  assert.match(shown.stdout, /^ {2}claude-code +Claude Code +default *$/m);
+});
+
 test("a control plane newer than the CLI gets a terminal one line to pull the checkout and install again, and doctor and connect print both versions", async (t) => {
   const newer = "99.0.0";
   const ahead = await control(t, { commit: null, version: newer });

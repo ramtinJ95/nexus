@@ -1,7 +1,13 @@
 import { request, str, table, type Command } from "../kit.ts";
-import { configRoutes, type ConfigSeat, type ConfigView } from "../../contract/config.ts";
+import { configRoutes, type ConfigHarness, type ConfigSeat, type ConfigView } from "../../contract/config.ts";
 
 const seatSource = (s: ConfigSeat) => s.rule === null ? s.source : `${s.source}, ${s.rule} of the builder`;
+/**
+ * Where a handoff finds a harness's conversation: its store under the home, the variable that moves the store, and its
+ * files. Empty when none can move, as for every harness of a control plane from before the field, which omits it.
+ */
+const conversationText = ({ conversation: c }: ConfigHarness) =>
+  c === null || c === undefined ? "" : `~/${c.store.path}${c.store.env === undefined ? "" : ` ($${c.store.env})`}: ${c.files.map((f) => f.path).join(", ")}`;
 
 export function configText(view: ConfigView): string {
   return [
@@ -11,13 +17,13 @@ export function configText(view: ConfigView): string {
     "Pins",
     table(["  Pin", "Value", "Source"], view.pins.map((p) => [`  ${p.name}`, p.value, p.source])),
     "Harnesses",
-    table(["  Harness", "Label", "Source"], view.harnesses.map((h) => [`  ${h.id}`, h.label, h.source])),
+    table(["  Harness", "Label", "Source", "Conversation"], view.harnesses.map((h) => [`  ${h.id}`, h.label, h.source, conversationText(h)])),
   ].join("\n");
 }
 
 export const configCommands: Readonly<Record<string, Command>> = {
   "config show": {
-    help: ["  nexus config show [--project P]              the resolved roles, image pins and harnesses, and where each came from: the default, control.json or the project"],
+    help: ["  nexus config show [--project P]              the resolved roles, image pins and harnesses, and where each came from: the default, control.json or the project, and where a handoff finds each harness's conversation"],
     args: [0, 0],
     options: { project: { type: "string" } },
     async run(api, _args, values) {

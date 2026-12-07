@@ -26,6 +26,8 @@ export interface HarnessSession {
   oneTerminal: boolean;
   /** Whether a launch takes a first prompt. Its receipt needs the launcher's hooks. */
   prompt: boolean;
+  /** The variable its agent sets in the commands it runs, which holds the ID of the session that runs them. */
+  sessionEnv?: string;
 }
 
 /** A file of the person's home, or a folder whose `.md` files are, that `nexus setup sync` reads for a harness. */
@@ -73,7 +75,22 @@ export interface HarnessDefinition {
   worker?: WorkerDefinition;
   /** The family of models its agent runs, which a reviewer seat's other-family rule compares. One with none compares with nothing. */
   models?: { readonly family?: string };
+  /** How a conversation of this harness is found on a person's machine and carried into a pylon. Without one, a handoff moves the checkout only. */
+  conversation?: HarnessConversation;
 }
+
+export interface HarnessConversation {
+  /** The folder under the home that holds its files, and the variable that moves that folder on a person's machine when it has one. */
+  store: { path: string; env?: string };
+  /**
+   * The session's files, as paths under the store. `{id}` is the session's ID and `*` is one path segment.
+   * Each lands at the same path under the store in the pylon.
+   */
+  files: readonly [ConversationFile, ...ConversationFile[]];
+}
+
+/** `lines` is carried up to its last line break. `sqlite` is carried as a backup taken through SQLite. */
+export interface ConversationFile { path: string; snapshot: "lines" | "sqlite" }
 
 /** `terminal` types into the agent's Herdr Core terminal. `acp` runs `argv`, the agent's Agent Client Protocol server on stdio, through the pylon's bridge. */
 export type WorkerDefinition = { driver: "terminal" } | { driver: "acp"; argv: readonly [string, ...string[]] };
@@ -94,6 +111,7 @@ export const harnesses = {
       sessionLabel: claudeSessionLabel,
       oneTerminal: true,
       prompt: true,
+      sessionEnv: "CLAUDE_CODE_SESSION_ID",
     },
     setup: {
       files: [
@@ -107,11 +125,12 @@ export const harnesses = {
     install: { kind: "npm", package: "@anthropic-ai/claude-code", pin: "claudeCode" },
     worker: { driver: "terminal" },
     models: { family: "anthropic" },
+    conversation: { store: { path: ".claude", env: "CLAUDE_CONFIG_DIR" }, files: [{ path: "projects/*/{id}.jsonl", snapshot: "lines" }] },
   },
   pi: {
     label: "pi", menu: { text: "New pi", place: 1 }, activity: "herdr",
     signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt" },
-    session: { command: "pi", flags: [], sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false, prompt: false },
+    session: { command: "pi", flags: [], sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false, prompt: false, sessionEnv: "PI_SESSION_ID" },
     setup: { files: [] },
     shared: false,
     install: { kind: "npm", package: "@earendil-works/pi-coding-agent", pin: "pi" },
@@ -130,6 +149,7 @@ export const harnesses = {
       sessionLabel: "codex.session_id",
       oneTerminal: true,
       prompt: false,
+      sessionEnv: "CODEX_THREAD_ID",
     },
     setup: { files: [{ path: ".codex/config.toml", what: "Codex's config" }, { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" }] },
     shared: true,
@@ -140,7 +160,7 @@ export const harnesses = {
   antigravity: {
     label: "Antigravity", menu: { text: "New Antigravity", place: 4 }, activity: "herdr",
     signIn: { grants: [antigravityTokenGrant], held: true },
-    session: { command: "antigravity", flags: [], oneTerminal: false, prompt: false },
+    session: { command: "antigravity", flags: [], oneTerminal: false, prompt: false, sessionEnv: "ANTIGRAVITY_CONVERSATION_ID" },
     setup: { files: [{ path: ".gemini/antigravity-cli/cache/onboarding.json", what: "Antigravity's answers to its first-run screens" }] },
     shared: false,
     install: {

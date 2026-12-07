@@ -163,6 +163,30 @@ test("a spawn's boot carries control.json's harness definitions, and its pylon's
   assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "open-session", harness: "nope", title: "x" }), known), { message: 'command.harness: no harness is named "nope". The harnesses are claude-code, pi, codex, antigravity, shell, node-repl' });
 });
 
+test("control.json's definition takes a conversation only with a worker and a session variable, and only paths under its folder that name the session", () => {
+  const conversation = { store: { path: ".acme", env: "ACME_HOME" }, files: [{ path: "sessions/*/{id}.jsonl", snapshot: "lines" }, { path: "db/{id}.db", snapshot: "sqlite" }] } as const;
+  const acme = { label: "Acme", session: { command: "acme", sessionEnv: "ACME_SESSION_ID" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["acme", "acp"] }, conversation };
+  const parsed = harnessDefinitionsSchema.parse({ acme })["acme"]!;
+  assert.deepEqual([parsed.session?.sessionEnv, parsed.conversation], ["ACME_SESSION_ID", conversation]);
+  assert.deepEqual(harnessDefinitionsSchema.parse(JSON.parse(JSON.stringify({ acme: parsed }))), { acme: parsed }, "a definition with a conversation parses again as it parsed");
+
+  const refusals = (definition: object) => {
+    const result = harnessDefinitionsSchema.safeParse({ acme: definition });
+    return result.success ? [] : result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+  };
+  const files = (path: string) => ({ ...acme, conversation: { ...conversation, files: [{ path, snapshot: "lines" }] } });
+  const store = (path: string) => ({ ...acme, conversation: { ...conversation, store: { path } } });
+  const { worker: _, ...noWorker } = acme;
+  assert.deepEqual(refusals(noWorker), ["acme.conversation: a conversation is carried for a thread's worker to continue, so a definition with one names a worker too"]);
+  assert.deepEqual(refusals({ ...acme, session: { command: "acme" } }), ["acme.session.sessionEnv: a definition with a conversation names session.sessionEnv, the variable that holds the session's ID in the commands its agent runs, so a handoff knows which conversation to carry"]);
+  assert.deepEqual(refusals(files("/home/user/.acme/{id}.jsonl")), ["acme.conversation.files.0.path: expected a path under the store, not an absolute one"]);
+  assert.deepEqual(refusals(files("sessions/../../{id}.jsonl")), ["acme.conversation.files.0.path: expected a path that stays under the store, with no .. segment"]);
+  assert.deepEqual(refusals(files("sessions/*/latest.jsonl")), ["acme.conversation.files.0.path: expected {id} in the path, which the session's ID fills, so a handoff finds that session's file and no other"]);
+  assert.deepEqual(refusals(store("/etc")), ["acme.conversation.store.path: expected a path under the home, not an absolute one"]);
+  assert.deepEqual(refusals(store("../root/.acme")), ["acme.conversation.store.path: expected a path that stays under the home, with no .. segment"]);
+  assert.equal(refusals({ ...acme, conversation: { ...conversation, files: [] } }).length, 1, "a conversation names at least one file");
+});
+
 const commands: PylonCommand[] = [
   { kind: "exec", argv: ["git", "status"], cwd: "/home/user", timeoutMs: 60_000 },
   { kind: "exec", argv: ["true"], cwd: "/", timeoutMs: 1 },
