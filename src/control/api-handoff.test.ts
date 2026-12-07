@@ -208,6 +208,7 @@ test("a handoff of a harness without a function of its own keeps its session's I
   const id = (started.body as Thread).id;
   const worker = s.registry.threads.claudeWorker(id)!;
   assert.deepEqual([worker.harness, worker.state, worker.handoff!.session], ["notes", "seeding", "n-7"], "its files keep their names, so the session keeps its ID");
+  assert.match(worker.prompt, /\nYou may resume in the folder this session started in on laptop\. When that folder is outside \/work\/acme, the work is not in it here: it is in \/home\/user\/workspace\/repo\.\n/);
   const swapped = await s.call("POST", "/v1/threads", { ...rest, agent: "notes", message, requestId: "handoff:two", handoff: { ...handoff, conversation: { ...moved, files: [...moved.files].reverse() } } });
   assert.equal(swapped.status, 400);
   assert.match(swapped.body.error, /handoff: the files of notes session n-7 are log\/\*\/n-7\.jsonl, db\/n-7\.db under its store/);
@@ -220,7 +221,10 @@ test("a handoff of a harness without a function of its own keeps its session's I
   });
   const applied = await seed(s.port, id, [5, 3], Buffer.from("hello"));
   assert.equal(applied.exit, 0);
-  assert.deepEqual(ran[0]!.slice(4), ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", ".notes/log/2026/n-7.jsonl", "5", ".notes/db/n-7.db", "3"], "each place is under the store, which the script puts under its user's home");
+  assert.deepEqual(ran[0]!.slice(4), [
+    "/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", ".notes/log/2026/n-7.jsonl", "5", ".notes/db/n-7.db", "3",
+    "--", "node", "/usr/local/bin/nexus-acp-bridge.mjs", "recorded", "n-7", "--", "notes", "acp",
+  ], "each place is under the store, which the script puts under its user's home, and then the bridge's command that asks the agent where the session started");
   const seeded = s.registry.threads.claudeWorker(id)!;
   assert.deepEqual([seeded.state, seeded.handoff!.seeded], ["pending", null], "the reader of an ACP worker's log does not start after the files the seed wrote");
   assert.equal(s.registry.threads.claudeTranscript(id)!.cursor.offset, 0);
