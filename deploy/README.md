@@ -836,7 +836,19 @@ Claude Code denies a model its managed settings deny without an error, and runs 
 }
 ```
 
-A definition takes the fields of a built-in one in `src/protocol/harnesses.ts` that are data. `install` is `none` for a program the image already has, `npm` with a `version` and the tarball's `sha256`, or `archive` with an https `url`, its `sha256` and the `bin` inside it. `signIn` names the grants whose variables sign the agent in, and a `login` of `claude`, `chatgpt` or `antigravity` when one of those flows signs it in. `shared` defaults to false, which keeps the harness from people on a shared install. Nexus reads a terminal's harness from the name of the program in its foreground, so with `"command": "node"` a terminal that runs `node` can read as that harness. Give `command` a name that only the agent runs, not a general tool such as `node` or `python`. What is code stays a built-in's, so `nexus-control` refuses to start on a definition with a `recipe` or a `pin` install, an npm install with no digest, another `login`, `"prompt": true`, a `worker` or no `session`.
+A definition takes the fields of a built-in one in `src/protocol/harnesses.ts` that are data. `install` is `none` for a program the image already has, `npm` with a `version` and the tarball's `sha256`, or `archive` with an https `url`, its `sha256` and the `bin` inside it. `signIn` names the grants whose variables sign the agent in, and a `login` of `claude`, `chatgpt` or `antigravity` when one of those flows signs it in. `shared` defaults to false, which keeps the harness from people on a shared install. Nexus reads a terminal's harness from the name of the program in its foreground, so with `"command": "node"` a terminal that runs `node` can read as that harness. Give `command` a name that only the agent runs, not a general tool such as `node` or `python`. What is code stays a built-in's, so `nexus-control` refuses to start on a definition with a `recipe` or a `pin` install, an npm install with no digest, another `login`, `"prompt": true`, a `terminal` worker or no `session`.
+
+`session.sessionEnv` names the variable the agent sets in the commands it runs, which holds the ID of the session that runs them, as `CLAUDE_CODE_SESSION_ID` does for Claude Code. `conversation` says where a handoff finds that session's conversation on a person's machine: `store.path`, the folder under the home that holds it, `store.env`, the variable that moves that folder when the agent has one, and `files`, at least one path under the store with `{id}` where the session's ID goes, `*` for one path segment, and a `snapshot` of `lines`, for a file the agent appends lines to, or `sqlite`, for a SQLite database. A handed-off conversation continues in a thread's worker that finds its session by that variable, so `nexus-control` refuses to start on a `conversation` with no `worker` or no `session.sessionEnv`, and on a store or file path that is absolute or holds `..`, or a file path without `{id}`. `nexus config show` prints each harness's `conversation`:
+
+```json
+"acme": {
+  "label": "Acme",
+  "session": { "command": "acme", "sessionEnv": "ACME_SESSION_ID" },
+  "install": { "kind": "none" },
+  "worker": { "driver": "acp", "argv": ["acme", "acp"] },
+  "conversation": { "store": { "path": ".acme", "env": "ACME_HOME" }, "files": [{ "path": "sessions/*/{id}.jsonl", "snapshot": "lines" }] }
+}
+```
 
 The image installs each definition, so the image ID changes: restart `nexus-control`, then build and roll out the image. A thread's pylon runs the definitions set when the thread started, so `nexus session open <thread> --harness node-repl` works in a thread started after the restart. `nexus doctor`'s `harnesses` check warns while the current image is not the one this control plane's recipe builds with them, and lists the hosts each definition's sign-in adds to egress. A definition's hosts widen egress with no pull request, so no review holds them, and a shared install needs its own rule for who may add one before it uses `harnesses`.
 

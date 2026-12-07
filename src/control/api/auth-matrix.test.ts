@@ -64,7 +64,7 @@ const requests: readonly (readonly [string, string, unknown?])[] = [
   ["GET", "/v1/placement/nosuch"], ["POST", "/v1/placement/nosuch", {}],
   ["GET", "/v1/images"], ["POST", "/v1/images", { bogus: 1 }], ["GET", "/v1/images/current"],
   ["POST", "/v1/images/build", {}], ["POST", "/v1/images/rollout", { bogus: 1 }], ["POST", "/v1/images/rollback", {}],
-  ["GET", "/v1/doctor"], ["GET", "/v1/config"], ["GET", "/v1/checks"], ["GET", "/v1/checks/changes"], ["POST", "/v1/checks/seen", { bogus: 1 }],
+  ["GET", "/v1/doctor"], ["GET", "/v1/config"], ["GET", "/v1/harnesses"], ["GET", "/v1/checks"], ["GET", "/v1/checks/changes"], ["POST", "/v1/checks/seen", { bogus: 1 }],
   ["GET", "/v1/logins"], ["PUT", "/v1/logins/claude", { bogus: 1 }], ["DELETE", "/v1/logins/claude", {}], ["POST", "/v1/logins/claude", {}],
   ["PUT", "/v1/logins/chatgpt", { token: "x" }], ["POST", "/v1/logins/chatgpt/sign-in", {}], ["PUT", "/v1/logins/chatgpt/sign-in", { bogus: 1 }], ["GET", "/v1/logins/chatgpt/sign-in"],
   ["POST", "/v1/logins/github/sign-in", {}], ["PUT", "/v1/logins/github/sign-in", {}], ["GET", "/v1/logins/github/sign-in"],

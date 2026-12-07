@@ -119,6 +119,7 @@ deployer POST /v1/images/rollout -> 409 image builds are not configured
 deployer POST /v1/images/rollback -> 409 image builds are not configured
 deployer GET /v1/doctor -> 409 this control plane runs no doctor
 deployer GET /v1/config -> 200
+deployer GET /v1/harnesses -> 200
 deployer GET /v1/checks -> 200
 deployer GET /v1/checks/changes -> 200
 deployer POST /v1/checks/seen -> 400 ✖ Unrecognized key: "bogus"
@@ -289,6 +290,7 @@ person POST /v1/images/rollout -> 403 caller may not build, roll out or roll bac
 person POST /v1/images/rollback -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
 person GET /v1/doctor -> 409 this control plane runs no doctor
 person GET /v1/config -> 200
+person GET /v1/harnesses -> 200
 person GET /v1/checks -> 200
 person GET /v1/checks/changes -> 200
 person POST /v1/checks/seen -> 400 ✖ Unrecognized key: "bogus"
@@ -469,6 +471,7 @@ control-node POST /v1/images/rollout -> 403 caller may not build, roll out or ro
 control-node POST /v1/images/rollback -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons
 control-node GET /v1/doctor -> 409 this control plane runs no doctor
 control-node GET /v1/config -> 200
+control-node GET /v1/harnesses -> 200
 control-node GET /v1/checks -> 200
 control-node GET /v1/checks/changes -> 200
 control-node POST /v1/checks/seen -> 400 ✖ Unrecognized key: "bogus"
@@ -635,6 +638,7 @@ control-node-without-key POST /v1/images/rollout -> 403 caller may not build, ro
 control-node-without-key POST /v1/images/rollback -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons
 control-node-without-key GET /v1/doctor -> 409 this control plane runs no doctor
 control-node-without-key GET /v1/config -> 200
+control-node-without-key GET /v1/harnesses -> 200
 control-node-without-key GET /v1/checks -> 200
 control-node-without-key GET /v1/checks/changes -> 200
 control-node-without-key POST /v1/checks/seen -> 400 ✖ Unrecognized key: "bogus"
@@ -797,6 +801,7 @@ reporter POST /v1/images/rollout -> 403 caller is not a tailnet node this contro
 reporter POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows
 reporter GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows
 reporter GET /v1/config -> 403 caller is not a tailnet node this control plane allows
+reporter GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows
 reporter GET /v1/checks -> 403 caller is not a tailnet node this control plane allows
 reporter GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows
 reporter POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows
@@ -945,6 +950,7 @@ reporter-wrong-key POST /v1/images/rollout -> 403 caller is not a tailnet node t
 reporter-wrong-key POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key GET /v1/config -> 403 caller is not a tailnet node this control plane allows
+reporter-wrong-key GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key GET /v1/checks -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows
@@ -1093,6 +1099,7 @@ node-without-key POST /v1/images/rollout -> 403 caller is not a tailnet node thi
 node-without-key POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows
 node-without-key GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows
 node-without-key GET /v1/config -> 403 caller is not a tailnet node this control plane allows
+node-without-key GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows
 node-without-key GET /v1/checks -> 403 caller is not a tailnet node this control plane allows
 node-without-key GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows
 node-without-key POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows
@@ -1241,6 +1248,7 @@ stranger POST /v1/images/rollout -> 403 caller is not a tailnet node this contro
 stranger POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger GET /v1/config -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
+stranger GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger GET /v1/checks -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
@@ -1383,6 +1391,7 @@ unnamed POST /v1/images/rollout -> 403 caller is not a tailnet node this control
 unnamed POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows
 unnamed GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows
 unnamed GET /v1/config -> 403 caller is not a tailnet node this control plane allows
+unnamed GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows
 unnamed GET /v1/checks -> 403 caller is not a tailnet node this control plane allows
 unnamed GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows
 unnamed POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows

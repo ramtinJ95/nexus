@@ -1,10 +1,10 @@
 import type { ProjectId } from "../../ids.ts";
 import { HttpError } from "../http-error.ts";
-import { harnesses, harnessIds, withBuiltIns, type HarnessDefinitions } from "../../protocol/harnesses.ts";
+import { harnesses, withBuiltIns, type HarnessDefinition, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 import type { BuildPins, ImagePins } from "../../protocol/images.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
 import { defaultRoles, familyIn, layered, resolveRoles, type ResolvedSeat, type Role } from "../../protocol/roles.ts";
-import { configRoutes as routes, type ConfigPin, type ConfigSeat } from "../../contract/config.ts";
+import { configRoutes as routes, type ConfigPin, type ConfigSeat, type HarnessView } from "../../contract/config.ts";
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
 
@@ -17,9 +17,12 @@ export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEnt
   const pins: readonly ConfigPin[] = Object.entries({ ...release, ...overrides }).flatMap(([name, value]) =>
     value === undefined ? [] : [{ name, value, source: Object.hasOwn(overrides, name) ? "control.json" as const : "default" as const }]);
   const harnessRows = [
-    ...harnessIds.map((id) => ({ id, label: harnesses[id].label, source: "default" as const })),
-    ...Object.entries(facts.harnesses).map(([id, { label }]) => ({ id, label, source: "control.json" as const })),
+    ...Object.entries<HarnessDefinition>(harnesses).map(([id, { label, conversation }]) => ({ id, label, source: "default" as const, conversation: conversation ?? null })),
+    ...Object.entries(facts.harnesses).map(([id, { label, conversation }]) => ({ id, label, source: "control.json" as const, conversation: conversation ?? null })),
   ];
+  const definitions: readonly HarnessView[] = Object.entries(withBuiltIns(facts.harnesses)).map(([id, definition]) => ({
+    id, label: definition.label, worker: definition.worker !== undefined, sessionEnv: definition.session?.sessionEnv ?? null, conversation: definition.conversation ?? null,
+  }));
   return [
     on(routes.show, anyAllowed, (_, r) => {
       const id = r.query.get("project");
@@ -46,5 +49,6 @@ export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEnt
         harnesses: harnessRows,
       });
     }),
+    on(routes.harnesses, anyAllowed, () => ok(definitions)),
   ];
 }
