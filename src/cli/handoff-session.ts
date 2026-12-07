@@ -65,10 +65,17 @@ async function located(store: string, pattern: string, id: string): Promise<stri
  * variable names without it. With no `--harness`, the one definition whose variable is set names both. Several set, as
  * in an agent started from inside another, which inherits the outer one's variable, is a refusal, and so is none. So is
  * an agent whose mark is set and whose variable is not, which runs the command without naming its session, since a
- * variable set there then names another agent's.
+ * variable set there then names another agent's, also with `--harness` and no `--session`.
  */
 function sessionNamed(env: Io["env"], known: readonly HarnessView[], named: { harness: string | undefined; session: string | undefined }): { harness: HarnessView; id: string; by: string } {
   const agents = known.filter((h) => h.sessionEnv !== null);
+  const set = (variable: string | null) => variable !== null && valueOf(env, variable) !== undefined;
+  const unnamed = known.filter((h) => h.markEnv && set(h.markEnv) && !set(h.sessionEnv));
+  const unnamedRefusal = (taken: readonly HarnessView[]) => {
+    const marked = unnamed.map((h) => `${h.markEnv} says ${h.label} runs this command, or started the agent that does, and ${h.label} did not name its session to this command, ${h.sessionEnv === null ? "as its definition names no variable for it" : `since ${h.sessionEnv} is not set`}`);
+    const passed = taken.map((h) => `. ${h.sessionEnv} names a ${h.label} session, not a ${unnamed.map((u) => u.label).join(" or ")} session, so it is not taken`);
+    return new UsageError(`${marked.join(", and ")}${passed.join("")}. Nothing moved. Name the session with --harness ${unnamed[0]!.id} --session ID, or move this checkout alone with --agent A --message M`);
+  };
   if (named.harness !== undefined) {
     const harness = known.find((h) => h.id === named.harness);
     if (harness === undefined) throw new UsageError(`--harness ${named.harness} names no harness this control plane knows. The harnesses are ${known.map((h) => h.id).join(", ")}`);
@@ -78,18 +85,14 @@ function sessionNamed(env: Io["env"], known: readonly HarnessView[], named: { ha
       const unset = harness.sessionEnv === null ? `${harness.label}'s definition names no variable for its session` : `${harness.sessionEnv}, which ${harness.label} names its session in, is not set here`;
       throw new UsageError(`--harness ${harness.id} names the agent, and ${unset}. Name the session with --session ID`);
     }
+    if (named.session === undefined && unnamed.length > 0) throw unnamedRefusal([harness]);
     return { harness, id, by: named.session !== undefined ? "--session" : harness.sessionEnv! };
   }
   const running = agents.filter((h) => valueOf(env, h.sessionEnv!) !== undefined);
   if (running.length > 1) {
     throw new UsageError(`this runs inside ${running.length} agent sessions at once, as when one agent is started from inside another, which inherits its variable: ${running.map((h) => `${h.sessionEnv} names a ${h.label} session`).join(", and ")}. Nothing moved. Name the agent whose conversation moves with --harness, as --harness ${running[0]!.id}`);
   }
-  const unnamed = known.filter((h) => h.markEnv && valueOf(env, h.markEnv) !== undefined && !running.includes(h));
-  if (unnamed.length > 0) {
-    const marked = unnamed.map((h) => `${h.markEnv} says ${h.label} runs this command, or started the agent that does, and ${h.label} did not name its session to this command, ${h.sessionEnv === null ? "as its definition names no variable for it" : `since ${h.sessionEnv} is not set`}`);
-    const passed = running.map((h) => `. ${h.sessionEnv} names a ${h.label} session, not a ${unnamed.map((u) => u.label).join(" or ")} session, so it is not taken`);
-    throw new UsageError(`${marked.join(", and ")}${passed.join("")}. Nothing moved. Name the session with --harness ${unnamed[0]!.id} --session ID, or move this checkout alone with --agent A --message M`);
-  }
+  if (unnamed.length > 0) throw unnamedRefusal(running);
   if (running.length === 0) {
     throw new UsageError(`this runs in no agent session Nexus knows, since none of ${agents.map((h) => h.sessionEnv).join(", ")} is set. Name the session with --harness H --session ID, where H is one of ${agents.map((h) => h.id).join(", ")}, or move this checkout alone with --agent A --message M`);
   }

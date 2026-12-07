@@ -286,6 +286,9 @@ test("a handoff is refused before anything starts when no session or several are
   const unnamed = await h.handoff([], { CLAUDE_CODE_SESSION_ID: laptopSession, CLAUDECODE: "1", AI_AGENT: "pi", PI_CODING_AGENT: "true" });
   assert.equal(unnamed.code, 64, unnamed.stderr);
   assert.match(unnamed.stderr, /PI_CODING_AGENT says pi runs this command, or started the agent that does, and pi did not name its session to this command, since PI_SESSION_ID is not set\. CLAUDE_CODE_SESSION_ID names a Claude Code session, not a pi session, so it is not taken\. Nothing moved\. Name the session with --harness pi --session ID, or move this checkout alone with --agent A --message M/);
+  const named = await h.handoff(["--harness", "claude-code"], { CLAUDE_CODE_SESSION_ID: laptopSession, CLAUDECODE: "1", AI_AGENT: "pi", PI_CODING_AGENT: "true" });
+  assert.equal(named.code, 64, named.stderr);
+  assert.match(named.stderr, /PI_CODING_AGENT says pi runs this command, .* CLAUDE_CODE_SESSION_ID names a Claude Code session, not a pi session, so it is not taken\. Nothing moved\. Name the session with --harness pi --session ID/);
   const fromCodex = await h.handoff([], { CODEX_THREAD_ID: "019a0000-0000-7000-8000-000000000000" });
   assert.equal(fromCodex.code, 64, fromCodex.stderr);
   assert.match(fromCodex.stderr, /this is a Codex session, and its conversation cannot be handed off, since codex's definition says where none of its files are\. --agent A --message M moves this checkout alone to a new worker of agent A, which starts on M/);
@@ -356,7 +359,7 @@ test("a command an agent marks without naming its session is refused, and anothe
     const { harness, id, by } = await sessionOf({ HOME: home, ...env }, known, { harness: named.harness, session: named.session });
     return { harness: harness.id, id, by };
   };
-  const refused = (env: Record<string, string>, message: RegExp) => assert.rejects(found(env), (err: unknown) => {
+  const refused = (env: Record<string, string>, message: RegExp, named: { harness?: string; session?: string } = {}) => assert.rejects(found(env, named), (err: unknown) => {
     assert.ok(err instanceof UsageError, String(err));
     assert.match(err.message, message);
     return true;
@@ -373,6 +376,8 @@ test("a command an agent marks without naming its session is refused, and anothe
   await refused(piNamed, /^this is a pi session, and its conversation cannot be handed off/);
   await refused({ ...claude, ...piNamed }, /^this runs inside 2 agent sessions at once, .*: CLAUDE_CODE_SESSION_ID names a Claude Code session, and PI_SESSION_ID names a pi session\. Nothing moved/);
   assert.deepEqual(await found({ ...claude, ...piUnnamed }, { harness: "claude-code", session: "older" }), { harness: "claude-code", id: "older", by: "--session" });
+  await refused({ ...claude, ...piUnnamed }, /^PI_CODING_AGENT says pi runs this command, .* CLAUDE_CODE_SESSION_ID names a Claude Code session, not a pi session, so it is not taken\. Nothing moved/, { harness: "claude-code" });
+  assert.deepEqual(await found({ ...claude, ...piNamed }, { harness: "claude-code" }), { harness: "claude-code", id: "older", by: "CLAUDE_CODE_SESSION_ID" }, "with both named, --harness picks one as L3 says");
 
   await refused({ ...claude, NOTES_AGENT: "1" }, /^NOTES_AGENT says Notes runs this command, or started the agent that does, and Notes did not name its session to this command, since NOTES_SESSION is not set\. CLAUDE_CODE_SESSION_ID names a Claude Code session, not a Notes session, so it is not taken\. Nothing moved\. Name the session with --harness notes --session ID/);
   await refused({ NOTES_SESSION: "n-1", NOTES_AGENT: "1" }, /^Notes session n-1, which NOTES_SESSION names, has no file/);
