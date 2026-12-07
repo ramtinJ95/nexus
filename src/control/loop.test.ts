@@ -3253,7 +3253,7 @@ test("an ACP worker a handoff started launches once its seed is applied, and its
   await loop.wake(node);
   assert.deepEqual([registry.threads.claudeWorker(thread.id)!.state, commands], ["seeding", []], "no launch goes before the seed");
 
-  registry.threads.seedClaudeWorker(thread.id, null, { kind: "notice", at: 1, tone: "info", text: "continues" }, 1);
+  registry.threads.seedClaudeWorker(thread.id, null, null, { kind: "notice", at: 1, tone: "info", text: "continues" }, 1);
   await loop.wake(node);
   await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
   assert.deepEqual(commands, [{ kind: "send-worker", harness: "fake-acp", session: "s-laptop", text: "recall", requestId: "launch:s-laptop", load: "s-laptop" }]);

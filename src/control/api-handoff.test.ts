@@ -226,8 +226,8 @@ test("a handoff of a harness without a function of its own keeps its session's I
     "--", "node", "/usr/local/bin/nexus-acp-bridge.mjs", "recorded", "n-7", "--", "notes", "acp",
   ], "each place is under the store, which the script puts under its user's home, and then the bridge's command that asks the agent where the session started");
   const seeded = s.registry.threads.claudeWorker(id)!;
-  assert.deepEqual([seeded.state, seeded.handoff!.seeded], ["pending", null], "the reader of an ACP worker's log does not start after the files the seed wrote");
-  assert.equal(s.registry.threads.claudeTranscript(id)!.cursor.offset, 0);
+  assert.deepEqual([seeded.state, seeded.handoff!.seeded], ["pending", { offset: 5, skipping: false, before: hash }], "the handoff keeps where its first file ends");
+  assert.equal(s.registry.threads.claudeTranscript(id)!.cursor.offset, 0, "the reader of an ACP worker's log does not start after the files the seed wrote");
   assert.deepEqual(s.registry.threads.claudeEntries(id).map((e) => e.kind === "notice" ? e.text : e.kind), [
     "This thread continues a Notes session from laptop:/work/acme. Its earlier turns are in the session's own history and are not shown or counted here.",
   ]);

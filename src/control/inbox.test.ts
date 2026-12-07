@@ -113,7 +113,7 @@ test("a message that reaches a handed-off ACP worker names the session its seed 
     conversation: { harness: "fake-acp", session: "s-laptop", files: [{ path: "s-laptop.jsonl" }] }, session: "s-laptop", seeded: null,
   } satisfies WorkerHandoff;
   registry.threads.createThread(thread, testPylon(thread, { node, liveHash: "hash", boot: { harnesses } }), { claude: { prompt: "recall", harness: "fake-acp" as HarnessId, handoff } });
-  registry.threads.seedClaudeWorker(thread.id, null, { kind: "notice", at: 1, tone: "info", text: "continues" }, 1);
+  registry.threads.seedClaudeWorker(thread.id, null, null, { kind: "notice", at: 1, tone: "info", text: "continues" }, 1);
   claudeWorkerAt(registry, thread.id, "starting", { session: "s-laptop" });
   registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
   registry.threads.ingested(testObservation(node, { pylons: [runningPylon(thread.pylonId, { liveHash: "hash" as LiveHash })], longPrompts: true }), []);

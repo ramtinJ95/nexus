@@ -144,6 +144,7 @@ export const harnesses = {
     // Pi speaks no ACP, so Nexus's own adapter runs `pi --mode rpc` (interrogate/handoff/acp-adapters/README.md).
     worker: { driver: "acp", argv: ["node", `${helpersDir}/nexus-pi-acp.mjs`] },
     models: { family: "openai" },
+    conversation: { store: { path: ".pi" }, files: [{ path: "agent/sessions/*/*_{id}.jsonl", snapshot: "lines" }] },
   },
   // Its own sandbox is off, because the pylon is the sandbox.
   codex: {

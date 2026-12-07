@@ -176,16 +176,17 @@ export function seededBy(first: number, output: string): TranscriptCursor | null
 
 /**
  * Stores the seed the script's `output` says it applied, which ends the worker's wait, so its launch goes on the
- * node's next pass. Only a harness whose function placed its conversation has the transcript the control plane reads
- * start after it. `label` is the worker's harness's. Throws when the output is not the script's, or the worker no
- * longer waits for a seed.
+ * node's next pass. Only a harness whose function placed its conversation has the worker's transcript start after
+ * it, since an ACP worker's is its bridge's log. `label` is the worker's harness's. Throws when the output is not the
+ * script's, or the worker no longer waits for a seed.
  */
 export function recordSeed(registry: Pick<Registry, "threads" | "now">, thread: ThreadId, handoff: WorkerHandoff, files: readonly number[], output: string, label: string): void {
   const seeded = seededBy(files[0] ?? 0, output);
   if (seeded === null) throw new Error("the seed's script did not end with the line that says what it seeded");
-  const read = handoff.conversation !== undefined && placementOf(handoff.conversation.harness) !== undefined ? seeded : null;
+  const { conversation } = handoff;
+  const transcript = conversation !== undefined && placementOf(conversation.harness) !== undefined ? seeded : null;
   const at = registry.now();
-  if (!registry.threads.seedClaudeWorker(thread, read, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
+  if (!registry.threads.seedClaudeWorker(thread, conversation === undefined ? null : seeded, transcript, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
 }
 
 /** What the pipe's client is told when the script ran but the control plane could not record its seed. */

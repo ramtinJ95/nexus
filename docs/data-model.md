@@ -522,17 +522,19 @@ remains in event history; no automatic submission is retried.
 `seeded`, null until the seed is applied. Such a worker begins in the state `seeding`,
 before `pending`: its pylon boots and nothing launches in it, and the thread takes no
 message. The seed route's script writes the conversation's transcript in the pylon under
-`session`, and in one transaction the registry then stores where that transcript ends as
-`seeded`, replaces the thread's stored worker entries with one notice that says where the
-conversation continues from, sets `worker_transcripts` to that session and that offset, and
-moves the worker to `pending`. Its launch resumes `session` and tells the probe the history
+`session`, and in one transaction the registry then stores where the first file the seed
+wrote ends as `seeded`, replaces the thread's stored worker entries with one notice that says where the
+conversation continues from, sets `worker_transcripts` to that session, at that offset for
+Claude Code's transcript and at the start for an ACP worker's log, and moves the worker to
+`pending`. Its launch resumes `session` and tells the probe the history
 is imported, so a pylon without the transcript fails the launch instead of starting a new
 conversation. Both readers of the transcript start at `seeded`: the conversation's, from
 `worker_transcripts`, and the usage counter's, which reads the file from there whenever
 `usage_cursors` holds no later position for it, a whole read included. So the turns and
 model calls another machine made are neither this thread's entries nor its usage. A
 transcript replaced in the pylon, which no longer hashes to `seeded`, is read from its
-start, as any transcript is.
+start, as any transcript is. A Pi worker's usage counter reads Pi's session file the seed
+wrote from `seeded` the same way.
 
 `workers.turn_session` and `turn_at` hold the newest `session.turn-started`
 the thread recorded, from any of its sessions, with the stamp the pylon's hook sent
