@@ -22,7 +22,7 @@ export const handoffSchema = z.strictObject({
   git: z.strictObject({ head: objectId, index: objectId, worktree: objectId }),
   conversation: z.strictObject({
     harness: harnessIdSchema,
-    session: z.string().regex(sessionIdPattern, "expected a session ID: a letter or digit, then up to 63 letters, digits, - or _"),
+    session: z.string().regex(sessionIdPattern, "expected a session ID: a letter or digit, then up to 63 letters, digits or dashes"),
     files: z.tuple([z.strictObject({ path: z.string().max(4096) })], z.strictObject({ path: z.string().max(4096) })),
   }).optional(),
 }) satisfies z.ZodType<Handoff>;

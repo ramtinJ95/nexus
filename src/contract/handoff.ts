@@ -38,8 +38,8 @@ export const maxFileBytes = 1 << 30;
 /** The most one seed may send, files and pack together: what a pylon's default 10 GiB disk takes beside its checkout. */
 export const maxSeedBytes = 4 * 2 ** 30;
 
-/** A session's ID, which names a file of its conversation, so one with a slash or a dot would name a file elsewhere. */
-export const sessionIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** A session's ID, which names a file of its conversation, so one with a slash or a dot would name a file elsewhere. It is the worker's session ID too, so it is one `send-worker` takes. */
+export const sessionIdPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 
 /**
  * Whether each segment of a path is one a pattern of a definition's `conversation.files` takes for session `id`, one

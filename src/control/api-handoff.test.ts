@@ -88,7 +88,7 @@ test("a handoff start is refused, with nothing started, for what a pylon could n
     await refused({ ...start, handoff: { ...handoff, conversation: { ...conversation, files: [{ path }] } } }, /handoff: the files of claude-code session laptop-1 are projects\/\*\/laptop-1\.jsonl under its store, where \* is one folder or part of a name, and the start named /);
   }
   await refused({ ...start, handoff: { ...handoff, conversation: { ...conversation, files: [...conversation.files, { path: "projects/x/laptop-1.jsonl" }] } } }, /handoff: the files of claude-code session laptop-1 are/);
-  await refused({ ...start, handoff: { ...handoff, conversation: { ...conversation, session: "../x" } } }, /expected a session ID/);
+  for (const session of ["../x", "n_7"]) await refused({ ...start, handoff: { ...handoff, conversation: { ...conversation, session } } }, /expected a session ID/);
   // The seed gives git the branch and the object IDs, so none may read as an option or a path.
   await refused({ ...start, branch: "--upload-pack=evil" }, /handoff needs branch, the checkout's branch by its git name, and commit/);
   await refused({ ...start, branch: "a..b" }, /handoff needs branch/);
