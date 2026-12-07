@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { acpBridge, checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, type Handoff } from "../contract/handoff.ts";
-import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
+import { codexProvider, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
 import type { ThreadId } from "../ids.ts";
 import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
@@ -45,6 +45,61 @@ const placedByCode: Readonly<Record<HarnessId, (session: string) => readonly str
 const placementOf = (harness: HarnessId) => Object.hasOwn(placedByCode, harness) ? placedByCode[harness] : undefined;
 
 /**
+ * A program `node -e` runs on a Codex session's file as it lands, with the file's path, which points the two fields
+ * that name its model provider at the pylon's and changes no other byte. Codex refuses to resume a session under a
+ * provider other than the one it recorded, and a person's machine records `openai` (interrogate/handoff/codex.md). A
+ * file whose header is not one it knows, or that `codex exec` made, which codex-acp does not list, is refused: it prints
+ * why and exits 1.
+ */
+const codexProviderRewrite = String.raw`
+const fs = require("node:fs");
+const file = process.argv[1];
+const provider = ${JSON.stringify(codexProvider)};
+const bytes = fs.readFileSync(file);
+const refuse = (why) => { console.log(why); process.exit(1); };
+const parse = (start, end) => { try { return JSON.parse(bytes.subarray(start, end).toString()); } catch { return undefined; } };
+const edits = [];
+function retarget(start, end, key, old) {
+  const field = Buffer.from('"' + key + '":' + JSON.stringify(old));
+  const at = bytes.indexOf(field, start);
+  const again = at < 0 ? -1 : bytes.indexOf(field, at + 1);
+  if (at < 0 || at >= end || (again >= 0 && again < end)) refuse("its " + key + " is not written once on its line as " + field + ", so it cannot be pointed at this pylon's provider, " + provider);
+  edits.push([at + key.length + 3, at + field.length]);
+}
+const first = bytes.indexOf(10);
+const header = first < 0 ? undefined : parse(0, first);
+const meta = header?.type === "session_meta" ? header.payload : undefined;
+if (typeof meta?.model_provider !== "string") refuse("its first line is not the session_meta of a Codex session that names its model_provider, so it cannot be pointed at this pylon's provider, " + provider);
+if (meta.source === "exec") refuse("\x60codex exec\x60 made this session, and codex-acp, which runs a pylon's Codex, does not list such sessions, so it cannot resume there. A session of Codex's interactive terminal moves");
+retarget(0, first, "model_provider", meta.model_provider);
+const key = Buffer.from('"model_provider_id":');
+for (let at = bytes.indexOf(key, first); at >= 0;) {
+  const start = bytes.lastIndexOf(10, at) + 1;
+  const next = bytes.indexOf(10, at);
+  const end = next < 0 ? bytes.length : next;
+  const record = parse(start, end);
+  const settings = record?.type === "event_msg" && record.payload?.type === "thread_settings_applied" ? record.payload.thread_settings : undefined;
+  if (typeof settings?.model_provider_id === "string") retarget(start, end, "model_provider_id", settings.model_provider_id);
+  at = bytes.indexOf(key, end);
+}
+const out = fs.openSync(file, "w");
+const put = (part) => { for (let done = 0; done < part.length;) done += fs.writeSync(out, part, done); };
+let from = 0;
+for (const [start, end] of edits) {
+  put(bytes.subarray(from, start));
+  put(Buffer.from(JSON.stringify(provider)));
+  from = end;
+}
+put(bytes.subarray(from));
+fs.closeSync(out);
+`;
+
+/** The harnesses whose files a program of their own rewrites as each lands, before anything in the pylon changes, beside the ones placed by code. */
+const rewrittenByCode: Readonly<Record<HarnessId, string>> = { codex: codexProviderRewrite };
+const rewriteOf = ({ conversation }: WorkerHandoff) =>
+  conversation !== undefined && Object.hasOwn(rewrittenByCode, conversation.harness) ? rewrittenByCode[conversation.harness]! : "";
+
+/**
  * The session a handoff's worker launches, picked at its start: a new one for a handoff of the checkout alone and for a
  * conversation its harness's function places, and the session's own ID for one whose files keep their names.
  */
@@ -76,13 +131,15 @@ function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions):
 }
 
 /**
- * Applies a seed. $6 is how many bytes of each file's end the last line hashes, $7 the handoff folder, each pair of
- * arguments after it up to a `--` a file: its place, absolute or under $HOME, and its bytes, and the arguments after the
- * `--` the command recordedBy gives, if any. Its stdin is each file's bytes in turn, and then a git pack to its end.
- * Nothing in the pylon changes until all have come whole: the pack's objects are only added to the repository, and each
- * file waits beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3 on branch $2, the
- * working tree tree $5's with every untracked file that is not ignored removed, and the index tree $4's, the handoff
- * folder becomes a link to the checkout, and each file moves into its place. The link is made directly, and through
+ * Applies a seed. $6 is how many bytes of each file's end the last line hashes, $7 the handoff folder, $8 the program
+ * rewriteOf gives, or nothing, each pair of arguments after it up to a `--` a file: its place, absolute or under $HOME,
+ * and its bytes, and the arguments after the `--` the command recordedBy gives, if any. Its stdin is each file's bytes
+ * in turn, and then a git pack to its end. Each file, once whole, is rewritten by the program, and one it refuses fails
+ * the seed with exit 1 and what it printed. Nothing in the pylon changes until all have come whole and been rewritten:
+ * the pack's objects are only added to the repository, and each file waits beside its place. Then the checkout becomes
+ * the handed-off one: `HEAD` at commit $3 on branch $2, the working tree tree $5's with every untracked file that is not
+ * ignored removed, and the index tree $4's, the handoff folder becomes a link to the checkout, and each file moves into
+ * its place. The link is made directly, and through
  * `sudo -n` where that is refused: a pylon's user has `sudo`, and the local stack runs as root without one. A handoff
  * folder that is the checkout makes nothing, and one that is already something else, or that the user it runs as cannot
  * reach, fails the seed with exit 1, since the checkout changed. Then the command, once the files are in place, prints
@@ -93,8 +150,8 @@ function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions):
  */
 const applyScript = `exec 2>&1
 set -eu
-repo=$1 branch=$2 head=$3 index=$4 tree=$5 before=$6 from=$7
-shift 7
+repo=$1 branch=$2 head=$3 index=$4 tree=$5 before=$6 from=$7 rewrite=$8
+shift 8
 fail() { echo "nexus handoff: $1"; exit "\${2:-${badSeed}}"; }
 asRoot() { "$@" 2> /dev/null || sudo -n "$@"; }
 cd "$repo"
@@ -116,6 +173,7 @@ while [ "$n" -gt 0 ]; do
   (umask 077; head -c "$bytes" > "$file.seed")
   got=$(($(wc -c < "$file.seed")))
   [ "$got" -eq "$bytes" ] || fail "$file came as $got of $bytes bytes"
+  [ -z "$rewrite" ] || why=$(node -e "$rewrite" "$file.seed") || fail "$file cannot land here: $why" 1
   [ -n "$first" ] || first=$file firstBytes=$bytes
   set -- "$@" "$file" "$bytes"
   n=$((n - 1))
@@ -163,7 +221,7 @@ export interface SeedFile { place: string; bytes: number }
 
 /** The argv that applies `handoff`'s seed in the pylon, with its `files` in the handoff's order, among the harnesses `known`. */
 export const applyArgv = (handoff: WorkerHandoff, branch: string, files: readonly SeedFile[], known: HarnessDefinitions): string[] => [
-  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes), handoff.from.path,
+  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes), handoff.from.path, rewriteOf(handoff),
   ...files.flatMap(({ place, bytes }) => [place, String(bytes)]), ...recordedBy(handoff, known),
 ];
 

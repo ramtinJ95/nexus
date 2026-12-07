@@ -16,7 +16,7 @@ import { promisify } from "node:util";
 import { acpBridge, checkoutDir, claudeProjects, home } from "../../images/pylon/nexus-contract.ts";
 import { applyArgv, placesOf, seededBy, transcriptIn } from "../control/handoff.ts";
 import type { WorkerHandoff } from "../control/claude-worker.ts";
-import { withBuiltIns } from "../protocol/harnesses.ts";
+import { codexProvider, harnesses, withBuiltIns } from "../protocol/harnesses.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { claudeConversation, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
 import { checkoutOf, snapshot } from "./handoff-git.ts";
@@ -305,6 +305,45 @@ test("an ACP worker's session gets the folder its agent lists it in, made empty 
   const withoutList = await seed(join(pylon.root, "elsewhere"), "f-1.jsonl", { NEXUS_FAKE_ACP_NO_LIST: "1" });
   assert.equal(withoutList.code, 0, withoutList.output);
   assert.ok(!existsSync(join(pylon.root, "elsewhere")), "an agent without session/list gets the link only");
+});
+
+test("a Codex session lands with its two provider fields naming the pylon's provider and every other byte as it was, and one Codex cannot resume here lands nothing and says why", async (t) => {
+  const { laptop, state, pack, handoff: claude } = await handedOff(t);
+  const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
+  // Its own worker without session/list, so the script asks it nothing more and needs no codex-acp.
+  const known = withBuiltIns({ codex: { ...harnesses.codex, worker: { driver: "acp", argv: [process.execPath, "fake-acp-agent.mjs"] } } });
+  const id = "019d0f3a-7c2e-7b51-9a43-5e8f1c2d3b4a";
+  const file = `sessions/2026/12/06/rollout-2026-12-06T22-36-01-${id}.jsonl`;
+  const handoff: WorkerHandoff = { ...claude, conversation: { harness: "codex", session: id, files: [{ path: file }] }, session: id };
+  const quoted = `"model_provider":"openai" and "model_provider_id":"openai", in naïve 東京 text`;
+  const rollout = (provider: string, source = "cli") => Buffer.from([
+    { timestamp: "2026-12-06T21:36:01.107Z", type: "session_meta", payload: { id, cwd: "/work/acme", originator: "codex_cli_rs", source, model_provider: provider, base_instructions: { text: quoted } } },
+    { type: "event_msg", payload: { type: "thread_settings_applied", thread_settings: { model: "gpt-5.5", model_provider_id: provider } } },
+    { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: quoted }] } },
+    { type: "event_msg", payload: { type: "thread_settings_applied", thread_settings: { model: "gpt-5.5-mini", model_provider_id: provider } } },
+    { type: "turn_context", payload: { cwd: "/work/acme", model: "gpt-5.5-mini" } },
+  ].map((line) => `${JSON.stringify(line)}\n`).join(""));
+  const seed = (bytes: Buffer) => apply(pylon.root, handoff, state.branch, [bytes.length], [bytes, pack], known, { NEXUS_FAKE_ACP_NO_LIST: "1" });
+  const landed = join(pylon.root, ".codex", file);
+
+  for (const refused of [rollout("openai", "exec"), Buffer.from(`${JSON.stringify({ type: "user", message: "hi" })}\n`), Buffer.from(rollout("openai").toString().replace(`"model_provider":"openai"`, `"model_provider": "openai"`))]) {
+    const seeded = await seed(refused);
+    assert.equal(seeded.code, 1, seeded.output);
+    assert.ok(!existsSync(landed), "a file Codex cannot resume here never lands");
+    assert.equal(await pylon.git("rev-parse", "HEAD"), state.base, "and the checkout is as it was");
+    assert.equal(seededBy(refused.length, seeded.output), null);
+    assert.match(seeded.output, new RegExp(`^nexus handoff: ${landed} cannot land here: `));
+  }
+  assert.match((await seed(rollout("openai", "exec"))).output, /: `codex exec` made this session, and codex-acp, which runs a pylon's Codex, does not list such sessions, so it cannot resume there\. A session of Codex's interactive terminal moves\n$/);
+  assert.match((await seed(Buffer.from("{\"type\":\"user\"}\n"))).output, /: its first line is not the session_meta of a Codex session that names its model_provider, so it cannot be pointed at this pylon's provider, nexus-chatgpt\n$/);
+
+  const applied = await seed(rollout("openai"));
+  assert.equal(applied.code, 0, applied.output);
+  assert.deepEqual(await readFile(landed), rollout(codexProvider), "only the two fields that name the provider change");
+  assert.deepEqual(await stateOf(pylon.repo), await stateOf(laptop.repo));
+  const again = await seed(rollout("openai"));
+  assert.equal(again.code, 0, again.output);
+  assert.deepEqual(await readFile(landed), rollout(codexProvider), "a second seed gives the same file");
 });
 
 test("a checkout a handoff cannot carry is refused with what to do about it", async (t) => {
