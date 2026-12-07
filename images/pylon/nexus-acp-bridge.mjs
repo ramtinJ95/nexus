@@ -146,13 +146,14 @@ async function serve(session, agent, model) {
       reply = (reply ?? "") + u.content.text;
       return;
     }
+    if (u.sessionUpdate === "tool_call_update" && !tools.has(u.toolCallId)) return;
     flush();
     const at = Date.now();
     if (u.sessionUpdate === "tool_call" && typeof u.toolCallId === "string") {
       const name = [u.name, u.kind, u.title].find((n) => typeof n === "string" && n !== "") ?? "tool";
       entry({ kind: "tool", at, id: cut(u.toolCallId, limits.summary), name: cut(name, limits.summary), input: isFields(u.rawInput) ? cutStrings(u.rawInput) : {} });
       tools.set(u.toolCallId, "");
-    } else if (u.sessionUpdate === "tool_call_update" && tools.has(u.toolCallId)) {
+    } else if (u.sessionUpdate === "tool_call_update") {
       const streamed = cut(tools.get(u.toolCallId) + terminalOutputOf(u), limits.output);
       tools.set(u.toolCallId, streamed);
       if (u.status !== "completed" && u.status !== "failed") return;

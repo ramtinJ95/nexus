@@ -277,7 +277,7 @@ test("the fake agent answers a running prompt end_turn when a second arrives and
  * An agent that sends a command's output and a cancelled command's end as codex-acp 2.13.0 does, in spike S0's
  * recorded messages (interrogate/handoff/acp-adapters/out/codex-acp-tool.jsonl:49 and codex-acp-cancel.jsonl:34): the
  * output only in `_meta.terminal_output_delta`, over two updates, and after a cancel the command's `completed` update
- * once the next prompt runs.
+ * between the next prompt's reply chunks.
  */
 const codexShapedAgent = `
 import { appendFileSync } from "node:fs";
@@ -300,10 +300,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   if (method !== "session/prompt") return out({ id, error: { code: -32601, message: "Method not found" } });
   const { sessionId, prompt: [{ text }] } = params;
-  if (late !== null) {
-    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: late, name: "exec_command", status: "completed", _meta: { ...delta(late, "late\\n"), ...exit(late) } });
-    late = null;
-  }
   const tool = (call, command) => update(sessionId, { sessionUpdate: "tool_call", toolCallId: call, name: "exec_command", kind: "execute", title: command, status: "in_progress", content: [{ type: "terminal", terminalId: call }], rawInput: { command }, _meta: { terminal_info: { terminal_id: call } } });
   if (text.startsWith("sleep")) {
     tool("exec-sleep", text);
@@ -316,7 +312,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "exec-echo", _meta: delta("exec-echo", "al") });
     update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "exec-echo", status: "completed", _meta: { ...delta("exec-echo", "pha\\n"), ...exit("exec-echo") } });
   }
-  update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } });
+  update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "o" } });
+  if (late !== null) {
+    update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: late, name: "exec_command", status: "completed", _meta: { ...delta(late, "late\\n"), ...exit(late) } });
+    late = null;
+  }
+  update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "k" } });
   out({ id, result: { stopReason: "end_turn", usage } });
 });
 `;
@@ -338,7 +339,7 @@ test("a command's output that the agent sends only as terminal output deltas is 
   assert.deepEqual(result, { kind: "result", at: result.at, toolUseId: "exec-echo", output: "alpha\n", isError: false });
 });
 
-test("a cancelled command that finishes after its turn ended writes nothing into the next turn and opens none", linuxOnly, async (t) => {
+test("a cancelled command that finishes during the next turn writes nothing into it, splits none of its reply and opens no turn", linuxOnly, async (t) => {
   const p = await codexPylon(t);
   await p.driver.send(p.guest, { session: p.session, text: "sleep 43" });
   await until("the command starts", () => p.kinds().includes("tool"));
@@ -347,6 +348,8 @@ test("a cancelled command that finishes after its turn ended writes nothing into
   await p.driver.send(p.guest, { session: p.session, text: "Say ok." });
   await until("the next turn ends", () => p.turns() === 2);
   assert.deepEqual(p.kinds(), ["prompt", "tool", "usage", "notice", "turn", "prompt", "reply", "usage", "turn"], "the late update of the cancelled command writes no result");
+  const reply = p.entries()[6]!;
+  assert.equal(reply.kind === "reply" && reply.text, "ok", "and splits no reply");
   await until("the turn events reach the host", () => p.events.length === 4);
   await sleep(200);
   assert.deepEqual(p.events.map((e) => e.kind), ["session.turn-started", "session.turn-ended", "session.turn-started", "session.turn-ended"]);
