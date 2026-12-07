@@ -87,14 +87,14 @@ refused=0
 "$V" cli hc-send-waiting -- send "$T" "are you there?" > /dev/null 2> "$work/send.err" || refused=$?
 echo "nexus send while it waits: exit $refused $(tail -1 "$work/send.err")"
 [ "$refused" = 5 ] || fail "a message to the waiting thread exited $refused, not 5"
-grep -q "waits for its handoff from .*, so its Claude session has not started and it takes no messages yet" "$work/send.err" || fail "the refusal does not say the thread waits for its handoff"
+grep -q "waits for its handoff from .*, so its worker has not started and it takes no messages yet" "$work/send.err" || fail "the refusal does not say the thread waits for its handoff"
 
 wait "$pid" || code=$?
 cat "$work/handoff.out"
 cat "$work/handoff.err" >&2
 case "$code" in
   0) echo "nexus handoff exited 0: Claude Code resumed the conversation in the pylon" ;;
-  1) grep -q "has the checkout and the conversation, but its Claude session did not start" "$work/handoff.err" || fail "nexus handoff exited 1 before the pylon had the work"
+  1) grep -q "has the checkout and the conversation, but its Claude Code session did not start" "$work/handoff.err" || fail "nexus handoff exited 1 before the pylon had the work"
      echo "nexus handoff exited 1 after the seed: the stack's image runs no Claude Code, so the session did not start" ;;
   *) fail "nexus handoff exited $code" ;;
 esac
@@ -112,7 +112,7 @@ echo "the pylon's transcripts: $got"
 [ "${got%% *}" != "$session" ] || fail "the pylon's transcript is under the session ID of this machine, not one Nexus picked"
 
 shown=$("$V" cli hc-show -- show "$T")
-grep -q "^handoff: continues a Claude Code session from .*:$laptop\$" <<< "$shown" || fail "nexus show does not say where the thread continues from"
+grep -q "^handoff: continues work handed off from .*:$laptop\$" <<< "$shown" || fail "nexus show does not say where the thread continues from"
 entries=$("$V" cli hc-conversation -- conversation "$T" --json | jq -c .entries)
 jq -e '.[0].kind == "notice" and (.[0].text | startswith("This thread continues a Claude Code session from "))' <<< "$entries" >/dev/null || fail "the conversation does not start with where it continues from: $entries"
 if grep -q "$marker" <<< "$entries"; then fail "the conversation shows a turn from before the handoff"; fi
@@ -124,7 +124,7 @@ handoff hc-handoff-again > "$work/again.out" 2> "$work/again.err" || again=$?
 head -1 "$work/again.out" "$work/again.err" 2>/dev/null | grep -v '^$' | tail -2
 case "$again" in
   0) grep -q "^Thread $T on ladle already has this handoff, so nothing was sent again" "$work/again.out" || fail "a second nexus handoff did not find $T" ;;
-  1) grep -q "thread $T has the checkout and the conversation, but its Claude session did not start" "$work/again.err" || fail "a second nexus handoff did not find $T: $(cat "$work/again.err")" ;;
+  1) grep -q "thread $T has the checkout and the conversation, but its Claude Code session did not start" "$work/again.err" || fail "a second nexus handoff did not find $T: $(cat "$work/again.err")" ;;
   *) fail "a second nexus handoff exited $again" ;;
 esac
 [ "$(threads)" = "$T" ] || fail "a second nexus handoff started another thread: $(threads)"

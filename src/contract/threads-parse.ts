@@ -3,7 +3,7 @@ import { z } from "zod";
 import { maxPromptChars } from "../protocol/commands.ts";
 import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { fullCommit } from "../protocol/deploy.ts";
-import type { Handoff } from "./handoff.ts";
+import { sessionIdPattern, type Handoff } from "./handoff.ts";
 import { titleOf } from "../thread-title.ts";
 
 /** A branch name as git's check-ref-format takes one. None starts with a dash, so none reads as an option. */
@@ -20,7 +20,11 @@ export const handoffSchema = z.strictObject({
     path: z.string().max(4096).regex(/^\/[^\x00-\x1f\x7f]*$/, "expected an absolute path"),
   }),
   git: z.strictObject({ head: objectId, index: objectId, worktree: objectId }),
-  conversation: z.strictObject({ harness: z.literal("claude-code", { error: "only a Claude Code session can be handed off" }) }),
+  conversation: z.strictObject({
+    harness: harnessIdSchema,
+    session: z.string().regex(sessionIdPattern, "expected a session ID: a letter or digit, then up to 63 letters, digits, - or _"),
+    files: z.tuple([z.strictObject({ path: z.string().max(4096) })], z.strictObject({ path: z.string().max(4096) })),
+  }).optional(),
 }) satisfies z.ZodType<Handoff>;
 
 export const resourcesSchema = z.strictObject({ cpus: z.int().positive(), memoryGiB: z.int().positive(), diskGiB: z.int().positive() });
@@ -44,8 +48,8 @@ export const startRules: readonly BriefRule[] = [
   { broken: (b) => b.planning === true && (b.claude !== undefined || b.after !== undefined), message: (name) => `${name("planning")} starts a Nexus agent thread now, so it takes neither ${name("claude")} nor ${name("after")}` },
   { broken: (b) => b.title === undefined && b.message == null && b.claude === undefined, message: (name) => `start needs ${name("title")}, ${name("message")} or ${name("claude")}` },
   {
-    broken: (b) => b.handoff !== undefined && ((b.agent === undefined ? b.claude === undefined : b.agent !== "claude-code" || b.message == null) || b.after !== undefined),
-    message: (name) => `${name("handoff")} continues a Claude Code session now, so it needs ${name("claude")}, the message the session gets first, or ${name("agent")} claude-code with that ${name("message")}, and takes no ${name("after")}`,
+    broken: (b) => b.handoff !== undefined && ((b.agent === undefined && b.claude === undefined) || b.after !== undefined),
+    message: (name) => `${name("handoff")} starts a worker on the work, so it needs ${name("agent")} with the ${name("message")} the worker gets first, or ${name("claude")} for a Claude Code worker, and takes no ${name("after")}`,
   },
   // The seed runs git in the pylon with both, where a short ID or a ref may have moved and a name may read as an option.
   {

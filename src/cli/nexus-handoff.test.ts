@@ -1,29 +1,33 @@
 /**
  * `nexus handoff` end to end on this machine: the CLI in a process of its own, in a real checkout with a Claude Code
- * transcript in its home, against the control plane's API with the reconcile loop behind it. The node's probe is a
+ * transcript in its home, against the control plane's API with the reconcile loop behind it. Then how the CLI finds a
+ * session from the harness definitions, with a definition of the tests' own beside the built-ins. The node's probe is a
  * fake that boots what the loop spawns, and each pipe to the pylon runs here, so the control plane's own seed script
  * applies the handoff to a checkout cloned as a pylon's is.
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, mkdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { checkoutDir, claudeHook } from "../../images/pylon/nexus-contract.ts";
+import type { HarnessView } from "../contract/config.ts";
 import { claudeProjectSlug, seedPath } from "../contract/handoff.ts";
 import { startLoop } from "../control/loop.ts";
 import { ingest } from "../control/reconcile.ts";
 import { usageCounter } from "../control/usage-counter.ts";
 import type { PylonCommand } from "../protocol/commands.ts";
+import { withBuiltIns } from "../protocol/harnesses.ts";
 import { processStream } from "../process-stream.ts";
 import { attachTo, fixture } from "../test-support/api-kit.ts";
 import { image, node, project, setup } from "../test-support/cli-kit.ts";
-import { laptopCheckout, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
+import { laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
 import { tempDir, until } from "../test-support/kit.ts";
 import { bootingProbe } from "../test-support/loop-kit.ts";
 import { polled } from "../test-support/service-kit.ts";
-import { claudeSessionOf } from "./handoff-session.ts";
+import { carried, sessionOf } from "./handoff-session.ts";
 
 const laptopSession = "0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11";
 /** The conversation the laptop's session had: the first thirty lines of a real Claude Code transcript. */
@@ -99,10 +103,10 @@ test("a handoff starts a thread whose Claude session waits, gives its pylon the 
   const { model, ...worker } = waiting.worker;
   assert.deepEqual(worker, { harness: "claude-code", state: "seeding", session: null, handoff: { from: { host, path: h.laptop.repo } } });
   assert.equal(waiting.pylon.actualState, "running");
-  assert.match((await h.s.nexus(["show", thread.id])).stdout, new RegExp(`^handoff: waits for the checkout and the Claude Code session of ${host}:${h.laptop.repo}, which \`nexus handoff\` there sends, so its session has not started$`, "m"));
+  assert.match((await h.s.nexus(["show", thread.id])).stdout, new RegExp(`^handoff: waits for the checkout and the session of ${host}:${h.laptop.repo}, which \`nexus handoff\` there sends, so its worker has not started$`, "m"));
   const sent = await h.s.nexus(["send", thread.id, "are you there?"]);
   assert.equal(sent.code, 5, sent.stderr);
-  assert.match(sent.stderr, new RegExp(`thread ${thread.id} waits for its handoff from ${host}:${h.laptop.repo}, so its Claude session has not started and it takes no messages yet\\. \`nexus handoff\` there sends the checkout and the conversation`));
+  assert.match(sent.stderr, new RegExp(`thread ${thread.id} waits for its handoff from ${host}:${h.laptop.repo}, so its worker has not started and it takes no messages yet\\. \`nexus handoff\` there sends the checkout and the conversation`));
   assert.deepEqual(h.opened(), [], "the pylon runs, and no session was launched in it");
   assert.equal(h.spawns()[0]!.initialSession, undefined, "its boot launches none either");
   assert.equal(await h.pylon.git("rev-parse", "HEAD"), h.laptop.base, "the pylon started at the commit origin has");
@@ -110,7 +114,7 @@ test("a handoff starts a thread whose Claude session waits, gives its pylon the 
   release();
   const done = await running;
   assert.equal(done.code, 0, done.stderr);
-  assert.match(done.stdout, new RegExp(`^Handed off to ${thread.id} on acme: Handoff of feature from ${host}\n  from ${host}:${h.laptop.repo}, branch feature at ${h.laptop.head.slice(0, 12)}, 1 commit past what origin has, with what is staged, unstaged and untracked\n  Claude Code session ${laptopSession}, \\d+ KB of conversation\nClaude resumed the conversation there\\.`));
+  assert.match(done.stdout, new RegExp(`^Handed off to ${thread.id} on acme: Handoff of feature from ${host}\n  from ${host}:${h.laptop.repo}, branch feature at ${h.laptop.head.slice(0, 12)}, 1 commit past what origin has, with what is staged, unstaged and untracked\n  Claude Code session ${laptopSession}, \\d+ KB of conversation\nClaude Code resumed the conversation there\\.`));
   assert.match(done.stdout, /^Not carried: ignored files, anything outside the repository, stashes, other local branches, submodule working trees, the session's tool-results and subagents folders, and the machine's environment\.$/m);
   assert.match(done.stdout, /^The work continues in the thread, so stop working on it in this checkout/m);
 
@@ -133,7 +137,7 @@ test("a handoff starts a thread whose Claude session waits, gives its pylon the 
 
   const shown = await h.s.json(["show", thread.id]);
   assert.deepEqual([shown.worker.state, shown.worker.session], ["started", session]);
-  assert.match((await h.s.nexus(["show", thread.id])).stdout, new RegExp(`^handoff: continues a Claude Code session from ${host}:${h.laptop.repo}$`, "m"));
+  assert.match((await h.s.nexus(["show", thread.id])).stdout, new RegExp(`^handoff: continues work handed off from ${host}:${h.laptop.repo}$`, "m"));
 });
 
 test("a handoff run again finds its thread: it finishes one that stopped halfway, and says so of one already done", async (t) => {
@@ -161,7 +165,7 @@ test("a handoff run again finds its thread: it finishes one that stopped halfway
   assert.match((await h.handoff()).stdout, new RegExp(`^Thread ${thread!.id} on acme already has this handoff, so nothing was sent again: `));
   assert.deepEqual([h.threads().length, h.seeds.length, h.opened().length], [1, seeds, opened], "a handoff already done sends and launches nothing");
 
-  const second = await attachTo(h.port, seedPath(thread!.id, conversation.length));
+  const second = await attachTo(h.port, seedPath(thread!.id, [conversation.length]));
   assert.ok("status" in second);
   assert.equal(second.status, 409);
   assert.match(second.body.error, new RegExp(`thread ${thread!.id} has its handoff's seed already, and a second would overwrite what its session did since`));
@@ -195,7 +199,7 @@ test("a handoff run again while its seeded session is still launching waits for 
   const [thread] = h.threads();
   for (const run of [ran, reran]) {
     assert.equal(run.code, 1, run.stdout);
-    assert.match(run.stderr, new RegExp(`thread ${thread!.id} has the checkout and the conversation, but its Claude session did not start: .*the launch failed`));
+    assert.match(run.stderr, new RegExp(`thread ${thread!.id} has the checkout and the conversation, but its Claude Code session did not start: .*the launch failed`));
   }
   assert.deepEqual([h.threads().length, h.seeds.length], [1, 1], "the run again started no thread and sent no seed");
 });
@@ -207,7 +211,7 @@ test("a handed-off session whose transcript is gone at its launch fails, and no 
   const run = await h.handoff();
   assert.equal(run.code, 1, run.stderr);
   const [thread] = h.threads();
-  assert.match(run.stderr, new RegExp(`thread ${thread!.id} has the checkout and the conversation, but its Claude session did not start: .*${gone}`));
+  assert.match(run.stderr, new RegExp(`thread ${thread!.id} has the checkout and the conversation, but its Claude Code session did not start: .*${gone}`));
 
   // Every launch of a handoff says its history is imported, which is what makes the probe fail without the transcript.
   await sleep(200);
@@ -219,7 +223,7 @@ test("a handed-off session whose transcript is gone at its launch fails, and no 
 
   const again = await h.handoff();
   assert.equal(again.code, 1, again.stdout);
-  assert.match(again.stderr, new RegExp(`thread ${thread!.id} has the checkout and the conversation, but its Claude session did not start: .*no transcript in this pylon to continue`));
+  assert.match(again.stderr, new RegExp(`thread ${thread!.id} has the checkout and the conversation, but its Claude Code session did not start: .*no transcript in this pylon to continue`));
   assert.match(again.stderr, /nexus handoff --new/);
   assert.equal(h.opened().length, 1);
 });
@@ -261,20 +265,31 @@ test("a handed-off thread shows where it continues from in place of the turns be
   assert.ok(!JSON.stringify(after.entries).includes("Do these steps one at a time"), "the turns from before are not");
 });
 
-test("a handoff is refused before anything starts when there is no Claude Code session to move, or no project for the checkout", async (t) => {
+test("a handoff is refused before anything starts when no session or several are found, its agent's conversation cannot move, or no project has the checkout", async (t) => {
   const h = await handoffSetup(t);
-  // A home where no Claude Code session ran, as when the work was done with another harness.
-  const none = await h.handoff([], { HOME: await tempDir("nexus-handoff-home-", t) });
+  const none = await h.handoff([], {});
   assert.equal(none.code, 64, none.stderr);
-  assert.match(none.stderr, /no Claude Code session was found for .*: .* holds? no transcript\. Only a Claude Code session can be handed off\. Run nexus handoff from that session, or name it with --session ID/);
-  const unknown = await h.handoff(["--session", "11111111-2222-4333-8444-555555555555"], {});
+  assert.match(none.stderr, /this runs in no agent session Nexus knows, since none of CLAUDE_CODE_SESSION_ID, PI_SESSION_ID, CODEX_THREAD_ID, ANTIGRAVITY_CONVERSATION_ID is set\. Name the session with --harness H --session ID, where H is one of claude-code, pi, codex, antigravity, or move this checkout alone with --agent A --message M/);
+  const unknown = await h.handoff(["--harness", "claude-code", "--session", "11111111-2222-4333-8444-555555555555"], {});
   assert.equal(unknown.code, 64, unknown.stderr);
-  assert.match(unknown.stderr, /Claude Code session 11111111-2222-4333-8444-555555555555, which --session names, has no transcript under .*\. Only a Claude Code session can be handed off/);
+  assert.match(unknown.stderr, /Claude Code session 11111111-2222-4333-8444-555555555555, which --session names, has no file projects\/\*\/11111111-2222-4333-8444-555555555555\.jsonl under .*\/\.claude\. Hand it off from the machine it ran on, or name another with --session ID/);
 
-  // A Codex shell in a directory where Claude Code also ran: its newest transcript is another agent's conversation.
+  // Pi run from Claude Code's Bash tool inherits CLAUDE_CODE_SESSION_ID, which names Claude Code's session, not Pi's.
+  const nested = await h.handoff([], { CLAUDE_CODE_SESSION_ID: laptopSession, PI_SESSION_ID: "019a0000-0000-7000-8000-000000000001" });
+  assert.equal(nested.code, 64, nested.stderr);
+  assert.match(nested.stderr, /this runs inside 2 agent sessions at once, as when one agent is started from inside another, which inherits its variable: CLAUDE_CODE_SESSION_ID names a Claude Code session, and PI_SESSION_ID names a pi session\. Nothing moved\. Name the agent whose conversation moves with --harness, as --harness claude-code/);
   const fromCodex = await h.handoff([], { CODEX_THREAD_ID: "019a0000-0000-7000-8000-000000000000" });
   assert.equal(fromCodex.code, 64, fromCodex.stderr);
-  assert.match(fromCodex.stderr, /this runs in a Codex session\. Only a Claude Code session can be handed off\. Run nexus handoff from the Claude Code session, or name it with --session ID/);
+  assert.match(fromCodex.stderr, /this is a Codex session, and its conversation cannot be handed off, since codex's definition says where none of its files are\. --agent A --message M moves this checkout alone to a new worker of agent A, which starts on M/);
+  const alone = await h.handoff(["--agent", "antigravity"], {});
+  assert.equal(alone.code, 64, alone.stderr);
+  assert.match(alone.stderr, /--agent antigravity starts a new worker with no conversation to continue, so it needs --message M or --message-file PATH/);
+  const both = await h.handoff(["--agent", "antigravity", "--session", laptopSession, "--message", "Go."], {});
+  assert.equal(both.code, 64, both.stderr);
+  assert.match(both.stderr, /--agent moves this checkout alone to a new worker and leaves the conversation behind, so it takes neither --harness nor --session/);
+  const shell = await h.handoff(["--agent", "codex", "--message", "Go."], {});
+  assert.equal(shell.code, 64, shell.stderr);
+  assert.match(shell.stderr, /codex cannot be a thread's worker\. A worker runs claude-code, pi, antigravity/);
   assert.equal(h.threads().length, 0);
 
   await h.laptop.git("remote", "set-url", "origin", "https://example.com/not/a-project.git");
@@ -282,9 +297,10 @@ test("a handoff is refused before anything starts when there is no Claude Code s
   assert.equal(stray.code, 64, stray.stderr);
   assert.match(stray.stderr, /handoff needs --project, since no project has this checkout's origin, https:\/\/example\.com\/not\/a-project\.git\. A handoff goes to a project of this repository: `nexus project add <id> <repo-url>` adds one/);
 
+  const conversation = { harness: "claude-code", session: laptopSession, files: [{ path: `projects/-work-acme/${laptopSession}.jsonl` }] };
   const body = {
     project: "acme", claude: "Continue.", branch: "feature", commit: h.laptop.base,
-    handoff: { from: { host: "laptop", path: "/work/acme" }, git: { head: h.laptop.head, index: "a".repeat(40), worktree: "b".repeat(40) }, conversation: { harness: "codex" } },
+    handoff: { from: { host: "laptop", path: "/work/acme" }, git: { head: h.laptop.head, index: "a".repeat(40), worktree: "b".repeat(40) }, conversation: { ...conversation, harness: "codex" } },
   };
   const post = async (sent: unknown) => {
     const res = await fetch(`${h.s.localUrl}/v1/threads`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sent) });
@@ -292,9 +308,9 @@ test("a handoff is refused before anything starts when there is no Claude Code s
   };
   const codex = await post(body);
   assert.equal(codex.status, 400);
-  assert.match(codex.error, /only a Claude Code session can be handed off/);
+  assert.match(codex.error, /handoff moves a codex session, which only a codex worker continues/);
   h.s.registry.projects.createProject({ ...project, id: "scratch" as typeof project.id, repoUrl: null });
-  const scratch = await post({ ...body, project: "scratch", handoff: { ...body.handoff, conversation: { harness: "claude-code" } } });
+  const scratch = await post({ ...body, project: "scratch", handoff: { ...body.handoff, conversation } });
   assert.equal(scratch.status, 400);
   assert.match(scratch.error, /project scratch is a scratch project, which has no remote for a handoff's pylon to clone, so it takes no handoff yet/);
 
@@ -302,41 +318,89 @@ test("a handoff is refused before anything starts when there is no Claude Code s
   assert.deepEqual(h.seeds, []);
 });
 
-test("the session handed off is --session, else the one whose Bash tool runs the command, else the newest of the directory", async (t) => {
+test("a handoff with --agent moves the checkout alone, and its worker starts fresh on the message", async (t) => {
+  const h = await handoffSetup(t);
+  const done = await h.handoff(["--agent", "claude-code", "--message", "Read the diff, then run the tests."], {});
+  assert.equal(done.code, 0, done.stderr);
+  const [thread] = h.threads();
+  assert.match(done.stdout, new RegExp(`^Handed off to ${thread!.id} on acme: Handoff of feature from ${host}\n  from ${host}:${h.laptop.repo}, branch feature at ${h.laptop.head.slice(0, 12)}, 1 commit past what origin has, with what is staged, unstaged and untracked\n  no conversation: a new Claude Code worker starts on the message\nClaude Code started on the message there\\.`));
+  const [open, ...more] = h.opened() as [Open, ...Open[]];
+  assert.deepEqual(more, []);
+  assert.equal(open.history, undefined, "it resumes no conversation");
+  assert.equal(open.prompt, "Read the diff, then run the tests.");
+  assert.deepEqual(await stateOf(h.pylon.git), await stateOf(h.laptop.git), "the pylon's checkout is the laptop's");
+  assert.equal(h.seeds[0]!.length, 10, "its seed carries no file");
+  const said = JSON.parse((await h.handoff(["--agent", "claude-code", "--message", "Read the diff, then run the tests.", "--json"], {})).stdout);
+  assert.deepEqual([said.thread.id, said.session, said.seeded], [thread!.id, null, "before"]);
+});
+
+/** The built-ins and `notes` as the CLI reads them, each a `HarnessView`. */
+const known: readonly HarnessView[] = Object.entries(withBuiltIns({ notes: notesHarness })).map(([id, d]) => ({
+  id, label: d.label, worker: d.worker !== undefined, sessionEnv: d.session?.sessionEnv ?? null, conversation: d.conversation ?? null,
+}));
+
+test("the session handed off is named by the one agent variable set, or by --harness and --session, and its files are found under its store", async (t) => {
   const home = await tempDir("nexus-handoff-home-", t);
-  const [cwd, top] = ["/work/acme/src", "/work/acme"];
   const projects = join(home, ".claude", "projects");
-  const put = async (dir: string, id: string, text: string, age: number) => {
-    await mkdir(join(projects, claudeProjectSlug(dir)), { recursive: true });
-    const file = join(projects, claudeProjectSlug(dir), `${id}.jsonl`);
-    await writeFile(file, text);
-    await utimes(file, new Date(Date.now() - age), new Date(Date.now() - age));
-    return file;
+  const put = async (path: string, text: string) => {
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, text);
+    return path;
   };
-  const older = await put(top, "older", '{"n":1}\n', 60_000);
-  const newer = await put(top, "newer", '{"n":1}\n{"n":2}\n{"half', 1_000);
-  const elsewhere = await put("/work/other", "elsewhere", '{"n":1}\n', 0);
-  // A subagent's transcript is in a folder of its session, which is not one of the directory's own.
-  await mkdir(join(projects, claudeProjectSlug(top), "newer", "subagents"), { recursive: true });
-  await writeFile(join(projects, claudeProjectSlug(top), "newer", "subagents", "agent-1.jsonl"), '{"n":1}\n');
-  const found = async (env: Record<string, string>, named?: string) => {
-    const { id, file, bytes, by } = await claudeSessionOf({ HOME: home, ...env }, cwd, top, named);
-    return { id, file, bytes, by };
+  const older = await put(join(projects, claudeProjectSlug("/work/acme"), "older.jsonl"), '{"n":1}\n');
+  const elsewhere = await put(join(projects, claudeProjectSlug("/work/other"), "elsewhere.jsonl"), '{"n":1}\n{"n":2}\n{"half');
+  const found = async (env: Record<string, string>, named: { harness?: string; session?: string } = {}) => {
+    const { harness, id, by, files } = await sessionOf({ HOME: home, ...env }, known, { harness: named.harness, session: named.session });
+    return { harness: harness.id, id, by, files };
   };
+  const lines = (path: string, file: string, bytes: number) => ({ path, file, snapshot: "lines", bytes });
 
-  assert.deepEqual(await found({}), { id: "newer", file: newer, bytes: 16, by: "newest" }, "the newest of the checkout's folder, as far as its last whole line");
-  assert.deepEqual(await found({ CLAUDE_CODE_SESSION_ID: "older" }), { id: "older", file: older, bytes: 8, by: "CLAUDE_CODE_SESSION_ID" });
-  assert.deepEqual(await found({ CLAUDE_CODE_SESSION_ID: "older" }, "elsewhere"), { id: "elsewhere", file: elsewhere, bytes: 8, by: "--session" }, "--session wins, and finds a session that began in another directory");
-  const inCwd = await put(cwd, "here", '{"n":1}\n', 120_000);
-  assert.deepEqual(await found({}), { id: "here", file: inCwd, bytes: 8, by: "newest" }, "the directory the command runs in comes before the checkout's top");
-  assert.deepEqual(await found({ CLAUDE_CONFIG_DIR: join(home, ".claude") }), { id: "here", file: inCwd, bytes: 8, by: "newest" });
+  assert.deepEqual(await found({ CLAUDE_CODE_SESSION_ID: "older" }), { harness: "claude-code", id: "older", by: "CLAUDE_CODE_SESSION_ID", files: [lines("projects/-work-acme/older.jsonl", older, 8)] });
+  assert.deepEqual((await found({ CLAUDE_CODE_SESSION_ID: "older" }, { session: "elsewhere" })).files, [lines("projects/-work-other/elsewhere.jsonl", elsewhere, 16)], "--session names another, in any folder, as far as its last whole line");
+  await assert.rejects(found({ CLAUDE_CODE_SESSION_ID: "older", NOTES_SESSION: "n-1" }), /this runs inside 2 agent sessions at once.*CLAUDE_CODE_SESSION_ID names a Claude Code session, and NOTES_SESSION names a Notes session\. Nothing moved\. Name the agent whose conversation moves with --harness/);
+  await assert.rejects(found({}), /this runs in no agent session Nexus knows, since none of CLAUDE_CODE_SESSION_ID, .*NOTES_SESSION is set\. Name the session with --harness H --session ID/);
+  await assert.rejects(found({ CLAUDE_CODE_SESSION_ID: "" }), /this runs in no agent session Nexus knows/, "an empty variable names no session");
+  assert.equal((await found({ CLAUDE_CODE_SESSION_ID: "older", NOTES_SESSION: "n-1" }, { harness: "claude-code" })).id, "older");
+  await assert.rejects(found({}, { harness: "claude-code" }), /--harness claude-code names the agent, and CLAUDE_CODE_SESSION_ID, which Claude Code names its session in, is not set here\. Name the session with --session ID/);
+  await assert.rejects(found({}, { harness: "nope", session: "x" }), /--harness nope names no harness this control plane knows\. The harnesses are claude-code, pi, codex, antigravity, shell, notes/);
+  await assert.rejects(found({ PI_SESSION_ID: "p-1" }), /this is a pi session, and its conversation cannot be handed off, since pi's definition says where none of its files are\. --agent A --message M moves this checkout alone/);
 
-  await assert.rejects(found({}, "../older"), /--session names a Claude Code session by its ID/);
-  await assert.rejects(found({ CLAUDE_CODE_SESSION_ID: "missing" }), /Claude Code session missing, which CLAUDE_CODE_SESSION_ID names, has no transcript under/);
-  // Another agent run from inside Claude Code inherits its session's variable, which would name the wrong conversation.
-  for (const [variable, agent] of [["CODEX_THREAD_ID", "Codex"], ["PI_SESSION_ID", "Pi"], ["ANTIGRAVITY_CONVERSATION_ID", "Antigravity"]] as const) {
-    await assert.rejects(found({ CLAUDE_CODE_SESSION_ID: "older", [variable]: "s-1" }), new RegExp(`this runs in an? ${agent} session\\. Only a Claude Code session can be handed off`), variable);
-  }
-  await put(top, "empty", '{"half', 0);
-  await assert.rejects(found({}, "empty"), /Claude Code session empty has nothing in its transcript yet/);
+  const moved = await tempDir("nexus-handoff-claude-", t);
+  await assert.rejects(found({ CLAUDE_CODE_SESSION_ID: "older", CLAUDE_CONFIG_DIR: moved }), new RegExp(`Claude Code session older, which CLAUDE_CODE_SESSION_ID names, has no file projects/\\*/older\\.jsonl under ${moved}, which CLAUDE_CONFIG_DIR names`));
+  const there = await put(join(moved, "projects", claudeProjectSlug("/work/acme"), "older.jsonl"), '{"moved":1}\n');
+  assert.deepEqual((await found({ CLAUDE_CODE_SESSION_ID: "older", CLAUDE_CONFIG_DIR: moved })).files, [lines("projects/-work-acme/older.jsonl", there, 12)]);
+
+  await assert.rejects(found({}, { harness: "claude-code", session: "../older" }), /--session names a Claude Code session by its ID/);
+  await put(join(projects, claudeProjectSlug("/work/third"), "older.jsonl"), '{"n":1}\n');
+  await assert.rejects(found({ CLAUDE_CODE_SESSION_ID: "older" }), /Claude Code session older, which CLAUDE_CODE_SESSION_ID names, has 2 files projects\/\*\/older\.jsonl under .*, so which one moves is unclear/);
+  await put(join(projects, claudeProjectSlug("/work/acme"), "empty.jsonl"), '{"half');
+  await assert.rejects(found({ CLAUDE_CODE_SESSION_ID: "empty" }), /Claude Code session empty has nothing in .*empty\.jsonl yet/);
+});
+
+test("a sqlite file is carried as a backup, which holds the rows its write-ahead log alone holds while its agent runs", async (t) => {
+  const store = await tempDir("nexus-handoff-notes-", t);
+  const scratch = await tempDir("nexus-handoff-scratch-", t);
+  await mkdir(join(store, "log", "2026"), { recursive: true });
+  await mkdir(join(store, "db"));
+  await writeFile(join(store, "log", "2026", "n-1.jsonl"), '{"turn":1}\n{"turn":2}\n{"tu');
+  // The agent's connection stays open and never checkpoints, so its rows are only in n-1.db-wal.
+  const agent = new DatabaseSync(join(store, "db", "n-1.db"));
+  t.after(() => agent.close());
+  agent.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE turns (text TEXT);");
+  agent.exec("INSERT INTO turns VALUES ('remember the word ladle'), ('and the word spoon');");
+  await copyFile(join(store, "db", "n-1.db"), join(scratch, "alone.db"));
+  const alone = new DatabaseSync(join(scratch, "alone.db"), { readOnly: true });
+  assert.deepEqual(alone.prepare("SELECT name FROM sqlite_master").all(), [], "a copy of the database file alone lacks them");
+  alone.close();
+
+  const session = await sessionOf({ HOME: "/nowhere", NOTES_SESSION: "n-1", NOTES_HOME: store }, known, { harness: undefined, session: undefined });
+  assert.deepEqual(session.files.map(({ path, snapshot }) => [path, snapshot]), [["log/2026/n-1.jsonl", "lines"], ["db/n-1.db", "sqlite"]]);
+  const [log, db] = await carried(session, scratch);
+  assert.deepEqual([log!.file, log!.bytes], [join(store, "log", "2026", "n-1.jsonl"), 22], "a lines file ends at its last line break");
+  assert.equal(db!.path, "db/n-1.db");
+  assert.ok(db!.file.startsWith(scratch), "the backup is a file of its own, not the agent's");
+  const copy = new DatabaseSync(db!.file, { readOnly: true });
+  t.after(() => copy.close());
+  assert.deepEqual(copy.prepare("SELECT text FROM turns").all().map((r) => r.text), ["remember the word ladle", "and the word spoon"]);
+  assert.equal((await readFile(db!.file)).length, db!.bytes);
 });

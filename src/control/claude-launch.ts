@@ -91,7 +91,7 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
         ? { kind: "send-worker", harness: worker.harness, session, text: worker.prompt, requestId: `launch:${session}`, ...worker.model === null ? {} : { model: worker.model } }
         : {
           kind: "open-session", harness: "claude-code", title: thread.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel,
-          ...worker.handoff === undefined ? {} : { history: "imported" as const },
+          ...worker.handoff?.conversation === undefined ? {} : { history: "imported" as const },
         });
       const stalled = result.kind === "open-session" ? result.stalled : undefined;
       if (stalled === undefined) registry.threads.moveClaudeWorker(thread.id, { to: "started", at: sent });

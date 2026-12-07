@@ -1,25 +1,31 @@
 /**
- * The control plane's side of a handoff (contract/handoff.ts): the first prompt its Claude worker is launched with,
- * and the seed, which runs one script of the control plane's in the pylon over a raw pipe. The client only sends
- * bytes down that pipe. Every path the script touches comes from the guest contract, and every value a client gave,
- * parsed when the thread started, reaches it as an argument of its own, never as shell text.
+ * The control plane's side of a handoff (contract/handoff.ts): the first prompt its worker is launched with, and the
+ * seed, which runs one script of the control plane's in the pylon over a raw pipe. The client only sends bytes down
+ * that pipe. Every path the script touches comes from the guest contract or a harness's definition, and every value a
+ * client gave, parsed and checked against that definition when the thread started, reaches it as an argument of its
+ * own, never as shell text.
  */
+import { randomUUID } from "node:crypto";
 import { checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, type Handoff } from "../contract/handoff.ts";
+import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
 import type { ThreadId } from "../ids.ts";
 import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
 import type { WorkerHandoff } from "./claude-worker.ts";
+import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 
 const cameFrom = ({ from }: Handoff) => `${from.host}:${from.path}`;
 
 /** Why a thread whose worker waits for its seed takes no message, and what ends the wait. */
 export const waitsForSeed = (thread: string, handoff: Handoff): string =>
-  `thread ${thread} waits for its handoff from ${cameFrom(handoff)}, so its Claude session has not started and it takes no messages yet. \`nexus handoff\` there sends the checkout and the conversation, and run again it finishes a handoff that stopped halfway`;
+  `thread ${thread} waits for its handoff from ${cameFrom(handoff)}, so its worker has not started and it takes no messages yet. \`nexus handoff\` there sends the checkout${handoff.conversation === undefined ? "" : " and the conversation"}, and run again it finishes a handoff that stopped halfway`;
 
-/** The one line a handed-off thread's conversation starts with, in place of the turns its session had before. */
-export const continuesFrom = (handoff: Handoff): string => `This thread continues a Claude Code session from ${cameFrom(handoff)}. Its earlier turns are in the session's own history and are not shown or counted here.`;
+/** The one line a handed-off thread's conversation starts with, in place of the turns its session had before. `label` is its worker's harness's. */
+export const continuesFrom = (handoff: Handoff, label: string): string => handoff.conversation === undefined
+  ? `This thread continues work from ${cameFrom(handoff)} in a new ${label} session.`
+  : `This thread continues a ${label} session from ${cameFrom(handoff)}. Its earlier turns are in the session's own history and are not shown or counted here.`;
 
 /**
  * A session's transcript under `projects`, Claude Code's folder of them, which in a pylon is the guest contract's
@@ -28,24 +34,69 @@ export const continuesFrom = (handoff: Handoff): string => `This thread continue
 export const transcriptIn = (projects: string, session: string): string => `${projects}/${claudeProjectSlug(checkoutDir)}/${session}.jsonl`;
 
 /**
- * Applies a seed. Its stdin is the transcript, $7 bytes of it, and then a git pack to its end. Nothing in the pylon
- * changes until both have come whole: the pack's objects are only added to the repository, and the transcript waits
- * beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3 on branch $2, the working tree
- * tree $5's with every untracked file that is not ignored removed, and the index tree $4's. Applying it again gives
- * the same state. Its last line is `seeded`, the transcript's bytes and the SHA-256 of its last $8, which is where
- * the control plane's readers of the transcript start. stderr joins stdout, since a pipe carries only stdout.
+ * The harnesses whose conversation a function of their own places in the pylon, in place of its files' paths under the
+ * store, beside the `terminal` driver's other code. Claude Code resumes a session by its file's name, in the folder of
+ * the directory it is launched in, so its transcript goes under the pylon checkout's folder, named by a session ID
+ * Nexus picks at the start. That transcript is the one the control plane reads, which starts after what the seed wrote.
+ */
+const placedByCode: Readonly<Record<HarnessId, (session: string) => readonly string[]>> = {
+  "claude-code": (session) => [transcriptIn(claudeProjects, session)],
+};
+const placementOf = (harness: HarnessId) => Object.hasOwn(placedByCode, harness) ? placedByCode[harness] : undefined;
+
+/**
+ * The session a handoff's worker launches, picked at its start: a new one for a handoff of the checkout alone and for a
+ * conversation its harness's function places, and the session's own ID for one whose files keep their names.
+ */
+export const handoffSession = ({ conversation }: Handoff): string =>
+  conversation === undefined || placementOf(conversation.harness) !== undefined ? randomUUID() : conversation.session;
+
+/**
+ * Where each of a handoff's files lands in the pylon, in its order: an absolute path where its harness's function
+ * places it, and otherwise its path under the store, as a path under the home of the user the seed's script runs as.
+ */
+export function placesOf(handoff: WorkerHandoff, known: HarnessDefinitions): readonly string[] {
+  const { conversation } = handoff;
+  if (conversation === undefined) return [];
+  const placed = placementOf(conversation.harness);
+  if (placed !== undefined) return placed(handoff.session);
+  const store = Object.hasOwn(known, conversation.harness) ? known[conversation.harness]!.conversation?.store.path : undefined;
+  if (store === undefined) throw new Refusal("conflict", `the handoff moves a ${conversation.harness} session, and this control plane's definition of ${conversation.harness} no longer says where its conversation goes`);
+  return conversation.files.map(({ path }) => `${store}/${path}`);
+}
+
+/**
+ * Applies a seed. $6 is how many bytes of each file's end the last line hashes, and each pair of arguments after it a
+ * file: its place, absolute or under $HOME, and its bytes. Its stdin is each file's bytes in turn, and then a git pack
+ * to its end. Nothing in the pylon changes until all have come whole: the pack's objects are only added to the
+ * repository, and each file waits beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3
+ * on branch $2, the working tree tree $5's with every untracked file that is not ignored removed, and the index tree
+ * $4's, and each file moves into its place. Applying it again gives the same state. Its last line is `seeded`, the
+ * first file's bytes and the SHA-256 of its last $6, 0 and the empty hash for a handoff with no file, which is where the
+ * control plane's reader of Claude Code's transcript starts. stderr joins stdout, since a pipe carries only stdout.
  */
 const applyScript = `exec 2>&1
 set -eu
-repo=$1 branch=$2 head=$3 index=$4 tree=$5 file=$6 bytes=$7 before=$8
+repo=$1 branch=$2 head=$3 index=$4 tree=$5 before=$6
+shift 6
 fail() { echo "nexus handoff: $1"; exit ${badSeed}; }
 cd "$repo"
 git check-ref-format --branch "$branch" > /dev/null || fail "$branch is not a branch name git takes"
-mkdir -p "$(dirname "$file")"
-tmp=$file.seed
-(umask 077; head -c "$bytes" > "$tmp")
-got=$(($(wc -c < "$tmp")))
-[ "$got" -eq "$bytes" ] || fail "the transcript came as $got of $bytes bytes"
+# Each pair goes from the front of the list to its back, with its place made absolute.
+first= firstBytes=0
+n=$(($# / 2))
+while [ "$n" -gt 0 ]; do
+  case $1 in /*) file=$1 ;; *) file=$HOME/$1 ;; esac
+  bytes=$2
+  shift 2
+  mkdir -p "$(dirname "$file")"
+  (umask 077; head -c "$bytes" > "$file.seed")
+  got=$(($(wc -c < "$file.seed")))
+  [ "$got" -eq "$bytes" ] || fail "$file came as $got of $bytes bytes"
+  [ -n "$first" ] || first=$file firstBytes=$bytes
+  set -- "$@" "$file" "$bytes"
+  n=$((n - 1))
+done
 git index-pack --stdin > /dev/null || fail "the pack of the checkout's objects did not come whole"
 for object in "$head^{commit}" "$index^{tree}" "$tree^{tree}"; do
   git cat-file -e "$object" || fail "the pack and the pylon's clone lack $object"
@@ -54,33 +105,42 @@ git checkout --quiet --force -B "$branch" "$head"
 git read-tree --reset -u "$tree"
 git clean -fdq
 git read-tree "$index"
-mv -f "$tmp" "$file"
-n=$((bytes < before ? bytes : before))
-echo "seeded $bytes $(tail -c "$n" "$file" | sha256sum | cut -d' ' -f1)"
+while [ $# -gt 0 ]; do
+  mv -f "$1.seed" "$1"
+  shift 2
+done
+n=$((firstBytes < before ? firstBytes : before))
+echo "seeded $firstBytes $({ [ -z "$first" ] || tail -c "$n" "$first"; } | sha256sum | cut -d' ' -f1)"
 `;
 
-/** The argv that applies `handoff`'s seed in the pylon, whose transcript is `transcript` bytes. */
-export const applyArgv = (handoff: WorkerHandoff, branch: string, transcript: number): string[] => [
-  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree,
-  transcriptIn(claudeProjects, handoff.session), String(transcript), String(beforeBytes),
+/** A file of a seed: where it lands in the pylon, as placesOf says, and its bytes. */
+export interface SeedFile { place: string; bytes: number }
+
+/** The argv that applies `handoff`'s seed in the pylon, with its `files` in the handoff's order. */
+export const applyArgv = (handoff: WorkerHandoff, branch: string, files: readonly SeedFile[]): string[] => [
+  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes),
+  ...files.flatMap(({ place, bytes }) => [place, String(bytes)]),
 ];
 
-/** Where the transcript the apply script wrote ends, as its output says, or null when its last line is not the script's `seeded` of `transcript` bytes. */
-export function seededBy(transcript: number, output: string): TranscriptCursor | null {
+/** Where the first file the apply script wrote ends, as its output says, or null when its last line is not the script's `seeded` of `first` bytes. */
+export function seededBy(first: number, output: string): TranscriptCursor | null {
   const said = /^seeded (\d{1,15}) ([0-9a-f]{64})$/.exec(output.trimEnd().split("\n").at(-1) ?? "");
-  if (said === null || Number(said[1]) !== transcript) return null;
-  return { offset: transcript, skipping: false, before: said[2]! };
+  if (said === null || Number(said[1]) !== first) return null;
+  return { offset: first, skipping: false, before: said[2]! };
 }
 
 /**
  * Stores the seed the script's `output` says it applied, which ends the worker's wait, so its launch goes on the
- * node's next pass. Throws when the output is not the script's, or the worker no longer waits for a seed.
+ * node's next pass. Only a harness whose function placed its conversation has the transcript the control plane reads
+ * start after it. `label` is the worker's harness's. Throws when the output is not the script's, or the worker no
+ * longer waits for a seed.
  */
-export function recordSeed(registry: Pick<Registry, "threads" | "now">, thread: ThreadId, handoff: WorkerHandoff, transcript: number, output: string): void {
-  const seeded = seededBy(transcript, output);
+export function recordSeed(registry: Pick<Registry, "threads" | "now">, thread: ThreadId, handoff: WorkerHandoff, files: readonly number[], output: string, label: string): void {
+  const seeded = seededBy(files[0] ?? 0, output);
   if (seeded === null) throw new Error("the seed's script did not end with the line that says what it seeded");
+  const read = handoff.conversation !== undefined && placementOf(handoff.conversation.harness) !== undefined ? seeded : null;
   const at = registry.now();
-  if (!registry.threads.seedClaudeWorker(thread, seeded, { kind: "notice", at, tone: "info", text: continuesFrom(handoff) }, at)) throw new Error(`the Claude worker of ${thread} no longer waits for a seed`);
+  if (!registry.threads.seedClaudeWorker(thread, read, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
 }
 
 /** What the pipe's client is told when the script ran but the control plane could not record its seed. */

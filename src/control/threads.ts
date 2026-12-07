@@ -1,5 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
-import { handoffPrompt } from "./handoff.ts";
+import { createHash } from "node:crypto";
+import { handoffPrompt, handoffSession } from "./handoff.ts";
+import { matchesPattern } from "../contract/handoff.ts";
 import { fullCommit } from "../protocol/deploy.ts";
 import { inlinePromptChars, maxOpenPromptChars, maxPromptChars as maxPersonPromptChars } from "../protocol/commands.ts";
 import type { HarnessHost } from "./harness/host.ts";
@@ -73,6 +74,23 @@ const claudeCode = (request: Pick<StartRequest, "agent">) => (request.agent ?? "
 export const prefixFor = (prefixes: PromptPrefixes | null | undefined, request: Pick<StartRequest, "agent" | "claude">): string | null =>
   request.claude === undefined ? null : prefixes?.[request.agent ?? "claude-code"] ?? null;
 
+/**
+ * A handoff's conversation continues only in a worker of its own harness, and names one path per file its harness's
+ * definition names, each one that file's pattern takes for the session, so its seed writes only where the definition says.
+ */
+function checkHandoff({ handoff, agent }: Pick<StartRequest, "handoff" | "agent">, known: HarnessDefinitions): void {
+  const conversation = handoff?.conversation;
+  if (conversation === undefined) return;
+  const { harness } = conversation;
+  if (harness !== (agent ?? "claude-code")) throw new Refusal("invalid", `handoff moves a ${harness} session, which only a ${harness} worker continues, so its agent is ${harness}`);
+  const definition = Object.hasOwn(known, conversation.harness) ? known[conversation.harness]!.conversation : undefined;
+  if (definition === undefined) throw new Refusal("invalid", `handoff: a ${conversation.harness} session's conversation cannot be handed off, since its harness's definition names no conversation. A handoff without a conversation moves the checkout alone`);
+  const { files } = definition;
+  if (conversation.files.length !== files.length || conversation.files.some(({ path }, i) => !matchesPattern(files[i]!.path, conversation.session, path))) {
+    throw new Refusal("invalid", `handoff: the files of ${conversation.harness} session ${conversation.session} are ${files.map(({ path }) => path.replaceAll("{id}", conversation.session)).join(", ")} under its store, where * is one folder or part of a name, and the start named ${conversation.files.map(({ path }) => path).join(", ")}`);
+  }
+}
+
 /** A handoff start's parts, which the API's rules require together, or undefined for any other start. */
 function handedOff({ handoff, branch, claude }: StartRequest) {
   if (handoff === undefined) return undefined;
@@ -87,7 +105,7 @@ function handedOff({ handoff, branch, claude }: StartRequest) {
  */
 export function claudePromptOf({ request, role }: Pick<Start, "request" | "role">, prefix: string | null): string | undefined {
   const moved = handedOff(request);
-  if (moved !== undefined) return handoffPrompt(moved.handoff, moved.branch, moved.message);
+  if (moved?.handoff.conversation !== undefined) return handoffPrompt(moved.handoff, moved.branch, moved.message);
   if (request.claude === undefined || prefix === null || role === "reviewer") return request.claude;
   const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^${escaped}(?:\\s|$)`).test(request.claude) ? request.claude : `${prefix} ${request.claude}`;
@@ -99,7 +117,7 @@ function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "rol
   // A reviewer's first request carries the pull request's description and the builder's brief, which Nexus does not
   // bound, so it may be as long as an open session takes. The probe hands one past the command line's room in a file.
   const maxPromptChars = start.role === "reviewer" ? maxOpenPromptChars : maxPersonPromptChars;
-  const added = start.request.handoff !== undefined ? " with the note that its session moved" : prefix !== null && claudePrompt !== start.request.claude ? ` including ${prefix}` : "";
+  const added = start.request.handoff?.conversation !== undefined ? " with the note that its session moved" : prefix !== null && claudePrompt !== start.request.claude ? ` including ${prefix}` : "";
   if (claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `Claude prompt${added} exceeds ${maxPromptChars} characters`, "too-long");
   if (withStandingRules(claudePrompt, rules).length > maxPromptChars) {
     throw new Refusal("invalid", `Claude prompt${added} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
@@ -303,6 +321,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const seat = layered(roles, [registry.roles, registry.projects.project(request.project as ProjectId)?.roles]).builder;
     const effort = start.effort ?? (role === "builder" && request.claude !== undefined && claudeCode(request) && seat.agent === "claude-code" ? seat.effort : undefined);
     checkAgent(request.agent, withBuiltIns(harnesses), people.shared);
+    checkHandoff(request, withBuiltIns(harnesses));
     checkStart(registry, start, people, models, null, nexusAgentOff);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
@@ -346,10 +365,10 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         : new Refusal("conflict", `${node}'s probe would boot an owner's logins from its secret file when it was not handed them, so on a shared install it needs this release of Nexus on its probe`, "probe-too-old");
     }
     // An older probe would take the seeded transcript for a first prompt already sent, and its worker would stay failed.
-    if (request.handoff !== undefined && observed?.importedHistory !== true) {
+    if (request.handoff?.conversation !== undefined && observed?.importedHistory !== true) {
       throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can continue a handed-off Claude session is unknown`)
-        : new Refusal("conflict", `${node}'s probe cannot continue a handed-off Claude session from its transcript, so it needs this release of Nexus on its probe`, "probe-too-old");
+        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can continue a handed-off session is unknown`)
+        : new Refusal("conflict", `${node}'s probe cannot continue a handed-off session from its files, so it needs this release of Nexus on its probe`, "probe-too-old");
     }
     // `ownerGrants` rules out pre-merge `main` probes, and `initialLaunch` reached `multiplayer` in #774 (after
     // setup-file application landed in #736), so requiring both guarantees the probe applies synced setup files.
@@ -411,8 +430,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         live,
         liveHash: liveHashOf(live),
       });
-      // Nexus picks a handed-off session's ID here, since its seed writes the transcript under it before any launch.
-      const continued = request.handoff === undefined ? {} : { handoff: { ...request.handoff, session: randomUUID(), seeded: null } };
+      const continued = request.handoff === undefined ? {} : { handoff: { ...request.handoff, session: handoffSession(request.handoff), seeded: null } };
       registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model, harness: request.agent, ...continued } }, queued: queued !== undefined, key });
       saved = true;
       wake(node);

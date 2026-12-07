@@ -1,26 +1,30 @@
 /**
- * The conversation half of `nexus handoff`: which Claude Code session a checkout's work was done in, and its
- * transcript as far as its last whole line. Another harness's session has none here, so it is refused: only a Claude
- * Code session moves.
+ * The conversation half of `nexus handoff`: which agent's session this runs in, read from the harness definitions the
+ * control plane serves, and that session's files as far as a handoff carries them. An agent names its session in a
+ * variable of the commands it runs, its definition's `sessionEnv`, and its definition's `conversation` says where the
+ * session's files are and how each is copied.
  */
 import { open, readdir, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { claudeProjectSlug, maxTranscriptBytes } from "../contract/handoff.ts";
+import { backup, DatabaseSync } from "node:sqlite";
+import type { HarnessView } from "../contract/config.ts";
+import { maxFileBytes, patternSegments, sessionIdPattern } from "../contract/handoff.ts";
 import { UsageError } from "./transport.ts";
 import type { Io } from "./kit.ts";
 
-/**
- * A Claude Code session on this machine. `bytes` is how much of `file` a handoff sends: up to its last line break,
- * since Claude Code may be writing the next line. `by` is how the session was found.
- */
-export interface ClaudeSession { id: string; file: string; bytes: number; writtenAt: number; by: "--session" | "CLAUDE_CODE_SESSION_ID" | "newest" }
+/** A file of a session's conversation: its `path` under the store, which the handoff names, and `file`, where it is here. */
+export type SessionFile = { path: string; file: string } & ({ snapshot: "lines"; bytes: number } | { snapshot: "sqlite" });
 
-/** A session ID is a file's name here, so one with a slash or a dot would name a file elsewhere. */
-const sessionId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-const onlyClaude = "Only a Claude Code session can be handed off";
-/** The variable each other agent names its session in, in the commands it runs, and the agent as a refusal names it. */
-const otherAgents = [["CODEX_THREAD_ID", "a Codex"], ["PI_SESSION_ID", "a Pi"], ["ANTIGRAVITY_CONVERSATION_ID", "an Antigravity"]] as const;
+/** A session to hand off, the harness it runs in, and what named it: `--session`, or its harness's variable. */
+export interface FoundSession { harness: HarnessView; id: string; by: string; store: string; files: readonly [SessionFile, ...SessionFile[]] }
 
+/** A file as the seed sends it: the first `bytes` of `file`, which lands at `path` under the store. */
+export interface CarriedFile { path: string; file: string; bytes: number }
+
+const valueOf = (env: Io["env"], variable: string): string | undefined => env[variable] === "" ? undefined : env[variable];
+
+/** The bytes of `file` up to its last line break, since its agent may be writing the next line. */
 async function wholeLines(file: string): Promise<number> {
   const handle = await open(file, "r");
   try {
@@ -39,50 +43,104 @@ async function wholeLines(file: string): Promise<number> {
   }
 }
 
-const filesIn = (folder: string) => readdir(folder, { withFileTypes: true }).then((all) => all.filter((entry) => entry.isFile()).map((entry) => entry.name), () => [] as string[]);
-
-/**
- * The session to hand off: `named`, which is --session, or else the one whose Bash tool runs this process, which
- * Claude Code names in CLAUDE_CODE_SESSION_ID, or else the newest transcript of `cwd`'s folder under
- * ~/.claude/projects, and of the checkout's top folder when `cwd`'s has none. Without `named`, a process that another
- * agent's variable says runs in that agent's session is refused, since an agent run from inside Claude Code inherits
- * CLAUDE_CODE_SESSION_ID, and the newest transcript would be another agent's conversation too.
- */
-export async function claudeSessionOf(env: Io["env"], cwd: string, top: string, named: string | undefined): Promise<ClaudeSession> {
-  const projects = join(env.CLAUDE_CONFIG_DIR ?? join(env.HOME ?? "", ".claude"), "projects");
-  const folders = [...new Set([cwd, top])].map((dir) => join(projects, claudeProjectSlug(dir)));
-  const fromEnv = env.CLAUDE_CODE_SESSION_ID === undefined || env.CLAUDE_CODE_SESSION_ID === "" ? undefined : env.CLAUDE_CODE_SESSION_ID;
-  const other = named === undefined ? otherAgents.find(([variable]) => env[variable] !== undefined) : undefined;
-  if (other !== undefined) throw new UsageError(`this runs in ${other[1]} session. ${onlyClaude}. Run nexus handoff from the Claude Code session, or name it with --session ID`);
-  const id = named ?? fromEnv;
-  let found: { id: string; file: string; by: ClaudeSession["by"] } | undefined;
-  if (id !== undefined) {
-    const by = named !== undefined ? "--session" : "CLAUDE_CODE_SESSION_ID";
-    if (!sessionId.test(id)) throw new UsageError(`${by} names a Claude Code session by its ID, such as 0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11, not ${JSON.stringify(id)}`);
-    // A session keeps the folder of the directory it started in, which may be neither of these two.
-    const others = (await readdir(projects, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory()).map((entry) => join(projects, entry.name));
-    for (const folder of [...folders, ...others]) {
-      const file = join(folder, `${id}.jsonl`);
-      if (await stat(file).then((s) => s.isFile(), () => false)) {
-        found = { id, file, by };
-        break;
+/** The paths under `store` that `pattern` names for session `id`, each a file. */
+async function located(store: string, pattern: string, id: string): Promise<string[]> {
+  const tests = patternSegments(pattern, id);
+  let found = [""];
+  for (const [i, test] of tests.entries()) {
+    const last = i === tests.length - 1;
+    const next: string[] = [];
+    for (const folder of found) {
+      for (const entry of await readdir(join(store, folder), { withFileTypes: true }).catch(() => [])) {
+        if (test(entry.name) && (last ? entry.isFile() : entry.isDirectory())) next.push(folder === "" ? entry.name : `${folder}/${entry.name}`);
       }
     }
-    if (found === undefined) throw new UsageError(`Claude Code session ${id}, which ${by} names, has no transcript under ${projects}. ${onlyClaude}, from the machine it ran on. --session ID names another`);
-  } else {
-    for (const folder of folders) {
-      const transcripts = await Promise.all((await filesIn(folder)).filter((name) => name.endsWith(".jsonl") && sessionId.test(name.slice(0, -6))).map(async (name) => ({ name, at: (await stat(join(folder, name))).mtimeMs })));
-      const newest = transcripts.sort((a, b) => b.at - a.at)[0];
-      if (newest === undefined) continue;
-      found = { id: newest.name.slice(0, -6), file: join(folder, newest.name), by: "newest" };
-      break;
-    }
-    if (found === undefined) {
-      throw new UsageError(`no Claude Code session was found for ${cwd}: ${folders.join(" and ")} hold${folders.length === 1 ? "s" : ""} no transcript. ${onlyClaude}. Run nexus handoff from that session, or name it with --session ID`);
-    }
+    found = next;
   }
-  const bytes = await wholeLines(found.file);
-  if (bytes === 0) throw new UsageError(`Claude Code session ${found.id} has nothing in its transcript yet, ${found.file}, so there is no conversation to hand off`);
-  if (bytes > maxTranscriptBytes) throw new UsageError(`the transcript of Claude Code session ${found.id} is ${bytes} bytes, and a handoff carries at most ${maxTranscriptBytes}. Push the branch and start a new conversation on it with nexus start --branch instead`);
-  return { ...found, bytes, writtenAt: (await stat(found.file)).mtimeMs };
+  return found;
+}
+
+/**
+ * The harness and session this command hands off. `--harness` names the agent, and `--session` the session, which its
+ * variable names without it. With no `--harness`, the one definition whose variable is set names both. Several set, as
+ * in an agent started from inside another, which inherits the outer one's variable, is a refusal, and so is none.
+ */
+function sessionNamed(env: Io["env"], known: readonly HarnessView[], named: { harness: string | undefined; session: string | undefined }): { harness: HarnessView; id: string; by: string } {
+  const agents = known.filter((h) => h.sessionEnv !== null);
+  if (named.harness !== undefined) {
+    const harness = known.find((h) => h.id === named.harness);
+    if (harness === undefined) throw new UsageError(`--harness ${named.harness} names no harness this control plane knows. The harnesses are ${known.map((h) => h.id).join(", ")}`);
+    const fromEnv = harness.sessionEnv === null ? undefined : valueOf(env, harness.sessionEnv);
+    const id = named.session ?? fromEnv;
+    if (id === undefined) {
+      const unset = harness.sessionEnv === null ? `${harness.label}'s definition names no variable for its session` : `${harness.sessionEnv}, which ${harness.label} names its session in, is not set here`;
+      throw new UsageError(`--harness ${harness.id} names the agent, and ${unset}. Name the session with --session ID`);
+    }
+    return { harness, id, by: named.session !== undefined ? "--session" : harness.sessionEnv! };
+  }
+  const running = agents.filter((h) => valueOf(env, h.sessionEnv!) !== undefined);
+  if (running.length > 1) {
+    throw new UsageError(`this runs inside ${running.length} agent sessions at once, as when one agent is started from inside another, which inherits its variable: ${running.map((h) => `${h.sessionEnv} names a ${h.label} session`).join(", and ")}. Nothing moved. Name the agent whose conversation moves with --harness, as --harness ${running[0]!.id}`);
+  }
+  if (running.length === 0) {
+    throw new UsageError(`this runs in no agent session Nexus knows, since none of ${agents.map((h) => h.sessionEnv).join(", ")} is set. Name the session with --harness H --session ID, where H is one of ${agents.map((h) => h.id).join(", ")}, or move this checkout alone with --agent A --message M`);
+  }
+  const [harness] = running as [HarnessView];
+  return { harness, id: named.session ?? valueOf(env, harness.sessionEnv!)!, by: named.session !== undefined ? "--session" : harness.sessionEnv! };
+}
+
+/**
+ * The session to hand off and where its files are: under the folder its harness's store variable names when that is
+ * set, and the store's path under the home otherwise. A `lines` file is measured to its last line break here. A harness
+ * whose definition names no conversation is refused, since only the checkout of its session can move.
+ */
+export async function sessionOf(env: Io["env"], known: readonly HarnessView[], named: { harness: string | undefined; session: string | undefined }): Promise<FoundSession> {
+  const { harness, id, by } = sessionNamed(env, known, named);
+  const { label, conversation } = harness;
+  if (!sessionIdPattern.test(id)) throw new UsageError(`${by} names a ${label} session by its ID, such as 0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11, not ${JSON.stringify(id)}`);
+  if (conversation === null) {
+    throw new UsageError(`this is a ${label} session, and its conversation cannot be handed off, since ${harness.id}'s definition says where none of its files are. --agent A --message M moves this checkout alone to a new worker of agent A, which starts on M`);
+  }
+  const moved = conversation.store.env === undefined ? undefined : valueOf(env, conversation.store.env);
+  const store = moved ?? join(env.HOME ?? homedir(), conversation.store.path);
+  const where = moved === undefined ? store : `${store}, which ${conversation.store.env} names`;
+  const files: SessionFile[] = [];
+  for (const { path: pattern, snapshot } of conversation.files) {
+    const paths = await located(store, pattern, id);
+    const named = pattern.replaceAll("{id}", id);
+    if (paths.length === 0) throw new UsageError(`${label} session ${id}, which ${by} names, has no file ${named} under ${where}. Hand it off from the machine it ran on, or name another with --session ID`);
+    if (paths.length > 1) throw new UsageError(`${label} session ${id}, which ${by} names, has ${paths.length} files ${named} under ${where}, so which one moves is unclear: ${paths.join(", ")}`);
+    const path = paths[0]!;
+    const file = join(store, path);
+    if (snapshot === "sqlite") {
+      files.push({ path, file, snapshot });
+      continue;
+    }
+    const bytes = await wholeLines(file);
+    if (bytes === 0) throw new UsageError(`${label} session ${id} has nothing in ${file} yet, so there is no conversation to hand off`);
+    if (bytes > maxFileBytes) throw new UsageError(`${file} of ${label} session ${id} is ${bytes} bytes, and a handoff carries at most ${maxFileBytes} of each file. Push the branch and start a new conversation on it with nexus start --branch instead`);
+    files.push({ path, file, snapshot, bytes });
+  }
+  return { harness, id, by, store, files: files as [SessionFile, ...SessionFile[]] };
+}
+
+/**
+ * The session's files as the seed sends them. A `lines` file is sent from where it is, up to the line break measured
+ * when it was found. A `sqlite` file is a backup SQLite takes into `scratch`, which holds what its write-ahead log holds
+ * too, since the database file alone may lack it while its agent runs.
+ */
+export async function carried(session: FoundSession, scratch: string): Promise<CarriedFile[]> {
+  return await Promise.all(session.files.map(async (f, i) => {
+    if (f.snapshot === "lines") return { path: f.path, file: f.file, bytes: f.bytes };
+    const copy = join(scratch, `conversation-${i}.db`);
+    const db = new DatabaseSync(f.file, { readOnly: true });
+    try {
+      await backup(db, copy);
+    } finally {
+      db.close();
+    }
+    const { size } = await stat(copy);
+    if (size > maxFileBytes) throw new UsageError(`${f.file} of ${session.harness.label} session ${session.id} is ${size} bytes, and a handoff carries at most ${maxFileBytes} of each file`);
+    return { path: f.path, file: copy, bytes: size };
+  }));
 }

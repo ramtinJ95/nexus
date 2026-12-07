@@ -18,10 +18,11 @@ import type { EventKind } from "./events.ts";
 import type { Handoff } from "../contract/handoff.ts";
 
 /**
- * What a handoff's worker keeps of its start: where it came from, the git state its seed applies, and the session
- * Nexus picked for it, which its launch resumes. `seeded` is null until the seed is applied, and then where the
- * transcript it wrote ends. Every reader of that transcript starts there, so the turns and model calls before it,
- * which another machine made, are not the thread's own.
+ * What a handoff's worker keeps of its start: where it came from, the git state its seed applies, the conversation if
+ * one moves, and the session its launch opens, picked at the start (handoff.ts handoffSession). `seeded` is where the
+ * Claude Code transcript its seed wrote ends, once applied, and null before and for any other handoff. Every reader of
+ * that transcript starts there, so the turns and model calls before it, which another machine made, are not the
+ * thread's own.
  */
 export interface WorkerHandoff extends Handoff { session: string; seeded: TranscriptCursor | null }
 
@@ -252,21 +253,22 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
     },
     /**
      * The seed of a handoff's worker was applied in its pylon, which ends its wait. Its transcript's reader starts at
-     * `cursor`, after the bytes the seed wrote, so the turns the session had elsewhere are not this thread's, and
-     * the stored entries start with `notice`, which says where it continues from. Answers false, changing nothing, for
-     * a worker that waits for no seed.
+     * `cursor`, after the bytes the seed wrote, so the turns the session had elsewhere are not this thread's, or at the
+     * start for a null `cursor`, as for a session the seed wrote no transcript of. The stored entries start with
+     * `notice`, which says where it continues from. Answers false, changing nothing, for a worker that waits for no seed.
      */
-    seedClaudeWorker(thread: ThreadId, cursor: TranscriptCursor, notice: WorkerEntry, at: number): boolean {
+    seedClaudeWorker(thread: ThreadId, cursor: TranscriptCursor | null, notice: WorkerEntry, at: number): boolean {
       return transaction(() => {
         const worker = claudeWorker(thread);
         if (worker?.state !== "seeding" || worker.handoff === undefined) return false;
         sql("UPDATE workers SET handoff = ? WHERE thread = ?").run(JSON.stringify({ ...worker.handoff, seeded: cursor } satisfies WorkerHandoff), thread);
         sql("DELETE FROM worker_entries WHERE thread = ?").run(thread);
         sql("INSERT INTO worker_entries (thread, seq, entry) VALUES (?, 0, ?)").run(thread, JSON.stringify(notice));
+        const from = cursor ?? transcriptStart;
         sql(`INSERT INTO worker_transcripts (thread, session, byte_offset, skipping, before_hash, dropped, read_at) VALUES (?, ?, ?, ?, ?, 0, ?)
           ON CONFLICT (thread) DO UPDATE SET session = excluded.session, byte_offset = excluded.byte_offset, skipping = excluded.skipping, before_hash = excluded.before_hash,
             dropped = excluded.dropped, read_at = excluded.read_at`)
-          .run(thread, worker.handoff.session, cursor.offset, cursor.skipping ? 1 : 0, cursor.before, at);
+          .run(thread, worker.handoff.session, from.offset, from.skipping ? 1 : 0, from.before, at);
         return moveClaudeWorker(thread, { to: "pending" });
       });
     },
