@@ -95,6 +95,8 @@ test("a handoff start is refused, with nothing started, for what a pylon could n
   await refused({ ...start, commit: "c0ffee" }, /handoff needs branch, .* and commit, the full ID of the commit the pylon clones at/);
   await refused({ ...start, handoff: { ...handoff, git: { ...handoff.git, worktree: "HEAD" } } }, /expected a full git object ID, 40 hex digits/);
   await refused({ ...start, handoff: { ...handoff, from: { host: "laptop", path: "work/acme" } } }, /expected an absolute path/);
+  // The seed makes the handoff folder a link, so it names one folder one way.
+  for (const path of ["/", "/work/acme/", "/work//acme", "/work/./acme", "/work/../acme"]) await refused({ ...start, handoff: { ...handoff, from: { host: "laptop", path } } }, /expected a normal path below \/, with no empty, \. or \.\. folder/);
   await refused({ ...start, handoff: { ...handoff, script: "rm -rf /" } }, /handoff/);
 
   const { importedHistory: __, ...older } = s.registry.nodes.node(node)!.observation!;
@@ -164,7 +166,7 @@ test("a seed the pylon's script applied ends the wait at where its transcript en
   const [sh, c, text, name, ...args] = ran[0]!;
   assert.deepEqual([sh, c, name], ["sh", "-c", "nexus-handoff"]);
   assert.ok(text!.includes("git index-pack --stdin") && !text!.includes("feature") && !text!.includes(handoff.git.head), "the script holds no value a client gave");
-  assert.deepEqual(args, ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", `/home/user/.claude/projects/-home-user-workspace-repo/${session}.jsonl`, "5"]);
+  assert.deepEqual(args, ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", `/home/user/.claude/projects/-home-user-workspace-repo/${session}.jsonl`, "5"]);
 
   script = "cat > /dev/null; echo done";
   const unsaid = await seed(s.port, s.thread.id, [5], Buffer.from("hello"));
@@ -218,7 +220,7 @@ test("a handoff of a harness without a function of its own keeps its session's I
   });
   const applied = await seed(s.port, id, [5, 3], Buffer.from("hello"));
   assert.equal(applied.exit, 0);
-  assert.deepEqual(ran[0]!.slice(4), ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", ".notes/log/2026/n-7.jsonl", "5", ".notes/db/n-7.db", "3"], "each place is under the store, which the script puts under its user's home");
+  assert.deepEqual(ran[0]!.slice(4), ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", ".notes/log/2026/n-7.jsonl", "5", ".notes/db/n-7.db", "3"], "each place is under the store, which the script puts under its user's home");
   const seeded = s.registry.threads.claudeWorker(id)!;
   assert.deepEqual([seeded.state, seeded.handoff!.seeded], ["pending", null], "the reader of an ACP worker's log does not start after the files the seed wrote");
   assert.equal(s.registry.threads.claudeTranscript(id)!.cursor.offset, 0);
@@ -253,7 +255,7 @@ test("a handoff of the checkout alone starts its worker fresh on the message, on
   assert.equal(named.status, 400, "a seed of the checkout alone names no file");
   const applied = await seed(s.port, id, [], Buffer.from("pack"));
   assert.equal(applied.exit, 0);
-  assert.equal(ran[0]!.length, 10, "the script is given no file");
+  assert.equal(ran[0]!.length, 11, "the script is given no file");
   assert.equal(s.registry.threads.claudeWorker(id)!.state, "pending");
   assert.deepEqual(s.registry.threads.claudeEntries(id).map((e) => e.kind === "notice" ? e.text : e.kind), ["This thread continues work from laptop:/work/acme in a new Antigravity session."]);
 });

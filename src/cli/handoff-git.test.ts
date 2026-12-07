@@ -7,12 +7,12 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, readlink, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { claudeProjects } from "../../images/pylon/nexus-contract.ts";
+import { checkoutDir, claudeProjects, home } from "../../images/pylon/nexus-contract.ts";
 import { applyArgv, placesOf, seededBy, transcriptIn } from "../control/handoff.ts";
 import type { WorkerHandoff } from "../control/claude-worker.ts";
 import { withBuiltIns } from "../protocol/harnesses.ts";
@@ -25,13 +25,15 @@ const session = "0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11";
 const transcript = Buffer.from(`${JSON.stringify({ type: "user", message: { role: "user", content: "fix the app" } })}\n${JSON.stringify({ type: "assistant", message: { role: "assistant", content: "x".repeat(6000) } })}\n`);
 
 /**
- * Runs the seed script on this machine's pylon checkout, with `root` as the home of the user it runs as, files of
- * `bytes` each in the handoff's order, and `sent` on its stdin. Answers its exit code and output.
+ * Runs the seed script on this machine's pylon checkout, with `root` as the home of the user it runs as and as the
+ * root of a handoff folder outside it, files of `bytes` each in the handoff's order, and `sent` on its stdin. Answers
+ * its exit code and output.
  */
-async function apply(root: string, handoff: WorkerHandoff, branch: string, bytes: readonly number[], sent: readonly Buffer[], known = withBuiltIns()): Promise<{ code: number | null; output: string }> {
+async function apply(root: string, handoff: WorkerHandoff, branch: string, bytes: readonly number[], sent: readonly Buffer[], known = withBuiltIns(), env: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; output: string }> {
   const files = placesOf(handoff, known).map((place, i) => ({ place, bytes: bytes[i]! }));
-  const [file, ...args] = onThisMachine(applyArgv(handoff, branch, files), root);
-  const child = spawn(file!, args, { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, HOME: root } });
+  const from = handoff.from.path.startsWith(`${home}/`) ? handoff.from.path : join(root, handoff.from.path);
+  const [file, ...args] = onThisMachine(applyArgv({ ...handoff, from: { ...handoff.from, path: from } }, branch, files), root);
+  const child = spawn(file!, args, { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, HOME: root, ...env } });
   child.stdin.on("error", () => undefined);
   for (const chunk of sent) child.stdin.write(chunk);
   child.stdin.end();
@@ -55,7 +57,7 @@ async function handedOff(t: TestContext) {
   const { state, pack } = await snapshot(checkout, scratch);
   const packed = pack();
   const [bytes] = await Promise.all([buffer(packed.bytes), packed.done]);
-  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: claudeConversation("laptop-session"), session, seeded: null };
+  const handoff: WorkerHandoff = { from: { host: "laptop", path: "/work/acme" }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: claudeConversation("laptop-session"), session, seeded: null };
   return { laptop, state, pack: bytes, handoff };
 }
 
@@ -157,7 +159,7 @@ test("a checkout with nothing unpushed and nothing changed hands off an empty pa
   const packed = pack();
   const [bytes] = await Promise.all([buffer(packed.bytes), packed.done]);
   const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
-  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: claudeConversation("laptop-session"), session, seeded: null };
+  const handoff: WorkerHandoff = { from: { host: "laptop", path: "/work/acme" }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: claudeConversation("laptop-session"), session, seeded: null };
   const applied = await apply(pylon.root, handoff, state.branch, [transcript.length], [transcript, bytes]);
   assert.equal(applied.code, 0, applied.output);
   assert.deepEqual(await stateOf(pylon.repo), await stateOf(laptop.repo));
@@ -189,6 +191,63 @@ test("a harness's files land at their paths under its store, in the home of the 
   assert.equal(alone.code, 0, alone.output);
   assert.deepEqual(seededBy(0, alone.output), { offset: 0, skipping: false, before: createHash("sha256").digest("hex") }, "a handoff of the checkout alone seeds no file");
   assert.throws(() => placesOf(handoff, withBuiltIns()), /this control plane's definition of notes no longer says where its conversation goes/);
+});
+
+/** A `sudo` on `PATH` that logs what it is asked, takes only `-n`, and runs the command once the folder `NEXUS_LOCKED` names is writable again. */
+async function stubSudo(t: TestContext) {
+  const bin = await tempDir("nexus-handoff-sudo-", t);
+  await writeFile(join(bin, "sudo"), `#!/bin/sh\necho "$*" >> "${bin}/log"\n[ "$1" = -n ] || exit 1\nshift\nchmod u+w "$NEXUS_LOCKED"\nexec "$@"\n`, { mode: 0o755 });
+  return { env: { PATH: `${bin}:${process.env.PATH}` }, asked: async () => existsSync(join(bin, "log")) ? (await readFile(join(bin, "log"), "utf8")).trimEnd().split("\n") : [] };
+}
+
+test("the handoff folder becomes a link to the pylon's checkout, a second seed changes nothing, and a folder already at its path fails the seed", async (t) => {
+  const { laptop, state, pack, handoff } = await handedOff(t);
+  const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
+  const sudo = await stubSudo(t);
+  const seed = (path: string) => apply(pylon.root, { ...handoff, from: { host: "laptop", path } }, state.branch, [transcript.length], [transcript, pack], withBuiltIns(), sudo.env);
+  const link = join(pylon.root, "work/acme");
+
+  const applied = await seed("/work/acme");
+  assert.equal(applied.code, 0, applied.output);
+  assert.equal(await readlink(link), pylon.repo);
+  assert.deepEqual(await stateOf(link), await stateOf(laptop.repo), "git at the handoff folder finds the laptop's checkout");
+  assert.deepEqual(await sudo.asked(), [], "a path the script may make is made directly");
+  const made = await lstat(link);
+  const again = await seed("/work/acme");
+  assert.equal(again.code, 0, again.output);
+  assert.deepEqual(await lstat(link), made, "a second seed leaves the link as it was");
+
+  const entries = await readdir(pylon.root);
+  const same = await seed(checkoutDir);
+  assert.equal(same.code, 0, same.output);
+  assert.ok(!(await lstat(pylon.repo)).isSymbolicLink());
+  assert.deepEqual(await readdir(pylon.root), entries, "a handoff folder that is the checkout makes nothing");
+
+  await mkdir(join(pylon.root, "work/folder"));
+  await writeFile(join(pylon.root, "work/file"), "here before\n");
+  for (const path of ["/work/folder", "/work/file"]) {
+    const taken = await seed(path);
+    assert.equal(taken.code, 1, taken.output);
+    assert.match(taken.output, new RegExp(`nexus handoff: ${join(pylon.root, path)}, the folder the handoff came from, is already here and is not a link to ${pylon.repo}, so the paths under it cannot reach the checkout\n$`));
+    assert.equal(seededBy(transcript.length, taken.output), null);
+  }
+  const inside = await seed(`${checkoutDir}/nested`);
+  assert.equal(inside.code, 1);
+  assert.match(inside.output, /nested, the folder the handoff came from, is inside the pylon's checkout, so it cannot be a link to it\n$/);
+  assert.ok(!existsSync(join(pylon.repo, "nested")));
+});
+
+test("a handoff folder whose making is refused is made through sudo -n", { skip: process.getuid?.() === 0 && "nothing is refused to root" }, async (t) => {
+  const { laptop, state, pack, handoff } = await handedOff(t);
+  const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
+  const sudo = await stubSudo(t);
+  const locked = join(pylon.root, "locked");
+  await mkdir(locked, { mode: 0o555 });
+
+  const applied = await apply(pylon.root, { ...handoff, from: { host: "laptop", path: "/locked/laptop/acme" } }, state.branch, [transcript.length], [transcript, pack], withBuiltIns(), { ...sudo.env, NEXUS_LOCKED: locked });
+  assert.equal(applied.code, 0, applied.output);
+  assert.deepEqual(await sudo.asked(), [`-n mkdir -p ${locked}/laptop`]);
+  assert.equal(await readlink(join(locked, "laptop/acme")), pylon.repo);
 });
 
 test("a checkout a handoff cannot carry is refused with what to do about it", async (t) => {

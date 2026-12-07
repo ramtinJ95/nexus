@@ -25,6 +25,12 @@ export interface Handoff {
  */
 export interface HandoffConversation { harness: HarnessId; session: string; files: [{ path: string }, ...{ path: string }[]] }
 
+/**
+ * Whether `path` is absolute and normal: no segment is empty, `.` or `..`, so it names one folder one way. A handoff's
+ * `from.path` is one, since the seed makes it a link to the pylon's checkout.
+ */
+export const isNormalPath = (path: string): boolean => /^(\/[^/]+)+$/.test(path) && path.split("/").every((segment) => segment !== "." && segment !== "..");
+
 /** What a thread's detail says of its handoff. */
 export interface HandoffView { from: Handoff["from"] }
 
