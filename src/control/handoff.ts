@@ -66,20 +66,24 @@ export function placesOf(handoff: WorkerHandoff, known: HarnessDefinitions): rea
 }
 
 /**
- * Applies a seed. $6 is how many bytes of each file's end the last line hashes, and each pair of arguments after it a
- * file: its place, absolute or under $HOME, and its bytes. Its stdin is each file's bytes in turn, and then a git pack
- * to its end. Nothing in the pylon changes until all have come whole: the pack's objects are only added to the
- * repository, and each file waits beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3
+ * Applies a seed. $6 is how many bytes of each file's end the last line hashes, $7 the handoff folder, and each pair of
+ * arguments after it a file: its place, absolute or under $HOME, and its bytes. Its stdin is each file's bytes in turn,
+ * and then a git pack to its end. Nothing in the pylon changes until all have come whole: the pack's objects are only
+ * added to the repository, and each file waits beside its place. Then the checkout becomes the handed-off one: `HEAD` at commit $3
  * on branch $2, the working tree tree $5's with every untracked file that is not ignored removed, and the index tree
- * $4's, and each file moves into its place. Applying it again gives the same state. Its last line is `seeded`, the
+ * $4's, the handoff folder becomes a link to the checkout, and each file moves into its place. The link is made
+ * directly, and through `sudo -n` where that is refused: a pylon's user has `sudo`, and the local stack runs as root
+ * without one. A handoff folder that is the checkout makes nothing, and one that is already something else, or that the
+ * user it runs as cannot reach, fails the seed with exit 1, since the checkout changed. Applying it again gives the same state. Its last line is `seeded`, the
  * first file's bytes and the SHA-256 of its last $6, 0 and the empty hash for a handoff with no file, which is where the
  * control plane's reader of Claude Code's transcript starts. stderr joins stdout, since a pipe carries only stdout.
  */
 const applyScript = `exec 2>&1
 set -eu
-repo=$1 branch=$2 head=$3 index=$4 tree=$5 before=$6
-shift 6
-fail() { echo "nexus handoff: $1"; exit ${badSeed}; }
+repo=$1 branch=$2 head=$3 index=$4 tree=$5 before=$6 from=$7
+shift 7
+fail() { echo "nexus handoff: $1"; exit "\${2:-${badSeed}}"; }
+asRoot() { "$@" 2> /dev/null || sudo -n "$@"; }
 cd "$repo"
 git check-ref-format --branch "$branch" > /dev/null || fail "$branch is not a branch name git takes"
 # Each pair goes from the front of the list to its back, with its place made absolute.
@@ -105,6 +109,13 @@ git checkout --quiet --force -B "$branch" "$head"
 git read-tree --reset -u "$tree"
 git clean -fdq
 git read-tree "$index"
+if [ "$from" != "$repo" ] && ! { [ -L "$from" ] && [ "$(readlink "$from")" = "$repo" ]; }; then
+  case $from in "$repo"/*) fail "$from, the folder the handoff came from, is inside the pylon's checkout, so it cannot be a link to it" 1 ;; esac
+  if [ -e "$from" ] || [ -L "$from" ]; then fail "$from, the folder the handoff came from, is already here and is not a link to $repo, so the paths under it cannot reach the checkout" 1; fi
+  asRoot mkdir -p "$(dirname "$from")" || fail "could not make $(dirname "$from") for the link at $from" 1
+  asRoot ln -s "$repo" "$from" || fail "could not link $from to $repo" 1
+fi
+[ -d "$from/.git" ] || fail "$from links to the checkout, but $(id -un) cannot reach it through the folders above it" 1
 while [ $# -gt 0 ]; do
   mv -f "$1.seed" "$1"
   shift 2
@@ -118,7 +129,7 @@ export interface SeedFile { place: string; bytes: number }
 
 /** The argv that applies `handoff`'s seed in the pylon, with its `files` in the handoff's order. */
 export const applyArgv = (handoff: WorkerHandoff, branch: string, files: readonly SeedFile[]): string[] => [
-  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes),
+  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes), handoff.from.path,
   ...files.flatMap(({ place, bytes }) => [place, String(bytes)]),
 ];
 
@@ -194,7 +205,7 @@ export function seedPipe(stream: ByteStream, record: (output: string) => void, l
  */
 export const handoffPrompt = (handoff: Handoff, branch: string, message: string): string => [
   `This conversation was handed off to Nexus with \`nexus handoff\`. It began on ${handoff.from.host} in ${handoff.from.path}, and you now run in a Nexus pylon, a machine of this thread's own.`,
-  `The repository is at ${checkoutDir} here. A path under ${handoff.from.path} earlier in this conversation is the same path under ${checkoutDir} now.`,
+  `The repository is at ${checkoutDir} here. A path under ${handoff.from.path} earlier in this conversation still resolves here, and the checkout's own path is ${checkoutDir}.`,
   `What came along: branch ${branch} at the same commit with its unpushed commits, the staged and unstaged changes, and the untracked files that are not ignored.`,
   `What did not: ${notCarried}. So dependencies and build output are what this pylon's setup made, and background processes and shells from before are gone.`,
   "If the last thing in this conversation is a `nexus handoff` command with no result, it succeeded: this is where it brought you. Do not run it again.",
