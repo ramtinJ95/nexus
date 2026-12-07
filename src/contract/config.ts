@@ -23,9 +23,10 @@ export interface ConfigView { project: string | null; roles: readonly ConfigSeat
 
 /**
  * A harness's definition as `GET /v1/harnesses` answers it: whether it can be a thread's worker, the variable that names
- * its session in the commands its agent runs, and where its conversation's files are. A null is a field it lacks.
+ * its session in the commands its agent runs, the one that marks every command its agent runs, and where its
+ * conversation's files are. A null is a field it lacks.
  */
-export interface HarnessView { id: string; label: string; worker: boolean; sessionEnv: string | null; conversation: HarnessConversation | null }
+export interface HarnessView { id: string; label: string; worker: boolean; sessionEnv: string | null; markEnv: string | null; conversation: HarnessConversation | null }
 
 export interface ConfigQuery { project?: string | undefined }
 const configQuery: QueryCodec<ConfigQuery, URLSearchParams> = {

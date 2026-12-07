@@ -21,7 +21,7 @@ export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEnt
     ...Object.entries(facts.harnesses).map(([id, { label, conversation }]) => ({ id, label, source: "control.json" as const, conversation: conversation ?? null })),
   ];
   const definitions: readonly HarnessView[] = Object.entries(withBuiltIns(facts.harnesses)).map(([id, definition]) => ({
-    id, label: definition.label, worker: definition.worker !== undefined, sessionEnv: definition.session?.sessionEnv ?? null, conversation: definition.conversation ?? null,
+    id, label: definition.label, worker: definition.worker !== undefined, sessionEnv: definition.session?.sessionEnv ?? null, markEnv: definition.session?.markEnv ?? null, conversation: definition.conversation ?? null,
   }));
   return [
     on(routes.show, anyAllowed, (_, r) => {

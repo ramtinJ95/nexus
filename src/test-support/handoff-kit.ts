@@ -64,7 +64,7 @@ export const claudeConversation = (session: string): HandoffConversation => ({ h
 /** A harness of the tests' own, as control.json defines one: an ACP worker whose session is a `lines` file and a `sqlite` file under `.notes`. */
 export const notesHarness: HarnessDefinition = {
   label: "Notes", menu: { text: "New Notes", place: 9 }, activity: "herdr", signIn: null, setup: { files: [] }, shared: true, install: { kind: "none" },
-  session: { command: "notes", flags: [], oneTerminal: false, prompt: false, sessionEnv: "NOTES_SESSION" }, worker: { driver: "acp", argv: ["notes", "acp"] },
+  session: { command: "notes", flags: [], oneTerminal: false, prompt: false, sessionEnv: "NOTES_SESSION", markEnv: "NOTES_AGENT" }, worker: { driver: "acp", argv: ["notes", "acp"] },
   conversation: { store: { path: ".notes", env: "NOTES_HOME" }, files: [{ path: "log/*/{id}.jsonl", snapshot: "lines" }, { path: "db/{id}.db", snapshot: "sqlite" }] },
 };
 

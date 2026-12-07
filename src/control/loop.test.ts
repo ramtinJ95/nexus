@@ -11,6 +11,7 @@ import { nodePylons, roomLeft } from "./placement.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { upgradeAttempts } from "./record-upgrade.ts";
 import type { PortRange, Thread } from "./thread-store.ts";
+import type { WorkerHandoff } from "./claude-worker.ts";
 import { addThread, seedRegistry, claudeWorkerAt, observeNode, testPylon, testThread } from "../test-support/registry-kit.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { usageBackfill } from "./usage-backfill.ts";
@@ -3232,6 +3233,30 @@ test("an ACP worker's fresh spawn carries no initialSession, and its launch send
   assert.equal(spawn.initialSession, undefined, "an initialSession is a prompted Claude launch");
   const { session } = registry.threads.claudeWorker(thread.id)!;
   assert.deepEqual(commands, [{ kind: "send-worker", harness: "fake-acp", session, text: "fix the bug", requestId: `launch:${session}` }]);
+});
+
+test("an ACP worker a handoff started launches once its seed is applied, and its launch names the session the seed placed for the bridge to load", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const harnesses = harnessDefinitionsSchema.parse({ "fake-acp": { label: "Fake ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "fake-acp-agent.mjs"] } } });
+  const thread = testThread();
+  const handoff = {
+    from: { host: "laptop", path: "/work/acme" }, git: { head: "1".repeat(40), index: "2".repeat(40), worktree: "3".repeat(40) },
+    conversation: { harness: "fake-acp", session: "s-laptop", files: [{ path: "s-laptop.jsonl" }] }, session: "s-laptop", seeded: null,
+  } satisfies WorkerHandoff;
+  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { claude: { prompt: "recall", harness: "fake-acp", handoff } });
+  const fake = fakeNode({ autoFinish: true, initialLaunch: true, longPrompts: true });
+  const commands: PylonCommand[] = [];
+  const probe: ProbeClient = { ...fake.probe, command: async (_, command) => { commands.push(command); return { kind: "send-worker", outcome: "sent", terminal: "/home/user/.nexus/workers/s-laptop.jsonl", resumed: true }; } };
+  const loop = run(t, registry, probe);
+  await until("the pylon runs", () => fake.submitted.some((j) => j.kind === "spawn"));
+  await loop.wake(node);
+  assert.deepEqual([registry.threads.claudeWorker(thread.id)!.state, commands], ["seeding", []], "no launch goes before the seed");
+
+  registry.threads.seedClaudeWorker(thread.id, null, { kind: "notice", at: 1, tone: "info", text: "continues" }, 1);
+  await loop.wake(node);
+  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  assert.deepEqual(commands, [{ kind: "send-worker", harness: "fake-acp", session: "s-laptop", text: "recall", requestId: "launch:s-laptop", load: "s-laptop" }]);
 });
 
 test("a probe without initialLaunch receives no initialSession on spawn", async (t) => {

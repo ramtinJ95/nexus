@@ -18,13 +18,18 @@
  *   the answer, so that a client that sends its prompt at once has sent it before the text.
  * - With NEXUS_FAKE_ACP_SIGNED_OUT=1, `session/new` answers without models, as with a refused sign-in, and each
  *   prompt gets the recorded error reply and `end_turn`.
+ * - `session/list` gives each session's ID and the `cwd` it was made in, as agy's does. With NEXUS_FAKE_ACP_NO_LIST=1
+ *   it offers no `session/list`, as an agent without one does.
+ * - The prompt `recall`, in a session this process loaded, replies with that session's first prompt, as an agent that
+ *   remembers its conversation would.
  *
- * Its sessions are files under ~/.fake-acp-agent/, so a new process loads them. NEXUS_FAKE_ACP_TRACE names a file it
- * appends each message to, as a fixture line: `{"t","dir","msg"}`, with `>` for a message to it and `<` for one from
- * it, `t` in Unix milliseconds, and `busy` on a prompt that arrived while another ran. Its first line is `{"pid"}`.
+ * Its sessions are files under ~/.fake-acp-agent/, so a new process loads them: <id>.jsonl, a line of `{"cwd"}` and
+ * then a line per turn, `{"prompt","reply","tools"}`. NEXUS_FAKE_ACP_TRACE names a file it appends each message to,
+ * as a fixture line: `{"t","dir","msg"}`, with `>` for a message to it and `<` for one from it, `t` in Unix
+ * milliseconds, and `busy` on a prompt that arrived while another ran. Its first line is `{"pid"}`.
  */
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -36,6 +41,7 @@ const logs = Object.fromEntries(readdirSync(fixtures).map((name) => [name.split(
 const speed = Number(process.env.NEXUS_FAKE_ACP_SPEED ?? 1);
 const signedOut = process.env.NEXUS_FAKE_ACP_SIGNED_OUT === "1";
 const onLoad = process.env.NEXUS_FAKE_ACP_ON_LOAD;
+const lists = process.env.NEXUS_FAKE_ACP_NO_LIST !== "1";
 const trace = process.env.NEXUS_FAKE_ACP_TRACE;
 const store = join(homedir(), ".fake-acp-agent");
 
@@ -63,7 +69,9 @@ const turns = new Map(["tool", "chunk", "load", "setmodel"].flatMap((s) => turns
 const longReply = turnsOf(logs.chunk)[0];
 const cancelled = turnsOf(logs.tool).find((turn) => turn.cancel !== null);
 const signedOutTurn = turnsOf(logs.hello)[0];
-const initialized = answerIn(logs.tool, sentIn(logs.tool, "initialize")).result;
+const agyInitialized = answerIn(logs.tool, sentIn(logs.tool, "initialize")).result;
+const { list: _, ...unlisted } = agyInitialized.agentCapabilities.sessionCapabilities;
+const initialized = lists ? agyInitialized : { ...agyInitialized, agentCapabilities: { ...agyInitialized.agentCapabilities, sessionCapabilities: unlisted } };
 const opened = answerIn(logs.tool, sentIn(logs.tool, "session/new")).result;
 const openedSignedOut = answerIn(logs.hello, sentIn(logs.hello, "session/new")).result;
 const loaded = answerIn(logs.load, sentIn(logs.load, "session/load")).result;
@@ -101,20 +109,26 @@ function out(msg) {
 }
 const forSession = (msg, sessionId) => ({ ...msg, params: { ...msg.params, sessionId } });
 
+/** Each session read or made, by its ID: the folder it was made in, and its turns. */
 const sessions = new Map();
-function historyOf(id) {
+/** The sessions this process loaded, whose `recall` replies with their first prompt. */
+const loadedHere = new Set();
+function read(id) {
   if (!sessions.has(id)) {
     try {
-      sessions.set(id, JSON.parse(readFileSync(join(store, `${id}.json`), "utf8")));
+      const [header, ...turns] = readFileSync(join(store, `${id}.jsonl`), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l));
+      sessions.set(id, { cwd: header.cwd, turns });
     } catch {
       return undefined;
     }
   }
   return sessions.get(id);
 }
+const historyOf = (id) => read(id)?.turns;
 function save(id) {
+  const { cwd, turns } = sessions.get(id);
   mkdirSync(store, { recursive: true });
-  writeFileSync(join(store, `${id}.json`), JSON.stringify(sessions.get(id)));
+  writeFileSync(join(store, `${id}.jsonl`), [{ cwd }, ...turns].map((l) => `${JSON.stringify(l)}\n`).join(""));
 }
 
 /** Prompts in arrival order: the one whose updates play first, then those that wait for it. */
@@ -182,7 +196,7 @@ function prompt(msg) {
   let stop;
   const run = {
     id: msg.id, session: sessionId, answered: false, cancelled: false, openTool: null,
-    turn: signedOut ? signedOutTurn : turns.get(text) ?? echoTurn(text),
+    turn: signedOut ? signedOutTurn : turns.get(text) ?? echoTurn(text === "recall" && loadedHere.has(sessionId) ? historyOf(sessionId)[0]?.prompt ?? text : text),
     kept: { prompt: text, reply: "", tools: [] },
     stopped: new Promise((resolve) => { stop = resolve; }),
   };
@@ -211,7 +225,7 @@ function handle(msg) {
       return reply(initialized);
     case "session/new": {
       const sessionId = randomUUID();
-      sessions.set(sessionId, []);
+      sessions.set(sessionId, { cwd: msg.params.cwd, turns: [] });
       save(sessionId);
       return reply({ ...signedOut ? openedSignedOut : opened, sessionId });
     }
@@ -219,12 +233,18 @@ function handle(msg) {
       const history = historyOf(msg.params.sessionId);
       if (history === undefined) return fail({ ...notFound, message: `Session not found: ${msg.params.sessionId}` });
       replay(msg.params.sessionId, history);
+      loadedHere.add(msg.params.sessionId);
       reply({ ...loaded, sessionId: msg.params.sessionId });
       if (onLoad !== undefined) {
         const said = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: onLoad } };
         backlog = sleep(20).then(() => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: said } }));
       }
       return;
+    }
+    case "session/list": {
+      if (!lists) return fail({ code: -32601, message: `Method not found: ${msg.method}` });
+      const ids = (existsSync(store) ? readdirSync(store, { withFileTypes: true }) : []).flatMap((f) => f.isFile() && f.name.endsWith(".jsonl") ? [f.name.slice(0, -".jsonl".length)] : []);
+      return reply({ sessions: ids.flatMap((id) => { const s = read(id); return s === undefined ? [] : [{ sessionId: id, cwd: s.cwd }]; }) });
     }
     case "session/set_model":
       modelChanged = true;

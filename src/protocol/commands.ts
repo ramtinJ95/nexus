@@ -39,8 +39,9 @@ export type PylonCommand =
    * Pastes `text` into the Claude Code session `session` as a prompt and submits it, resuming the session first, under
    * `model` if given, when no live terminal runs it. `text` holds no control character but newlines (claudeTextProblem).
    * The probe remembers the send under `requestId`, for send-worker-outcome. A control plane older than it sends none.
+   * `load` names the agent session a handoff's seed placed, which an ACP worker's first start loads (handoff.ts).
    */
-  | { kind: "send-worker"; session: string; text: string; model?: string; requestId?: string; harness?: HarnessId }
+  | { kind: "send-worker"; session: string; text: string; model?: string; requestId?: string; harness?: HarnessId; load?: string }
   /**
    * What became of the send-worker under `requestId`, answered once it settles. It never types: a send still waiting
    * behind another to the same session is waited for, so a control plane whose wait ran out asks this, not again.
@@ -171,6 +172,7 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
     model: nonEmpty.max(200).exactOptional(),
     requestId: nonEmpty.exactOptional(),
     harness: workerHarness,
+    load: z.string().regex(claudeSessionId, "expected an agent session ID").exactOptional(),
   }),
   z.looseObject({ kind: z.literal("send-worker-outcome"), requestId: nonEmpty, harness: workerHarness }),
   z.looseObject({ kind: z.literal("interrupt-worker"), session: claudeSession, harness: workerHarness }),

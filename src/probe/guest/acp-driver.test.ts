@@ -39,6 +39,8 @@ function recordedPrompts(scenario: string): string[] {
     .flatMap((l) => l.dir === ">" && l.msg.method === "session/prompt" ? [l.msg.params.prompt[0].text as string] : []);
 }
 const [edit, toCancel, ready] = recordedPrompts("tool") as [string, string, string];
+/** An agent session no handoff placed, which a start that already has one ignores. */
+const laptopSessionNotPlaced = "c0ffee00-0000-4000-8000-000000000000";
 
 /** A pylon with one ACP worker session: the driver, the guest it runs in, and what the bridge and the agent left. */
 async function pylon(t: TestContext, env: NodeJS.ProcessEnv = {}) {
@@ -231,6 +233,98 @@ test("a send held when the agent dies is sent when the bridge starts again, and 
   assert.deepEqual(p.kinds().filter((k) => k !== "tool" && k !== "result"), ["prompt", "queue", "notice", "queue", "prompt", "reply", "usage", "turn"]);
   assert.deepEqual(p.entries().filter((e) => e.kind === "prompt").map((e) => e.kind === "prompt" && e.text), [toCancel, ready]);
   assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load", "_nexus/barrier", "session/prompt"], "the restarted agent got the held text once");
+});
+
+/** The agent session a bridge's state holds for `session`, which the bridge got from `session/new` or a load. */
+const agentSessionOf = (log: string, session: string): string => JSON.parse(readFileSync(join(dirname(log), `${session}.json`), "utf8")).agentSession;
+const entriesOf = (log: string, session: string): WorkerEntry[] => readFileSync(join(dirname(log), `${session}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+/** A session made on "the laptop", whose first prompt holds a made-up word, and the agent session a handoff names. */
+async function laptopSession(p: Awaited<ReturnType<typeof pylon>>): Promise<string> {
+  await p.driver.send(p.guest, { session: p.session, text: "the word is lantern" });
+  await until("the laptop's turn ends", () => p.turns() === 1);
+  return agentSessionOf(p.log, p.session);
+}
+
+test("a handoff's first start loads the session it names, writes none of the replay, reports no turn for it, and its agent recalls the conversation", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  const placed = await laptopSession(p);
+  const handedOff = randomUUID();
+  const launch = { session: handedOff, text: "recall", requestId: `launch:${handedOff}`, load: placed };
+  assert.deepEqual(await p.driver.send(p.guest, launch), { outcome: "sent", terminal: join(dirname(p.log), `${handedOff}.jsonl`), resumed: true });
+  await until("the handed-off turn ends", () => entriesOf(p.log, handedOff).some((e) => e.kind === "turn"));
+  assert.deepEqual(entriesOf(p.log, handedOff).map((e) => e.kind === "reply" ? e.text : e.kind), ["prompt", "the word is lantern", "usage", "turn"], "the replay wrote nothing, and the agent answered from the loaded conversation");
+  assert.equal(agentSessionOf(p.log, handedOff), placed, "the state holds the loaded session, as one from session/new");
+  await until("the turn events reach the host", () => p.events.filter((e) => e.session === handedOff).length === 2);
+  assert.deepEqual(p.events.filter((e) => e.session === handedOff).map((e) => e.kind), ["session.turn-started", "session.turn-ended"], "the replay reported no turn");
+  assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load", "_nexus/barrier", "session/prompt"]);
+
+  assert.deepEqual(await p.driver.send(p.guest, launch), { outcome: "sent", terminal: join(dirname(p.log), `${handedOff}.jsonl`), resumed: false });
+  assert.equal(entriesOf(p.log, handedOff).length, 4, "a repeated launch request writes nothing");
+  assert.equal(p.sentByProcess()[1]!.filter((m) => m === "session/prompt").length, 1, "and sends the agent nothing");
+});
+
+test("a handoff's load that replays nothing fails the start and names the session, since its conversation did not arrive", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  await p.driver.send(p.guest, { session: p.session, text: toCancel });
+  await until("the agent made its session", () => p.traced().some((l) => "msg" in l && l.msg.method === "session/prompt"));
+  const empty = agentSessionOf(p.log, p.session);
+  const [{ pid }] = p.traced() as [{ pid: number }];
+  process.kill(pid, "SIGKILL");
+  await until("the bridge reports the session ended", () => p.events.some((e) => e.kind === "session.ended"));
+
+  const handedOff = randomUUID();
+  await assert.rejects(p.driver.send(p.guest, { session: handedOff, text: "recall", requestId: `launch:${handedOff}`, load: empty }), {
+    message: new RegExp(`nexus-acp-bridge: the agent replayed nothing when it loaded session ${empty}, so the conversation the handoff placed did not arrive`),
+  });
+  assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load"]);
+  assert.ok(!existsSync(join(dirname(p.log), `${handedOff}.jsonl`)), "and writes no entry");
+});
+
+test("a handoff's load that replays only what an agent sends of any session, its commands, fails the start as one that replays nothing", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  const agent = `require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+    const { id, method, params } = JSON.parse(line);
+    const out = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+    if (method === "session/load") out({ method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "available_commands_update", availableCommands: [] } } });
+    out({ id, result: { models: { availableModels: [{ modelId: "m" }] } } });
+  });`;
+  const driver = acpDriver([process.execPath, "-e", agent], { bridge, workers: dirname(p.log) as `/${string}` });
+  await assert.rejects(driver.send(p.guest, { session: p.session, text: "recall", requestId: `launch:${p.session}`, load: "s-empty" }), {
+    message: /nexus-acp-bridge: the agent replayed nothing when it loaded session s-empty, so the conversation the handoff placed did not arrive/,
+  });
+});
+
+test("a restart after a handoff loads the session its state names, ignores --load, and a repeated launch request sends nothing", linuxOnly, async (t) => {
+  const p = await pylon(t);
+  const placed = await laptopSession(p);
+  const handedOff = randomUUID();
+  const launch = { session: handedOff, text: "recall", requestId: `launch:${handedOff}`, load: placed };
+  await p.driver.send(p.guest, launch);
+  await until("the handed-off turn ends", () => entriesOf(p.log, handedOff).some((e) => e.kind === "turn"));
+  const pid = (p.traced().filter((l) => "pid" in l) as { pid: number }[])[1]!.pid;
+  process.kill(pid, "SIGKILL");
+  await until("the bridge reports the session ended", () => p.events.some((e) => e.kind === "session.ended" && e.session === handedOff));
+  const before = entriesOf(p.log, handedOff);
+
+  assert.deepEqual(await p.driver.send(p.guest, { ...launch, load: laptopSessionNotPlaced }), { outcome: "sent", terminal: join(dirname(p.log), `${handedOff}.jsonl`), resumed: true });
+  assert.deepEqual(entriesOf(p.log, handedOff), before, "the restart's load and the repeated request added no entry");
+  assert.deepEqual(p.sentByProcess()[2], ["initialize", "session/load", "_nexus/barrier"], "and sent no prompt");
+  const loads = p.traced().filter((l): l is Extract<Traced, { msg: object }> => "msg" in l && l.dir === ">" && l.msg.method === "session/load");
+  assert.deepEqual(loads.map((l) => l.msg.params.sessionId), [placed, placed], "the restart loads what the state names, not what --load names");
+});
+
+test("recorded prints the folder the agent lists a session in, nothing for an agent without session/list, and fails for a session it does not list", linuxOnly, async (t) => {
+  const recorded = (p: Awaited<ReturnType<typeof pylon>>, session: string) => p.guest.exec([process.execPath, bridge, "recorded", session, "--", process.execPath, fakeAgent], { cwd: "/", timeoutMs: 30_000 });
+  const p = await pylon(t);
+  const placed = await laptopSession(p);
+  const home = dirname(dirname(dirname(p.log)));
+  assert.deepEqual(await recorded(p, placed), { exitCode: 0, output: `${home}\n`, truncated: false }, "the bridge's agent started in the guest's folder, its home here");
+  const unlisted = randomUUID();
+  assert.deepEqual(await recorded(p, unlisted), { exitCode: 1, output: `nexus-acp-bridge: the agent lists no session ${unlisted}\n`, truncated: false });
+
+  const q = await pylon(t, { NEXUS_FAKE_ACP_NO_LIST: "1" });
+  assert.deepEqual(await recorded(q, await laptopSession(q)), { exitCode: 0, output: "", truncated: false });
 });
 
 test("a verdict block that the agent splits over chunks is one reply entry, in which tokenBlocks finds one answer", linuxOnly, async (t) => {

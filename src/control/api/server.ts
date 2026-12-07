@@ -458,7 +458,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     wake(pylon.node);
     if (runningNode(registry, pylon.pylonId, "work") === null) throw new Refusal("conflict", `pylon ${pylon.pylonId} is not running yet. This request wakes it, so ask again once it runs`, "not-running");
     const branch = pylon.boot.repo.kind === "clone" ? pylon.boot.repo.checkout.branch : pylon.boot.repo.branch;
-    const argv = applyArgv(handoff, branch, places.map((place, i) => ({ place, bytes: files[i]! })));
+    const argv = applyArgv(handoff, branch, places.map((place, i) => ({ place, bytes: files[i]! })), known);
     return { t, pylon, probe, argv, record: (output: string) => recordSeed(registry, t.id, handoff, files, output, workerNames(worker.harness, known).label) };
   }
 

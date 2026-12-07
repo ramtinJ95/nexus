@@ -1,5 +1,6 @@
 {
   "holdsOnEveryChange": [
+    ".claude/skills/verify-nexus/scripts/acp-handoff-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/bundle-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/bundle-drop-check: verify-changed",
     ".claude/skills/verify-nexus/scripts/cap-check: verify-changed",

@@ -187,6 +187,27 @@ test("control.json's definition takes a conversation only with a worker and a se
   assert.equal(refusals({ ...acme, conversation: { ...conversation, files: [] } }).length, 1, "a conversation names at least one file");
 });
 
+test("control.json's definition takes a mark only in a variable no other agent names, other than its own session's", () => {
+  const acme = { label: "Acme", session: { command: "acme", sessionEnv: "ACME_SESSION_ID", markEnv: "ACME_AGENT" }, install: { kind: "none" } };
+  const mark = (markEnv: string, others: object = {}) => {
+    const result = harnessDefinitionsSchema.safeParse({ acme: { ...acme, session: { ...acme.session, markEnv } }, ...others });
+    return result.success ? [] : result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+  };
+  const parsed = harnessDefinitionsSchema.parse({ acme })["acme"]!;
+  assert.equal(parsed.session?.markEnv, "ACME_AGENT");
+  assert.deepEqual(harnessDefinitionsSchema.parse(JSON.parse(JSON.stringify({ acme: parsed }))), { acme: parsed }, "a definition with a mark parses again as it parsed");
+  assert.deepEqual(mark("ACME_AGENT"), []);
+
+  assert.deepEqual(mark("ACME_SESSION_ID"), ["acme.session.markEnv: expected a variable other than session.sessionEnv. The mark says this agent runs a command that does not name its session, so it is a variable the agent sets in every command it runs, as pi's PI_CODING_AGENT"]);
+  assert.deepEqual(mark("AI_AGENT"), ["acme.session.markEnv: AI_AGENT cannot mark one agent: Claude Code and pi each set it to their own name, and Codex passes on the value of the agent that started it. Name a variable only this agent sets, as pi's PI_CODING_AGENT"]);
+  assert.deepEqual(mark("PI_CODING_AGENT"), ["acme.session.markEnv: PI_CODING_AGENT is pi's session.markEnv too, so a command that sees it cannot tell acme from pi. Name a variable only this agent sets"]);
+  assert.deepEqual(mark("CLAUDE_CODE_SESSION_ID"), ["acme.session.markEnv: CLAUDE_CODE_SESSION_ID is claude-code's session.sessionEnv too, so a command that sees it cannot tell acme from claude-code. Name a variable only this agent sets"]);
+  assert.deepEqual(mark("BETA_AGENT", { beta: { label: "Beta", session: { command: "beta", markEnv: "BETA_AGENT" }, install: { kind: "none" } } }), [
+    "acme.session.markEnv: BETA_AGENT is beta's session.markEnv too, so a command that sees it cannot tell acme from beta. Name a variable only this agent sets",
+    "beta.session.markEnv: BETA_AGENT is acme's session.markEnv too, so a command that sees it cannot tell beta from acme. Name a variable only this agent sets",
+  ]);
+});
+
 const commands: PylonCommand[] = [
   { kind: "exec", argv: ["git", "status"], cwd: "/home/user", timeoutMs: 60_000 },
   { kind: "exec", argv: ["true"], cwd: "/", timeoutMs: 1 },
