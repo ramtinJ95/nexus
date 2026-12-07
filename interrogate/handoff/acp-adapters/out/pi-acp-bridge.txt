@@ -1,0 +1,22 @@
+send {"text":"Reply with the single word ready.","code":0,"out":"{\"outcome\":\"sent\",\"resumed\":true}"}
+outbox event {"kind":"session.turn-started","session":"s0-pi-acp"}
+send {"text":"Run the shell command `sleep 12.1; echo alpha` and then tell me what it printed.","code":0,"out":"{\"outcome\":\"sent\",\"resumed\":false}"}
+outbox event {"kind":"session.turn-ended","session":"s0-pi-acp"}
+outbox event {"kind":"session.turn-started","session":"s0-pi-acp"}
+send {"text":"Say beta.","code":0,"out":"{\"outcome\":\"queued\",\"resumed\":false}"}
+send {"text":"Run the shell command `sleep 43.1` and then say done.","code":0,"out":"{\"outcome\":\"sent\",\"resumed\":false}"}
+outbox event {"kind":"session.turn-ended","session":"s0-pi-acp"}
+outbox event {"kind":"session.turn-started","session":"s0-pi-acp"}
+outbox event {"kind":"session.turn-ended","session":"s0-pi-acp"}
+outbox event {"kind":"session.turn-started","session":"s0-pi-acp"}
+cancel {"code":0,"out":"interrupted"}
+after cancel {"sleep":"(none)"}
+before kill {"serve":"/usr/local/bin/node /home/user/workspace/repo/images/pylon/nexus-acp-bridge.mjs serve s0-pi-acp --workers /tmp/s0/homes/pi-acp-bridge/workers -- /tmp/s0/pi-acp/node_modules/.bin/pi-acp","processes":["node /tmp/s0/pi-acp/node_modules/.bin/pi-acp","pi","/usr/local/bin/node /home/user/workspace/repo/images/pylon/nexus-outbox.ts"]}
+outbox event {"kind":"session.turn-ended","session":"s0-pi-acp"}
+left behind after SIGKILL of the bridge {"processes":[]}
+send {"text":"What single word did you reply with in the first turn of this conversation? One word.","code":0,"out":"{\"outcome\":\"sent\",\"resumed\":true}"}
+outbox event {"kind":"session.turn-started","session":"s0-pi-acp"}
+worker log {"entries":[{"kind":"prompt","at":1796637428813,"text":"Reply with the single word ready.","from":"person"},{"kind":"reply","at":1796637428818,"text":"pi v1.5.0\n---\n\n---\nNew version available: v1.8.0 (installed v1.5.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n"},{"kind":"reply","at":1796637431017,"text":"ready"},{"kind":"turn","at":1796637431017,"durationMs":2204},{"kind":"prompt","at":1796637431390,"text":"Run the shell command `sleep 12.1; echo alpha` and then tell me what it printed.","from":"person"},{"kind":"tool","at":1796637434202,"id":"call_c7bacee16c284a0ca18c01091fad8314|fc_046d98f23a9fa3b4016b1682f9c1b887d2bbe6b564e1f0d77a","name":"execute","input":{}},{"kind":"queue","at":1796637434527,"op":"enqueue","text":"Say beta."},{"kind":"result","at":1796637446341,"toolUseId":"call_c7bacee16c284a0ca18c01091fad8314|fc_046d98f23a9fa3b4016b1682f9c1b887d2bbe6b564e1f0d77a","output":"","isError":false},{"kind":"reply","at":1796637448094,"text":"alpha"},{"kind":"turn","at":1796637448094,"durationMs":16704},{"kind":"queue","at":1796637448094,"op":"dequeue","text":"Say beta."},{"kind":"prompt","at":1796637448094,"text":"Say beta.","from":"person"},{"kind":"reply","at":1796637449789,"text":"beta"},{"kind":"turn","at":1796637449789,"durationMs":1695},{"kind":"prompt","at":1796637450116,"text":"Run the shell command `sleep 43.1` and then say done.","from":"person"},{"kind":"tool","at":1796637453125,"id":"call_3a4f58a7345b40909630679133d3f1e7|fc_046d98f23a9fa3b4016b16830cd62c87d2afbf450155fdac52","name":"execute","input":{}},{"kind":"result","at":1796637455528,"toolUseId":"call_3a4f58a7345b40909630679133d3f1e7|fc_046d98f23a9fa3b4016b16830cd62c87d2afbf450155fdac52","output":"","isError":true},{"kind":"notice","at":1796637455530,"tone":"info","text":"the turn ended: cancelled"},{"kind":"turn","at":1796637455530,"durationMs":5414},{"kind":"prompt","at":1796637459517,"text":"What single word did you reply with in the first turn of this conversation? One word.","from":"person"},{"kind":"reply","at":1796637462264,"text":"ready"},{"kind":"turn","at":1796637462264,"durationMs":2747}]}
+bridge state {"state":{"agentSession":"01a24fef…","requests":[],"held":[]}}
+bridge stderr {"text":""}
+exit 0

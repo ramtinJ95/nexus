@@ -1,0 +1,34 @@
+P1    1055ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+P1    1055ms update agent_message_chunk {"content":{"type":"text","text":"pi v1.5.0\n---\n\n---\nNew version available: v1.8.0 (installed v1.5.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n"}}
+P1    1092ms update session_info_update {"title":"Remember the codeword KILN-7731. Reply only OK.","updatedAt":"2026-12-07T09:41:05.880Z"}
+P1    3347ms update agent_message_chunk {"content":{"type":"text","text":"OK"}}
+P1    3379ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+   3379ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":4,"reply":"pi v1.5.0\n---\n\n---\nNew version available: v1.8.0 (installed v1.5.0). Run: `npm i -g @earendil-works/pi-coding-agent`\nOK","tools":[]}
+P1    3386ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+P1    6931ms update tool_call {"toolCallId":"call_f7fc6995e0dc4af0bd680e57b4acfd35|fc_0c3d976d4bf82c25016b167f36a52887d291bfad0ccbffafad","title":"sleep 42.1","kind":"execute","status":"pending"}
+P1    6947ms update tool_call_update {"toolCallId":"call_f7fc6995e0dc4af0bd680e57b4acfd35|fc_0c3d976d4bf82c25016b167f36a52887d291bfad0ccbffafad","title":"sleep 42.1","kind":"execute","status":"in_progress"}
+P1    6950ms update tool_call_update {"toolCallId":"call_f7fc6995e0dc4af0bd680e57b4acfd35|fc_0c3d976d4bf82c25016b167f36a52887d291bfad0ccbffafad","status":"in_progress"}
+after SIGKILL of the adapter: processes left behind: []
+P2     404ms update session_info_update {"title":"Remember the codeword KILN-7731. Reply only OK."}
+P2     406ms update user_message_chunk {"content":{"type":"text","text":"Remember the codeword KILN-7731. Reply only OK."}}
+P2     406ms update agent_message_chunk {"content":{"type":"text","text":"OK"}}
+P2     407ms update user_message_chunk {"content":{"type":"text","text":"Run the shell command `sleep 42.1` and then say done."}}
+P2     410ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+P2    2784ms update agent_message_chunk {"content":{"type":"text","text":"K"}}
+P2    2785ms update agent_message_chunk {"content":{"type":"text","text":"IL"}}
+P2    2786ms update agent_message_chunk {"content":{"type":"text","text":"N"}}
+P2    2786ms update agent_message_chunk {"content":{"type":"text","text":"-"}}
+P2    2786ms update agent_message_chunk {"content":{"type":"text","text":"773"}}
+P2    2786ms update agent_message_chunk {"content":{"type":"text","text":"1"}}
+P2    2786ms update agent_message_chunk {"content":{"type":"text","text":";"}}
+P2    2786ms update agent_message_chunk {"content":{"type":"text","text":" `"}}
+P2    2973ms update agent_message_chunk {"content":{"type":"text","text":"sleep"}}
+P2    2973ms update agent_message_chunk {"content":{"type":"text","text":" "}}
+P2    2973ms update agent_message_chunk {"content":{"type":"text","text":"42"}}
+P2    2973ms update agent_message_chunk {"content":{"type":"text","text":"."}}
+P2    2973ms update agent_message_chunk {"content":{"type":"text","text":"1"}}
+P2    2973ms update agent_message_chunk {"content":{"type":"text","text":"`"}}
+P2    3210ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+   3211ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":2377,"reply":"KILN-7731; `sleep 42.1`","tools":[]}
+P2: processes left behind: []
+exit 0

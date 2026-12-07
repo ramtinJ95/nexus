@@ -1,0 +1,28 @@
+   1564ms update agent_message_chunk {"content":{"type":"text","text":"pi v1.5.0\n---\n\n---\nNew version available: v1.8.0 (installed v1.5.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n"}}
+   1569ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+   1621ms update session_info_update {"title":"Reply with the single word ready.","updatedAt":"2026-12-07T09:39:39.100Z"}
+   3462ms update agent_message_chunk {"content":{"type":"text","text":"ready"}}
+   3677ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+   3677ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":1896,"reply":"ready","tools":[]}
+   3678ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+   7141ms update agent_message_chunk {"content":{"type":"text","text":"ready"}}
+   7428ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+   7428ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":3464,"reply":"ready","tools":[]}
+   7430ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+  10928ms update agent_message_chunk {"content":{"type":"text","text":"ready"}}
+  10930ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+  10930ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":3500,"reply":"ready","tools":[]}
+  10931ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+  13538ms update tool_call {"toolCallId":"call_b81d0d941c32474189507d3b954e67e9|fc_0771e3f5c0953b13016b167ee6a15087d28d7503b329359f69","title":"write","kind":"edit","status":"pending"}
+  13887ms update tool_call_update {"toolCallId":"call_b81d0d941c32474189507d3b954e67e9|fc_0771e3f5c0953b13016b167ee6a15087d28d7503b329359f69","status":"in_progress"}
+  13890ms update tool_call_update {"toolCallId":"call_b81d0d941c32474189507d3b954e67e9|fc_0771e3f5c0953b13016b167ee6a15087d28d7503b329359f69","status":"completed"}
+  16175ms update tool_call {"toolCallId":"call_4a2bffde21774a2db605674ee67bdc42|fc_0771e3f5c0953b13016b167ee961f087d2ba90976eaf358c9a","title":"wc -c s0-note.txt","kind":"execute","status":"pending"}
+  16219ms update tool_call_update {"toolCallId":"call_4a2bffde21774a2db605674ee67bdc42|fc_0771e3f5c0953b13016b167ee961f087d2ba90976eaf358c9a","title":"wc -c s0-note.txt","kind":"execute","status":"in_progress"}
+  16220ms update tool_call_update {"toolCallId":"call_4a2bffde21774a2db605674ee67bdc42|fc_0771e3f5c0953b13016b167ee961f087d2ba90976eaf358c9a","status":"in_progress"}
+  16224ms update tool_call_update {"toolCallId":"call_4a2bffde21774a2db605674ee67bdc42|fc_0771e3f5c0953b13016b167ee961f087d2ba90976eaf358c9a","status":"in_progress"}
+  16225ms update tool_call_update {"toolCallId":"call_4a2bffde21774a2db605674ee67bdc42|fc_0771e3f5c0953b13016b167ee961f087d2ba90976eaf358c9a","status":"completed"}
+  17975ms update agent_message_chunk {"content":{"type":"text","text":"17"}}
+  18032ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+  18032ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":7045,"reply":"17","tools":[["write","new:pending>in_progress>completed"],["wc -c s0-note.txt","new:pending>in_progress>in_progress>in_progress>completed"]]}
+tool: processes left behind: []
+exit 0

@@ -1,0 +1,14 @@
+   1088ms update agent_message_chunk {"content":{"type":"text","text":"pi v1.5.0\n---\n\n---\nNew version available: v1.8.0 (installed v1.5.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n"}}
+   1093ms update current_mode_update {"currentModeId":"medium"}
+   1093ms update config_option_update {"configOptions":[{"type":"select","id":"model","category":"model","name":"Model","description":"Select the model for this session","currentValue":"openai/gpt-6-astra","options":[{"value":"openai/chat-latest","name":"openai/Chat Latest","description":null},{"value":"openai/gpt-4","name":"openai/GPT-
+   1096ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+   1134ms update session_info_update {"title":"Reply with the single word ok.","updatedAt":"2026-12-07T10:11:23.496Z"}
+   3460ms update agent_message_chunk {"content":{"type":"text","text":"ok"}}
+   3557ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+   3557ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":2367,"reply":"ok","tools":[]}
+setmodel: processes left behind: []
+P2     366ms update session_info_update {"title":"Reply with the single word ok."}
+P2     368ms update user_message_chunk {"content":{"type":"text","text":"Reply with the single word ok."}}
+P2     368ms update agent_message_chunk {"content":{"type":"text","text":"ok"}}
+setmodel P2: processes left behind: []
+exit 0

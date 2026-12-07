@@ -1,0 +1,16 @@
+   1795ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+   1797ms update agent_message_chunk {"content":{"type":"text","text":"pi v1.5.0\n---\n\n---\nNew version available: v1.8.0 (installed v1.5.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n"}}
+   1835ms update session_info_update {"title":"Run the shell command `sleep 41.1` and then say done.","updatedAt":"2026-12-07T09:40:24.682Z"}
+  10017ms update tool_call {"toolCallId":"call_9cb543a3fd9949148769d5c873051113|fc_02af764656a2a61d016b167f0fd28487d29b9dbe4f56ec724e","title":"sleep 41.1","kind":"execute","status":"pending"}
+  10328ms update tool_call_update {"toolCallId":"call_9cb543a3fd9949148769d5c873051113|fc_02af764656a2a61d016b167f0fd28487d29b9dbe4f56ec724e","title":"sleep 41.1","kind":"execute","status":"in_progress"}
+  10328ms update tool_call_update {"toolCallId":"call_9cb543a3fd9949148769d5c873051113|fc_02af764656a2a61d016b167f0fd28487d29b9dbe4f56ec724e","status":"in_progress"}
+13532ms >>> session/cancel
+  13535ms update tool_call_update {"toolCallId":"call_9cb543a3fd9949148769d5c873051113|fc_02af764656a2a61d016b167f0fd28487d29b9dbe4f56ec724e","status":"failed"}
+  13538ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+  13539ms turn answered {"answer":{"stopReason":"cancelled"},"firstChunkMs":11,"reply":"pi v1.5.0\n---\n\n---\nNew version available: v1.8.0 (installed v1.5.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n","tools":[["sleep 41.1","new:pending>in_progress>in_progress>failed"]]}
+  15048ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":true}}}
+  16741ms update agent_message_chunk {"content":{"type":"text","text":"ok"}}
+  16860ms update session_info_update {"_meta":{"piAcp":{"queueDepth":0,"running":false}}}
+  16860ms turn answered {"answer":{"stopReason":"end_turn"},"firstChunkMs":1694,"reply":"ok","tools":[]}
+cancel: processes left behind: []
+exit 0

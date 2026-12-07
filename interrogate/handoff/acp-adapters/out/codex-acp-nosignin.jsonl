@@ -1,0 +1,11 @@
+{"ms":2,"dir":"out","msg":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}}
+{"ms":249,"dir":"in","msg":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"@agentclientprotocol/codex-acp","title":"Codex","version":"2.13.0"},"agentCapabilities":{"auth":{"logout":{},"status":{}},"providers":{},"loadSession":true,"promptCapabilities":{"embeddedContext":true,"image":true},"sessionCapabilities":{"resume":{},"list":{},"close":{},"delete":{},"fork":{},"options":{},"title":{},"additionalDirectories":{},"systemPrompt":{}},"mcpCapabilities":{"acp":true,"http":true,"sse":false},"_meta":{"authStatus":{}}},"authMethods":[{"id":"api-key","name":"API Key","description":"Use an API key to authenticate","_meta":{"api-key":{"provider":"openai"}}},{"id":"chat-gpt","name":"ChatGPT","description":"Use ChatGPT to authenticate"}],"_meta":{"steering":{"supported":true},"sessionRead":{"supported":true}}}}}
+{"ms":250,"dir":"note","msg":{"what":"initialize","ms":248,"authMethods":["api-key","chat-gpt"]}}
+{"ms":250,"dir":"out","msg":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/s0/work/codex-acp-nosignin","mcpServers":[]}}}
+{"ms":260,"dir":"in","msg":{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}}
+{"ms":260,"dir":"note","msg":{"what":"session/new without a sign-in","error":{"code":-32000,"message":"Authentication required"},"keys":[],"hasModels":false,"models":0}}
+{"ms":270,"dir":"in","msg":{"jsonrpc":"2.0","method":"_auth/status_update","params":{"authStatus":{"kind":"none","label":"Not logged in"}}}}
+{"ms":271,"dir":"in","msg":{"jsonrpc":"2.0","method":"auth/status_update","params":{"state":"unauthenticated"}}}
+{"ms":2288,"dir":"exit","msg":{"code":0,"signal":null}}
+{"ms":3790,"dir":"note","msg":{"what":"closed","label":"nosignin","exit":{"code":0,"signal":null}}}
+{"ms":3791,"dir":"note","msg":{"what":"left-behind","label":"nosignin","processes":[]}}
