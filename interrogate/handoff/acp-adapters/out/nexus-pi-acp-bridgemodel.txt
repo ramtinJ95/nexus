@@ -1,0 +1,4 @@
+send {"text":"Reply with the single word ready.","code":0,"out":"{\"outcome\":\"sent\",\"resumed\":true}"}
+worker log {"entries":[{"kind":"prompt","at":1796643711785,"text":"Reply with the single word ready.","from":"person"},{"kind":"notice","at":1796643712250,"tone":"error","text":"the agent answered session/prompt with an error: OpenAI API error (400): {\"type\":\"invalid_request_error\",\"code\":\"model_not_found\",\"message\":\"The 'gpt-4.1-mini' model is not supported when using Codex with a ChatGPT account.\",\"subreason\":\"model_not_in_accessible_catalog\"}"},{"kind":"turn","at":1796643712250,"durationMs":465}]}
+bridge stderr {"text":""}
+exit 0

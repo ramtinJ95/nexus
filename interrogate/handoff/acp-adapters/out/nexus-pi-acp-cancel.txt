@@ -1,0 +1,8 @@
+   4425ms update tool_call {"toolCallId":"call_d2959e152ac64e6ebf206a9af4393d3b|fc_0334b5ecfd32e62f016b169b0e77b487d28344d070e0c8f64c","title":"sleep 41.4","kind":"execute","status":"in_progress"}
+7566ms >>> session/cancel
+   7568ms update tool_call_update {"toolCallId":"call_d2959e152ac64e6ebf206a9af4393d3b|fc_0334b5ecfd32e62f016b169b0e77b487d28344d070e0c8f64c","status":"failed"}
+   7570ms turn answered {"answer":{"stopReason":"cancelled","usage":{"inputTokens":1110,"outputTokens":26,"cachedReadTokens":0,"cachedWriteTokens":0,"totalTokens":1136}},"firstChunkMs":null,"reply":"","tools":[["sleep 41.4","new:in_progress>failed"]]}
+  15665ms update agent_message_chunk {"content":{"type":"text","text":"ok"}}
+  15761ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":132,"outputTokens":5,"cachedReadTokens":1024,"cachedWriteTokens":0,"totalTokens":1161}},"firstChunkMs":6581,"reply":"ok","tools":[]}
+cancel: processes left behind: []
+exit 0

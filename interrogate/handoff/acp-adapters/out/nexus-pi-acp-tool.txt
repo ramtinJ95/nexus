@@ -1,0 +1,14 @@
+   2810ms update agent_message_chunk {"content":{"type":"text","text":"ready"}}
+   3211ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":1100,"outputTokens":5,"cachedReadTokens":0,"cachedWriteTokens":0,"totalTokens":1105}},"firstChunkMs":2533,"reply":"ready","tools":[]}
+   5198ms update agent_message_chunk {"content":{"type":"text","text":"ready"}}
+   5291ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":94,"outputTokens":5,"cachedReadTokens":1024,"cachedWriteTokens":0,"totalTokens":1123}},"firstChunkMs":1987,"reply":"ready","tools":[]}
+   7131ms update agent_message_chunk {"content":{"type":"text","text":"ready"}}
+   7186ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":1136,"outputTokens":5,"cachedReadTokens":0,"cachedWriteTokens":0,"totalTokens":1141}},"firstChunkMs":1840,"reply":"ready","tools":[]}
+  11280ms update tool_call {"toolCallId":"call_fdd26a48788f45e38efd3a86e273ccb0|fc_04bdf9c64e17f21d016b169b03cda087d28afc4e1a66ceae4f","title":"write","kind":"edit","status":"in_progress"}
+  11283ms update tool_call_update {"toolCallId":"call_fdd26a48788f45e38efd3a86e273ccb0|fc_04bdf9c64e17f21d016b169b03cda087d28afc4e1a66ceae4f","status":"completed"}
+  13451ms update tool_call {"toolCallId":"call_e7ddef93b3df4810884c381905168a43|fc_04bdf9c64e17f21d016b169b067f0487d2a056b9d43ab30cf4","title":"wc -c s0-note.txt","kind":"execute","status":"in_progress"}
+  13458ms update tool_call_update {"toolCallId":"call_e7ddef93b3df4810884c381905168a43|fc_04bdf9c64e17f21d016b169b067f0487d2a056b9d43ab30cf4","status":"completed"}
+  15118ms update agent_message_chunk {"content":{"type":"text","text":"16"}}
+  15356ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":1549,"outputTokens":65,"cachedReadTokens":2176,"cachedWriteTokens":0,"totalTokens":3790}},"firstChunkMs":7932,"reply":"16","tools":[["write","new:in_progress>completed"],["wc -c s0-note.txt","new:in_progress>completed"]]}
+tool: processes left behind: []
+exit 0
