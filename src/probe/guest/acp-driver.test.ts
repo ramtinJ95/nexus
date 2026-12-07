@@ -198,6 +198,26 @@ test("a killed agent reports session.ended, and a restart loads its session, set
   assert.equal(lines.find((l) => l.dir === ">" && l.msg.method === "session/set_model" && lines.indexOf(l) > loadAnswer)?.msg.params.modelId, "claude-sonnet-5-5-low");
 });
 
+test("text a restarted agent sends after its load answers, before it reads the prompt, is an info notice before the turn and no part of the reply", linuxOnly, async (t) => {
+  const said = "Warning: 2 settings in config.toml are ignored.\n";
+  const p = await pylon(t, { NEXUS_FAKE_ACP_ON_LOAD: said });
+  await p.driver.send(p.guest, { session: p.session, text: ready });
+  await until("the turn ends", () => p.turns() === 1);
+  const [{ pid }] = p.traced() as [{ pid: number }];
+  process.kill(pid, "SIGKILL");
+  await until("the bridge reports the session ended", () => p.events.some((e) => e.kind === "session.ended"));
+  const before = p.entries();
+
+  await p.driver.send(p.guest, { session: p.session, text: ready });
+  await until("the next turn ends", () => p.turns() === 2);
+  const after = p.entries();
+  assert.deepEqual(after.slice(0, before.length), before, "the load added nothing to the log");
+  assert.deepEqual(after.slice(before.length).map((e) => e.kind), ["notice", "prompt", "reply", "usage", "turn"]);
+  const [notice, , reply] = after.slice(before.length);
+  assert.deepEqual(notice, { kind: "notice", at: notice!.at, tone: "info", text: said });
+  assert.deepEqual(reply, { kind: "reply", at: reply!.at, text: "ready" });
+});
+
 test("a send held when the agent dies is sent when the bridge starts again, and a repeat of its request ID sends nothing more", linuxOnly, async (t) => {
   const p = await pylon(t);
   await p.driver.send(p.guest, { session: p.session, text: toCancel });
