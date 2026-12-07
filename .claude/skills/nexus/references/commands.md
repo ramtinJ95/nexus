@@ -48,12 +48,13 @@ Global flags work before or after any command name. Precedence per setting is Fl
   - `--plan` creates a harness planning thread (pair with `--message`, standalone without `--claude` or `--after`).
   - `--after` queues start until predecessors' PRs merge (standalone without `--watch`).
   - `--request-id` makes retries idempotent.
-- `nexus handoff [--project P] [--session ID] [--message M | --message-file PATH|-] [--title T] [--model ID] [--node N|auto] [--new]`
-  - Run in a checkout: starts a thread whose pylon gets the same branch, unpushed commits, index and working tree (untracked files that are not ignored included), and resumes the checkout's Claude Code conversation there. Only Claude Code sessions move.
-  - The session is `--session`, else `CLAUDE_CODE_SESSION_ID` (set in Claude Code's Bash tool), else the newest transcript of the directory.
+- `nexus handoff [--harness H] [--session ID] [--agent A] [--project P] [--message M | --message-file PATH|-] [--title T] [--model ID] [--node N|auto] [--new]`
+  - Run in a checkout: starts a thread whose pylon gets the same branch, unpushed commits, index and working tree (untracked files that are not ignored included), and resumes the agent's conversation there. A conversation moves only for a harness whose definition names its files, which today is Claude Code alone.
+  - The agent is the one whose session variable (`sessionEnv` in `GET /v1/harnesses`, such as `CLAUDE_CODE_SESSION_ID` in Claude Code's Bash tool) is set, or `--harness H`. The session is `--session ID`, else that variable. Several variables set (one agent started inside another) or none set is refused, and so is a harness whose conversation cannot move.
+  - `--agent A --message M` moves the checkout alone to a new worker of agent A, which starts fresh on M. It takes neither `--harness` nor `--session`.
   - Not carried: ignored files (`node_modules`, `.env`, build output), anything outside the repository, stashes, other local branches, submodule working trees, the session's `tool-results` and `subagents` folders, the machine's environment.
   - Safe to run again: it finishes a handoff that stopped halfway, and says so if it was already done. `--new` starts another thread from the same state.
-  - Exit 64 names what to fix first: not a git checkout, a merge/rebase/cherry-pick/revert/bisect in progress, detached `HEAD`, no project for the checkout's `origin`, no Claude Code session.
+  - Exit 64 names what to fix first: not a git checkout, a merge/rebase/cherry-pick/revert/bisect in progress, detached `HEAD`, no project for the checkout's `origin`, no agent session or several, a harness whose conversation cannot move (use `--agent`).
 - `nexus start-queued <thread>` — starts a queued thread immediately.
 - `nexus send <thread> (<text...> | - | --file PATH) [--steer] [--request-id ID] [--watch [--interval MS]]`
   - Joins words with spaces; place `--` before text starting with `-`, or use `-` (stdin) / `--file PATH`.

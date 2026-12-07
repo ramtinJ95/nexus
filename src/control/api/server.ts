@@ -32,8 +32,8 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { NodeName, TailnetNodeId, ThreadId } from "../../ids.ts";
 import { probeError, type ProbeError } from "../../protocol/http.ts";
 import { runningNode, runsSealed } from "../locator.ts";
-import { applyArgv, recordSeed, seedPipe } from "../handoff.ts";
-import { maxTranscriptBytes, seedRoute } from "../../contract/handoff.ts";
+import { applyArgv, placesOf, recordSeed, seedPipe } from "../handoff.ts";
+import { maxFileBytes, seedRoute } from "../../contract/handoff.ts";
 import type { ByteStream } from "../../protocol/streams.ts";
 import type { NodeHealth, ProbeClient } from "../../protocol/client.ts";
 import type { TailnetCaller, TailnetIdentity, WhoisCaller, WhoisNode } from "../../node-base/tailscaled.ts";
@@ -59,7 +59,7 @@ import { githubIdentity, type LoginStore } from "../logins.ts";
 import type { ChatgptLogins, GithubLogins } from "../login-flows.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
 import type { SetupStore } from "../setups.ts";
-import { harnesses, type HarnessDefinition } from "../../protocol/harnesses.ts";
+import { harnesses, workerNames, type HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import { loginRoutes } from "./login-routes.ts";
 import { ownRoutes } from "./own-routes.ts";
@@ -429,16 +429,16 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const seeding = new Set<ThreadId>();
 
   /**
-   * GET /v1/threads/<thread>/seed?transcript=N as a WebSocket: the seed of a handoff (control/handoff.ts), on the exec
+   * GET /v1/threads/<thread>/seed?files=N,... as a WebSocket: the seed of a handoff (control/handoff.ts), on the exec
    * route's pipe. Only a thread a handoff started takes one, and only until one is applied, since a seed over a
    * session that has started would overwrite its work. The owner's asking wakes the pylon, as a message does, and is
    * refused until it runs.
    */
   function seedable(id: string, query: URLSearchParams, caller: TailnetNodeId) {
     if (stopping) throw new Refusal("unavailable", "the control plane is stopping");
-    const given = query.get("transcript") ?? "";
-    const transcript = /^[1-9]\d{0,14}$/.test(given) ? Number(given) : 0;
-    if (transcript === 0 || transcript > maxTranscriptBytes) throw new Refusal("invalid", `transcript must be the size of the conversation's transcript in bytes, from 1 to ${maxTranscriptBytes}`);
+    const files = query.get("files")?.split(",").map((given) => /^[1-9]\d{0,14}$/.test(given) ? Number(given) : 0) ?? [];
+    const sizes = `files must be the size in bytes of each of the conversation's files, in its order and separated by commas, each from 1 to ${maxFileBytes}`;
+    if (files.some((bytes) => bytes === 0 || bytes > maxFileBytes)) throw new Refusal("invalid", sizes);
     const t = thread(id);
     guard(t, { status: "active" });
     const worker = registry.threads.claudeWorker(t.id);
@@ -446,6 +446,9 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     if (worker === undefined || handoff === undefined) throw new Refusal("conflict", `thread ${t.id} was not started by a handoff, so it takes no seed`);
     if (worker.state !== "seeding") throw new Refusal("conflict", `thread ${t.id} has its handoff's seed already, and a second would overwrite what its session did since`);
     if (seeding.has(t.id)) throw new Refusal("conflict", `another seed of thread ${t.id} runs in its pylon now. Hand off again once it has ended`);
+    const known = options.harnessDefinitions ?? harnesses;
+    const places = placesOf(handoff, known);
+    if (files.length !== places.length) throw new Refusal("invalid", `${sizes}, and thread ${t.id}'s handoff has ${places.length}`);
     const pylon = registry.threads.pylon(t.pylonId)!;
     const probe = probes.get(pylon.node);
     if (probe === undefined) throw new Refusal("unavailable", `no probe is configured for ${pylon.node}`);
@@ -455,7 +458,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     wake(pylon.node);
     if (runningNode(registry, pylon.pylonId, "work") === null) throw new Refusal("conflict", `pylon ${pylon.pylonId} is not running yet. This request wakes it, so ask again once it runs`, "not-running");
     const branch = pylon.boot.repo.kind === "clone" ? pylon.boot.repo.checkout.branch : pylon.boot.repo.branch;
-    return { t, pylon, probe, argv: applyArgv(handoff, branch, transcript), record: (output: string) => recordSeed(registry, t.id, handoff, transcript, output) };
+    const argv = applyArgv(handoff, branch, places.map((place, i) => ({ place, bytes: files[i]! })));
+    return { t, pylon, probe, argv, record: (output: string) => recordSeed(registry, t.id, handoff, files, output, workerNames(worker.harness, known).label) };
   }
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {

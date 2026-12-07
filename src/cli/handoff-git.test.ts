@@ -13,20 +13,25 @@ import { buffer } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { claudeProjects } from "../../images/pylon/nexus-contract.ts";
-import { applyArgv, seededBy, transcriptIn } from "../control/handoff.ts";
+import { applyArgv, placesOf, seededBy, transcriptIn } from "../control/handoff.ts";
 import type { WorkerHandoff } from "../control/claude-worker.ts";
+import { withBuiltIns } from "../protocol/harnesses.ts";
 import { tempDir } from "../test-support/kit.ts";
-import { gitIn, laptopCheckout, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
+import { claudeConversation, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
 import { checkoutOf, snapshot } from "./handoff-git.ts";
 
 const run = promisify(execFile);
 const session = "0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11";
 const transcript = Buffer.from(`${JSON.stringify({ type: "user", message: { role: "user", content: "fix the app" } })}\n${JSON.stringify({ type: "assistant", message: { role: "assistant", content: "x".repeat(6000) } })}\n`);
 
-/** Runs the seed script on this machine's pylon checkout with `sent` on its stdin, and answers its exit code and output. */
-async function apply(root: string, handoff: WorkerHandoff, branch: string, bytes: number, sent: readonly Buffer[]): Promise<{ code: number | null; output: string }> {
-  const [file, ...args] = onThisMachine(applyArgv(handoff, branch, bytes), root);
-  const child = spawn(file!, args, { stdio: ["pipe", "pipe", "inherit"] });
+/**
+ * Runs the seed script on this machine's pylon checkout, with `root` as the home of the user it runs as, files of
+ * `bytes` each in the handoff's order, and `sent` on its stdin. Answers its exit code and output.
+ */
+async function apply(root: string, handoff: WorkerHandoff, branch: string, bytes: readonly number[], sent: readonly Buffer[], known = withBuiltIns()): Promise<{ code: number | null; output: string }> {
+  const files = placesOf(handoff, known).map((place, i) => ({ place, bytes: bytes[i]! }));
+  const [file, ...args] = onThisMachine(applyArgv(handoff, branch, files), root);
+  const child = spawn(file!, args, { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, HOME: root } });
   child.stdin.on("error", () => undefined);
   for (const chunk of sent) child.stdin.write(chunk);
   child.stdin.end();
@@ -50,7 +55,7 @@ async function handedOff(t: TestContext) {
   const { state, pack } = await snapshot(checkout, scratch);
   const packed = pack();
   const [bytes] = await Promise.all([buffer(packed.bytes), packed.done]);
-  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: { harness: "claude-code" }, session, seeded: null };
+  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: claudeConversation("laptop-session"), session, seeded: null };
   return { laptop, state, pack: bytes, handoff };
 }
 
@@ -60,7 +65,7 @@ test("a pylon seeded from a laptop checkout has its branch, commit, index and wo
   const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
   assert.equal(await pylon.git("rev-parse", "HEAD"), laptop.base, "the pylon boots at the commit origin has");
 
-  const applied = await apply(pylon.root, handoff, state.branch, transcript.length, [transcript, pack]);
+  const applied = await apply(pylon.root, handoff, state.branch, [transcript.length], [transcript, pack]);
   assert.equal(applied.code, 0, applied.output);
 
   const [there, here] = [await stateOf(pylon.repo), await stateOf(laptop.repo)];
@@ -83,7 +88,7 @@ test("a pylon seeded from a laptop checkout has its branch, commit, index and wo
   assert.deepEqual(seededBy(transcript.length, applied.output), { offset: transcript.length, skipping: false, before: createHash("sha256").update(transcript.subarray(-4096)).digest("hex") });
 
   await writeFile(join(pylon.repo, "stray.txt"), "left by a seed that stopped halfway\n");
-  const again = await apply(pylon.root, handoff, state.branch, transcript.length, [transcript, pack]);
+  const again = await apply(pylon.root, handoff, state.branch, [transcript.length], [transcript, pack]);
   assert.equal(again.code, 0, again.output);
   assert.deepEqual(await stateOf(pylon.repo), here, "applying a seed twice gives the same state");
   assert.equal(again.output.trimEnd().split("\n").at(-1), applied.output.trimEnd().split("\n").at(-1));
@@ -129,13 +134,13 @@ test("a seed that does not come whole changes nothing in the pylon", async (t) =
   const before = await stateOf(pylon.repo);
   const written = onThisMachine([transcriptIn(claudeProjects, session)], pylon.root)[0]!;
 
-  const short = await apply(pylon.root, handoff, state.branch, transcript.length + 10, [transcript]);
+  const short = await apply(pylon.root, handoff, state.branch, [transcript.length + 10], [transcript]);
   assert.equal(short.code, 65);
-  assert.match(short.output, /nexus handoff: the transcript came as \d+ of \d+ bytes/);
-  const cut = await apply(pylon.root, handoff, state.branch, transcript.length, [transcript, pack.subarray(0, pack.length - 20)]);
+  assert.match(short.output, /nexus handoff: \S+\.jsonl came as \d+ of \d+ bytes/);
+  const cut = await apply(pylon.root, handoff, state.branch, [transcript.length], [transcript, pack.subarray(0, pack.length - 20)]);
   assert.equal(cut.code, 65);
   assert.match(cut.output, /nexus handoff: the pack of the checkout's objects did not come whole/);
-  const none = await apply(pylon.root, handoff, state.branch, transcript.length, [transcript]);
+  const none = await apply(pylon.root, handoff, state.branch, [transcript.length], [transcript]);
   assert.equal(none.code, 65);
 
   assert.deepEqual(await stateOf(pylon.repo), before);
@@ -152,10 +157,38 @@ test("a checkout with nothing unpushed and nothing changed hands off an empty pa
   const packed = pack();
   const [bytes] = await Promise.all([buffer(packed.bytes), packed.done]);
   const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
-  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: { harness: "claude-code" }, session, seeded: null };
-  const applied = await apply(pylon.root, handoff, state.branch, transcript.length, [transcript, bytes]);
+  const handoff: WorkerHandoff = { from: { host: "laptop", path: state.top }, git: { head: state.head, index: state.index, worktree: state.worktree }, conversation: claudeConversation("laptop-session"), session, seeded: null };
+  const applied = await apply(pylon.root, handoff, state.branch, [transcript.length], [transcript, bytes]);
   assert.equal(applied.code, 0, applied.output);
   assert.deepEqual(await stateOf(pylon.repo), await stateOf(laptop.repo));
+});
+
+test("a harness's files land at their paths under its store, in the home of the user the script runs as, and applying them twice gives the same state", async (t) => {
+  const { laptop, state, pack, handoff: claude } = await handedOff(t);
+  const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
+  const known = withBuiltIns({ notes: notesHarness });
+  const handoff: WorkerHandoff = { ...claude, conversation: { harness: "notes", session: "n-1", files: [{ path: "log/2026/n-1.jsonl" }, { path: "db/n-1.db" }] }, session: "n-1" };
+  const db = Buffer.from("SQLite format 3\u0000 and its pages");
+  assert.deepEqual(placesOf(handoff, known), [".notes/log/2026/n-1.jsonl", ".notes/db/n-1.db"]);
+
+  const applied = await apply(pylon.root, handoff, state.branch, [transcript.length, db.length], [transcript, db, pack], known);
+  assert.equal(applied.code, 0, applied.output);
+  const facts = async () => ({ git: await stateOf(pylon.repo), log: await readFile(join(pylon.root, ".notes/log/2026/n-1.jsonl")), db: await readFile(join(pylon.root, ".notes/db/n-1.db")) });
+  const once = await facts();
+  assert.deepEqual([once.log, once.db], [transcript, db], "each file is at its path under the store, bytes unchanged");
+  assert.deepEqual(once.git, await stateOf(laptop.repo));
+  assert.ok(!existsSync(join(pylon.root, ".claude")), "nothing is placed as Claude Code's is");
+  assert.equal(seededBy(transcript.length, applied.output)?.offset, transcript.length);
+
+  const again = await apply(pylon.root, handoff, state.branch, [transcript.length, db.length], [transcript, db, pack], known);
+  assert.equal(again.code, 0, again.output);
+  assert.deepEqual(await facts(), once, "applying the seed twice gives the same state");
+
+  const checkoutOnly: WorkerHandoff = { ...claude, conversation: undefined, session: "fresh" };
+  const alone = await apply(pylon.root, checkoutOnly, state.branch, [], [pack]);
+  assert.equal(alone.code, 0, alone.output);
+  assert.deepEqual(seededBy(0, alone.output), { offset: 0, skipping: false, before: createHash("sha256").digest("hex") }, "a handoff of the checkout alone seeds no file");
+  assert.throws(() => placesOf(handoff, withBuiltIns()), /this control plane's definition of notes no longer says where its conversation goes/);
 });
 
 test("a checkout a handoff cannot carry is refused with what to do about it", async (t) => {

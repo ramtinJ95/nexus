@@ -8,6 +8,8 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { checkoutDir, home } from "../../images/pylon/nexus-contract.ts";
+import type { HandoffConversation } from "../contract/handoff.ts";
+import type { HarnessDefinition } from "../protocol/harnesses.ts";
 import { repoInitCommand } from "../backends/pylon-boot.ts";
 import { tempDir } from "./kit.ts";
 
@@ -55,6 +57,16 @@ export async function pylonCheckout(t: TestContext, origin: string, branch: stri
   await writeFile(join(repo, "setup-left-this.txt"), "made by setup\n");
   return { root, repo, git: gitIn(repo) };
 }
+
+/** A Claude Code session's part of a handoff, as `nexus handoff` names one that ran in /work/acme. */
+export const claudeConversation = (session: string): HandoffConversation => ({ harness: "claude-code", session, files: [{ path: `projects/-work-acme/${session}.jsonl` }] });
+
+/** A harness of the tests' own, as control.json defines one: an ACP worker whose session is a `lines` file and a `sqlite` file under `.notes`. */
+export const notesHarness: HarnessDefinition = {
+  label: "Notes", menu: { text: "New Notes", place: 9 }, activity: "herdr", signIn: null, setup: { files: [] }, shared: true, install: { kind: "none" },
+  session: { command: "notes", flags: [], oneTerminal: false, prompt: false, sessionEnv: "NOTES_SESSION" }, worker: { driver: "acp", argv: ["notes", "acp"] },
+  conversation: { store: { path: ".notes", env: "NOTES_HOME" }, files: [{ path: "log/*/{id}.jsonl", snapshot: "lines" }, { path: "db/{id}.db", snapshot: "sqlite" }] },
+};
 
 /** A guest command's argv with the pylon's home turned into `root`, so the control plane's script runs on a checkout here. */
 export const onThisMachine = (argv: readonly string[], root: string): string[] => argv.map((arg) => arg.startsWith(`${home}/`) ? join(root, arg.slice(home.length + 1)) : arg);
