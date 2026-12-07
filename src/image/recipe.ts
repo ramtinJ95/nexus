@@ -37,6 +37,7 @@ export const recipePaths = [
   "nexus-heartbeat.ts",
   "nexus-kvm",
   "nexus-outbox.ts",
+  "nexus-pi-acp.mjs",
   "nexus-turn.ts",
   "rootfs-init.sh",
   "rootfs-init-extra.sh",

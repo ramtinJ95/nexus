@@ -15,11 +15,13 @@ const adapters = {
   "pi-acp": { agent: "pi", argv: [`${root}/pi-acp/node_modules/.bin/pi-acp`] },
   "geohar-pi-acp": { agent: "pi", argv: [`${root}/geohar-pi-acp/node_modules/.bin/pi-acp`] },
   "codex-acp": { agent: "codex", argv: [`${root}/codex-acp/node_modules/.bin/codex-acp`] },
+  // P1's adapter of Nexus's own, from this checkout.
+  "nexus-pi-acp": { agent: "pi", argv: [process.execPath, join(here, "../../../images/pylon/nexus-pi-acp.mjs")] },
 };
 const [name, scenario] = process.argv.slice(2);
 const adapter = adapters[name];
 // Each adapter sleeps for a slightly different time, so runs of two adapters at once never see each other's sleep.
-const tag = { "pi-acp": ".1", "geohar-pi-acp": ".2", "codex-acp": ".3" }[name];
+const tag = { "pi-acp": ".1", "geohar-pi-acp": ".2", "codex-acp": ".3", "nexus-pi-acp": ".4" }[name];
 if (adapter === undefined) throw new Error(`expected one of ${Object.keys(adapters).join(", ")}`);
 const outDir = join(here, "out");
 mkdirSync(outDir, { recursive: true });

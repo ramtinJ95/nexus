@@ -59,6 +59,7 @@ test("the Dockerfile copies each image file to where the contract says, and noth
     "nexus-outbox.ts": contract.nexusOutbox,
     "nexus-turn.ts": contract.nexusTurn,
     "nexus-acp-bridge.mjs": contract.acpBridge,
+    "nexus-pi-acp.mjs": helper("nexus-pi-acp.mjs"),
     "nexus-kvm": contract.nexusKvm,
     "checkout-files.py": contract.checkoutHelper,
     "claude-managed-settings.json": contract.claudeManagedSettings,

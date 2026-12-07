@@ -1,0 +1,25 @@
+P1    2248ms update agent_message_chunk {"content":{"type":"text","text":"OK"}}
+   2339ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":1109,"outputTokens":5,"cachedReadTokens":0,"cachedWriteTokens":0,"totalTokens":1114}},"firstChunkMs":1978,"reply":"OK","tools":[]}
+P1    5761ms update tool_call {"toolCallId":"call_79c952fc57904d40bacf4d81dc09ec2b|fc_09f5fb07eff08cac016b169b3ea16087d2b93bc2442c75fd2b","title":"sleep 42.4","kind":"execute","status":"in_progress"}
+after SIGKILL of the adapter: processes left behind: []
+P2     269ms update user_message_chunk {"content":{"type":"text","text":"Remember the codeword KILN-7731. Reply only OK."}}
+P2     269ms update agent_message_chunk {"content":{"type":"text","text":"OK"}}
+P2     269ms update user_message_chunk {"content":{"type":"text","text":"Run the shell command `sleep 42.4` and then say done."}}
+P2     269ms update tool_call {"toolCallId":"call_79c952fc57904d40bacf4d81dc09ec2b|fc_09f5fb07eff08cac016b169b3ea16087d2b93bc2442c75fd2b","title":"sleep 42.4","kind":"execute","status":"in_progress"}
+P2    3395ms update agent_message_chunk {"content":{"type":"text","text":"K"}}
+P2    3396ms update agent_message_chunk {"content":{"type":"text","text":"IL"}}
+P2    3396ms update agent_message_chunk {"content":{"type":"text","text":"N"}}
+P2    3396ms update agent_message_chunk {"content":{"type":"text","text":"-"}}
+P2    3396ms update agent_message_chunk {"content":{"type":"text","text":"773"}}
+P2    3396ms update agent_message_chunk {"content":{"type":"text","text":"1"}}
+P2    3396ms update agent_message_chunk {"content":{"type":"text","text":";"}}
+P2    3396ms update agent_message_chunk {"content":{"type":"text","text":" `"}}
+P2    3541ms update agent_message_chunk {"content":{"type":"text","text":"sleep"}}
+P2    3542ms update agent_message_chunk {"content":{"type":"text","text":" "}}
+P2    3542ms update agent_message_chunk {"content":{"type":"text","text":"42"}}
+P2    3542ms update agent_message_chunk {"content":{"type":"text","text":"."}}
+P2    3542ms update agent_message_chunk {"content":{"type":"text","text":"4"}}
+P2    3542ms update agent_message_chunk {"content":{"type":"text","text":"`"}}
+   3718ms turn answered {"answer":{"stopReason":"end_turn","usage":{"inputTokens":1205,"outputTokens":18,"cachedReadTokens":0,"cachedWriteTokens":0,"totalTokens":1223}},"firstChunkMs":3126,"reply":"KILN-7731; `sleep 42.4`","tools":[]}
+P2: processes left behind: []
+exit 0

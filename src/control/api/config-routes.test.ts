@@ -66,7 +66,7 @@ test("GET /v1/harnesses answers every definition, built-in and control.json's, w
     id: "claude-code", label: "Claude Code", worker: true, sessionEnv: "CLAUDE_CODE_SESSION_ID",
     conversation: { store: { path: ".claude", env: "CLAUDE_CONFIG_DIR" }, files: [{ path: "projects/*/{id}.jsonl", snapshot: "lines" }] },
   });
-  assert.deepEqual(byId["pi"], { id: "pi", label: "pi", worker: false, sessionEnv: "PI_SESSION_ID", conversation: null });
+  assert.deepEqual(byId["pi"], { id: "pi", label: "pi", worker: true, sessionEnv: "PI_SESSION_ID", conversation: null });
   assert.deepEqual(byId["shell"], { id: "shell", label: "Shell", worker: false, sessionEnv: null, conversation: null });
   assert.deepEqual(byId["acme"], { id: "acme", label: "Acme", worker: true, sessionEnv: "ACME_SESSION_ID", conversation });
   assert.deepEqual(byId["node-repl"], { id: "node-repl", label: "Node REPL", worker: false, sessionEnv: null, conversation: null });
