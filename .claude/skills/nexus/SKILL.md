@@ -53,7 +53,7 @@ nexus handoff --message "<what to do next, in the user's words>"   # from anywhe
 2. **If it fails**, read the message: exit 64 names what to fix (finish or abort a merge/rebase, `git switch -c <branch>` for a detached `HEAD`, `--project`, `--session`). If it was cut off or timed out, run the same command again: it finds the same thread and finishes. Never pass `--new` unless the user asks for a second thread.
 3. **Then stop working locally.** The conversation continues in the thread's pylon with your history, so do not edit, commit, or run anything more for the task in this checkout. Report the thread ID, `nexus watch <thread>`, and what was not carried (ignored files such as `node_modules` and `.env`, stashes, other branches, the local environment), then end your turn.
 
-Only Claude Code sessions move. From another harness, say so and offer `git push` plus `nexus start --branch <branch> --claude "<brief>"` instead.
+Only Claude Code sessions move with their conversation. From another harness, say so and offer `nexus handoff --agent <agent> --message "<brief>"`, which moves the checkout alone to a new worker that starts on the brief.
 
 ## Inspecting & Attaching to Threads
 
