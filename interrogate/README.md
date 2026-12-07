@@ -44,3 +44,13 @@ Each probe prints `[ok]`, `[SLIPPED]` or `[BROKEN]`, the guard's refusals that t
 - `vm/kit.ts` drives Nexus's own `src/pylon-vm/` with QEMU on the host. `vm/step4-crash.ts` shows that a killed controller leaves its QEMU running. It needs `/tmp/nx-a1f` to be a symbolic link to a directory with mode 700.
 
 Both rigs write caches and outputs into this folder. `.gitignore` here keeps them out of git.
+
+## The handoff evidence
+
+`handoff/` holds the evidence behind [the plan for handoff in any harness](../docs/explorations/handoff-any-harness.md), written on 2026-12-06 against `main` at `fb475e7e`.
+
+- `survey-main.md` reports what the code does today, with file and line.
+- `pi.md`, `agy.md` and `codex.md` are the prototypes that moved a Pi, Antigravity and Codex conversation to a fresh home and another checkout. `list-probe.mjs` asks an ACP server for `session/list`.
+- `interrogation-adv-1.md`, `interrogation-adv-2.md` and `interrogation-adv-3.md` are the three reviewers' reports on the plan's first draft.
+
+Their commands name scratch folders on the laptop where they ran. This repository does not hold those folders.
