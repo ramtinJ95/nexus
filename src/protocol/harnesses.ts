@@ -154,6 +154,11 @@ export const harnesses = {
     setup: { files: [{ path: ".codex/config.toml", what: "Codex's config" }, { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" }] },
     shared: true,
     install: { kind: "recipe", name: "codex" },
+    // codex-acp 2.13.0, as spike S0 measured it (interrogate/handoff/acp-adapters/README.md). CODEX_PATH runs the image's
+    // Codex, since the image leaves out the one the adapter bundles, and its default mode would run each command in
+    // Codex's own sandbox.
+    worker: { driver: "acp", argv: ["env", "INITIAL_AGENT_MODE=agent-full-access", "CODEX_PATH=codex", "codex-acp"] },
+    models: { family: "openai" },
   },
   // agy 1.5.25, as spike W0 measured it (interrogate/acp-worker/README.md). Its archive holds one binary, antigravity, and
   // its command line names no conversation, so a session comes back fresh.

@@ -54,7 +54,7 @@ test("a start that names an ACP agent makes that agent's worker on its default m
 
   const refusals: [Record<string, unknown>, RegExp][] = [
     [{ agent: "nosuch", message: "x" }, /^agent: no harness is named "nosuch"\. The harnesses are claude-code, pi, codex, antigravity, shell, fake-acp$/],
-    [{ agent: "shell", message: "x" }, /^agent: a shell session cannot be a worker\. A worker runs claude-code, pi, antigravity, fake-acp$/],
+    [{ agent: "shell", message: "x" }, /^agent: a shell session cannot be a worker\. A worker runs claude-code, pi, codex, antigravity, fake-acp$/],
     [{ agent: "fake-acp", claude: "x" }, /agent starts that agent's worker with message as its first prompt/],
     [{ agent: "fake-acp", title: "no brief" }, /agent starts that agent's worker with message as its first prompt/],
     [{ agent: "fake-acp", message: "x", planning: true }, /agent starts that agent's worker, and planning a Nexus agent thread/],
