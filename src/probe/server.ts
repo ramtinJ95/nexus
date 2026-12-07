@@ -236,6 +236,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       longPrompts: true,
       ownerGrants: true,
       initialLaunch: true,
+      importedHistory: true,
       heldSecrets,
     };
   }

@@ -22,7 +22,12 @@ import type { ServiceFact, SessionIdentity } from "./observations.ts";
 export type PylonCommand =
   /** When the timeout passes, the probe calls pi-sandbox's exec-kill and returns exitCode null. Timeout at most 60 s. */
   | { kind: "exec"; argv: readonly string[]; cwd: string; timeoutMs: number }
-  | { kind: "open-session"; harness: HarnessId; title: string; resume?: string; prompt?: string; model?: string }
+  /**
+   * `history: "imported"` marks a prompted launch whose session's transcript was put in the pylon before it, as a
+   * handoff's seed does. The launch resumes that transcript with the prompt, and fails without it rather than start
+   * a new conversation under the session's ID.
+   */
+  | { kind: "open-session"; harness: HarnessId; title: string; resume?: string; prompt?: string; model?: string; history?: "imported" }
   /**
    * `session` is who the control plane last saw in the terminal, so a terminal that runs another session since a wake
    * is left open. None for a terminal no observation has listed yet, such as one opened a moment ago.
@@ -134,7 +139,8 @@ const port = z.int().min(1).max(65535).refine((p) => !reservedPorts.has(p), rese
 const openSessionSchema = z.looseObject({
   kind: z.literal("open-session"), title: nonEmpty, harness: harnessIdSchema,
   resume: nonEmpty.exactOptional(), prompt: nonEmpty.max(maxOpenPromptChars).exactOptional(), model: nonEmpty.max(200).exactOptional(),
-});
+  history: z.literal("imported").exactOptional(),
+}).refine((c) => c.history === undefined || (c.resume !== undefined && c.prompt !== undefined), { path: ["history"], message: "an imported history is continued by a prompted launch, which names its session and its prompt" });
 function untaken(harness: HarnessId, known: HarnessDefinitions, sent: z.infer<typeof openSessionSchema>): string[] {
   const takes = takesOf(known[harness]!);
   const onlyFor = (field: "prompt" | "model") =>

@@ -209,7 +209,7 @@ export async function follow(endpoint: Endpoint, path: string, onEvent: (data: u
  * error, such as that timeout, is what the WebSocket's `error` event carries.
  */
 export async function upgrade(endpoint: Endpoint, path: string): Promise<WebSocket> {
-  // Only attach and exec open one, so every other command starts without loading ws.
+  // Only attach, exec and handoff open one, so every other command starts without loading ws.
   const [{ WebSocket }, socket] = await Promise.all([import("ws"), open(endpoint)]);
   const host = endpoint.url.host;
   let failure: Error | null = null;

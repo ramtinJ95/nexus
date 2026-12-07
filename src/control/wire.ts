@@ -10,6 +10,7 @@ import type { GuestNotAnswering } from "../protocol/observations.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import type { NodeName, Person, PylonId, TailnetNodeId } from "../ids.ts";
 import type { ClaudeResume, ClaudeSent, ClaudeWorkerState } from "./claude-worker.ts";
+import type { HandoffView } from "../contract/handoff.ts";
 import type { Output, Preview, Session, Thread } from "./thread-store.ts";
 import type { NodeRecord } from "./node-store.ts";
 import type { WatchedPr } from "./pr-watch-store.ts";
@@ -25,8 +26,11 @@ export type ThreadNeed = PersonNeed & { d: ServerDetail };
 /** A thread's detail as the control plane's dashboard and inbox read it: what the API serves, and the stored review, which it does not serve. */
 export type ServerDetail = ThreadDetail & { review: Review | null };
 export interface ThreadDetail {
-  /** `session` is the Claude Code session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch. */
-  worker?: { harness: HarnessId; model: string | null; state: ClaudeWorkerState; session: string | null; message?: string };
+  /**
+   * `session` is the Claude Code session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch.
+   * `handoff` is set for a thread a handoff started, whose worker's state is `seeding` until its seed is applied.
+   */
+  worker?: { harness: HarnessId; model: string | null; state: ClaudeWorkerState; session: string | null; message?: string; handoff?: HandoffView };
   /** Nexus resuming the Claude worker after its turns died, or null. */
   resume?: ClaudeResume | null;
   /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */

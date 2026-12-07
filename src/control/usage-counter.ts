@@ -14,6 +14,7 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import type { EventKind } from "./events.ts";
 import { runningProbe } from "./locator.ts";
+import { transcriptIn } from "./handoff.ts";
 import type { Registry } from "./registry.ts";
 
 type UsageCounterRegistry = Pick<Registry, "threads" | "nodes" | "usage">;
@@ -93,10 +94,20 @@ export function usageCounter(options: {
     return { ...added, offsets: read.offsets, more: read.more };
   }
 
-  const recorded = (pylon: PylonId) => new Map([...registry.usage.usageCursors(pylon)].map(([path, c]): [string, FileCursor] => [path, [c.position, c.before]]));
+  /**
+   * Where every read of a handed-off thread's pylon starts in the transcript its seed wrote: after the bytes that came
+   * from the other machine, whose model calls were made and counted there, not here.
+   */
+  function imported(id: ThreadId): [string, FileCursor][] {
+    const handoff = registry.threads.claudeWorker(id)?.handoff;
+    return handoff === undefined || handoff.seeded === null ? [] : [[transcriptIn(logs.claude, handoff.session), [handoff.seeded.offset, handoff.seeded.before]]];
+  }
+  const recorded = (id: ThreadId) => (pylon: PylonId) => new Map([...imported(id), ...[...registry.usage.usageCursors(pylon)].map(([path, c]): [string, FileCursor] => [path, [c.position, c.before]])]);
   const readPylon = (id: ThreadId) => once(`${id}/pylon`, async () => {
+    // A seed in progress puts the transcript in place a moment before its start is recorded, and no agent runs until then.
+    if (registry.threads.claudeWorker(id)?.state === "seeding") return;
     for (let n = 0; n < maxReadsPerPylon && !closed; n++) {
-      if ((await readOn(id, recorded))?.more !== true) return;
+      if ((await readOn(id, recorded(id)))?.more !== true) return;
     }
   });
 
@@ -115,7 +126,7 @@ export function usageCounter(options: {
     try {
       await reads.get(key)?.settled();
       if (seal !== undefined) await sealing(id, seal);
-      let cursors = new Map<string, FileCursor>();
+      let cursors = new Map<string, FileCursor>(imported(id));
       const added = { calls: 0, tokens: 0 };
       for (let n = 0; n < maxWholeReads; n++) {
         signal?.throwIfAborted();

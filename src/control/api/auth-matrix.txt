@@ -169,6 +169,7 @@ deployer POST /v1/threads without JSON -> 415 requests that change state must ha
 deployer GET /v1/projects under host evil.example -> 403 the API does not answer to host evil.example
 deployer GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
 deployer attach -> 404 no thread th-000000000000
+deployer seed -> 404 no thread th-000000000000
 person GET /v1/health -> 200
 person GET /v1/health?x=1 -> 200
 person POST /v1/health -> 405 POST is not allowed on /v1/health
@@ -338,6 +339,7 @@ person POST /v1/threads without JSON -> 415 requests that change state must have
 person GET /v1/projects under host evil.example -> 403 the API does not answer to host evil.example
 person GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
 person attach -> 404 no thread th-000000000000
+person seed -> 404 no thread th-000000000000
 control-node GET /v1/health -> 200
 control-node GET /v1/health?x=1 -> 200
 control-node POST /v1/health -> 405 POST is not allowed on /v1/health
@@ -517,6 +519,7 @@ control-node POST /v1/threads without JSON -> 415 requests that change state mus
 control-node GET /v1/projects under host evil.example -> 403 the API does not answer to host evil.example
 control-node GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
 control-node attach -> 403 caller may not attach to a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
+control-node seed -> 403 caller may not seed a thread's handoff: only a person may, never the control plane, infrastructure nodes or pylons
 control-node-without-key GET /v1/health -> 200
 control-node-without-key GET /v1/health?x=1 -> 200
 control-node-without-key POST /v1/health -> 405 POST is not allowed on /v1/health
@@ -682,6 +685,7 @@ control-node-without-key POST /v1/threads without JSON -> 415 requests that chan
 control-node-without-key GET /v1/projects under host evil.example -> 403 the API does not answer to host evil.example
 control-node-without-key GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
 control-node-without-key attach -> 403 caller may not attach to a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
+control-node-without-key seed -> 403 caller may not seed a thread's handoff: only a person may, never the control plane, infrastructure nodes or pylons
 reporter GET /v1/health -> 403 caller is not a tailnet node this control plane allows
 reporter GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows
 reporter POST /v1/health -> 403 caller is not a tailnet node this control plane allows
@@ -841,6 +845,7 @@ reporter POST /v1/threads without JSON -> 403 caller is not a tailnet node this 
 reporter GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows
 reporter GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
 reporter attach -> 403 caller is not a tailnet node this control plane allows
+reporter seed -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key GET /v1/health -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key POST /v1/health -> 403 caller is not a tailnet node this control plane allows
@@ -988,6 +993,7 @@ reporter-wrong-key POST /v1/threads without JSON -> 403 caller is not a tailnet 
 reporter-wrong-key GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows
 reporter-wrong-key GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
 reporter-wrong-key attach -> 403 caller is not a tailnet node this control plane allows
+reporter-wrong-key seed -> 403 caller is not a tailnet node this control plane allows
 node-without-key GET /v1/health -> 403 caller is not a tailnet node this control plane allows
 node-without-key GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows
 node-without-key POST /v1/health -> 403 caller is not a tailnet node this control plane allows
@@ -1135,6 +1141,7 @@ node-without-key POST /v1/threads without JSON -> 403 caller is not a tailnet no
 node-without-key GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows
 node-without-key GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
 node-without-key attach -> 403 caller is not a tailnet node this control plane allows
+node-without-key seed -> 403 caller is not a tailnet node this control plane allows
 stranger GET /v1/health -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger POST /v1/health -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
@@ -1282,6 +1289,7 @@ stranger POST /v1/threads without JSON -> 403 caller is not a tailnet node this 
 stranger GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 stranger GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
 stranger attach -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
+stranger seed -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
 unnamed GET /v1/health -> 403 caller is not a tailnet node this control plane allows
 unnamed GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows
 unnamed POST /v1/health -> 403 caller is not a tailnet node this control plane allows
@@ -1423,6 +1431,7 @@ unnamed POST /v1/threads without JSON -> 403 caller is not a tailnet node this c
 unnamed GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows
 unnamed GET /v1/whoami under host evil.example -> 403 caller is not a tailnet node
 unnamed attach -> 403 caller is not a tailnet node this control plane allows
+unnamed seed -> 403 caller is not a tailnet node this control plane allows
 shared engineer attach to alice's thread -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may attach to a thread's pylon
 shared engineer POST /v1/threads/{alice's thread}/review -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may start a review
 shared engineer POST /v1/threads/{alice's thread}/review/cancel -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may cancel a review

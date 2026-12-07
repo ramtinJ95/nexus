@@ -496,7 +496,7 @@ archived/deleted threads ignore session reports.
 
 `workers` holds a thread's first prompt, trimmed and with the owner's
 configured first-prompt prefix added if set (unless the thread is a reviewer or
-the prompt already starts with it), which Claude receives exactly, newlines and quotes included, and its launch state: `pending`,
+the prompt already starts with it), which Claude receives exactly, newlines and quotes included, and its launch state: `seeding` for a handoff that waits for its seed, `pending`,
 `starting`, `started`, `stalled`, or `failed`, plus an optional failure message. Its `harness` is the ID of the harness the
 worker runs, as `src/protocol/harnesses.ts` names it, and every worker from before the column runs `claude-code`. How the
 probe reaches the worker comes from that harness's definition and is not stored. It is created atomically with the thread. A
@@ -514,6 +514,24 @@ before the open command. A turn-started report from that session changes a
 starting, stalled or failed worker to started and clears its current message, restoring normal
 working/reply/seen attention. Another session cannot clear it. The diagnostic
 remains in event history; no automatic submission is retried.
+
+`workers.handoff` is null for every worker but one a handoff started, which
+[`nexus handoff`](cli.md#handing-work-off) does. It holds the start's `Handoff` as JSON, with
+`session`, the Claude Code session ID the control plane picked for it at the start, and
+`seeded`, null until the seed is applied. Such a worker begins in the state `seeding`,
+before `pending`: its pylon boots and nothing launches in it, and the thread takes no
+message. The seed route's script writes the conversation's transcript in the pylon under
+`session`, and in one transaction the registry then stores where that transcript ends as
+`seeded`, replaces the thread's stored worker entries with one notice that says where the
+conversation continues from, sets `worker_transcripts` to that session and that offset, and
+moves the worker to `pending`. Its launch resumes `session` and tells the probe the history
+is imported, so a pylon without the transcript fails the launch instead of starting a new
+conversation. Both readers of the transcript start at `seeded`: the conversation's, from
+`worker_transcripts`, and the usage counter's, which reads the file from there whenever
+`usage_cursors` holds no later position for it, a whole read included. So the turns and
+model calls another machine made are neither this thread's entries nor its usage. A
+transcript replaced in the pylon, which no longer hashes to `seeded`, is read from its
+start, as any transcript is.
 
 `workers.turn_session` and `turn_at` hold the newest `session.turn-started`
 the thread recorded, from any of its sessions, with the stamp the pylon's hook sent
