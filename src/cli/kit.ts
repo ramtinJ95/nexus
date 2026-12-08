@@ -31,6 +31,8 @@ export interface Io {
   readonly stdout: Writable & { readonly isTTY?: boolean };
   readonly stderr: Writable & { readonly isTTY?: boolean };
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly cwd?: () => string;
+  readonly sleep?: (ms: number) => Promise<void>;
 }
 /** This CLI's version, and the one its control plane's health reports, null when it reports none. */
 export interface Versions { cli: string; control: string | null }
@@ -248,7 +250,7 @@ export const restartMs = 15_000;
  * the process says so once, however many polls a wait makes. Any other request fails at once, since it may have gone
  * through. Either failure then names where to look, which `connect`, trying its candidates, does not need.
  */
-export function ridingRestarts(api: Api, said: Note): Api {
+export function ridingRestarts(api: Api, said: Note, wait: (ms: number) => Promise<void> = (ms) => sleep(ms)): Api {
   let noted = false;
   const lookAt = (err: CliError) => new CliError(err.kind, `${err.message}. The control plane is down or restarting, or the URL is not its own: \`nexus connect <host>\` finds it again, and \`systemctl status nexus-control\` on its machine shows whether it runs`, err.status, err.code, err.retryable, err.restarting);
   return async (method, path, body, idleMs, as) => {
@@ -262,7 +264,7 @@ export function ridingRestarts(api: Api, said: Note): Api {
         if (!noted) said(`${err.message}. Trying again for up to ${restartMs / 1000} s, as the control plane restarts on each deploy`);
         noted = true;
       }
-      await sleep(1_000);
+      await wait(1_000);
     }
   };
 }
