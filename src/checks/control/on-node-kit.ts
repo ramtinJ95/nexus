@@ -94,7 +94,6 @@ export async function openNodeCheck(options: { image: string | undefined; opens:
     probeConfig,
     stateRoot: backend.stateRoot,
     image,
-    previews,
     dnsName,
     host,
     serveJson,

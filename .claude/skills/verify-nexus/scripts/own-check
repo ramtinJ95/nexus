@@ -19,13 +19,10 @@ run=$(cat "$base/current")
 evidence=$("$V" evidence)
 host=mcp.alice.example
 value="alice-mcp-made-up-$(date +%s)"
-as() { [ "$1" = bob ] && echo "--as bob" || true; }
 
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "own-login-claude-$who" $(as "$who") -- login claude >/dev/null
-  # shellcheck disable=SC2046
-  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "own-login-github-$who" $(as "$who") -- login github >/dev/null
+  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "own-login-claude-$who" --as "$who" -- login claude >/dev/null
+  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "own-login-github-$who" --as "$who" -- login github >/dev/null
 done
 
 "$V" cli own-host-add -- host add "$host" >/dev/null
@@ -39,8 +36,7 @@ mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
 val() { eval "printf '%s' \"\${${1}_${2}}\""; }
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  tid=$("$V" cli "own-start-$who" $(as "$who") -- start --project spoon --claude "own hosts and secrets: $who's" --json | jq -r .id)
+  tid=$("$V" cli "own-start-$who" --as "$who" -- start --project spoon --claude "own hosts and secrets: $who's" --json | jq -r .id)
   eval "thread_$who=\$tid"
   echo "$who started $(val thread "$who")"
 done
@@ -58,8 +54,7 @@ running alice
 running bob
 
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  g=$("$V" cli "own-guide-$who" $(as "$who") -- exec "$(val thread "$who")" "cat /home/user/.nexus/PYLON.md")
+  g=$("$V" cli "own-guide-$who" --as "$who" -- exec "$(val thread "$who")" "cat /home/user/.nexus/PYLON.md")
   eval "guide_$who=\$g"
 done
 grep -qxF -- "- $host" <<< "$guide_alice" || fail "alice's pylon booted without $host in its allowlist"

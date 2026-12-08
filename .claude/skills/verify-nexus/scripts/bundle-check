@@ -35,12 +35,9 @@ printf '{"enabledPlugins": {"hello-bundle@alice-verify": true}}\n' > "$home/.cla
 
 NEXUS_VERIFY_PEOPLE=1 "$V" up
 run=$(cat "$base/current")
-as() { [ "$1" = bob ] && echo "--as bob" || true; }
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "bundle-login-claude-$who" $(as "$who") -- login claude >/dev/null
-  # shellcheck disable=SC2046
-  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "bundle-login-github-$who" $(as "$who") -- login github >/dev/null
+  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "bundle-login-claude-$who" --as "$who" -- login claude >/dev/null
+  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "bundle-login-github-$who" --as "$who" -- login github >/dev/null
 done
 
 synced=$(HOME="$home" "$V" cli bundle-sync-alice -- setup sync)
@@ -55,8 +52,7 @@ step "the control plane keeps her bundle at $archive, mode 600" '[ "$(stat -c %a
 
 declare -A thread
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  thread[$who]=$("$V" cli "bundle-start-$who" $(as "$who") -- start --project spoon --claude "bundle check: $who's" --json | jq -r .id)
+  thread[$who]=$("$V" cli "bundle-start-$who" --as "$who" -- start --project spoon --claude "bundle check: $who's" --json | jq -r .id)
   echo "$who started ${thread[$who]}"
 done
 running() {

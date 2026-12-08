@@ -9,7 +9,6 @@ set -euo pipefail
 V="$(cd "$(dirname "$0")" && pwd)/verify-nexus"
 base="$(cd "$(dirname "$0")/../../../.." && pwd)/.verify/nexus"
 fail() { echo "removed check: $*" >&2; exit 1; }
-as() { [ "$1" = bob ] && echo "--as bob" || true; }
 
 trap '"$V" down >&2 || true' EXIT
 NEXUS_VERIFY_PEOPLE=1 "$V" up
@@ -19,12 +18,9 @@ pid=$(jq -r .pid "$base/runs/$run/state.json")
 
 val() { eval "printf '%s' \"\${${1}_${2}}\""; }
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "rc-login-claude-$who" $(as "$who") -- login claude >/dev/null
-  # shellcheck disable=SC2046
-  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "rc-login-github-$who" $(as "$who") -- login github >/dev/null
-  # shellcheck disable=SC2046
-  tid=$("$V" cli "rc-start-$who" $(as "$who") -- start --project spoon --claude "removed check: $who's" --json | jq -r .id)
+  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "rc-login-claude-$who" --as "$who" -- login claude >/dev/null
+  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "rc-login-github-$who" --as "$who" -- login github >/dev/null
+  tid=$("$V" cli "rc-start-$who" --as "$who" -- start --project spoon --claude "removed check: $who's" --json | jq -r .id)
   eval "thread_$who=\$tid"
   echo "$who started $(val thread "$who")"
 done

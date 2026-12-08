@@ -102,38 +102,29 @@ const verifyRepo = "/srv/verify.git";
  */
 const templateRoot = `/var/tmp/nexus-verify-${run}`;
 const templateRepo = join(templateRoot, "template.git");
+const flag = (name: string): boolean => {
+  const v = process.env[name];
+  if (v === undefined || v === "") return false;
+  if (v !== "1") throw new Error(`${name} must be 1 or unset, not ${JSON.stringify(v)}`);
+  return true;
+};
 /**
  * With `NEXUS_VERIFY_REVIEWS=1`, spoon names this GitHub URL, which the control plane and each pylon read from
  * `reviewRepo`, at the same path on this machine and in the image, and the GitHub stand-in serves one open pull
  * request of it, from `reviewBranch`.
  */
-const reviews = (() => {
-  const v = process.env.NEXUS_VERIFY_REVIEWS;
-  if (v === undefined || v === "") return false;
-  if (v !== "1") throw new Error(`NEXUS_VERIFY_REVIEWS must be 1 or unset, not ${JSON.stringify(v)}`);
-  return true;
-})();
+const reviews = flag("NEXUS_VERIFY_REVIEWS");
 const reviewUrl = "https://github.com/verify/spoon.git";
 const reviewRepo = join(templateRoot, "review.git");
 const reviewBranch = "review-me";
-const shared = (() => {
-  const v = process.env.NEXUS_VERIFY_PEOPLE;
-  if (v === undefined || v === "") return false;
-  if (v !== "1") throw new Error(`NEXUS_VERIFY_PEOPLE must be 1 or unset, not ${JSON.stringify(v)}`);
-  return true;
-})();
+const shared = flag("NEXUS_VERIFY_PEOPLE");
 const aliceCap = (() => {
   const v = process.env.NEXUS_VERIFY_CAP;
   if (v === undefined || v === "") return undefined;
   if (!shared || !/^[1-9][0-9]*$/.test(v)) throw new Error(`NEXUS_VERIFY_CAP must be a positive integer, with NEXUS_VERIFY_PEOPLE=1, not ${JSON.stringify(v)}`);
   return Number(v);
 })();
-const holds = (() => {
-  const v = process.env.NEXUS_VERIFY_HOLDS;
-  if (v === undefined || v === "") return false;
-  if (v !== "1") throw new Error(`NEXUS_VERIFY_HOLDS must be 1 or unset, not ${JSON.stringify(v)}`);
-  return true;
-})();
+const holds = flag("NEXUS_VERIFY_HOLDS");
 function holdingSizes(backend: VmBackend): VmBackend {
   const sizes = new Map<PylonId, number>();
   return Object.assign(Object.create(backend) as VmBackend, {
