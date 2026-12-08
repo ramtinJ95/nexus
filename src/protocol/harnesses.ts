@@ -187,6 +187,7 @@ export const harnesses = {
     },
     worker: { driver: "acp", argv: ["antigravity", "acp"] },
     models: { family: "google" },
+    conversation: { store: { path: ".gemini/antigravity-cli" }, files: [{ path: "conversations/{id}.db", snapshot: "sqlite" }] },
   },
   shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, setup: { files: [] }, shared: true, install: { kind: "none" } },
 } as const satisfies Record<string, HarnessDefinition>;
