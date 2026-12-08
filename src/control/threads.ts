@@ -107,7 +107,7 @@ export function claudePromptOf({ request, role }: Pick<Start, "request" | "role"
   const moved = handedOff(request);
   if (moved?.handoff.conversation !== undefined) return handoffPrompt(moved.handoff, moved.branch, moved.message);
   if (request.claude === undefined || prefix === null || role === "reviewer") return request.claude;
-  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = RegExp.escape(prefix);
   return new RegExp(`^${escaped}(?:\\s|$)`).test(request.claude) ? request.claude : `${prefix} ${request.claude}`;
 }
 

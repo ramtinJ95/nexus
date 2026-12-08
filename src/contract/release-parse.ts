@@ -1,6 +1,6 @@
 /** These schemas need zod, so they stay out of release.ts, which a browser can bundle. */
 import { z } from "zod";
-import { fullCommit, reportStates, type ReportBody, type Role } from "../protocol/deploy.ts";
+import { digestPattern, fullCommit, reportStates, type ReportBody, type Role } from "../protocol/deploy.ts";
 import type { ReleaseInventory } from "../deploy/release-cleanup.ts";
 import { releaseName } from "../node-base/node-layout.ts";
 import { deleteOutcomeSchema } from "../protocol/cleanup.ts";
@@ -35,7 +35,7 @@ export const imageSchema = z.strictObject({
   pins: pinsSchema,
   builtOn: z.string().min(1).transform((node) => node as NodeName),
   builtAt: z.string().min(1),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  sha256: z.string().regex(digestPattern),
 });
 export const rolloutSchema = z.strictObject({ image: imageSchema.shape.id });
 export const noFields = z.strictObject({});

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { pathsFit } from "../checkout-files.ts";
 import { maxRecordBytes } from "../control/claude-transcript.ts";
 import { harnessIdSchema } from "../protocol/agent-kinds.ts";
+import { digestPattern } from "../protocol/deploy.ts";
 import { reservedPorts } from "../protocol/ports.ts";
 import { changesBases, type ImageSource, type SessionRequest } from "./pylon.ts";
 
@@ -19,7 +20,7 @@ export const diffPaths = z.array(checkoutPath.min(1)).max(100).refine(pathsFit, 
 export const changesBaseSchema = z.enum(changesBases).default("start");
 
 const queryCount = z.string().regex(/^\d{1,15}$/, "must be a whole number").transform(Number);
-const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+const sha256Schema = z.string().regex(digestPattern);
 export const imageSourceSchema = z.discriminatedUnion("source", [
   z.strictObject({ source: z.literal("transcript"), offset: queryCount, bytes: queryCount.refine((n) => n > 0 && n <= maxRecordBytes, "is not a record's length"), sha256: sha256Schema, index: queryCount }),
   z.strictObject({ source: z.literal("harness"), entry: queryCount, message: queryCount, part: queryCount, sha256: sha256Schema }),

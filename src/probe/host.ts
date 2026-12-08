@@ -8,6 +8,7 @@ import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDisks } from "../disk-space.ts";
+import { parseMeminfoKiB } from "../util/meminfo.ts";
 import type { NodeName, PylonId } from "../foundation/ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import type { DiskFact } from "../protocol/observations.ts";
@@ -33,10 +34,7 @@ export function parseLoadavg(text: string): NonNullable<NodeHealth["load"]> {
 }
 
 export function parseMeminfo(text: string): NonNullable<NodeHealth["memory"]> {
-  const kib = new Map(text.split("\n").flatMap((line) => {
-    const m = /^(\w+):\s+(\d+) kB$/.exec(line.trim());
-    return m === null ? [] : [[m[1]!, Number(m[2])]];
-  }));
+  const kib = parseMeminfoKiB(text);
   const giB = (field: string) => {
     const value = kib.get(field);
     if (value === undefined) throw new Error(`/proc/meminfo has no ${field}`);
