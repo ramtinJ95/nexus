@@ -43,42 +43,83 @@ interface PipeRead {
   okCodes?: readonly number[];
   /** Written to stdin before it ends, within the deadline, since a pylon that never reads it would hold the write. */
   input?: Uint8Array;
+  /**
+   * What to do with the stream when the deadline passes: `"abort"` (default) drops the stream at once; `"drain"`
+   * stops buffering chunks so memory is released, keeps draining the stream in the background until it ends, and calls
+   * `onSettled` once the stream finishes.
+   */
+  onTimeout?: "abort" | "drain";
+  /** Called once the underlying stream read finishes (either normally or after draining an abandoned read). */
+  onSettled?: () => void;
+}
+
+export type PipeErrorKind = "timeout" | "overflow" | "lost" | "exit";
+
+/** Structured error thrown by `pipeOutput` so callers can distinguish timeouts, overflows, disconnects, and exit codes. */
+export class PipeError extends Error {
+  readonly kind: PipeErrorKind;
+  readonly code?: number;
+  constructor(kind: PipeErrorKind, message: string, code?: number) {
+    super(message);
+    this.kind = kind;
+    if (code !== undefined) this.code = code;
+  }
 }
 
 /**
  * Writes `input`, ends the stream's stdin and reads its whole output. A pipe that is lost, exits with a code outside
- * `okCodes`, passes the deadline or prints past the cap fails, and one that passes the deadline or the cap is dropped.
+ * `okCodes`, passes the deadline or prints past the cap fails, and one that passes the deadline or the cap is dropped
+ * (or drained in the background when `onTimeout` is `"drain"`).
  */
-export async function pipeOutput(stream: ByteStream, { deadlineMs, maxBytes, what, okCodes = [0], input }: PipeRead): Promise<{ code: number; out: Buffer }> {
+export async function pipeOutput(stream: ByteStream, { deadlineMs, maxBytes, what, okCodes = [0], input, onTimeout = "abort", onSettled }: PipeRead): Promise<{ code: number; out: Buffer }> {
+  let abandoned = false;
+  let chunks: Uint8Array[] = [];
   const reply = (async () => {
-    if (input !== undefined) await stream.write(input);
-    await stream.close();
-    const chunks: Uint8Array[] = [];
-    let bytes = 0;
-    for await (const chunk of stream) {
-      bytes += chunk.length;
-      if (bytes > maxBytes) throw new Error(`reading ${what} printed over ${maxBytes} bytes`);
-      chunks.push(chunk);
+    try {
+      if (input !== undefined) await stream.write(input);
+      await stream.close();
+      let bytes = 0;
+      for await (const chunk of stream) {
+        bytes += chunk.length;
+        if (bytes > maxBytes) {
+          chunks = [];
+          if (onTimeout === "drain") continue;
+          throw new PipeError("overflow", `reading ${what} printed over ${maxBytes} bytes`);
+        }
+        if (!abandoned) chunks.push(chunk);
+        else chunks = [];
+      }
+      const end = await stream.done;
+      if (bytes > maxBytes) throw new PipeError("overflow", `reading ${what} printed over ${maxBytes} bytes`);
+      return { end, out: Buffer.concat(chunks) };
+    } finally {
+      chunks = [];
+      onSettled?.();
     }
-    return { end: await stream.done, out: Buffer.concat(chunks) };
   })();
   // A reply that loses the race fails unwatched.
   reply.catch(() => undefined);
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`the pylon did not read ${what} within ${deadlineMs / 1000} s`)), deadlineMs);
+    timer = setTimeout(() => {
+      abandoned = true;
+      chunks = [];
+      reject(new PipeError("timeout", `the pylon did not read ${what} within ${deadlineMs / 1000} s`));
+    }, deadlineMs);
   });
   let result: Awaited<typeof reply>;
   try {
     result = await Promise.race([reply, late]);
   } catch (err) {
-    stream.abort();
+    abandoned = true;
+    chunks = [];
+    if (!(onTimeout === "drain" && err instanceof PipeError && err.kind === "timeout")) stream.abort();
     throw err;
   } finally {
     clearTimeout(timer);
   }
   const { end, out } = result;
-  if (end.kind === "lost") throw new Error(`the pipe to the pylon was lost before it read ${what}`);
-  if (!okCodes.includes(end.code)) throw new Error(`reading ${what} exited ${end.code}`);
+  if (end.kind === "lost") throw new PipeError("lost", `the pipe to the pylon was lost before it read ${what}`);
+  if (!okCodes.includes(end.code)) throw new PipeError("exit", `reading ${what} exited ${end.code}`, end.code);
   return { code: end.code, out };
 }

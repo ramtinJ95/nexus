@@ -12,7 +12,7 @@ import type { HashedManifest } from "./images.ts";
 import { encodeSubmitReply, parseJobEnvelope, parseSubmitReply } from "./jobs.ts";
 import { brokenCauses, parseProbeEvent, probeContract, type BrokenCause } from "./observations.ts";
 import {
-  closeSessionOutcomes, interruptWorkerOutcomes, parsePylonCommand, sendWorkerOutcomes, type CloseSessionOutcome, type InterruptWorkerOutcome,
+  closeSessionOutcomes, interruptWorkerOutcomes, needsHarnesses, parseCommandBody, parsePylonCommand, sendWorkerOutcomes, type CloseSessionOutcome, type InterruptWorkerOutcome,
   type PylonCommand, type SendWorkerOutcome,
 } from "./commands.ts";
 import { notAnswering, parseStreamRequest } from "./streams.ts";
@@ -474,9 +474,12 @@ test("a probe whose last snapshot is below the contract is sent no command until
   await once(server, "listening");
   t.after(() => server.close());
   const client = connectProbe(node as NodeName, "127.0.0.1", "nPROBE" as TailnetNodeId, { port: (server.address() as AddressInfo).port, whois: async () => "nPROBE" as TailnetNodeId });
+  t.after(() => client.close());
+  assert.deepEqual(client.contractState(), { status: "unobserved" });
   const observe = async () => { for await (const event of client.observe(AbortSignal.timeout(5_000))) return event.type; };
   const open: PylonCommand = { kind: "open-session", harness: "shell", title: "sh" };
   await assert.rejects(observe(), { message: new RegExp(`runs a probe of contract ${contract}, older than`) });
+  assert.equal(client.contractState().status, "older");
   await assert.rejects(client.command(pylonId as PylonId, open), (err: Error & Partial<ProbeError>) => {
     assert.equal(err.code, "not-running", "refused as for a pylon not running, having sent nothing");
     assert.match(err.message, /older than the \d+ this control plane reads\. Upgrade it with nexus deploy$/);
@@ -485,6 +488,7 @@ test("a probe whose last snapshot is below the contract is sent no command until
   assert.deepEqual(commanded, [], "the older probe got no command");
   contract = probeContract;
   assert.equal(await observe(), "snapshot");
+  assert.deepEqual(client.contractState(), { status: "compatible" });
   assert.deepEqual(await client.command(pylonId as PylonId, open), { kind: "open-session", terminal: "t1" });
   assert.deepEqual(commanded, [`/v1/pylons/${pylonId}/commands`], "the upgraded probe gets it");
 });
@@ -701,4 +705,50 @@ test("an archive that fails mid-copy breaks the zstd copy off with an error on b
   const corrupt = await fetchArtifact({ host: "127.0.0.1", port: (server.address() as AddressInfo).port }, template as PortableArtifactId, hex, { whois: async () => "nPEER" as TailnetNodeId, peers: ["nPEER" as TailnetNodeId] }, AbortSignal.timeout(10_000));
   assert.ok("stream" in corrupt);
   await assert.rejects(corrupt.stream.toArray());
+});
+
+test("ProbeClient.submit honors AbortSignal during unreachable polling and close() shuts down pooled sockets", async (t) => {
+  const closedPort = await deadPort(t);
+  const client = connectProbe(node as NodeName, "127.0.0.1", "nPROBE" as TailnetNodeId, { port: closedPort, whois: async () => "nPROBE" as TailnetNodeId });
+  t.after(() => client.close());
+  const controller = new AbortController();
+  const reason = new Error("caller aborted");
+  setTimeout(() => controller.abort(reason), 40);
+  const env = {
+    jobId: "job-abort" as never,
+    node: node as NodeName,
+    issuedAt: new Date().toISOString(),
+    notAfter: new Date(Date.now() + 60_000).toISOString(),
+    job: { kind: "delete" as const, pylonId: pylonId as PylonId },
+  };
+  const started = Date.now();
+  await assert.rejects(client.submit(env, controller.signal), (err) => err === reason || (err instanceof Error && err.name === "AbortError"));
+  assert.ok(Date.now() - started < 1_000, "abort stopped the retry loop promptly");
+  client.close();
+});
+
+test("parseCommandBody parses JSON once for needsHarnesses, and ACP workers are not constrained by Claude-only session/text rules", () => {
+  const openRaw = parseCommandBody(JSON.stringify({ kind: "open-session", harness: "shell", title: "sh" }));
+  assert.equal(needsHarnesses(openRaw), true);
+  assert.deepEqual(parsePylonCommand(openRaw), { kind: "open-session", harness: "shell", title: "sh" });
+  assert.equal(needsHarnesses(parseCommandBody(JSON.stringify({ kind: "send-worker", harness: "pi", session: "s_1", text: "hi" }))), false);
+  assert.equal(needsHarnesses(parseCommandBody(JSON.stringify({ kind: "send-worker", harness: "custom-acp", session: "s_1", text: "hi" }))), true);
+  assert.throws(() => parseCommandBody("not json"), /^Error: command: /);
+
+  // ACP workers accept tabs, carriage returns, non-Claude session IDs (e.g. underscores/dots), and arbitrary agent load IDs.
+  const acpSend = { kind: "send-worker", harness: "pi", session: "sess_1.2", text: "col1\tcol2\r\nline2", load: "agent_session:42" };
+  assert.deepEqual(parsePylonCommand(JSON.stringify(acpSend)), acpSend);
+  const acpInterrupt = { kind: "interrupt-worker", harness: "codex", session: "sess_1.2" };
+  assert.deepEqual(parsePylonCommand(JSON.stringify(acpInterrupt)), acpInterrupt);
+
+  // ACP workers still reject path traversal session IDs and unpaired UTF-16 surrogates.
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, session: "../escape" })), /^Error: command\.session:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, session: "a/b" })), /^Error: command\.session:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpInterrupt, session: ".." })), /^Error: command\.session:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, text: "bad\uD800" })), /^Error: command\.text:/);
+
+  // Claude Code (explicit or omitted harness) still enforces Claude-only session IDs and claudeTextProblem.
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", harness: "claude-code", session: "sess_1.2", text: "hi" })), /Claude Code session ID/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", harness: "claude-code", session: "s-1", text: "a\tb" })), /Replace tabs with spaces/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "interrupt-worker", harness: "claude-code", session: "sess_1.2" })), /Claude Code session ID/);
 });

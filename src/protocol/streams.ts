@@ -12,6 +12,7 @@ import { parseJson } from "../foundation/parse.ts";
 import type { PylonId } from "../foundation/ids.ts";
 import { probeRoutes } from "./routes.ts";
 import { routePath } from "../util/route-path.ts";
+import { tlvHeaderBytes, writeTlvHeader } from "../util/tlv-frame.ts";
 
 /** How long the control plane waits for the probe to answer a stream request. */
 export const streamAnswerMs = 10_000;
@@ -27,7 +28,20 @@ export const streamAnswerMs = 10_000;
  * `interrupted` result appears only when the harness process itself died mid-call. A terminal's relay hangs up
  * when its stdin ends, so Herdr Core's client detaches and the session stays.
  */
-export type StreamEnd = { kind: "exited"; code: number } | { kind: "lost" };
+/** A framing or protocol violation on an upgraded byte stream, distinct from a transport disconnect. */
+export class StreamProtocolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StreamProtocolError";
+  }
+}
+
+export interface StreamOptions {
+  /** Called when the peer violates stream framing or sends an unexpected frame type (not on a transport disconnect). */
+  onProtocolError?: (err: StreamProtocolError) => void;
+}
+
+export type StreamEnd = { kind: "exited"; code: number } | { kind: "lost"; protocolError?: string };
 export interface ByteStream extends AsyncIterable<Uint8Array> {
   write(chunk: Uint8Array): Promise<void>;
   /** Ends the process's stdin. Its output keeps arriving until it exits. */
@@ -77,7 +91,7 @@ export const streamUpgradeResponse = `HTTP/1.1 101 Switching Protocols\r\nconnec
  * The probe's side of an upgraded stream: frames from the socket go into `stream`, and its output and exit code
  * go back. When the socket drops first, the process's stdin ends. Resolves once both directions are done.
  */
-export async function serveByteStream(socket: Duplex, head: Buffer, stream: ByteStream): Promise<void> {
+export async function serveByteStream(socket: Duplex, head: Buffer, stream: ByteStream, options?: StreamOptions): Promise<void> {
   const output = (async () => {
     let linked = true;
     // Output keeps being read after the link drops, so a process writing to a full pipe can still see its stdin end.
@@ -102,20 +116,22 @@ export async function serveByteStream(socket: Duplex, head: Buffer, stream: Byte
       } else if (f.type === frameType.eof) {
         await stream.close();
       } else {
-        throw new Error(`unexpected stream frame type ${f.type}`);
+        throw new StreamProtocolError(`unexpected stream frame type ${f.type}`);
       }
     }
-  } catch {
+  } catch (err) {
     // The link broke or broke the protocol, so the input side is over.
+    if (err instanceof StreamProtocolError) options?.onProtocolError?.(err);
   }
   await stream.close();
   await output;
 }
 
-export function clientByteStream(socket: Duplex, head: Buffer): ByteStream {
+export function clientByteStream(socket: Duplex, head: Buffer, options?: StreamOptions): ByteStream {
   const output = new PassThrough();
   const done = (async (): Promise<StreamEnd> => {
     let code: number | null = null;
+    let protocolError: string | undefined;
     try {
       for await (const f of frames(socket, head)) {
         if (f.type === frameType.data) {
@@ -123,16 +139,20 @@ export function clientByteStream(socket: Duplex, head: Buffer): ByteStream {
         } else if (f.type === frameType.exit && f.payload.length === 4) {
           code = f.payload.readInt32BE(0);
         } else {
-          throw new Error(`unexpected stream frame type ${f.type}`);
+          throw new StreamProtocolError(`unexpected stream frame type ${f.type}`);
         }
       }
-    } catch {
-      // The link broke. Without an exit frame that is a lost stream.
+    } catch (err) {
+      // The link broke or broke the protocol. Without an exit frame that is a lost stream.
+      if (err instanceof StreamProtocolError) {
+        protocolError = err.message;
+        options?.onProtocolError?.(err);
+      }
     } finally {
       socket.destroy();
       output.end();
     }
-    return code === null ? { kind: "lost" } : { kind: "exited", code };
+    return code === null ? (protocolError === undefined ? { kind: "lost" } : { kind: "lost", protocolError }) : { kind: "exited", code };
   })();
   return {
     [Symbol.asyncIterator]: () => output[Symbol.asyncIterator]() as AsyncIterator<Uint8Array>,
@@ -141,19 +161,6 @@ export function clientByteStream(socket: Duplex, head: Buffer): ByteStream {
     abort: () => socket.destroy(),
     done,
   };
-}
-
-/** One frame as one buffer, for a caller that hands it on as a single chunk. */
-export function frame(type: number, payload: Uint8Array): Buffer {
-  const bytes = Buffer.allocUnsafe(5 + payload.length);
-  writeHeader(bytes, type, payload.length);
-  bytes.set(payload, 5);
-  return bytes;
-}
-
-function writeHeader(into: Buffer, type: number, length: number): void {
-  into.writeUInt8(type, 0);
-  into.writeUInt32BE(length, 1);
 }
 
 /**
@@ -204,11 +211,11 @@ async function* frames(source: AsyncIterable<Buffer>, head: Buffer): AsyncGenera
     return queue[i]![at]!;
   };
   function* complete() {
-    while (queued >= 5) {
+    while (queued >= tlvHeaderBytes) {
       const length = (byteAt(1) * 2 ** 24) + (byteAt(2) << 16) + (byteAt(3) << 8) + byteAt(4);
-      if (length > maxFrameBytes) throw new Error(`stream frame of ${length} bytes is over ${maxFrameBytes}`);
-      if (queued < 5 + length) return;
-      const type = take(5)[0]!;
+      if (length > maxFrameBytes) throw new StreamProtocolError(`stream frame of ${length} bytes is over ${maxFrameBytes}`);
+      if (queued < tlvHeaderBytes + length) return;
+      const type = take(tlvHeaderBytes)[0]!;
       yield { type, payload: take(length) };
     }
   }
@@ -218,7 +225,7 @@ async function* frames(source: AsyncIterable<Buffer>, head: Buffer): AsyncGenera
     add(chunk);
     yield* complete();
   }
-  if (queued > 0) throw new Error("the stream ended inside a frame");
+  if (queued > 0) throw new StreamProtocolError("the stream ended inside a frame");
 }
 
 /**
@@ -226,8 +233,8 @@ async function* frames(source: AsyncIterable<Buffer>, head: Buffer): AsyncGenera
  * Resolves once the bytes are handed to the kernel, which is the stream's backpressure.
  */
 function send(socket: Duplex, type: number, payload: Uint8Array): Promise<void> {
-  const header = Buffer.allocUnsafe(5);
-  writeHeader(header, type, payload.length);
+  const header = Buffer.allocUnsafe(tlvHeaderBytes);
+  writeTlvHeader(header, type, payload.length);
   return new Promise((resolve, reject) => {
     const sent = (err: Error | null | undefined) => err ? reject(err) : resolve();
     if (payload.length === 0) {

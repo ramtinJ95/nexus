@@ -19,7 +19,7 @@ import { isBundleId, isPortableArtifactId, isPylonId, isTemplateId, type JobId, 
 import { maxSecretBytes, secretNamePattern, secretValueFault } from "../protocol/secret-grants.ts";
 import { jobDeadlineMs, JobFailure, type Job } from "../protocol/jobs.ts";
 import { encodeProbeEvent, heldSecrets, type NodeObservation, type ProbeEvent } from "../protocol/observations.ts";
-import { needsHarnesses, parsePylonCommand, type PylonCommand } from "../protocol/commands.ts";
+import { needsHarnesses, parseCommandBody, parsePylonCommand, type PylonCommand } from "../protocol/commands.ts";
 import { withBuiltIns } from "../protocol/harnesses.ts";
 import { notAnswering, parseStreamRequest, serveByteStream, streamAnswerMs, streamUpgradeResponse, type ByteStream } from "../protocol/streams.ts";
 import { artifactResponse, fetchArtifact, sentManifest } from "../protocol/artifacts.ts";
@@ -361,8 +361,8 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
     async command(req, res, params) {
       let command: PylonCommand;
       try {
-        const body = await readBody(req);
-        command = parsePylonCommand(body, needsHarnesses(body) ? withBuiltIns(await backend.guest(params.pylonId as PylonId).harnesses?.()) : undefined);
+        const raw = parseCommandBody(await readBody(req));
+        command = parsePylonCommand(raw, needsHarnesses(raw) ? withBuiltIns(await backend.guest(params.pylonId as PylonId).harnesses?.()) : undefined);
       } catch (err) {
         return send(res, 400, (err as Error).message);
       }

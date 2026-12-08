@@ -7,9 +7,11 @@
  */
 import { readFileSync } from "node:fs";
 import { openPython, type OpenPipe } from "./pipe.ts";
-import { frame, type StreamEnd } from "./protocol/streams.ts";
+import { encodeTlvFrame } from "./util/tlv-frame.ts";
+import type { StreamEnd } from "./protocol/streams.ts";
 
-const relay = readFileSync(new URL("./guest-terminal.py", import.meta.url));
+let relayCache: Buffer | undefined;
+const loadRelay = (): Buffer => relayCache ??= readFileSync(new URL("./guest-terminal.py", import.meta.url));
 
 const frameType = { keys: 0, resize: 1 } as const;
 const maxSide = 9999;
@@ -43,16 +45,16 @@ export interface Terminal extends AsyncIterable<Uint8Array> {
  * terminal.
  */
 export async function openTerminal(open: OpenPipe, size: TerminalSize, term: string, program: readonly string[]): Promise<Terminal> {
-  const stream = await openPython(open, relay, [String(size.cols), String(size.rows), term, ...program], "guest-terminal.py");
+  const stream = await openPython(open, loadRelay(), [String(size.cols), String(size.rows), term, ...program], "guest-terminal.py");
   let hungUp: Promise<void> | null = null;
   return {
     [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
-    write: (keys) => stream.write(frame(frameType.keys, keys)),
+    write: (keys) => stream.write(encodeTlvFrame(frameType.keys, keys)),
     resize(next) {
       const payload = Buffer.alloc(4);
       payload.writeUInt16BE(next.cols, 0);
       payload.writeUInt16BE(next.rows, 2);
-      return stream.write(frame(frameType.resize, payload));
+      return stream.write(encodeTlvFrame(frameType.resize, payload));
     },
     hangUp: () => hungUp ??= stream.close(),
     abort: () => stream.abort(),

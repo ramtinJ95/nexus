@@ -9,7 +9,7 @@ import { reservedPortMessage, reservedPorts } from "./ports.ts";
 import { claudeSessionId, claudeTextProblem, harnessIdSchema, maxOpenPromptChars } from "./agent-kinds.ts";
 import { harnesses, isHarness, notWorker, takesOf, unknownHarness, type HarnessDefinitions, type HarnessId } from "./harnesses.ts";
 export { maxOpenPromptChars };
-import { asSent, nonEmpty, parseJson, unchecked } from "../foundation/parse.ts";
+import { asSent, nonEmpty, parse, parseJson, unchecked } from "../foundation/parse.ts";
 import type { ServiceFact, SessionIdentity } from "./observations.ts";
 
 // Synchronous guest operations. They are not reconciled and not queued behind lifecycle jobs.
@@ -152,7 +152,10 @@ function untaken(harness: HarnessId, known: HarnessDefinitions, sent: z.infer<ty
     ...sent.model !== undefined && !takes.model ? [onlyFor("model")] : [],
   ];
 }
-const claudeSession = z.string().regex(claudeSessionId, "expected a Claude Code session ID");
+/** A safe filename component for an ACP worker session (written under `workersDir/<session>.jsonl`). */
+const acpSessionId = /^[A-Za-z0-9._-]{1,200}$/;
+const isSafeAcpSession = (id: string) => acpSessionId.test(id) && id !== "." && id !== "..";
+const workerSession = z.string().min(1).max(200);
 const workerHarness = harnessIdSchema.exactOptional();
 const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("exec"), argv: z.array(z.string()).min(1), cwd: z.string().startsWith("/", "expected an absolute path"), timeoutMs: z.int().min(1).max(60_000) }),
@@ -164,18 +167,15 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("drop-failed-session"), id: nonEmpty }),
   z.looseObject({
     kind: z.literal("send-worker"),
-    session: claudeSession,
-    text: nonEmpty.max(maxMessageChars).superRefine((t, ctx) => {
-      const problem = claudeTextProblem(t);
-      if (problem !== null) ctx.addIssue({ code: "custom", message: problem });
-    }),
+    session: workerSession,
+    text: nonEmpty.max(maxMessageChars),
     model: nonEmpty.max(200).exactOptional(),
     requestId: nonEmpty.exactOptional(),
     harness: workerHarness,
-    load: z.string().regex(claudeSessionId, "expected an agent session ID").exactOptional(),
+    load: nonEmpty.max(200).exactOptional(),
   }),
   z.looseObject({ kind: z.literal("send-worker-outcome"), requestId: nonEmpty, harness: workerHarness }),
-  z.looseObject({ kind: z.literal("interrupt-worker"), session: claudeSession, harness: workerHarness }),
+  z.looseObject({ kind: z.literal("interrupt-worker"), session: workerSession, harness: workerHarness }),
   z.looseObject({
     kind: z.literal("service"), op: z.enum(["ensure", "restart", "stop", "logs"]), name: nonEmpty.exactOptional(),
     lines: z.number().min(1).refine(Number.isInteger, "expected an integer").exactOptional(),
@@ -184,28 +184,57 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("unlink-port"), port }),
 ]) satisfies z.ZodType<Exclude<PylonCommand, { kind: "open-session" }> | z.infer<typeof openSessionSchema>>;
 
-/**
- * Whether `body` needs the pylon's harness definitions to parse: an open-session command, or a worker command that
- * names a harness no built-in is.
- */
-export function needsHarnesses(body: string): boolean {
+/** Parses raw command JSON once so callers can inspect `needsHarnesses` before calling `parsePylonCommand`. */
+export function parseCommandBody(body: string): unknown {
   try {
-    const sent = JSON.parse(body) as { kind?: unknown; harness?: unknown } | null;
-    return sent?.kind === "open-session" || (typeof sent?.harness === "string" && !isHarness(sent.harness));
-  } catch {
-    return false;
+    return JSON.parse(body);
+  } catch (err) {
+    throw new Error(`command: ${(err as Error).message}`);
   }
 }
 
 /**
- * The probe's side of POST /v1/pylons/{id}/commands, for a pylon that runs the harnesses `known`. Throws with a message
- * for a 400. A pylon that is not running gets a 409, which the client reports as not-running.
+ * Whether `sent` (already parsed JSON) needs the pylon's harness definitions to parse: an open-session command, or a
+ * worker command that names a harness no built-in is.
  */
-export function parsePylonCommand(body: string, known: HarnessDefinitions = harnesses): PylonCommand {
-  const command = parseJson(asSent(pylonCommandSchema), body, "command");
+export function needsHarnesses(sent: unknown): boolean {
+  if (typeof sent !== "object" || sent === null) return false;
+  const record = sent as { kind?: unknown; harness?: unknown };
+  return record.kind === "open-session" || (typeof record.harness === "string" && !isHarness(record.harness));
+}
+
+function workerFaults(command: Extract<PylonCommand, { kind: "send-worker" | "interrupt-worker" }>, known: HarnessDefinitions): string[] {
+  const driver = known[command.harness ?? "claude-code"]?.worker?.driver ?? "terminal";
+  const faults: string[] = [];
+  if (driver === "terminal") {
+    if (!claudeSessionId.test(command.session)) faults.push("command.session: expected a Claude Code session ID");
+    if (command.kind === "send-worker") {
+      const problem = claudeTextProblem(command.text);
+      if (problem !== null) faults.push(`command.text: ${problem}`);
+      if (command.load !== undefined && !claudeSessionId.test(command.load)) faults.push("command.load: expected an agent session ID");
+    }
+  } else {
+    if (!isSafeAcpSession(command.session)) faults.push("command.session: expected an ACP worker session ID (letters, digits, '.', '_' or '-', not '.' or '..')");
+    if (command.kind === "send-worker" && !command.text.isWellFormed()) faults.push("command.text: the message holds an unpaired UTF-16 surrogate, which is not text");
+  }
+  return faults;
+}
+
+/**
+ * The probe's side of POST /v1/pylons/{id}/commands, for a pylon that runs the harnesses `known`. Accepts either raw
+ * JSON text or a value already parsed by `parseCommandBody`. Throws with a message for a 400. A pylon that is not
+ * running gets a 409, which the client reports as not-running.
+ */
+export function parsePylonCommand(body: string | unknown, known: HarnessDefinitions = harnesses): PylonCommand {
+  const parsed = typeof body === "string" ? parseCommandBody(body) : body;
+  const command = parse(asSent(pylonCommandSchema), parsed, "command");
   if (command.kind === "send-worker" || command.kind === "send-worker-outcome" || command.kind === "interrupt-worker") {
     const refused = command.harness === undefined ? null : notWorker(command.harness, known);
     if (refused !== null) throw new Error(`command.harness: ${refused}`);
+    if (command.kind !== "send-worker-outcome") {
+      const faults = workerFaults(command, known);
+      if (faults.length > 0) throw new Error(faults.join("; "));
+    }
     return command;
   }
   if (command.kind !== "open-session") return command;
