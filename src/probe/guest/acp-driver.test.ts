@@ -200,6 +200,26 @@ test("a killed agent reports session.ended, and a restart loads its session, set
   assert.equal(lines.find((l) => l.dir === ">" && l.msg.method === "session/set_model" && lines.indexOf(l) > loadAnswer)?.msg.params.modelId, "claude-sonnet-5-5-low");
 });
 
+test("text a restarted agent sends after its load answers, before it reads the prompt, is an info notice before the turn and no part of the reply", linuxOnly, async (t) => {
+  const said = "Warning: 2 settings in config.toml are ignored.\n";
+  const p = await pylon(t, { NEXUS_FAKE_ACP_ON_LOAD: said });
+  await p.driver.send(p.guest, { session: p.session, text: ready });
+  await until("the turn ends", () => p.turns() === 1);
+  const [{ pid }] = p.traced() as [{ pid: number }];
+  process.kill(pid, "SIGKILL");
+  await until("the bridge reports the session ended", () => p.events.some((e) => e.kind === "session.ended"));
+  const before = p.entries();
+
+  await p.driver.send(p.guest, { session: p.session, text: ready });
+  await until("the next turn ends", () => p.turns() === 2);
+  const after = p.entries();
+  assert.deepEqual(after.slice(0, before.length), before, "the load added nothing to the log");
+  assert.deepEqual(after.slice(before.length).map((e) => e.kind), ["notice", "prompt", "reply", "usage", "turn"]);
+  const [notice, , reply] = after.slice(before.length);
+  assert.deepEqual(notice, { kind: "notice", at: notice!.at, tone: "info", text: said });
+  assert.deepEqual(reply, { kind: "reply", at: reply!.at, text: "ready" });
+});
+
 test("a send held when the agent dies is sent when the bridge starts again, and a repeat of its request ID sends nothing more", linuxOnly, async (t) => {
   const p = await pylon(t);
   await p.driver.send(p.guest, { session: p.session, text: toCancel });
@@ -212,7 +232,7 @@ test("a send held when the agent dies is sent when the bridge starts again, and 
   await until("the held send's turn ends", () => p.turns() === 1);
   assert.deepEqual(p.kinds().filter((k) => k !== "tool" && k !== "result"), ["prompt", "queue", "notice", "queue", "prompt", "reply", "usage", "turn"]);
   assert.deepEqual(p.entries().filter((e) => e.kind === "prompt").map((e) => e.kind === "prompt" && e.text), [toCancel, ready]);
-  assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load", "session/prompt"], "the restarted agent got the held text once");
+  assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load", "_nexus/barrier", "session/prompt"], "the restarted agent got the held text once");
 });
 
 /** The agent session a bridge's state holds for `session`, which the bridge got from `session/new` or a load. */
@@ -237,11 +257,23 @@ test("a handoff's first start loads the session it names, writes none of the rep
   assert.equal(agentSessionOf(p.log, handedOff), placed, "the state holds the loaded session, as one from session/new");
   await until("the turn events reach the host", () => p.events.filter((e) => e.session === handedOff).length === 2);
   assert.deepEqual(p.events.filter((e) => e.session === handedOff).map((e) => e.kind), ["session.turn-started", "session.turn-ended"], "the replay reported no turn");
-  assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load", "session/prompt"]);
+  assert.deepEqual(p.sentByProcess()[1], ["initialize", "session/load", "_nexus/barrier", "session/prompt"]);
 
   assert.deepEqual(await p.driver.send(p.guest, launch), { outcome: "sent", terminal: join(dirname(p.log), `${handedOff}.jsonl`), resumed: false });
   assert.equal(entriesOf(p.log, handedOff).length, 4, "a repeated launch request writes nothing");
   assert.equal(p.sentByProcess()[1]!.filter((m) => m === "session/prompt").length, 1, "and sends the agent nothing");
+});
+
+test("text a handoff's agent sends after the first start's load answers is an info notice before the turn, and the replay still writes nothing", linuxOnly, async (t) => {
+  const said = "Warning: 2 settings in config.toml are ignored.\n";
+  const p = await pylon(t, { NEXUS_FAKE_ACP_ON_LOAD: said });
+  const placed = await laptopSession(p);
+  const handedOff = randomUUID();
+  await p.driver.send(p.guest, { session: handedOff, text: "recall", requestId: `launch:${handedOff}`, load: placed });
+  await until("the handed-off turn ends", () => entriesOf(p.log, handedOff).some((e) => e.kind === "turn"));
+  const entries = entriesOf(p.log, handedOff);
+  assert.deepEqual(entries.map((e) => e.kind === "reply" ? e.text : e.kind), ["notice", "prompt", "the word is lantern", "usage", "turn"]);
+  assert.deepEqual(entries[0], { kind: "notice", at: entries[0]!.at, tone: "info", text: said });
 });
 
 test("a handoff's load that replays nothing fails the start and names the session, since its conversation did not arrive", linuxOnly, async (t) => {
@@ -289,7 +321,7 @@ test("a restart after a handoff loads the session its state names, ignores --loa
 
   assert.deepEqual(await p.driver.send(p.guest, { ...launch, load: laptopSessionNotPlaced }), { outcome: "sent", terminal: join(dirname(p.log), `${handedOff}.jsonl`), resumed: true });
   assert.deepEqual(entriesOf(p.log, handedOff), before, "the restart's load and the repeated request added no entry");
-  assert.deepEqual(p.sentByProcess()[2], ["initialize", "session/load"], "and sent no prompt");
+  assert.deepEqual(p.sentByProcess()[2], ["initialize", "session/load", "_nexus/barrier"], "and sent no prompt");
   const loads = p.traced().filter((l): l is Extract<Traced, { msg: object }> => "msg" in l && l.dir === ">" && l.msg.method === "session/load");
   assert.deepEqual(loads.map((l) => l.msg.params.sessionId), [placed, placed], "the restart loads what the state names, not what --load names");
 });
