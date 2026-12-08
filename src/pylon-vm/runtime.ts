@@ -9,8 +9,8 @@ import { z } from "zod";
 import { setupExited, type Action, type BootSpec, type SandboxRecord } from "./contracts.ts";
 import {
 	checked,
-	direct,
 	directAsUser,
+	directChecked,
 	freeReservedSlots,
 	notAnswering,
 	readGuestFile,
@@ -144,7 +144,7 @@ export async function hooksThenSetup(processes: GuestProcesses, hooks: readonly 
 export async function loadKvm(vm: VM, resources: BootSpec["resources"]): Promise<void> {
 	if (!resources.nestedVirtualization) return;
 	try {
-		await checked(vm, nexusKvm, "/", 60000);
+		await checked(vm, nexusKvm, 60000);
 	} catch (error) {
 		throw new Error(`This pylon asked for nested virtualization, and its guest has no /dev/kvm. ${error instanceof Error ? error.message : String(error)}`);
 	}
@@ -349,6 +349,15 @@ export async function holdsResume(vm: VM, workspace: string, signal: AbortSignal
  * A guest told its disk has no volatile cache sends none, and a stop turns the cache back on so its sync flushes.
  */
 const writeCache = "/sys/block/vda/queue/write_cache";
+/** The profile that exports each secret's placeholder to the guest's login shells. */
+const secretsProfileFile = (placeholders: Record<string, string>) => ({
+	path: secretsProfile,
+	owner: "root" as const,
+	mode: 0o644,
+	content: Object.entries(placeholders)
+		.map(([name, placeholder]) => `export ${name}=${q(placeholder)}\n`)
+		.join(""),
+});
 
 /** An SSH forwarder on the host's loopback that logs in to the guest as `user` with `identityFile`. */
 type SshAccess = { user: string; port: number; identityFile: string };
@@ -494,13 +503,11 @@ export class SandboxRuntime {
 		// normal Unix temporary-directory permissions for unprivileged tools.
 		// A checkpoint restores filesystem files, not processes, so old service pid
 		// files are cleared and the boot's command/staging dirs are reset in one direct exec.
-		const init = await direct(
+		await directChecked(
 			vm,
 			["/bin/sh", "-c", `mkdir -p /tmp /var/tmp ${q(config.workspace)} && chmod 1777 /tmp /var/tmp && echo 'write through' > ${writeCache} && rm -f ${serviceRoot}/*.pid && rm -rf ${commandsRoot} ${stagingRoot} && mkdir -p -m 700 ${commandsRoot}`],
 			30000,
 		);
-		if (init.exitCode !== 0)
-			throw new Error(`Guest command exited ${init.exitCode}: ${init.stderr || init.stdout}`);
 		await loadKvm(vm, resources);
 		// Before the services, whose routes all point at the relay. Overlaps with writing the boot overlay files.
 		const guest = vmGuest(vm);
@@ -525,14 +532,7 @@ export class SandboxRuntime {
 		const [, , , markerBytes] = await Promise.all([
 			startRelay(guest),
 			writeFiles(vm, [
-				{
-					path: secretsProfile,
-					owner: "root",
-					mode: 0o644,
-					content: Object.entries(placeholders)
-						.map(([name, placeholder]) => `export ${name}=${q(placeholder)}\n`)
-						.join(""),
-				},
+				secretsProfileFile(placeholders),
 				sshConf,
 				...this.spec.files,
 			], this.stopping.signal),
@@ -561,14 +561,7 @@ export class SandboxRuntime {
 		const placeholders = mutable.swap(newSpec, newRecord.name);
 		const [, markerBytes] = await Promise.all([
 			writeFiles(vm, [
-				{
-					path: secretsProfile,
-					owner: "root",
-					mode: 0o644,
-					content: Object.entries(placeholders)
-						.map(([name, placeholder]) => `export ${name}=${q(placeholder)}\n`)
-						.join(""),
-				},
+				secretsProfileFile(placeholders),
 				...newSpec.files,
 			], this.stopping.signal),
 			readGuestFile(vm, setupMarker, this.stopping.signal),

@@ -124,6 +124,10 @@ const replySchema = z.object({
   error: z.object({ message: nonEmpty, data: z.object({ kind: nonEmpty }).nullish() }).optional(),
 });
 
+/** A short command over the guest's direct path when it has one, and through `exec` in `cwd` otherwise. */
+export const quickExec = (guest: Guest, argv: readonly string[], timeoutMs: number, cwd: string = home) =>
+  guest.directExec !== undefined ? guest.directExec(argv, { timeoutMs }) : guest.exec(argv, { cwd, timeoutMs });
+
 /** One API call. `connect` exits 0 on an error reply too, so the reply decides. */
 export async function core<M extends CoreMethod>(guest: Guest, method: M, params: Params[M], timeoutMs = callTimeoutMs): Promise<z.infer<(typeof results)[M]>> {
   const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });

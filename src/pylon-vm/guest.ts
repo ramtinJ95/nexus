@@ -175,6 +175,35 @@ function reap(vm: VM, held: Slots): void {
 export function direct(vm: VM, argv: string[], timeoutMs = 3000): Promise<{ exitCode: number; stdout: string; stderr: string }> {
 	return counted(vm, timeoutMs + 10000, async (env) => await vm.exec(argv, { cwd: "/", env }));
 }
+/** `direct`, which throws on a nonzero exit. */
+export async function directChecked(vm: VM, argv: string[], timeoutMs: number): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+	const result = await direct(vm, argv, timeoutMs);
+	if (result.exitCode !== 0)
+		throw new Error(`Guest command exited ${result.exitCode}: ${result.stderr || result.stdout}`);
+	return result;
+}
+/** The first `execOutputMaxBytes` written to its sinks, which share that limit. */
+function boundedOutput(): { sink(): Writable; text(): string; truncated(): boolean } {
+	const chunks: Buffer[] = [];
+	let bytes = 0;
+	let truncated = false;
+	return {
+		sink: () => new Writable({
+			write(chunk: Buffer, _encoding, done) {
+				const room = execOutputMaxBytes - bytes;
+				if (chunk.length > room) truncated = true;
+				if (room > 0) {
+					const part = chunk.subarray(0, room);
+					chunks.push(part);
+					bytes += part.length;
+				}
+				done();
+			},
+		}),
+		text: () => Buffer.concat(chunks).toString("utf8"),
+		truncated: () => truncated,
+	};
+}
 
 /**
  * Runs `argv` directly via sandboxd as `user` with a bounded 64 KiB output sink and `timeout` watchdog, bypassing
@@ -185,79 +214,59 @@ export async function directAsUser(
 	argv: readonly string[],
 	timeoutMs = 3000,
 ): Promise<{ exitCode: number; output: string; truncated: boolean }> {
-	const chunks: Buffer[] = [];
-	let bytes = 0;
-	let truncated = false;
-	const makeSink = () => new Writable({
-		write(chunk: Buffer, _encoding, done) {
-			const room = execOutputMaxBytes - bytes;
-			if (chunk.length > room) truncated = true;
-			if (room > 0) {
-				const part = chunk.subarray(0, room);
-				chunks.push(part);
-				bytes += part.length;
-			}
-			done();
-		},
-	});
+	const out = boundedOutput();
 	const secs = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
 	const wrapped = ["timeout", "-k", "1", secs, "setpriv", "--reuid=user", "--regid=user", "--init-groups", "--", ...argv];
 	const result = await counted(vm, timeoutMs + 10000, async (env) =>
 		await vm.exec(wrapped, {
 			cwd: "/",
 			env: { ...env, HOME: "/home/user", USER: "user", LOGNAME: "user" },
-			stdout: makeSink(),
-			stderr: makeSink(),
+			stdout: out.sink(),
+			stderr: out.sink(),
 		}),
 	);
 	if (result.exitCode === 124) {
 		throw new Error(`Guest command timed out after ${timeoutMs} ms`);
 	}
-	return { exitCode: result.exitCode, output: Buffer.concat(chunks).toString("utf8"), truncated };
+	return { exitCode: result.exitCode, output: out.text(), truncated: out.truncated() };
 }
+/** The Python that reads the script out of a command that is exactly `asUser`'s, shared with the worker in processes.ts. */
+export const parseRunuserLogin = [
+	"def parse_runuser_login(s):",
+	` prefix="'runuser' '-l' 'user' '-c' '"`,
+	` if not (s.startswith(prefix) and s.endswith("'")): return None`,
+	" body=s[len(prefix):-1]; out=[]; i=0; n=len(body)",
+	" while i<n:",
+	`  if body[i]=="'":`,
+	`   if body[i:i+4]!="'\\\\''": return None`,
+	`   out.append("'"); i+=4`,
+	"  else:",
+	"   out.append(body[i]); i+=1",
+	" return ''.join(out)",
+];
+/** The Python that names the script's user, for root running `cmd`, or leaves `user_pw` None. */
+export const userOfScript = [
+	"user_script=parse_runuser_login(cmd) if os.geteuid()==0 else None",
+	"user_pw=None",
+	"if user_script is not None:",
+	" try: user_pw=pwd.getpwnam('user')",
+	" except KeyError: user_pw=None",
+];
 export async function execute(
 	vm: VM,
 	cmd: string,
 	cwd: string,
 	timeoutMs: number,
 ): Promise<{ exitCode: number; output: string; truncated: boolean }> {
-	const chunks: Buffer[] = [];
-	let bytes = 0;
-	let truncated = false;
-	const sink = new Writable({
-		write(chunk: Buffer, _encoding, done) {
-			const room = execOutputMaxBytes - bytes;
-			if (chunk.length > room) truncated = true;
-			if (room > 0) {
-				const part = chunk.subarray(0, room);
-				chunks.push(part);
-				bytes += part.length;
-			}
-			done();
-		},
-	});
+	const out = boundedOutput();
 	// The guest watchdog owns a separate process group and terminates it on timeout.
 	// Uses `python3 -S` (built-ins only) and bypasses `runuser` PAM for exact single-quoted `'runuser' '-l' 'user' '-c' '<script>'`
 	// boot hooks/setup commands, dropping privileges directly with initgroups/setgid/setuid + `bash -lc`.
 	const watchdog = [
 		"import json,os,pwd,signal,subprocess,sys,time",
-		"def parse_runuser_login(s):",
-		` prefix="'runuser' '-l' 'user' '-c' '"`,
-		` if not (s.startswith(prefix) and s.endswith("'")): return None`,
-		" body=s[len(prefix):-1]; out=[]; i=0; n=len(body)",
-		" while i<n:",
-		`  if body[i]=="'":`,
-		`   if body[i:i+4]!="'\\\\''": return None`,
-		`   out.append("'"); i+=4`,
-		"  else:",
-		"   out.append(body[i]); i+=1",
-		" return ''.join(out)",
+		...parseRunuserLogin,
 		"cmd=sys.argv[1]",
-		"user_script=parse_runuser_login(cmd) if os.geteuid()==0 else None",
-		"user_pw=None",
-		"if user_script is not None:",
-		" try: user_pw=pwd.getpwnam('user')",
-		" except KeyError: user_pw=None",
+		...userOfScript,
 		"if user_pw is not None:",
 		" sh=user_pw.pw_shell or '/bin/sh'",
 		" env={'HOME':user_pw.pw_dir,'USER':user_pw.pw_name,'LOGNAME':user_pw.pw_name,'SHELL':sh,'TERM':os.environ.get('TERM') or 'linux','PATH':'/usr/local/bin:/usr/bin:/bin'}",
@@ -283,11 +292,11 @@ export async function execute(
 		await vm.exec(["python3", "-S", "-c", watchdog, cmd, String(timeoutMs / 1000)], {
 			cwd,
 			env,
-			stdout: sink,
+			stdout: out.sink(),
 			stderr: "buffer",
 		}),
 	);
-	const output = Buffer.concat(chunks).toString("utf8");
+	const output = out.text();
 	if (result.exitCode !== 0)
 		throw new Error(
 			"Guest command could not start. Check cwd and that the image includes Python 3",
@@ -297,20 +306,10 @@ export async function execute(
 		throw new Error(
 			`Guest command timed out after ${timeoutMs} ms. Its process group was stopped. Inspect files before retrying`,
 		);
-	return { exitCode: outcome.exitCode, output, truncated };
+	return { exitCode: outcome.exitCode, output, truncated: out.truncated() };
 }
-export async function checked(
-	vm: VM,
-	cmd: string,
-	cwd = "/",
-	timeoutMs = 30000,
-): Promise<string> {
-	const result = await execute(vm, cmd, cwd, timeoutMs);
-	if (result.exitCode !== 0)
-		throw new Error(
-			`Guest command exited ${result.exitCode}: ${result.output}`,
-		);
-	return result.output;
+export function checked(vm: VM, cmd: string, timeoutMs = 30000): Promise<string> {
+	return checkedIn(vmGuest(vm), cmd, timeoutMs);
 }
 /** A read goes over sandboxd's file RPC and starts no process. */
 export async function readGuestFile(vm: VM, path: string, signal?: AbortSignal): Promise<Buffer | null> {
@@ -370,16 +369,12 @@ export async function writeFiles(
 ): Promise<void> {
 	if (files.length === 0) return;
 	const staging = `${stagingRoot}/${randomUUID()}`;
-	const made = await direct(vm, ["mkdir", "-p", "-m", "700", staging], 30000);
-	if (made.exitCode !== 0)
-		throw new Error(`Guest command exited ${made.exitCode}: ${made.stderr || made.stdout}`);
+	await directChecked(vm, ["mkdir", "-p", "-m", "700", staging], 30000);
 	await Promise.all(files.map((file, i) => vm.fs.writeFile(`${staging}/${i}`, file.content, { signal })));
 	const install = files.map((file, i) =>
 		installFileCommand(file.path, file.owner, file.mode, `${staging}/${i}`),
 	);
-	const installed = await direct(vm, ["/bin/sh", "-c", [...install, `rm -rf ${q(staging)}`].join(" &&\n")], 30000);
-	if (installed.exitCode !== 0)
-		throw new Error(`Guest command exited ${installed.exitCode}: ${installed.stderr || installed.stdout}`);
+	await directChecked(vm, ["/bin/sh", "-c", [...install, `rm -rf ${q(staging)}`].join(" &&\n")], 30000);
 }
 export async function serviceRunning(guest: ServiceGuest, name: string): Promise<boolean> {
 	const result = await guest.execute(

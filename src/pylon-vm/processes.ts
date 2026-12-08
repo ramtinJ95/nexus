@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { VM } from "@earendil-works/gondolin";
 import { z } from "zod";
 import { execOutputMaxBytes } from "../guest-contract.ts";
-import { direct, readGuestFile } from "./guest.ts";
+import { direct, directChecked, parseRunuserLogin, readGuestFile, userOfScript } from "./guest.ts";
 
 /** Every boot makes it empty and private (runtime.ts), so a handle's directory and the worker never outlive the boot. */
 export const commandsRoot = "/var/lib/pi-sandbox/commands";
@@ -22,28 +22,14 @@ const worker = [
 	"deadline=float(deadline)",
 	"if cleanup:",
 	" import ctypes; ctypes.CDLL(None).prctl(36,1,0,0,0)",
-	"def parse_runuser_login(s):",
-	` prefix="'runuser' '-l' 'user' '-c' '"`,
-	` if not (s.startswith(prefix) and s.endswith("'")): return None`,
-	" body=s[len(prefix):-1]; out=[]; i=0; n=len(body)",
-	" while i<n:",
-	`  if body[i]=="'":`,
-	`   if body[i:i+4]!="'\\\\''": return None`,
-	`   out.append("'"); i+=4`,
-	"  else:",
-	"   out.append(body[i]); i+=1",
-	" return ''.join(out)",
+	...parseRunuserLogin,
 	"def finish(code,trunc):",
 	" with open(path+'/done.tmp','w') as f: f.write('{\"exitCode\":%d,\"truncated\":%s}'%(code,'true' if trunc else 'false'))",
 	" os.rename(path+'/done.tmp',path+'/done')",
 	"if not os.path.isdir(cwd):",
 	` with open(path+'/output','wb') as f: f.write(('No such directory: '+cwd).encode()[:${execOutputMaxBytes}])`,
 	" finish(127,False); sys.exit(0)",
-	"user_script=parse_runuser_login(cmd) if os.geteuid()==0 else None",
-	"user_pw=None",
-	"if user_script is not None:",
-	" try: user_pw=pwd.getpwnam('user')",
-	" except KeyError: user_pw=None",
+	...userOfScript,
 	"rfd,wfd=os.pipe()",
 	"pid=os.fork()",
 	"if pid==0:",
@@ -205,9 +191,7 @@ export class GuestProcesses {
 		const handle = randomUUID();
 		const path = `${commandsRoot}/${handle}`;
 		await this.installWorker();
-		const started = await direct(this.vm, ["/bin/sh", "-c", launcher, "launcher", path, workerPath, cmd, cwd, path, String(cleanup), String(deadlineSeconds)], 30000);
-		if (started.exitCode !== 0)
-			throw new Error(`Guest command exited ${started.exitCode}: ${started.stderr || started.stdout}`);
+		const started = await directChecked(this.vm, ["/bin/sh", "-c", launcher, "launcher", path, workerPath, cmd, cwd, path, String(cleanup), String(deadlineSeconds)], 30000);
 		const deadline = Date.now() + 5000;
 		let pid: Buffer | null;
 		const pollSchedule = [5, 5, 10, 10, 15, 25, 50];
