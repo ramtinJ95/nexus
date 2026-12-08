@@ -18,6 +18,7 @@
  */
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
+import { boundedMap } from "../bounded-map.ts";
 import type { NodeName, Person, PylonId } from "../ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
@@ -53,19 +54,8 @@ async function allSettled(puts: readonly Promise<void>[]): Promise<void> {
 
 /** Runs `work` on each of `items`, at most `limit` at a time. A failure settles no other item and goes to the caller once all settled. */
 async function eachBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
-  let next = 0;
   const failures: unknown[] = [];
-  const worker = async () => {
-    while (next < items.length) {
-      const item = items[next++]!;
-      try {
-        await work(item);
-      } catch (err) {
-        failures.push(err);
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  await boundedMap(items, limit, (item) => work(item).catch((err: unknown) => { failures.push(err); }));
   if (failures.length > 0) throw failures[0];
 }
 

@@ -26,6 +26,7 @@ import type { NodeHealth, ProbeClient } from "../protocol/client.ts";
 import { isOpenStatus, openStatuses, retryRefusal } from "./reconcile.ts";
 import { singleFlight } from "../single-flight.ts";
 import { pylonLive, seatOf } from "./live.ts";
+import { logOnce } from "./log-once.ts";
 import { observedPylon } from "./observed.ts";
 import { refusals, weighNodes } from "./placement.ts";
 import type { Weighed } from "./placement-model.ts";
@@ -201,7 +202,7 @@ export function judgmentPass(options: {
   /** With the Nexus agent off, every failure, a judgment saved before the restart included, goes to the person with this. */
   const off = nexusAgentOff === undefined ? undefined : `no judgment ran, so this failure is the person's. ${nexusAgentOff}`;
   /** The last error each thread's judgments hit, so a pass logs one only when it changes. */
-  const errors = new Map<ThreadId, string>();
+  const errors = logOnce(log);
 
   const rule = (why: string): Verdict => ({ answer: "person", why, by: "control plane" });
   const observed = (pylon: StoredPylon): PylonObservation | "absent" => observedPylon(registry, pylon) ?? "absent";
@@ -500,11 +501,9 @@ export function judgmentPass(options: {
         for (const j of registry.judgments.judgments(id)) await step(j);
         // Read again after the steps, which may have retried the pylon.
         if (startable.has(id)) await start(registry.threads.thread(id)!);
-        errors.delete(id);
+        errors.ok(id);
       } catch (err) {
-        const message = (err as Error).message;
-        if (errors.get(id) !== message) log(`${id}: judging its failed pylon failed and will be retried: ${message}`);
-        errors.set(id, message);
+        errors.failed(id, `${id}: judging its failed pylon failed and will be retried: ${(err as Error).message}`);
       }
     }
   }

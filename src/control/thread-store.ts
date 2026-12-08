@@ -104,6 +104,9 @@ export interface Preview { pylon: PylonId; service: string; httpsPort: number; r
 export interface PortRange { first: number; last: number }
 export interface Output { thread: ThreadId; kind: Extract<RegistryWrite, { record: "output" }>["kind"] | "pull-request"; ref: string }
 
+const noAttemptsSql = `'${JSON.stringify(noAttempts)}'`;
+const revisionOf = (stamp: StandingRulesStamp | null) => stamp === null || stamp.carriedBy === null ? {} : { standingRulesRevision: stamp.revision };
+
 function threadRow(r: Row): StoredThread {
   return {
     id: r.id as ThreadId,
@@ -122,7 +125,7 @@ function threadRow(r: Row): StoredThread {
     lastReplyAt: r.last_reply_at as number | null,
     ...(r.placement === null ? {} : { placement: json<Placement>(r.placement) }),
     ...(r.setup === null ? {} : { setup: json<ThreadSetup>(r.setup) }),
-    ...(r.standing_rules === null || json<StandingRulesStamp>(r.standing_rules).carriedBy === null ? {} : { standingRulesRevision: json<StandingRulesStamp>(r.standing_rules).revision }),
+    ...revisionOf(jsonOrNull<StandingRulesStamp>(r.standing_rules)),
   };
 }
 
@@ -336,8 +339,9 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
   /** The threads of `rows` with what their sessions and the participants say, read in a few queries however many rows there are. */
   function withSessions(rows: readonly Row[]): Thread[] {
     if (rows.length === 0) return [];
-    const ids = JSON.stringify(rows.map((r) => r.id));
-    const cuts = turnCuts(rows.map((r) => r.id as ThreadId));
+    const threadIds = rows.map((r) => r.id as ThreadId);
+    const ids = JSON.stringify(threadIds);
+    const cuts = turnCuts(threadIds);
     // A turn its pylon stopped under no longer runs, though no report of its end came.
     const live = new Map(sql(`SELECT a.thread, max(a.updated_at) AS at, min(a.started_at) AS since, max(o.at) AS heard FROM session_activity a
       LEFT JOIN session_order o ON o.thread = a.thread AND o.session = a.session
@@ -355,9 +359,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     const archived = new Map(sql("SELECT * FROM thread_archives WHERE thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => [r.thread as ThreadId, r]));
     const unbooted = new Set(sql("SELECT thread FROM pylons WHERE booted_at IS NULL AND thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => r.thread as ThreadId));
     const backedUp = backedUpAt();
-    const stops = claudeStops(rows.map((r) => r.id as ThreadId).filter((id) => !live.has(id)), cuts);
-    const held = rows.map((r) => r.id as ThreadId);
-    const holds = [...participants.flatMap((p) => [...p.awaited?.(held) ?? []]), ...claude.resumeHolds(held)];
+    const stops = claudeStops(threadIds.filter((id) => !live.has(id)), cuts);
+    const holds = [...participants.flatMap((p) => [...p.awaited?.(threadIds) ?? []]), ...claude.resumeHolds(threadIds)];
     const now = clock();
     const threads = rows.map((row): Thread => {
       const thread = threadRow(row);
@@ -691,7 +694,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         const thread = sql("DELETE FROM disk_cleanups WHERE pylon = ? RETURNING thread").get(pylonId)?.thread as ThreadId | undefined;
         if (thread === undefined) return;
         rewindTranscript(thread);
-        sql(`UPDATE pylons SET failed = NULL, attempts = '${JSON.stringify(noAttempts)}', retrying = 0 WHERE id = ?`).run(pylonId);
+        sql(`UPDATE pylons SET failed = NULL, attempts = ${noAttemptsSql}, retrying = 0 WHERE id = ?`).run(pylonId);
         updateAttention(thread);
       });
     },
@@ -1040,7 +1043,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       });
     },
     /** Forgets the pylon's failed jobs, and only those, as the usage backfill does for a wake it gave up on. */
-    clearPylonAttempts(pylonId: PylonId) { sql(`UPDATE pylons SET attempts = '${JSON.stringify(noAttempts)}' WHERE id = ?`).run(pylonId); },
+    clearPylonAttempts(pylonId: PylonId) { sql(`UPDATE pylons SET attempts = ${noAttemptsSql} WHERE id = ?`).run(pylonId); },
     /**
      * Moves a failed pylon to another node and clears its failure as retryPylon does, with its thread's new placement and
      * setup, in one transaction. False when the pylon is not failed on `from`.
@@ -1049,7 +1052,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       return transaction(() => {
         const thread = threadOfPylon(pylonId);
         if (thread === undefined) return false;
-        const moved = sql(`UPDATE pylons SET node = ?, first_boot = ?, live = ?, live_hash = ?, attempts = '${JSON.stringify(noAttempts)}', failed = NULL, retrying = 0
+        const moved = sql(`UPDATE pylons SET node = ?, first_boot = ?, live = ?, live_hash = ?, attempts = ${noAttemptsSql}, failed = NULL, retrying = 0
           WHERE id = ? AND node = ? AND failed IS NOT NULL`).run(to.node, JSON.stringify(to.firstBoot), JSON.stringify(to.live), to.liveHash, pylonId, from).changes === 1;
         if (!moved) return false;
         sql("UPDATE threads SET placement = ?, setup = ? WHERE id = ?").run(JSON.stringify(to.placement), JSON.stringify(to.setup), thread);
@@ -1059,7 +1062,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     },
     /** Clears a failed pylon's verdict and attempts, and marks a human retry. False when the pylon has not failed. */
     retryPylon: (pylonId: PylonId): boolean => transaction(() => {
-      const changed = sql(`UPDATE pylons SET failed = NULL, attempts = '${JSON.stringify(noAttempts)}', retrying = 1 WHERE id = ? AND failed IS NOT NULL`).run(pylonId).changes === 1;
+      const changed = sql(`UPDATE pylons SET failed = NULL, attempts = ${noAttemptsSql}, retrying = 1 WHERE id = ? AND failed IS NOT NULL`).run(pylonId).changes === 1;
       const thread = threadOfPylon(pylonId);
       if (thread !== undefined) updateAttention(thread);
       return changed;

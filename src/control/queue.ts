@@ -100,6 +100,13 @@ const statusName = (status: QueuedRecord["status"]) => status === "archived" ? "
 
 /** How long a pass leaves a refused start before it reads the branch again. */
 export const refusedRetryMs = 10 * 60_000;
+/** Whether the record's start was refused less than `refusedRetryMs` ago, so a pass leaves it. */
+export const refusedLately = (record: { refused?: { at: number } }) => record.refused !== undefined && Date.now() - record.refused.at < refusedRetryMs;
+/** The record with why its start failed, and when it was refused if only a push or the person changes the refusal. */
+export function startRefused<R extends { lastError: string | null; refused?: { at: number } }>(record: R, err: unknown) {
+  const { refused: _, ...rest } = record;
+  return { ...rest, lastError: (err as Error).message, ...err instanceof Refusal && (err.code === "no-branch" || err.code === "too-long") ? { refused: { at: Date.now() } } : {} };
+}
 
 export function threadQueue(options: {
   registry: QueueRegistry & Pick<Registry, "threads">;
@@ -149,8 +156,7 @@ export function threadQueue(options: {
       const now = registry.queue.queuedThread(id);
       if (now?.status !== "queued") throw err instanceof Refusal ? err : new Refusal("conflict", message);
       if (now.lastError !== message) log(`queued thread ${id} did not start: ${message}`);
-      const { refused: _, ...rest } = now;
-      registry.queue.saveQueued({ ...rest, lastError: message, ...err instanceof Refusal && (err.code === "no-branch" || err.code === "too-long") ? { refused: { at: Date.now() } } : {} });
+      registry.queue.saveQueued(startRefused(now, err));
       throw err;
     }
     await deliver(id).catch((err: unknown) => log(`queued thread ${id} started, but its first message was not sent yet: ${(err as Error).message}`));
@@ -176,7 +182,7 @@ export function threadQueue(options: {
     for (const record of registry.queue.queuedThreads()) {
       if (record.status === "started") {
         await deliver(record.id).catch((err: unknown) => log(`queued thread ${record.id} started, but its first message was not sent yet: ${(err as Error).message}`));
-      } else if (record.status === "queued" && (record.refused === undefined || Date.now() - record.refused.at >= refusedRetryMs)
+      } else if (record.status === "queued" && !refusedLately(record)
         && (record.startNow !== null || (record.after.every((id) => waitOf(registry, id).state === "landed") && !gateWaits()))) {
         // attempt records and logs why, and the next pass tries again.
         await start(record.id).catch(() => {});

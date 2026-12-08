@@ -2,6 +2,7 @@ import { HttpError } from "../http-error.ts";
 import type { LoginStore } from "../logins.ts";
 import type { People } from "../people.ts";
 import { Refusal } from "../refusal.ts";
+import { compare } from "../../util/compare.ts";
 import type { Person } from "../../ids.ts";
 import type { LoginKind } from "../../contract/logins.ts";
 import { maxGrantHosts, ownRoutes as routes, type Own } from "../../contract/own.ts";
@@ -87,7 +88,7 @@ export function ownRoutes(kit: Pick<ApiKit, "requirePerson">, people: People, st
     }),
     on(routes.people, adminPolicy("list each person's hosts and secrets"), async () => {
       if (!people.shared) throw soloInstall();
-      const listed = [...people.roles].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+      const listed = [...people.roles].sort(([a], [b]) => compare(a, b));
       return ok({ people: await Promise.all(listed.map(async ([person, role]) => ({ person, role, ...await store.own(person) }))) });
     }),
   ];

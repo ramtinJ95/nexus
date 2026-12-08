@@ -16,6 +16,7 @@ import { createModels, ModelsError, type Models, type ModelsErrorCode, type Muta
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import type { ModelRef } from "@earendil-works/pi-durable";
+import { keyedSerialQueue, serialQueue } from "../../single-flight.ts";
 
 const fileSchema = z.strictObject({
   /** Sent to OpenAI as the agent host ID at login, so it must never change. */
@@ -113,28 +114,22 @@ export async function openCredentials(path: string): Promise<HarnessCredentials>
     await write(path, state);
   }
 
-  let writes: Promise<unknown> = Promise.resolve();
+  const writes = serialQueue();
   /** Applies `change` to the state current when its turn comes, so writes for different providers cannot drop each other. */
   function commit(change: (credentials: CredentialFile["credentials"]) => CredentialFile["credentials"]): Promise<void> {
-    const next = writes.then(async () => {
+    return writes.run(async () => {
       const updated = { ...state, credentials: change(state.credentials) };
       await write(path, updated);
       state = updated;
     });
-    writes = next.catch(() => undefined);
-    return next;
   }
 
-  const chains = new Map<string, Promise<unknown>>();
+  const chains = keyedSerialQueue<string>();
   function serialized<T>(providerId: string, signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> {
-    const queued = (chains.get(providerId) ?? Promise.resolve()).then(() => {
+    return chains.run(providerId, () => {
       signal?.throwIfAborted();
       return task();
     });
-    const tail = queued.catch(() => undefined);
-    chains.set(providerId, tail);
-    tail.then(() => { if (chains.get(providerId) === tail) chains.delete(providerId); });
-    return queued;
   }
 
   const store: CredentialStore = {

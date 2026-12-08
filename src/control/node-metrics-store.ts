@@ -2,6 +2,7 @@
  * The node metrics store: each node's health samples, one row per tier, time, node and series.
  */
 import { setImmediate } from "node:timers/promises";
+import { compare } from "../util/compare.ts";
 import type { Db, Holding } from "./db.ts";
 import { minSampleGapMs, seriesOf, servingOf, tiers, type HealthSample, type MetricSeries, type TierName } from "./node-metrics.ts";
 
@@ -72,7 +73,7 @@ export function nodeMetricsStore(db: Db) {
         s.max.push(max);
         s.n.push(n);
       }
-      const series = [...bySeries.values()].filter((s) => s !== null).sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+      const series = [...bySeries.values()].filter((s) => s !== null).sort((a, b) => compare(a.key, b.key));
       const sampledAt = sql("SELECT max(at) AS at FROM node_metrics WHERE node = ? AND tier = 'raw' AND at <= ?").get(node, to)!.at as number | null;
       return { tier: tier.name, bucketMs, sampledAt, series };
     },

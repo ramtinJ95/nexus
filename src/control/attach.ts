@@ -54,6 +54,38 @@ export const attachTiming: AttachTiming = { pingMs: apiPingMs, waitMs: 120_000, 
 export const maxQueuedKeys = 1 << 20;
 export const maxQueuedWrites = 1024;
 
+/** Pings every `pingMs` and drops a socket that did not answer the last ping. Returns the timer, which the caller clears. */
+export function keepAlive(ws: WebSocket, pingMs: number): NodeJS.Timeout {
+  let answered = true;
+  ws.on("pong", () => { answered = true; });
+  return setInterval(() => {
+    if (!answered) return void ws.terminate();
+    answered = false;
+    ws.ping();
+  }, pingMs);
+}
+
+/** Runs each write after the one before it. Past maxQueuedKeys bytes or `maxWrites` writes the socket stops being read until they drain. */
+export function inputQueue(ws: WebSocket, maxWrites = Infinity) {
+  let input = Promise.resolve();
+  let queuedBytes = 0;
+  let queuedWrites = 0;
+  return {
+    enqueue(bytes: number, write: () => Promise<void>) {
+      queuedBytes += bytes;
+      queuedWrites++;
+      if (queuedBytes > maxQueuedKeys || queuedWrites > maxWrites) ws.pause();
+      input = input.then(write).catch(() => undefined).finally(() => {
+        queuedBytes -= bytes;
+        queuedWrites--;
+        if (queuedBytes <= maxQueuedKeys && queuedWrites <= maxWrites && ws.isPaused) ws.resume();
+      });
+    },
+    /** Settles once every write queued so far has. */
+    drained: (): Promise<void> => input,
+  };
+}
+
 /**
  * Serves one attach until it ends, and never rejects. Each end is one final message and a close, unless the client
  * is the one that left. `signal` aborts with an Ending.
@@ -62,19 +94,7 @@ export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: Attac
   let request = opening;
   let terminal: Terminal | null = null;
   /** Writes to the terminal, one at a time. A write fails only once the relay is gone, which `done` reports. */
-  let input = Promise.resolve();
-  let queuedBytes = 0;
-  let queuedWrites = 0;
-  const enqueue = (bytes: number, write: () => Promise<void>) => {
-    queuedBytes += bytes;
-    queuedWrites++;
-    if (queuedBytes > maxQueuedKeys || queuedWrites > maxQueuedWrites) ws.pause();
-    input = input.then(write).catch(() => undefined).finally(() => {
-      queuedBytes -= bytes;
-      queuedWrites--;
-      if (queuedBytes <= maxQueuedKeys && queuedWrites <= maxQueuedWrites && ws.isPaused) ws.resume();
-    });
-  };
+  const { enqueue, drained } = inputQueue(ws, maxQueuedWrites);
   /** The size the queued resize applies, or null when none is queued. */
   let resizing: TerminalSize | null = null;
   const resize = (t: Terminal, size: TerminalSize) => {
@@ -90,13 +110,7 @@ export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: Attac
   // ws closes the link after an error, and the close hangs up.
   ws.on("error", () => undefined);
   ws.on("close", () => left.abort());
-  let answered = true;
-  ws.on("pong", () => { answered = true; });
-  const ping = setInterval(() => {
-    if (!answered) return void ws.terminate();
-    answered = false;
-    ws.ping();
-  }, timing.pingMs);
+  const ping = keepAlive(ws, timing.pingMs);
   ws.on("message", (data, binary) => {
     if (ended.aborted) return;
     if (binary) {
@@ -150,7 +164,7 @@ export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: Attac
     await Promise.race([opened.done, aborted(ended)]);
     const endedFirst = ended.aborted;
     const end = endedFirst ? await letGo(opened, output) : await output.then(() => opened.done);
-    await input;
+    await drained();
     if (endedFirst) return await finish(left.signal.aborted ? null : { type: "error", ...endedBy() }, closeCode());
     if (end.kind === "exited" && end.code === 0) return await finish({ type: "exit", code: 0 });
     // A pylon VM's stream is ssh to the guest, which exits 255 when its connection ends, as when an archive pauses

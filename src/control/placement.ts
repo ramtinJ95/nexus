@@ -11,6 +11,7 @@ import type { NodeRecord } from "./node-store.ts";
 import type { StoredPylon, Thread } from "./thread-store.ts";
 import type { HeldFor, Placement, Room, Weighed } from "./placement-model.ts";
 import type { PylonCap } from "./people.ts";
+import { compare } from "../util/compare.ts";
 
 /** A controller that exited or failed to boot the VM leaves it down, holding only its disk. */
 const crashed = (p: PylonObservation) => p.phase === "broken" && p.cause === "controller";
@@ -18,7 +19,7 @@ const crashed = (p: PylonObservation) => p.phase === "broken" && p.cause === "co
 const isUp = (p: PylonObservation) => p.phase !== "stopped" && !crashed(p);
 
 type PlacementRegistry = Pick<Registry, "now"> & {
-  nodes: Pick<Registry["nodes"], "nodes">;
+  nodes: Pick<Registry["nodes"], "nodes" | "node">;
   placement: Pick<Registry["placement"], "reserved" | "heldFor">;
   threads: Pick<Registry["threads"], "pylonsWithStatusOn" | "pylonsWithThreadsOn" | "pylonsWithHeldThreadsOn">;
 };
@@ -115,9 +116,10 @@ export function placementReport(registry: WeighingRegistry, need: Need): Placeme
 function nodeMemoryAdmission(registry: WeighingRegistry, node: NodeRecord): MemoryAdmission | null {
   const o = node.state === "online" ? node.observation : null;
   if (o === null) return null;
-  const { pending } = roomLeft(registry, node.name, o, o.capacity, { cpus: 0, memoryGiB: 0, diskGiB: 0 });
+  const placed = registry.threads.pylonsWithThreadsOn(node.name);
+  const { pending } = roomLeft(registry, node.name, o, o.capacity, { cpus: 0, memoryGiB: 0, diskGiB: 0 }, placed);
   const reclaimable = heldRoom(registry, node.name, registry.now());
-  const free = freeMemory(registry, node.name, o, o.capacity, registry.now(), () => registry.threads.pylonsWithStatusOn(node.name).map(({ pylon }) => pylon));
+  const free = freeMemory(registry, node.name, o, o.capacity, registry.now(), placed.map(({ pylon }) => pylon));
   return memoryBudget(o.capacity, free, pending.memoryGiB, reclaimable);
 }
 
@@ -141,7 +143,7 @@ export const refusals = (weighed: readonly Weighed[]) => weighed.flatMap((w) => 
 export function memoryShort(registry: WeighingRegistry, name: NodeName, need: Need): { why: string; frees: boolean } | null {
   const at = registry.now();
   registry = { ...registry, now: () => at };
-  const node = registry.nodes.nodes().find((n) => n.name === name);
+  const node = registry.nodes.node(name);
   const o = node?.state === "online" ? node.observation : null;
   if (o == null) return null;
   const never = tooSmall(o.capacity, need);
@@ -267,7 +269,7 @@ const waitsForPlace = (registry: WakeRegistry, id: PylonId) => {
   const why = registry.placement.heldFor(id);
   return why === "cap" || why === null && registry.threads.bootHold(id) === undefined;
 };
-const byWait = (a: { since: number; id: PylonId }, b: { since: number; id: PylonId }) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const byWait = (a: { since: number; id: PylonId }, b: { since: number; id: PylonId }) => a.since - b.since || compare(a.id, b.id);
 
 /**
  * The owner's pylons among `open` that wait for a place under their cap and waited longer than `p`, so the place is
@@ -398,7 +400,7 @@ const heldRoom = (registry: PlacementRegistry, node: NodeName, now: number) => h
  * The soonest to end goes first.
  */
 export function freeHeldRoom(registry: WeighingRegistry & { placement: Pick<Registry["placement"], "releaseHold">; threads: Pick<Registry["threads"], "pylonsWithThreadsAmong"> }, node: NodeName): ThreadId[] {
-  const record = registry.nodes.nodes().find((n) => n.name === node);
+  const record = registry.nodes.node(node);
   const o = record?.state === "online" ? record.observation : null;
   if (o == null) return [];
   const now = registry.now();
@@ -449,19 +451,18 @@ const residentIn = (values: HealthSample["values"]) => new Map(Object.entries(va
  * up pylons, less what the read found their processes hold. One the
  * observation does not count yet is left out, since `roomLeft` counts all it asked for. Null without a read in the
  * last `freshReadMs`, or from a host that reports no memory. `among` is the node's pylons, or at least each one
- * the observation or the health read names, and without it the node's pylons are read once the health read counts.
+ * the observation or the health read names.
  */
-function freeMemory(registry: Pick<WeighingRegistry, "nodeMetrics">, node: NodeName, o: NodeObservation, c: NodeCapacity, now: number, among: readonly StoredPylon[] | (() => readonly StoredPylon[])): { availableGiB: number; untouchedGiB: number; sampledAt: number } | null {
+function freeMemory(registry: Pick<WeighingRegistry, "nodeMetrics">, node: NodeName, o: NodeObservation, c: NodeCapacity, now: number, among: readonly StoredPylon[]): { availableGiB: number; untouchedGiB: number; sampledAt: number } | null {
   const read = registry.nodeMetrics.latestHealthSample(node);
   const availableGiB = read?.values.memAvailable;
   if (read == null || now - read.at > freshReadMs || availableGiB === undefined) return null;
   const resident = residentIn(read.values);
   const namesProcesses = c.disks?.some((d) => d.pylons === true) === true;
   const seen = new Map(o.pylons.map((p) => [p.pylonId, p]));
-  const placed = typeof among === "function" ? among() : among;
   let placedUpGiB = 0;
   let untouchedGiB = 0;
-  for (const pylon of placed) {
+  for (const pylon of among) {
     const p = seen.get(pylon.pylonId);
     if (p === undefined || !isUp(p) || uncounted(pylon, p).memoryGiB > 0) continue;
     const size = pylon.boot.resources.memoryGiB;
@@ -470,7 +471,7 @@ function freeMemory(registry: Pick<WeighingRegistry, "nodeMetrics">, node: NodeN
     untouchedGiB += held !== undefined ? Math.max(0, size - held) : namesProcesses ? size : 0;
   }
   // The probe commits an orphaned VM's memory, but the registry does not know its size, so the orphans count together.
-  const ids = new Set(placed.map((p) => p.pylonId));
+  const ids = new Set(among.map((p) => p.pylonId));
   const orphansHeldGiB = [...resident].reduce((sum, [id, held]) => ids.has(id) ? sum : sum + held, 0);
   if (namesProcesses) untouchedGiB += Math.max(0, c.committedMemoryGiB - placedUpGiB - orphansHeldGiB);
   return { availableGiB, untouchedGiB, sampledAt: read.at };
@@ -488,7 +489,7 @@ function diskShort(c: NodeCapacity, left: Room, need: Room): string | null {
  * weigh, and for one that reports no pylons' filesystem, such as a Docker node or one with an older probe.
  */
 export function namedDiskShort(registry: PlacementRegistry, name: NodeName, need: Room): string | null {
-  const node = registry.nodes.nodes().find((n) => n.name === name);
+  const node = registry.nodes.node(name);
   const o = node?.state === "online" ? node.observation : null;
   if (o == null || !o.capacity.disks?.some((d) => d.pylons === true)) return null;
   return diskShort(o.capacity, roomLeft(registry, name, o, o.capacity, need).left, need);

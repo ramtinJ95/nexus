@@ -21,6 +21,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { checkCaller, mint, reviewerCaller, tokenBlocks, verifyCaller } from "./agent-protocol.ts";
 import { scopedFlight } from "../single-flight.ts";
+import { compare } from "../util/compare.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import { grantsClaude, type Owed } from "./owed-review.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
@@ -170,7 +171,7 @@ function holdsQuestion(r: Review, holds: readonly Hold[], why: Hold | null, depl
   const { head, base } = r.rounds.at(-1)!;
   const at = head.slice(0, 12);
   const asked: HeldQuestion = { review: r.id, head, base: base ?? null, holds };
-  const sorted = [...holds].sort((a, b) => a.code < b.code ? -1 : a.code > b.code ? 1 : a.text < b.text ? -1 : a.text > b.text ? 1 : 0);
+  const sorted = [...holds].sort((a, b) => compare(a.code, b.code) || compare(a.text, b.text));
   const id = `${holdsPrefix}${r.id}-${createHash("sha256").update(JSON.stringify([head, base ?? null, sorted])).digest("hex").slice(0, 16)}`;
   const text = `Land pull request #${r.pr.number}, "${r.pr.title}", at ${at}, waiving ${listed([...new Set(holds.map((h) => waivedName(h.code)))])}?
 ${holds.map((h) => `- ${h.text}`).join("\n")}
@@ -224,6 +225,14 @@ export function reviewLoop(deps: ReviewDeps) {
   const startedAt = now();
   // The failures each pass retries. Never log transport errors' text: a fetch implementation may put authorization headers in them.
   const retried = logOnce(log);
+  /** What `attempt` came to, or `r` when it failed, which is logged once under `key` and tried again on a later pass. */
+  const orRetry = (r: Review, key: string, what: string, attempt: Promise<Review>): Promise<Review> => attempt.then((next) => {
+    retried.ok(key);
+    return next;
+  }, (err: unknown) => {
+    retried.failed(key, `review ${r.id} of ${r.builder}: ${what} and will be tried again (${(err as Error).name})`);
+    return r;
+  });
   const passes = scopedFlight(pass);
   let closed = false;
   // A check's stream can end after close, and its wake then finds the registry closed.
@@ -709,13 +718,7 @@ export function reviewLoop(deps: ReviewDeps) {
       if (seatsOf(round).some((seat) => verdictAt(round, seat) === null)) {
         if (next !== r) return next;
         // A check that cannot start yet must not keep the reviewer's reminders, retries and deadline from running.
-        const checked = await checkWhileReading(r, phase, builder).then((checked) => {
-          retried.ok(`${r.id} check`);
-          return checked;
-        }, (err: unknown) => {
-          retried.failed(`${r.id} check`, `review ${r.id} of ${r.builder}: the check beside the reviewer did not start and will be tried again (${(err as Error).name})`);
-          return r;
-        });
+        const checked = await orRetry(r, `${r.id} check`, "the check beside the reviewer did not start", checkWhileReading(r, phase, builder));
         if (checked !== r) return checked;
         for (const { seat, state } of heard) {
           const waited = wait(r, phase, partyAt[seat], state, null);
@@ -977,13 +980,7 @@ export function reviewLoop(deps: ReviewDeps) {
     const seen = marked(r);
     if (seen !== r) return seen;
     // The person is asked once the holds are known, whatever the phase waits on, and a failed read only delays it.
-    const ready = await askHolds(r).then((ready) => {
-      retried.ok(`${r.id} holds`);
-      return ready;
-    }, (err: unknown) => {
-      retried.failed(`${r.id} holds`, `review ${r.id} of ${r.builder}: its holds were not asked about and will be tried again (${(err as Error).name})`);
-      return r;
-    });
+    const ready = await orRetry(r, `${r.id} holds`, "its holds were not asked about", askHolds(r));
     if (ready !== r) return ready;
     // A review held for the person ends once its PR closes or merges or its builder is archived, before it is labelled, and
     // never deploys a merge it did not make. A landing's hold over that very merge, which it would not deploy, stays the

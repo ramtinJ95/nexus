@@ -11,7 +11,7 @@ import { bundleFaults, bundleIdOf, bundleSummary } from "../../setup-bundle.ts";
 import { promptPrefixFault, uploadFaults } from "../../setup-scrub.ts";
 import { harnessIdPattern } from "../../protocol/harnesses.ts";
 import { isStrictObject, ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
-import { adminPolicy, ownPolicy, type Caller } from "./access.ts";
+import { adminPolicy, ownPolicy } from "./access.ts";
 
 const isText = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
 
@@ -87,15 +87,14 @@ function checked(sync: SetupSync): SetupSync {
 
 export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, people: People, store: SetupStore): readonly RouteEntry[] {
   const view = async (person: Person): Promise<SetupStored> => ({ person, ...await store.stored(person) });
-  const personFor = (r: Caller, action: string): Person => kit.requirePerson(r, action);
 
   return [
     on(routes.show, ownPolicy("read their own setup"), async (_, r) => {
       refuseOldRead(r.query);
-      return ok(await view(personFor(r, "read their own setup")));
+      return ok(await view(kit.requirePerson(r, "read their own setup")));
     }),
     on(routes.sync, ownPolicy("sync their own setup"), async (_, r) => {
-      const person = personFor(r, "sync their own setup");
+      const person = kit.requirePerson(r, "sync their own setup");
       const sync = checked(syncOf(await r.body()));
       const ref = sync.bundle;
       const held = ref === null ? null : await store.bundle(person, ref.id);
@@ -107,7 +106,7 @@ export function setupRoutes(kit: Pick<ApiKit, "requirePerson" | "registry">, peo
       return ok(await view(person));
     }),
     on(routes.bundle, ownPolicy("upload their own bundle of plugins and skills"), async (_, r) => {
-      const person = personFor(r, "upload their own bundle of plugins and skills");
+      const person = kit.requirePerson(r, "upload their own bundle of plugins and skills");
       const bundle = bundleOf(await r.body(undefined, maxBundleBodyChars));
       const faults = bundleFaults(bundle);
       if (faults.length > 0) throw new HttpError(400, `the bundle was not stored: ${faults.join("; ")}`);

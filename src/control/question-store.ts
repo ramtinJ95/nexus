@@ -17,9 +17,8 @@ const openWhere = "json_extract(record, '$.answer') IS NULL AND json_extract(rec
 export function questionStore(db: Db, clock: () => number, threadStatus: (id: ThreadId) => ThreadStatus | undefined, updateAttention: (thread: ThreadId) => void) {
   const { transaction, sql } = db;
   const questions = db.hold(holding).records<Question>("questions");
-  function questionRecord(id: string): Question | null {
-    return questions.get(id);
-  }
+  const insert = (thread: ThreadId, question: { id: string }) =>
+    Number(sql("INSERT OR IGNORE INTO questions (id, thread, record) VALUES (?, ?, ?)").run(question.id, thread, JSON.stringify({ ...question, answer: null })).changes);
 
   function waitingAsks(thread: ThreadId): WaitingAsk[] {
     return jsonOrNull<WaitingAsk[]>(sql("SELECT report FROM waiting_asks WHERE thread = ?").get(thread)?.report ?? null) ?? [];
@@ -37,7 +36,7 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
     const open = waitingAsks(thread).filter(({ ask }) => ask.session === session && answered.get(thread, ask.toolUseId) === undefined).map(({ ask, at }) => askRecord(thread, ask, at));
     let changes = 0;
     for (const question of open) {
-      changes += Number(sql("INSERT OR IGNORE INTO questions (id, thread, record) VALUES (?, ?, ?)").run(question.id, thread, JSON.stringify({ ...question, answer: null })).changes);
+      changes += insert(thread, question);
     }
     changes += Number(sql(`DELETE FROM questions WHERE thread = ? AND json_extract(record, '$.kind') = 'ask' AND ${openWhere}
       AND id NOT IN (SELECT value FROM json_each(?))`).run(thread, JSON.stringify(open.map((q) => q.id))).changes);
@@ -66,10 +65,10 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
     /** Stores the question unless one with its ID exists, and answers the stored one either way. */
     askQuestion<Q extends Unanswered>(question: Q): QuestionOf<Q["kind"]> {
       return transaction(() => {
-        sql("INSERT OR IGNORE INTO questions (id, thread, record) VALUES (?, ?, ?)").run(question.id, question.thread, JSON.stringify({ ...question, answer: null }));
+        insert(question.thread, question);
         updateAttention(question.thread);
         // Asking again under an ID answers the stored question, which is of the same kind, since the ID names it.
-        return questionRecord(question.id)! as QuestionOf<Q["kind"]>;
+        return questions.get(question.id)! as QuestionOf<Q["kind"]>;
       });
     },
     /**
@@ -80,14 +79,14 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
       return transaction(() => {
         let changes = Number(sql(`DELETE FROM questions WHERE thread = ? AND substr(id, 1, ?) = ? AND id IS NOT ? AND ${openWhere}`)
           .run(thread, prefix.length, prefix, question?.id ?? null).changes);
-        if (question !== null) changes += Number(sql("INSERT OR IGNORE INTO questions (id, thread, record) VALUES (?, ?, ?)").run(question.id, thread, JSON.stringify({ ...question, answer: null })).changes);
+        if (question !== null) changes += insert(thread, question);
         if (changes > 0) updateAttention(thread);
         return changes > 0;
       });
     },
     /** The threads with an open question whose ID starts with `prefix`. */
     threadsAsking: (prefix: string): ThreadId[] => sql(`SELECT DISTINCT thread FROM questions WHERE thread IS NOT NULL AND substr(id, 1, ?) = ? AND ${openWhere}`).all(prefix.length, prefix).map((r) => r.thread as ThreadId),
-    question: (id: string): Question | null => questionRecord(id),
+    question: (id: string): Question | null => questions.get(id),
     /**
      * Stores the asks the thread's pylon reports waiting, in place of its last report, and asks or withdraws its Claude
      * worker's questions to match. An archived or deleted thread's pylon is paused, so its report is dropped. Answers
@@ -130,7 +129,7 @@ export function questionStore(db: Db, clock: () => number, threadStatus: (id: Th
     answerQuestion<Q extends Question>(question: Q, answer: NonNullable<Question["answer"]>, then?: (answered: Q) => void): Q {
       return transaction(() => {
         // An ID's question keeps its kind, so the stored one is of the kind of the one the caller read.
-        const stored = questionRecord(question.id) as Q | null;
+        const stored = questions.get(question.id) as Q | null;
         if (stored === null) throw new Error(`no question ${question.id}`);
         if (!isOpen(stored)) return stored;
         const answered = { ...stored, answer };

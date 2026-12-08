@@ -19,7 +19,7 @@ const checkoutRefusal: Readonly<Record<CheckoutRefusalKind, RefusalKind>> = {
 };
 
 type Asker = "owner" | "page" | "reader";
-const notRunning: Readonly<Record<Asker, (pylonId: PylonId, owner: Person) => Refusal>> = {
+export const notRunning: Readonly<Record<Asker, (pylonId: PylonId, owner: Person) => Refusal>> = {
   owner: (pylonId) => new Refusal("conflict", `pylon ${pylonId} is not running yet. This request wakes it, so ask again once it runs`, "not-running"),
   page: (pylonId) => new Refusal("conflict", `pylon ${pylonId} is not running, and this request does not wake it`, "not-running"),
   reader: (pylonId, owner) => new Refusal("conflict", `pylon ${pylonId} is not running, and only ${owner}'s requests wake it`),
@@ -29,6 +29,14 @@ export function pylonAccess({ registry, probes, wake, guard, current }: {
   registry: Registry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "command" | "stream">>; wake(node: NodeName): void;
   guard: Access["guard"]; current: Access["current"];
 }) {
+  /** The thread's pylon and its node's probe, which every request into the pylon needs. */
+  function probeOf(t: Pick<Thread, "pylonId">) {
+    const pylon = registry.threads.pylon(t.pylonId)!;
+    const probe = probes.get(pylon.node);
+    if (probe === undefined) throw new Refusal("unavailable", `no probe is configured for ${pylon.node}`);
+    return { pylon, probe };
+  }
+
   /**
    * Runs what a human asked for in the thread's pylon, such as a link, a session open or a checkout read. The owner's
    * asking is human activity, as a message is, so a paused pylon is woken, but the request itself needs the pylon
@@ -36,9 +44,7 @@ export function pylonAccess({ registry, probes, wake, guard, current }: {
    */
   async function inPylon<T>(t: Thread, act: (probe: Pick<ProbeClient, "command" | "stream">, pylonId: PylonId) => Promise<T>, asker: Asker = "owner"): Promise<T> {
     guard(t, { status: "pylon" });
-    const pylon = registry.threads.pylon(t.pylonId)!;
-    const probe = probes.get(pylon.node);
-    if (probe === undefined) throw new Refusal("unavailable", `no probe is configured for ${pylon.node}`);
+    const { pylon, probe } = probeOf(t);
     const refused = () => notRunning[asker](pylon.pylonId, t.owner);
     if (asker === "owner") {
       registry.threads.recordActivity(t.id, { human: Date.now() });
@@ -88,6 +94,6 @@ export function pylonAccess({ registry, probes, wake, guard, current }: {
     return await inPylon(t, (probe, pylonId) => probe.command(pylonId, command)) as Extract<CommandResult, { kind: K }>;
   }
 
-  return { inPylon, whileRunning, asReader, pylonCommand, execInPylon };
+  return { probeOf, inPylon, whileRunning, asReader, pylonCommand, execInPylon };
 }
 export type PylonAccess = ReturnType<typeof pylonAccess>;
