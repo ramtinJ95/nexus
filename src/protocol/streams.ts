@@ -17,17 +17,6 @@ import { tlvHeaderBytes, writeTlvHeader } from "../util/tlv-frame.ts";
 /** How long the control plane waits for the probe to answer a stream request. */
 export const streamAnswerMs = 10_000;
 
-/**
- * A stream is a raw pipe to a process in the guest, such as the pi-env daemon. It carries the process's stdout
- * only, and its stderr goes to the probe's log under the pylon's ID, so a diagnostic can never corrupt a framed
- * protocol on stdout. A terminal is a program on a pipe too: guest-terminal.ts makes its pty in the guest.
- *
- * A pipe runs at most once. If the connection drops, the probe ends the guest process's stdin and `done`
- * resolves to `lost`. The pi-env daemon then kills every command it started. A tool call whose pipe was lost
- * fails with pi-env's "connection lost" error, which the model sees as an ordinary error result. pi-durable's
- * `interrupted` result appears only when the harness process itself died mid-call. A terminal's relay hangs up
- * when its stdin ends, so Herdr Core's client detaches and the session stays.
- */
 /** A framing or protocol violation on an upgraded byte stream, distinct from a transport disconnect. */
 export class StreamProtocolError extends Error {
   constructor(message: string) {
@@ -41,6 +30,17 @@ export interface StreamOptions {
   onProtocolError?: (err: StreamProtocolError) => void;
 }
 
+/**
+ * A stream is a raw pipe to a process in the guest, such as the pi-env daemon. It carries the process's stdout
+ * only, and its stderr goes to the probe's log under the pylon's ID, so a diagnostic can never corrupt a framed
+ * protocol on stdout. A terminal is a program on a pipe too: guest-terminal.ts makes its pty in the guest.
+ *
+ * A pipe runs at most once. If the connection drops, the probe ends the guest process's stdin and `done`
+ * resolves to `lost`. The pi-env daemon then kills every command it started. A tool call whose pipe was lost
+ * fails with pi-env's "connection lost" error, which the model sees as an ordinary error result. pi-durable's
+ * `interrupted` result appears only when the harness process itself died mid-call. A terminal's relay hangs up
+ * when its stdin ends, so Herdr Core's client detaches and the session stays.
+ */
 export type StreamEnd = { kind: "exited"; code: number } | { kind: "lost"; protocolError?: string };
 export interface ByteStream extends AsyncIterable<Uint8Array> {
   write(chunk: Uint8Array): Promise<void>;
@@ -152,7 +152,8 @@ export function clientByteStream(socket: Duplex, head: Buffer, options?: StreamO
       socket.destroy();
       output.end();
     }
-    return code === null ? (protocolError === undefined ? { kind: "lost" } : { kind: "lost", protocolError }) : { kind: "exited", code };
+    if (protocolError !== undefined) return { kind: "lost", protocolError };
+    return code === null ? { kind: "lost" } : { kind: "exited", code };
   })();
   return {
     [Symbol.asyncIterator]: () => output[Symbol.asyncIterator]() as AsyncIterator<Uint8Array>,

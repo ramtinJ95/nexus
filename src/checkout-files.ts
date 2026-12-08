@@ -26,10 +26,35 @@ const maxReplyBytes = 16 << 20;
 /** Longer than the helper's 45 s for one git command, so a slow git is the helper's refusal. */
 const readDeadlineMs = 90_000;
 /**
- * Pipes open at once per checkout reader, counting those still draining after their read passed its deadline, so a
- * pylon that never finishes cannot pile them up.
+ * Pipes open at once under one `CheckoutLimiter`, counting those still draining after their read passed its deadline,
+ * so a pylon that never finishes cannot pile them up.
  */
 export const maxOpenPipes = 32;
+
+/** Tracks open checkout pipes across readers so one server shares a cap without module-global state. */
+export interface CheckoutLimiter {
+  readonly max: number;
+  /** Claims a slot if under `max`, returning an idempotent release function, or `null` when full. */
+  acquire(): (() => void) | null;
+}
+
+/** Creates an isolated checkout pipe concurrency limiter (default `maxOpenPipes`). */
+export function checkoutLimiter(max = maxOpenPipes): CheckoutLimiter {
+  let open = 0;
+  return {
+    max,
+    acquire() {
+      if (open >= max) return null;
+      open++;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        open--;
+      };
+    },
+  };
+}
 /**
  * The probe takes a stream's argv in its request's URL, which Node caps with the request's headers at 16 KiB. This
  * leaves room for the rest of the request.
@@ -80,17 +105,16 @@ export interface CheckoutReader {
   blob(base: ChangesBase, path: string): Promise<Buffer>;
 }
 
-export function checkoutReader(open: OpenPipe, checkout: string, deadlineMs = readDeadlineMs, expectedTurn?: string | null): CheckoutReader {
-  let openPipes = 0;
+export function checkoutReader(open: OpenPipe, checkout: string, deadlineMs = readDeadlineMs, expectedTurn?: string | null, limiter: CheckoutLimiter = checkoutLimiter()): CheckoutReader {
   async function run(paths: readonly string[], args: readonly string[]): Promise<Buffer> {
     if (!pathsFit(paths)) throw new CheckoutRefused("long", "the paths are too long together for one read");
-    if (openPipes >= maxOpenPipes) throw new CheckoutRefused("busy", `${maxOpenPipes} checkout reads are still open, some from pylons that did not finish theirs. Try again later`);
-    openPipes++;
+    const release = limiter.acquire();
+    if (release === null) throw new CheckoutRefused("busy", `${limiter.max} checkout reads are still open, some from pylons that did not finish theirs. Try again later`);
     let stream: ByteStream;
     try {
       stream = await openPython(open, loadHelper(), [checkout, ...args], "checkout-files.py");
     } catch (err) {
-      openPipes--;
+      release();
       throw err;
     }
     let result: { code: number; out: Buffer };
@@ -101,7 +125,7 @@ export function checkoutReader(open: OpenPipe, checkout: string, deadlineMs = re
         what: "its checkout",
         okCodes: [0, 3],
         onTimeout: "drain",
-        onSettled: () => { openPipes--; },
+        onSettled: release,
       });
     } catch (err) {
       if (err instanceof PipeError) {

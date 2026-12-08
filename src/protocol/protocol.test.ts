@@ -12,7 +12,7 @@ import type { HashedManifest } from "./images.ts";
 import { encodeSubmitReply, parseJobEnvelope, parseSubmitReply } from "./jobs.ts";
 import { brokenCauses, parseProbeEvent, probeContract, type BrokenCause } from "./observations.ts";
 import {
-  closeSessionOutcomes, interruptWorkerOutcomes, needsHarnesses, parseCommandBody, parsePylonCommand, sendWorkerOutcomes, type CloseSessionOutcome, type InterruptWorkerOutcome,
+  closeSessionOutcomes, interruptWorkerOutcomes, needsHarnesses, parseCommandBody, parsePylonCommand, parsePylonCommandValue, sendWorkerOutcomes, type CloseSessionOutcome, type InterruptWorkerOutcome,
   type PylonCommand, type SendWorkerOutcome,
 } from "./commands.ts";
 import { notAnswering, parseStreamRequest } from "./streams.ts";
@@ -727,28 +727,37 @@ test("ProbeClient.submit honors AbortSignal during unreachable polling and close
   client.close();
 });
 
-test("parseCommandBody parses JSON once for needsHarnesses, and ACP workers are not constrained by Claude-only session/text rules", () => {
+test("parseCommandBody parses JSON once for needsHarnesses, rejects doubly-encoded strings, and ACP workers skip Claude-only text checks while matching the bridge session ID contract", () => {
   const openRaw = parseCommandBody(JSON.stringify({ kind: "open-session", harness: "shell", title: "sh" }));
   assert.equal(needsHarnesses(openRaw), true);
-  assert.deepEqual(parsePylonCommand(openRaw), { kind: "open-session", harness: "shell", title: "sh" });
-  assert.equal(needsHarnesses(parseCommandBody(JSON.stringify({ kind: "send-worker", harness: "pi", session: "s_1", text: "hi" }))), false);
-  assert.equal(needsHarnesses(parseCommandBody(JSON.stringify({ kind: "send-worker", harness: "custom-acp", session: "s_1", text: "hi" }))), true);
+  assert.deepEqual(parsePylonCommandValue(openRaw), { kind: "open-session", harness: "shell", title: "sh" });
+  assert.equal(needsHarnesses(parseCommandBody(JSON.stringify({ kind: "send-worker", harness: "pi", session: "s-1", text: "hi" }))), false);
+  assert.equal(needsHarnesses(parseCommandBody(JSON.stringify({ kind: "send-worker", harness: "custom-acp", session: "s-1", text: "hi" }))), true);
   assert.throws(() => parseCommandBody("not json"), /^Error: command: /);
 
-  // ACP workers accept tabs, carriage returns, non-Claude session IDs (e.g. underscores/dots), and arbitrary agent load IDs.
-  const acpSend = { kind: "send-worker", harness: "pi", session: "sess_1.2", text: "col1\tcol2\r\nline2", load: "agent_session:42" };
+  // Doubly-encoded JSON string must never be reparsed by parsePylonCommandValue (or parsePylonCommand).
+  const doubleEncodedBody = JSON.stringify(JSON.stringify({ kind: "open-session", harness: "shell", title: "sh" }));
+  const doubleRaw = parseCommandBody(doubleEncodedBody);
+  assert.equal(typeof doubleRaw, "string");
+  assert.equal(needsHarnesses(doubleRaw), false);
+  assert.throws(() => parsePylonCommandValue(doubleRaw), /^Error: command: /);
+  assert.throws(() => parsePylonCommand(doubleEncodedBody), /^Error: command: /);
+
+  // ACP workers accept tabs and carriage returns (not constrained by claudeTextProblem) with valid bridge session/load IDs.
+  const acpSend = { kind: "send-worker", harness: "pi", session: "sess-1", text: "col1\tcol2\r\nline2", load: "agent-session-42" };
   assert.deepEqual(parsePylonCommand(JSON.stringify(acpSend)), acpSend);
-  const acpInterrupt = { kind: "interrupt-worker", harness: "codex", session: "sess_1.2" };
+  const acpInterrupt = { kind: "interrupt-worker", harness: "codex", session: "sess-1" };
   assert.deepEqual(parsePylonCommand(JSON.stringify(acpInterrupt)), acpInterrupt);
 
-  // ACP workers still reject path traversal session IDs and unpaired UTF-16 surrogates.
+  // ACP workers enforce the bridge's [A-Za-z0-9-]{1,200} session and load ID grammar and reject unpaired UTF-16 surrogates.
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, session: "sess_1.2" })), /^Error: command\.session:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, load: "agent_session:42" })), /^Error: command\.load:/);
   assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, session: "../escape" })), /^Error: command\.session:/);
-  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, session: "a/b" })), /^Error: command\.session:/);
-  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpInterrupt, session: ".." })), /^Error: command\.session:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpInterrupt, session: "sess_1.2" })), /^Error: command\.session:/);
   assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, text: "bad\uD800" })), /^Error: command\.text:/);
 
-  // Claude Code (explicit or omitted harness) still enforces Claude-only session IDs and claudeTextProblem.
-  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", harness: "claude-code", session: "sess_1.2", text: "hi" })), /Claude Code session ID/);
+  // Claude Code (explicit or omitted harness) enforces both the session ID grammar and claudeTextProblem.
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", harness: "claude-code", session: "sess_1.2", text: "hi" })), /^Error: command\.session:/);
   assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", harness: "claude-code", session: "s-1", text: "a\tb" })), /Replace tabs with spaces/);
-  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "interrupt-worker", harness: "claude-code", session: "sess_1.2" })), /Claude Code session ID/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "interrupt-worker", harness: "claude-code", session: "sess_1.2" })), /^Error: command\.session:/);
 });

@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { imageTypes } from "./util/image-types.ts";
-import { checkoutReader, CheckoutRefused, contentType, maxFileBytes, maxOpenPipes, pathsFit } from "./checkout-files.ts";
+import { checkoutLimiter, checkoutReader, CheckoutRefused, contentType, maxFileBytes, maxOpenPipes, pathsFit } from "./checkout-files.ts";
 import type { OpenPipe } from "./pipe.ts";
 import { processStream } from "./backends/process-stream.ts";
 import { localPipes } from "./backends/fake-guest.ts";
@@ -224,20 +224,21 @@ test("a read the pylon does not finish within its deadline is refused as slow", 
   await assert.rejects(checkoutReader(printing("sleep 2"), "/repo", 100).changes("head"), refused("slow", /did not finish reading its checkout within 0.1 s/));
 });
 
-test("a read abandoned at its deadline keeps nothing it reads after, and its pipe counts as open on its reader until it ends", async () => {
+test("a read abandoned at its deadline keeps nothing it reads after, and its pipe counts against its shared limiter across readers until it ends", async () => {
   // Prints far more than any reply after the deadline, then exits.
-  let responder: OpenPipe = printing("sleep 0.3; head -c 20000000 /dev/zero");
-  const reader = checkoutReader((argv) => responder(argv), "/repo", 50);
-  const opened = Array.from({ length: maxOpenPipes }, () => reader.changes("head").catch((err: Error) => err));
+  const late = printing("sleep 0.3; head -c 20000000 /dev/zero");
+  const fast = printing(`printf '{"path": "", "entries": [], "truncated": false}'`);
+  const limiter = checkoutLimiter();
+  // Separate checkoutReader instances sharing one limiter enforce the cap across requests, as pylonRoutes does.
+  const opened = Array.from({ length: maxOpenPipes }, () => checkoutReader(late, "/repo", 50, undefined, limiter).changes("head").catch((err: Error) => err));
   const kinds = (await Promise.all(opened)).map((err) => err instanceof CheckoutRefused ? err.kind : String(err));
   assert.ok(kinds.every((kind) => kind === "slow"), kinds.join(", "));
-  responder = printing(`printf '{"path": "", "entries": [], "truncated": false}'`);
-  await assert.rejects(reader.changes("head"), refused("busy", /checkout reads are still open/));
-  // Another reader has its own concurrency budget and is not blocked by the first reader's open pipes.
-  assert.deepEqual(await checkoutReader(responder, "/repo").list(""), { path: "", entries: [], truncated: false });
+  await assert.rejects(checkoutReader(fast, "/repo", undefined, undefined, limiter).changes("head"), refused("busy", /checkout reads are still open/));
+  // An unrelated limiter has its own budget (no module-global state).
+  assert.deepEqual(await checkoutReader(fast, "/repo", undefined, undefined, checkoutLimiter()).list(""), { path: "", entries: [], truncated: false });
   // Each pipe drains and closes in the background. The deadline only ends a hang: a loaded suite can take seconds over what takes milliseconds alone.
   for (const deadline = Date.now() + 60_000; Date.now() < deadline;) {
-    const done = await reader.list("").then(() => true, (err: Error) => {
+    const done = await checkoutReader(fast, "/repo", undefined, undefined, limiter).list("").then(() => true, (err: Error) => {
       if (!(err instanceof CheckoutRefused && err.kind === "busy")) throw err;
       return false;
     });

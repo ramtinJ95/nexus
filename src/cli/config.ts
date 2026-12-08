@@ -3,8 +3,8 @@ import { type Io, type Note, type Values, type Versions, str } from "./kit.ts";
 import { version } from "../version.ts";
 import { ports } from "../node-base/node-layout.ts";
 import { apiIdleMs } from "../contract/route.ts";
-import { leaveOuts, type LeaveOut } from "../setup-rules.ts";
-import { configFile, readCliConfig, type CliConfig as Config } from "../setup-config.ts";
+import type { LeaveOut } from "../setup-rules.ts";
+import { configFile, configuredLeaveOuts as readConfiguredLeaveOuts, readCliConfig, type CliConfig as Config } from "../setup-config.ts";
 export { configFile };
 
 /**
@@ -27,7 +27,11 @@ export async function readConfig(file: string): Promise<Config> {
 
 /** Nexus's own leave-outs, then each entry of `leaveOut` in the CLI config that `env` locates. */
 export async function configuredLeaveOuts(env: Io["env"]): Promise<readonly LeaveOut[]> {
-  return [...leaveOuts, ...(await readConfig(configFile(env))).leaveOut ?? []];
+  try {
+    return await readConfiguredLeaveOuts(env);
+  } catch (err) {
+    throw new CliError("invalid", (err as Error).message);
+  }
 }
 
 const fromEnv = (env: Io["env"], name: string) => env[name] || undefined;

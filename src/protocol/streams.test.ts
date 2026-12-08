@@ -57,6 +57,18 @@ test("a stream that ends inside a frame, announces one over the limit, or sends 
   assert.equal(clientErrors.length, 1);
   assert.ok(clientErrors[0] instanceof StreamProtocolError);
 
+  // A protocol violation arriving AFTER an exit frame still surfaces as a protocol error, never a clean exit.
+  const afterExitErrors: StreamProtocolError[] = [];
+  const afterExitBadType = new PassThrough();
+  const afterExitStream = clientByteStream(afterExitBadType, Buffer.alloc(0), { onProtocolError: (err) => afterExitErrors.push(err) });
+  afterExitBadType.end(Buffer.concat([exitFrame(0), frame(255, Buffer.alloc(0))]));
+  for await (const _ of afterExitStream) { /* drain */ }
+  assert.deepEqual(await afterExitStream.done, { kind: "lost", protocolError: "unexpected stream frame type 255" });
+  assert.equal(afterExitErrors.length, 1);
+
+  const afterExitTruncated = Buffer.concat([exitFrame(0), Buffer.from([0, 0])]);
+  assert.deepEqual((await decoded(afterExitTruncated, 4)).end, { kind: "lost", protocolError: "the stream ended inside a frame" });
+
   // Server side: protocol error triggers onProtocolError while still closing stream input; a clean disconnect does not.
   const runServer = async (sendWire: (socket: Duplex) => void) => {
     let closed = false;

@@ -152,10 +152,8 @@ function untaken(harness: HarnessId, known: HarnessDefinitions, sent: z.infer<ty
     ...sent.model !== undefined && !takes.model ? [onlyFor("model")] : [],
   ];
 }
-/** A safe filename component for an ACP worker session (written under `workersDir/<session>.jsonl`). */
-const acpSessionId = /^[A-Za-z0-9._-]{1,200}$/;
-const isSafeAcpSession = (id: string) => acpSessionId.test(id) && id !== "." && id !== "..";
-const workerSession = z.string().min(1).max(200);
+/** A worker session ID accepted by both Claude Code and `images/pylon/nexus-acp-bridge.mjs`. */
+const workerSession = z.string().regex(claudeSessionId, "expected a worker session ID");
 const workerHarness = harnessIdSchema.exactOptional();
 const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("exec"), argv: z.array(z.string()).min(1), cwd: z.string().startsWith("/", "expected an absolute path"), timeoutMs: z.int().min(1).max(60_000) }),
@@ -172,7 +170,7 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
     model: nonEmpty.max(200).exactOptional(),
     requestId: nonEmpty.exactOptional(),
     harness: workerHarness,
-    load: nonEmpty.max(200).exactOptional(),
+    load: z.string().regex(claudeSessionId, "expected an agent session ID").exactOptional(),
   }),
   z.looseObject({ kind: z.literal("send-worker-outcome"), requestId: nonEmpty, harness: workerHarness }),
   z.looseObject({ kind: z.literal("interrupt-worker"), session: workerSession, harness: workerHarness }),
@@ -184,7 +182,7 @@ const pylonCommandSchema = z.discriminatedUnion("kind", [
   z.looseObject({ kind: z.literal("unlink-port"), port }),
 ]) satisfies z.ZodType<Exclude<PylonCommand, { kind: "open-session" }> | z.infer<typeof openSessionSchema>>;
 
-/** Parses raw command JSON once so callers can inspect `needsHarnesses` before calling `parsePylonCommand`. */
+/** Parses raw command JSON once so callers can inspect `needsHarnesses` before calling `parsePylonCommandValue`. */
 export function parseCommandBody(body: string): unknown {
   try {
     return JSON.parse(body);
@@ -204,29 +202,20 @@ export function needsHarnesses(sent: unknown): boolean {
 }
 
 function workerFaults(command: Extract<PylonCommand, { kind: "send-worker" | "interrupt-worker" }>, known: HarnessDefinitions): string[] {
+  if (command.kind !== "send-worker") return [];
   const driver = known[command.harness ?? "claude-code"]?.worker?.driver ?? "terminal";
-  const faults: string[] = [];
   if (driver === "terminal") {
-    if (!claudeSessionId.test(command.session)) faults.push("command.session: expected a Claude Code session ID");
-    if (command.kind === "send-worker") {
-      const problem = claudeTextProblem(command.text);
-      if (problem !== null) faults.push(`command.text: ${problem}`);
-      if (command.load !== undefined && !claudeSessionId.test(command.load)) faults.push("command.load: expected an agent session ID");
-    }
-  } else {
-    if (!isSafeAcpSession(command.session)) faults.push("command.session: expected an ACP worker session ID (letters, digits, '.', '_' or '-', not '.' or '..')");
-    if (command.kind === "send-worker" && !command.text.isWellFormed()) faults.push("command.text: the message holds an unpaired UTF-16 surrogate, which is not text");
+    const problem = claudeTextProblem(command.text);
+    return problem === null ? [] : [`command.text: ${problem}`];
   }
-  return faults;
+  return command.text.isWellFormed() ? [] : ["command.text: the message holds an unpaired UTF-16 surrogate, which is not text"];
 }
 
 /**
- * The probe's side of POST /v1/pylons/{id}/commands, for a pylon that runs the harnesses `known`. Accepts either raw
- * JSON text or a value already parsed by `parseCommandBody`. Throws with a message for a 400. A pylon that is not
- * running gets a 409, which the client reports as not-running.
+ * Validates an already-parsed JSON command value (from `parseCommandBody`) without reparsing JSON. Throws with a
+ * message for a 400.
  */
-export function parsePylonCommand(body: string | unknown, known: HarnessDefinitions = harnesses): PylonCommand {
-  const parsed = typeof body === "string" ? parseCommandBody(body) : body;
+export function parsePylonCommandValue(parsed: unknown, known: HarnessDefinitions = harnesses): PylonCommand {
   const command = parse(asSent(pylonCommandSchema), parsed, "command");
   if (command.kind === "send-worker" || command.kind === "send-worker-outcome" || command.kind === "interrupt-worker") {
     const refused = command.harness === undefined ? null : notWorker(command.harness, known);
@@ -243,6 +232,15 @@ export function parsePylonCommand(body: string | unknown, known: HarnessDefiniti
   const refused = untaken(harness, known, command);
   if (refused.length > 0) throw new Error(refused.join("; "));
   return { ...command, harness };
+}
+
+/**
+ * The probe's side of POST /v1/pylons/{id}/commands, for a pylon that runs the harnesses `known`. Parses raw JSON
+ * text once and validates it via `parsePylonCommandValue`. Throws with a message for a 400. A pylon that is not
+ * running gets a 409, which the client reports as not-running.
+ */
+export function parsePylonCommand(body: string, known: HarnessDefinitions = harnesses): PylonCommand {
+  return parsePylonCommandValue(parseCommandBody(body), known);
 }
 
 const sendSchema = z.looseObject({ outcome: z.enum(sendWorkerOutcomes), terminal: nonEmpty, resumed: z.boolean() });
