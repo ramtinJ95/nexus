@@ -11,6 +11,7 @@ import { appendFile, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/pr
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { checkoutDir, claudeHook } from "../../images/pylon/nexus-contract.ts";
 import type { HarnessView } from "../contract/config.ts";
@@ -28,6 +29,7 @@ import { tempDir, until } from "../test-support/kit.ts";
 import { bootingProbe } from "../test-support/loop-kit.ts";
 import { polled } from "../test-support/service-kit.ts";
 import { carried, sessionOf } from "./handoff-session.ts";
+import { main } from "./main.ts";
 import { UsageError } from "./transport.ts";
 
 const laptopSession = "0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11";
@@ -483,4 +485,17 @@ test("a sqlite file is carried as a backup, which holds the rows its write-ahead
   t.after(() => copy.close());
   assert.deepEqual(copy.prepare("SELECT text FROM turns").all().map((r) => r.text), ["remember the word ladle", "and the word spoon"]);
   assert.equal((await readFile(db!.file)).length, db!.bytes);
+});
+
+test("handoff reads the checkout from injected io.cwd instead of process.cwd", async (t) => {
+  const outside = await tempDir("nexus-handoff-outside-", t);
+  const out: string[] = [];
+  const err: string[] = [];
+  const sink = (chunks: string[]) => new Writable({ write(chunk: Buffer, _encoding, done) { chunks.push(chunk.toString("utf8")); done(); } });
+  const code = await main(["handoff"], {
+    stdin: Readable.from([]), stdout: sink(out), stderr: sink(err), env: { PATH: process.env.PATH!, HOME: outside }, cwd: () => outside,
+  });
+  assert.equal(code, 64);
+  assert.equal(out.join(""), "");
+  assert.match(err.join(""), new RegExp(`${outside.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is not in a git checkout`));
 });

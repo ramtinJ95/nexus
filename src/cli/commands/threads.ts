@@ -283,7 +283,7 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
     async run(_api, [id], _values, _follow, local) {
       // Only attach needs a terminal's code and the attach contract's parsers.
       const { attachTerminal, processTty } = await import("../attach.ts");
-      await attachTerminal(local.connect, id!, processTty());
+      await attachTerminal(local.connect, id!, processTty(local.io));
     },
   },
   exec: {

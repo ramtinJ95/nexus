@@ -265,6 +265,13 @@ test("project add and edit set standing rules from a file or stdin, edit clears 
   assert.deepEqual((await s.json(["project", "edit", "ruled", "--clear-rules"])).standingRules, { text: null, revision: 3 });
   assert.match((await s.nexus(["project", "show", "ruled"])).stdout, /\n\nNo standing rules, cleared at revision 3\.\n$/);
   assert.match((await s.nexus(["project", "show", "acme"])).stdout, /\n\nNo standing rules\.\n$/);
+
+  const inProcEdit = await s.nexus(["project", "edit", "ruled", "--rules-file", "-"], undefined, "- From injected stdin.\n");
+  assert.equal(inProcEdit.code, 0, inProcEdit.stderr);
+  assert.deepEqual(ruled().standingRules, { text: "- From injected stdin.", revision: 4 }, "edit --rules-file - reads io.stdin");
+  const inProcAdd = await s.nexus(["project", "add", "ruled-stdin", "--scratch", "--node", node, "--rules-file", "-"], undefined, "- Added from injected stdin.\n");
+  assert.equal(inProcAdd.code, 0, inProcAdd.stderr);
+  assert.deepEqual(s.registry.projects.project("ruled-stdin" as ProjectId)!.standingRules, { text: "- Added from injected stdin.", revision: 1 }, "add --rules-file - reads io.stdin");
 });
 
 test("concurrent project edits preserve independently changed resources", async (t) => {

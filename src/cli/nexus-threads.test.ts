@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable, Writable } from "node:stream";
 import { planningPrefix } from "../control/agent-protocol.ts";
 import type { QueuedThread, ThreadRow } from "../contract/threads.ts";
 import type { Thread } from "../control/thread-store.ts";
@@ -25,6 +26,7 @@ import type { Api } from "./kit.ts";
 import { threadsCommands } from "./commands/threads.ts";
 import { node, project, withHealth, setup, claudeWatched, timeless } from "../test-support/cli-kit.ts";
 import { localTime } from "./kit.ts";
+import { main } from "./main.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 
 test("a thread is named by a unique prefix of its ID, with or without th-, or by @last, and a full ID costs no lookup", async (t) => {
@@ -88,6 +90,26 @@ test("without --project, start takes the one project whose repository is the che
   s.registry.projects.createProject({ ...project, id: "spoon" as ProjectId, repoUrl: "git@github.com:octocat/Spoon-Knife.git" });
   const two = await s.spawned(["item", "add", "--message", "x"], undefined, await checkout("https://github.com/octocat/Spoon-Knife.git"));
   assert.deepEqual([two.code, two.stderr], [64, "nexus: item add needs --project, since projects acme, spoon all have this checkout's origin, https://github.com/octocat/Spoon-Knife.git. Run nexus item add --help for usage\n"]);
+
+  const dir = await checkout("https://github.com/octocat/Spoon-Knife.git");
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const sink = (chunks: string[]) => new Writable({ write(chunk: Buffer, _encoding, done) { chunks.push(chunk.toString("utf8")); done(); } });
+  const code = await main(["start", "--title", "injected"], {
+    stdin: Readable.from([]), stdout: sink(stdout), stderr: sink(stderr), env: s.env(), cwd: () => dir,
+  });
+  assert.equal(code, 64, "in-process start reads io.cwd and writes to io.stderr");
+  assert.equal(stderr.join(""), "nexus: start needs --project, since projects acme, spoon all have this checkout's origin, https://github.com/octocat/Spoon-Knife.git. Run nexus start --help for usage\n");
+
+  const oneDir = await checkout("https://git.example:8443/team/repo");
+  const oneOut: string[] = [];
+  const oneErr: string[] = [];
+  const oneCode = await main(["start", "--title", "injected", "--json"], {
+    stdin: Readable.from([]), stdout: sink(oneOut), stderr: sink(oneErr), env: s.env(), cwd: () => oneDir,
+  });
+  assert.equal(oneCode, 0, oneErr.join(""));
+  assert.equal(oneErr.join(""), "nexus: project ported, from this checkout's origin\n");
+  assert.equal(JSON.parse(oneOut.join("")).project, "ported");
 });
 
 test("seen and --unread share the API marker without waking an archived thread", async (t) => {
