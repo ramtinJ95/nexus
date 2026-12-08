@@ -293,6 +293,11 @@ interface HarnessConversation {
    * Each lands at the same path under the store in the pylon.
    */
   files: readonly [ConversationFile, ...ConversationFile[]];
+  /**
+   * Its agent's ACP server answers `session/list`, which a handoff's seed asks, only once its pylon's boot signed it in.
+   * agy 1.5.25 answers `Authentication required` until its token file exists (measured, FIX5).
+   */
+  listsSignedIn?: true;
 }
 /** `lines` is carried up to its last line break. `sqlite` is carried as a backup taken through SQLite. */
 interface ConversationFile { path: string; snapshot: "lines" | "sqlite" }
