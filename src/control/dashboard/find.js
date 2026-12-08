@@ -2,8 +2,8 @@
 // filter matches each row's `data-find` as a fold page's `?q=` does, and the tab keeps it, so it filters the next page a
 // click loads too.
 import { found, keptForTab, storageKeys } from "./contract.ts";
-import { isMac, typing } from "./browser.js";
 import { chunk } from "./chunk.js";
+import { matchesShortcut } from "./keybindings.js";
 import { revealSide } from "./side.js";
 
 const filter = document.getElementById("filter");
@@ -44,11 +44,11 @@ export function listRows(next) {
 }
 // A Mac's Ctrl+K deletes to the end of the line in a text field, and ⌘K is free there.
 document.addEventListener("keydown", (event) => {
-  if (event.key.toLowerCase() === "k" && (isMac() ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey) {
+  if (matchesShortcut("switcher", event)) {
     event.preventDefault();
     switcher ??= chunk(import("./switcher.js")).catch(() => { switcher = null; });
     void switcher.then((m) => m?.toggle(rows));
-  } else if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey && filter !== null && !typing(event.target) && document.querySelector("dialog[open]") === null) {
+  } else if (matchesShortcut("filter", event) && filter !== null) {
     event.preventDefault();
     revealSide();
     filter.focus();

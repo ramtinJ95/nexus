@@ -1,7 +1,7 @@
 import { request } from "./request.js";
 import { pylonRoutes } from "../../contract/pylon.ts";
 import { chunk, el, present } from "./page.js";
-import { typing } from "./browser.js";
+import { shortcutKey } from "./keybindings.js";
 import { bases } from "./checkout-text.js";
 import { kept, keptForTab, narrow, storageKeys } from "./contract.ts";
 import { badge, canRead, checkout, counts, factsNow, thread, unreadable } from "./checkout.js";
@@ -144,11 +144,11 @@ function stepFile(step) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "[" && event.key !== "]") return;
-  if (fileView === null || fileView.hidden || event.metaKey || event.ctrlKey || event.altKey || document.querySelector("dialog[open]") !== null) return;
-  if (typing(event.target)) return;
+  if (fileView === null || fileView.hidden) return;
+  const key = shortcutKey("stepFile", event);
+  if (key === null) return;
   event.preventDefault();
-  stepFile(event.key === "[" ? -1 : 1);
+  stepFile(key === "[" ? -1 : 1);
 });
 
 let diffRead = 0;

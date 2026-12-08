@@ -1,5 +1,6 @@
 import { afterSend, emptyReview, formatReview, heldBy, kinds, linesLabel, noteOn, place, rangeOf, readReview, rowsOf } from "./review.js";
 import { el, holdReload, notify, present } from "./page.js";
+import { matchesShortcut, shortcutKey } from "./keybindings.js";
 import { kept, storageKeys } from "./contract.ts";
 import { thread } from "./checkout.js";
 import { activeTab, fileView, showTab } from "./tab-bar.js";
@@ -155,10 +156,10 @@ function draftCard(draft, entry = null, range = null) {
     saveReview();
   });
   text.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
+    if (matchesShortcut("escape", event)) {
       event.preventDefault();
       cancelDraft();
-    } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    } else if (matchesShortcut("submit", event)) {
       event.preventDefault();
       event.stopPropagation();
       saveDraft();
@@ -330,21 +331,23 @@ export function annotate(view, path, files) {
   });
   view.node.addEventListener("keydown", (event) => {
     if (event.target !== view.node || event.metaKey || event.ctrlKey || event.altKey) return;
-    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-    const step = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[key];
-    const kind = Object.keys(kinds).find((k) => kinds[k].key === key);
-    if (step !== undefined) {
+    const move = shortcutKey("diffMove", event);
+    const noteKey = shortcutKey("diffNote", event);
+    if (move !== null) {
       event.preventDefault();
-      moveSelection(step, event.shiftKey);
-    } else if (key === "Escape" && selection !== null) {
+      moveSelection(move === "ArrowDown" || move === "j" ? 1 : -1, event.shiftKey);
+    } else if (matchesShortcut("escape", event) && selection !== null) {
       selection = null;
       showSelection();
-    } else if (kind !== undefined && review.draft !== null) {
-      event.preventDefault();
-      focusDraft();
-    } else if (kind !== undefined && selection !== null) {
-      event.preventDefault();
-      startDraft(kind);
+    } else if (noteKey !== null) {
+      const kind = Object.keys(kinds).find((k) => kinds[k].key === noteKey);
+      if (review.draft !== null) {
+        event.preventDefault();
+        focusDraft();
+      } else if (selection !== null) {
+        event.preventDefault();
+        startDraft(kind);
+      }
     }
   });
   decorate();

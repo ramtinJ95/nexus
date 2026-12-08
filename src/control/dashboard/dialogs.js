@@ -5,7 +5,7 @@ import { threadRoutes } from "../../contract/threads.ts";
 import { projectRoutes } from "../../contract/projects.ts";
 import { onSwap, refreshAfter, showError } from "./page.js";
 import { setOpen } from "./nav.js";
-import { typing } from "./browser.js";
+import { matchesShortcut, shortcutsById } from "./keybindings.js";
 import { startForm } from "./start-form.js";
 
 export const dialog = document.getElementById("start-dialog");
@@ -183,18 +183,18 @@ document.addEventListener("submit", async (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-    const form = event.target instanceof Element ? event.target.closest("#prompt, #start, #project") : null;
+  if (matchesShortcut("submit", event)) {
+    const form = event.target instanceof Element ? event.target.closest(shortcutsById.submit.selector) : null;
     if (form === null) return;
     event.preventDefault();
     form.requestSubmit(form.querySelector("#send"));
-  } else if (event.key === "Enter" && event.altKey && event.target instanceof Element && event.target.closest("#prompt") !== null) {
+  } else if (matchesShortcut("queue", event) && event.target instanceof Element && event.target.closest("#prompt") !== null) {
     event.preventDefault();
     const queue = document.getElementById("queue");
     if (queue !== null) queue.form.requestSubmit(queue);
-  } else if (event.key === "Escape" && document.body.dataset.open !== undefined) {
+  } else if (matchesShortcut("escape", event) && document.body.dataset.open !== undefined) {
     setOpen(null);
-  } else if (event.key === "n" && !event.metaKey && !event.ctrlKey && !event.altKey && !typing(event.target) && dialog !== null && document.querySelector("dialog[open]") === null) {
+  } else if (matchesShortcut("start", event) && dialog !== null) {
     // Browsers keep ⌘N for a new window, so the shortcut is the bare key.
     event.preventDefault();
     openStart(null);
