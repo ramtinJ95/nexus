@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { WebSocket } from "ws";
 import { seedPath } from "../contract/handoff.ts";
 import { processStream } from "../process-stream.ts";
-import { attachTo, node, observeNode, observeRunning, seedApi, testApi } from "../test-support/api-kit.ts";
+import { attachTo, node, observeNode, observeRunning, project, seedApi, testApi } from "../test-support/api-kit.ts";
 import { notesHarness as notes } from "../test-support/handoff-kit.ts";
 import type { Thread } from "./thread-store.ts";
 
@@ -108,6 +108,31 @@ test("a handoff start is refused, with nothing started, for what a pylon could n
   assert.deepEqual(s.registry.threads.threads(), []);
 });
 
+test("a handoff of a session whose agent the pylon's boot would not sign in is refused, with nothing started, and starts once the project grants its sign-in", async (t) => {
+  const s = await testApi(t);
+  const token = { name: "NEXUS_ANTIGRAVITY_TOKEN", hosts: ["daily-cloudcode-pa.googleapis.com"] };
+  await seedApi(s);
+  observeNode(s, node, { total: 64, committed: 0 }, { heldSecrets: [token.name] });
+  const { claude: message, ...rest } = start;
+  const moved = { ...rest, agent: "antigravity", message, handoff: { ...handoff, conversation: { harness: "antigravity", session: "a-1", files: [{ path: "conversations/a-1.db" }] } } };
+  const refused = await s.call("POST", "/v1/threads", moved);
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, "no-login");
+  assert.equal(refused.body.error, "the seed of this handoff asks Antigravity where its session started, and a pylon signs Antigravity in only through NEXUS_ANTIGRAVITY_TOKEN, which project acme does not grant its pylons. Grant project acme NEXUS_ANTIGRAVITY_TOKEN, then hand off again");
+  assert.deepEqual(s.registry.threads.threads(), []);
+
+  const granted = await s.call("PATCH", "/v1/projects/acme", { secrets: [...project.secrets, token] });
+  assert.equal(granted.status, 200, JSON.stringify(granted.body));
+  const started = await s.call("POST", "/v1/threads", moved);
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  assert.equal(s.registry.threads.claudeWorker((started.body as Thread).id)!.harness, "antigravity");
+
+  // Pi's adapter lists a session from its file, signed in or not, so a project without the chatgpt login still takes one.
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { logins: [] })).status, 200);
+  const pi = await s.call("POST", "/v1/threads", { ...moved, agent: "pi", requestId: "handoff:pi", handoff: { ...handoff, conversation: { harness: "pi", session: "p-1", files: [{ path: "agent/sessions/--work-acme--/2026-12-06T21-39-43-101Z_p-1.jsonl" }] } } });
+  assert.equal(pi.status, 201, JSON.stringify(pi.body));
+});
+
 test("a handoff start that names its worker as agent claude-code, with the message, starts the same worker", async (t) => {
   const s = await testApi(t);
   await seedApi(s);
@@ -166,7 +191,7 @@ test("a seed the pylon's script applied ends the wait at where its transcript en
   const [sh, c, text, name, ...args] = ran[0]!;
   assert.deepEqual([sh, c, name], ["sh", "-c", "nexus-handoff"]);
   assert.ok(text!.includes("git index-pack --stdin") && !text!.includes("feature") && !text!.includes(handoff.git.head), "the script holds no value a client gave");
-  assert.deepEqual(args, ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", "", `/home/user/.claude/projects/-home-user-workspace-repo/${session}.jsonl`, "5"]);
+  assert.deepEqual(args, ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", "", "", `/home/user/.claude/projects/-home-user-workspace-repo/${session}.jsonl`, "5"]);
 
   script = "cat > /dev/null; echo done";
   const unsaid = await seed(s.port, s.thread.id, [5], Buffer.from("hello"));
@@ -222,7 +247,7 @@ test("a handoff of a harness without a function of its own keeps its session's I
   const applied = await seed(s.port, id, [5, 3], Buffer.from("hello"));
   assert.equal(applied.exit, 0);
   assert.deepEqual(ran[0]!.slice(4), [
-    "/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", "", ".notes/log/2026/n-7.jsonl", "5", ".notes/db/n-7.db", "3",
+    "/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", "", "", ".notes/log/2026/n-7.jsonl", "5", ".notes/db/n-7.db", "3",
     "--", "node", "/usr/local/bin/nexus-acp-bridge.mjs", "recorded", "n-7", "--", "notes", "acp",
   ], "each place is under the store, which the script puts under its user's home, and then the bridge's command that asks the agent where the session started");
   const seeded = s.registry.threads.claudeWorker(id)!;
@@ -259,7 +284,7 @@ test("a handoff of the checkout alone starts its worker fresh on the message, on
   assert.equal(named.status, 400, "a seed of the checkout alone names no file");
   const applied = await seed(s.port, id, [], Buffer.from("pack"));
   assert.equal(applied.exit, 0);
-  assert.equal(ran[0]!.length, 12, "the script is given no file");
+  assert.equal(ran[0]!.length, 13, "the script is given no file");
   assert.equal(s.registry.threads.claudeWorker(id)!.state, "pending");
   assert.deepEqual(s.registry.threads.claudeEntries(id).map((e) => e.kind === "notice" ? e.text : e.kind), ["This thread continues work from laptop:/work/acme in a new Antigravity session."]);
 });

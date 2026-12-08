@@ -93,6 +93,11 @@ export interface HarnessConversation {
    * Each lands at the same path under the store in the pylon.
    */
   files: readonly [ConversationFile, ...ConversationFile[]];
+  /**
+   * Its agent's ACP server answers `session/list`, which a handoff's seed asks, only once its pylon's boot signed it in.
+   * agy 1.5.25 answers `Authentication required` until its token file exists (measured, FIX5).
+   */
+  listsSignedIn?: true;
 }
 
 /** `lines` is carried up to its last line break. `sqlite` is carried as a backup taken through SQLite. */
@@ -188,7 +193,7 @@ export const harnesses = {
     },
     worker: { driver: "acp", argv: ["antigravity", "acp"] },
     models: { family: "google" },
-    conversation: { store: { path: ".gemini/antigravity-cli" }, files: [{ path: "conversations/{id}.db", snapshot: "sqlite" }] },
+    conversation: { store: { path: ".gemini/antigravity-cli" }, files: [{ path: "conversations/{id}.db", snapshot: "sqlite" }], listsSignedIn: true },
   },
   shell: { label: "Shell", menu: { text: "New shell", place: 0 }, activity: "herdr", signIn: null, session: null, setup: { files: [] }, shared: true, install: { kind: "none" } },
 } as const satisfies Record<string, HarnessDefinition>;
@@ -199,6 +204,13 @@ export const harnessIds: readonly [SessionHarness, ...SessionHarness[]] = Object
 /** The project logins that sign a harness in, in the order of the harnesses. */
 export type HarnessLogin = Extract<(typeof harnesses)[SessionHarness]["signIn"], { login: string }>["login"];
 export const harnessLogins: readonly [HarnessLogin, ...HarnessLogin[]] = [...new Set(Object.values<HarnessDefinition>(harnesses).flatMap(({ signIn }) => signIn?.login ?? []))] as [HarnessLogin, ...HarnessLogin[]];
+
+/**
+ * Whether a pylon granted `secrets` holds one of `definition`'s sign-in grants: an owner's grant counts only for a
+ * harness a shared install runs. A pylon's boot runs a harness's login only then, and nothing else signs its agent in.
+ */
+export const signInGranted = ({ signIn, shared }: Pick<HarnessDefinition, "signIn" | "shared">, secrets: readonly SecretGrant[]): boolean =>
+  signIn?.grants.some((grant) => secrets.some((s) => s.name === grant.name && (s.owner !== true || shared))) ?? false;
 
 /** The open-session fields a harness takes. One with no session resumes nothing, and one with no model flag takes no model. */
 export const takesOf = ({ session }: HarnessDefinition) =>

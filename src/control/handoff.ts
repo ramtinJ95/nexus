@@ -7,8 +7,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { acpBridge, checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
+import { secretsProfile } from "../guest-contract.ts";
 import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, type Handoff } from "../contract/handoff.ts";
-import { codexProvider, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
+import { codexProvider, isHarness, signInGranted, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
+import { launchers } from "../probe/guest/launchers.ts";
+import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
 import type { ThreadId } from "../ids.ts";
 import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
@@ -120,19 +123,51 @@ export function placesOf(handoff: WorkerHandoff, known: HarnessDefinitions): rea
   return conversation.files.map(({ path }) => `${store}/${path}`);
 }
 
+/** The ACP server the seed starts to ask where a session of `harness` started: its worker's, when its files keep their places. */
+function askedAgent(harness: HarnessId, known: HarnessDefinitions): readonly string[] | undefined {
+  const worker = placementOf(harness) === undefined && Object.hasOwn(known, harness) ? known[harness]!.worker : undefined;
+  return worker?.driver === "acp" ? worker.argv : undefined;
+}
+
 /**
  * A `--` and the command that prints the folder a handoff's session started in, which its agent's ACP server lists,
  * for a harness whose worker runs one and whose files keep their places. Nothing for any other.
  */
 function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions): string[] {
-  if (conversation === undefined || placementOf(conversation.harness) !== undefined) return [];
-  const worker = Object.hasOwn(known, conversation.harness) ? known[conversation.harness]!.worker : undefined;
-  return worker?.driver === "acp" ? ["--", "node", acpBridge, "recorded", conversation.session, "--", ...worker.argv] : [];
+  if (conversation === undefined) return [];
+  const agent = askedAgent(conversation.harness, known);
+  return agent === undefined ? [] : ["--", "node", acpBridge, "recorded", conversation.session, "--", ...agent];
+}
+
+/**
+ * The login of a harness whose agent lists sessions only once signed in, the one its pylon's boot runs, which the seed
+ * runs again before it changes anything, so a login that failed at boot fails the handoff with its own words. The seed's
+ * shell is no login shell, so it first reads the granted secrets as the boot's login shell does. Nothing for any other
+ * harness.
+ */
+function loginOf({ conversation }: WorkerHandoff, known: HarnessDefinitions): string {
+  if (conversation === undefined || !isHarness(conversation.harness) || !Object.hasOwn(known, conversation.harness)) return "";
+  const login = known[conversation.harness]!.conversation?.listsSignedIn === true ? launchers[conversation.harness]?.login : undefined;
+  return login === undefined ? "" : `[ ! -r ${secretsProfile} ] || . ${secretsProfile}; ${login}`;
+}
+
+/**
+ * Refuses a handoff whose seed would ask an agent that lists sessions only once signed in, when its pylon, booted with
+ * `secrets`, is granted none of its sign-in grants (signInGranted), so no login there, at boot or in the seed, has a
+ * token to write.
+ */
+export function checkSeedSignIn({ conversation }: Handoff, project: string, known: HarnessDefinitions, secrets: readonly SecretGrant[]): void {
+  if (conversation === undefined || askedAgent(conversation.harness, known) === undefined) return;
+  const definition = known[conversation.harness]!;
+  const { signIn } = definition;
+  if (definition.conversation?.listsSignedIn !== true || signIn === null || signInGranted(definition, secrets)) return;
+  throw new Refusal("conflict", `the seed of this handoff asks ${definition.label} where its session started, and a pylon signs ${definition.label} in only through ${signIn.grants.map(({ name }) => name).join(" or ")}, which project ${project} does not grant its pylons. Grant project ${project} ${signIn.grants[0]!.name}, then hand off again`, "no-login");
 }
 
 /**
  * Applies a seed. $6 is how many bytes of each file's end the last line hashes, $7 the handoff folder, $8 the program
- * rewriteOf gives, or nothing, each pair of arguments after it up to a `--` a file: its place, absolute or under $HOME,
+ * rewriteOf gives, or nothing, $9 the login loginOf gives, or nothing, which runs first, so a login that fails fails the
+ * seed with exit 1 and what it printed before anything changes, each pair of arguments after it up to a `--` a file: its place, absolute or under $HOME,
  * and its bytes, and the arguments after the `--` the command recordedBy gives, if any. Its stdin is each file's bytes
  * in turn, and then a git pack to its end. Each file, once whole, is rewritten by the program, and one it refuses fails
  * the seed with exit 1 and what it printed. Nothing in the pylon changes until all have come whole and been rewritten:
@@ -150,12 +185,13 @@ function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions):
  */
 const applyScript = `exec 2>&1
 set -eu
-repo=$1 branch=$2 head=$3 index=$4 tree=$5 before=$6 from=$7 rewrite=$8
-shift 8
+repo=$1 branch=$2 head=$3 index=$4 tree=$5 before=$6 from=$7 rewrite=$8 login=$9
+shift 9
 fail() { echo "nexus handoff: $1"; exit "\${2:-${badSeed}}"; }
 asRoot() { "$@" 2> /dev/null || sudo -n "$@"; }
 cd "$repo"
 git check-ref-format --branch "$branch" > /dev/null || fail "$branch is not a branch name git takes"
+[ -z "$login" ] || said=$(sh -c "$login" 2>&1) || fail "the agent's login failed before anything here changed, so it cannot be asked where the session started: $said" 1
 # Each pair up to a -- goes from the front of the list to its back, with its place made absolute. Then the -- is
 # dropped and the command after it goes to the back too, so the files are first again.
 files=0
@@ -221,7 +257,7 @@ export interface SeedFile { place: string; bytes: number }
 
 /** The argv that applies `handoff`'s seed in the pylon, with its `files` in the handoff's order, among the harnesses `known`. */
 export const applyArgv = (handoff: WorkerHandoff, branch: string, files: readonly SeedFile[], known: HarnessDefinitions): string[] => [
-  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes), handoff.from.path, rewriteOf(handoff),
+  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes), handoff.from.path, rewriteOf(handoff), loginOf(handoff, known),
   ...files.flatMap(({ place, bytes }) => [place, String(bytes)]), ...recordedBy(handoff, known),
 ];
 

@@ -31,7 +31,7 @@ import { existsError } from "./storage.ts";
 import { instanceFiles } from "./instance-layout.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { nexusKvm } from "../../images/pylon/nexus-contract.ts";
-import { hookFailsBoot } from "../guest-contract.ts";
+import { hookFailsBoot, secretsProfile } from "../guest-contract.ts";
 
 /**
  * Logs a resume's output and then one `resume:` line with its outcome, however long it runs. A failed resume
@@ -526,7 +526,7 @@ export class SandboxRuntime {
 			startRelay(guest),
 			writeFiles(vm, [
 				{
-					path: "/etc/profile.d/nexus-secrets.sh",
+					path: secretsProfile,
 					owner: "root",
 					mode: 0o644,
 					content: Object.entries(placeholders)
@@ -562,7 +562,7 @@ export class SandboxRuntime {
 		const [, markerBytes] = await Promise.all([
 			writeFiles(vm, [
 				{
-					path: "/etc/profile.d/nexus-secrets.sh",
+					path: secretsProfile,
 					owner: "root",
 					mode: 0o644,
 					content: Object.entries(placeholders)

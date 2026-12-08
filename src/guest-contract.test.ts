@@ -18,6 +18,7 @@ test("each name and limit equals the literal it replaced", () => {
     coreAttach: "hc",
     coreViewer: "([^ ]*/)?(herdr-core|hc)( attach( .*)?)?",
     coreStartMs: 5_000,
+    secretsProfile: "/etc/profile.d/nexus-secrets.sh",
   });
   assert.equal(startCore, "setsid -f tini -s -- herdr-core serve </dev/null >/dev/null 2>&1");
   assert.equal(ensureCore, `{ up() ${coreRunning}; up || { ${startCore}; i=250; while [ $((i-=1)) -gt 0 ] && ! up; do sleep 0.02; done; up; }; }`);
