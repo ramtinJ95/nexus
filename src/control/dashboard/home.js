@@ -5,6 +5,7 @@
 import { afterSwap, refreshAfter, refreshNow, toggled } from "./page.js";
 import { needSelectors } from "./notifications.js";
 import { kept, narrow, peekParam, storageKeys } from "./contract.ts";
+import { matchesShortcut } from "./keybindings.js";
 
 const split = document.getElementById("split");
 const phone = matchMedia(narrow);
@@ -103,7 +104,7 @@ if (split !== null) {
   // A card that goes, as its answer takes it off, leaves its work's preview to show.
   afterSwap(() => split.classList.toggle("peeking", document.getElementById("peek").childElementCount > 0));
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !split.classList.contains("peeking") || document.querySelector("dialog[open]") !== null) return;
+    if (!matchesShortcut("escape", event) || !split.classList.contains("peeking") || document.querySelector("dialog[open]") !== null) return;
     peek("");
   });
 }

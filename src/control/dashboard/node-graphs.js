@@ -20,7 +20,8 @@ const grid = section.querySelector(".graph-grid");
 const errorNote = document.getElementById("graphs-error");
 
 let range = rangeOf(kept.read(storageKeys.graphRange));
-const hidden = new Set((() => { try { return JSON.parse(kept.read(storageKeys.hiddenGraphs) ?? "[]"); } catch { return []; } })());
+const savedHidden = kept.readJson(storageKeys.hiddenGraphs, []);
+const hidden = new Set(Array.isArray(savedHidden) ? savedHidden : []);
 let slots = slotter();
 /** The range's history, null until a fetch answers and after one fails, so the next poll fetches again. */
 let history = null;
@@ -151,7 +152,7 @@ function view(chart, figure) {
     const show = hidden.has(id(line));
     if (show) hidden.delete(id(line));
     else hidden.add(id(line));
-    kept.write(storageKeys.hiddenGraphs, JSON.stringify([...hidden]));
+    kept.writeJson(storageKeys.hiddenGraphs, [...hidden]);
     key.setAttribute("aria-pressed", String(show));
     for (let s = seriesIndex(i); s < seriesIndex(i + 1); s++) v.u.setSeries(s, { show });
   }
@@ -272,8 +273,12 @@ for (const b of buttons) {
 }
 pick();
 void load();
-// The Cluster page's switch to another node names it here, and the graphs draw it in the same range and lines.
-new MutationObserver(() => void load()).observe(section, { attributeFilter: ["data-node"] });
+
+/** Loads the graphs for `node`, keeping the picked range and hidden lines. */
+export function showNode(node) {
+  section.dataset.node = node;
+  return load();
+}
 
 afterSwap(() => {
   const sample = document.querySelector("#node-health [data-sample]")?.dataset.sample;

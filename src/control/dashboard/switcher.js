@@ -1,7 +1,7 @@
 // Ctrl/⌘K's switcher, which find.js loads and opens: the open threads the thread list last read, matched as the
 // sidebar's filter matches, picked by the keyboard, and last a search of the archived and deleted ones, which only their
 // page lists.
-import { findText, found } from "./contract.ts";
+import { findText, found, lastActive } from "./contract.ts";
 
 const dialog = document.getElementById("switcher");
 const input = document.getElementById("switcher-q");
@@ -12,7 +12,6 @@ let rows = [];
 let entries = [];
 let picked = 0;
 
-const lastActive = (r) => Math.max(r.createdAt, r.lastAgentActivityAt ?? 0, r.lastHumanActivityAt ?? 0);
 function entriesFor(query) {
   const matched = rows.filter((r) => found(findText(r, r.pullRequestNumbers), query)).toSorted((a, b) => lastActive(b) - lastActive(a)).slice(0, shown)
     .map((r) => ({ href: `/threads/${r.id}`, title: r.title, note: r.project }));

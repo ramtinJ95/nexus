@@ -4,8 +4,8 @@ import { doctorRoutes } from "../../contract/reports.ts";
 import { checkName } from "../plain-wording.ts";
 import { statuses } from "../doctor-model.ts";
 import { notificationChannel, noticeText, noticeUrl } from "./notifications.js";
+import { focused } from "./browser.js";
 
-const focused = () => document.visibilityState === "visible" && document.hasFocus();
 const refresh = async () => (await import("./page.js")).refreshNow();
 
 /**
@@ -39,15 +39,30 @@ export function newChanges(baseline) {
   };
 }
 
+let catchUpRetry;
+let catchUpAttempt = 0;
+
 /**
  * Hands on every change kept, oldest first, for a stream that opened again. A failed read tries again, from 1 s and
- * doubling up to 30 s, since an open stream gives no other chance to.
+ * doubling up to 30 s, since an open stream gives no other chance to. At most one retry is pending at a time, and a
+ * newer call or a successful read cancels any older pending retry.
  */
 export async function caughtUp(hand, wait = 1000) {
+  const attempt = ++catchUpAttempt;
+  clearTimeout(catchUpRetry);
+  catchUpRetry = undefined;
   try {
-    for (const change of (await (await import("./request.js")).request(doctorRoutes.changes, {}, AbortSignal.timeout(10_000))).reverse()) hand(change);
+    const changes = await (await import("./request.js")).request(doctorRoutes.changes, {}, AbortSignal.timeout(10_000));
+    catchUpAttempt++;
+    clearTimeout(catchUpRetry);
+    catchUpRetry = undefined;
+    for (const change of changes.reverse()) hand(change);
   } catch {
-    setTimeout(() => void caughtUp(hand, Math.min(wait * 2, 30_000)), wait);
+    if (attempt !== catchUpAttempt) return;
+    catchUpRetry = setTimeout(() => {
+      catchUpRetry = undefined;
+      void caughtUp(hand, Math.min(wait * 2, 30_000));
+    }, wait);
   }
 }
 
@@ -147,18 +162,46 @@ export function showHealth(change, refreshed = refresh) {
 }
 
 /** Marks the problems the Health page shows seen once the person looks at it, which clears the sidebar's count. */
-export function markHealthSeen() {
+export function markHealthSeen({
+  onRefresh,
+  request: send,
+  refresh: refreshPage = refresh,
+  focused: isFocused = focused,
+  document: doc = globalThis.document,
+  window: win = globalThis.window,
+  AbortSignal: signal = globalThis.AbortSignal,
+} = {}) {
   let marked = null;
   let marking = false;
-  setInterval(async () => {
-    const owed = focused() ? owedHealthSeen(document.querySelector("[data-health-through]"), marked) : null;
-    if (owed === null || marking) return;
+  let again = false;
+  async function check() {
+    const owed = isFocused() ? owedHealthSeen(doc.querySelector("[data-health-through]"), marked) : null;
+    if (owed === null) return;
+    if (marking) return void (again = true);
     marking = true;
+    let ok = false;
     try {
-      await (await import("./request.js")).request(doctorRoutes.seen, { body: owed }, AbortSignal.timeout(10_000));
+      const req = send ?? (await import("./request.js")).request;
+      await req(doctorRoutes.seen, { body: owed }, signal.timeout(10_000));
       marked = owed.through;
-      void refresh();
+      ok = true;
+      void refreshPage();
     } catch { /* The page's refresh reports connection failures. */ }
-    finally { marking = false; }
-  }, 1000);
+    finally {
+      marking = false;
+      const retry = ok && again;
+      again = false;
+      if (retry) void check();
+    }
+  }
+  const trigger = () => { void check(); };
+  doc.addEventListener("visibilitychange", trigger);
+  win.addEventListener("focus", trigger);
+  if (onRefresh !== undefined) onRefresh(trigger);
+  else void import("./page.js").then(({ afterRefresh }) => afterRefresh(trigger));
+  trigger();
+  return () => {
+    doc.removeEventListener("visibilitychange", trigger);
+    win.removeEventListener("focus", trigger);
+  };
 }
