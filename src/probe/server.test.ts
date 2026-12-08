@@ -535,12 +535,14 @@ test("jobs that finish together publish fewer snapshots than jobs, and the last 
     return list();
   };
   const snapshots: string[][] = [];
-  let onSnapshot: (() => void) | null = null;
+  const waiters = new Set<() => void>();
+  const nextSnapshot = () => new Promise<void>((resolve) => waiters.add(resolve));
   void (async () => {
     for (let e = await events.next(); !e.done; e = await events.next()) {
       if (e.value.type === "snapshot") {
         snapshots.push(e.value.observation.pylons.filter((p) => p.phase === "running").map((p) => p.pylonId));
-        onSnapshot?.();
+        for (const resolve of waiters) resolve();
+        waiters.clear();
       }
     }
   })().catch(() => undefined);
@@ -550,11 +552,11 @@ test("jobs that finish together publish fewer snapshots than jobs, and the last 
   // Let every finished job's publishSnapshot() queue behind the held read before releasing it.
   await new Promise((resolve) => setImmediate(resolve));
   releaseFirst.resolve();
-  while (snapshots.length === 0 || snapshots.at(-1)!.length < ids.length) await new Promise<void>((resolve) => { onSnapshot = resolve; });
+  while (snapshots.length === 0 || snapshots.at(-1)!.length < ids.length) await nextSnapshot();
   // A fresh observe runs its initial snapshot at the back of betweenReads, after any snapshot the burst queued.
   await observing(t, client).next();
   const emitted = listCalls - 1;
-  while (snapshots.length < emitted) await new Promise<void>((resolve) => { onSnapshot = resolve; });
+  while (snapshots.length < emitted) await nextSnapshot();
   assert.ok(snapshots.length > 0 && snapshots.length < ids.length, `${snapshots.length} snapshots`);
   assert.deepEqual(snapshots.at(-1), ids);
 });
@@ -1786,8 +1788,13 @@ test("observations carry the ports the guest listens on, and one that starts lis
 test("a listening poll reads the ports of the pylons the last snapshot saw running, and lists no pylons", async (t) => {
   let ports = [5173];
   let reads = 0;
-  let onRead: (() => void) | null = null;
-  const { client, fake } = await setup(t, { listeningPollMs: 5 }, listeningGuest(() => { reads++; onRead?.(); return ports; }));
+  const readWaiters = new Set<() => void>();
+  const { client, fake } = await setup(t, { listeningPollMs: 5 }, listeningGuest(() => {
+    reads++;
+    for (const resolve of readWaiters) resolve();
+    readWaiters.clear();
+    return ports;
+  }));
   const env = envelope(spawnJob, node, Date.now());
   await client.submit(env);
   await finished(client, env.jobId);
@@ -1797,7 +1804,7 @@ test("a listening poll reads the ports of the pylons the last snapshot saw runni
   const list = fake.backend.list;
   fake.backend.list = () => { listed++; return list(); };
   const target = reads + 15;
-  while (reads < target) await new Promise<void>((resolve) => { onRead = resolve; });
+  while (reads < target) await new Promise<void>((resolve) => readWaiters.add(resolve));
   assert.equal(listed, 0, "15 polls listed nothing");
   ports = [3000, 5173];
   assert.deepEqual(runningPylon((await events.next()).value)?.listening, [{ port: 3000 }, { port: 5173 }], "a poll still sees the new port");
