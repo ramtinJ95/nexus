@@ -375,6 +375,31 @@ test("a granted Antigravity seed, whose shell has no secret of its own, signs th
   assert.deepEqual(await readdir(main), [], "the agent, signed in, lists the folder the session started in, which is made");
 });
 
+test("an Antigravity seed trusts its handoff folder beside the checkout, once however often it runs, and leaves a settings file that is not an object with a list as it is", async (t) => {
+  const { laptop, state, pack, handoff: claude } = await handedOff(t);
+  const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
+  await writeFile(join(pylon.root, "nexus-secrets.sh"), "export NEXUS_ANTIGRAVITY_TOKEN='placeholder'\n");
+  const { antigravity } = harnesses;
+  const known = withBuiltIns({ antigravity: { ...antigravity, worker: { driver: "acp", argv: [process.execPath, "fake-acp-agent.mjs"] }, conversation: { store: { path: ".fake-acp-agent" }, files: [{ path: "{id}.jsonl", snapshot: "lines" }], listsSignedIn: true } } });
+  const folder = join(pylon.root, "work/acme");
+  const conversation = Buffer.from(`${JSON.stringify({ cwd: folder })}\n${JSON.stringify({ prompt: "remember lantern", reply: "ok", tools: [] })}\n`);
+  const handoff: WorkerHandoff = { ...claude, conversation: { harness: "antigravity", session: "a-1", files: [{ path: "a-1.jsonl" }] }, session: "a-1" };
+  const seed = () => apply(pylon.root, handoff, state.branch, [conversation.length], [conversation, pack], known, { NEXUS_FAKE_ACP_SIGNED_OUT: join(pylon.root, ".gemini/antigravity-cli/antigravity-oauth-token") });
+  const settings = join(pylon.root, ".gemini/antigravity-cli/settings.json");
+
+  for (const run of ["first", "second"]) {
+    const seeded = await seed();
+    assert.equal(seeded.code, 0, seeded.output);
+    assert.deepEqual(JSON.parse(await readFile(settings, "utf8")), { trustedWorkspaces: [checkoutDir, folder] }, `after the ${run} seed, the handoff folder is listed once, by its own path and not the checkout it links to`);
+  }
+
+  await writeFile(settings, "[]");
+  const refused = await seed();
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /agy: ~\/\.gemini\/antigravity-cli\/settings\.json is not a JSON object with a list of trustedWorkspaces, so it is left as it is/);
+  assert.equal(await readFile(settings, "utf8"), "[]");
+});
+
 /** A laptop's Pi session `id`, started in `cwd`, as Pi writes one: its header, a prompt and its reply. */
 const piSession = (id: string, cwd: string) => Buffer.from([
   { type: "session", version: 3, id, timestamp: "2026-12-06T21:39:43.101Z", cwd },
