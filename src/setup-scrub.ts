@@ -6,7 +6,8 @@
  * each boot of their pylons fills with that boot's placeholder. Any other secret refuses the whole upload, naming the
  * file and the key, never the value.
  */
-import { maxPromptPrefixChars, maxSetupFileBytes, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
+import { maxPromptPrefixChars, setupLeftOut, type SetupKeyLeftOut, type SetupUpload } from "./contract/setup.ts";
+import { maxSetupFileBytes } from "./protocol/harnesses.ts";
 import { isSetupPath } from "./setup-files.ts";
 import { ownerOnlyNames, secretNamePattern } from "./protocol/secret-grants.ts";
 

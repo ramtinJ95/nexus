@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { harnesses, harnessIds, takesOf, type HarnessDefinition } from "./harnesses.ts";
-import { chatgptTokenGrant, claudeGrants } from "./secret-grants.ts";
+import { agyLogin, harnesses, harnessIds, harnessLogins, skillFolders, takesOf, type HarnessDefinition } from "./harnesses.ts";
+import { chatgptTokenGrant, claudeGrants, ownerGrants, signInFlows, tokenChecks } from "./secret-grants.ts";
+import { loginNames, personLoginKinds, tokenKinds } from "../util/logins.ts";
 
 /**
  * The data fields of each built-in as it was before the definitions: its `agentKinds` entry, then its launcher row's
@@ -55,4 +56,27 @@ test("every data field a built-in had has a place in its definition, with the sa
       assert.deepEqual(place(harnesses[harness as keyof typeof before]), value, `${harness}.${field}`);
     }
   }
+});
+
+test("harnesses declare per-harness skill folders, login commands, and credential files", () => {
+  assert.deepEqual(skillFolders, {
+    "claude-code": { read: [".claude/skills"], pylon: ".claude/skills" },
+    codex: { read: [".codex/skills", ".agents/skills"], pylon: ".agents/skills" },
+  });
+  assert.equal(harnesses.antigravity.signIn.loginCommand, agyLogin);
+  assert.equal(harnesses.pi.signIn.credentialFile, ".pi/agent/auth.json");
+  assert.equal(harnesses.codex.signIn.credentialFile, ".codex/config.toml");
+  assert.equal(harnesses.antigravity.signIn.credentialFile, ".gemini/antigravity-cli/antigravity-oauth-token");
+  assert.ok(harnesses.pi.signIn.loginCommand.length > 0);
+  assert.ok(harnesses.codex.signIn.loginCommand.length > 0);
+});
+
+test("sign-in taxonomy derives PersonLoginKind, TokenKind, SignInFlow, HarnessLogin, ownerGrants and tokenChecks consistently", () => {
+  assert.deepEqual(personLoginKinds, ["claude", "github", "chatgpt"]);
+  assert.deepEqual(tokenKinds, ["claude", "github"]);
+  assert.deepEqual(signInFlows, ["claude", "chatgpt", "antigravity"]);
+  assert.deepEqual(harnessLogins, ["claude", "chatgpt"]);
+  assert.deepEqual(Object.keys(ownerGrants), personLoginKinds);
+  assert.deepEqual(Object.keys(loginNames), personLoginKinds);
+  assert.deepEqual(Object.keys(tokenChecks), tokenKinds);
 });

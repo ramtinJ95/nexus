@@ -1,4 +1,4 @@
-import { isLoginKind, loginKinds, loginRoutes as routes, tokenKinds, type GithubSignInPoll, type LoginKind, type TokenKind } from "../../contract/logins.ts";
+import { isLoginKind, loginKinds, loginRoutes as routes, tokenKinds, type GithubSignInPoll, type PersonLoginKind, type TokenKind } from "../../contract/logins.ts";
 import type { Person } from "../../foundation/ids.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
@@ -43,7 +43,7 @@ function ownable({ name, hosts }: SecretGrant): boolean {
 const isKey = (secret: { name: string; hosts: readonly string[] }, grant: SecretGrant) =>
   secret.name === grant.name && secret.hosts.length === grant.hosts.length && grant.hosts.every((host) => secret.hosts.includes(host));
 
-function loginNamed(name: string, keys: ReadonlyMap<string, SecretGrant>): { kind: LoginKind } | { key: SecretGrant } {
+function loginNamed(name: string, keys: ReadonlyMap<string, SecretGrant>): { kind: PersonLoginKind } | { key: SecretGrant } {
   if (isLoginKind(name)) return { kind: name };
   const key = keys.get(name);
   if (key !== undefined) return { key };

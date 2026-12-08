@@ -3,7 +3,7 @@ import { buffer } from "node:stream/consumers";
 import { secretHostPattern, secretNamePattern } from "../../protocol/secret-grants.ts";
 import { CliError, UsageError } from "../transport.ts";
 import { type Command, type Io, listText, str, strs, request, resourcesOf, resourceOptions, table } from "../kit.ts";
-import { defaultSecondReview, projectRoutes, type LoginKind, type Project, type ProjectAnswer, type SecondReview } from "../../contract/projects.ts";
+import { defaultSecondReview, projectRoutes, type HarnessLogin, type Project, type ProjectAnswer, type SecondReview } from "../../contract/projects.ts";
 import type { ReviewerSeat } from "../../protocol/roles.ts";
 
 /**
@@ -225,7 +225,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       const added = await request(api, projectRoutes.add, { body: {
         id: id!, repoUrl, ...branch === undefined ? {} : { defaultBranch: branch }, ...node === undefined ? {} : { defaultNode: node }, ...resources === undefined ? {} : { resources },
         // The API refuses a login it does not know.
-        allowedHosts: strs(v, "allow-host"), secrets, logins: strs(v, "login") as LoginKind[],
+        allowedHosts: strs(v, "allow-host"), secrets, logins: strs(v, "login") as HarnessLogin[],
         ...rulesFile === undefined ? {} : { standingRules: await rulesFileOf(rulesFile, io.stdin) },
       } });
       // Only an edit records who turned auto review on, so a new project's add cannot name someone else.

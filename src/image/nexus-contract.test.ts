@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import * as contract from "../../images/pylon/nexus-contract.ts";
+import { harnessLogins, type HarnessLogin } from "../protocol/harnesses.ts";
 import { efforts, type Effort } from "../protocol/roles.ts";
 
 const image = (file: string) => readFileSync(new URL(`../../images/pylon/${file}`, import.meta.url), "utf8");
@@ -108,4 +109,13 @@ test("nexus-contract.ts keeps its own copy of efforts matching protocol/roles.ts
   assert.ok(match !== null, "nexus-contract.ts declares claude.effort");
   const values = [...match[1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
   assert.deepEqual(values, [...efforts]);
+});
+
+test("nexus-contract.ts keeps its own copy of HarnessLogin matching protocol/harnesses.ts", () => {
+  type Eq<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+  true satisfies Eq<contract.PylonInfo["logins"][number], HarnessLogin>;
+  const match = /\blogins:\s*readonly\s*\(([^)]+)\)\[\]/.exec(image("nexus-contract.ts"));
+  assert.ok(match !== null, "nexus-contract.ts declares PylonInfo.logins");
+  const values = [...match[1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+  assert.deepEqual(values, [...harnessLogins]);
 });

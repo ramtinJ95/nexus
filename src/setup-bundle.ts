@@ -5,7 +5,8 @@
 import { canonicalSha256 } from "./foundation/canonical-sha256.ts";
 import { compare } from "./util/compare.ts";
 import { bundleIdFrom, type BundleId } from "./foundation/ids.ts";
-import { maxBundleBytes, maxBundleFiles, skillFolders, type BundleLeftOut, type BundlePlugin, type BundleSkills, type SetupBundle, type SkillHarness } from "./contract/setup.ts";
+import { maxBundleBytes, maxBundleFiles, type BundleLeftOut, type BundlePlugin, type BundleSkills, type SetupBundle } from "./contract/setup.ts";
+import { skillFolders, type SkillHarness } from "./protocol/harnesses.ts";
 import { leaveOuts } from "./setup-rules.ts";
 import { bundleSecrets } from "./setup-scrub.ts";
 

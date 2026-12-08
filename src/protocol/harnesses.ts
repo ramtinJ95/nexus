@@ -4,8 +4,10 @@
  * seed or a sign-in script, keyed by the same IDs. It loads no zod, so the CLI can name the harnesses.
  */
 import { antigravityTokenGrant, chatgptTokenGrant, claudeGrants, type SecretGrant, type SignInFlow } from "./secret-grants.ts";
+import { defaultHarnessModel } from "./models.ts";
 import type { BuildPins } from "./images.ts";
-import { helpersDir } from "../../images/pylon/nexus-contract.ts";
+import { shellQuote as q } from "../foundation/shell.ts";
+import { checkoutDir, helpersDir } from "../../images/pylon/nexus-contract.ts";
 
 /** How a terminal session of a harness starts and resumes. */
 export interface HarnessSession {
@@ -38,6 +40,10 @@ export interface HarnessSession {
 
 /** A file of the person's home, or a folder whose `.md` files are, that `nexus setup sync` reads for a harness. */
 export interface SetupFile { path: string; what: string; folder?: true }
+/** The folders under the home `nexus setup sync` reads skills from, and the folder a pylon puts them in. */
+export interface SkillFolder { readonly read: readonly string[]; readonly pylon: string }
+/** The guest writes each file of an overlay up to 1 MiB, and the control plane reads a request body up to 1 MiB. */
+export const maxSetupFileBytes = 1 << 20;
 
 /**
  * How the pylon image gets a harness's program. loadImageRecipe (image/recipe.ts) renders the npm and archive entries
@@ -68,12 +74,13 @@ export interface HarnessDefinition {
    * The secret grants that sign its agent in, any one of which serves. The control plane holds the value of a `held`
    * one and hands it to every probe, so no node's secret file sets it. `login` names the sign-in flow that grants it.
    * Without one, the first grant is a key in its variable, which a person stores with `nexus login <harness>`.
+   * `credentialFile` names the file under the guest's home written by `loginCommand` on every boot of a granted pylon.
    */
-  signIn: { readonly grants: readonly SecretGrant[]; readonly held: boolean; readonly login?: SignInFlow } | null;
+  signIn: { readonly grants: readonly SecretGrant[]; readonly held: boolean; readonly login?: SignInFlow; readonly credentialFile?: string; readonly loginCommand?: string } | null;
   /** Null for a shell, which is its terminal's own login shell, so it starts nothing and resumes nothing. */
   session: HarnessSession | null;
   /** What `nexus setup sync` reads of the person's home for it, as paths under the home. */
-  setup: { readonly files: readonly SetupFile[] };
+  setup: { readonly files: readonly SetupFile[]; readonly skills?: SkillFolder; readonly keptFiles?: readonly string[] };
   /** Whether a shared install lets a person run this kind of session in a pylon. */
   shared: boolean;
   install: HarnessInstall;
@@ -107,8 +114,230 @@ export interface ConversationFile { path: string; snapshot: "lines" | "sqlite" }
 export type WorkerDefinition = { driver: "terminal" } | { driver: "acp"; argv: readonly [string, ...string[]] };
 
 const claudeSessionLabel = "claude.session_id";
+const codexSessionLabel = "codex.session_id";
 /** The model provider a pylon's Codex runs, which its boot login writes into ~/.codex/config.toml. */
 export const codexProvider = "nexus-chatgpt";
+/** The model Codex runs on: one that Sign in with ChatGPT's token offers, which Codex's own default is not. */
+export const codexModel = defaultHarnessModel.modelId;
+
+/**
+ * The session ID in the JSON a SessionStart hook reads on its stdin, as a shell substitution: jq where the image has it,
+ * else Python without site.py, either far quicker to start than Node.
+ */
+export const hookSessionId = `$(if command -v jq >/dev/null 2>&1; then jq -r .session_id; else python3 -S -c 'import json,sys;print(json.load(sys.stdin)["session_id"],end="")'; fi)`;
+
+/**
+ * Codex's SessionStart hook, which it runs as a session takes its first prompt: labels its terminal with the session,
+ * which `codex resume` takes. Outside a Herdr Core terminal it does nothing.
+ */
+const labelCodexSession = `test -z "$HC_TERMINAL_ID" || herdr-core label "$HC_TERMINAL_ID" "${codexSessionLabel}=${hookSessionId}" >/dev/null 2>&1; exit 0`;
+
+/**
+ * Sets pi's `openai` entry in ~/.pi/agent/auth.json, keeping every other provider's, to a ChatGPT sign-in whose access
+ * token is the chatgpt login's placeholder, which the host swaps for the real token toward api.openai.com only. With no
+ * refresh token and an expiry in 2100, pi never tries a refresh. It then trusts the checkout in ~/.pi/agent/trust.json,
+ * so a pi that starts there asks nothing first.
+ */
+const piChatgptLogin = [
+  "import json,os,sys",
+  "d=os.path.join(os.environ['HOME'],'.pi','agent')",
+  "f=os.path.join(d,'auth.json')",
+  `a=os.environ.get(${JSON.stringify(chatgptTokenGrant.name)})`,
+  "if not a:",
+  ` print(${JSON.stringify(`pi: ${chatgptTokenGrant.name} is not set, so ~/.pi/agent/auth.json is left as it is`)})`,
+  " sys.exit(1)",
+  "def load(f):",
+  " try:",
+  "  with open(f,'r',encoding='utf-8') as fh: v=json.load(fh)",
+  " except FileNotFoundError: return {}",
+  " except Exception: v=None",
+  " if not isinstance(v,dict):",
+  "  print('pi: ~/.pi/agent/'+os.path.basename(f)+' is not a readable JSON object, so it is left as it is')",
+  "  sys.exit(1)",
+  " return v",
+  "def put(f,v):",
+  " os.makedirs(d,mode=0o700,exist_ok=True)",
+  " os.chmod(d,0o700)",
+  " tmp=f+'.nexus-tmp'",
+  " fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)",
+  " with os.fdopen(fd,'w',encoding='utf-8') as fh: fh.write(json.dumps(v,indent=2)+'\\n')",
+  " os.chmod(tmp,0o600)",
+  " os.replace(tmp,f)",
+  "auth=load(f)",
+  "auth['openai']={'type':'oauth','access':a,'refresh':'','expires':4102444800000}",
+  "put(f,auth)",
+  `print("pi: signed in to ChatGPT as its openai provider")`,
+  `c=os.path.realpath(${JSON.stringify(checkoutDir)})`,
+  "if c==os.path.dirname(c) or c==os.path.realpath(os.environ['HOME']):",
+  ` print("pi: refusing to trust root or HOME")`,
+  " sys.exit(1)",
+  "t=os.path.join(d,'trust.json')",
+  "trust=load(t)",
+  "if trust.get(c) is not True:",
+  " trust[c]=True",
+  " put(t,trust)",
+  `print("pi: trusts the checkout")`,
+].join("\n");
+
+/**
+ * Writes agy's token file with the Antigravity login's placeholder as its access token, which the host swaps for the real
+ * token toward the grant's hosts only. With no refresh token and an expiry in 2100, agy never refreshes the file. It then
+ * adds each folder its arguments name, the checkout first, to trustedWorkspaces in ~/.gemini/antigravity-cli/settings.json
+ * as named, not resolved, since agy asks about a link by the link's own path. It keeps the file's other keys, so an agy
+ * that starts in one of them asks nothing first.
+ */
+export const agyLoginScript = [
+  "import json,os,sys",
+  `a=os.environ.get(${JSON.stringify(antigravityTokenGrant.name)})`,
+  "if not a:",
+  ` print(${JSON.stringify(`agy: ${antigravityTokenGrant.name} is not set, so ~/.gemini/antigravity-cli/antigravity-oauth-token is left as it is`)})`,
+  " sys.exit(1)",
+  "d=os.path.join(os.environ['HOME'],'.gemini','antigravity-cli')",
+  "def put(f,v):",
+  " os.makedirs(d,mode=0o700,exist_ok=True)",
+  " tmp=f+'.nexus-tmp'",
+  " fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)",
+  " with os.fdopen(fd,'w',encoding='utf-8') as fh: json.dump(v,fh)",
+  " os.chmod(tmp,0o600)",
+  " os.replace(tmp,f)",
+  "put(os.path.join(d,'antigravity-oauth-token'),{'token':{'access_token':a,'token_type':'Bearer','expiry':'2100-01-01T00:00:00Z'},'auth_method':'consumer'})",
+  `print("agy: signed in to Google through ${antigravityTokenGrant.name}")`,
+  "t=[os.path.abspath(c) for c in sys.argv[1:]]",
+  "for c in map(os.path.realpath,t):",
+  " if c==os.path.dirname(c) or c==os.path.realpath(os.environ['HOME']):",
+  `  print("agy: refusing to trust root or HOME")`,
+  "  sys.exit(1)",
+  "f=os.path.join(d,'settings.json')",
+  "try:",
+  " with open(f,'r',encoding='utf-8') as fh: s=json.load(fh)",
+  "except FileNotFoundError: s={}",
+  "except Exception: s=None",
+  "w=s.get('trustedWorkspaces',[]) if isinstance(s,dict) else None",
+  "if not isinstance(w,list):",
+  " print('agy: ~/.gemini/antigravity-cli/settings.json is not a JSON object with a list of trustedWorkspaces, so it is left as it is')",
+  " sys.exit(1)",
+  "v=w+[c for i,c in enumerate(t) if c not in w and c not in t[:i]]",
+  "if v!=w:",
+  " s['trustedWorkspaces']=v",
+  " put(f,s)",
+  `print("agy: trusts the checkout"+"".join(" and "+c for c in t[1:]))`,
+].join("\n");
+export const agyLogin = `python3 -S -c ${q(agyLoginScript)} ${q(checkoutDir)}`;
+
+/**
+ * Writes Nexus's part of ~/.codex/config.toml between marker lines, keeping the rest of the file, and drops the keys and
+ * tables of the same names from the rest, which TOML would refuse twice. It reads the file as TOML does, so a line
+ * inside a multi-line string or array is never taken for a key or a table, and a table is known by its name however it
+ * is quoted or commented. Codex then reads a file that changed and holds the person's own TOML, and one it refuses is
+ * put back as it was. Codex takes the chatgpt
+ * login's placeholder as an API key, which the host swaps for the real token toward api.openai.com only, so it never
+ * signs in and never refreshes. The checkout is trusted, so Codex asks nothing before its first prompt.
+ */
+const codexLogin = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const dir = path.join(process.env.HOME, ".codex");
+const file = path.join(dir, "config.toml");
+if (!process.env.${chatgptTokenGrant.name}) {
+  console.log("codex: ${chatgptTokenGrant.name} is not set, so ~/.codex/config.toml is left as it is");
+  process.exit(1);
+}
+let text = null;
+try {
+  text = fs.readFileSync(file, "utf8");
+} catch (error) {
+  if (error.code !== "ENOENT") {
+    console.log("codex: ~/.codex/config.toml cannot be read, so it is left as it is");
+    process.exit(1);
+  }
+}
+const begin = "# >>> nexus", end = "# <<< nexus";
+const ownKeys = new Set(["model", "model_provider", "check_for_update_on_startup"]);
+const ownTables = new Set(["model_providers.${codexProvider}", ${JSON.stringify(`projects.${checkoutDir}`)}]);
+function tableName(line) {
+  const inner = line.replace(/#[^"']*$/, "").trim().replace(/^\[\[?/, "").replace(/\]\]?$/, "");
+  const parts = [];
+  let part = "", quote = null;
+  for (const c of inner) {
+    if (quote !== null) { if (c === quote) quote = null; else part += c; }
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === ".") { parts.push(part.trim()); part = ""; }
+    else part += c;
+  }
+  parts.push(part.trim());
+  return parts.join(".");
+}
+let multiline = null, depth = 0;
+function scan(line) {
+  for (let i = 0; i < line.length;) {
+    if (multiline !== null) {
+      const close = line.indexOf(multiline, i);
+      if (close < 0) return;
+      i = close + 3;
+      multiline = null;
+      continue;
+    }
+    const c = line[i];
+    if (c === "#") return;
+    if (line.startsWith('"""', i) || line.startsWith("'''", i)) { multiline = line.slice(i, i + 3); i += 3; continue; }
+    if (c === '"') { i++; while (i < line.length && line[i] !== '"') i += line[i] === "\\" ? 2 : 1; i++; continue; }
+    if (c === "'") { const close = line.indexOf("'", i + 1); i = close < 0 ? line.length : close + 1; continue; }
+    if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") depth--;
+    i++;
+  }
+}
+const kept = [];
+let inBlock = false, skippingTable = false, droppingKey = false, rootTable = true;
+for (const line of (text ?? "").split("\n")) {
+  const top = multiline === null && depth === 0;
+  if (top && line.startsWith(begin)) { inBlock = true; continue; }
+  if (top && line.startsWith(end)) { inBlock = false; continue; }
+  if (inBlock) continue;
+  if (top) {
+    droppingKey = false;
+    if (/^\s*\[/.test(line)) {
+      rootTable = false;
+      skippingTable = ownTables.has(tableName(line));
+    } else if (rootTable) {
+      const key = /^\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*=/.exec(line);
+      droppingKey = key !== null && ownKeys.has(key[1] ?? key[2] ?? key[3]);
+    }
+  }
+  scan(line);
+  if (!skippingTable && !droppingKey) kept.push(line);
+}
+const rest = kept.join("\n").trim();
+const head = [begin + ": written at every boot, so an edit inside is lost", 'model = "${codexModel}"', 'model_provider = "${codexProvider}"', "check_for_update_on_startup = false", end];
+const tail = [begin, "[model_providers.${codexProvider}]", 'name = "ChatGPT via the Nexus edge"', 'base_url = "https://${chatgptTokenGrant.hosts[0]}/v1"',
+  'env_key = "${chatgptTokenGrant.name}"', 'wire_api = "responses"', "requires_openai_auth = false", "",
+  ${JSON.stringify(`[projects."${checkoutDir}"]`)}, 'trust_level = "trusted"', "",
+  "[[hooks.SessionStart]]", "[[hooks.SessionStart.hooks]]", 'type = "command"', "command = '''" + ${JSON.stringify(labelCodexSession)} + "'''", end];
+const put = (content) => {
+  fs.writeFileSync(file + ".nexus-tmp", content, { mode: 0o600 });
+  fs.renameSync(file + ".nexus-tmp", file);
+};
+const content = [...head, ...rest === "" ? [] : ["", rest], "", ...tail, ""].join("\n");
+// A file already as this boot would write it was written and read by Codex at an earlier boot, and a file with nothing
+// of the person's holds only Nexus's part, so neither starts Codex, which takes about 100 ms, to read it.
+if (content !== text) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  put(content);
+  if (rest !== "") {
+    try {
+      execFileSync("codex", ["features", "list"], { stdio: "ignore", timeout: 30000 });
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        put(text);
+        console.log("codex: Codex refuses ~/.codex/config.toml with Nexus's part in it, so the file is left as it was");
+        process.exit(1);
+      }
+    }
+  }
+}
+console.log("codex: its model provider sends ${chatgptTokenGrant.name}, so it runs on the ChatGPT login");
+`;
 
 export const harnesses = {
   "claude-code": {
@@ -134,6 +363,8 @@ export const harnesses = {
         { path: ".claude/rules", what: "Claude Code's rules, each .md file under the folder", folder: true },
         { path: ".claude/commands", what: "Claude Code's custom slash commands, each .md file under the folder", folder: true },
       ],
+      skills: { read: [".claude/skills"], pylon: ".claude/skills" },
+      keptFiles: [".claude/settings.json", ".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json"],
     },
     shared: true,
     install: { kind: "npm", package: "@anthropic-ai/claude-code", pin: "claudeCode" },
@@ -143,7 +374,7 @@ export const harnesses = {
   },
   pi: {
     label: "pi", menu: { text: "New pi", place: 1 }, activity: "herdr",
-    signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt" },
+    signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt", credentialFile: ".pi/agent/auth.json", loginCommand: `python3 -S -c ${q(piChatgptLogin)}` },
     session: { command: "pi", flags: [], sessionFlags: ["--session"], sessionLabel: "pi.session_file", oneTerminal: false, prompt: false, sessionEnv: "PI_SESSION_ID", markEnv: "PI_CODING_AGENT" },
     setup: { files: [] },
     shared: false,
@@ -156,18 +387,21 @@ export const harnesses = {
   // Its own sandbox is off, because the pylon is the sandbox.
   codex: {
     label: "Codex", menu: { text: "New Codex", place: 2 }, activity: "herdr",
-    signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt" },
+    signIn: { grants: [chatgptTokenGrant], held: true, login: "chatgpt", credentialFile: ".codex/config.toml", loginCommand: `node -e ${q(codexLogin)}` },
     session: {
       command: "codex",
       flags: ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"],
       sessionFlags: ["resume"],
-      sessionLabel: "codex.session_id",
+      sessionLabel: codexSessionLabel,
       oneTerminal: true,
       prompt: false,
       sessionEnv: "CODEX_THREAD_ID",
       markEnv: "CODEX_CI",
     },
-    setup: { files: [{ path: ".codex/config.toml", what: "Codex's config" }, { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" }] },
+    setup: {
+      files: [{ path: ".codex/config.toml", what: "Codex's config" }, { path: ".codex/AGENTS.md", what: "Codex's instructions for every project" }],
+      skills: { read: [".codex/skills", ".agents/skills"], pylon: ".agents/skills" },
+    },
     shared: true,
     install: { kind: "recipe", name: "codex" },
     // codex-acp 2.13.0, as spike S0 measured it (interrogate/handoff/acp-adapters/README.md). CODEX_PATH runs the image's
@@ -181,7 +415,7 @@ export const harnesses = {
   // its command line names no conversation, so a session comes back fresh.
   antigravity: {
     label: "Antigravity", menu: { text: "New Antigravity", place: 4 }, activity: "herdr",
-    signIn: { grants: [antigravityTokenGrant], held: true },
+    signIn: { grants: [antigravityTokenGrant], held: true, credentialFile: ".gemini/antigravity-cli/antigravity-oauth-token", loginCommand: agyLogin },
     session: { command: "antigravity", flags: [], oneTerminal: false, prompt: false, sessionEnv: "ANTIGRAVITY_CONVERSATION_ID", markEnv: "ANTIGRAVITY_AGENT" },
     setup: { files: [{ path: ".gemini/antigravity-cli/cache/onboarding.json", what: "Antigravity's answers to its first-run screens" }] },
     shared: false,
@@ -200,6 +434,16 @@ export const harnesses = {
 
 export type SessionHarness = keyof typeof harnesses;
 export const harnessIds: readonly [SessionHarness, ...SessionHarness[]] = Object.keys(harnesses) as [SessionHarness, ...SessionHarness[]];
+
+/**
+ * The harnesses whose skills a bundle carries, each a folder that holds a SKILL.md: the folders under the home
+ * `nexus setup sync` reads them from, where the first that holds a name wins, and the folder a pylon puts them in.
+ */
+export type SkillHarness = { [H in SessionHarness]: (typeof harnesses)[H]["setup"] extends { readonly skills: SkillFolder } ? H : never }[SessionHarness];
+export const skillFolders: { readonly [H in SkillHarness]: SkillFolder } = {
+  "claude-code": harnesses["claude-code"].setup.skills,
+  codex: harnesses.codex.setup.skills,
+};
 
 /** The project logins that sign a harness in, in the order of the harnesses. */
 export type HarnessLogin = Extract<(typeof harnesses)[SessionHarness]["signIn"], { login: string }>["login"];
@@ -249,4 +493,9 @@ export function workerNames(id: HarnessId, known: HarnessDefinitions = harnesses
 /** The definition an observation or a stored row names, which can be one this build does not know, as a newer probe's. */
 export function harnessNamed(name: HarnessId): HarnessDefinition | undefined {
   return isHarness(name) ? harnesses[name] : undefined;
+}
+
+/** The boot/seed login command for a built-in harness, if it declares one. */
+export function harnessLoginCommand(name: HarnessId): string | undefined {
+  return harnessNamed(name)?.signIn?.loginCommand;
 }

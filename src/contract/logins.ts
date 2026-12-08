@@ -1,15 +1,12 @@
-/** It imports only route.ts at run time, so a browser can bundle it. */
+/** It imports only route.ts and src/util/logins.ts at run time, so a browser can bundle it. */
 import { route } from "./route.ts";
+import {
+  isPersonLoginKind, loginNames, personLoginKinds, tokenKinds,
+  type PersonLoginKind, type TokenKind,
+} from "../util/logins.ts";
 
-/** What a person signs in to once, and the control plane keeps for their own pylons. */
-export const loginKinds = ["claude", "github", "chatgpt"] as const;
-export type LoginKind = (typeof loginKinds)[number];
-/** The kinds a person stores as a token from stdin. ChatGPT is signed in to in a browser instead. */
-export const tokenKinds = ["claude", "github"] as const satisfies readonly LoginKind[];
-export type TokenKind = (typeof tokenKinds)[number];
-
-export const loginNames: Readonly<Record<LoginKind, string>> = { claude: "Claude", github: "GitHub", chatgpt: "ChatGPT" };
-export const isLoginKind = (value: string): value is LoginKind => (loginKinds as readonly string[]).includes(value);
+export { isPersonLoginKind, isPersonLoginKind as isLoginKind, loginNames, personLoginKinds, personLoginKinds as loginKinds, tokenKinds };
+export type { PersonLoginKind, TokenKind };
 /** Loopback redirect URL prefix OpenAI's Sign in with ChatGPT flow lands on. */
 export const chatgptRedirect = "http://127.0.0.1:1455/auth/callback";
 

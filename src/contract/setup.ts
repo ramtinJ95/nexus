@@ -1,22 +1,12 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import { route, type QueryCodec } from "./route.ts";
-import type { SessionHarness } from "../protocol/harnesses.ts";
+import type { SkillHarness } from "../protocol/harnesses.ts";
 import type { BundleId } from "../foundation/ids.ts";
 
-/**
- * The harnesses whose skills a bundle carries, each a folder that holds a SKILL.md: the folders under the home
- * `nexus setup sync` reads them from, where the first that holds a name wins, and the folder a pylon puts them in.
- */
-export const skillFolders = {
-  "claude-code": { read: [".claude/skills"], pylon: ".claude/skills" },
-  codex: { read: [".codex/skills", ".agents/skills"], pylon: ".agents/skills" },
-} as const satisfies Partial<Record<SessionHarness, { read: readonly string[]; pylon: string }>>;
-export type SkillHarness = keyof typeof skillFolders;
 /** Each harness's skills by name, as a bundle lists them. */
 export type BundleSkills = Readonly<Partial<Record<SkillHarness, readonly string[]>>>;
 
-/** The guest writes each file of an overlay up to 1 MiB, and the control plane reads a request body up to 1 MiB. */
-export const maxSetupFileBytes = 1 << 20;
+/** The control plane reads a setup sync request body up to 1 MiB. */
 export const maxSetupBytes = 1 << 20;
 /** The overlay a running pylon is sent holds at most 64 files, and Nexus's own take a few. */
 export const maxSetupFiles = 48;
