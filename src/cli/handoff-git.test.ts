@@ -7,11 +7,10 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { buffer } from "node:stream/consumers";
-import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { acpBridge, checkoutDir, claudeProjects, helpersDir, home } from "../../images/pylon/nexus-contract.ts";
@@ -123,16 +122,14 @@ test("taking the snapshot leaves the laptop's index, working tree and object sto
 test("a change of the same size, made in the second the index was written, is still carried once that second has passed", async (t) => {
   const laptop = await laptopCheckout(t);
   const file = join(laptop.repo, "racy.txt");
-  const second = async (path: string) => Math.floor((await stat(path)).mtimeMs / 1000);
+  const past = new Date(Math.floor(Date.now() / 1000 - 5) * 1000);
   // git takes an entry as old as its index for one to compare by content, which a copy of the index made later must keep.
-  for (let tries = 0; ; tries++) {
-    await writeFile(file, "one\n");
-    await laptop.git("add", "racy.txt");
-    await writeFile(file, "two\n");
-    if (await second(file) === await second(join(laptop.repo, ".git", "index"))) break;
-    assert.ok(tries < 5, "the write and the index never fell in one second");
-  }
-  await sleep(1_100);
+  await writeFile(file, "one\n");
+  await utimes(file, past, past);
+  await laptop.git("add", "racy.txt");
+  await writeFile(file, "two\n");
+  await utimes(file, past, past);
+  await utimes(join(laptop.repo, ".git", "index"), past, past);
   const scratch = await tempDir("nexus-handoff-scratch-", t);
   const { state } = await snapshot(await checkoutOf(laptop.repo), scratch);
   const env = { ...process.env, GIT_OBJECT_DIRECTORY: join(scratch, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: join(laptop.repo, ".git", "objects") };
