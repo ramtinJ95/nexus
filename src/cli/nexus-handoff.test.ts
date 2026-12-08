@@ -239,7 +239,7 @@ test("a handed-off thread shows where it continues from in place of the turns be
   const session = h.opened()[0]!.resume!;
   assert.ok(conversation.toString().includes('"usage"') && conversation.toString().includes("Do these steps one at a time"), "the laptop's conversation has turns and model calls of its own");
 
-  const line = `This thread continues a Claude Code session from ${host}:${h.laptop.repo}. Its earlier turns are in the session's own history and are not shown or counted here.`;
+  const line = `This thread continues the Claude Code session from ${host}:${h.laptop.repo}. Its earlier turns are in the session's own history and are not shown or counted here.`;
   const before = await h.s.json(["conversation", thread!.id]);
   assert.deepEqual(before.entries.map((e: { kind: string; text?: string }) => [e.kind, e.text]), [["notice", line]]);
   assert.equal((await h.s.nexus(["conversation", thread!.id])).stdout.trim(), `[notice] ${line}`);

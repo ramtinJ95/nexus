@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { WebSocket } from "ws";
-import { seedPath } from "../contract/handoff.ts";
+import { seedPath, type Handoff } from "../contract/handoff.ts";
+import { harnesses, type HarnessDefinitions } from "../protocol/harnesses.ts";
+import { continuesFrom } from "./handoff.ts";
 import { processStream } from "../process-stream.ts";
 import { attachTo, node, observeNode, observeRunning, project, seedApi, testApi } from "../test-support/api-kit.ts";
 import { notesHarness as notes } from "../test-support/handoff-kit.ts";
@@ -212,7 +214,7 @@ test("a seed the pylon's script applied ends the wait at where its transcript en
   assert.ok(s.woken.length > woken, "and the node is woken for it");
   assert.deepEqual(s.registry.threads.claudeTranscript(s.thread.id), { session, cursor: { offset: 5, skipping: false, before: hash }, dropped: 0, readAt: s.registry.threads.claudeTranscript(s.thread.id)!.readAt });
   assert.deepEqual(s.registry.threads.claudeEntries(s.thread.id).map((e) => e.kind === "notice" ? e.text : e.kind), [
-    "This thread continues a Claude Code session from laptop:/work/acme. Its earlier turns are in the session's own history and are not shown or counted here.",
+    "This thread continues the Claude Code session from laptop:/work/acme. Its earlier turns are in the session's own history and are not shown or counted here.",
   ]);
 
   const second = await attachTo(s.port, seedPath(s.thread.id, [5]));
@@ -254,8 +256,15 @@ test("a handoff of a harness without a function of its own keeps its session's I
   assert.deepEqual([seeded.state, seeded.handoff!.seeded], ["pending", { offset: 5, skipping: false, before: hash }], "the handoff keeps where its first file ends");
   assert.equal(s.registry.threads.claudeTranscript(id)!.cursor.offset, 0, "the reader of an ACP worker's log does not start after the files the seed wrote");
   assert.deepEqual(s.registry.threads.claudeEntries(id).map((e) => e.kind === "notice" ? e.text : e.kind), [
-    "This thread continues a Notes session from laptop:/work/acme. Its earlier turns are in the session's own history and are not shown or counted here.",
+    "This thread continues the Notes session from laptop:/work/acme. Its earlier turns are in the session's own history and are not shown or counted here.",
   ]);
+});
+
+test("the notice of a handed-off conversation reads right for every built-in harness that carries one", () => {
+  const carried: Handoff = { ...handoff, conversation: { harness: "claude-code", session: "laptop-1", files: [conversation.files[0]!] } };
+  const notices = Object.values(harnesses as HarnessDefinitions).filter((h) => h.conversation !== undefined).map((h) => continuesFrom(carried, h.label));
+  assert.deepEqual(notices, ["Claude Code", "pi", "Codex", "Antigravity"].map((label) =>
+    `This thread continues the ${label} session from laptop:/work/acme. Its earlier turns are in the session's own history and are not shown or counted here.`));
 });
 
 test("a handoff of the checkout alone starts its worker fresh on the message, once a seed of no files has applied the checkout", async (t) => {

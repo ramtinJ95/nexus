@@ -28,7 +28,7 @@ export const waitsForSeed = (thread: string, handoff: Handoff): string =>
 /** The one line a handed-off thread's conversation starts with, in place of the turns its session had before. `label` is its worker's harness's. */
 export const continuesFrom = (handoff: Handoff, label: string): string => handoff.conversation === undefined
   ? `This thread continues work from ${cameFrom(handoff)} in a new ${label} session.`
-  : `This thread continues a ${label} session from ${cameFrom(handoff)}. Its earlier turns are in the session's own history and are not shown or counted here.`;
+  : `This thread continues the ${label} session from ${cameFrom(handoff)}. Its earlier turns are in the session's own history and are not shown or counted here.`;
 
 /**
  * A session's transcript under `projects`, Claude Code's folder of them, which in a pylon is the guest contract's
