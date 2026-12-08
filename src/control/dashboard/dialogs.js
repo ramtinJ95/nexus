@@ -5,7 +5,7 @@ import { threadRoutes } from "../../contract/threads.ts";
 import { projectRoutes } from "../../contract/projects.ts";
 import { onSwap, refreshAfter, showError } from "./page.js";
 import { setOpen } from "./nav.js";
-import { typing } from "./find.js";
+import { typing } from "./browser.js";
 import { startForm } from "./start-form.js";
 
 export const dialog = document.getElementById("start-dialog");

@@ -1,8 +1,9 @@
 // The overlay that ? opens, which lists the shortcuts this page has. keys.js loads it on the first press.
 import { kinds } from "./review.js";
+import { isMac } from "./browser.js";
 import { el } from "./page.js";
 
-const mac = /^(Mac|iP)/.test(navigator.platform);
+const mac = isMac();
 const mod = mac ? "⌘" : "Ctrl";
 const alt = mac ? "⌥" : "Alt";
 const has = (selector) => document.querySelector(selector) !== null;

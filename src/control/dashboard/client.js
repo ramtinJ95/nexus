@@ -20,6 +20,7 @@ import "./keys.js";
 import { startRows } from "./rows.js";
 import { pageModules } from "./pages.js";
 import { kept, storageKeys } from "./contract.ts";
+import { focused } from "./browser.js";
 const pageModule = pageModules[main?.dataset.page];
 if (pageModule !== undefined) void chunk(pageModule());
 
@@ -69,7 +70,6 @@ document.addEventListener("click", (event) => {
 });
 
 const currentThread = () => /^\/threads\/([^/]+)$/.exec(location.pathname)?.[1] ?? null;
-const focused = () => document.visibilityState === "visible" && document.hasFocus();
 // Loaded now, before the page's first poll, so it reads the newest change the page showed.
 const checks = import("./health.js");
 const showRow = (row, raises, quiet = false) => {

@@ -4,8 +4,8 @@ import { doctorRoutes } from "../../contract/reports.ts";
 import { checkName } from "../plain-wording.ts";
 import { statuses } from "../doctor-model.ts";
 import { notificationChannel, noticeText, noticeUrl } from "./notifications.js";
+import { focused } from "./browser.js";
 
-const focused = () => document.visibilityState === "visible" && document.hasFocus();
 const refresh = async () => (await import("./page.js")).refreshNow();
 
 /**

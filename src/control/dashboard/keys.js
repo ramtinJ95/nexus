@@ -1,6 +1,6 @@
 // The page's keyboard: the arrow keys move between a tab list's tabs, and ? opens the list of the page's shortcuts.
-import { typing } from "./find.js";
-import { chunk } from "./page.js";
+import { typing } from "./browser.js";
+import { chunk } from "./chunk.js";
 
 const overlay = document.getElementById("keys");
 let shortcuts = null;

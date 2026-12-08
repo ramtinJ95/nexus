@@ -7,6 +7,8 @@ import { threadRoutes } from "../../contract/threads.ts";
 import { toggledBy } from "./folds.js";
 import { swapKeeping } from "./keep.js";
 import { grow, grown, kept, storageKeys, unticked } from "./contract.ts";
+import { chunk, isOutdated, offerReload } from "./chunk.js";
+export { chunk };
 
 export const main = document.querySelector("main");
 export const pollMs = Number(main?.dataset.pollMs);
@@ -223,7 +225,7 @@ let refusedStream = null;
 function sayUpdated() {
   const state = document.getElementById("refresh-state");
   // A page that offers the reload keeps saying so.
-  if (state !== null && !outdated) state.textContent = refusedStream === null ? "" : `Live updates are off, so this page updates every ${pollMs / 1000} s: ${refusedStream}.`;
+  if (state !== null && !isOutdated()) state.textContent = refusedStream === null ? "" : `Live updates are off, so this page updates every ${pollMs / 1000} s: ${refusedStream}.`;
 }
 
 // While the stream is open it alone writes the conversation, so a poll that started before a frame cannot put
@@ -319,19 +321,6 @@ export function holdReload(held) { holds.push(held); }
 const reloadLoses = () => document.querySelector("dialog[open]") !== null
   || [...document.querySelectorAll("textarea, input")].some((f) => f.type !== "checkbox" && f.type !== "radio" && f.value !== f.defaultValue)
   || holds.some((held) => held());
-let outdated = false;
-/** Says the page runs an older client than the control plane serves, as when a chunk it asked for did not load. */
-function offerReload() {
-  if (outdated) return;
-  outdated = true;
-  document.getElementById("refresh-state")?.replaceChildren("Dashboard updated — ",
-    el("button", { type: "button", className: "refresh-reload", textContent: "Reload", onclick: () => location.reload() }));
-}
-/** A chunk loads, or the page offers the reload that brings the chunks the control plane serves now. */
-export const chunk = (loading) => loading.catch((err) => {
-  offerReload();
-  throw err;
-});
 
 /** The page the address names. A jump within it, as to a hash, is the same page. */
 const addressed = () => location.pathname + location.search;
@@ -371,7 +360,7 @@ async function refresh() {
     else main.dataset.activity = activity;
     sayUpdated();
   } catch (err) {
-    if (state !== null && addressed() === at && !outdated) state.textContent = `Not updated: ${err.message}. Retrying.`;
+    if (state !== null && addressed() === at && !isOutdated()) state.textContent = `Not updated: ${err.message}. Retrying.`;
   }
 }
 export const refreshNow = () => (refreshing ??= refresh().finally(() => { refreshing = null; }));
