@@ -20,7 +20,7 @@ import { applyArgv, placesOf, seededBy, transcriptIn } from "../control/handoff.
 import type { WorkerHandoff } from "../control/claude-worker.ts";
 import { codexProvider, harnesses, withBuiltIns } from "../protocol/harnesses.ts";
 import { tempDir } from "../test-support/kit.ts";
-import { claudeConversation, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
+import { claudeConversation, filesOf, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
 import { launchers } from "../probe/guest/launchers.ts";
 import { checkoutOf, snapshot } from "./handoff-git.ts";
 
@@ -157,6 +157,7 @@ test("a seed that does not come whole changes nothing in the pylon", async (t) =
 
   assert.deepEqual(await stateOf(pylon.repo), before);
   assert.ok(!existsSync(written), "no transcript is put in place");
+  assert.deepEqual(await filesOf(join(pylon.root, ".claude"), session), [], "nor left beside it");
   assert.equal(seededBy(transcript.length, short.output), null);
 });
 
@@ -203,6 +204,12 @@ test("a harness's files land at their paths under its store, in the home of the 
   assert.equal(alone.code, 0, alone.output);
   assert.deepEqual(seededBy(0, alone.output), { offset: 0, skipping: false, before: createHash("sha256").digest("hex") }, "a handoff of the checkout alone seeds no file");
   assert.throws(() => placesOf(handoff, withBuiltIns()), /this control plane's definition of notes no longer says where its conversation goes/);
+
+  const store = ".no'tes\nspill";
+  const odd = withBuiltIns({ notes: { ...notesHarness, conversation: { ...notesHarness.conversation!, store: { path: store } } } });
+  const cut = await apply(pylon.root, handoff, state.branch, [transcript.length, db.length], [transcript, db, pack.subarray(0, pack.length - 20)], odd);
+  assert.equal(cut.code, 65, cut.output);
+  assert.deepEqual(await filesOf(join(pylon.root, store), "n-1"), [], "a seed that fails leaves no file under a store whose path holds a quote and a line break");
 });
 
 /**
@@ -246,9 +253,10 @@ test("the handoff folder becomes a link to the pylon's checkout, a second seed c
     assert.equal(taken.code, 1, taken.output);
     assert.match(taken.output, new RegExp(`nexus handoff: ${join(pylon.root, path)}, the folder the handoff came from, is already here and is not a link to ${pylon.repo}, so the paths under it cannot reach the checkout\n$`));
     assert.equal(seededBy(transcript.length, taken.output), null);
+    assert.deepEqual(await filesOf(join(pylon.root, ".claude"), `${session}.jsonl.seed`), [], "a seed that fails after the checkout changed leaves nothing beside the file the seed before it put in place");
   }
   const inside = await seed(`${checkoutDir}/nested`);
-  assert.equal(inside.code, 1);
+  assert.equal(inside.code, 66, "the handoff folder is the handoff's own, so a rerun is refused the same way");
   assert.match(inside.output, /nested, the folder the handoff came from, is inside the pylon's checkout, so it cannot be a link to it\n$/);
   assert.ok(!existsSync(join(pylon.repo, "nested")));
 });
@@ -306,6 +314,7 @@ test("an ACP worker's session gets the folder its agent lists it in, made empty 
   assert.equal(unlisted.code, 1, unlisted.output);
   assert.match(unlisted.output, /nexus-acp-bridge: the agent lists no session f-1\nnexus handoff: the agent did not say which folder the session started in, so it cannot resume here\n$/);
   assert.ok(!existsSync(join(pylon.root, "elsewhere")));
+  assert.deepEqual(await filesOf(join(pylon.root, ".fake-acp-agent"), "f-"), ["f-2.jsonl"], "a seed that fails after its files moved leaves them under their names, which a rerun moves the same bytes onto");
 
   const withoutList = await seed(join(pylon.root, "elsewhere"), "f-1.jsonl", { NEXUS_FAKE_ACP_NO_LIST: "1" });
   assert.equal(withoutList.code, 0, withoutList.output);
@@ -493,14 +502,24 @@ test("a Codex session lands with its two provider fields naming the pylon's prov
 
   for (const refused of [rollout("openai", "exec"), Buffer.from(`${JSON.stringify({ type: "user", message: "hi" })}\n`), ...[`"model_provider": "openai"`, `"model_provider_id" :"openai"`].map((spaced) => Buffer.from(rollout("openai").toString().replace(spaced.replace(/ /g, ""), spaced)))]) {
     const seeded = await seed(refused);
-    assert.equal(seeded.code, 1, seeded.output);
-    assert.ok(!existsSync(landed), "a file Codex cannot resume here never lands");
+    assert.equal(seeded.code, 66, seeded.output);
+    assert.deepEqual(await filesOf(join(pylon.root, ".codex"), id), [], "a file Codex cannot resume here never lands, under any name");
     assert.equal(await pylon.git("rev-parse", "HEAD"), state.base, "and the checkout is as it was");
     assert.equal(seededBy(refused.length, seeded.output), null);
     assert.match(seeded.output, new RegExp(`^nexus handoff: ${landed} cannot land here: `));
   }
   assert.match((await seed(rollout("openai", "exec"))).output, /: `codex exec` made this session, and codex-acp, which runs a pylon's Codex, does not list such sessions, so it cannot resume there\. A session of Codex's interactive terminal moves\n$/);
   assert.match((await seed(Buffer.from("{\"type\":\"user\"}\n"))).output, /: its first line is not the session_meta of a Codex session that names its model_provider, so it cannot be pointed at this pylon's provider, nexus-chatgpt\n$/);
+
+  const cut = await apply(pylon.root, handoff, state.branch, [rollout("openai").length], [rollout("openai"), pack.subarray(0, pack.length - 20)], known);
+  assert.equal(cut.code, 65, cut.output);
+  await mkdir(join(pylon.root, "work"), { recursive: true });
+  await writeFile(join(pylon.root, "work/acme"), "here before\n");
+  const taken = await seed(rollout("openai"));
+  assert.equal(taken.code, 1, taken.output);
+  assert.notEqual(await pylon.git("rev-parse", "HEAD"), state.base, "this one failed after the checkout changed");
+  assert.deepEqual(await filesOf(join(pylon.root, ".codex"), id), [], "a seed that fails at a later step leaves no file of the session either");
+  await rm(join(pylon.root, "work/acme"));
 
   const applied = await seed(rollout("openai"));
   assert.equal(applied.code, 0, applied.output);

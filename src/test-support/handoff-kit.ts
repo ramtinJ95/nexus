@@ -4,7 +4,8 @@
  */
 import type { TestContext } from "node:test";
 import { execFile } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { checkoutDir, home } from "../../images/pylon/nexus-contract.ts";
@@ -70,3 +71,8 @@ export const notesHarness: HarnessDefinition = {
 
 /** A guest command's argv with the pylon's home turned into `root`, so the control plane's script runs on a checkout here. */
 export const onThisMachine = (argv: readonly string[], root: string): string[] => argv.map((arg) => arg.startsWith(`${home}/`) ? join(root, arg.slice(home.length + 1)) : arg);
+
+/** Every file under `folder` whose name holds `id`, as a path under it, whatever the name: a seed's `.seed` file too. */
+export async function filesOf(folder: string, id: string): Promise<string[]> {
+  return existsSync(folder) ? (await readdir(folder, { recursive: true })).filter((path) => path.includes(id)).sort() : [];
+}
