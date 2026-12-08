@@ -14,7 +14,7 @@ import { UsageError } from "./transport.ts";
 import type { Io } from "./kit.ts";
 
 /** A file of a session's conversation: its `path` under the store, which the handoff names, and `file`, where it is here. */
-export type SessionFile = { path: string; file: string } & ({ snapshot: "lines"; bytes: number } | { snapshot: "sqlite" });
+type SessionFile = { path: string; file: string } & ({ snapshot: "lines"; bytes: number } | { snapshot: "sqlite" });
 
 /** A session to hand off, the harness it runs in, and what named it: `--session`, or its harness's variable. */
 export interface FoundSession { harness: HarnessView; id: string; by: string; store: string; files: readonly [SessionFile, ...SessionFile[]] }

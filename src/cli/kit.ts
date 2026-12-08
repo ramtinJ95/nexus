@@ -156,7 +156,7 @@ export const noteTo = (stderr: Io["stderr"]): Note => (line) => { if (stderr.isT
  * What a wait says on the run's stderr `to` while it waits: its state, each time that changes, and on Ctrl-C what
  * carries on without it.
  */
-export interface Shown { to: Io["stderr"]; state: () => string | undefined; stopped: () => string }
+interface Shown { to: Io["stderr"]; state: () => string | undefined; stopped: () => string }
 
 /**
  * A wait rides through an unreachable control plane, since every deploy restarts it and a step that reads finishes

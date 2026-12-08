@@ -60,7 +60,7 @@ const defaultPorts: Readonly<Record<string, string>> = { https: "443", http: "80
  * stays unless it is its scheme's default, since another port may be another server, and the path keeps its case,
  * as a server may.
  */
-export function repoKey(url: string): string | null {
+function repoKey(url: string): string | null {
   const given = url.trim();
   let host: string, port = "", path: string;
   if (given.includes("://")) {
