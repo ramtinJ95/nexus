@@ -49,13 +49,13 @@ const authWords = new RegExp(`whois|caller|allowed|person|deployer|roleOf|demand
  * registry newer than its code, so a rollback past one cannot start.
  */
 const reservedPaths: readonly { case: ReservedCase; matches(path: string, patch: string): boolean }[] = [
-  { case: "secrets", matches: (p) => names(p, /secret|credential/i) || ["src/probe/redact.ts", "package.json", "package-lock.json", "src/control/dashboard/build.ts", "src/control/dashboard/assets.ts"].includes(p) || shipsFrom(p, "deploy/")
+  { case: "secrets", matches: (p) => names(p, /secret|credential/i) || ["src/probe/redact.ts", "src/util/logins.ts", "package.json", "package-lock.json", "src/control/dashboard/build.ts", "src/control/dashboard/assets.ts"].includes(p) || shipsFrom(p, "deploy/")
     // Files Nexus has none of, which npm reads in place of the lockfile or for its settings once a pull request adds one.
     || /^(npm-shrinkwrap\.json|\.npmrc)$/.test(p) },
   { case: "egress", matches: (p, patch) => ["src/pylon-vm/host-bridge.ts", "src/pylon-vm/runtime.ts"].includes(p) || names(p, /network|egress|allowlist/i)
     || ((["src/control/project.ts", "src/control/overlay.ts", "src/control/threads.ts", "src/control/live.ts"].includes(p) || shipsFrom(p, "src/pylon-vm/", "src/backends/pylon-vm/")) && changes(patch, egressWords)) },
   { case: "auth", matches: (p, patch) => ["src/control/api/server.ts", "src/control/login.ts", "src/control/attach.ts", "src/control/policy.ts", "src/control/holds.ts", "src/control/review.ts", "src/control/review-model.ts", "src/control/gate.ts", "src/control/landing.ts", "src/control/github.ts", "src/control/prompts.ts", "src/contract/reserved.ts", "src/protocol/http.ts", "src/protocol/routes.ts", "src/control/api/access.ts", "src/control/api/kit.ts", "src/control/api/pylon-access.ts", "src/probe/config.ts", "src/probe/server.ts", "src/deploy/control-plane.ts", "src/deploy/http.ts"].includes(p) || names(p, /auth|login|whois/i)
-    || ((["src/control/main.ts", "src/control/releases.ts", "src/protocol/deploy.ts"].includes(p) || shipsFrom(p, "src/control/api/", "src/probe/", "src/deploy/")) && changes(patch, authWords))
+    || ((["src/control/main.ts", "src/control/releases.ts", "src/protocol/deploy.ts", "src/protocol/harnesses.ts"].includes(p) || shipsFrom(p, "src/control/api/", "src/probe/", "src/deploy/")) && changes(patch, authWords))
     || (shipsFrom(p, "src/pylon-vm/", "src/backends/pylon-vm/") && changes(patch, modeWords)) },
   { case: "tailnet", matches: (p) => names(p, /tailnet|tailscale/i) },
   { case: "image-rebuild", matches: (p) => p.startsWith("images/") || p === "src/image/agent-setup.ts" },

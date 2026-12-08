@@ -148,6 +148,8 @@
     "src/pylon-vm/runtime.ts: reserved-path:egress",
     "src/tailscale.test.ts: reserved-path:tailnet",
     "src/tailscale.ts: reserved-path:tailnet",
+    "src/util/logins.ts: reserved-path:auth",
+    "src/util/logins.ts: reserved-path:secrets",
     "tsconfig.json: check-changed"
   ],
   "holdsWhenThePatchNamesTheGuard": [
@@ -198,6 +200,7 @@
     "src/deploy/health.ts: reserved-path:auth",
     "src/deploy/install.ts: reserved-path:auth",
     "src/deploy/installed.ts: reserved-path:auth",
+    "src/deploy/node-config.ts: reserved-path:auth",
     "src/deploy/plan.ts: reserved-path:auth",
     "src/deploy/release-cleanup.ts: reserved-path:auth",
     "src/deploy/setup.ts: reserved-path:auth",
@@ -228,6 +231,7 @@
     "src/probe/serve.ts: reserved-path:auth",
     "src/probe/shutdown.ts: reserved-path:auth",
     "src/protocol/deploy.ts: reserved-path:auth",
+    "src/protocol/harnesses.ts: reserved-path:auth",
     "src/pylon-vm/LICENSE: reserved-path:auth",
     "src/pylon-vm/LICENSE: reserved-path:egress",
     "src/pylon-vm/client.ts: reserved-path:auth",
@@ -260,6 +264,8 @@
     "src/pylon-vm/network.ts: reserved-path:auth",
     "src/pylon-vm/portals.ts: reserved-path:auth",
     "src/pylon-vm/portals.ts: reserved-path:egress",
+    "src/pylon-vm/preview-links.ts: reserved-path:auth",
+    "src/pylon-vm/preview-links.ts: reserved-path:egress",
     "src/pylon-vm/processes.ts: reserved-path:auth",
     "src/pylon-vm/processes.ts: reserved-path:egress",
     "src/pylon-vm/relay.ts: reserved-path:auth",
