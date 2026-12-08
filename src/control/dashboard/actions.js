@@ -4,9 +4,10 @@ import { pylonRoutes } from "../../contract/pylon.ts";
 import { threadRoutes } from "../../contract/threads.ts";
 import { itemRoutes, projectRoutes } from "../../contract/projects.ts";
 import { questionRoutes, reviewRoutes } from "../../contract/reviews.ts";
-import { notify, pressing, refreshAfter, released, whenRunning } from "./page.js";
+import { chunk, notify, pressing, refreshAfter, released, waitForState, whenRunning } from "./page.js";
 import { setOpen } from "./nav.js";
-import { showSession } from "./terminal-tab.js";
+
+const showSession = async (address) => (await chunk(import("./terminal-tab.js"))).showSession(address);
 
 /** How long a published port has to be served, and how often it is asked, as `nexus preview --wait` waits. */
 const servedWithinMs = 120_000;
@@ -25,18 +26,13 @@ export function publishOpening({ request, refresh, open, wait, now }) {
       await request(pylonRoutes.preview, { thread, body: { port: Number(port) } });
       if (tab === null) return;
       await refresh();
-      const deadline = now() + servedWithinMs;
-      let preview;
-      while (true) {
-        preview = (await request(threadRoutes.show, { thread })).ports?.find((l) => l.port === Number(port))?.preview;
-        if (preview?.ready === true) {
-          tab.location.href = preview.url;
-          return;
-        }
-        if (now() >= deadline) break;
-        await wait(askEveryMs);
-      }
-      throw new Error(`Port ${port} was not served within ${servedWithinMs / 1000} s${preview?.failed ? `, because ${preview.failed}` : ""}. Its preview opens from Previews once it is.`);
+      const preview = await waitForState(async (expired) => {
+        const current = (await request(threadRoutes.show, { thread })).ports?.find((l) => l.port === Number(port))?.preview;
+        if (current?.ready === true) return { done: true, value: current };
+        if (expired()) throw new Error(`Port ${port} was not served within ${servedWithinMs / 1000} s${current?.failed ? `, because ${current.failed}` : ""}. Its preview opens from Previews once it is.`);
+        return { done: false };
+      }, { timeoutMs: servedWithinMs, intervalMs: askEveryMs, now, wait });
+      tab.location.href = preview.url;
     } catch (err) {
       tab?.close();
       throw err;

@@ -12,6 +12,13 @@ heading.setAttribute("aria-live", "polite");
 
 let shown = location.pathname;
 let asked = 0;
+const nodeListeners = new Set();
+
+/** Registers `listener(node)` to run whenever the Cluster page switches to another node. */
+export function onNodeSwitch(listener) {
+  nodeListeners.add(listener);
+  return () => nodeListeners.delete(listener);
+}
 
 /** Marks `node`'s card picked, and names it in the headings and the graphs. */
 function pick(node) {
@@ -25,8 +32,10 @@ function pick(node) {
   crumb.textContent = node;
   // A screen reader says the live heading on each write.
   if (heading.textContent !== node) heading.textContent = node;
-  // The graphs load again on any write of their node, even the same one.
-  if (graphs.dataset.node !== node) graphs.dataset.node = node;
+  if (graphs.dataset.node !== node) {
+    graphs.dataset.node = node;
+    for (const listener of nodeListeners) listener(node);
+  }
 }
 
 /**

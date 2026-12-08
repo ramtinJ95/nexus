@@ -19,19 +19,15 @@ const viewedKey = thread === undefined ? null : storageKeys.viewed(thread);
 const lookOf = (file) => JSON.stringify([file.status, file.oldPath, file.additions, file.deletions]);
 const isLooks = (v) => typeof v === "object" && v !== null && !Array.isArray(v) && Object.values(v).every((look) => typeof look === "string");
 let viewed = (() => {
-  try {
-    const saved = JSON.parse(viewedKey === null ? "null" : kept.read(viewedKey) ?? "null");
-    return typeof saved === "object" && saved !== null && !Array.isArray(saved) ? Object.fromEntries(Object.entries(saved).filter(([, looks]) => isLooks(looks))) : {};
-  } catch {
-    return {};
-  }
+  const saved = viewedKey === null ? null : kept.readJson(viewedKey, null);
+  return typeof saved === "object" && saved !== null && !Array.isArray(saved) ? Object.fromEntries(Object.entries(saved).filter(([, looks]) => isLooks(looks))) : {};
 })();
 export const isViewed = (file) => viewed[checkout.base]?.[file.path] === lookOf(file);
 /** Keeps `looks` as the current base's marks. */
 function keepViewed(looks) {
   const { [checkout.base]: _, ...others } = viewed;
   viewed = Object.keys(looks).length === 0 ? others : { ...others, [checkout.base]: looks };
-  kept.write(viewedKey, Object.keys(viewed).length === 0 ? null : JSON.stringify(viewed));
+  kept.writeJson(viewedKey, Object.keys(viewed).length === 0 ? null : viewed);
 }
 export function markViewed(file, on) {
   const { [file.path]: _, ...rest } = viewed[checkout.base] ?? {};

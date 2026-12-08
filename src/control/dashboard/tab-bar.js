@@ -14,13 +14,33 @@ const timelineView = document.getElementById("timeline-view");
 const fixedTabs = { convo: null, timeline: timelineTab, term: terminalTab };
 const tabsKey = storageKeys.tabs(thread);
 const maxTabs = 8;
-export let openTabs = JSON.parse(keptForTab.read(tabsKey) ?? "[]");
+const savedTabs = keptForTab.readJson(tabsKey, []);
+export let openTabs = Array.isArray(savedTabs) ? savedTabs : [];
 export let activeTab = null;
-/** What showing a file's tab and the terminal's tab does. file-view.js and terminal-tab.js fill these in, as they import this module. */
-export const tabShows = { file: null, terminal: null };
+const fileListeners = new Set();
+const terminalListeners = new Set();
+const tabListeners = new Set();
+
+/** Registers `listener(path)` to run whenever a file tab is shown or refreshed. */
+export function onFileTab(listener) {
+  fileListeners.add(listener);
+  return () => fileListeners.delete(listener);
+}
+
+/** Registers `listener()` to run whenever the terminal tab is shown. */
+export function onTerminalTab(listener) {
+  terminalListeners.add(listener);
+  return () => terminalListeners.delete(listener);
+}
+
+/** Registers `listener(tab)` to run whenever the active tab changes. */
+export function onTabChange(listener) {
+  tabListeners.add(listener);
+  return () => tabListeners.delete(listener);
+}
 
 function saveTabs() {
-  keptForTab.write(tabsKey, JSON.stringify(openTabs));
+  keptForTab.writeJson(tabsKey, openTabs);
 }
 
 /** Draws the file tabs again, keeping focus on the control that had it, or on the tab that took its place. */
@@ -115,8 +135,9 @@ export function showTab(path, history = "push") {
   if (termView !== null) termView.hidden = path !== terminalTab;
   if (path === null) end.settle();
   renderTabs();
-  if (typeof path === "string") void tabShows.file(path);
-  if (path === terminalTab) void tabShows.terminal();
+  for (const listener of tabListeners) listener(path);
+  if (typeof path === "string") for (const listener of fileListeners) void listener(path);
+  if (path === terminalTab) for (const listener of terminalListeners) void listener();
 }
 
 /**
@@ -144,7 +165,7 @@ function closeTab(path) {
 export function refreshTabs(files) {
   openTabs = openTabs.map((tab) => files.find((f) => f.path === tab.path) ?? tab);
   renderTabs();
-  if (typeof activeTab === "string") void tabShows.file(activeTab);
+  if (typeof activeTab === "string") for (const listener of fileListeners) void listener(activeTab);
 }
 
 // The fixed tabs, and the timeline's and the track's links to the conversation or to a step of the timeline.

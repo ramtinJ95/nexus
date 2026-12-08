@@ -55,6 +55,7 @@ export function startRows({ api, notifications, raise = () => {}, health = () =>
       do {
         stale = false;
         const rows = await request(threadRoutes.list, { query: { status: "open" } }, AbortSignal.timeout(10_000));
+        clearTimeout(retry);
         const now = Date.now();
         if (following) rowsChannel?.postMessage({ rows, now });
         showRows(rows, now);
@@ -155,12 +156,15 @@ export function startRows({ api, notifications, raise = () => {}, health = () =>
     else showRows(data.rows, data.now);
   });
   let events = null;
+  let reconnect;
   let opened = false;
   const hand = (change) => {
     rowsChannel?.postMessage({ health: change });
     health(change);
   };
   function followEvents() {
+    clearTimeout(reconnect);
+    reconnect = undefined;
     if (events !== null || (!sharing && document.visibilityState !== "visible")) return;
     // Each connection reads the list, so it needs none of the events before it.
     events = new EventSource(callOf(streamRoutes.events, { query: { since: "latest", kinds: rowEvents, follow: true } }).path);
@@ -178,7 +182,12 @@ export function startRows({ api, notifications, raise = () => {}, health = () =>
     events.onerror = () => {
       events.close();
       events = null;
-      setTimeout(() => { void readRows(); followEvents(); }, 3000);
+      clearTimeout(reconnect);
+      reconnect = setTimeout(() => {
+        reconnect = undefined;
+        void readRows();
+        followEvents();
+      }, 3000);
     };
   }
   function followRows() {
@@ -194,6 +203,8 @@ export function startRows({ api, notifications, raise = () => {}, health = () =>
     followRows();
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") return followEvents();
+      clearTimeout(reconnect);
+      reconnect = undefined;
       events?.close();
       events = null;
     });
@@ -212,18 +223,27 @@ export function startRows({ api, notifications, raise = () => {}, health = () =>
 
   let marking = false;
   let marked = null;
+  let markAgain = false;
   async function markSeen() {
     const convo = document.getElementById("convo");
     const id = currentThread();
-    if (marking || id === null || !focused() || activeTab() !== null || convo === null || convo.querySelector(".error")) return;
+    if (id === null || !focused() || activeTab() !== null || convo === null || convo.querySelector(".error")) return;
     const body = owedSeen(convo, marked);
     if (body === null) return;
+    if (marking) return void (markAgain = true);
     marking = true;
+    let ok = false;
     try {
       await request(threadRoutes.seen, { thread: id, body }, AbortSignal.timeout(10_000));
       marked = body.lastReplyAt;
+      ok = true;
     } catch { /* The page's refresh reports connection failures. */ }
-    finally { marking = false; }
+    finally {
+      marking = false;
+      const retry = ok && markAgain;
+      markAgain = false;
+      if (retry) void markSeen();
+    }
   }
   return { readRows, markSeen, askRows, raises, elsewhere, keep };
 }

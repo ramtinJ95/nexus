@@ -121,7 +121,8 @@ async function load(hash) {
   });
   const tabs = await import("./tab-bar.js");
   await import("./file-view.js");
-  tabs.tabShows.terminal = async () => {};
+  let terminalShown = 0;
+  tabs.onTerminalTab(async () => { terminalShown += 1; });
   tabs.renderTabs();
   tabs.followHash();
   const click = (target) => { for (const listener of documentListeners.get("click") ?? []) listener({ target }); };
@@ -129,6 +130,7 @@ async function load(hash) {
   const fileView = ids.get("file-view");
   page = {
     tabs, ids, main, fileView, step, press,
+    terminalShown: () => terminalShown,
     checkout: (await import("./checkout.js")).checkout,
     readChanges: (await import("./changes-tree.js")).readChanges,
     click: (key) => click(tabsBar.querySelector(`[data-tab="${key}"]`)),
@@ -265,4 +267,56 @@ test("after a reload, the open file's tab shows again where the reader left its 
   fromConvo.tabs.showTab(path);
   assert.ok(await fromConvo.drawn() > 0);
   assert.equal(fromConvo.fileView.scrollTop, 0, "a reload from the conversation keeps no file's place");
+});
+
+test("corrupt tab or place JSON in sessionStorage falls back cleanly on load", async () => {
+  session.set(`nexus.tabs.${thread}`, "{broken");
+  session.set(`nexus.tab-place.${thread}`, "not-json");
+  const loaded = await load("");
+  assert.deepEqual(loaded.tabs.openTabs, []);
+  assert.equal(loaded.view(), "convo");
+});
+
+test("onTerminalTab and onTabChange fire via explicit listener registration without shared mutable tabShows", async () => {
+  session.clear();
+  const loaded = await load("");
+  assert.equal("tabShows" in loaded.tabs, false);
+  const seenTabs = [];
+  const off = loaded.tabs.onTabChange((tab) => seenTabs.push(tab));
+  loaded.click("term");
+  assert.equal(loaded.terminalShown(), 1);
+  assert.deepEqual(seenTabs, [loaded.tabs.terminalTab]);
+  off();
+  loaded.click("convo");
+  assert.deepEqual(seenTabs, [loaded.tabs.terminalTab]);
+});
+
+test("loading file-view.js after followHash already activated a file tab draws that diff immediately", async () => {
+  session.set(`nexus.tabs.${thread}`, JSON.stringify([file]));
+  windowListeners.clear();
+  generation++;
+  location.hash = "#file=src/a%20b.ts";
+  const tabsBar = make("div", { id: "tabs" });
+  tabsBar.append(make("button", { "data-tab": "convo" }), make("button", { "data-tab": "timeline" }), make("button", { "data-tab": "term" }));
+  const fileView = make("section", {}, { hidden: true });
+  const ids = new Map([
+    ["tabs", tabsBar], ["file-view", fileView], ["scroll", make("div")], ["pane-changes", make("section", { "data-thread": thread })],
+    ["icons", { content: { querySelector: () => ({ cloneNode: () => make("svg") }) } }],
+    ...["changes-head", "changes-turn", "changes-reload", "changes-base", "changes-body"].map((id) => [id, make("input")]),
+  ]);
+  const main = make("main", { "data-poll-ms": "60000" });
+  const facts = make("span", { "data-pylon": "running", "data-turn": "false", "data-agent-at": "0", "data-thread-status": "active", "data-open": "true" });
+  Object.assign(globalThis.document, {
+    querySelector: (s) => s === "main" ? main : s === "#facts span" ? facts : null,
+    getElementById: (id) => ids.get(id) ?? null,
+    addEventListener: () => {},
+  });
+  const tabs = await import("./tab-bar.js");
+  tabs.renderTabs();
+  tabs.followHash();
+  assert.equal(tabs.activeTab, path, "followHash activated the file tab before file-view.js loaded");
+  await import("./file-view.js");
+  const rows = () => fileView.dataset.path === path ? fileView.querySelector(".diff-view")?.shadowRoot.querySelectorAll("[data-line-index]").length : undefined;
+  for (let i = 0; i < 2_000 && rows() === undefined; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok((rows() ?? 0) > 0, "file-view.js drew the already-active file tab on load");
 });

@@ -82,7 +82,7 @@ Object.assign(globalThis, {
     addEventListener: (type, listener) => { if (type === "click") clicks.push(listener); },
   },
 });
-await import("./node-switch.js");
+const { onNodeSwitch } = await import("./node-switch.js");
 const { refreshNow } = await import("./page.js");
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -209,4 +209,16 @@ test("a poll in flight when only the address's hash changes swaps its page in, a
   await answer("/nodes/spare", 200, "spare, read again");
   await poll;
   assert.equal(document.getElementById("node-health").innerHTML, "health of spare, read again");
+});
+
+test("onNodeSwitch notifies listeners once per node change and stops after unsubscribe", async () => {
+  const switched = [];
+  const off = onNodeSwitch((node) => switched.push(node));
+  click("rj-firebat");
+  await answer("/nodes/rj-firebat");
+  assert.deepEqual(switched, ["rj-firebat"], "fires once even though pick runs before and after the fetch");
+  off();
+  click("infra-testbench");
+  await answer("/nodes/infra-testbench");
+  assert.deepEqual(switched, ["rj-firebat"], "unsubscribed listener hears nothing more");
 });
