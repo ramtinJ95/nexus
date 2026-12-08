@@ -4,7 +4,7 @@ import { pylonRoutes } from "../../contract/pylon.ts";
 import { threadRoutes } from "../../contract/threads.ts";
 import { itemRoutes, projectRoutes } from "../../contract/projects.ts";
 import { questionRoutes, reviewRoutes } from "../../contract/reviews.ts";
-import { notify, pressing, refreshAfter, released, whenRunning } from "./page.js";
+import { notify, pressing, refreshAfter, released, waitForState, whenRunning } from "./page.js";
 import { setOpen } from "./nav.js";
 import { showSession } from "./terminal-tab.js";
 
@@ -25,18 +25,19 @@ export function publishOpening({ request, refresh, open, wait, now }) {
       await request(pylonRoutes.preview, { thread, body: { port: Number(port) } });
       if (tab === null) return;
       await refresh();
-      const deadline = now() + servedWithinMs;
-      let preview;
-      while (true) {
-        preview = (await request(threadRoutes.show, { thread })).ports?.find((l) => l.port === Number(port))?.preview;
-        if (preview?.ready === true) {
-          tab.location.href = preview.url;
-          return;
-        }
-        if (now() >= deadline) break;
-        await wait(askEveryMs);
-      }
-      throw new Error(`Port ${port} was not served within ${servedWithinMs / 1000} s${preview?.failed ? `, because ${preview.failed}` : ""}. Its preview opens from Previews once it is.`);
+      const preview = await waitForState(async () => {
+        const current = (await request(threadRoutes.show, { thread })).ports?.find((l) => l.port === Number(port))?.preview;
+        return current?.ready === true ? { done: true, value: current } : { done: false, value: current };
+      }, {
+        timeoutMs: servedWithinMs,
+        intervalMs: askEveryMs,
+        now,
+        wait,
+        onTimeout: (last) => {
+          throw new Error(`Port ${port} was not served within ${servedWithinMs / 1000} s${last?.failed ? `, because ${last.failed}` : ""}. Its preview opens from Previews once it is.`);
+        },
+      });
+      tab.location.href = preview.url;
     } catch (err) {
       tab?.close();
       throw err;

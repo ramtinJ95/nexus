@@ -813,3 +813,55 @@ test("a handed notice whose need newer rows no longer show is not raised by the 
     assert.deepEqual(raised, []);
   });
 });
+
+test("rows.js cancels a pending 3 s stream reconnect timer when superseded by hiding, reconnecting, or another error", async () => {
+  let reads = 0;
+  const shared = browser();
+  const visible = tab(shared, { locks: false, visible: true, fetch: async () => { reads += 1; return json([]); } });
+  await settle();
+  const readsBefore = reads;
+  assert.equal(shared.streams.length, 1);
+
+  shared.streams[0].onerror();
+  assert.deepEqual(visible.timers.map((t) => t.at), [3000], "onerror schedules one 3 s retry");
+
+  visible.show("hidden");
+  assert.deepEqual(visible.timers, [], "hiding a plain-HTTP tab cancels the pending reconnect timer");
+
+  visible.show("visible");
+  assert.equal(shared.streams.length, 2, "returning visible opens a fresh stream immediately");
+  shared.streams[1].onerror();
+  assert.deepEqual(visible.timers.map((t) => t.at), [3000]);
+  visible.show("visible");
+  assert.equal(shared.streams.length, 3, "reconnecting early supersedes the pending retry");
+  assert.deepEqual(visible.timers, [], "and cancels the superseded 3 s timer");
+  assert.equal(reads, readsBefore, "no extra read ran from a cancelled timer");
+});
+
+test("markSeen immediately sends a newer renderedReplyAt that arrives while an earlier mark is in flight", async () => {
+  const posts = [];
+  const pending = [];
+  const conversation = { dataset: { renderedReplyAt: "1000" }, querySelector: () => null };
+  const page = tab(browser(), {
+    conversation,
+    fetch: (path, options) => {
+      if (options.method === "POST") {
+        posts.push(JSON.parse(options.body));
+        return new Promise((resolve) => pending.push(() => resolve(json(null))));
+      }
+      return Promise.resolve(json([]));
+    },
+  });
+  const first = page.markSeen();
+  await settle();
+  assert.deepEqual(posts, [{ lastReplyAt: 1000 }]);
+  conversation.dataset.renderedReplyAt = "2000";
+  await page.markSeen();
+  assert.equal(posts.length, 1, "waits for the in-flight mark");
+  pending.shift()();
+  await first;
+  await settle();
+  assert.deepEqual(posts, [{ lastReplyAt: 1000 }, { lastReplyAt: 2000 }], "marks the newer reply as soon as the first completes");
+  pending.shift()();
+  await settle();
+});

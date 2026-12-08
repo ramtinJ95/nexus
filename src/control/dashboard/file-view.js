@@ -56,11 +56,10 @@ function redrawDiff() {
   void drawDiff(openDiff);
 }
 phone.addEventListener("change", redrawDiff);
-// The head script has painted the theme, so the picker's module loads after the page's own.
-void chunk(import("./theme.js")).then(({ onThemeChange, startThemes }) => {
-  startThemes();
-  onThemeChange(redrawDiff);
-});
+// The head script has painted the theme; redraw an open diff when the reader switches themes.
+if (fileView !== null) {
+  void chunk(import("./theme.js")).then(({ onThemeChange }) => onThemeChange(redrawDiff));
+}
 
 /** Draws the next stretch of the open diff's rows, keeping the reader's place in it. */
 async function loadMore() {

@@ -5,13 +5,13 @@
 // each changed file's diff as a tab beside the conversation.
 import { coordinator } from "./notifications.js";
 import { api } from "./request.js";
-import { chunk, el, end, follow, main, pollMs, recordVisit, refreshAfter, refreshNow, stream, tick, toggled } from "./page.js";
+import { afterRefresh, chunk, el, end, follow, main, pollMs, recordVisit, refreshAfter, refreshNow, stream, tick, toggled } from "./page.js";
 import { pickPane, setOpen } from "./nav.js";
 import { applyFilter, listRows } from "./find.js";
 import { dialog, openProject, openStart, projectDialog } from "./dialogs.js";
 import { canRead, changesPane, checkout, factsNow } from "./checkout.js";
 import { changesUnreadable, readChanges } from "./changes-tree.js";
-import { activeTab, followHash, renderTabs } from "./tab-bar.js";
+import { activeTab, followHash, onTabChange, renderTabs } from "./tab-bar.js";
 import "./file-view.js";
 import "./terminal-tab.js";
 import "./composer.js";
@@ -23,6 +23,8 @@ import { kept, storageKeys } from "./contract.ts";
 import { focused } from "./browser.js";
 const pageModule = pageModules[main?.dataset.page];
 if (pageModule !== undefined) void chunk(pageModule());
+// The head script has painted the theme, so the picker's module loads after the page's own.
+void chunk(import("./theme.js")).then(({ startThemes }) => startThemes());
 
 for (const d of document.querySelectorAll("details[id]")) if (toggled.has(d.id)) d.open = toggled.get(d.id);
 applyFilter();
@@ -60,6 +62,7 @@ document.addEventListener("visibilitychange", () => {
   follow(document.getElementById("convo")?.dataset.stream);
   void refreshNow();
   askRows();
+  void markSeen();
   // The visit wakes the pylon anyway, so a running one is worth reading again on return.
   if (changesPane !== null && canRead(factsNow())) void readChanges();
 });
@@ -92,4 +95,7 @@ const listed = (rows, now) => {
   return notifications(rows, now);
 };
 const { markSeen, askRows, raises, elsewhere, keep } = startRows({ api, notifications: listed, raise: (row, quiet) => showRow(row, true, quiet), health, caughtUp, changed: () => { if (document.visibilityState === "visible") void refreshAfter(); }, currentThread, focused, activeTab: () => activeTab });
-setInterval(markSeen, 1000);
+window.addEventListener("focus", () => { void markSeen(); });
+afterRefresh(() => { void markSeen(); });
+onTabChange(() => { void markSeen(); });
+void markSeen();

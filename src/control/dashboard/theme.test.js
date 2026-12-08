@@ -111,3 +111,11 @@ test("the page's head script folds the sidebar before the first paint where the 
   assert.equal(painted(storage()), undefined);
   assert.equal(painted(storage({ reads: false })), undefined, "a refused read leaves the sidebar shown");
 });
+
+test("client.js starts themes at page load and file-view.js does not", async () => {
+  const { readFileSync } = await import("node:fs");
+  const client = readFileSync(new URL("./client.js", import.meta.url), "utf8");
+  const fileView = readFileSync(new URL("./file-view.js", import.meta.url), "utf8");
+  assert.match(client, /\bstartThemes\(\)/);
+  assert.doesNotMatch(fileView, /\bstartThemes\b/);
+});

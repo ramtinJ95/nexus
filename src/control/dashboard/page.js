@@ -7,8 +7,9 @@ import { threadRoutes } from "../../contract/threads.ts";
 import { toggledBy } from "./folds.js";
 import { swapKeeping } from "./keep.js";
 import { grow, grown, kept, storageKeys, unticked } from "./contract.ts";
+import { waitForState } from "./browser.js";
 import { chunk, isOutdated, offerReload } from "./chunk.js";
-export { chunk };
+export { chunk, waitForState };
 
 export const main = document.querySelector("main");
 export const pollMs = Number(main?.dataset.pollMs);
@@ -180,9 +181,12 @@ const serialized = (html) => template(html).innerHTML;
 
 const keepers = [];
 const settlers = [];
+const refreshed = [];
 /** `keep(regions)` runs before a swap replaces the regions, and the function it returns runs after. */
 export function onSwap(keep) { keepers.push(keep); }
 export function afterSwap(settle) { settlers.push(settle); }
+/** `listener()` runs after a page refresh finishes updating regions and metadata. */
+export function afterRefresh(listener) { refreshed.push(listener); }
 
 /**
  * Swaps in each region whose inside, as the browser serializes it, differs from what the server last sent for it.
@@ -359,6 +363,7 @@ async function refresh() {
     if (activity === undefined) delete main.dataset.activity;
     else main.dataset.activity = activity;
     sayUpdated();
+    for (const listener of refreshed) listener();
   } catch (err) {
     if (state !== null && addressed() === at && !isOutdated()) state.textContent = `Not updated: ${err.message}. Retrying.`;
   }
@@ -381,19 +386,21 @@ export function recordVisit() {
  * and a retryable refusal is tried again once a second for up to 120 s, unless the thread is archived or deleted.
  * `waiting` hears each refusal while it waits.
  */
-export async function whenRunning(thread, send, waiting = () => {}) {
-  const deadline = Date.now() + 120_000;
-  for (;;) {
+export function whenRunning(thread, send, waiting = () => {}, timing) {
+  return waitForState(async (expired) => {
     try {
-      return await send();
+      return { done: true, value: await send() };
     } catch (err) {
-      if (!err.retryable || Date.now() >= deadline) throw err;
+      if (!err.retryable || expired()) throw err;
       const detail = await request(threadRoutes.show, { thread });
       if (detail.thread.status === "archived" || detail.thread.status === "deleted") throw err;
       waiting(err, detail);
+      return { done: false, value: err };
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
+  }, {
+    ...timing,
+    onTimeout: (err) => { throw err; },
+  });
 }
 
 /** Markup built from the pylon's checkout. Its paths and diffs are the guest's, so they only ever go in as text. */

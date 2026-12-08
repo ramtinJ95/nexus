@@ -16,3 +16,28 @@ export function typing(el) {
     || (HTMLSelectElement && el instanceof HTMLSelectElement)) return true;
   return Boolean(Element && el instanceof Element && typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable]") !== null);
 }
+
+/**
+ * Polls `step(expired)` every `intervalMs` until it returns `{ done: true, value }` or `timeoutMs` has passed since
+ * the wait began. When the deadline is reached after a `{ done: false, value }` step, calls `onTimeout(value)` if
+ * provided, or returns `undefined`.
+ */
+export async function waitForState(
+  step,
+  {
+    timeoutMs = 120_000,
+    intervalMs = 1_000,
+    now = Date.now,
+    wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    onTimeout = () => undefined,
+  } = {},
+) {
+  const deadline = now() + timeoutMs;
+  const expired = () => now() >= deadline;
+  for (;;) {
+    const result = await step(expired);
+    if (result.done) return result.value;
+    if (expired()) return onTimeout(result.value);
+    await wait(intervalMs);
+  }
+}
