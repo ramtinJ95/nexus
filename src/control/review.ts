@@ -986,11 +986,13 @@ export function reviewLoop(deps: ReviewDeps) {
     });
     if (ready !== r) return ready;
     // A review held for the person ends once its PR closes or merges or its builder is archived, before it is labelled, and
-    // never deploys a merge it did not make. One stopped at approval ends as a running one does. One held after its own
-    // merge waits on its deploy, which none of these ends.
+    // never deploys a merge it did not make. A landing's hold over that very merge, which it would not deploy, stays the
+    // person's, and so does a hold saved before Nexus recorded its cause. One stopped at approval ends as a running one
+    // does. One held after its own merge waits on its deploy, which none of these ends.
     // An approval saved before the install became shared waits for an engineer's merge on GitHub, as one made since does.
     if (lands === null && r.phase.kind === "approved" && r.phase.onGitHub !== true) return { ...r, land: null, phase: { kind: "approved", onGitHub: true } };
     const held = r.phase.kind === "needs-person" && r.merged === null;
+    const heldOverMerge = r.phase.kind === "needs-person" && (r.phase.cause === "outside" || r.phase.cause === "unrecorded");
     if (held || r.phase.kind === "approved") {
       const status = registry.threads.thread(r.builder)?.status;
       if (status !== undefined && !isOpenStatus(status)) return end(r, { kind: "cancelled", who: "builder", status });
@@ -1002,7 +1004,7 @@ export function reviewLoop(deps: ReviewDeps) {
       if (fresh !== null) cappedReads.set(r.id, now());
       const watched = watchedPr(r);
       const state = fresh?.pr.state ?? (capped ? undefined : watched?.state);
-      const gone = r.phase.kind === "approved" ? outside(r, state) : state === "closed" || state === "merged" ? end(r, { kind: state }) : null;
+      const gone = r.phase.kind === "approved" ? outside(r, state) : state === "closed" || (state === "merged" && !heldOverMerge) ? end(r, { kind: state }) : null;
       if (gone !== null) return gone;
       const pr = fresh !== null && held ? { ...fresh.pr, head: fresh.detail.head } : watched;
       // The PR watch reads GitHub only every two minutes, so the loop acts on what GitHub says now.

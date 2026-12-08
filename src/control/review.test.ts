@@ -2928,6 +2928,10 @@ test("a PR merged outside the review is held by the policy like this review's ow
   assert.equal(reasons[0], "Pull request #7 was merged outside this review, so it is not deployed.");
   assert.ok(reasons.some((r) => r.startsWith("A Claude reviewer approved it")));
   assert.ok(reasons.some((r) => r.startsWith("Always needs the person: pylon image rebuilds")));
+  f.watched("merged");
+  await loop.poll();
+  assert.deepEqual((f.review().phase as { reasons: string[] }).reasons, reasons, "the PR watch reading the merge leaves the hold over it with the person");
+  assert.equal(f.attention().at(-1), "decision");
 });
 
 test("a PR merged outside the review that the policy would have merged deploys", async (t) => {
