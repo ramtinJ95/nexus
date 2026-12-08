@@ -3,7 +3,7 @@ import type { LoginStore } from "../logins.ts";
 import type { People } from "../people.ts";
 import { Refusal } from "../refusal.ts";
 import { compare } from "../../util/compare.ts";
-import type { Person } from "../../ids.ts";
+import type { Person } from "../../foundation/ids.ts";
 import type { LoginKind } from "../../contract/logins.ts";
 import { maxGrantHosts, ownRoutes as routes, type Own } from "../../contract/own.ts";
 import { githubTokenGrant, ownerGrants, ownerOnlyNames, secretHostPattern, secretNamePattern, secretValueFault } from "../../protocol/secret-grants.ts";

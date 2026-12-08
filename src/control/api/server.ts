@@ -29,7 +29,7 @@ import { createServer, STATUS_CODES, type IncomingMessage, type ServerResponse }
 import type { Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { NodeName, TailnetNodeId, ThreadId } from "../../ids.ts";
+import type { NodeName, TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 import { probeError, type ProbeError } from "../../protocol/http.ts";
 import { runningNode, runsSealed } from "../locator.ts";
 import { applyArgv, placesOf, recordSeed, seedPipe } from "../handoff.ts";

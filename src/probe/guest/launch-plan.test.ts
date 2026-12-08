@@ -19,7 +19,7 @@ import { fakeCore, fakeGuest, type ExecReply } from "../../backends/fake-guest.t
 import type { VmBackend } from "../../backends/backend.ts";
 import type { InitialSession } from "../../protocol/jobs.ts";
 import type { PylonCommand } from "../../protocol/commands.ts";
-import type { PylonId } from "../../ids.ts";
+import type { PylonId } from "../../foundation/ids.ts";
 import { checkoutDir, claudeManagedSettings, claudeProjects, pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
 import { managedSettingsPath, pylonRecipeDir } from "../../image/recipe.ts";
 

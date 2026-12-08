@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { openHarnessHost, type ConversationId, type HarnessHost } from "./harness/host.ts";
 import { scriptedModel, scriptedModels, type ScriptedRequest } from "./harness/test-fixture.ts";
 import { desiredPhase } from "./reconcile.ts";
-import type { NodeName, Person, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { NodeName, Person, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
 import { briefOf, judgmentPass, type JudgmentPass } from "./judgment.ts";

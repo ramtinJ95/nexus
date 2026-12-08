@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { image, node, project, seedApi, testApi } from "../test-support/api-kit.ts";
 import { runningPylon, testObservation } from "../test-support/kit.ts";
 import { agentOff, type HarnessHost } from "./harness/host.ts";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 
 /** The fixture's project without its chatgpt login, which needs the ChatGPT token the agent-off control plane lacks. */
 const claudeOnly = { ...project, logins: [] };

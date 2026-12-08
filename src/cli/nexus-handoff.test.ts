@@ -21,7 +21,7 @@ import { ingest } from "../control/reconcile.ts";
 import { usageCounter } from "../control/usage-counter.ts";
 import type { PylonCommand } from "../protocol/commands.ts";
 import { withBuiltIns } from "../protocol/harnesses.ts";
-import { processStream } from "../process-stream.ts";
+import { processStream } from "../backends/process-stream.ts";
 import { attachTo, fixture } from "../test-support/api-kit.ts";
 import { image, node, project, setup } from "../test-support/cli-kit.ts";
 import { filesOf, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";

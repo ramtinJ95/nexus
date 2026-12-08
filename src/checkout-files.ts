@@ -12,7 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { imageType } from "./image-types.ts";
+import { imageType } from "./util/image-types.ts";
 import { openPython, type OpenPipe } from "./pipe.ts";
 import type { ByteStream } from "./protocol/streams.ts";
 import { changeStatuses, changesBases, type Changes, type ChangesBase, type Diff, type Listing } from "./contract/pylon.ts";

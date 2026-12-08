@@ -3,7 +3,7 @@
  * of read has at most one outstanding per pylon, and git's read is reused for gitPollMs.
  */
 import type { BackendPylon, VmBackend } from "../backends/backend.ts";
-import type { LiveHash, PylonId } from "../ids.ts";
+import type { LiveHash, PylonId } from "../foundation/ids.ts";
 import type { Job } from "../protocol/jobs.ts";
 import type { PreviewAssignment } from "../protocol/spawn.ts";
 import { gitPollMs, type DeclaredOutput, type GitFacts, type ListeningFact, type PylonObservation, type ServiceFact, type SessionFact } from "../protocol/observations.ts";

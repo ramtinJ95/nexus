@@ -4,7 +4,7 @@
  * plane's loop saves it to the registry, and the slice test keeps it in memory.
  */
 import { envelope, failureMessage, noAttempts, planPylon, type DesiredPhase, type FailedAttempt, type PlanInput, type PlanStep } from "./reconcile.ts";
-import { checkpointId, type CheckpointId, type JobId, type NodeName, type ThreadId } from "../ids.ts";
+import { checkpointId, type CheckpointId, type JobId, type NodeName, type ThreadId } from "../foundation/ids.ts";
 import type { InitialSession, Job, JobEnvelope, JobStatus } from "../protocol/jobs.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { ProbeError } from "../protocol/http.ts";

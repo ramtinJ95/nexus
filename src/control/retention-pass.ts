@@ -4,7 +4,7 @@
  * `nexus delete` does, and the planner then deletes its pylon. It purges at most purgesPerPass deleted threads from the
  * registry. Each delete and purge is logged with why, and each thread a feature keeps once it is due, once per reason.
  */
-import { singleFlight } from "../single-flight.ts";
+import { singleFlight } from "../util/single-flight.ts";
 import { logOnce, type Log } from "./log-once.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";

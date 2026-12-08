@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http";
 import type { Frames, Watch } from "../conversation-view.ts";
 import type { Registry } from "../registry.ts";
 import type { Thread } from "../thread-store.ts";
-import type { TailnetNodeId, ThreadId } from "../../ids.ts";
+import type { TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 import type { NexusEvent } from "../events.ts";
 import { HttpError } from "../http-error.ts";
 import { apiPingMs } from "../../contract/route.ts";

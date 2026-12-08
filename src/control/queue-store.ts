@@ -1,6 +1,6 @@
 /** A save with a start's key stores the key, in its transaction. */
 import { json, type Db, type Holding } from "./db.ts";
-import type { Person, ProjectId, ThreadId } from "../ids.ts";
+import type { Person, ProjectId, ThreadId } from "../foundation/ids.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { StartKey, StartRequest } from "./start-request.ts";
 

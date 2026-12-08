@@ -9,8 +9,8 @@
  *   from the top of the payload, and what is wrong with it: `command.timeoutMs: Too big: expected number to be <=60000`.
  */
 import { z } from "zod";
-import { named } from "../parse.ts";
-import { isBundleId, isImageId, isNodeName, isPylonId, isTemplateId, type BundleId, type ImageId, type NodeName, type PylonId, type TailnetNodeId, type TemplateId } from "../ids.ts";
+import { named } from "../foundation/parse.ts";
+import { isBundleId, isImageId, isNodeName, isPylonId, isTemplateId, type BundleId, type ImageId, type NodeName, type PylonId, type TailnetNodeId, type TemplateId } from "../foundation/ids.ts";
 
 export const nodeNameSchema = z.string().pipe(z.custom<NodeName>(isNodeName, {
   error: (issue) => issue.input === "auto"

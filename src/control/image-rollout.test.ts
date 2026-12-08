@@ -13,7 +13,7 @@ import { imageIdOf, type BuildPins, type ImageManifest, type ImageRecipe } from 
 import { loadImageRecipe, pylonRecipeDir, recipePaths } from "../image/recipe.ts";
 import { smokeChecks } from "../image/build.ts";
 import { agentSetupManifest, formatAgentSetup, installedLayout, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
-import type { ImageId, JobId, NodeName, TailnetNodeId } from "../ids.ts";
+import type { ImageId, JobId, NodeName, TailnetNodeId } from "../foundation/ids.ts";
 import type { JobEnvelope, JobErrorCode, JobStatus } from "../protocol/jobs.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { ProbeClient } from "../protocol/client.ts";

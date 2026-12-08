@@ -6,7 +6,7 @@
 import type { Inbox } from "./inbox.ts";
 import { logOnce, type Log } from "./log-once.ts";
 import type { Registry } from "./registry.ts";
-import { singleFlight } from "../single-flight.ts";
+import { singleFlight } from "../util/single-flight.ts";
 import { senders } from "./agent-protocol.ts";
 import { isOpenStatus, openStatuses } from "./reconcile.ts";
 

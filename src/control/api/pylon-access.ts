@@ -3,7 +3,7 @@
  * or a read a page makes by itself or a reader makes, which only runs while the pylon does.
  */
 import type { CommandResult, PylonCommand } from "../../protocol/commands.ts";
-import type { NodeName, Person, PylonId } from "../../ids.ts";
+import type { NodeName, Person, PylonId } from "../../foundation/ids.ts";
 import type { ProbeClient } from "../../protocol/client.ts";
 import type { ProbeError } from "../../protocol/http.ts";
 import type { Registry } from "../registry.ts";

@@ -20,7 +20,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createRegistry, Harness, type ConversationId } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { scriptedModel, scriptedModels, streamedAnswer, streamedWordMs } from "../../control/harness/test-fixture.ts";
-import type { ImageId, NodeName, ProjectId, TailnetNodeId } from "../../ids.ts";
+import type { ImageId, NodeName, ProjectId, TailnetNodeId } from "../../foundation/ids.ts";
 import { testImage } from "../../test-support/kit.ts";
 import { loginStore } from "../../control/logins.ts";
 import { setupStore } from "../../control/setups.ts";

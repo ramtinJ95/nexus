@@ -1,6 +1,6 @@
 import type { ServerDetail, ThreadDetail } from "../wire.ts";
 import type { Thread } from "../thread-store.ts";
-import type { TailnetNodeId, ThreadId } from "../../ids.ts";
+import type { TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 import { blocks as blocking, cancellable, cannotLand, findingsOf, pushedHead, type Review } from "../review-model.ts";
 import { answerFinal } from "../plain-wording.ts";
 import { needLabels, reviewersNote, reviewPr, roundNote, roundOf, stoppedShort } from "../wording.ts";

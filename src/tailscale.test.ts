@@ -13,7 +13,7 @@ import { localApiStatus, localApiWhois, localApiWhoisCaller, localApiWhoisNode, 
 import { tailnetDevices } from "./deploy/setup.ts";
 import { tailnetNodeIdSchema } from "./protocol/fields.ts";
 import type { Whois } from "./protocol/http.ts";
-import type { TailnetNodeId } from "./ids.ts";
+import type { TailnetNodeId } from "./foundation/ids.ts";
 import { tailnet } from "./test-support/people.ts";
 
 // A stand-in for tailscaled's LocalAPI on a Unix socket. The real daemon is never contacted.
@@ -114,7 +114,7 @@ test("the API's whois keeps a person's device's login, and a tagged device's tag
 test("LocalAPI certificates use cert-only access, request renewal, and reject invalid replies", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cert-"));
   t.after(() => rm(dir, { recursive: true }));
-  const { testCertificate } = await import("./test-certificate.ts");
+  const { testCertificate } = await import("./test-support/test-certificate.ts");
   const { localApiCertificate } = await import("./node-base/tailscaled.ts");
   const certificate = await testCertificate(dir);
   let status = 200;

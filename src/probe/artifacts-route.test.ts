@@ -17,7 +17,7 @@ import { tempDir } from "../test-support/kit.ts";
 import type { VmBackend } from "../backends/backend.ts";
 import type { BundleManifest } from "../protocol/images.ts";
 import type { JobStatus } from "../protocol/jobs.ts";
-import type { BundleId, NodeName, PortableArtifactId, TailnetNodeId } from "../ids.ts";
+import type { BundleId, NodeName, PortableArtifactId, TailnetNodeId } from "../foundation/ids.ts";
 
 const node = "test-node" as NodeName;
 const peerNode = "peer-node" as NodeName;

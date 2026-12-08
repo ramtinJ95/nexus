@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import { closeProbe, readShutdownRecord, saveShutdownRecord, shutdownPauseMs, systemState, type DrainOutcome, type ShutdownRecord } from "./shutdown.ts";
 import { tempDir } from "../test-support/kit.ts";
 

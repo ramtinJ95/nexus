@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Agent, request } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { TailnetNodeId } from "../../ids.ts";
+import type { TailnetNodeId } from "../../foundation/ids.ts";
 import { alice, testApi } from "../../test-support/api-kit.ts";
 
 /** A GET on `agent`'s connections, which it keeps alive between requests. */

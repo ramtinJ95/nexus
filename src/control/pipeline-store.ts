@@ -1,6 +1,6 @@
 /** An item's phase is derived, so it is not stored. */
 import { json, type Db, type Holding } from "./db.ts";
-import { requestIds, type ItemId, type Person, type ProjectId, type ThreadId } from "../ids.ts";
+import { requestIds, type ItemId, type Person, type ProjectId, type ThreadId } from "../foundation/ids.ts";
 import type { StartRequest } from "./start-request.ts";
 
 export interface ItemRecord {

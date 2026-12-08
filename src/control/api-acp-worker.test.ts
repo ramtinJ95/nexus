@@ -10,13 +10,13 @@ import type { Thread } from "./thread-store.ts";
 import type { WorkerEntry } from "../contract/worker-entry.ts";
 import type { CommandResult } from "../protocol/commands.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
-import { processStream } from "../process-stream.ts";
+import { processStream } from "../backends/process-stream.ts";
 import { stoppedPylon, tempDir, testObservation, until } from "../test-support/kit.ts";
 import { claudeWorkerAt } from "../test-support/registry-kit.ts";
 import { callerOfAnswer, node, observeRunning, seedApi, sent, sharedProject, testApi, withThread } from "../test-support/api-kit.ts";
 import { peopleOf } from "./people.ts";
 import { tailnet } from "../test-support/people.ts";
-import type { Person, ThreadId } from "../ids.ts";
+import type { Person, ThreadId } from "../foundation/ids.ts";
 import type { PipelineItem } from "./pipeline.ts";
 
 const fakeAgent = fileURLToPath(new URL("../test-support/fake-acp-agent.mjs", import.meta.url));

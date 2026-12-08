@@ -1,7 +1,7 @@
 /** Where a start goes when a node's pylons' filesystem is about to run out. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 import type { DiskFact } from "../protocol/observations.ts";
 import { testCapacity } from "../test-support/kit.ts";
 import { node, observeNode, withImage } from "../test-support/api-kit.ts";

@@ -5,7 +5,7 @@ import type { ReleaseInventory } from "../deploy/release-cleanup.ts";
 import { releaseName } from "../node-base/node-layout.ts";
 import { deleteOutcomeSchema } from "../protocol/cleanup.ts";
 import { pinsSchema } from "../protocol/images.ts";
-import { isImageId, type ImageId, type NodeName } from "../ids.ts";
+import { isImageId, type ImageId, type NodeName } from "../foundation/ids.ts";
 
 export const commitSchema = z.string().regex(fullCommit);
 export const deploySchema = z.strictObject({ commit: z.union([z.enum(["main", "latest"]), commitSchema]) });

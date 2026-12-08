@@ -7,7 +7,7 @@ import { solo } from "./people.ts";
 import { testImage } from "../test-support/kit.ts";
 import { deployment, laptop, node, reporterHeaders, testApi } from "../test-support/api-kit.ts";
 import type { DeleteOutcome } from "../protocol/cleanup.ts";
-import type { ImageId, NodeName, PortableArtifactId, TailnetNodeId } from "../ids.ts";
+import type { ImageId, NodeName, PortableArtifactId, TailnetNodeId } from "../foundation/ids.ts";
 
 const [older, current] = ["img-000000000001", "img-000000000003"] as [ImageId, ImageId];
 const [r1, r2] = ["1".repeat(40), "2".repeat(40)];

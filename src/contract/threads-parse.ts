@@ -4,7 +4,7 @@ import { maxPromptChars } from "../protocol/commands.ts";
 import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { fullCommit } from "../protocol/deploy.ts";
 import { isNormalPath, sessionIdPattern, type Handoff } from "./handoff.ts";
-import { titleOf } from "../thread-title.ts";
+import { titleOf } from "./thread-title.ts";
 
 /** A branch name as git's check-ref-format takes one. None starts with a dash, so none reads as an option. */
 const isBranchName = (name: string) => name.length <= 255 && name !== "@" && !/^[-./]|[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\/|\/\.|\.lock(?:\/|$)|[/.]$/.test(name);

@@ -6,7 +6,7 @@
  * pause records it again and the next wake retries it.
  */
 import type { Guest } from "../../backends/backend.ts";
-import type { PylonId } from "../../ids.ts";
+import type { PylonId } from "../../foundation/ids.ts";
 import type { PausedSession } from "../../protocol/observations.ts";
 import { recordSessions, relaunchSessions, toPaused, type ClaudeSessionLock, type RelaunchOutcome } from "./sessions.ts";
 import { harnessNamed } from "../../protocol/harnesses.ts";

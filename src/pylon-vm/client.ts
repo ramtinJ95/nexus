@@ -36,7 +36,7 @@ import {
 	readRecord,
 } from "./storage.ts";
 import { killGraceMs, reapGroup, signalGroup } from "../process-group.ts";
-import { boundedMap } from "../bounded-map.ts";
+import { boundedMap } from "../util/bounded-map.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import { baseDaemonEnv, type WarmDaemonPool } from "./warm-daemons.ts";
 

@@ -14,7 +14,7 @@ import { antigravityRedirect } from "../contract/logins.ts";
 import { antigravityTokenGrant } from "../protocol/secret-grants.ts";
 import { agyLogin, agyLoginScript } from "../probe/guest/launchers.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 
 const run = promisify(execFile);
 const leakMarker = "LEAKMARK";

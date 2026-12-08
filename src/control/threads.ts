@@ -8,7 +8,7 @@ import { chooseTemplate, setupHashOf, templateAuth, type ProjectMirror, type Set
 import { bootSecrets, effectiveAllowedHosts, gitIdentityOf, hasRemote, withHttpsHosts, type OwnerReach, type Project, type RemoteProject } from "./project.ts";
 import type { PylonOverlay } from "./overlay.ts";
 import { liveHashOf, type BootInputs, type Checkout, type OwnerSetup, type RepoInit } from "../protocol/spawn.ts";
-import { newThreadId, pylonIdOf, type ImageId, type NodeName, type Person, type ProjectId, type TemplateId } from "../ids.ts";
+import { newThreadId, pylonIdOf, type ImageId, type NodeName, type Person, type ProjectId, type TemplateId } from "../foundation/ids.ts";
 import { newPylonRecord, type PylonRecord } from "./tick.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import { memoryShort, namedDiskShort, placeAuto, placeNear } from "./placement.ts";

@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import type { NodeName, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { NodeName, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { nodeNameSchema, tailnetNodeIdSchema } from "../protocol/fields.ts";
 import { connectProbe, type ProbeClient } from "../protocol/client.ts";
 import { wakesDeployers } from "./releases.ts";

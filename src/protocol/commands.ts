@@ -9,7 +9,7 @@ import { reservedPortMessage, reservedPorts } from "./ports.ts";
 import { claudeSessionId, claudeTextProblem, harnessIdSchema, maxOpenPromptChars } from "./agent-kinds.ts";
 import { harnesses, isHarness, notWorker, takesOf, unknownHarness, type HarnessDefinitions, type HarnessId } from "./harnesses.ts";
 export { maxOpenPromptChars };
-import { asSent, nonEmpty, parseJson, unchecked } from "../parse.ts";
+import { asSent, nonEmpty, parseJson, unchecked } from "../foundation/parse.ts";
 import type { ServiceFact, SessionIdentity } from "./observations.ts";
 
 // Synchronous guest operations. They are not reconciled and not queued behind lifecycle jobs.

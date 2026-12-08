@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { openRegistry } from "./registry.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";

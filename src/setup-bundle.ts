@@ -2,9 +2,9 @@
  * A person's bundle of Claude Code plugins and skills, as `nexus setup sync` packs it and the control plane checks it
  * again: its ID, which is the same for the same setup on any machine, what refuses one, and what a person is shown of it.
  */
-import { canonicalSha256 } from "./util/canonical-sha256.ts";
+import { canonicalSha256 } from "./foundation/canonical-sha256.ts";
 import { compare } from "./util/compare.ts";
-import { bundleIdFrom, type BundleId } from "./ids.ts";
+import { bundleIdFrom, type BundleId } from "./foundation/ids.ts";
 import { maxBundleBytes, maxBundleFiles, skillFolders, type BundleLeftOut, type BundlePlugin, type BundleSkills, type SetupBundle, type SkillHarness } from "./contract/setup.ts";
 import { leaveOuts } from "./setup-rules.ts";
 import { bundleSecrets } from "./setup-scrub.ts";

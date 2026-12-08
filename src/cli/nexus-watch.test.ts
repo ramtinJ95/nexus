@@ -13,7 +13,7 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import type { Thread } from "../control/thread-store.ts";
 import { claudeWorkerAt } from "../test-support/registry-kit.ts";
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 import { transcriptStart, type WorkerEntry } from "../control/claude-transcript.ts";
 import { tempDir, until } from "../test-support/kit.ts";
 import { cli, node, setup, at, claudeWatched } from "../test-support/cli-kit.ts";

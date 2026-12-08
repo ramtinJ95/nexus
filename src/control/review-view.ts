@@ -3,7 +3,7 @@
  * press does now and the holds it reads, so a client renders the merge policy's answer instead of running the policy
  * itself. The record's token, its asks and its outbox stay on the control plane.
  */
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import { holdRule, type Hold, type HoldRule } from "./holds.ts";
 import { holdsAt, landPress, type LandPress } from "./policy.ts";
 import { askingHolds, type Question } from "./questions.ts";

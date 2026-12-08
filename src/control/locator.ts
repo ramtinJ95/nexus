@@ -4,7 +4,7 @@
  * path that brings work waits for the next boot, and only a read of its usage, which the seal is there for, reaches it.
  */
 import { setTimeout as delay } from "node:timers/promises";
-import type { NodeName, PylonId } from "../ids.ts";
+import type { NodeName, PylonId } from "../foundation/ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { probePort } from "../protocol/routes.ts";
 import type { PylonLocator } from "./harness/pylon-env.ts";

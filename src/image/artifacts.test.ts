@@ -11,7 +11,7 @@ import { gzipSync } from "node:zlib";
 import { artifactArchive, artifactDirectory, fileCodec, sha256Of, tarCodec, type ArtifactDirectory } from "./artifacts.ts";
 import { JobFailure } from "../protocol/jobs.ts";
 import type { BundleManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
-import type { BundleId, ImageId, TemplateId } from "../ids.ts";
+import type { BundleId, ImageId, TemplateId } from "../foundation/ids.ts";
 import { gnuTar, tempDir, testImage, until } from "../test-support/kit.ts";
 
 const template: TemplateId = "tpl-0123456789ab";

@@ -4,9 +4,9 @@
  */
 import { z } from "zod";
 import { sha256 } from "./fields.ts";
-import { canonicalSha256 } from "../util/canonical-sha256.ts";
+import { canonicalSha256 } from "../foundation/canonical-sha256.ts";
 import { compare } from "../util/compare.ts";
-import type { BundleId, ImageId, NodeName, ProjectId, TemplateId } from "../ids.ts";
+import type { BundleId, ImageId, NodeName, ProjectId, TemplateId } from "../foundation/ids.ts";
 
 /**
  * Lives in this repo under images/pylon/ and is sent inline in the build-image job:

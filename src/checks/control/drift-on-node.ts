@@ -21,7 +21,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PylonId } from "../../ids.ts";
+import type { PylonId } from "../../foundation/ids.ts";
 import type { JobStatus } from "../../protocol/jobs.ts";
 import { defaultPreviewPorts } from "../../control/main.ts";
 import { apiClient, openNodeCheck, passLogger, until } from "./on-node-kit.ts";

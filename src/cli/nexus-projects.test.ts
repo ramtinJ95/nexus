@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { PipelineItem } from "../control/pipeline.ts";
 import type { Thread } from "../control/thread-store.ts";
 import { defaultProjectResources, type Project } from "../control/project.ts";
-import type { ProjectId } from "../ids.ts";
+import type { ProjectId } from "../foundation/ids.ts";
 import { deadPort } from "../test-support/kit.ts";
 import { cli, node, laptop, phone, project, setup } from "../test-support/cli-kit.ts";
 import { alice, twoPeople } from "../test-support/api-kit.ts";

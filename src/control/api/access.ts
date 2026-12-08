@@ -2,7 +2,7 @@
  * What every route asks of the caller and the thread it names, over the registry: the thread once it has what
  * the route needs, and the roles the caller holds.
  */
-import type { NodeName, Person, TailnetNodeId, ThreadId } from "../../ids.ts";
+import type { NodeName, Person, TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
 import type { QueuedRecord } from "../queue-store.ts";
 import type { Registry } from "../registry.ts";

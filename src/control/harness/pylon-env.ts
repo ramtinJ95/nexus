@@ -7,7 +7,7 @@
 import { join } from "node:path";
 import type { HarnessOptions } from "@earendil-works/pi-durable";
 import { Connection, RemoteExecutionEnv } from "@earendil-works/pi-env";
-import type { PylonId } from "../../ids.ts";
+import type { PylonId } from "../../foundation/ids.ts";
 import type { ProbeClient } from "../../protocol/client.ts";
 import type { BridgeTarget } from "./bridge.ts";
 import { readThread } from "./thread-doc.ts";

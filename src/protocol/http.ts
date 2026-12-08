@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 
 export const probeErrorCodes = ["unreachable", "not-running", "forbidden"] as const;
 export type ProbeError = { code: typeof probeErrorCodes[number]; message: string };

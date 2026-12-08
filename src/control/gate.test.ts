@@ -9,8 +9,8 @@ import { checkRuns, imageEnv, verifyGate, type CheckRuns, type CheckState } from
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Thread } from "./thread-store.ts";
 import { testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
-import { processStream } from "../process-stream.ts";
-import type { LiveHash, NodeName, Person, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import { processStream } from "../backends/process-stream.ts";
+import type { LiveHash, NodeName, Person, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import type { ByteStream } from "../protocol/streams.ts";
 import type { Start } from "./start-request.ts";
 import { runningPylon, tempDir, testCapacity, testObservation, until } from "../test-support/kit.ts";

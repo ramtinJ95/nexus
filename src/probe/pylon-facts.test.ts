@@ -4,7 +4,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { createPylonStates } from "./pylon-facts.ts";
 import { fakeGuest } from "../backends/fake-guest.ts";
 import type { BackendPylon, VmBackend } from "../backends/backend.ts";
-import type { ImageId, PylonId } from "../ids.ts";
+import type { ImageId, PylonId } from "../foundation/ids.ts";
 import type { PylonObservation, ServiceFact } from "../protocol/observations.ts";
 
 const pylonId = "pylon-unit" as PylonId;

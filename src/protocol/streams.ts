@@ -8,8 +8,8 @@
 import { once } from "node:events";
 import { PassThrough, type Duplex } from "node:stream";
 import { z } from "zod";
-import { parseJson } from "../parse.ts";
-import type { PylonId } from "../ids.ts";
+import { parseJson } from "../foundation/parse.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import { probeRoutes } from "./routes.ts";
 import { routePath } from "../util/route-path.ts";
 

@@ -4,7 +4,7 @@
  * page's. Each node's read runs on its own: a pass starts them all and waits for none, so a slow probe delays no other
  * node, and a node whose last read has not settled is skipped, never queued.
  */
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { logOnce, type Log } from "./log-once.ts";
 import type { Registry } from "./registry.ts";

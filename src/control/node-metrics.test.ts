@@ -1,7 +1,7 @@
 /** A node's health history: the samples a read records, the tiers that keep them, how a range is served and pruned. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { DatabaseSync } from "node:sqlite";
 import { foldPylons, maxPoints, maxPylons, minSampleGapMs, recordingHealth, sampleOf, seriesOf, servingOf } from "./node-metrics.ts";

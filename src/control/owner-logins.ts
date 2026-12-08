@@ -18,15 +18,15 @@
  */
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
-import { boundedMap } from "../bounded-map.ts";
-import type { NodeName, Person, PylonId } from "../ids.ts";
+import { boundedMap } from "../util/bounded-map.ts";
+import type { NodeName, Person, PylonId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { ownerGrants } from "../protocol/secret-grants.ts";
 import { ownerBoot, type GitIdentity } from "../protocol/spawn.ts";
 import { loginNames, type LoginKind } from "../contract/logins.ts";
-import { singleFlight, type SingleFlight } from "../single-flight.ts";
+import { singleFlight, type SingleFlight } from "../util/single-flight.ts";
 import type { Log } from "./log-once.ts";
 import { refusedForGood, type LoginStore, type Owned } from "./logins.ts";
 import type { GithubOAuthCredential } from "./github-app.ts";

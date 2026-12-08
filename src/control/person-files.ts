@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Person } from "../ids.ts";
+import type { Person } from "../foundation/ids.ts";
 import { personFileName } from "../node-base/people-layout.ts";
 
 /** Suffix for in-flight atomic writes, which backup skips when snapshotting per-person folders. */

@@ -15,7 +15,7 @@
  */
 import { z } from "zod";
 import { checkedIn, type ServiceGuest } from "./guest.ts";
-import { shellQuote as q } from "../shell.ts";
+import { shellQuote as q } from "../foundation/shell.ts";
 
 export const relayMap = "/var/lib/pi-sandbox/relays.json";
 export const relayStatus = "/var/lib/pi-sandbox/relay-status.json";

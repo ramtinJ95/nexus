@@ -1,6 +1,6 @@
 /** The dashboard and the CLI both print the usage report with these formatters, so the two read alike. It imports nothing at run time. */
 import type { Tokens } from "../control/agent-usage.ts";
-import type { NodeName, ProjectId, ThreadId } from "../ids.ts";
+import type { NodeName, ProjectId, ThreadId } from "../foundation/ids.ts";
 
 export interface UsageTotals extends Tokens { total: number; calls: number }
 /** `owner` sums by the person who owns each thread, and only a shared install offers it. */

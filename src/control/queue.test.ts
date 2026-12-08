@@ -13,7 +13,7 @@ import type { QueuedRecord } from "./queue-store.ts";
 import { personPhase, type Phase } from "./review-model.ts";
 import { threadStarter } from "./threads.ts";
 import type { StartRequest } from "./start-request.ts";
-import type { NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 import { maxPromptChars } from "../protocol/commands.ts";
 import { operatorModels as models } from "../test-support/api-kit.ts";

@@ -14,7 +14,7 @@ import { ProbeHttpError } from "../protocol/http.ts";
 import { nodeSecrets, type NodeSecrets } from "../probe/config.ts";
 import { ownerLeftValue } from "./owner-logins.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
-import type { NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 
 const both = peopleOf({ [alice]: "admin", [bob]: "engineer" });
 const aliceAlone = peopleOf({ [alice]: "admin" });

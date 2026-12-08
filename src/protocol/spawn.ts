@@ -1,7 +1,7 @@
 /** What a spawn carries, split by when it applies. */
 import { z } from "zod";
-import { canonicalSha256 } from "../util/canonical-sha256.ts";
-import type { BundleId, CheckpointId, ImageId, LiveHash, PortableArtifactId, PylonId, TemplateId } from "../ids.ts";
+import { canonicalSha256 } from "../foundation/canonical-sha256.ts";
+import type { BundleId, CheckpointId, ImageId, LiveHash, PortableArtifactId, PylonId, TemplateId } from "../foundation/ids.ts";
 import type { SecretGrant } from "./secret-grants.ts";
 import type { HarnessDefinitions } from "./harnesses.ts";
 import type { PylonResources } from "./images.ts";

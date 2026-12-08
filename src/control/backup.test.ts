@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import type { NodeName, ProjectId } from "../ids.ts";
+import type { NodeName, ProjectId } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { backup, check, failedRun, heldElsewhere, kept, nameOf, restore, runBackup, verify } from "./backup.ts";
 import { backedUpAt, backupEveryMs, readBackupStatus } from "./backup-status.ts";

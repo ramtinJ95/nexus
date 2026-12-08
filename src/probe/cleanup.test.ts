@@ -12,7 +12,7 @@ import { JobFailure } from "../protocol/jobs.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { diskBytes } from "../node-base/disk-bytes.ts";
 import type { VmBackend } from "../backends/backend.ts";
-import type { ImageId, NodeName, PortableArtifactId, TailnetNodeId, TemplateId } from "../ids.ts";
+import type { ImageId, NodeName, PortableArtifactId, TailnetNodeId, TemplateId } from "../foundation/ids.ts";
 
 const controlPlane = "nCONTROL" as TailnetNodeId;
 const image: ImageId = "img-000000000001";

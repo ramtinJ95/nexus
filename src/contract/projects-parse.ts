@@ -1,6 +1,6 @@
 /** These schemas need zod, so they stay out of projects.ts, which a browser can bundle. */
 import { z } from "zod";
-import type { NodeName, ProjectId } from "../ids.ts";
+import type { NodeName, ProjectId } from "../foundation/ids.ts";
 import { antigravityTokenGrant, chatgptTokenGrant, secretHostPattern, secretNamePattern } from "../protocol/secret-grants.ts";
 import { gitIdentitySchema } from "../protocol/spawn.ts";
 import { harnessLogins } from "../protocol/harnesses.ts";

@@ -10,10 +10,10 @@ import { standingRulesSender, type StandingRulesStamp } from "./standing-rules.t
 import { Refusal } from "./refusal.ts";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import { desiredPhase, finalCodes, isOpenStatus, maxAttempts, noAttempts, type ActivityFacts, type ArchiveFacts, type FailedAttempt, type RegistryWrite, type ThreadStatus } from "./reconcile.ts";
-import { pylonIdOf, type NodeName, type Person, type PylonId, type ThreadId } from "../ids.ts";
+import { pylonIdOf, type NodeName, type Person, type PylonId, type ThreadId } from "../foundation/ids.ts";
 import type { JobStatus, Subject } from "../protocol/jobs.ts";
 import { pylonEventSchema, type TerminalStatus, type NodeObservation, type ReportedEvent } from "../protocol/observations.ts";
-import type { ProjectId } from "../ids.ts";
+import type { ProjectId } from "../foundation/ids.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
 import type { ThreadSetup } from "./templates.ts";

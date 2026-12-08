@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { registryLocator, runningProbe } from "./locator.ts";
 import { addThread, observeNode, seedRegistry, testRegistry } from "../test-support/registry-kit.ts";
 import type { Registry } from "./registry.ts";
-import type { NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import { probePort } from "../protocol/routes.ts";
 import { runningPylon, tempDir, testCapacity } from "../test-support/kit.ts";
 

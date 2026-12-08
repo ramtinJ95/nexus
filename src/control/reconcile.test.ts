@@ -5,7 +5,7 @@ import {
   type ActivityFacts, type DesiredPhase, type DiskFacts, type PlanInput, type PlanStep, type RegistryWrite, type SessionRow,
 } from "./reconcile.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
-import type { ArtifactId, CheckpointId, ImageId, JobId, LiveHash, NodeName, PylonId, TemplateId } from "../ids.ts";
+import type { ArtifactId, CheckpointId, ImageId, JobId, LiveHash, NodeName, PylonId, TemplateId } from "../foundation/ids.ts";
 import { encodeSubmitReply, jobSubject, parseJobEnvelope, parseSubmitReply, type Job, type JobErrorCode, type JobStatus } from "../protocol/jobs.ts";
 import {
   encodeProbeEvent, minProbeContract, parseProbeEvent, probeContract, type PausedSession, type ProbeEvent,

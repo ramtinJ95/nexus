@@ -8,7 +8,7 @@ import type { Guest } from "../../backends/backend.ts";
 import { codexProvider, harnesses, harnessIds, isHarness, type HarnessDefinitions, type HarnessId, type HarnessSession, type SessionHarness } from "../../protocol/harnesses.ts";
 import { defaultClaudeModel, defaultHarnessModel } from "../../protocol/models.ts";
 import { antigravityTokenGrant, chatgptTokenGrant } from "../../protocol/secret-grants.ts";
-import { shellQuote as q } from "../../shell.ts";
+import { shellQuote as q } from "../../foundation/shell.ts";
 import { callTimeoutMs, onClaudeTranscript } from "../../guest-contract.ts";
 import { checkoutDir, claudeManagedSettings, claudeProjects, piSessions, pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
 import { quickExec } from "./core.ts";

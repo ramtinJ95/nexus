@@ -3,7 +3,7 @@
  * space its delete freed, which the Cluster page sums per node. What a delete skipped or found gone is only logged.
  */
 import type { Db, Holding } from "./db.ts";
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 
 export const holding = { tables: { cleanup_deletes: {} } } as const satisfies Holding;
 

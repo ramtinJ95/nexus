@@ -1,5 +1,5 @@
 import { isLoginKind, loginKinds, loginRoutes as routes, tokenKinds, type GithubSignInPoll, type LoginKind, type TokenKind } from "../../contract/logins.ts";
-import type { Person } from "../../ids.ts";
+import type { Person } from "../../foundation/ids.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import { maxGrantHosts } from "../../contract/own.ts";

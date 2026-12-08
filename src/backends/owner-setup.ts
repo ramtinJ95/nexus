@@ -22,10 +22,10 @@
  * apply fails the boot, naming the file or the bundle and the owner, by exiting hookFailsBoot after one line that says
  * why. It is the one place a boot applies what an owner synced, so what else they sync later goes here too.
  */
-import { shellQuote as q } from "../shell.ts";
+import { shellQuote as q } from "../foundation/shell.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
 import { maxSetupFileBytes, skillFolders } from "../contract/setup.ts";
-import type { BundleId } from "../ids.ts";
+import type { BundleId } from "../foundation/ids.ts";
 import { secretNamePattern, tokenAlphabet } from "../protocol/secret-grants.ts";
 import type { OverlayFile, OwnerSetup } from "../protocol/spawn.ts";
 import { home, ownSetupDir, pylonGuideFile } from "../../images/pylon/nexus-contract.ts";

@@ -2,7 +2,7 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import { BodyTooLarge, readBody } from "./node-base/request-body.ts";
-import type { PylonId } from "./ids.ts";
+import type { PylonId } from "./foundation/ids.ts";
 
 /** One NEXUS_API call, from the pylon the bridge named. A 200 body is JSON, any other is plain text. */
 export type HostBridgeAnswer = (pylonId: PylonId, body: string) => Promise<{ status: number; body: string }>;

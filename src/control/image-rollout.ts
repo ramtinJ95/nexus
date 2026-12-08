@@ -16,11 +16,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { imageIdOf, type ImageManifest, type ImageRecipe } from "../protocol/images.ts";
 import { AgentSetupFileError } from "../image/recipe.ts";
-import type { ImageId, NodeName, TailnetNodeId } from "../ids.ts";
+import type { ImageId, NodeName, TailnetNodeId } from "../foundation/ids.ts";
 import type { Job } from "../protocol/jobs.ts";
 import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
-import { singleFlight } from "../single-flight.ts";
+import { singleFlight } from "../util/single-flight.ts";
 import { backoffMs, failureMessage } from "./reconcile.ts";
 import { jobOutcome, submitJob } from "./tick.ts";
 import { Refusal } from "./refusal.ts";

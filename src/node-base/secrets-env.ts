@@ -2,7 +2,15 @@
  * The grammar of a node's secrets.env (/etc/nexus/secrets.env), which the probe reads and the credentials step writes.
  * The installers load this before npm ci, so it imports only Node's builtins and modules that do too.
  */
-import type { SecretSource } from "../backends/backend.ts";
+import type { PylonId, TemplateId } from "../foundation/ids.ts";
+
+/**
+ * Node-local secret values, from a root-owned file such as /etc/nexus/secrets.env.
+ * `names` lists the secrets the node holds, which its probe reports. Values never leave the node.
+ * `value` with a pylon gives that pylon's own value when it has one, and the node's otherwise. With `owned`, for a grant
+ * whose value is the pylon owner's, it never gives the node's.
+ */
+export interface SecretSource { value(name: string, pylonId?: PylonId | TemplateId, owned?: boolean): string | undefined; names(): readonly string[] }
 
 /**
  * `NAME=value` lines, blank lines and `#` comments. Values are taken verbatim to the end of the line, so

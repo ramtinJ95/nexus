@@ -9,7 +9,7 @@
  */
 import type { ConversationView } from "@earendil-works/pi-durable";
 import type { WorkerConversation } from "./claude-transcript.ts";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import type { CommandResult } from "../protocol/commands.ts";
 import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";

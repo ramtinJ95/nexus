@@ -10,12 +10,12 @@
 import { randomUUID } from "node:crypto";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
-import type { Person } from "../ids.ts";
+import type { Person } from "../foundation/ids.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
 import { loginKinds, type BrokenLogin, type LoginKind, type Logins, type TokenKind } from "../contract/logins.ts";
 import type { Own, OwnSecret } from "../contract/own.ts";
 import { tokenChecks } from "../protocol/secret-grants.ts";
-import { keyedSerialQueue } from "../single-flight.ts";
+import { keyedSerialQueue } from "../util/single-flight.ts";
 import { compare } from "../util/compare.ts";
 import { githubApiHeaders } from "./github.ts";
 import { githubRefreshLeadMs, GithubRefreshRefused, type GithubOAuthCredential } from "./github-app.ts";

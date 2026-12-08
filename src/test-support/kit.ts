@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import type { ImageManifest } from "../protocol/images.ts";
-import type { ImageId, NodeName, PylonId } from "../ids.ts";
+import type { ImageId, NodeName, PylonId } from "../foundation/ids.ts";
 import type { NodeCapacity, NodeObservation, PylonObservation } from "../protocol/observations.ts";
 
 /** Whether `tar` is GNU tar, which artifact archives need for byte-stable output. */

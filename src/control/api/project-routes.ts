@@ -1,4 +1,4 @@
-import { requestIds, type ProjectId } from "../../ids.ts";
+import { requestIds, type ProjectId } from "../../foundation/ids.ts";
 import type { Features } from "../features.ts";
 import { HttpError } from "../http-error.ts";
 import { ownerGrantNote, type AutoReviewMode, type Project } from "../project.ts";

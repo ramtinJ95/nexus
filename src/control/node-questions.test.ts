@@ -14,7 +14,7 @@ import { askRecord, type Question } from "./questions.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import { tempDir } from "../test-support/kit.ts";
-import type { NodeName, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { NodeName, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 
 const dir = await tempDir("nexus-node-questions-");
 const node = "rj-firebat" as NodeName;

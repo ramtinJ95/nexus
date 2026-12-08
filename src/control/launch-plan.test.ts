@@ -25,7 +25,7 @@ import { heard } from "./agent-conversation.ts";
 import { Refusal } from "./refusal.ts";
 import type { Start } from "./start-request.ts";
 import type { Thread } from "./thread-store.ts";
-import type { ImageId, Person, PylonId, ThreadId } from "../ids.ts";
+import type { ImageId, Person, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { Job } from "../protocol/jobs.ts";
 import type { PylonCommand } from "../protocol/commands.ts";
 import type { OverlayFile } from "../protocol/spawn.ts";

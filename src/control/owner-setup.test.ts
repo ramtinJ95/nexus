@@ -9,12 +9,12 @@ import { gunzipSync } from "node:zlib";
 import { aliceLogin as alice, bobLogin as bob, callerOfAnswer, image, node, observeNode, sharedProject, testApi, twoPeople, seedApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { bootHooks } from "../backends/pylon-boot.ts";
-import type { ImageId, ItemId, Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
+import type { ImageId, ItemId, Person, ProjectId, PylonId, ThreadId } from "../foundation/ids.ts";
 import { operator } from "./people.ts";
 import { pylonLive, seatOf } from "./live.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
 import { tempDir, testObservation, until } from "../test-support/kit.ts";
-import type { BundleId } from "../ids.ts";
+import type { BundleId } from "../foundation/ids.ts";
 import { setupStore } from "./setups.ts";
 import { refusedRetryMs } from "./queue.ts";
 

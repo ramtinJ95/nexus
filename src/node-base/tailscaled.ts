@@ -9,7 +9,7 @@ import { createSecureContext } from "node:tls";
 import { Agent, request } from "node:http";
 import { isIPv6, type Socket } from "node:net";
 import { BodyTooLarge, readBody } from "./request-body.ts";
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 import type { Whois } from "../protocol/http.ts";
 
 /**

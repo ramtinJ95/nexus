@@ -1,7 +1,7 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import { route, type QueryCodec } from "./route.ts";
 import type { SessionHarness } from "../protocol/harnesses.ts";
-import type { BundleId } from "../ids.ts";
+import type { BundleId } from "../foundation/ids.ts";
 
 /**
  * The harnesses whose skills a bundle carries, each a folder that holds a SKILL.md: the folders under the home

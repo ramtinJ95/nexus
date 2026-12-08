@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { connect, createServer as createNetServer, type AddressInfo } from "node:net";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
-import { isBundleId, type LiveHash, type NodeName, type PortableArtifactId, type PylonId, type TailnetNodeId } from "../ids.ts";
+import { isBundleId, type LiveHash, type NodeName, type PortableArtifactId, type PylonId, type TailnetNodeId } from "../foundation/ids.ts";
 import type { HashedManifest } from "./images.ts";
 import { encodeSubmitReply, parseJobEnvelope, parseSubmitReply } from "./jobs.ts";
 import { brokenCauses, parseProbeEvent, probeContract, type BrokenCause } from "./observations.ts";

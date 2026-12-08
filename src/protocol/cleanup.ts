@@ -3,7 +3,7 @@
  * ones the control plane's cleanup names. The deployer deletes releases with the same outcomes (src/deploy/release-cleanup.ts).
  */
 import { z } from "zod";
-import { isPortableArtifactId, type PortableArtifactId } from "../ids.ts";
+import { isPortableArtifactId, type PortableArtifactId } from "../foundation/ids.ts";
 
 /**
  * What one delete did. `gone`: nothing was there, as after an earlier run of the same delete. `skipped`: the node

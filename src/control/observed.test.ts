@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
 import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 import { observedPylon } from "./observed.ts";

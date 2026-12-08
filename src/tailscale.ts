@@ -2,7 +2,7 @@
  * The local tailscale CLI, for every Nexus process and the installers, so it imports only Node's builtins and modules
  * that do too: what `tailscale status --json` says about this node and its tailnet, and the CLI that prints it.
  */
-import { output } from "./exec.ts";
+import { output } from "./foundation/exec.ts";
 
 /** Runs the tailscale CLI and resolves to its stdout. Rejects when it exits nonzero or runs past 30 s. */
 export type TailscaleCli = (args: readonly string[], signal?: AbortSignal) => Promise<string>;

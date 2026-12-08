@@ -18,7 +18,7 @@ import { loginStore } from "../../../../src/control/logins.ts";
 import { setupStore } from "../../../../src/control/setups.ts";
 import { fakeHarness } from "../../../../src/test-support/fake-harness.ts";
 import { openRegistry } from "../../../../src/control/registry.ts";
-import type { NodeName, ProjectId, TailnetNodeId } from "../../../../src/ids.ts";
+import type { NodeName, ProjectId, TailnetNodeId } from "../../../../src/foundation/ids.ts";
 
 const out = join(import.meta.dirname, "../../../../.verify/new-project-shots");
 mkdirSync(out, { recursive: true });

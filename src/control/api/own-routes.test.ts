@@ -6,7 +6,7 @@ import { aliceLogin as alice, bobLogin as bob, callerOfAnswer as answer, dir, ph
 import { tailnet } from "../../test-support/people.ts";
 import { loginStore, ownCaps } from "../logins.ts";
 import { chatgptTokenGrant, ownerOnlyNames } from "../../protocol/secret-grants.ts";
-import type { Person, TailnetNodeId } from "../../ids.ts";
+import type { Person, TailnetNodeId } from "../../foundation/ids.ts";
 
 /** The control plane's own node, as whois would name it were it owned by alice. */
 const controlAsAlice = answer({ ...tailnet.alice, Node: { ...tailnet.alice.Node, StableID: "nFIREBAT" as TailnetNodeId } });

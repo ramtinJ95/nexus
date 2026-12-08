@@ -11,7 +11,7 @@ import { access, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
-import type { BundleId, NodeName, Person } from "../ids.ts";
+import type { BundleId, NodeName, Person } from "../foundation/ids.ts";
 import type { BundleRef, PromptPrefixes, SetupBundle, SetupKeyLeftOut, SetupStored, SetupSync, SetupUpload } from "../contract/setup.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { isProbeError, ProbeHttpError } from "../protocol/http.ts";

@@ -36,7 +36,7 @@ export const openingAPreview: Journey = {
       ],
       code: [
         { path: "src/services-file.ts", symbol: "parseServicesFile" },
-        { path: "src/preview-links.ts", symbol: "linkTarget" }
+        { path: "src/pylon-vm/preview-links.ts", symbol: "linkTarget" }
       ]
     },
     {
@@ -71,7 +71,7 @@ export const openingAPreview: Journey = {
       },
       code: [
         { path: "src/control/live.ts", symbol: "pylonLive" },
-        { path: "src/public-urls.ts", symbol: "publicUrls" }
+        { path: "src/backends/public-urls.ts", symbol: "publicUrls" }
       ]
     },
     {

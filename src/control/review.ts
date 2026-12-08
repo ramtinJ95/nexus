@@ -20,7 +20,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { checkCaller, mint, reviewerCaller, tokenBlocks, verifyCaller } from "./agent-protocol.ts";
-import { scopedFlight } from "../single-flight.ts";
+import { scopedFlight } from "../util/single-flight.ts";
 import { compare } from "../util/compare.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import { grantsClaude, type Owed } from "./owed-review.ts";
@@ -38,7 +38,7 @@ import type { AgentState } from "./agent-conversation.ts";
 import { prWatchMs, reviewedPr, watchedPrs, watchStopped } from "./pr-watch-model.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
-import { newThreadId, type ProjectId, type TailnetNodeId, type ThreadId } from "../ids.ts";
+import { newThreadId, type ProjectId, type TailnetNodeId, type ThreadId } from "../foundation/ids.ts";
 import { holdOptions, landOption } from "../contract/reviews.ts";
 import { askingHolds, isOpen, type HeldQuestion, type HoldsQuestion, type Unanswered } from "./questions.ts";
 import {

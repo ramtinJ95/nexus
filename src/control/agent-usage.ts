@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { parseJson } from "../parse.ts";
+import { parseJson } from "../foundation/parse.ts";
 import { openPython, pipeOutput, type OpenPipe } from "../pipe.ts";
 import { claudeProjects, piSessions, workersDir } from "../../images/pylon/nexus-contract.ts";
 

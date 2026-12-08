@@ -3,10 +3,10 @@
  * once, and the resume each boot from a disk runs. The pylon VM backend hands these commands to its instance's
  * controller (src/pylon-vm/runtime.ts), which runs each as root, and the Docker double runs them in its container.
  */
-import { shellQuote as q } from "../shell.ts";
+import { shellQuote as q } from "../foundation/shell.ts";
 import { asUser, coreStartMs, ensureCore, hookFailsBoot } from "../guest-contract.ts";
 import { JobFailure } from "../protocol/jobs.ts";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import { ownerBoot, type BootInputs, type CloneRepo, type OverlayFile, type RepoInit } from "../protocol/spawn.ts";
 import type { TemplateBuildInputs } from "../protocol/images.ts";
 import { harnesses, harnessIds, signInGranted } from "../protocol/harnesses.ts";

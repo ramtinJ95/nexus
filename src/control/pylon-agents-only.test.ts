@@ -23,7 +23,7 @@ import { arcMigrations } from "./schema.ts";
 import { DatabaseSync } from "node:sqlite";
 import { chatgptTokenGrant, ownerGrants } from "../protocol/secret-grants.ts";
 import { heldSecrets } from "../protocol/observations.ts";
-import type { PylonId, ThreadId } from "../ids.ts";
+import type { PylonId, ThreadId } from "../foundation/ids.ts";
 import { reviewLoop } from "./review.ts";
 import { reviewerCaller } from "./agent-protocol.ts";
 import { heard } from "./agent-conversation.ts";

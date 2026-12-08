@@ -8,7 +8,7 @@ import { availableParallelism, totalmem } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDisks } from "../disk-space.ts";
-import type { NodeName, PylonId } from "../ids.ts";
+import type { NodeName, PylonId } from "../foundation/ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import type { DiskFact } from "../protocol/observations.ts";
 

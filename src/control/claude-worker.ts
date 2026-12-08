@@ -6,7 +6,7 @@
 import { inlinePromptChars, messageFile, messagePointer, promptFile, promptPointer } from "../protocol/commands.ts";
 import { claudeLaunchesDir, claudeTurn } from "../../images/pylon/nexus-contract.ts";
 import { createHash } from "node:crypto";
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import type { Sender } from "./agent-protocol.ts";
 import { errorStop, storedEntry, transcriptStart, type WorkerEntry, type TranscriptCursor } from "./claude-transcript.ts";

@@ -6,7 +6,7 @@ import { addThread, observeNode, seedRegistry, testNode, testRegistry } from "..
 import { testImage } from "../test-support/kit.ts";
 import type { ReleaseInventory } from "../deploy/release-cleanup.ts";
 import type { DeleteOutcome } from "../protocol/cleanup.ts";
-import type { BundleId, ImageId, NodeName, Person, PortableArtifactId, ProjectId, TailnetNodeId, TemplateId } from "../ids.ts";
+import type { BundleId, ImageId, NodeName, Person, PortableArtifactId, ProjectId, TailnetNodeId, TemplateId } from "../foundation/ids.ts";
 import type { TemplateRecord } from "./templates.ts";
 import type { Registry } from "./registry.ts";
 

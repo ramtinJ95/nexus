@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bundleGate } from "./bundle-gate.ts";
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 
 const [one, two] = ["node-1", "node-2"] as NodeName[] as [NodeName, NodeName];
 

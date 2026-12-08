@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { appendSecret, parseSecretsFile, replaceSecret } from "../node-base/secrets-env.ts";
 import { antigravityTokenGrant, chatgptTokenGrant, claudeGrantNames, tokenChecks } from "../protocol/secret-grants.ts";
 import { configFiles, prefix, roleLinks, servicePath, stateDirs, unitNames, users } from "../node-base/node-layout.ts";
-import { controlFields, probeFields } from "../node-base/node-config.ts";
+import { controlFields, probeFields } from "./node-config.ts";
 
 const { claude: token, github: githubToken } = tokenChecks;
 

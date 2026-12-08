@@ -11,7 +11,7 @@ import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { networkOptions } from "../pylon-vm/network.ts";
 import { githubGuardOf } from "../backends/pylon-vm/pylon-vm-backend.ts";
 import type { BootSpec } from "../pylon-vm/contracts.ts";
-import type { NodeName, Person, PylonId } from "../ids.ts";
+import type { NodeName, Person, PylonId } from "../foundation/ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { nodeSecrets } from "../probe/config.ts";
 import { ownerGrants } from "../protocol/secret-grants.ts";

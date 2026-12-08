@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { NodeName, ProjectId, PylonId } from "../ids.ts";
+import type { NodeName, ProjectId, PylonId } from "../foundation/ids.ts";
 import { chatgptTokenGrant, githubTokenGrant, ownerGrants } from "../protocol/secret-grants.ts";
 import { renderOverlay, type PylonOverlay } from "./overlay.ts";
 import { latest } from "./agent-protocol.ts";

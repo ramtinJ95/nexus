@@ -58,7 +58,7 @@ import type { GitIdentity } from "../../../../src/protocol/spawn.ts";
 import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/probe/fake-tailscale.ts";
 import { startProbe } from "../../../../src/probe/server.ts";
 import { harnessDefinitionsSchema } from "../../../../src/protocol/agent-kinds.ts";
-import type { ImageId, NodeName, Person, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../../../src/ids.ts";
+import type { ImageId, NodeName, Person, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../../../src/foundation/ids.ts";
 import { operator } from "../../../../src/control/people.ts";
 import { defaultReleaseBranch, defaultReleaseRepository } from "../../../../src/protocol/deploy.ts";
 import { probePort } from "../../../../src/protocol/routes.ts";

@@ -12,12 +12,12 @@
  * A wake for reading that fails neither counts against its pylon nor fails it (PlanStep's `uncounted`). The loop hands
  * the failure to the usage store, whose hold gives the thread up for it.
  */
-import type { NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import { desiredPhase, diskHoldMs } from "./reconcile.ts";
 import { duration } from "./wording.ts";
 import { ownerLeftBackfillReason } from "./people.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
-import { singleFlight } from "../single-flight.ts";
+import { singleFlight } from "../util/single-flight.ts";
 import { observedPylon } from "./observed.ts";
 import { roomLeft, uncounted } from "./placement.ts";
 import { gib } from "../util/gib.ts";

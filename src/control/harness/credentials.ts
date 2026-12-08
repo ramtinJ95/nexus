@@ -16,7 +16,7 @@ import { createModels, ModelsError, type Models, type ModelsErrorCode, type Muta
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import type { ModelRef } from "@earendil-works/pi-durable";
-import { keyedSerialQueue, serialQueue } from "../../single-flight.ts";
+import { keyedSerialQueue, serialQueue } from "../../util/single-flight.ts";
 
 const fileSchema = z.strictObject({
   /** Sent to OpenAI as the agent host ID at login, so it must never change. */

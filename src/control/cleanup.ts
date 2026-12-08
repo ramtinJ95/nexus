@@ -6,11 +6,11 @@
  * and logged, and one already gone reports `gone`, so the pass keeps no memory of what it sent: the next one reads the
  * node again. A setup bundle nothing keeps is dropped the same way (bundleDrops), and only logged.
  */
-import { isBundleId, isImageId, type BundleId, type ImageId, type NodeName, type Person, type TemplateId } from "../ids.ts";
+import { isBundleId, isImageId, type BundleId, type ImageId, type NodeName, type Person, type TemplateId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { maxDrops, type DeleteOutcome } from "../protocol/cleanup.ts";
 import { releaseKeeps, type ReleaseInventory } from "../deploy/release-cleanup.ts";
-import { singleFlight } from "../single-flight.ts";
+import { singleFlight } from "../util/single-flight.ts";
 import type { Registry } from "./registry.ts";
 import { operator, type People } from "./people.ts";
 import { artifactKept, bundleDrops, bytesText, cleanupCandidates, type NodeFacts } from "./cleanup-model.ts";

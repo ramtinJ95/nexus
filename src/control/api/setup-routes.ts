@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { HttpError } from "../http-error.ts";
 import { operator, type People } from "../people.ts";
 import { bundleNotHeld, type SetupStore } from "../setups.ts";
-import { isBundleId, type Person } from "../../ids.ts";
+import { isBundleId, type Person } from "../../foundation/ids.ts";
 import {
   maxBundleBodyChars, maxBundleFiles, maxBundleBytes, maxPromptPrefixChars, maxPromptPrefixes, maxSetupBytes, maxSetupFiles, setupRoutes as routes,
   type BundleFile, type PromptPrefixes, type BundleLeftOut, type BundleRef, type BundleSkills, type SetupBundle, type SetupKeyLeftOut, type SetupStored, type SetupSync, type SetupUpload,

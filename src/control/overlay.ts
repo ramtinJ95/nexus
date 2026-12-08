@@ -2,9 +2,9 @@
  * The control plane renders everything the agent sees about its pylon (the overlay) from records and ships it in the
  * spawn job. The probe writes those files without reading them.
  */
-import type { NodeName, ProjectId, PylonId } from "../ids.ts";
+import type { NodeName, ProjectId, PylonId } from "../foundation/ids.ts";
 import type { ServiceName } from "../services-file.ts";
-import { shellQuote } from "../shell.ts";
+import { shellQuote } from "../foundation/shell.ts";
 import { chatgptTokenGrant, githubTokenGrant, type SecretGrant } from "../protocol/secret-grants.ts";
 import type { GitIdentity, OverlayFile, OwnerSetup, RepoInit } from "../protocol/spawn.ts";
 import type { LoginKind } from "./project.ts";

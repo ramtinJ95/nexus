@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ThreadRow } from "./wire.ts";
 import type { Thread } from "./thread-store.ts";
-import { processStream } from "../process-stream.ts";
+import { processStream } from "../backends/process-stream.ts";
 import { stoppedPylon, testObservation, until } from "../test-support/kit.ts";
 import type { CommandResult, InterruptWorkerOutcome, PylonCommand } from "../protocol/commands.ts";
 import { operator, solo } from "./people.ts";

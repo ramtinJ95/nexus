@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { BackendPylon, VmBackend } from "../backends/backend.ts";
-import type { ImageId, LiveHash, NodeName, PylonId } from "../ids.ts";
+import type { ImageId, LiveHash, NodeName, PylonId } from "../foundation/ids.ts";
 import type { Job } from "../protocol/jobs.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import { runJob, type ProbeDeps } from "./run.ts";
