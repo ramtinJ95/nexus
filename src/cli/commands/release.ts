@@ -74,9 +74,10 @@ const imageCommand = (help: Command["help"], args: Command["args"], start: (api:
 
 const waiveRefusal = "land --waive shows you the holds it waives and asks you to confirm them, and stdin or stderr is not a terminal. Run it in a terminal, or press Land on the dashboard";
 
-export async function confirmWaiver(terminal: Terminal, pr: number, head: string, holds: readonly string[]): Promise<boolean> {
-  needsTerminal(terminal, waiveRefusal);
-  return typedYes(terminal, `Land pull request #${pr} at ${head}, waiving the holds the merge policy reserves for you:\n${holds.map((h) => `  ${h}\n`).join("")}Type yes to waive them and land: `);
+/** Asks on `terminal`, which pressOf has checked is one, and throws unless the person types yes. */
+async function confirmWaiver(terminal: Terminal, pr: number, head: string, holds: readonly string[]): Promise<void> {
+  const yes = await typedYes(terminal, `Land pull request #${pr} at ${head}, waiving the holds the merge policy reserves for you:\n${holds.map((h) => `  ${h}\n`).join("")}Type yes to waive them and land: `);
+  if (!yes) throw new CliError("failed", "nothing landed, as you did not confirm the holds it waives");
 }
 
 /**
@@ -90,12 +91,12 @@ export async function pressOf(api: Api, id: string, terminal: Terminal): Promise
   const { reviewView: view } = await request(api, threadRoutes.show, { thread: id });
   if (view === null) return {};
   if (view.question !== null) {
-    if (!await confirmWaiver(terminal, view.pr, view.question.head, view.question.holds.map((h) => h.text))) throw new CliError("failed", "nothing landed, as you did not confirm the holds it waives");
+    await confirmWaiver(terminal, view.pr, view.question.head, view.question.holds.map((h) => h.text));
     return { question: view.question.id, running: !view.ended };
   }
   if (view.press.kind !== "lands" || view.press.waives.length === 0) return { head: view.head };
   const waive = view.press.waives.map((h) => h.text);
-  if (!await confirmWaiver(terminal, view.pr, view.head, waive)) throw new CliError("failed", "nothing landed, as you did not confirm the holds it waives");
+  await confirmWaiver(terminal, view.pr, view.head, waive);
   return { head: view.head, waive };
 }
 

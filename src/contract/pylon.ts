@@ -1,6 +1,6 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import type { Preview } from "../control/thread-store.ts";
-import type { HarnessId, SessionHarness } from "../protocol/harnesses.ts";
+import type { HarnessId } from "../protocol/harnesses.ts";
 import { pylonWaitMs, queryOf, route, type FileBytes, type QueryCodec } from "./route.ts";
 
 /**
