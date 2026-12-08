@@ -31,8 +31,17 @@ test("readJson and writeJson round-trip JSON, remove on null, and survive missin
   assert.deepEqual(missing.readJson(storageKeys.folded, []), []);
 });
 
-test("lastActive considers createdAt, human activity, agent activity, and lastReplyAt", () => {
+test("lastActive considers createdAt, human activity, agent activity, and lastReplyAt, matching shell.ts", async () => {
+  const { lastActive: shellLastActive } = await import("./shell.ts");
   assert.equal(lastActive({ createdAt: 10, lastHumanActivityAt: 20, lastAgentActivityAt: 30, lastReplyAt: 50 }), 50);
   assert.equal(lastActive({ createdAt: 10, lastHumanActivityAt: 40, lastAgentActivityAt: 30, lastReplyAt: null }), 40);
   assert.equal(lastActive({ createdAt: 15 }), 15);
+  for (const sample of [
+    { createdAt: 10, lastHumanActivityAt: 20, lastAgentActivityAt: 30, lastReplyAt: 50 },
+    { createdAt: 10, lastHumanActivityAt: 40, lastAgentActivityAt: 30, lastReplyAt: null },
+    { createdAt: 100, lastHumanActivityAt: 20, lastAgentActivityAt: 30, lastReplyAt: undefined },
+    { createdAt: 10, lastHumanActivityAt: 20, lastAgentActivityAt: 90, lastReplyAt: 80 },
+  ]) {
+    assert.equal(lastActive(sample), shellLastActive(sample));
+  }
 });

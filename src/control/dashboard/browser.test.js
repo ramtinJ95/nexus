@@ -40,8 +40,16 @@ test("focused requires both visible visibilityState and document.hasFocus()", ()
 
 test("typing identifies inputs, textareas, selects, and contenteditable elements", (t) => {
   class FakeElement {
-    constructor(match = false) { this.match = match; }
-    closest() { return this.match ? this : null; }
+    constructor({ matchInput = false, editableAttr = null } = {}) {
+      this.matchInput = matchInput;
+      this.editableAttr = editableAttr;
+    }
+    closest(selector) {
+      if (selector === "input, textarea, select") return this.matchInput ? this : null;
+      if (selector === "[contenteditable]") return this.editableAttr !== null ? this : null;
+      return null;
+    }
+    getAttribute(name) { return name === "contenteditable" ? this.editableAttr : null; }
   }
   class FakeInput extends FakeElement {}
   class FakeTextArea extends FakeElement {}
@@ -66,10 +74,14 @@ test("typing identifies inputs, textareas, selects, and contenteditable elements
   });
 
   assert.equal(typing(null), false);
-  assert.equal(typing(new FakeElement(false)), false);
+  assert.equal(typing(new FakeElement()), false);
   assert.equal(typing(new FakeInput()), true);
   assert.equal(typing(new FakeTextArea()), true);
   assert.equal(typing(new FakeSelect()), true);
   assert.equal(typing({ isContentEditable: true }), true);
-  assert.equal(typing(new FakeElement(true)), true);
+  assert.equal(typing({ isContentEditable: false }), false);
+  assert.equal(typing(new FakeElement({ matchInput: true })), true);
+  assert.equal(typing(new FakeElement({ editableAttr: "" })), true);
+  assert.equal(typing(new FakeElement({ editableAttr: "true" })), true);
+  assert.equal(typing(new FakeElement({ editableAttr: "false" })), false, "contenteditable=false is not editable");
 });

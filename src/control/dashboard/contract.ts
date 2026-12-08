@@ -149,5 +149,3 @@ export function keeping(storage: () => Storage | null | undefined) {
 const browser = globalThis as { localStorage?: Storage; sessionStorage?: Storage };
 export const kept = keeping(() => browser.localStorage);
 export const keptForTab = keeping(() => browser.sessionStorage);
-export const readJson = kept.readJson;
-export const writeJson = kept.writeJson;

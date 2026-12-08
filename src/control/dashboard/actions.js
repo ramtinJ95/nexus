@@ -26,18 +26,12 @@ export function publishOpening({ request, refresh, open, wait, now }) {
       await request(pylonRoutes.preview, { thread, body: { port: Number(port) } });
       if (tab === null) return;
       await refresh();
-      const preview = await waitForState(async () => {
+      const preview = await waitForState(async (expired) => {
         const current = (await request(threadRoutes.show, { thread })).ports?.find((l) => l.port === Number(port))?.preview;
-        return current?.ready === true ? { done: true, value: current } : { done: false, value: current };
-      }, {
-        timeoutMs: servedWithinMs,
-        intervalMs: askEveryMs,
-        now,
-        wait,
-        onTimeout: (last) => {
-          throw new Error(`Port ${port} was not served within ${servedWithinMs / 1000} s${last?.failed ? `, because ${last.failed}` : ""}. Its preview opens from Previews once it is.`);
-        },
-      });
+        if (current?.ready === true) return { done: true, value: current };
+        if (expired()) throw new Error(`Port ${port} was not served within ${servedWithinMs / 1000} s${current?.failed ? `, because ${current.failed}` : ""}. Its preview opens from Previews once it is.`);
+        return { done: false };
+      }, { timeoutMs: servedWithinMs, intervalMs: askEveryMs, now, wait });
       tab.location.href = preview.url;
     } catch (err) {
       tab?.close();

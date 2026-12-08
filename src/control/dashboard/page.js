@@ -395,12 +395,9 @@ export function whenRunning(thread, send, waiting = () => {}, timing) {
       const detail = await request(threadRoutes.show, { thread });
       if (detail.thread.status === "archived" || detail.thread.status === "deleted") throw err;
       waiting(err, detail);
-      return { done: false, value: err };
+      return { done: false };
     }
-  }, {
-    ...timing,
-    onTimeout: (err) => { throw err; },
-  });
+  }, timing);
 }
 
 /** Markup built from the pylon's checkout. Its paths and diffs are the guest's, so they only ever go in as text. */
