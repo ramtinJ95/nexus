@@ -8,7 +8,8 @@
 import { randomUUID } from "node:crypto";
 import { acpBridge, checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, type Handoff } from "../contract/handoff.ts";
-import { codexProvider, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
+import { codexProvider, signInGranted, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
+import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
 import type { ThreadId } from "../ids.ts";
 import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
@@ -120,14 +121,35 @@ export function placesOf(handoff: WorkerHandoff, known: HarnessDefinitions): rea
   return conversation.files.map(({ path }) => `${store}/${path}`);
 }
 
+/** The ACP server the seed starts to ask where a session of `harness` started: its worker's, when its files keep their places. */
+function askedAgent(harness: HarnessId, known: HarnessDefinitions): readonly string[] | undefined {
+  const worker = placementOf(harness) === undefined && Object.hasOwn(known, harness) ? known[harness]!.worker : undefined;
+  return worker?.driver === "acp" ? worker.argv : undefined;
+}
+
 /**
  * A `--` and the command that prints the folder a handoff's session started in, which its agent's ACP server lists,
  * for a harness whose worker runs one and whose files keep their places. Nothing for any other.
  */
 function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions): string[] {
-  if (conversation === undefined || placementOf(conversation.harness) !== undefined) return [];
-  const worker = Object.hasOwn(known, conversation.harness) ? known[conversation.harness]!.worker : undefined;
-  return worker?.driver === "acp" ? ["--", "node", acpBridge, "recorded", conversation.session, "--", ...worker.argv] : [];
+  if (conversation === undefined) return [];
+  const agent = askedAgent(conversation.harness, known);
+  return agent === undefined ? [] : ["--", "node", acpBridge, "recorded", conversation.session, "--", ...agent];
+}
+
+/**
+ * Refuses a handoff whose seed would ask an agent that its pylon, booted with `secrets`, never signs in. Only the boot
+ * runs a harness's login, and only on a pylon granted one of its sign-in grants (signInGranted), so such an agent
+ * answers `session/list` with its refusal, after the checkout has moved. A harness with no sign-in is not refused.
+ */
+export function checkSeedSignIn({ conversation }: Handoff, project: string, known: HarnessDefinitions, secrets: readonly SecretGrant[]): void {
+  if (conversation === undefined || askedAgent(conversation.harness, known) === undefined) return;
+  const definition = known[conversation.harness]!;
+  const { signIn } = definition;
+  if (signIn === null || signInGranted(definition, secrets)) return;
+  const [through, fix] = signIn.login !== undefined ? [`the ${signIn.login} login`, `Add the ${signIn.login} login to project ${project}`]
+    : [signIn.grants.map(({ name }) => name).join(" or "), `Grant project ${project} ${signIn.grants[0]!.name}`];
+  throw new Refusal("conflict", `the seed of this handoff asks ${definition.label} where its session started, and a pylon signs ${definition.label} in only through ${through}, which project ${project} does not grant its pylons. ${fix}, then hand off again`, "no-login");
 }
 
 /**

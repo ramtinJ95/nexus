@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { handoffPrompt, handoffSession } from "./handoff.ts";
+import { checkSeedSignIn, handoffPrompt, handoffSession } from "./handoff.ts";
 import { matchesPattern } from "../contract/handoff.ts";
 import { fullCommit } from "../protocol/deploy.ts";
 import { inlinePromptChars, maxOpenPromptChars, maxPromptChars as maxPersonPromptChars } from "../protocol/commands.ts";
@@ -342,6 +342,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     // The repository as a fresh boot makes it. setUp pins a template boot's commit, and the pylon's boot freezes either.
     const need = placementNeed(project, request, image, dotfiles, ownerLogins?.reach, bootOwnerSetup.ownerSetup);
     const { repo: freshRepo, network, resources } = need;
+    if (request.handoff !== undefined) checkSeedSignIn(request.handoff, project.id, withBuiltIns(harnesses), network.secrets);
     const id = queued ?? start.id ?? newThreadId();
     const pylonId = pylonIdOf(id);
     // On a shared install a start no node has room for now waits in its node's line, a review's beside its builder too.

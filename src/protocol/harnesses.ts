@@ -200,6 +200,13 @@ export const harnessIds: readonly [SessionHarness, ...SessionHarness[]] = Object
 export type HarnessLogin = Extract<(typeof harnesses)[SessionHarness]["signIn"], { login: string }>["login"];
 export const harnessLogins: readonly [HarnessLogin, ...HarnessLogin[]] = [...new Set(Object.values<HarnessDefinition>(harnesses).flatMap(({ signIn }) => signIn?.login ?? []))] as [HarnessLogin, ...HarnessLogin[]];
 
+/**
+ * Whether a pylon granted `secrets` holds one of `definition`'s sign-in grants: an owner's grant counts only for a
+ * harness a shared install runs. A pylon's boot runs a harness's login only then, and nothing else signs its agent in.
+ */
+export const signInGranted = ({ signIn, shared }: Pick<HarnessDefinition, "signIn" | "shared">, secrets: readonly SecretGrant[]): boolean =>
+  signIn?.grants.some((grant) => secrets.some((s) => s.name === grant.name && (s.owner !== true || shared))) ?? false;
+
 /** The open-session fields a harness takes. One with no session resumes nothing, and one with no model flag takes no model. */
 export const takesOf = ({ session }: HarnessDefinition) =>
   ({ resume: session !== null, prompt: session?.prompt === true, model: session?.modelFlag !== undefined });
