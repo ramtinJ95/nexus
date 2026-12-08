@@ -289,9 +289,9 @@ test("a handoff is refused before anything starts when no session or several are
   const named = await h.handoff(["--harness", "claude-code"], { CLAUDE_CODE_SESSION_ID: laptopSession, CLAUDECODE: "1", AI_AGENT: "pi", PI_CODING_AGENT: "true" });
   assert.equal(named.code, 64, named.stderr);
   assert.match(named.stderr, /PI_CODING_AGENT says pi runs this command, .* CLAUDE_CODE_SESSION_ID names a Claude Code session, not a pi session, so it is not taken\. Nothing moved\. Name the session with --harness pi --session ID/);
-  const fromCodex = await h.handoff([], { CODEX_THREAD_ID: "019a0000-0000-7000-8000-000000000000" });
-  assert.equal(fromCodex.code, 64, fromCodex.stderr);
-  assert.match(fromCodex.stderr, /this is a Codex session, and its conversation cannot be handed off, since codex's definition says where none of its files are\. --agent A --message M moves this checkout alone to a new worker of agent A, which starts on M/);
+  const fromPi = await h.handoff([], { PI_SESSION_ID: "019a0000-0000-7000-8000-000000000000", PI_CODING_AGENT: "true" });
+  assert.equal(fromPi.code, 64, fromPi.stderr);
+  assert.match(fromPi.stderr, /pi session 019a0000-0000-7000-8000-000000000000, which PI_SESSION_ID names, has no file agent\/sessions\/\*\/\*_019a0000-0000-7000-8000-000000000000\.jsonl under /);
   const alone = await h.handoff(["--agent", "antigravity"], {});
   assert.equal(alone.code, 64, alone.stderr);
   assert.match(alone.stderr, /--agent antigravity starts a new worker with no conversation to continue, so it needs --message M or --message-file PATH/);
@@ -340,7 +340,7 @@ test("a handoff with --agent moves the checkout alone, and its worker starts fre
   assert.equal(open.history, undefined, "it resumes no conversation");
   assert.equal(open.prompt, "Read the diff, then run the tests.");
   assert.deepEqual(await stateOf(h.pylon.git), await stateOf(h.laptop.git), "the pylon's checkout is the laptop's");
-  assert.equal(h.seeds[0]!.length, 11, "its seed carries no file");
+  assert.equal(h.seeds[0]!.length, 12, "its seed carries no file");
   const said = JSON.parse((await h.handoff(["--agent", "claude-code", "--message", "Read the diff, then run the tests.", "--json"], {})).stdout);
   assert.deepEqual([said.thread.id, said.session, said.seeded], [thread!.id, null, "before"]);
 });
@@ -381,6 +381,8 @@ test("a command an agent marks without naming its session is refused, and anothe
 
   await refused({ ...claude, NOTES_AGENT: "1" }, /^NOTES_AGENT says Notes runs this command, or started the agent that does, and Notes did not name its session to this command, since NOTES_SESSION is not set\. CLAUDE_CODE_SESSION_ID names a Claude Code session, not a Notes session, so it is not taken\. Nothing moved\. Name the session with --harness notes --session ID/);
   await refused({ NOTES_SESSION: "n-1", NOTES_AGENT: "1" }, /^Notes session n-1, which NOTES_SESSION names, has no file/);
+  const unmoved = known.map((h) => h.id === "notes" ? { ...h, conversation: null } : h);
+  await assert.rejects(sessionOf({ HOME: home, NOTES_SESSION: "n-1" }, unmoved, { harness: undefined, session: undefined }), /this is a Notes session, and its conversation cannot be handed off, since notes's definition says where none of its files are\. --agent A --message M moves this checkout alone to a new worker of agent A, which starts on M/);
 });
 
 test("the session handed off is named by the one agent variable set, or by --harness and --session, and its files are found under its store", async (t) => {

@@ -102,6 +102,8 @@ export interface ConversationFile { path: string; snapshot: "lines" | "sqlite" }
 export type WorkerDefinition = { driver: "terminal" } | { driver: "acp"; argv: readonly [string, ...string[]] };
 
 const claudeSessionLabel = "claude.session_id";
+/** The model provider a pylon's Codex runs, which its boot login writes into ~/.codex/config.toml. */
+export const codexProvider = "nexus-chatgpt";
 
 export const harnesses = {
   "claude-code": {
@@ -168,6 +170,7 @@ export const harnesses = {
     // Codex's own sandbox.
     worker: { driver: "acp", argv: ["env", "INITIAL_AGENT_MODE=agent-full-access", "CODEX_PATH=codex", "codex-acp"] },
     models: { family: "openai" },
+    conversation: { store: { path: ".codex", env: "CODEX_HOME" }, files: [{ path: "sessions/*/*/*/rollout-*-{id}.jsonl", snapshot: "lines" }] },
   },
   // agy 1.5.25, as spike W0 measured it (interrogate/acp-worker/README.md). Its archive holds one binary, antigravity, and
   // its command line names no conversation, so a session comes back fresh.

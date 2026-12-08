@@ -166,7 +166,7 @@ test("a seed the pylon's script applied ends the wait at where its transcript en
   const [sh, c, text, name, ...args] = ran[0]!;
   assert.deepEqual([sh, c, name], ["sh", "-c", "nexus-handoff"]);
   assert.ok(text!.includes("git index-pack --stdin") && !text!.includes("feature") && !text!.includes(handoff.git.head), "the script holds no value a client gave");
-  assert.deepEqual(args, ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", `/home/user/.claude/projects/-home-user-workspace-repo/${session}.jsonl`, "5"]);
+  assert.deepEqual(args, ["/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", "", `/home/user/.claude/projects/-home-user-workspace-repo/${session}.jsonl`, "5"]);
 
   script = "cat > /dev/null; echo done";
   const unsaid = await seed(s.port, s.thread.id, [5], Buffer.from("hello"));
@@ -222,7 +222,7 @@ test("a handoff of a harness without a function of its own keeps its session's I
   const applied = await seed(s.port, id, [5, 3], Buffer.from("hello"));
   assert.equal(applied.exit, 0);
   assert.deepEqual(ran[0]!.slice(4), [
-    "/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", ".notes/log/2026/n-7.jsonl", "5", ".notes/db/n-7.db", "3",
+    "/home/user/workspace/repo", "feature", handoff.git.head, handoff.git.index, handoff.git.worktree, "4096", "/work/acme", "", ".notes/log/2026/n-7.jsonl", "5", ".notes/db/n-7.db", "3",
     "--", "node", "/usr/local/bin/nexus-acp-bridge.mjs", "recorded", "n-7", "--", "notes", "acp",
   ], "each place is under the store, which the script puts under its user's home, and then the bridge's command that asks the agent where the session started");
   const seeded = s.registry.threads.claudeWorker(id)!;
@@ -259,7 +259,7 @@ test("a handoff of the checkout alone starts its worker fresh on the message, on
   assert.equal(named.status, 400, "a seed of the checkout alone names no file");
   const applied = await seed(s.port, id, [], Buffer.from("pack"));
   assert.equal(applied.exit, 0);
-  assert.equal(ran[0]!.length, 11, "the script is given no file");
+  assert.equal(ran[0]!.length, 12, "the script is given no file");
   assert.equal(s.registry.threads.claudeWorker(id)!.state, "pending");
   assert.deepEqual(s.registry.threads.claudeEntries(id).map((e) => e.kind === "notice" ? e.text : e.kind), ["This thread continues work from laptop:/work/acme in a new Antigravity session."]);
 });

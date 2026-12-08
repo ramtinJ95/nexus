@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Guest } from "../../backends/backend.ts";
-import { harnesses, harnessIds, isHarness, type HarnessDefinitions, type HarnessId, type HarnessSession, type SessionHarness } from "../../protocol/harnesses.ts";
+import { codexProvider, harnesses, harnessIds, isHarness, type HarnessDefinitions, type HarnessId, type HarnessSession, type SessionHarness } from "../../protocol/harnesses.ts";
 import { defaultClaudeModel, defaultHarnessModel } from "../../protocol/models.ts";
 import { antigravityTokenGrant, chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import { shellQuote as q } from "../../shell.ts";
@@ -171,7 +171,7 @@ try {
 }
 const begin = "# >>> nexus", end = "# <<< nexus";
 const ownKeys = new Set(["model", "model_provider", "check_for_update_on_startup"]);
-const ownTables = new Set(["model_providers.nexus-chatgpt", ${JSON.stringify(`projects.${checkoutDir}`)}]);
+const ownTables = new Set(["model_providers.${codexProvider}", ${JSON.stringify(`projects.${checkoutDir}`)}]);
 function tableName(line) {
   const inner = line.replace(/#[^"']*$/, "").trim().replace(/^\[\[?/, "").replace(/\]\]?$/, "");
   const parts = [];
@@ -226,8 +226,8 @@ for (const line of (text ?? "").split("\n")) {
   if (!skippingTable && !droppingKey) kept.push(line);
 }
 const rest = kept.join("\n").trim();
-const head = [begin + ": written at every boot, so an edit inside is lost", 'model = "${codexModel}"', 'model_provider = "nexus-chatgpt"', "check_for_update_on_startup = false", end];
-const tail = [begin, "[model_providers.nexus-chatgpt]", 'name = "ChatGPT via the Nexus edge"', 'base_url = "https://${chatgptTokenGrant.hosts[0]}/v1"',
+const head = [begin + ": written at every boot, so an edit inside is lost", 'model = "${codexModel}"', 'model_provider = "${codexProvider}"', "check_for_update_on_startup = false", end];
+const tail = [begin, "[model_providers.${codexProvider}]", 'name = "ChatGPT via the Nexus edge"', 'base_url = "https://${chatgptTokenGrant.hosts[0]}/v1"',
   'env_key = "${chatgptTokenGrant.name}"', 'wire_api = "responses"', "requires_openai_auth = false", "",
   ${JSON.stringify(`[projects."${checkoutDir}"]`)}, 'trust_level = "trusted"', "",
   "[[hooks.SessionStart]]", "[[hooks.SessionStart.hooks]]", 'type = "command"', "command = '''" + ${JSON.stringify(labelCodexSession)} + "'''", end];
