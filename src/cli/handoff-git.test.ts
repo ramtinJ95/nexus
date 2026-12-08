@@ -336,23 +336,24 @@ test("an agent that lists sessions only once signed in fails the seed with its r
   assert.deepEqual(await readdir(main), [], "the folder the session started in, which the agent now lists, is made");
 });
 
-test("a boot login of Antigravity that cannot write in its store leaves a seed that fails there, before the checkout moves", { skip: process.getuid?.() === 0 && "nothing is refused to root" }, async (t) => {
+test("an Antigravity seed runs the boot's login first, and a login that cannot write its token fails the seed with its own words before anything changes", { skip: process.getuid?.() === 0 && "nothing is refused to root" }, async (t) => {
   const { laptop, state, pack, handoff: claude } = await handedOff(t);
   const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
   const before = await stateOf(pylon.repo);
   const store = join(pylon.root, ".gemini/antigravity-cli");
+  // The store, and so the conversation's folder, stays writable. Only the login's own temporary file is refused.
   await mkdir(store, { recursive: true });
-  await chmod(store, 0o500);
-
-  await assert.rejects(run("sh", ["-c", launchers.antigravity.login!], { env: { ...process.env, HOME: pylon.root, NEXUS_ANTIGRAVITY_TOKEN: "placeholder" } }), "the login cannot write its token file");
+  await writeFile(join(store, "antigravity-oauth-token.nexus-tmp"), "", { mode: 0o400 });
   const db = Buffer.from("db");
   const handoff: WorkerHandoff = { ...claude, conversation: { harness: "antigravity", session: "a-1", files: [{ path: "conversations/a-1.db" }] }, session: "a-1" };
-  const seeded = await apply(pylon.root, handoff, state.branch, [db.length], [db, pack]);
-  assert.notEqual(seeded.code, 0, seeded.output);
-  assert.match(seeded.output, /\.gemini\/antigravity-cli\/conversations/, "the seed names the store it cannot write in");
-  assert.doesNotMatch(seeded.output, /session\/list|did not say which folder/, "it stops before it asks the agent");
+
+  const seeded = await apply(pylon.root, handoff, state.branch, [db.length], [db, pack], withBuiltIns(), { NEXUS_ANTIGRAVITY_TOKEN: "placeholder" });
+  assert.equal(seeded.code, 1, seeded.output);
+  assert.match(seeded.output, /nexus handoff: the agent's login failed before anything here changed, so it cannot be asked where the session started: [^]*PermissionError[^]*antigravity-oauth-token\.nexus-tmp/);
+  assert.doesNotMatch(seeded.output, /session\/list|did not say which folder/, "it never asks the agent");
   assert.deepEqual(await stateOf(pylon.repo), before);
-  assert.ok(!existsSync(join(pylon.root, "work/acme")), "and before it links the handoff folder");
+  assert.ok(!existsSync(join(store, "conversations")), "no file of the conversation is written");
+  assert.ok(!existsSync(join(pylon.root, "work/acme")), "and the handoff folder is not linked");
 });
 
 /** A laptop's Pi session `id`, started in `cwd`, as Pi writes one: its header, a prompt and its reply. */

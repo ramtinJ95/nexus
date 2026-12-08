@@ -340,7 +340,7 @@ test("a handoff with --agent moves the checkout alone, and its worker starts fre
   assert.equal(open.history, undefined, "it resumes no conversation");
   assert.equal(open.prompt, "Read the diff, then run the tests.");
   assert.deepEqual(await stateOf(h.pylon.git), await stateOf(h.laptop.git), "the pylon's checkout is the laptop's");
-  assert.equal(h.seeds[0]!.length, 12, "its seed carries no file");
+  assert.equal(h.seeds[0]!.length, 13, "its seed carries no file");
   const said = JSON.parse((await h.handoff(["--agent", "claude-code", "--message", "Read the diff, then run the tests.", "--json"], {})).stdout);
   assert.deepEqual([said.thread.id, said.session, said.seeded], [thread!.id, null, "before"]);
 });
