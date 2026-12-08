@@ -102,7 +102,7 @@
       <p class="tags">
         <span class="pill" style={tintStyle(kind.tint)}>{kind.label}</span>
         {#if component.only}
-          <span class="pill" style="color: var(--warn); background: var(--warn-wash);">
+          <span class="pill" style={tintStyle("warn")}>
             {editions[component.only]} only
           </span>
         {/if}

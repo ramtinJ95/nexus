@@ -1,25 +1,15 @@
 <script lang="ts">
   import JourneyCards from "#lib/JourneyCards.svelte";
+  import { tintStyle } from "#lib/kinds.ts";
   import { componentsPage, multiplayerPage, stepPage } from "#lib/pages.ts";
-  import { spread } from "#lib/stage/lines.ts";
+  import { mapLines } from "#lib/stage/lines.ts";
   import Stage from "#lib/stage/Stage.svelte";
 
   let { data } = $props();
 
   const map = $derived(data.maps.main);
   const everything = $derived(map.nodes.map((node) => node.id));
-  const lines = $derived(
-    spread(
-      map.edges.map((edge) => ({
-        from: edge.from,
-        to: edge.to,
-        label: edge.label,
-        back: false,
-        state: "before" as const,
-        order: 0
-      }))
-    )
-  );
+  const lines = $derived(mapLines(map.edges));
   const sections = $derived(data.sections.filter((section) => section.edition === "main"));
   const first = $derived(sections[0]?.journeys[0]);
 </script>
@@ -75,7 +65,7 @@
 
   <section class="section">
     <a class="multiplayer" href={multiplayerPage()}>
-      <span class="pill" style="color: var(--good); background: var(--good-wash);">Shared install</span>
+      <span class="pill" style={tintStyle("good")}>Shared install</span>
       <h2>Multiplayer</h2>
       <p class="muted">
         By default Nexus runs for one person. Listing <code>people</code> turns it into a shared

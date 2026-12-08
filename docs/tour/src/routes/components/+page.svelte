@@ -1,8 +1,8 @@
 <script lang="ts">
   import KindIcon from "#lib/KindIcon.svelte";
-  import { componentKinds, editions } from "#lib/kinds.ts";
+  import { componentKinds, editions, tintVars } from "#lib/kinds.ts";
   import { componentPage } from "#lib/pages.ts";
-  import { spread } from "#lib/stage/lines.ts";
+  import { mapLines } from "#lib/stage/lines.ts";
   import Stage from "#lib/stage/Stage.svelte";
   import type { Edition } from "#lib/tour/types.ts";
 
@@ -12,18 +12,7 @@
 
   const map = $derived(data.maps[edition]);
   const everything = $derived(map.nodes.map((node) => node.id));
-  const lines = $derived(
-    spread(
-      map.edges.map((edge) => ({
-        from: edge.from,
-        to: edge.to,
-        label: edge.label,
-        back: false,
-        state: "before" as const,
-        order: 0
-      }))
-    )
-  );
+  const lines = $derived(mapLines(map.edges));
   // The components of the map in its groups, and those outside Nexus last.
   const listed = $derived(
     [...map.groups, { id: null, label: "Outside Nexus" }]
@@ -65,9 +54,7 @@
             <li>
               <a
                 href={componentPage(node.id)}
-                style="--tint: var(--{componentKinds[node.kind].tint}); --wash: var(--{componentKinds[
-                  node.kind
-                ].tint}-wash);"
+                style={tintVars(componentKinds[node.kind].tint)}
               >
                 <span class="icon"><KindIcon kind={node.kind} /></span>
                 <span class="words">

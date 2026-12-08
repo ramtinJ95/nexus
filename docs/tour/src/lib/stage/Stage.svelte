@@ -2,7 +2,7 @@
   import type { Snippet } from "svelte";
 
   import KindIcon from "#lib/KindIcon.svelte";
-  import { componentKinds } from "#lib/kinds.ts";
+  import { componentKinds, tintVars } from "#lib/kinds.ts";
   import { componentPage } from "#lib/pages.ts";
   import type { TourMap } from "#lib/tour/build.ts";
 
@@ -292,9 +292,7 @@
         class:entering={entering.includes(node.id)}
         href={componentPage(node.id)}
         draggable="false"
-        style="left: {card.x}px; top: {card.y}px; width: {card.width}px; height: {card.height}px; --tint: var(--{componentKinds[
-          node.kind
-        ].tint}); --wash: var(--{componentKinds[node.kind].tint}-wash);"
+        style="left: {card.x}px; top: {card.y}px; width: {card.width}px; height: {card.height}px; {tintVars(componentKinds[node.kind].tint)}"
         onpointerenter={() => (pointed = still ? node.id : null)}
         onpointerleave={() => (pointed = null)}
         onfocus={() => (pointed = still ? node.id : null)}
