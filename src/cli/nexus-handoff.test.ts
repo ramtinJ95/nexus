@@ -291,7 +291,7 @@ test("a handoff is refused before anything starts when no session or several are
   assert.match(named.stderr, /PI_CODING_AGENT says pi runs this command, .* CLAUDE_CODE_SESSION_ID names a Claude Code session, not a pi session, so it is not taken\. Nothing moved\. Name the session with --harness pi --session ID/);
   const fromPi = await h.handoff([], { PI_SESSION_ID: "019a0000-0000-7000-8000-000000000000", PI_CODING_AGENT: "true" });
   assert.equal(fromPi.code, 64, fromPi.stderr);
-  assert.match(fromPi.stderr, /this is a pi session, and its conversation cannot be handed off, since pi's definition says where none of its files are\. --agent A --message M moves this checkout alone to a new worker of agent A, which starts on M/);
+  assert.match(fromPi.stderr, /pi session 019a0000-0000-7000-8000-000000000000, which PI_SESSION_ID names, has no file agent\/sessions\/\*\/\*_019a0000-0000-7000-8000-000000000000\.jsonl under /);
   const alone = await h.handoff(["--agent", "antigravity"], {});
   assert.equal(alone.code, 64, alone.stderr);
   assert.match(alone.stderr, /--agent antigravity starts a new worker with no conversation to continue, so it needs --message M or --message-file PATH/);
@@ -373,7 +373,7 @@ test("a command an agent marks without naming its session is refused, and anothe
   await refused({ ...claude, ...piUnnamed }, /^PI_CODING_AGENT says pi runs this command, or started the agent that does, and pi did not name its session to this command, since PI_SESSION_ID is not set\. CLAUDE_CODE_SESSION_ID names a Claude Code session, not a pi session, so it is not taken\. Nothing moved\. Name the session with --harness pi --session ID, or move this checkout alone with --agent A --message M$/);
   await refused(piUnnamed, /^PI_CODING_AGENT says pi runs this command, .* since PI_SESSION_ID is not set\. Nothing moved\. Name the session with --harness pi --session ID/);
   assert.deepEqual(await found(claude), { harness: "claude-code", id: "older", by: "CLAUDE_CODE_SESSION_ID" });
-  await refused(piNamed, /^this is a pi session, and its conversation cannot be handed off/);
+  await refused(piNamed, /^pi session p-1, which PI_SESSION_ID names, has no file agent\/sessions\/\*\/\*_p-1\.jsonl under /);
   await refused({ ...claude, ...piNamed }, /^this runs inside 2 agent sessions at once, .*: CLAUDE_CODE_SESSION_ID names a Claude Code session, and PI_SESSION_ID names a pi session\. Nothing moved/);
   assert.deepEqual(await found({ ...claude, ...piUnnamed }, { harness: "claude-code", session: "older" }), { harness: "claude-code", id: "older", by: "--session" });
   await refused({ ...claude, ...piUnnamed }, /^PI_CODING_AGENT says pi runs this command, .* CLAUDE_CODE_SESSION_ID names a Claude Code session, not a pi session, so it is not taken\. Nothing moved/, { harness: "claude-code" });
@@ -381,6 +381,8 @@ test("a command an agent marks without naming its session is refused, and anothe
 
   await refused({ ...claude, NOTES_AGENT: "1" }, /^NOTES_AGENT says Notes runs this command, or started the agent that does, and Notes did not name its session to this command, since NOTES_SESSION is not set\. CLAUDE_CODE_SESSION_ID names a Claude Code session, not a Notes session, so it is not taken\. Nothing moved\. Name the session with --harness notes --session ID/);
   await refused({ NOTES_SESSION: "n-1", NOTES_AGENT: "1" }, /^Notes session n-1, which NOTES_SESSION names, has no file/);
+  const unmoved = known.map((h) => h.id === "notes" ? { ...h, conversation: null } : h);
+  await assert.rejects(sessionOf({ HOME: home, NOTES_SESSION: "n-1" }, unmoved, { harness: undefined, session: undefined }), /this is a Notes session, and its conversation cannot be handed off, since notes's definition says where none of its files are\. --agent A --message M moves this checkout alone to a new worker of agent A, which starts on M/);
 });
 
 test("the session handed off is named by the one agent variable set, or by --harness and --session, and its files are found under its store", async (t) => {
@@ -407,7 +409,8 @@ test("the session handed off is named by the one agent variable set, or by --har
   assert.equal((await found({ CLAUDE_CODE_SESSION_ID: "older", NOTES_SESSION: "n-1" }, { harness: "claude-code" })).id, "older");
   await assert.rejects(found({}, { harness: "claude-code" }), /--harness claude-code names the agent, and CLAUDE_CODE_SESSION_ID, which Claude Code names its session in, is not set here\. Name the session with --session ID/);
   await assert.rejects(found({}, { harness: "nope", session: "x" }), /--harness nope names no harness this control plane knows\. The harnesses are claude-code, pi, codex, antigravity, shell, notes/);
-  await assert.rejects(found({ PI_SESSION_ID: "p-1" }), /this is a pi session, and its conversation cannot be handed off, since pi's definition says where none of its files are\. --agent A --message M moves this checkout alone/);
+  const pi = await put(join(home, ".pi", "agent", "sessions", "--work-acme--", "2026-12-06T21-39-43-101Z_p-1.jsonl"), '{"type":"session"}\n');
+  assert.deepEqual(await found({ PI_SESSION_ID: "p-1" }), { harness: "pi", id: "p-1", by: "PI_SESSION_ID", files: [lines("agent/sessions/--work-acme--/2026-12-06T21-39-43-101Z_p-1.jsonl", pi, 19)] });
 
   const moved = await tempDir("nexus-handoff-claude-", t);
   await assert.rejects(found({ CLAUDE_CODE_SESSION_ID: "older", CLAUDE_CONFIG_DIR: moved }), new RegExp(`Claude Code session older, which CLAUDE_CODE_SESSION_ID names, has no file projects/\\*/older\\.jsonl under ${moved}, which CLAUDE_CONFIG_DIR names`));

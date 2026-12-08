@@ -146,7 +146,7 @@ function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions):
  * the folder the session started in, which is made as the link is when it does not resolve, and an agent that lists no
  * such session fails the seed with exit 1. Applying it again gives the same state. Its last line is `seeded`, the
  * first file's bytes and the SHA-256 of its last $6, 0 and the empty hash for a handoff with no file, which is where the
- * control plane's reader of Claude Code's transcript starts. stderr joins stdout, since a pipe carries only stdout.
+ * control plane's readers of the first file start. stderr joins stdout, since a pipe carries only stdout.
  */
 const applyScript = `exec 2>&1
 set -eu
@@ -234,16 +234,17 @@ export function seededBy(first: number, output: string): TranscriptCursor | null
 
 /**
  * Stores the seed the script's `output` says it applied, which ends the worker's wait, so its launch goes on the
- * node's next pass. Only a harness whose function placed its conversation has the transcript the control plane reads
- * start after it. `label` is the worker's harness's. Throws when the output is not the script's, or the worker no
- * longer waits for a seed.
+ * node's next pass. Only a harness whose function placed its conversation has the worker's transcript start after
+ * it, since an ACP worker's is its bridge's log. `label` is the worker's harness's. Throws when the output is not the
+ * script's, or the worker no longer waits for a seed.
  */
 export function recordSeed(registry: Pick<Registry, "threads" | "now">, thread: ThreadId, handoff: WorkerHandoff, files: readonly number[], output: string, label: string): void {
   const seeded = seededBy(files[0] ?? 0, output);
   if (seeded === null) throw new Error("the seed's script did not end with the line that says what it seeded");
-  const read = handoff.conversation !== undefined && placementOf(handoff.conversation.harness) !== undefined ? seeded : null;
+  const { conversation } = handoff;
+  const transcript = conversation !== undefined && placementOf(conversation.harness) !== undefined ? seeded : null;
   const at = registry.now();
-  if (!registry.threads.seedClaudeWorker(thread, read, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
+  if (!registry.threads.seedClaudeWorker(thread, conversation === undefined ? null : seeded, transcript, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
 }
 
 /** What the pipe's client is told when the script ran but the control plane could not record its seed. */

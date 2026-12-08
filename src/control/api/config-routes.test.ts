@@ -66,9 +66,9 @@ test("GET /v1/harnesses answers every definition, built-in and control.json's, w
     id: "claude-code", label: "Claude Code", worker: true, sessionEnv: "CLAUDE_CODE_SESSION_ID", markEnv: "CLAUDECODE",
     conversation: { store: { path: ".claude", env: "CLAUDE_CONFIG_DIR" }, files: [{ path: "projects/*/{id}.jsonl", snapshot: "lines" }] },
   });
-  assert.deepEqual(byId["pi"], { id: "pi", label: "pi", worker: true, sessionEnv: "PI_SESSION_ID", markEnv: "PI_CODING_AGENT", conversation: null });
+  assert.deepEqual(byId["pi"], { id: "pi", label: "pi", worker: true, sessionEnv: "PI_SESSION_ID", markEnv: "PI_CODING_AGENT", conversation: { store: { path: ".pi" }, files: [{ path: "agent/sessions/*/*_{id}.jsonl", snapshot: "lines" }] } });
   assert.deepEqual(byId["shell"], { id: "shell", label: "Shell", worker: false, sessionEnv: null, markEnv: null, conversation: null });
   assert.deepEqual(byId["acme"], { id: "acme", label: "Acme", worker: true, sessionEnv: "ACME_SESSION_ID", markEnv: "ACME_AGENT", conversation });
   assert.deepEqual(byId["node-repl"], { id: "node-repl", label: "Node REPL", worker: false, sessionEnv: null, markEnv: null, conversation: null });
-  assert.deepEqual((await s.call("GET", "/v1/config")).body.harnesses.filter((h: { conversation: unknown }) => h.conversation !== null).map((h: { id: string }) => h.id), ["claude-code", "codex", "antigravity", "acme"], "config shows which harnesses carry a conversation");
+  assert.deepEqual((await s.call("GET", "/v1/config")).body.harnesses.filter((h: { conversation: unknown }) => h.conversation !== null).map((h: { id: string }) => h.id), ["claude-code", "pi", "codex", "antigravity", "acme"], "config shows which harnesses carry a conversation");
 });

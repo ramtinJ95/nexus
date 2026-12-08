@@ -7,13 +7,14 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, lstat, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { buffer } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { acpBridge, checkoutDir, claudeProjects, home } from "../../images/pylon/nexus-contract.ts";
+import { acpBridge, checkoutDir, claudeProjects, helpersDir, home } from "../../images/pylon/nexus-contract.ts";
 import { applyArgv, placesOf, seededBy, transcriptIn } from "../control/handoff.ts";
 import type { WorkerHandoff } from "../control/claude-worker.ts";
 import { codexProvider, harnesses, withBuiltIns } from "../protocol/harnesses.ts";
@@ -26,6 +27,7 @@ const run = promisify(execFile);
 const onDisk: Record<string, string> = {
   [acpBridge]: fileURLToPath(new URL("../../images/pylon/nexus-acp-bridge.mjs", import.meta.url)),
   "fake-acp-agent.mjs": fileURLToPath(new URL("../test-support/fake-acp-agent.mjs", import.meta.url)),
+  [`${helpersDir}/nexus-pi-acp.mjs`]: fileURLToPath(new URL("../../images/pylon/nexus-pi-acp.mjs", import.meta.url)),
 };
 const session = "0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11";
 const transcript = Buffer.from(`${JSON.stringify({ type: "user", message: { role: "user", content: "fix the app" } })}\n${JSON.stringify({ type: "assistant", message: { role: "assistant", content: "x".repeat(6000) } })}\n`);
@@ -306,6 +308,79 @@ test("an ACP worker's session gets the folder its agent lists it in, made empty 
   const withoutList = await seed(join(pylon.root, "elsewhere"), "f-1.jsonl", { NEXUS_FAKE_ACP_NO_LIST: "1" });
   assert.equal(withoutList.code, 0, withoutList.output);
   assert.ok(!existsSync(join(pylon.root, "elsewhere")), "an agent without session/list gets the link only");
+});
+
+/** A laptop's Pi session `id`, started in `cwd`, as Pi writes one: its header, a prompt and its reply. */
+const piSession = (id: string, cwd: string) => Buffer.from([
+  { type: "session", version: 3, id, timestamp: "2026-12-06T21:39:43.101Z", cwd },
+  { type: "message", id: "673dad4c", parentId: null, timestamp: "2026-12-06T21:39:43.171Z", message: { role: "user", content: [{ type: "text", text: "remember PLUM" }] } },
+  { type: "message", id: "21b4d416", parentId: "673dad4c", timestamp: "2026-12-06T21:39:44.002Z", message: { role: "assistant", content: [{ type: "text", text: "ok" }], provider: "openai-codex", model: "gpt-6-astra", usage: { input: 9, output: 1, cacheRead: 0, cacheWrite: 0 }, stopReason: "stop" } },
+].map((record) => `${JSON.stringify(record)}\n`).join(""));
+
+type AcpUpdate = { sessionUpdate: string; content?: { text: string } };
+
+/**
+ * Pi's ACP adapter as the pylon's bridge runs it, in the checkout with `root` as its home, and the stand-in for Pi in
+ * `bin` as `pi`. Answers a request's answer with the updates the adapter sent before it.
+ */
+function piAdapter(t: TestContext, root: string, bin: string) {
+  const child = spawn(process.execPath, [onDisk[`${helpersDir}/nexus-pi-acp.mjs`]!], { cwd: onThisMachine([checkoutDir], root)[0]!, env: { HOME: root, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin` }, stdio: ["pipe", "pipe", "ignore"] });
+  t.after(() => child.kill("SIGKILL"));
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let id = 0;
+  return async (method: string, params: object = {}): Promise<{ result?: any; error?: { message: string }; updates: AcpUpdate[] }> => {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params })}\n`);
+    const updates: AcpUpdate[] = [];
+    for (;;) {
+      const message = JSON.parse((await lines.next()).value as string);
+      if (message.id === id) return { ...message, updates };
+      if (message.method === "session/update") updates.push(message.params.update);
+    }
+  };
+}
+
+test("a Pi session the seed copies loads in Pi's adapter, which never saw it, once the folder it started in resolves through the link or is made", async (t) => {
+  const { laptop, state, pack, handoff: claude } = await handedOff(t);
+  const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
+  const bin = await tempDir("nexus-handoff-pi-", t);
+  await symlink(fileURLToPath(new URL("../test-support/fake-pi-rpc.mjs", import.meta.url)), join(bin, "pi"));
+  t.after(async () => {
+    const pids = join(pylon.root, "fake-pi.pids");
+    for (const pid of existsSync(pids) ? (await readFile(pids, "utf8")).trim().split("\n") : []) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+  });
+
+  // The session started in the handoff folder, which L4's link makes, and then in a folder outside it, which L5 makes.
+  for (const [n, recorded] of [[1, join(pylon.root, "work/acme")], [2, join(pylon.root, "laptop/main")]] as const) {
+    const id = `01a24d4c-697d-7000-8000-00000000000${n}`;
+    const file = `agent/sessions/--${recorded.slice(1).replaceAll("/", "-")}--/2026-12-06T21-39-43-101Z_${id}.jsonl`;
+    const conversation = piSession(id, recorded);
+    const copied = join(pylon.root, ".pi", file);
+    await mkdir(dirname(copied), { recursive: true });
+    await writeFile(copied, conversation);
+
+    const bare = piAdapter(t, pylon.root, bin);
+    await bare("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const listed = (await bare("session/list")).result.sessions.filter((s: { sessionId: string }) => s.sessionId === id);
+    assert.deepEqual(listed.map((s: { cwd: string }) => s.cwd), [recorded], "the adapter lists a file it never saw, with the folder Pi recorded");
+    const refused = await bare("session/load", { sessionId: id, cwd: pylon.repo, mcpServers: [] });
+    assert.match(refused.error?.message ?? "", new RegExp(`^pi exited with 1: Stored session working directory does not exist: ${recorded}$`), "a plain copy, with nothing at that folder, is refused");
+    await rm(copied);
+
+    const handoff: WorkerHandoff = { ...claude, conversation: { harness: "pi", session: id, files: [{ path: file }] }, session: id };
+    assert.deepEqual(placesOf(handoff, withBuiltIns()), [`.pi/${file}`]);
+    const applied = await apply(pylon.root, handoff, state.branch, [conversation.length], [conversation, pack]);
+    assert.equal(applied.code, 0, applied.output);
+    assert.deepEqual(await readFile(copied), conversation, "the seed puts the file at its path under Pi's store");
+    assert.ok(existsSync(recorded), "the seed makes the folder the session started in resolve");
+
+    const seeded = piAdapter(t, pylon.root, bin);
+    await seeded("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const loaded = await seeded("session/load", { sessionId: id, cwd: pylon.repo, mcpServers: [] });
+    assert.equal(loaded.result?.sessionId, id, JSON.stringify(loaded.error));
+    assert.deepEqual(loaded.updates.map((u) => [u.sessionUpdate, u.content?.text]), [["user_message_chunk", "remember PLUM"], ["agent_message_chunk", "ok"]], "the load replays the laptop's turns");
+    assert.equal((await seeded("session/prompt", { sessionId: id, prompt: [{ type: "text", text: "go on" }] })).result.stopReason, "end_turn");
+    assert.equal((await readFile(copied, "utf8")).trim().split("\n").length, 5, "the next turn goes on in the copied file");
+  }
 });
 
 test("a Codex session lands with its two provider fields naming the pylon's provider and every other byte as it was, and one Codex cannot resume here lands nothing and says why", async (t) => {

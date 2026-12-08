@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { openRegistry, type Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
-import { addThread as addTestThread, observeNode, seedRegistry, testRegistry } from "../test-support/registry-kit.ts";
+import { addThread as addTestThread, observeNode, seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import { usageCounter } from "./usage-counter.ts";
+import { recordSeed } from "./handoff.ts";
+import type { WorkerHandoff } from "./claude-worker.ts";
 import { usageFilter } from "./usage.ts";
 import { tokenCount, utc } from "../contract/usage.ts";
 import type { AgentCall, Tokens } from "./agent-usage.ts";
@@ -151,6 +153,30 @@ test("a pi session that an ACP worker runs counts once, from its own file, and i
   await counter.sweep();
   assert.deepEqual(totals(registry), sum(claudeFixture, piFixture), "the pi file's two calls, and not the worker's entry that sums them");
   assert.deepEqual(registry.usage.usageReport({ since: null, by: ["kind"] }).by.kind!.map((r) => r.key), ["claude", "pi"]);
+});
+
+test("a handed-off pi session counts only the calls after the bytes its seed wrote, in a sweep and in a whole read", async (t) => {
+  const registry = openOnline(t);
+  const { logs, session } = pylonHome();
+  const imported = readFileSync(session);
+  const handoff: WorkerHandoff = {
+    from: { host: "laptop", path: "/work/acme" }, git: { head: "1".repeat(40), index: "2".repeat(40), worktree: "3".repeat(40) },
+    conversation: { harness: "pi", session: "01a17f87-262c-71b1-937e-ee435ee114b8", files: [{ path: `agent/sessions/${session.slice(logs.pi.length + 1)}` }] },
+    session: "01a17f87-262c-71b1-937e-ee435ee114b8", seeded: null,
+  };
+  const thread = testThread({ startedBy: "nLAPTOP" });
+  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image } }), { claude: { prompt: "go on", harness: "pi", handoff } });
+  observe(registry, thread.pylonId, "running");
+  recordSeed(registry, thread.id, handoff, [imported.length], `seeded ${imported.length} ${createHash("sha256").update(imported.subarray(-4096)).digest("hex")}\n`, "pi");
+  const call = { input: 300, output: 3, cacheRead: 30, cacheWrite: 0 };
+  appendFileSync(session, `${JSON.stringify({ type: "message", id: "5e1f0a2b", parentId: "37439ae0", timestamp: "2026-12-07T10:00:00.000Z", message: { role: "assistant", content: [], model: "gpt-6-astra", usage: call, responseId: "resp_pylon", timestamp: 1796637600000 } })}\n`);
+  const counter = usageCounter({ registry, probes: new Map([[node, localProbe()]]), harness: noHarness, logs, sweepMs: 3_600_000 });
+  t.after(() => counter.close());
+  await counter.sweep();
+  const pylon = { calls: 1, ...call };
+  assert.deepEqual(totals(registry), sum(claudeFixture, pylon), "the call made in the pylon, and none of the two the laptop made");
+  assert.deepEqual(await counter.readWhole(thread.id), { calls: 0, tokens: 0 }, "a whole read starts after the imported bytes too");
+  assert.deepEqual(totals(registry), sum(claudeFixture, pylon));
 });
 
 test("a sealed whole read seals the pylon's transcripts as root after any read before it and before its own, and one whose seal throws or fails seals or reads nothing", async (t) => {

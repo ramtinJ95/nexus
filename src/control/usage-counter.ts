@@ -6,7 +6,9 @@
  * read only while its node's last observation reports it running, so reading never wakes one, and a failed read keeps
  * what is recorded.
  */
+import { join, relative } from "node:path";
 import { readAgentUsage, agentLogs, sealAgentLogs, type FileCursor } from "./agent-usage.ts";
+import type { WorkerHandoff } from "./claude-worker.ts";
 import type { HarnessHost } from "./harness/host.ts";
 import type { ConversationId } from "./harness/host.ts";
 import type { NodeName, PylonId, ThreadId } from "../ids.ts";
@@ -41,6 +43,17 @@ const harnessKinds: readonly EventKind[] = ["thread.turn-ended"];
 const maxReadsPerPylon = 16;
 /** A whole read stops past this many, roughly a gigabyte of calls. */
 const maxWholeReads = 1_000;
+
+/**
+ * The file of a handed-off conversation that a read of its pylon counts the calls of: Claude Code's transcript where
+ * handoff.ts placed it, and Pi's session file at its path under Pi's store, whose `agent/sessions` folder is `logs.pi`.
+ * Undefined for a harness whose files no read counts.
+ */
+function importedFile({ conversation, session }: WorkerHandoff, logs: typeof agentLogs): string | undefined {
+  if (conversation?.harness === "claude-code") return transcriptIn(logs.claude, session);
+  if (conversation?.harness === "pi") return join(logs.pi, relative("agent/sessions", conversation.files[0].path));
+  return undefined;
+}
 
 export function usageCounter(options: {
   registry: UsageCounterRegistry;
@@ -95,12 +108,14 @@ export function usageCounter(options: {
   }
 
   /**
-   * Where every read of a handed-off thread's pylon starts in the transcript its seed wrote: after the bytes that came
-   * from the other machine, whose model calls were made and counted there, not here.
+   * Where every read of a handed-off thread's pylon starts in the file its seed wrote: after the bytes that came from
+   * the other machine, whose model calls were made and counted there, not here.
    */
   function imported(id: ThreadId): [string, FileCursor][] {
     const handoff = registry.threads.claudeWorker(id)?.handoff;
-    return handoff === undefined || handoff.seeded === null ? [] : [[transcriptIn(logs.claude, handoff.session), [handoff.seeded.offset, handoff.seeded.before]]];
+    if (handoff === undefined || handoff.seeded === null) return [];
+    const file = importedFile(handoff, logs);
+    return file === undefined ? [] : [[file, [handoff.seeded.offset, handoff.seeded.before]]];
   }
   const recorded = (id: ThreadId) => (pylon: PylonId) => new Map([...imported(id), ...[...registry.usage.usageCursors(pylon)].map(([path, c]): [string, FileCursor] => [path, [c.position, c.before]])]);
   const readPylon = (id: ThreadId) => once(`${id}/pylon`, async () => {
