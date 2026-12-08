@@ -69,19 +69,10 @@ export class AgentSetupFileError extends Error {
 
 /** Reads and validates an external agent-setup manifest, naming the file in every failure. */
 async function readAgentSetupFile(file: string): Promise<string> {
-  let facts;
-  try {
-    facts = await stat(file);
-  } catch (err) {
-    throw new AgentSetupFileError(file, `agent setup manifest ${file}: ${(err as Error).message}`, { cause: err });
-  }
+  const unreadable = (err: unknown) => new AgentSetupFileError(file, `agent setup manifest ${file}: ${(err as Error).message}`, { cause: err });
+  const facts = await stat(file).catch((err: unknown) => { throw unreadable(err); });
   if (!facts.isFile()) throw new AgentSetupFileError(file, `agent setup manifest ${file} is not a regular file`);
-  let content: string;
-  try {
-    content = await readFile(file, "utf8");
-  } catch (err) {
-    throw new AgentSetupFileError(file, `agent setup manifest ${file}: ${(err as Error).message}`, { cause: err });
-  }
+  const content = await readFile(file, "utf8").catch((err: unknown) => { throw unreadable(err); });
   try {
     parseAgentSetup(content);
   } catch (err) {
@@ -185,8 +176,9 @@ export async function loadImageRecipe(
       continue;
     }
     const from = join(dir, path);
-    if (!(await lstat(from)).isFile()) throw new Error(`${path} in ${dir} is not a regular file`);
-    files.push({ path, mode: ((await stat(from)).mode & 0o100) === 0 ? 0o644 : 0o755, content: await readFile(from, "utf8") });
+    const facts = await lstat(from);
+    if (!facts.isFile()) throw new Error(`${path} in ${dir} is not a regular file`);
+    files.push({ path, mode: (facts.mode & 0o100) === 0 ? 0o644 : 0o755, content: await readFile(from, "utf8") });
   }
   const pins = buildPinsSchema.parse({ ...JSON.parse(await readFile(join(dir, "pins.json"), "utf8")), ...imagePins });
   files.push({ path: harnessInstallFile, mode: 0o644, content: harnessInstallScript(withBuiltIns(harnesses), pins) });

@@ -82,13 +82,15 @@ export async function readReleases(prefix: string, proc = "/proc"): Promise<Rele
   const sizes = Object.fromEntries(releases.map((r) => [r.name, r.bytes]));
   if (JSON.stringify(sizes) !== JSON.stringify(Object.fromEntries(Object.entries(known).filter(([name]) => name in sizes)))) await saveJson(sizesFile, sizes, { mkdir: true });
   const linked = async (link: LinkName) => nameOf(await readlink(join(prefix, link)).catch(() => null));
+  const links = { current: await linked("current"), "control-current": await linked("control-current"), "deployer-current": await linked("deployer-current") };
   const replaced = async (role: Role) => {
     const journal = await readJournal(prefix, role).catch(() => null);
-    return journal !== null && nameOf(journal.target) !== null && nameOf(journal.target) === await linked(roleLinks[role]) ? nameOf(journal.previous) : null;
+    const target = journal === null ? null : nameOf(journal.target);
+    return journal !== null && target !== null && target === links[roleLinks[role]] ? nameOf(journal.previous) : null;
   };
   return {
     releases,
-    links: { current: await linked("current"), "control-current": await linked("control-current"), "deployer-current": await linked("deployer-current") },
+    links,
     replaced: { probe: await replaced("probe"), control: await replaced("control") },
     running: await runningFrom(dir, proc),
   };
