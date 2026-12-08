@@ -85,8 +85,9 @@ const piChatgptLogin = [
 /**
  * Writes agy's token file with the Antigravity login's placeholder as its access token, which the host swaps for the real
  * token toward the grant's hosts only. With no refresh token and an expiry in 2100, agy never refreshes the file. It then
- * adds the checkout, its first argument, to trustedWorkspaces in ~/.gemini/antigravity-cli/settings.json, keeping the
- * file's other keys, so an agy that starts there asks nothing first.
+ * adds each folder its arguments name, the checkout first, to trustedWorkspaces in ~/.gemini/antigravity-cli/settings.json
+ * as named, not resolved, since agy asks about a link by the link's own path. It keeps the file's other keys, so an agy
+ * that starts in one of them asks nothing first.
  */
 export const agyLoginScript = [
   "import json,os,sys",
@@ -104,10 +105,11 @@ export const agyLoginScript = [
   " os.replace(tmp,f)",
   "put(os.path.join(d,'antigravity-oauth-token'),{'token':{'access_token':a,'token_type':'Bearer','expiry':'2100-01-01T00:00:00Z'},'auth_method':'consumer'})",
   `print("agy: signed in to Google through ${antigravityTokenGrant.name}")`,
-  "c=os.path.realpath(sys.argv[1])",
-  "if c==os.path.dirname(c) or c==os.path.realpath(os.environ['HOME']):",
-  ` print("agy: refusing to trust root or HOME")`,
-  " sys.exit(1)",
+  "t=[os.path.abspath(c) for c in sys.argv[1:]]",
+  "for c in map(os.path.realpath,t):",
+  " if c==os.path.dirname(c) or c==os.path.realpath(os.environ['HOME']):",
+  `  print("agy: refusing to trust root or HOME")`,
+  "  sys.exit(1)",
   "f=os.path.join(d,'settings.json')",
   "try:",
   " with open(f,'r',encoding='utf-8') as fh: s=json.load(fh)",
@@ -117,10 +119,11 @@ export const agyLoginScript = [
   "if not isinstance(w,list):",
   " print('agy: ~/.gemini/antigravity-cli/settings.json is not a JSON object with a list of trustedWorkspaces, so it is left as it is')",
   " sys.exit(1)",
-  "if c not in w:",
-  " s['trustedWorkspaces']=w+[c]",
+  "v=w+[c for i,c in enumerate(t) if c not in w and c not in t[:i]]",
+  "if v!=w:",
+  " s['trustedWorkspaces']=v",
   " put(f,s)",
-  `print("agy: trusts the checkout")`,
+  `print("agy: trusts the checkout"+"".join(" and "+c for c in t[1:]))`,
 ].join("\n");
 export const agyLogin = `python3 -S -c ${q(agyLoginScript)} ${q(checkoutDir)}`;
 

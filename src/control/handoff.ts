@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { acpBridge, checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { secretsProfile } from "../guest-contract.ts";
+import { shellQuote } from "../shell.ts";
 import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, type Handoff } from "../contract/handoff.ts";
 import { codexProvider, isHarness, signInGranted, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
 import { launchers } from "../probe/guest/launchers.ts";
@@ -28,7 +29,7 @@ export const waitsForSeed = (thread: string, handoff: Handoff): string =>
 /** The one line a handed-off thread's conversation starts with, in place of the turns its session had before. `label` is its worker's harness's. */
 export const continuesFrom = (handoff: Handoff, label: string): string => handoff.conversation === undefined
   ? `This thread continues work from ${cameFrom(handoff)} in a new ${label} session.`
-  : `This thread continues a ${label} session from ${cameFrom(handoff)}. Its earlier turns are in the session's own history and are not shown or counted here.`;
+  : `This thread continues the ${label} session from ${cameFrom(handoff)}. Its earlier turns are in the session's own history and are not shown or counted here.`;
 
 /**
  * A session's transcript under `projects`, Claude Code's folder of them, which in a pylon is the guest contract's
@@ -142,13 +143,14 @@ function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions):
 /**
  * The login of a harness whose agent lists sessions only once signed in, the one its pylon's boot runs, which the seed
  * runs again before it changes anything, so a login that failed at boot fails the handoff with its own words. The seed's
- * shell is no login shell, so it first reads the granted secrets as the boot's login shell does. Nothing for any other
- * harness.
+ * shell is no login shell, so it first reads the granted secrets as the boot's login shell does. The handoff folder is
+ * one more argument, which Antigravity's login trusts beside the checkout, so its terminal opens there without asking.
+ * Nothing for any other harness.
  */
-function loginOf({ conversation }: WorkerHandoff, known: HarnessDefinitions): string {
+function loginOf({ conversation, from }: WorkerHandoff, known: HarnessDefinitions): string {
   if (conversation === undefined || !isHarness(conversation.harness) || !Object.hasOwn(known, conversation.harness)) return "";
   const login = known[conversation.harness]!.conversation?.listsSignedIn === true ? launchers[conversation.harness]?.login : undefined;
-  return login === undefined ? "" : `[ ! -r ${secretsProfile} ] || . ${secretsProfile}; ${login}`;
+  return login === undefined ? "" : `[ ! -r ${secretsProfile} ] || . ${secretsProfile}; ${login} ${shellQuote(from.path)}`;
 }
 
 /**
