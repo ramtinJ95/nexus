@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { WebSocket } from "ws";
 import { seedPath } from "../contract/handoff.ts";
 import { processStream } from "../process-stream.ts";
-import { attachTo, node, observeNode, observeRunning, seedApi, testApi } from "../test-support/api-kit.ts";
+import { attachTo, node, observeNode, observeRunning, project, seedApi, testApi } from "../test-support/api-kit.ts";
 import { notesHarness as notes } from "../test-support/handoff-kit.ts";
 import type { Thread } from "./thread-store.ts";
 
@@ -106,6 +106,26 @@ test("a handoff start is refused, with nothing started, for what a pylon could n
   assert.equal(old.body.code, "probe-too-old");
   assert.match(old.body.error, /probe cannot continue a handed-off session from its files, so it needs this release of Nexus on its probe/);
   assert.deepEqual(s.registry.threads.threads(), []);
+});
+
+test("a handoff of a session whose agent the pylon's boot would not sign in is refused, with nothing started, and starts once the project grants its sign-in", async (t) => {
+  const s = await testApi(t);
+  const token = { name: "NEXUS_ANTIGRAVITY_TOKEN", hosts: ["daily-cloudcode-pa.googleapis.com"] };
+  await seedApi(s);
+  observeNode(s, node, { total: 64, committed: 0 }, { heldSecrets: [token.name] });
+  const { claude: message, ...rest } = start;
+  const moved = { ...rest, agent: "antigravity", message, handoff: { ...handoff, conversation: { harness: "antigravity", session: "a-1", files: [{ path: "conversations/a-1.db" }] } } };
+  const refused = await s.call("POST", "/v1/threads", moved);
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.code, "no-login");
+  assert.equal(refused.body.error, "the seed of this handoff asks Antigravity where its session started, and a pylon signs Antigravity in only through NEXUS_ANTIGRAVITY_TOKEN, which project acme does not grant its pylons. Grant project acme NEXUS_ANTIGRAVITY_TOKEN, then hand off again");
+  assert.deepEqual(s.registry.threads.threads(), []);
+
+  const granted = await s.call("PATCH", "/v1/projects/acme", { secrets: [...project.secrets, token] });
+  assert.equal(granted.status, 200, JSON.stringify(granted.body));
+  const started = await s.call("POST", "/v1/threads", moved);
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  assert.equal(s.registry.threads.claudeWorker((started.body as Thread).id)!.harness, "antigravity");
 });
 
 test("a handoff start that names its worker as agent claude-code, with the message, starts the same worker", async (t) => {
