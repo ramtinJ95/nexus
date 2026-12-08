@@ -9,7 +9,7 @@ import { attachPath, encodeMessage, type ServerMessage } from "../contract/attac
 import { parseServerMessage, termOf } from "../contract/attach-parse.ts";
 import { terminalSize, type TerminalSize } from "../guest-terminal.ts";
 import { CliError } from "./transport.ts";
-import { reconnectMs } from "./kit.ts";
+import { reconnectMs, type Io } from "./kit.ts";
 
 export interface Tty {
   readonly input: Readable & { readonly isTTY?: boolean; setRawMode(raw: boolean): unknown; unref?(): unknown };
@@ -19,12 +19,12 @@ export interface Tty {
   exit(code: number): never;
 }
 
-export function processTty(): Tty {
+export function processTty(io: Io = process): Tty {
   return {
-    input: process.stdin as Tty["input"],
-    output: process.stdout,
-    term: process.env.TERM,
-    status: (line) => process.stderr.write(`nexus: ${line}\n`),
+    input: io.stdin as Tty["input"],
+    output: io.stdout as Tty["output"],
+    term: io.env.TERM,
+    status: (line) => io.stderr.write(`nexus: ${line}\n`),
     exit: (code) => process.exit(code),
   };
 }
@@ -97,7 +97,7 @@ export async function attachTerminal(connect: (path: string) => Promise<WebSocke
   const onSignal = (signal: keyof typeof signals) => {
     restore();
     current?.ws.close();
-    process.exit(128 + signals[signal]);
+    tty.exit(128 + signals[signal]);
   };
 
   const link = async (): Promise<LinkEnd> => {

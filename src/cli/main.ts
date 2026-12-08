@@ -6,9 +6,9 @@
 import { parseArgs } from "node:util";
 import { call, CliError, exitCodes, follow, upgrade, UsageError, type Endpoint } from "./transport.ts";
 import { version } from "../version.ts";
-import { globalOptions, noteTo, ridingRestarts, type Api, type Io, type Values } from "./kit.ts";
+import { globalOptions, noteTo, ridingRestarts, type Api, type Io, type Values, type Versions } from "./kit.ts";
 import { threadOf } from "./refs.ts";
-import { settings, checked } from "./config.ts";
+import { outdated, settings, skewNote, versionsOf } from "./config.ts";
 import { groups, helpNamesOf, nearest, subcommandsOf, usage, usageOf } from "./help.ts";
 import { allCommands, commandNames, loadCommands } from "./commands/index.ts";
 
@@ -26,6 +26,8 @@ const isHelp = (word: string) => word === "--help" || word === "-h";
 
 /** The global flags that take a value, so one added to globalOptions is read before a command's name too. */
 const valued = Object.entries(globalOptions).flatMap(([name, option]) => option.type === "string" ? [`--${name}`] : []);
+const leadingFlags = [...Object.keys(globalOptions).map((flag) => `--${flag}`), "--version"];
+const leadingList = `${leadingFlags.slice(0, -1).join(", ")} and ${leadingFlags.at(-1)}`;
 const known: ReadonlySet<string> = new Set(commandNames);
 
 /** Global flags may come before the command, and then go to it as if they followed its name. */
@@ -56,7 +58,7 @@ function invocationOf(argv: readonly string[]): Invocation {
 }
 
 function unknown({ name, group }: { name: string; group: string | null }): UsageError {
-  if (name.startsWith("-")) return new UsageError(`unknown flag ${name}, since before a command nexus takes only --json, --url, --socks, --help and --version`);
+  if (name.startsWith("-")) return new UsageError(`unknown flag ${name}, since before a command nexus takes only ${leadingList}`);
   const near = group === null ? nearest(name, new Set(commandNames.map((other) => other.split(" ")[0]!))) : nearest(name.slice(group.length + 1), subcommandsOf(group));
   return new UsageError(`unknown command ${name}${near === undefined ? "" : `. Did you mean ${group === null ? "" : `${group} `}${near}?`}`);
 }
@@ -111,12 +113,27 @@ async function runCommand(name: string, args: readonly string[], io: Io): Promis
     throw new UsageError(`${name} takes ${min === max ? min : max === Infinity ? `at least ${min}` : `${min} to ${max}`} argument${max === 1 ? "" : "s"}, got ${positionals.length}`);
   }
   // Only once a command calls the API, since connect sets the URL rather than reading it. A failed health read is
-  // not kept, so a watch's next try reads it again.
-  let target: ReturnType<typeof checked> | undefined;
+  // not kept, so a watch's next try reads it again. Health runs as a GET through ridingRestarts before any request,
+  // so a mutation issued during a control-plane restart rides the restart as a read does.
+  let target: Promise<{ endpoint: Endpoint; versions: Versions }> | undefined;
+  let configured: Promise<Endpoint> | undefined;
   const note = noteTo(io.stderr);
-  const read = () => target ??= settings(values, io.env).then((at) => checked(at, command.anyVersion === true, note)).catch((err: unknown) => { target = undefined; throw err; });
+  const at = () => configured ??= settings(values, io.env).catch((err: unknown) => { configured = undefined; throw err; });
+  const raw: Api = ridingRestarts(async (method, path, body, idleMs, as) => call(await at(), method, path, body, idleMs, as), note, io.sleep);
+  const read = () => target ??= (async () => {
+    const endpoint = await at();
+    const versions = versionsOf(await raw("GET", "/v1/health"));
+    const old = outdated(endpoint.url, versions);
+    if (old !== null && command.anyVersion !== true) throw old;
+    const line = skewNote(endpoint.url, versions);
+    if (line !== undefined) note(line);
+    return { endpoint, versions };
+  })().catch((err: unknown) => { target = undefined; configured = undefined; throw err; });
   const endpoint = async (): Promise<Endpoint> => (await read()).endpoint;
-  const api: Api = ridingRestarts(async (method, path, body, idleMs, as) => call(await endpoint(), method, path, body, idleMs, as), note);
+  const api: Api = async (method, path, body, idleMs, as) => {
+    await read();
+    return await raw(method, path, body, idleMs, as);
+  };
   if (command.thread === true) positionals[0] = await threadOf(api, positionals[0]!);
   const result = await command.run(api, positionals, values,
     async (path, onEvent, signal, onCursor) => follow(await endpoint(), path, onEvent, signal, onCursor), { connect: async (path) => upgrade(await endpoint(), path), versions: async () => (await read()).versions, io });
@@ -133,7 +150,8 @@ async function runCommand(name: string, args: readonly string[], io: Io): Promis
  */
 export async function main(argv: readonly string[], io: Io = process): Promise<number> {
   const invocation = invocationOf(argv);
-  const json = argv.includes("--json");
+  const dashDash = argv.indexOf("--");
+  const json = (dashDash === -1 ? argv : argv.slice(0, dashDash)).includes("--json");
   try {
     return await run(invocation, io, json);
   } catch (err) {

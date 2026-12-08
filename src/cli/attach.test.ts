@@ -267,3 +267,21 @@ test("a control plane that cannot be reached on the first link fails at once", a
   assert.equal(calls, 1);
   assert.deepEqual(t.status, []);
 });
+
+test("SIGTERM while attached restores the terminal, closes the socket, and exits through tty.exit", async () => {
+  const t = fakeTty();
+  const attached = Promise.withResolvers<void>();
+  const setRaw = t.input.setRawMode;
+  t.input.setRawMode = (raw: boolean) => { const out = setRaw(raw); if (raw) attached.resolve(); return out; };
+  let serverWs!: WebSocket;
+  const cp = controlPlane((ws) => { serverWs = ws; send(ws, { type: "attached" }); });
+  const attaching = attachTerminal(cp.connect, "th-0123456789ab", t.tty, { tries: 0, delayMs: () => 0, steadyMs: 0 });
+  await attached.promise;
+  assert.throws(() => process.emit("SIGTERM", "SIGTERM"), (err) => err instanceof Exited && err.code === 143);
+  assert.deepEqual(t.exits, [143]);
+  assert.deepEqual(t.modes, [true, false]);
+  assert.ok(t.written.at(-1)?.startsWith("\x1b[?1049l"));
+  serverWs.terminate();
+  cp.clients[0]!.terminate();
+  await assert.rejects(attaching, kindOf("unreachable", /dropped/));
+});

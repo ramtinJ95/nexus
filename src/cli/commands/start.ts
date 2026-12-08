@@ -34,7 +34,7 @@ export const startCommands: Readonly<Record<string, Command>> = {
       if (v.watch === true && v.after !== undefined) throw new UsageError("--watch cannot go with --after, since a queued thread has no run yet");
       // One request: the control plane sends the first message once the thread starts, as the person's.
       // A planning start is a Nexus agent thread, so it names no agent.
-      const body = await briefOf(v, await projectOf(api, v, "start"), startRules, io.stdin, v.plan !== true);
+      const body = await briefOf(v, await projectOf(api, v, "start", io), startRules, io.stdin, v.plan !== true);
       if (body.after !== undefined) {
         const q = await request(api, routes.start, { body });
         // A repeat of the request ID after the queued thread started answers the thread.

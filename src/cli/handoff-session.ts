@@ -14,7 +14,7 @@ import { UsageError } from "./transport.ts";
 import type { Io } from "./kit.ts";
 
 /** A file of a session's conversation: its `path` under the store, which the handoff names, and `file`, where it is here. */
-export type SessionFile = { path: string; file: string } & ({ snapshot: "lines"; bytes: number } | { snapshot: "sqlite" });
+type SessionFile = { path: string; file: string } & ({ snapshot: "lines"; bytes: number } | { snapshot: "sqlite" });
 
 /** A session to hand off, the harness it runs in, and what named it: `--session`, or its harness's variable. */
 export interface FoundSession { harness: HarnessView; id: string; by: string; store: string; files: readonly [SessionFile, ...SessionFile[]] }
@@ -51,7 +51,10 @@ async function located(store: string, pattern: string, id: string): Promise<stri
     const last = i === tests.length - 1;
     const next: string[] = [];
     for (const folder of found) {
-      for (const entry of await readdir(join(store, folder), { withFileTypes: true }).catch(() => [])) {
+      for (const entry of await readdir(join(store, folder), { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === "ENOENT" || err.code === "ENOTDIR") return [];
+        throw err;
+      })) {
         if (test(entry.name) && (last ? entry.isFile() : entry.isDirectory())) next.push(folder === "" ? entry.name : `${folder}/${entry.name}`);
       }
     }
