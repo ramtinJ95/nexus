@@ -92,16 +92,18 @@ Object.assign(globalThis, {
 });
 const settled = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve)); };
 let loads = 0;
+const showNodes = new WeakMap();
 /** The graphs of a page opened on `node`. */
 async function open(node) {
   root = new Element("html", {}, [new Element("main"), frame(node)]);
-  await import(`./node-graphs.js?${loads++}`);
+  const { showNode } = await import(`./node-graphs.js?${loads++}`);
   await settled();
-  return document.getElementById("node-graphs");
+  const section = document.getElementById("node-graphs");
+  showNodes.set(section, showNode);
+  return section;
 }
 async function switchTo(section, node) {
-  section.dataset.node = node;
-  for (const o of observers) if (o.target === section) o.changed();
+  await showNodes.get(section)(node);
   await settled();
 }
 /** The lines the pylon CPU chart draws now, with their colours and dashes. */
@@ -127,4 +129,9 @@ test("a switch to a node whose metrics fail leaves none of the last node's lines
   const error = document.getElementById("graphs-error");
   assert.equal(error.hidden, false);
   assert.match(error.textContent, /gone's probe did not answer/);
+});
+
+test("node-graphs does not observe #node-graphs with a MutationObserver", async () => {
+  const section = await open("rj-firebat");
+  assert.equal(observers.some((o) => o.target === section), false);
 });

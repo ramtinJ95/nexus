@@ -1,11 +1,12 @@
 import { request } from "./request.js";
 import { pylonRoutes } from "../../contract/pylon.ts";
 import { chunk, el, present } from "./page.js";
+import { shortcutKey } from "./keybindings.js";
 import { bases } from "./checkout-text.js";
 import { kept, keptForTab, narrow, storageKeys } from "./contract.ts";
 import { badge, canRead, checkout, counts, factsNow, thread, unreadable } from "./checkout.js";
 import { changedFiles, isViewed, markViewed, readChanges } from "./changes-tree.js";
-import { activeTab, fileView, openFile, openTabs, tabShows } from "./tab-bar.js";
+import { activeTab, fileView, onFileTab, openFile, openTabs } from "./tab-bar.js";
 import { annotate, reviewBox } from "./review-notes.js";
 
 let diffLayout = kept.read(storageKeys.diffLayout) === "split" ? "split" : "unified";
@@ -23,9 +24,10 @@ let focusOnDraw = null;
  * a reload goes back to. The first draw of any file uses it up, so it never moves a diff the reader opened afterwards.
  */
 const placeKey = storageKeys.tabPlace(thread);
-let place = JSON.parse(keptForTab.read(placeKey) ?? "null");
+const savedPlace = keptForTab.readJson(placeKey, null);
+let place = typeof savedPlace === "object" && savedPlace !== null && typeof savedPlace.path === "string" ? savedPlace : null;
 addEventListener("pagehide", () => {
-  keptForTab.write(placeKey, typeof activeTab === "string" ? JSON.stringify({ path: activeTab, more: openDiff?.path === activeTab ? openDiff.more : 0, top: fileView.scrollTop }) : null);
+  keptForTab.writeJson(placeKey, typeof activeTab === "string" ? { path: activeTab, more: openDiff?.path === activeTab ? openDiff.more : 0, top: fileView.scrollTop } : null);
 });
 
 function layoutPicker() {
@@ -54,11 +56,10 @@ function redrawDiff() {
   void drawDiff(openDiff);
 }
 phone.addEventListener("change", redrawDiff);
-// The head script has painted the theme, so the picker's module loads after the page's own.
-void chunk(import("./theme.js")).then(({ onThemeChange, startThemes }) => {
-  startThemes();
-  onThemeChange(redrawDiff);
-});
+// The head script has painted the theme; redraw an open diff when the reader switches themes.
+if (fileView !== null) {
+  void chunk(import("./theme.js")).then(({ onThemeChange }) => onThemeChange(redrawDiff));
+}
 
 /** Draws the next stretch of the open diff's rows, keeping the reader's place in it. */
 async function loadMore() {
@@ -142,11 +143,11 @@ function stepFile(step) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "[" && event.key !== "]") return;
-  if (fileView === null || fileView.hidden || event.metaKey || event.ctrlKey || event.altKey || document.querySelector("dialog[open]") !== null) return;
-  if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]") !== null) return;
+  if (fileView === null || fileView.hidden) return;
+  const key = shortcutKey("stepFile", event);
+  if (key === null) return;
   event.preventDefault();
-  stepFile(event.key === "[" ? -1 : 1);
+  stepFile(key === "[" ? -1 : 1);
 });
 
 let diffRead = 0;
@@ -184,4 +185,5 @@ async function readDiff(path) {
     fileView.replaceChildren(head, el("p", { className: "error fv-note", textContent: err.message }));
   }
 }
-tabShows.file = readDiff;
+onFileTab(readDiff);
+if (typeof activeTab === "string") void readDiff(activeTab);

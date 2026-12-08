@@ -120,3 +120,99 @@ test("notices that arrive together stack as separate toasts, and dismissing one 
   t.mock.timers.tick(15_000);
   assert.equal(stacks[0].children.length, 0, "each toast's timeout removes it");
 });
+
+test("overlapping caughtUp calls keep at most one pending retry and cancel it when a read succeeds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  const pending = [];
+  let asked = 0;
+  globalThis.fetch = () => {
+    asked += 1;
+    return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+  };
+  const handed = [];
+  const first = caughtUp((c) => handed.push(c.id));
+  await settled();
+  pending.shift().reject(new Error("offline"));
+  await first;
+  assert.equal(asked, 1, "first call failed and scheduled a 1 s retry");
+
+  // Reconnect triggers a second call before the 1 s retry fires, replacing it.
+  t.mock.timers.tick(500);
+  const second = caughtUp((c) => handed.push(c.id));
+  await settled();
+  pending.shift().reject(new Error("still offline"));
+  await second;
+  assert.equal(asked, 2);
+
+  // At t=1000 ms (500 ms later), the first call's old retry must NOT fire.
+  t.mock.timers.tick(500);
+  await settled();
+  assert.equal(asked, 2, "the superseded retry was cancelled");
+
+  // At t=1500 ms (1000 ms after second), the one active retry fires; meanwhile a third call succeeds first.
+  t.mock.timers.tick(500);
+  await settled();
+  assert.equal(asked, 3);
+  const failingRetry = pending.shift();
+  const third = caughtUp((c) => handed.push(c.id));
+  await settled();
+  pending.shift().resolve({ ok: true, text: async () => JSON.stringify([{ ...change("ok", "warn"), id: 21 }]) });
+  await third;
+  failingRetry.reject(new Error("late failure"));
+  await settled();
+  assert.deepEqual(handed, [21]);
+
+  t.mock.timers.tick(60_000);
+  await settled();
+  assert.equal(asked, 4, "no retry runs after a successful read");
+});
+
+test("markHealthSeen is event-driven on visibility, focus, and page refresh with no polling interval", async () => {
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const refreshListeners = [];
+  let through = 5;
+  let isFocused = false;
+  const posts = [];
+  let refreshes = 0;
+  const stop = health.markHealthSeen({
+    focused: () => isFocused,
+    refresh: () => { refreshes += 1; },
+    onRefresh: (fn) => refreshListeners.push(fn),
+    request: async (_route, { body }) => { posts.push(body); },
+    AbortSignal: { timeout: () => ({}) },
+    document: {
+      querySelector: (s) => s === "[data-health-through]" ? { dataset: { healthThrough: String(through) } } : null,
+      addEventListener: (type, fn) => docListeners.set(type, [...docListeners.get(type) ?? [], fn]),
+      removeEventListener: (type, fn) => docListeners.set(type, (docListeners.get(type) ?? []).filter((f) => f !== fn)),
+    },
+    window: {
+      addEventListener: (type, fn) => winListeners.set(type, [...winListeners.get(type) ?? [], fn]),
+      removeEventListener: (type, fn) => winListeners.set(type, (winListeners.get(type) ?? []).filter((f) => f !== fn)),
+    },
+  });
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  await settled();
+  assert.deepEqual(posts, [], "nothing marked while unfocused");
+
+  isFocused = true;
+  for (const fn of winListeners.get("focus") ?? []) fn();
+  await settled();
+  assert.deepEqual(posts, [{ through: 5 }], "focus marks the shown problem seen");
+  assert.equal(refreshes, 1);
+
+  for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+  await settled();
+  assert.equal(posts.length, 1, "same problem is not marked twice");
+
+  through = 9;
+  for (const fn of refreshListeners) fn();
+  await settled();
+  assert.deepEqual(posts, [{ through: 5 }, { through: 9 }], "refresh showing a newer problem marks it seen");
+  stop();
+  assert.equal(readFileSync(new URL("./health.js", import.meta.url), "utf8").includes("setInterval"), false, "health.js uses no setInterval");
+  assert.equal(readFileSync(new URL("./client.js", import.meta.url), "utf8").includes("setInterval(markSeen"), false, "client.js runs markSeen event-driven, not on a 1 s interval");
+});
