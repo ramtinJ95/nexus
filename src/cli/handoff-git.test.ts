@@ -15,6 +15,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { acpBridge, checkoutDir, claudeProjects, helpersDir, home } from "../../images/pylon/nexus-contract.ts";
+import { secretsProfile } from "../guest-contract.ts";
 import { applyArgv, placesOf, seededBy, transcriptIn } from "../control/handoff.ts";
 import type { WorkerHandoff } from "../control/claude-worker.ts";
 import { codexProvider, harnesses, withBuiltIns } from "../protocol/harnesses.ts";
@@ -35,13 +36,13 @@ const transcript = Buffer.from(`${JSON.stringify({ type: "user", message: { role
 
 /**
  * Runs the seed script on this machine's pylon checkout, with `root` as the home of the user it runs as and as the
- * root of a handoff folder outside it, files of `bytes` each in the handoff's order, and `sent` on its stdin. Answers
- * its exit code and output.
+ * root of a handoff folder outside it, files of `bytes` each in the handoff's order, and `sent` on its stdin. The
+ * secrets profile a pylon VM writes is `nexus-secrets.sh` under `root`. Answers its exit code and output.
  */
 async function apply(root: string, handoff: WorkerHandoff, branch: string, bytes: readonly number[], sent: readonly Buffer[], known = withBuiltIns(), env: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; output: string }> {
   const files = placesOf(handoff, known).map((place, i) => ({ place, bytes: bytes[i]! }));
   const from = handoff.from.path.startsWith(`${home}/`) ? handoff.from.path : join(root, handoff.from.path);
-  const [file, ...args] = onThisMachine(applyArgv({ ...handoff, from: { ...handoff.from, path: from } }, branch, files, known), root).map((arg) => onDisk[arg] ?? arg);
+  const [file, ...args] = onThisMachine(applyArgv({ ...handoff, from: { ...handoff.from, path: from } }, branch, files, known), root).map((arg) => onDisk[arg] ?? arg.replaceAll(secretsProfile, join(root, "nexus-secrets.sh")));
   const child = spawn(file!, args, { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, HOME: root, ...env } });
   child.stdin.on("error", () => undefined);
   for (const chunk of sent) child.stdin.write(chunk);
@@ -344,16 +345,34 @@ test("an Antigravity seed runs the boot's login first, and a login that cannot w
   // The store, and so the conversation's folder, stays writable. Only the login's own temporary file is refused.
   await mkdir(store, { recursive: true });
   await writeFile(join(store, "antigravity-oauth-token.nexus-tmp"), "", { mode: 0o400 });
+  await writeFile(join(pylon.root, "nexus-secrets.sh"), "export NEXUS_ANTIGRAVITY_TOKEN='placeholder'\n");
   const db = Buffer.from("db");
   const handoff: WorkerHandoff = { ...claude, conversation: { harness: "antigravity", session: "a-1", files: [{ path: "conversations/a-1.db" }] }, session: "a-1" };
 
-  const seeded = await apply(pylon.root, handoff, state.branch, [db.length], [db, pack], withBuiltIns(), { NEXUS_ANTIGRAVITY_TOKEN: "placeholder" });
+  const seeded = await apply(pylon.root, handoff, state.branch, [db.length], [db, pack]);
   assert.equal(seeded.code, 1, seeded.output);
   assert.match(seeded.output, /nexus handoff: the agent's login failed before anything here changed, so it cannot be asked where the session started: [^]*PermissionError[^]*antigravity-oauth-token\.nexus-tmp/);
   assert.doesNotMatch(seeded.output, /session\/list|did not say which folder/, "it never asks the agent");
   assert.deepEqual(await stateOf(pylon.repo), before);
   assert.ok(!existsSync(join(store, "conversations")), "no file of the conversation is written");
   assert.ok(!existsSync(join(pylon.root, "work/acme")), "and the handoff folder is not linked");
+});
+
+test("a granted Antigravity seed, whose shell has no secret of its own, signs the agent in from the pylon's secrets profile and gets its folder", async (t) => {
+  assert.equal(process.env.NEXUS_ANTIGRAVITY_TOKEN, undefined, "a guest stream's shell reads no profile, so the seed starts without the token");
+  const { laptop, state, pack, handoff: claude } = await handedOff(t);
+  const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
+  await writeFile(join(pylon.root, "nexus-secrets.sh"), "export NEXUS_ANTIGRAVITY_TOKEN='placeholder'\n");
+  // Antigravity's own definition and login, with the stand-in as its agent, which lists sessions once agy's token file exists.
+  const { antigravity } = harnesses;
+  const known = withBuiltIns({ antigravity: { ...antigravity, worker: { driver: "acp", argv: [process.execPath, "fake-acp-agent.mjs"] }, conversation: { store: { path: ".fake-acp-agent" }, files: [{ path: "{id}.jsonl", snapshot: "lines" }], listsSignedIn: true } } });
+  const main = join(pylon.root, "laptop/main");
+  const conversation = Buffer.from(`${JSON.stringify({ cwd: main })}\n${JSON.stringify({ prompt: "remember lantern", reply: "ok", tools: [] })}\n`);
+  const handoff: WorkerHandoff = { ...claude, conversation: { harness: "antigravity", session: "a-1", files: [{ path: "a-1.jsonl" }] }, session: "a-1" };
+
+  const seeded = await apply(pylon.root, handoff, state.branch, [conversation.length], [conversation, pack], known, { NEXUS_FAKE_ACP_SIGNED_OUT: join(pylon.root, ".gemini/antigravity-cli/antigravity-oauth-token") });
+  assert.equal(seeded.code, 0, seeded.output);
+  assert.deepEqual(await readdir(main), [], "the agent, signed in, lists the folder the session started in, which is made");
 });
 
 /** A laptop's Pi session `id`, started in `cwd`, as Pi writes one: its header, a prompt and its reply. */

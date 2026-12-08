@@ -12,6 +12,12 @@ export const maxServiceLogLines = 500;
 /** The fork keeps at most this much of a guest exec's output, and reports `truncated` past it. */
 export const execOutputMaxBytes = 64 * 1024;
 
+/**
+ * Where a pylon VM's boot writes an export of each granted secret's placeholder, which login shells read. A guest
+ * stream's shell is no login shell, so a command it runs that needs a secret reads this file itself.
+ */
+export const secretsProfile = "/etc/profile.d/nexus-secrets.sh";
+
 /** What a boot hook exits with to fail the boot, after a last line that says why. Any other exit is logged and the boot goes on. */
 export const hookFailsBoot = 78;
 

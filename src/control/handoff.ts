@@ -7,6 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { acpBridge, checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
+import { secretsProfile } from "../guest-contract.ts";
 import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, type Handoff } from "../contract/handoff.ts";
 import { codexProvider, isHarness, signInGranted, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
 import { launchers } from "../probe/guest/launchers.ts";
@@ -140,12 +141,14 @@ function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions):
 
 /**
  * The login of a harness whose agent lists sessions only once signed in, the one its pylon's boot runs, which the seed
- * runs again before it changes anything, so a login that failed at boot fails the handoff with its own words. Nothing
- * for any other harness.
+ * runs again before it changes anything, so a login that failed at boot fails the handoff with its own words. The seed's
+ * shell is no login shell, so it first reads the granted secrets as the boot's login shell does. Nothing for any other
+ * harness.
  */
 function loginOf({ conversation }: WorkerHandoff, known: HarnessDefinitions): string {
   if (conversation === undefined || !isHarness(conversation.harness) || !Object.hasOwn(known, conversation.harness)) return "";
-  return known[conversation.harness]!.conversation?.listsSignedIn === true ? launchers[conversation.harness]?.login ?? "" : "";
+  const login = known[conversation.harness]!.conversation?.listsSignedIn === true ? launchers[conversation.harness]?.login : undefined;
+  return login === undefined ? "" : `[ ! -r ${secretsProfile} ] || . ${secretsProfile}; ${login}`;
 }
 
 /**
