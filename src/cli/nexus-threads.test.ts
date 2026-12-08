@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
-import { writeFile } from "node:fs/promises";
+import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { planningPrefix } from "../control/agent-protocol.ts";
@@ -27,6 +27,7 @@ import { threadsCommands } from "./commands/threads.ts";
 import { node, project, withHealth, setup, claudeWatched, timeless } from "../test-support/cli-kit.ts";
 import { localTime } from "./kit.ts";
 import { main } from "./main.ts";
+import { projectOf } from "./refs.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 
 test("a thread is named by a unique prefix of its ID, with or without th-, or by @last, and a full ID costs no lookup", async (t) => {
@@ -110,6 +111,15 @@ test("without --project, start takes the one project whose repository is the che
   assert.equal(oneCode, 0, oneErr.join(""));
   assert.equal(oneErr.join(""), "nexus: project ported, from this checkout's origin\n");
   assert.equal(JSON.parse(oneOut.join("")).project, "ported");
+
+  const locked = await tempDir("nexus-origin-eacces-", t);
+  await chmod(locked, 0o000);
+  try {
+    const api: Api = async () => assert.fail("should not call API when git spawn fails with EACCES");
+    await assert.rejects(projectOf(api, {}, "start", { stderr: sink([]), cwd: () => locked }), { code: "EACCES" });
+  } finally {
+    await chmod(locked, 0o700);
+  }
 });
 
 test("seen and --unread share the API marker without waking an archived thread", async (t) => {

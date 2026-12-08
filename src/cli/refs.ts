@@ -85,8 +85,10 @@ export function repoKey(url: string): string | null {
 async function origin(cwd?: string): Promise<string | null> {
   try {
     return (await promisify(execFile)("git", ["remote", "get-url", "origin"], { encoding: "utf8", ...cwd === undefined ? {} : { cwd } })).stdout.trim();
-  } catch {
-    return null;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (typeof code === "number" || code === "ENOENT") return null;
+    throw err;
   }
 }
 

@@ -51,7 +51,10 @@ async function located(store: string, pattern: string, id: string): Promise<stri
     const last = i === tests.length - 1;
     const next: string[] = [];
     for (const folder of found) {
-      for (const entry of await readdir(join(store, folder), { withFileTypes: true }).catch(() => [])) {
+      for (const entry of await readdir(join(store, folder), { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === "ENOENT" || err.code === "ENOTDIR") return [];
+        throw err;
+      })) {
         if (test(entry.name) && (last ? entry.isFile() : entry.isDirectory())) next.push(folder === "" ? entry.name : `${folder}/${entry.name}`);
       }
     }

@@ -7,7 +7,7 @@
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -28,6 +28,7 @@ import { filesOf, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheck
 import { tempDir, until } from "../test-support/kit.ts";
 import { bootingProbe } from "../test-support/loop-kit.ts";
 import { polled } from "../test-support/service-kit.ts";
+import { checkoutOf } from "./handoff-git.ts";
 import { carried, sessionOf } from "./handoff-session.ts";
 import { main } from "./main.ts";
 import { UsageError } from "./transport.ts";
@@ -498,4 +499,24 @@ test("handoff reads the checkout from injected io.cwd instead of process.cwd", a
   assert.equal(code, 64);
   assert.equal(out.join(""), "");
   assert.match(err.join(""), new RegExp(`${outside.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} is not in a git checkout`));
+});
+
+test("checkoutOf surfaces spawn errors such as ENOENT instead of reporting not a git checkout", async (t) => {
+  const dir = await tempDir("nexus-handoff-missing-", t);
+  await assert.rejects(checkoutOf(join(dir, "does-not-exist")), { code: "ENOENT" });
+});
+
+test("sessionOf surfaces unreadable store folders instead of reporting no session file", async (t) => {
+  const store = await tempDir("nexus-notes-eacces-", t);
+  const locked = join(store, "log");
+  await mkdir(locked, { recursive: true });
+  await chmod(locked, 0o000);
+  try {
+    await assert.rejects(sessionOf({ HOME: "/nowhere", NOTES_SESSION: "n-1", NOTES_HOME: store }, known, { harness: undefined, session: undefined }), { code: "EACCES" });
+  } finally {
+    await chmod(locked, 0o700);
+  }
+  const fileAsDir = await tempDir("nexus-notes-enotdir-", t);
+  await writeFile(join(fileAsDir, "log"), "not a directory\n");
+  await assert.rejects(sessionOf({ HOME: "/nowhere", NOTES_SESSION: "n-1", NOTES_HOME: fileAsDir }, known, { harness: undefined, session: undefined }), UsageError);
 });
