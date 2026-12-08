@@ -460,7 +460,10 @@ test("a start whose process exits at once is starting until its timeout fails it
 	const services = new GuestServices(vmGuest(guest.vm), root, configPath, "/workspace/repo", "agent", {});
 	t.after(() => services.close());
 	await services.initialize();
+	t.mock.timers.enable({ apis: ["Date"] });
 	assert.deepEqual((await services.operate("ensure")).map((f) => f.state), ["starting"]);
+	assert.equal((await services.operate("status"))[0]!.state, "starting");
+	t.mock.timers.tick(500);
 	await until(services, "web", "failed");
 	await services.operate("stop", "web");
 	assert.equal((await services.operate("status"))[0]!.state, "stopped");
