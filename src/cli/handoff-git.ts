@@ -29,7 +29,10 @@ const unfinished: readonly (readonly [file: string, what: string, abort: string]
 async function git(cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<string> {
   return (await run("git", args, { cwd, maxBuffer: 64 << 20, ...env === undefined ? {} : { env } })).stdout.trim();
 }
-const gitOr = <T>(cwd: string, args: readonly string[], otherwise: T) => git(cwd, args).catch(() => otherwise);
+const gitOr = <T>(cwd: string, args: readonly string[], otherwise: T) => git(cwd, args).catch((err: unknown) => {
+  if (typeof (err as { code?: unknown }).code === "number") return otherwise;
+  throw err;
+});
 
 /**
  * The checkout `cwd` is in, refused with what to do about it when a handoff cannot carry it: not a checkout, an

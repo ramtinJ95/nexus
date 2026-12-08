@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { findText, narrow as narrowQuery } from "./contract.ts";
+
+const goneChunk = `data:text/javascript,${encodeURIComponent('throw new TypeError("Failed to fetch dynamically imported module");')}`;
+let failSwitcher = false;
+registerHooks({
+  resolve: (specifier, context, next) => specifier === "./switcher.js" && failSwitcher ? { url: goneChunk, shortCircuit: true } : next(specifier, context),
+});
 
 /** An element with what find.js and switcher.js read of one, and the selectors they use. */
 class El {
@@ -10,7 +17,7 @@ class El {
     this.children = [];
     this.append(...children);
   }
-  append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
+  append(...children) { for (const child of children) { if (typeof child === "object" && child !== null) child.parentElement = this; this.children.push(child); } }
   replaceChildren(...children) { this.children = []; this.append(...children); }
   *all() { for (const child of this.children) { yield child; yield* child.all(); } }
   matches(step) {
@@ -245,4 +252,39 @@ test("on a Mac, ⌘K opens the switcher and Ctrl+K is left to the text field, wh
     assert.equal(switcher.open, true, "⌘K opens it");
     switcher.close();
   } finally { navigator.platform = "Linux x86_64"; }
+});
+
+test("the switcher orders threads by lastActive including lastReplyAt, matching the flight deck", async () => {
+  switcher.open = false;
+  const p = page();
+  const find = await load(p);
+  find.listRows([
+    { id: "th-older000001", title: "Older created, newest reply", project: "acme", createdAt: 1, lastAgentActivityAt: 2, lastHumanActivityAt: 3, lastReplyAt: 100, pullRequestNumbers: [] },
+    { id: "th-newer000001", title: "Newer created, no reply", project: "acme", createdAt: 50, lastAgentActivityAt: 50, lastHumanActivityAt: 50, lastReplyAt: null, pullRequestNumbers: [] },
+  ]);
+  const opened = new Promise((resolve) => { switcher.opened = resolve; });
+  p.doc.fire("keydown", { key: "k", ctrlKey: true, target: p.doc });
+  await opened;
+  assert.deepEqual(switcherList.children.map((li) => li.children[0].textContent), [
+    "Older created, newest reply",
+    "Newer created, no reply",
+  ]);
+  switcher.close();
+});
+
+test("Ctrl/⌘K offers a reload when the switcher chunk fails to load after a deploy", async () => {
+  switcher.open = false;
+  const p = page();
+  const refreshState = new El("p", { id: "refresh-state" });
+  p.doc.append(refreshState);
+  failSwitcher = true;
+  try {
+    await load(p);
+    assert.equal(p.doc.fire("keydown", { key: "k", ctrlKey: true, target: p.doc }).defaultPrevented, true);
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+    const text = refreshState.children.map((c) => typeof c === "string" ? c : c.textContent).join("");
+    assert.equal(text, "Dashboard updated — Reload");
+  } finally {
+    failSwitcher = false;
+  }
 });

@@ -9,8 +9,8 @@ import { leaveOuts, type LeaveOut } from "../setup-rules.ts";
 
 const withAnki: readonly LeaveOut[] = [...leaveOuts, { kind: "skill", name: "anki-cards", why: "Mac-only" }];
 
-/** Every token file of Claude Code and Codex, mode 000, so a read of one fails, besides the call it records. */
-const credentials = [".claude/.credentials.json", ".codex/auth.json", ".codex/.credentials.json", ".claude.json"];
+/** Every token file of Claude Code, Codex and Antigravity, mode 000, so a read of one fails, besides the call it records. */
+const credentials = [".claude/.credentials.json", ".codex/auth.json", ".codex/.credentials.json", ".claude.json", ".gemini/antigravity-cli/antigravity-oauth-token"];
 
 async function engineerHome(t: import("node:test").TestContext) {
   const home = await realpath(await tempDir("nexus-setup-home-", t));
@@ -362,4 +362,33 @@ test("a Stow-managed skill directory whose SKILL.md and sibling files are symlin
   assert.equal(packed.leftOut.length, 1);
   assert.equal(packed.leftOut[0]!.path, "escaped.md");
   assert.match(packed.leftOut[0]!.why, /outside the folder/);
+});
+
+test("antigravity-oauth-token is never read, and a symlink named for or pointing through it is refused in setup and bundle captures", async (t) => {
+  const h = await pluginHome(t);
+  await h.put(".gemini/antigravity-cli/cache/onboarding.json", '{"done": true}\n');
+  const clean = await readSetup(h.home, h.io);
+  assert.equal(clean.kind, "read", JSON.stringify(clean));
+  if (clean.kind !== "read") return;
+  assert.ok(clean.files.some((f) => f.path === ".gemini/antigravity-cli/cache/onboarding.json"));
+  assert.ok(!h.calls.some((call) => call.includes("antigravity-oauth-token")), "antigravity-oauth-token is not touched");
+
+  // A symlink named antigravity-oauth-token pointing outside ~/.gemini would otherwise bypass the agent-dir check.
+  const elsewhere = join(h.home, ".local/share/antigravity/login.json");
+  await h.put(".local/share/antigravity/login.json", '{"access_token": "made-up"}\n');
+  await chmod(elsewhere, 0o000);
+  await rm(join(h.home, ".gemini/antigravity-cli/antigravity-oauth-token"));
+  await symlink(elsewhere, join(h.home, ".gemini/antigravity-cli/antigravity-oauth-token"));
+  await symlink(join(h.home, ".gemini/antigravity-cli/antigravity-oauth-token"), join(h.home, ".claude/rules/agy-leak.md"));
+  const refusedSetup = await readSetup(h.home, h.io);
+  assert.deepEqual(refusedSetup, { kind: "refused", problems: [
+    `~/.claude/rules/agy-leak.md is a link through ${join(h.home, ".gemini/antigravity-cli/antigravity-oauth-token")}, a credentials file, which nexus setup sync never reads`,
+  ] });
+  assert.ok(!h.calls.some((call) => call.startsWith("read ") && /antigravity-oauth-token|login\.json/.test(call)), "neither target was opened by readSetup");
+
+  await symlink(join(h.home, ".gemini/antigravity-cli/antigravity-oauth-token"), join(h.home, pluginDir, "agy-token.json"));
+  const refusedBundle = await readBundle(h.home, new Set(), leaveOuts, h.io);
+  assert.equal(refusedBundle.kind, "refused");
+  assert.match(refusedBundle.kind === "refused" ? refusedBundle.problems.join("\n") : "", /agy-token\.json is a link through .*antigravity-oauth-token, a credentials file/);
+  assert.ok(!h.calls.some((call) => call.startsWith("read ") && /antigravity-oauth-token|login\.json/.test(call)), "neither target was opened by readBundle");
 });

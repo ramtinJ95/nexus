@@ -15,7 +15,7 @@ export function apiOver({ fetch } = globalThis) {
     return reply;
   };
 }
-export const api = apiOver();
+export const api = apiOver({ fetch: (...args) => globalThis.fetch(...args) });
 
 /**
  * Calls one of the contract's routes over `api`, with its path's parameters, its query and its body. A call given no

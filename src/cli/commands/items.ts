@@ -44,7 +44,7 @@ export const itemsCommands: Readonly<Record<string, Command>> = {
     args: [0, 0],
     options: briefOptions,
     async run(api, _, v, _follow, local) {
-      const i = await request(api, itemRoutes.add, { body: await briefOf(v, await projectOf(api, v, "item add"), itemRules, local.io.stdin, true) });
+      const i = await request(api, itemRoutes.add, { body: await briefOf(v, await projectOf(api, v, "item add", local.io), itemRules, local.io.stdin, true) });
       return { json: i, text: `Added ${i.id} to ${i.project}: ${i.title}. It is ${i.phase.kind}: ${i.phase.why}.` };
     },
   },

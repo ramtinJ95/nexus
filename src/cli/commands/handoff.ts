@@ -73,7 +73,7 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
       if (agent !== undefined && (v.harness !== undefined || v.session !== undefined)) throw new UsageError("--agent moves this checkout alone to a new worker and leaves the conversation behind, so it takes neither --harness nor --session");
       if (agent !== undefined && v.message === undefined && v["message-file"] === undefined) throw new UsageError(`--agent ${agent} starts a new worker with no conversation to continue, so it needs --message M or --message-file PATH, what the worker is asked first`);
       const note = noteTo(io.stderr);
-      const cwd = process.cwd();
+      const cwd = (io.cwd ?? process.cwd)();
       // Every refusal this machine can make comes before the thread is started, and reads nothing from stdin.
       const checkout = await checkoutOf(cwd);
       const known = await request(api, configRoutes.harnesses, {});
@@ -83,7 +83,7 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
       if (worker === undefined) throw new UsageError(`${workerId} cannot be a thread's worker. A worker runs ${known.filter((h) => h.worker).map((h) => h.id).join(", ")}`);
       const { label } = worker;
       const what = session === null ? "the checkout" : "the checkout and the conversation";
-      const project = await projectOf(api, v, "handoff").catch((err: unknown) => {
+      const project = await projectOf(api, v, "handoff", io).catch((err: unknown) => {
         if (!(err instanceof UsageError) || !err.message.includes("no project has")) throw err;
         throw new UsageError(`${err.message}. A handoff goes to a project of this repository: \`nexus project add <id> <repo-url>\` adds one, and \`nexus projects\` lists them`);
       });

@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { threadRoutes } from "../contract/threads.ts";
 import { projectRoutes } from "../contract/projects.ts";
 import { CliError, UsageError } from "./transport.ts";
-import { request, str, type Api, type Values } from "./kit.ts";
+import { request, str, type Api, type Io, type Values } from "./kit.ts";
 
 const fullThreadId = /^th-[0-9a-f]{12}$/;
 const lastThread = "@last";
@@ -60,7 +60,7 @@ const defaultPorts: Readonly<Record<string, string>> = { https: "443", http: "80
  * stays unless it is its scheme's default, since another port may be another server, and the path keeps its case,
  * as a server may.
  */
-export function repoKey(url: string): string | null {
+function repoKey(url: string): string | null {
   const given = url.trim();
   let host: string, port = "", path: string;
   if (given.includes("://")) {
@@ -82,25 +82,27 @@ export function repoKey(url: string): string | null {
   return host === "" || repo === "" ? null : `${host.toLowerCase()}${port}/${repo}`;
 }
 
-async function origin(): Promise<string | null> {
+async function origin(cwd?: string): Promise<string | null> {
   try {
-    return (await promisify(execFile)("git", ["remote", "get-url", "origin"])).stdout.trim();
-  } catch {
-    return null;
+    return (await promisify(execFile)("git", ["remote", "get-url", "origin"], { encoding: "utf8", ...cwd === undefined ? {} : { cwd } })).stdout.trim();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (typeof code === "number" || code === "ENOENT") return null;
+    throw err;
   }
 }
 
 /** Without --project, the one project whose repository is this checkout's `origin`, which it names on stderr. */
-export async function projectOf(api: Api, v: Values, verb: string): Promise<string> {
+export async function projectOf(api: Api, v: Values, verb: string, io: Pick<Io, "stderr" | "cwd">): Promise<string> {
   const given = str(v, "project");
   if (given !== undefined) return given;
-  const remote = await origin();
+  const remote = await origin(io.cwd?.());
   const key = remote === null ? null : repoKey(remote);
   if (key === null) throw new UsageError(`${verb} needs --project`);
   const matching = (await request(api, projectRoutes.list, {})).filter((p) => p.repoUrl !== null && repoKey(p.repoUrl) === key).map((p) => p.id);
   if (matching.length !== 1) {
     throw new UsageError(`${verb} needs --project, since ${matching.length === 0 ? "no project has" : `projects ${matching.join(", ")} all have`} this checkout's origin, ${remote}`);
   }
-  process.stderr.write(`nexus: project ${matching[0]}, from this checkout's origin\n`);
+  io.stderr.write(`nexus: project ${matching[0]}, from this checkout's origin\n`);
   return matching[0]!;
 }
