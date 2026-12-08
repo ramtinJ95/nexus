@@ -121,7 +121,8 @@ async function load(hash) {
   });
   const tabs = await import("./tab-bar.js");
   await import("./file-view.js");
-  tabs.tabShows.terminal = async () => {};
+  let terminalShown = 0;
+  tabs.onTerminalTab(async () => { terminalShown += 1; });
   tabs.renderTabs();
   tabs.followHash();
   const click = (target) => { for (const listener of documentListeners.get("click") ?? []) listener({ target }); };
@@ -129,6 +130,7 @@ async function load(hash) {
   const fileView = ids.get("file-view");
   page = {
     tabs, ids, main, fileView, step, press,
+    terminalShown: () => terminalShown,
     checkout: (await import("./checkout.js")).checkout,
     readChanges: (await import("./changes-tree.js")).readChanges,
     click: (key) => click(tabsBar.querySelector(`[data-tab="${key}"]`)),
@@ -273,4 +275,18 @@ test("corrupt tab or place JSON in sessionStorage falls back cleanly on load", a
   const loaded = await load("");
   assert.deepEqual(loaded.tabs.openTabs, []);
   assert.equal(loaded.view(), "convo");
+});
+
+test("onTerminalTab and onTabChange fire via explicit listener registration without shared mutable tabShows", async () => {
+  session.clear();
+  const loaded = await load("");
+  assert.equal("tabShows" in loaded.tabs, false);
+  const seenTabs = [];
+  const off = loaded.tabs.onTabChange((tab) => seenTabs.push(tab));
+  loaded.click("term");
+  assert.equal(loaded.terminalShown(), 1);
+  assert.deepEqual(seenTabs, [loaded.tabs.terminalTab]);
+  off();
+  loaded.click("convo");
+  assert.deepEqual(seenTabs, [loaded.tabs.terminalTab]);
 });

@@ -6,7 +6,7 @@ import { bases } from "./checkout-text.js";
 import { kept, keptForTab, narrow, storageKeys } from "./contract.ts";
 import { badge, canRead, checkout, counts, factsNow, thread, unreadable } from "./checkout.js";
 import { changedFiles, isViewed, markViewed, readChanges } from "./changes-tree.js";
-import { activeTab, fileView, openFile, openTabs, tabShows } from "./tab-bar.js";
+import { activeTab, fileView, onFileTab, openFile, openTabs } from "./tab-bar.js";
 import { annotate, reviewBox } from "./review-notes.js";
 
 let diffLayout = kept.read(storageKeys.diffLayout) === "split" ? "split" : "unified";
@@ -186,4 +186,4 @@ async function readDiff(path) {
     fileView.replaceChildren(head, el("p", { className: "error fv-note", textContent: err.message }));
   }
 }
-tabShows.file = readDiff;
+onFileTab(readDiff);

@@ -273,8 +273,12 @@ for (const b of buttons) {
 }
 pick();
 void load();
-// The Cluster page's switch to another node names it here, and the graphs draw it in the same range and lines.
-new MutationObserver(() => void load()).observe(section, { attributeFilter: ["data-node"] });
+
+/** Loads the graphs for `node`, keeping the picked range and hidden lines. */
+export function showNode(node) {
+  section.dataset.node = node;
+  return load();
+}
 
 afterSwap(() => {
   const sample = document.querySelector("#node-health [data-sample]")?.dataset.sample;
