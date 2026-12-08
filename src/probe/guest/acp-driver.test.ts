@@ -480,3 +480,47 @@ test("a cancelled command that finishes during the next turn writes nothing into
   await sleep(200);
   assert.deepEqual(p.events.map((e) => e.kind), ["session.turn-started", "session.turn-ended", "session.turn-started", "session.turn-ended"]);
 });
+
+test("a prompt in flight past the heartbeat interval reports session.heartbeat while the agent sends updates", linuxOnly, async (t) => {
+  const p = await pylon(t, { NEXUS_ACP_HEARTBEAT_MS: "100" });
+  await p.driver.send(p.guest, { session: p.session, text: edit });
+  await until("the turn ends", () => p.turns() === 1);
+  await until("the turn end reaches the host", () => p.events.some((e) => e.kind === "session.turn-ended"));
+  assert.equal(p.events[0]?.kind, "session.turn-started");
+  assert.equal(p.events[0]?.session, p.session);
+  assert.equal(p.events.at(-1)?.kind, "session.turn-ended");
+  assert.equal(p.events.at(-1)?.session, p.session);
+  const middle = p.events.slice(1, -1);
+  assert.ok(middle.length >= 1, `expected at least one heartbeat between turn start and end, got ${JSON.stringify(p.events)}`);
+  assert.ok(middle.every((e) => e.kind === "session.heartbeat" && e.session === p.session), JSON.stringify(middle));
+});
+
+test("a prompt in flight with a silent agent reports no session.heartbeat", linuxOnly, async (t) => {
+  const p = await pylon(t, { NEXUS_ACP_HEARTBEAT_MS: "50" });
+  const silentAgent = `
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+if (process.env.NEXUS_FAKE_ACP_TRACE) appendFileSync(process.env.NEXUS_FAKE_ACP_TRACE, JSON.stringify({ pid: process.pid }) + "\\n");
+const out = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+let inflight = null;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (method === "initialize") return out({ id, result: { protocolVersion: 1 } });
+  if (method === "session/new") return out({ id, result: { sessionId: "silent-1", models: { availableModels: [{ modelId: "m" }] } } });
+  if (method === "session/prompt") { inflight = id; return; }
+  if (method === "session/cancel") { if (inflight !== null) { out({ id: inflight, result: { stopReason: "cancelled" } }); inflight = null; } return; }
+  out({ id, error: { code: -32601, message: "Method not found" } });
+});
+`;
+  const script = join(dirname(dirname(dirname(p.log))), "silent-agent.mjs");
+  await writeFile(script, silentAgent);
+  const driver = acpDriver([process.execPath, script], { bridge, workers: dirname(p.log) as `/${string}` });
+  await driver.send(p.guest, { session: p.session, text: "hang" });
+  await until("the turn start reaches the host", () => p.events.some((e) => e.kind === "session.turn-started"));
+  assert.equal(await driver.interrupt(p.guest, p.session), "interrupted");
+  await until("the turn end reaches the host", () => p.events.some((e) => e.kind === "session.turn-ended"));
+  assert.deepEqual(p.events.map(({ kind, session }) => ({ kind, session })), [
+    { kind: "session.turn-started", session: p.session },
+    { kind: "session.turn-ended", session: p.session },
+  ]);
+});
