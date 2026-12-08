@@ -65,7 +65,7 @@ async function recordedHarness(t: Parameters<typeof testApi>[0] & { after(fn: ()
   const moved = (list: readonly unknown[]) => list.map((m) => ({ ...(m as object), baseUrl }));
   models.setProvider({ ...real, baseUrl, getModels: () => moved(real.getModels()) as never, ...(real.getAllModels ? { getAllModels: () => moved(real.getAllModels!()) as never } : {}) });
   const modelId = (await models.getAvailable("openai"))[0]!.id;
-  const open = async (more: Partial<Pick<HarnessHostOptions, "threads" | "judgmentsOnly">> = {}) => {
+  const open = async (more: Partial<Pick<HarnessHostOptions, "threads" | "judgmentsOnly" | "storagePath">> = {}) => {
     const opened = await openHarnessHost({
       storagePath: join(scratch, "harness.sqlite"), models, model: { provider: "openai", modelId }, tailscaled: join(scratch, "none.sock"),
       locator: { awaitRunning: () => Promise.reject(new Error("no pylon in this test")) },
@@ -74,7 +74,18 @@ async function recordedHarness(t: Parameters<typeof testApi>[0] & { after(fn: ()
     t.after(() => opened.close().catch(() => {}));
     return opened;
   };
-  return { host: await open(), open, arrived, control };
+  const host = await open();
+  let flushes = 0;
+  /** Sends a judgment through the same harness and upstream so any earlier request would have arrived too. */
+  const flush = async (h?: HarnessHost) => {
+    const owned = h === undefined ? await open({ storagePath: join(scratch, `flush-${flushes}.sqlite`) }) : h;
+    const before = arrived.filter((who) => who === "flush").length;
+    const id = await owned.startJudgment();
+    await owned.sendJudgment(id, "flush-says-hello", `flush:${++flushes}`);
+    await until(() => arrived.filter((who) => who === "flush").length > before);
+    if (h === undefined) await owned.close();
+  };
+  return { host, open, arrived, control, flush };
 }
 
 /** The API as main.ts wires it for `people`, over `host`, with project acme and a current image. */
@@ -96,7 +107,7 @@ test("a solo install's Nexus agent thread sends its model request from the contr
 });
 
 test("on a shared install two people's thread starts make no model request from the control plane", async (t) => {
-  const { host, arrived } = await recordedHarness(t);
+  const { host, arrived, flush } = await recordedHarness(t);
   const s = await install(t, host, shared);
   const refusals: { who: string; what: string; status: number; code: string | undefined; message: string }[] = [];
   for (const [who, as] of [["alice", tailnet.alice], ["bob", tailnet.bob]] as const) {
@@ -124,9 +135,9 @@ test("on a shared install two people's thread starts make no model request from 
   assert.deepEqual(s.registry.threads.storedThreads().map((th) => [th.owner, th.conversationId]), [[alice, null], [bob, null]], "only the two Claude workers started");
   assert.deepEqual(s.registry.queue.queuedThreads(), [], "no Nexus agent thread was queued");
   assert.deepEqual(s.registry.pipeline.items(), [], "no Nexus agent item was added");
-  // The harness's own requests leave within milliseconds of a send, as the solo test shows.
-  await new Promise((r) => setTimeout(r, 1_000));
-  assert.deepEqual(arrived, [], "no model request left the control plane");
+  await flush(host);
+  await host.close();
+  assert.deepEqual(arrived.filter((who) => who !== "flush"), [], "no model request left the control plane");
 });
 
 test("a shared install's harness refuses each turn of a thread's conversation and still runs a failure judgment", async (t) => {
@@ -144,7 +155,7 @@ test("a shared install's harness refuses each turn of a thread's conversation an
 });
 
 test("a shared install's harness does not open while a thread's turn from before is unfinished, so nothing resumes it", async (t) => {
-  const { host, open, arrived, control } = await recordedHarness(t);
+  const { host, open, arrived, control, flush } = await recordedHarness(t);
   const conversationId = await host.startThread({ threadId: "th-alice", pylonId: "pylon-th-alice" as PylonId });
   control.hold = true;
   await host.send("th-alice", "alice-says-hello", "m-alice", "followUp");
@@ -153,11 +164,12 @@ test("a shared install's harness does not open while a thread's turn from before
   control.hold = false;
   const threads = [{ threadId: "th-alice", conversationId, agentTurnRunning: true }];
   await assert.rejects(open({ threads, judgmentsOnly: true }), { message: /^the harness holds unfinished work of th-alice, which a shared install would resume on its one model login\. Start the control plane once without people/ });
-  await new Promise((r) => setTimeout(r, 1_000));
-  assert.deepEqual(arrived, ["alice"], "the shared open resumed nothing");
-  await open({ threads });
-  await until(() => arrived.length > 1);
-  assert.deepEqual(arrived, ["alice", "alice"], "a solo open resumes the same turn, which the shared one held back");
+  await flush();
+  assert.deepEqual(arrived.filter((who) => who !== "flush"), ["alice"], "the shared open resumed nothing");
+  const solo = await open({ threads });
+  await until(() => arrived.filter((who) => who !== "flush").length > 1);
+  await solo.close();
+  assert.deepEqual(arrived.filter((who) => who !== "flush"), ["alice", "alice"], "a solo open resumes the same turn, which the shared one held back");
 });
 
 test("a shared install's harness opens over an unfinished failure judgment and resumes it", async (t) => {
@@ -197,7 +209,7 @@ test("a shared pylon booted before mp-16 with the harness's ChatGPT grant loses 
 });
 
 test("a review alice starts on a shared install runs one reviewer thread she owns, on her Claude login, and makes no model request from the control plane", async (t) => {
-  const { host, arrived } = await recordedHarness(t);
+  const { host, arrived, flush } = await recordedHarness(t);
   const s = await install(t, host, shared);
   s.as(answer(tailnet.alice));
   const started = await s.call("POST", "/v1/threads", { project: "acme", claude: "alice-says-hello" });
@@ -226,6 +238,7 @@ test("a review alice starts on a shared install runs one reviewer thread she own
   assert.equal(review.second, undefined, "no second reviewer");
   assert.deepEqual(s.pylonSecrets.filter(([pylon, name]) => pylon === reviewer!.pylonId && name === ownerGrants.claude.name).map(([, , value]) => value), [`sk-ant-oat01-${alice}-made-up`], "its pylon was handed alice's Claude login");
   assert.deepEqual(delivered, [], "its first request is its first prompt");
-  await new Promise((r) => setTimeout(r, 1_000));
-  assert.deepEqual(arrived, [], "no model request left the control plane");
+  await flush(host);
+  await host.close();
+  assert.deepEqual(arrived.filter((who) => who !== "flush"), [], "no model request left the control plane");
 });

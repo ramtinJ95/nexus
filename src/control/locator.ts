@@ -48,11 +48,13 @@ export function registryLocator<P>(options: {
   probes: ReadonlyMap<NodeName, P>;
   woken: () => Promise<void>;
   waitMs: number;
+  now?: () => number;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }): PylonLocator<P> {
-  const { registry, probes, woken, waitMs } = options;
+  const { registry, probes, woken, waitMs, now = Date.now, sleep = (ms, signal) => delay(ms, undefined, { signal }) } = options;
   return {
     async awaitRunning(pylonId) {
-      const deadline = Date.now() + waitMs;
+      const deadline = now() + waitMs;
       for (;;) {
         const pylon = registry.threads.pylon(pylonId);
         if (pylon === undefined) throw new Error(`the registry has no pylon ${pylonId}`);
@@ -62,10 +64,10 @@ export function registryLocator<P>(options: {
         if (node !== null && client !== undefined) {
           return { address: { node: node.name, host: node.tailnetHost, port: probePort, nodeId: node.tailnetNodeId }, client };
         }
-        const left = deadline - Date.now();
+        const left = deadline - now();
         if (left <= 0) throw new Error(`${pylonId} on ${pylon.node} was not running by ${new Date(deadline).toISOString()}`);
         const timeout = new AbortController();
-        await Promise.race([woken(), delay(left, undefined, { signal: timeout.signal })]);
+        await Promise.race([woken(), sleep(left, timeout.signal)]);
         timeout.abort();
       }
     },

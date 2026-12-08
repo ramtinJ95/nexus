@@ -369,11 +369,12 @@ export async function settled(
 	read: () => Promise<Inspection | null>,
 	states: readonly Inspection["status"]["state"][],
 	signal: AbortSignal,
+	sleep: (ms: number, signal: AbortSignal) => Promise<void> = (ms, signal) => delay(ms, undefined, { signal }),
 ): Promise<Inspection | null> {
 	for (let poll = 0; ; poll++) {
 		signal.throwIfAborted();
 		const found = await read();
 		if (found === null || !states.includes(found.status.state)) return found;
-		await delay(settlePollMs[Math.min(poll, settlePollMs.length - 1)]!, undefined, { signal });
+		await sleep(settlePollMs[Math.min(poll, settlePollMs.length - 1)]!, signal);
 	}
 }

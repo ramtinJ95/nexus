@@ -22,9 +22,10 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
 import { promisify } from "node:util";
@@ -64,6 +65,8 @@ const cli = new URL("../../../images/pylon/nexus", import.meta.url).pathname;
 
 interface SliceFixture {
   backend: VmBackend;
+  /** Picks a new host bridge port and returns the backend configured for it, if this fixture binds a fixed port. */
+  rebindBridgePort?: (port: number) => VmBackend;
   image: ImageId;
   /** Puts this checkout's CLI and the given pylon.json into the running pylon, whatever its image has. */
   installCli(pylonJson: string): Promise<void>;
@@ -105,14 +108,24 @@ interface SliceFixture {
   cleanUp(): Promise<void>;
 }
 
-function dockerFixture(): SliceFixture {
+/** An ephemeral port on `host` the OS just assigned. Still racy until bound, so `before` retries `startTestProbe` on EADDRINUSE. */
+async function freePortOn(host: string): Promise<number> {
+  const server = createServer().listen(0, host);
+  await once(server, "listening");
+  const { port } = server.address() as { port: number };
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+const freeBridgePort = () => freePortOn(process.platform === "darwin" ? "127.0.0.1" : "0.0.0.0");
+
+function dockerFixture(initialBridgePort: number): SliceFixture {
   // What the test's image builds on. Node, for the in-pylon CLI.
   const baseImage = "node:24-bookworm-slim";
   const labels = { "nexus.test": `slice-${run}` };
   const testLabel = `nexus.test=slice-${run}`;
   const tag = `nexus-slice-test:${run}`;
-  // Fixed for the run, because each container's NEXUS_API names it and the probe restarts.
-  const bridgePort = 20_000 + Math.floor(Math.random() * 10_000);
+  // Fixed for the run once bound, because each container's NEXUS_API names it and the probe restarts.
+  let bridgePort = initialBridgePort;
   const containers = async () => (await docker(["ps", "-a", "-q", ...labelFilters({ [label.pylon]: pylonId, ...labels })])).split("\n").filter(Boolean);
   const checkpointImage = async (checkpoint: string) => docker(["images", "-q", ...labelFilters({ [label.pylon]: pylonId, [label.checkpoint]: checkpoint, ...labels })]);
   const image: ImageId = "img-slicetest0000";
@@ -123,8 +136,13 @@ function dockerFixture(): SliceFixture {
     const { stdout, stderr } = await execFileAsync("docker", ["logs", pylonId]);
     return stdout + stderr;
   };
+  const makeBackend = () => createDockerBackend({ images: { [image]: tag }, labels, hostBridgePort: bridgePort, previewHost: nodeHost });
   return {
-    backend: createDockerBackend({ images: { [image]: tag }, labels, hostBridgePort: bridgePort, previewHost: nodeHost }),
+    backend: makeBackend(),
+    rebindBridgePort(port) {
+      bridgePort = port;
+      return makeBackend();
+    },
     image,
     async installCli(pylonJson) {
       await docker(["cp", cli, `${pylonId}:/usr/local/bin/nexus`]);
@@ -402,8 +420,8 @@ function pylonVmFixture(): SliceFixture {
   };
 }
 
-const fixture = process.env["NEXUS_SLICE_BACKEND"] === "pylon-vm" ? pylonVmFixture() : dockerFixture();
-const backend = fixture.backend;
+const fixture = process.env["NEXUS_SLICE_BACKEND"] === "pylon-vm" ? pylonVmFixture() : dockerFixture(await freeBridgePort());
+let backend = fixture.backend;
 
 const pylon: PylonRecord = newPylonRecord({
   thread, pylonId, node,
@@ -520,9 +538,17 @@ const serviceFiles: OverlayFile[] = [
 
 before(async () => {
   stateDir = await mkdtemp(join(tmpdir(), "nexus-slice-probe-"));
-  gatewayPort = await freePort();
   await fixture.setUp();
-  await startTestProbe();
+  for (let tries = 0; ; tries++) {
+    gatewayPort = await freePort();
+    try {
+      await startTestProbe();
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE" || tries >= 10) throw err;
+      if (fixture.rebindBridgePort !== undefined) backend = fixture.rebindBridgePort(await freeBridgePort());
+    }
+  }
 });
 
 after(async () => {
