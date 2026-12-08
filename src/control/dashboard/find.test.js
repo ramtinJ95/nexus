@@ -246,3 +246,21 @@ test("on a Mac, ⌘K opens the switcher and Ctrl+K is left to the text field, wh
     switcher.close();
   } finally { navigator.platform = "Linux x86_64"; }
 });
+
+test("the switcher orders threads by lastActive including lastReplyAt, matching the flight deck", async () => {
+  switcher.open = false;
+  const p = page();
+  const find = await load(p);
+  find.listRows([
+    { id: "th-older000001", title: "Older created, newest reply", project: "acme", createdAt: 1, lastAgentActivityAt: 2, lastHumanActivityAt: 3, lastReplyAt: 100, pullRequestNumbers: [] },
+    { id: "th-newer000001", title: "Newer created, no reply", project: "acme", createdAt: 50, lastAgentActivityAt: 50, lastHumanActivityAt: 50, lastReplyAt: null, pullRequestNumbers: [] },
+  ]);
+  const opened = new Promise((resolve) => { switcher.opened = resolve; });
+  p.doc.fire("keydown", { key: "k", ctrlKey: true, target: p.doc });
+  await opened;
+  assert.deepEqual(switcherList.children.map((li) => li.children[0].textContent), [
+    "Older created, newest reply",
+    "Newer created, no reply",
+  ]);
+  switcher.close();
+});

@@ -10,7 +10,7 @@ import { activeTab, fileView, showTab } from "./tab-bar.js";
 const reviewKey = storageKeys.review(thread);
 export let review = readReview(kept.read(reviewKey));
 holdReload(() => review.notes.length > 0 || review.draft !== null);
-const saveReview = () => kept.write(reviewKey, JSON.stringify(review));
+const saveReview = () => kept.writeJson(reviewKey, review);
 /** Keeps the review as it now is and draws it. */
 const reviewChanged = () => { saveReview(); decorate(); };
 const newNoteId = () => `note:${Date.now().toString(36)}${[...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;

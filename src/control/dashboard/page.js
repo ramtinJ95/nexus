@@ -134,7 +134,8 @@ function regrow(grew) {
 // closes once the step is done.
 export const toggled = new Map();
 // The projects the reader folded in the sidebar stay folded on every page.
-const folded = new Set(JSON.parse(kept.read(storageKeys.folded) ?? "[]"));
+const savedFolded = kept.readJson(storageKeys.folded, []);
+const folded = new Set(Array.isArray(savedFolded) ? savedFolded : []);
 for (const id of folded) toggled.set(id, false);
 document.addEventListener("click", (event) => {
   const toggle = toggledBy(event);
@@ -144,7 +145,7 @@ document.addEventListener("click", (event) => {
   if (!details.classList.contains("group")) return;
   if (details.open) folded.add(details.id);
   else folded.delete(details.id);
-  kept.write(storageKeys.folded, JSON.stringify([...folded]));
+  kept.writeJson(storageKeys.folded, [...folded]);
 });
 
 /**

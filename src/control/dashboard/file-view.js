@@ -23,9 +23,10 @@ let focusOnDraw = null;
  * a reload goes back to. The first draw of any file uses it up, so it never moves a diff the reader opened afterwards.
  */
 const placeKey = storageKeys.tabPlace(thread);
-let place = JSON.parse(keptForTab.read(placeKey) ?? "null");
+const savedPlace = keptForTab.readJson(placeKey, null);
+let place = typeof savedPlace === "object" && savedPlace !== null && typeof savedPlace.path === "string" ? savedPlace : null;
 addEventListener("pagehide", () => {
-  keptForTab.write(placeKey, typeof activeTab === "string" ? JSON.stringify({ path: activeTab, more: openDiff?.path === activeTab ? openDiff.more : 0, top: fileView.scrollTop }) : null);
+  keptForTab.writeJson(placeKey, typeof activeTab === "string" ? { path: activeTab, more: openDiff?.path === activeTab ? openDiff.more : 0, top: fileView.scrollTop } : null);
 });
 
 function layoutPicker() {

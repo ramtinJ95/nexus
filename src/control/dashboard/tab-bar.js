@@ -14,13 +14,14 @@ const timelineView = document.getElementById("timeline-view");
 const fixedTabs = { convo: null, timeline: timelineTab, term: terminalTab };
 const tabsKey = storageKeys.tabs(thread);
 const maxTabs = 8;
-export let openTabs = JSON.parse(keptForTab.read(tabsKey) ?? "[]");
+const savedTabs = keptForTab.readJson(tabsKey, []);
+export let openTabs = Array.isArray(savedTabs) ? savedTabs : [];
 export let activeTab = null;
 /** What showing a file's tab and the terminal's tab does. file-view.js and terminal-tab.js fill these in, as they import this module. */
 export const tabShows = { file: null, terminal: null };
 
 function saveTabs() {
-  keptForTab.write(tabsKey, JSON.stringify(openTabs));
+  keptForTab.writeJson(tabsKey, openTabs);
 }
 
 /** Draws the file tabs again, keeping focus on the control that had it, or on the tab that took its place. */

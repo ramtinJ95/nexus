@@ -68,6 +68,10 @@ export const narrow = "(max-width: 760px)";
 export const peekParam = "peek";
 export const peekHref = (key: string) => `/?${peekParam}=${encodeURIComponent(key)}`;
 
+/** When a thread was last active: its creation, human or agent activity, or latest reply. */
+export const lastActive = (t: { createdAt: number; lastHumanActivityAt?: number | null; lastAgentActivityAt?: number | null; lastReplyAt?: number | null }) =>
+  Math.max(t.createdAt, t.lastHumanActivityAt ?? 0, t.lastAgentActivityAt ?? 0, t.lastReplyAt ?? 0);
+
 /**
  * What a search for a thread matches: its title, project and ID, and each of its pull requests as `#88`. A thread row's
  * `data-find` holds it, and a fold page's `?q=` and the switcher match it. A query matches when its every word does.
@@ -117,18 +121,33 @@ export interface Storage { getItem(key: string): string | null; setItem(key: str
  * value and no write, so a page works without it. A null write removes the key.
  */
 export function keeping(storage: () => Storage | null | undefined) {
+  const read = (key: StorageKey): string | null => {
+    try { return storage()?.getItem(key) ?? null; } catch { return null; }
+  };
+  const write = (key: StorageKey, value: string | null): void => {
+    try {
+      if (value === null) storage()?.removeItem(key);
+      else storage()?.setItem(key, value);
+    } catch {}
+  };
   return {
-    read(key: StorageKey): string | null {
-      try { return storage()?.getItem(key) ?? null; } catch { return null; }
+    read,
+    write,
+    /** Reads and parses JSON stored under `key`, returning `fallback` when missing, unreadable or malformed. */
+    readJson<T>(key: StorageKey, fallback: T): T {
+      const raw = read(key);
+      if (raw === null) return fallback;
+      try { return JSON.parse(raw) as T; } catch { return fallback; }
     },
-    write(key: StorageKey, value: string | null): void {
-      try {
-        if (value === null) storage()?.removeItem(key);
-        else storage()?.setItem(key, value);
-      } catch {}
+    /** Serializes `value` as JSON under `key`, removing it when `value` is null and ignoring storage errors. */
+    writeJson(key: StorageKey, value: unknown): void {
+      if (value === null) return write(key, null);
+      try { write(key, JSON.stringify(value)); } catch {}
     },
   };
 }
 const browser = globalThis as { localStorage?: Storage; sessionStorage?: Storage };
 export const kept = keeping(() => browser.localStorage);
 export const keptForTab = keeping(() => browser.sessionStorage);
+export const readJson = kept.readJson;
+export const writeJson = kept.writeJson;

@@ -266,3 +266,11 @@ test("after a reload, the open file's tab shows again where the reader left its 
   assert.ok(await fromConvo.drawn() > 0);
   assert.equal(fromConvo.fileView.scrollTop, 0, "a reload from the conversation keeps no file's place");
 });
+
+test("corrupt tab or place JSON in sessionStorage falls back cleanly on load", async () => {
+  session.set(`nexus.tabs.${thread}`, "{broken");
+  session.set(`nexus.tab-place.${thread}`, "not-json");
+  const loaded = await load("");
+  assert.deepEqual(loaded.tabs.openTabs, []);
+  assert.equal(loaded.view(), "convo");
+});
