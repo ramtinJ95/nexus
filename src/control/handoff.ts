@@ -89,7 +89,7 @@ function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions):
  * the folder the session started in, which is made as the link is when it does not resolve, and an agent that lists no
  * such session fails the seed with exit 1. Applying it again gives the same state. Its last line is `seeded`, the
  * first file's bytes and the SHA-256 of its last $6, 0 and the empty hash for a handoff with no file, which is where the
- * control plane's reader of Claude Code's transcript starts. stderr joins stdout, since a pipe carries only stdout.
+ * control plane's readers of the first file start. stderr joins stdout, since a pipe carries only stdout.
  */
 const applyScript = `exec 2>&1
 set -eu
