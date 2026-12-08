@@ -359,7 +359,6 @@ test("an Antigravity seed runs the boot's login first, and a login that cannot w
 });
 
 test("a granted Antigravity seed, whose shell has no secret of its own, signs the agent in from the pylon's secrets profile and gets its folder", async (t) => {
-  assert.equal(process.env.NEXUS_ANTIGRAVITY_TOKEN, undefined, "a guest stream's shell reads no profile, so the seed starts without the token");
   const { laptop, state, pack, handoff: claude } = await handedOff(t);
   const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
   await writeFile(join(pylon.root, "nexus-secrets.sh"), "export NEXUS_ANTIGRAVITY_TOKEN='placeholder'\n");
@@ -370,7 +369,7 @@ test("a granted Antigravity seed, whose shell has no secret of its own, signs th
   const conversation = Buffer.from(`${JSON.stringify({ cwd: main })}\n${JSON.stringify({ prompt: "remember lantern", reply: "ok", tools: [] })}\n`);
   const handoff: WorkerHandoff = { ...claude, conversation: { harness: "antigravity", session: "a-1", files: [{ path: "a-1.jsonl" }] }, session: "a-1" };
 
-  const seeded = await apply(pylon.root, handoff, state.branch, [conversation.length], [conversation, pack], known, { NEXUS_FAKE_ACP_SIGNED_OUT: join(pylon.root, ".gemini/antigravity-cli/antigravity-oauth-token") });
+  const seeded = await apply(pylon.root, handoff, state.branch, [conversation.length], [conversation, pack], known, { NEXUS_ANTIGRAVITY_TOKEN: undefined, NEXUS_FAKE_ACP_SIGNED_OUT: join(pylon.root, ".gemini/antigravity-cli/antigravity-oauth-token") });
   assert.equal(seeded.code, 0, seeded.output);
   assert.deepEqual(await readdir(main), [], "the agent, signed in, lists the folder the session started in, which is made");
 });
