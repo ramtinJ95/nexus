@@ -78,6 +78,8 @@ export const notCarried = "ignored files, anything outside the repository, stash
 
 /** What the seed route's exit code is when what came down the pipe was not whole. Nothing in the pylon changed, and a rerun sends it again. */
 export const badSeed = 65;
+/** What the seed route's exit code is when the handoff itself cannot land in the pylon, as its output says, so a rerun of it is refused the same way. */
+export const refusedSeed = 66;
 
 export const seedRoute =/^\/v1\/threads\/([^/]+)\/seed$/;
 /**

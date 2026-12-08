@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { threadRoutes as routes } from "../../contract/threads.ts";
 import { configRoutes } from "../../contract/config.ts";
-import { badSeed, notCarried, seedPath, type Handoff } from "../../contract/handoff.ts";
+import { badSeed, notCarried, refusedSeed, seedPath, type Handoff } from "../../contract/handoff.ts";
 import { projectOf } from "../refs.ts";
 import { CliError, UsageError } from "../transport.ts";
 import { noteTo, pollUntil, request, str, textFrom, waitPollMs, whenRunning, type Command } from "../kit.ts";
@@ -128,7 +128,8 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
           const code = await pipe(ws, `the seed of ${t.id}`, seedOf(files, pack), new Writable({ write(chunk: Buffer, _encoding, done) { printed.push(chunk); done(); } }));
           if (code !== 0) {
             const said = Buffer.concat(printed).toString("utf8").trim();
-            throw new CliError("failed", `the pylon of ${t.id} did not take the handoff (exit ${code})${code === badSeed ? ", and its checkout is as it was" : ""}. \`nexus handoff\` run again sends it again${said === "" ? "" : `:\n${said}`}`);
+            const why = code === refusedSeed ? `refused the handoff (exit ${code})` : `did not take the handoff (exit ${code})${code === badSeed ? ", and its checkout is as it was" : ""}. \`nexus handoff\` run again sends it again`;
+            throw new CliError("failed", `the pylon of ${t.id} ${why}${said === "" ? "" : `:\n${said}`}`);
           }
         }
         // A rerun that finds the seed applied and the launch still to come waits for it as the run that sent the seed does.

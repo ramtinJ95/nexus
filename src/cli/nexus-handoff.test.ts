@@ -7,9 +7,9 @@
  */
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { checkoutDir, claudeHook } from "../../images/pylon/nexus-contract.ts";
@@ -23,7 +23,7 @@ import { withBuiltIns } from "../protocol/harnesses.ts";
 import { processStream } from "../process-stream.ts";
 import { attachTo, fixture } from "../test-support/api-kit.ts";
 import { image, node, project, setup } from "../test-support/cli-kit.ts";
-import { gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
+import { filesOf, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
 import { tempDir, until } from "../test-support/kit.ts";
 import { bootingProbe } from "../test-support/loop-kit.ts";
 import { polled } from "../test-support/service-kit.ts";
@@ -182,6 +182,39 @@ test("a handoff run again finds its thread: it finishes one that stopped halfway
   assert.equal(fresh.code, 0, fresh.stderr);
   assert.notEqual(JSON.parse(fresh.stdout).thread.id, thread!.id);
   assert.equal(h.threads().length, 2);
+});
+
+test("a session the pylon refuses leaves no file of it there, under any name, and the command does not say to run it again", async (t) => {
+  const h = await handoffSetup(t);
+  const id = "c0dec0de";
+  const rollout = join(h.s.home, ".codex", "sessions/2026/12/08", `rollout-2026-12-08T10-00-00-${id}.jsonl`);
+  await mkdir(dirname(rollout), { recursive: true });
+  await writeFile(rollout, `${JSON.stringify({ type: "session_meta", payload: { id, cwd: h.laptop.repo, source: "exec", model_provider: "openai" } })}\n`);
+  const refused = await h.handoff(["--harness", "codex", "--session", id, "--message", "Say OK."], {});
+  assert.equal(refused.code, 1, refused.stderr);
+  const [thread] = h.threads();
+  assert.match(refused.stderr, new RegExp(`the pylon of ${thread!.id} refused the handoff \\(exit 66\\):\nnexus handoff: \\S+${id}\\.jsonl cannot land here: \`codex exec\` made this session`));
+  assert.doesNotMatch(refused.stderr, /run again/);
+  assert.deepEqual(await filesOf(join(h.pylon.root, ".codex"), id), []);
+  assert.equal(await h.pylon.git("rev-parse", "HEAD"), h.laptop.base, "and the checkout is as it was");
+});
+
+test("a seed that fails at a later step leaves no file of the session beside its place, says to run it again, and run again finishes the handoff", async (t) => {
+  const h = await handoffSetup(t);
+  // Another git in the pylon holds the index, so the seed fails once its file is written, at the checkout.
+  const lock = join(h.pylon.repo, ".git", "index.lock");
+  await writeFile(lock, "");
+  const failed = await h.handoff();
+  assert.equal(failed.code, 1, failed.stderr);
+  const [thread] = h.threads();
+  assert.match(failed.stderr, new RegExp(`the pylon of ${thread!.id} did not take the handoff \\(exit 128\\)\\. \`nexus handoff\` run again sends it again:\n`));
+  assert.deepEqual(await filesOf(join(h.pylon.root, ".claude"), ".jsonl"), [], "the transcript, under the session Nexus picked, is not beside its place either");
+
+  await rm(lock);
+  const finished = await h.handoff();
+  assert.equal(finished.code, 0, finished.stderr);
+  assert.match(finished.stdout, new RegExp(`^Handed off to ${thread!.id} on acme`));
+  assert.deepEqual(await stateOf(h.pylon.git), await stateOf(h.laptop.git));
 });
 
 test("a handoff run again while its seeded session is still launching waits for the launch, and fails as the launch does", async (t) => {

@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { acpBridge, checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { secretsProfile } from "../guest-contract.ts";
 import { shellQuote } from "../shell.ts";
-import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, type Handoff } from "../contract/handoff.ts";
+import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, refusedSeed, type Handoff } from "../contract/handoff.ts";
 import { codexProvider, isHarness, signInGranted, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
 import { launchers } from "../probe/guest/launchers.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
@@ -53,14 +53,14 @@ const placementOf = (harness: HarnessId) => Object.hasOwn(placedByCode, harness)
  * that name its model provider at the pylon's and changes no other byte. Codex refuses to resume a session under a
  * provider other than the one it recorded, and a person's machine records `openai` (interrogate/handoff/codex.md). A
  * file whose header is not one it knows, or that `codex exec` made, which codex-acp does not list, is refused: it prints
- * why and exits 1.
+ * why and exits refusedSeed, since the file stays what it is on a rerun.
  */
 const codexProviderRewrite = String.raw`
 const fs = require("node:fs");
 const file = process.argv[1];
 const provider = ${JSON.stringify(codexProvider)};
 const bytes = fs.readFileSync(file);
-const refuse = (why) => { console.log(why); process.exit(1); };
+const refuse = (why) => { console.log(why); process.exit(${refusedSeed}); };
 const parse = (start, end) => { try { return JSON.parse(bytes.subarray(start, end).toString()); } catch { return undefined; } };
 const edits = [];
 function retarget(start, end, key, old) {
@@ -172,16 +172,18 @@ export function checkSeedSignIn({ conversation }: Handoff, project: string, know
  * seed with exit 1 and what it printed before anything changes, each pair of arguments after it up to a `--` a file: its place, absolute or under $HOME,
  * and its bytes, and the arguments after the `--` the command recordedBy gives, if any. Its stdin is each file's bytes
  * in turn, and then a git pack to its end. Each file, once whole, is rewritten by the program, and one it refuses fails
- * the seed with exit 1 and what it printed. Nothing in the pylon changes until all have come whole and been rewritten:
- * the pack's objects are only added to the repository, and each file waits beside its place. Then the checkout becomes
- * the handed-off one: `HEAD` at commit $3 on branch $2, the working tree tree $5's with every untracked file that is not
- * ignored removed, and the index tree $4's, the handoff folder becomes a link to the checkout, and each file moves into
- * its place. The link is made directly, and through
- * `sudo -n` where that is refused: a pylon's user has `sudo`, and the local stack runs as root without one. A handoff
- * folder that is the checkout makes nothing, and one that is already something else, or that the user it runs as cannot
- * reach, fails the seed with exit 1, since the checkout changed. Then the command, once the files are in place, prints
- * the folder the session started in, which is made as the link is when it does not resolve, and an agent that lists no
- * such session fails the seed with exit 1. Applying it again gives the same state. Its last line is `seeded`, the
+ * the seed with the program's exit code, refusedSeed for a file that cannot land here, and what it printed. Nothing in
+ * the pylon changes until all have come whole and been rewritten: the pack's objects are only added to the repository,
+ * and each file waits beside its place as `<place>.seed`. Every exit removes those, a hangup's, an interrupt's, a
+ * terminate's and a closed pipe's too, so a seed that fails leaves none. Then the checkout becomes the handed-off one:
+ * `HEAD` at commit $3 on branch $2, the working tree tree $5's with every untracked file that is not ignored removed,
+ * and the index tree $4's, the handoff folder becomes a link to the checkout, and each file moves into its place. The
+ * link is made directly, and through `sudo -n` where that is refused: a pylon's user has `sudo`, and the local stack
+ * runs as root without one. A handoff folder that is the checkout makes nothing, one inside the checkout fails the seed
+ * with refusedSeed, and one that is already something else, or that the user it runs as cannot reach, with exit 1,
+ * since the checkout changed. Then the command, once the files are in place, prints the folder the session started in,
+ * which is made as the link is when it does not resolve, and an agent that lists no such session fails the seed with
+ * exit 1. Applying it again gives the same state. Its last line is `seeded`, the
  * first file's bytes and the SHA-256 of its last $6, 0 and the empty hash for a handoff with no file, which is where the
  * control plane's readers of the first file start. stderr joins stdout, since a pipe carries only stdout.
  */
@@ -190,6 +192,9 @@ set -eu
 repo=$1 branch=$2 head=$3 index=$4 tree=$5 before=$6 from=$7 rewrite=$8 login=$9
 shift 9
 fail() { echo "nexus handoff: $1"; exit "\${2:-${badSeed}}"; }
+seeds=
+trap 'eval "rm -f -- $seeds"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
 asRoot() { "$@" 2> /dev/null || sudo -n "$@"; }
 cd "$repo"
 git check-ref-format --branch "$branch" > /dev/null || fail "$branch is not a branch name git takes"
@@ -208,10 +213,11 @@ while [ "$n" -gt 0 ]; do
   bytes=$2
   shift 2
   mkdir -p "$(dirname "$file")"
+  seeds="$seeds '$(printf '%s\\n' "$file.seed" | sed "s/'/'\\"'\\"'/g")'"
   (umask 077; head -c "$bytes" > "$file.seed")
   got=$(($(wc -c < "$file.seed")))
   [ "$got" -eq "$bytes" ] || fail "$file came as $got of $bytes bytes"
-  [ -z "$rewrite" ] || why=$(node -e "$rewrite" "$file.seed") || fail "$file cannot land here: $why" 1
+  [ -z "$rewrite" ] || why=$(node -e "$rewrite" "$file.seed") || fail "$file cannot land here: $why" $?
   [ -n "$first" ] || first=$file firstBytes=$bytes
   set -- "$@" "$file" "$bytes"
   n=$((n - 1))
@@ -232,7 +238,7 @@ git read-tree --reset -u "$tree"
 git clean -fdq
 git read-tree "$index"
 if [ "$from" != "$repo" ] && ! { [ -L "$from" ] && [ "$(readlink "$from")" = "$repo" ]; }; then
-  case $from in "$repo"/*) fail "$from, the folder the handoff came from, is inside the pylon's checkout, so it cannot be a link to it" 1 ;; esac
+  case $from in "$repo"/*) fail "$from, the folder the handoff came from, is inside the pylon's checkout, so it cannot be a link to it" ${refusedSeed} ;; esac
   if [ -e "$from" ] || [ -L "$from" ]; then fail "$from, the folder the handoff came from, is already here and is not a link to $repo, so the paths under it cannot reach the checkout" 1; fi
   asRoot mkdir -p "$(dirname "$from")" || fail "could not make $(dirname "$from") for the link at $from" 1
   asRoot ln -s "$repo" "$from" || fail "could not link $from to $repo" 1
