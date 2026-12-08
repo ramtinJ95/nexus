@@ -72,3 +72,4 @@ export async function showTerminal() {
   opened?.focus();
 }
 onTerminalTab(showTerminal);
+if (activeTab === terminalTab) void showTerminal();

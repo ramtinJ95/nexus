@@ -4,9 +4,10 @@ import { pylonRoutes } from "../../contract/pylon.ts";
 import { threadRoutes } from "../../contract/threads.ts";
 import { itemRoutes, projectRoutes } from "../../contract/projects.ts";
 import { questionRoutes, reviewRoutes } from "../../contract/reviews.ts";
-import { notify, pressing, refreshAfter, released, waitForState, whenRunning } from "./page.js";
+import { chunk, notify, pressing, refreshAfter, released, waitForState, whenRunning } from "./page.js";
 import { setOpen } from "./nav.js";
-import { showSession } from "./terminal-tab.js";
+
+const showSession = async (address) => (await chunk(import("./terminal-tab.js"))).showSession(address);
 
 /** How long a published port has to be served, and how often it is asked, as `nexus preview --wait` waits. */
 const servedWithinMs = 120_000;

@@ -186,3 +186,4 @@ async function readDiff(path) {
   }
 }
 onFileTab(readDiff);
+if (typeof activeTab === "string") void readDiff(activeTab);

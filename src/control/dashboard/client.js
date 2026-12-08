@@ -12,8 +12,6 @@ import { dialog, openProject, openStart, projectDialog } from "./dialogs.js";
 import { canRead, changesPane, checkout, factsNow } from "./checkout.js";
 import { changesUnreadable, readChanges } from "./changes-tree.js";
 import { activeTab, followHash, onTabChange, renderTabs } from "./tab-bar.js";
-import "./file-view.js";
-import "./terminal-tab.js";
 import "./composer.js";
 import "./actions.js";
 import "./keys.js";
@@ -23,6 +21,8 @@ import { kept, storageKeys } from "./contract.ts";
 import { focused } from "./browser.js";
 const pageModule = pageModules[main?.dataset.page];
 if (pageModule !== undefined) void chunk(pageModule());
+if (document.getElementById("file-view") !== null) void chunk(import("./file-view.js"));
+if (document.getElementById("term-view") !== null) void chunk(import("./terminal-tab.js"));
 // The head script has painted the theme, so the picker's module loads after the page's own.
 void chunk(import("./theme.js")).then(({ startThemes }) => startThemes());
 
