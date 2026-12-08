@@ -59,9 +59,10 @@ function fakeNode(options: { autoFinish: boolean; node?: NodeName; heldSecrets?:
   const streams = new Set<(event: ProbeEvent | null) => void>();
   /** The observe streams whose loop has taken every event and asks for the next, and who waits for all of them to. */
   const waiting = new Set<(event: ProbeEvent | null) => void>();
+  let pendingSnapshots = 0;
   let delivered: (() => void)[] = [];
   const checkDelivered = () => {
-    if ([...streams].every((push) => waiting.has(push))) for (const resolve of delivered.splice(0)) resolve();
+    if (pendingSnapshots === 0 && [...streams].every((push) => waiting.has(push))) for (const resolve of delivered.splice(0)) resolve();
   };
   let reachable = true;
 
@@ -154,7 +155,12 @@ function fakeNode(options: { autoFinish: boolean; node?: NodeName; heldSecrets?:
       entry.status = { ...ended, state: "failed", ...failed };
     }
     emit({ type: "job", status: entry.status });
-    setTimeout(() => emit({ type: "snapshot", observation: observation() }), 20);
+    pendingSnapshots++;
+    setTimeout(() => {
+      pendingSnapshots--;
+      emit({ type: "snapshot", observation: observation() });
+      checkDelivered();
+    }, 20);
   }
 
   const unreachable = () => Object.assign(new Error(`${node} is unreachable`), { code: "unreachable" });

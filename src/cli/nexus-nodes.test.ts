@@ -131,11 +131,13 @@ test("usage backfill starts a run, --dry-run lists what it would read, --stop st
 });
 
 test("usage prints the tokens of the last 7 days in all and by each breakdown, --since, --project and --by narrow it, and --json is the API's report", async (t) => {
+  const now = Date.parse("2026-10-28T23:59:59.999Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--title", "Usage"]);
   const hour = 3_600_000;
   const call = (id: string, agent: "claude" | "pi", model: string, ago: number, [input, output, cacheWrite, cacheRead]: number[]) =>
-    ({ id, agent, model, at: Date.now() - ago, input: input!, output: output!, cacheWrite: cacheWrite!, cacheRead: cacheRead! });
+    ({ id, agent, model, at: now - ago, input: input!, output: output!, cacheWrite: cacheWrite!, cacheRead: cacheRead! });
   s.registry.usage.recordUsage(thread.id, [
     call("claude:m1", "claude", "claude-opus-5-5", hour, [1_200, 300, 50_000, 1_250_000]),
     call("pi:r1", "pi", "gpt-6-astra", 72 * hour, [10_000, 2_000, 0, 30_000]),

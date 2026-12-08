@@ -22,11 +22,21 @@ function seeded(t: import("node:test").TestContext) {
 }
 
 /** A locator over the registry, with `wake` standing in for the loop's wakes. */
-function locator(registry: Registry, waitMs = 60_000) {
+function locator(registry: Registry, waitMs = 60_000, clock?: { now?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<void> }) {
   const wakes = new Set<() => void>();
-  const woken = () => new Promise<void>((resolve) => wakes.add(resolve));
+  let waitCount = 0;
+  const waited = new Set<() => void>();
+  const woken = () => {
+    waitCount++;
+    for (const resolve of waited) resolve();
+    waited.clear();
+    return new Promise<void>((resolve) => wakes.add(resolve));
+  };
   const wake = () => { for (const resolve of wakes) resolve(); wakes.clear(); };
-  return { locator: registryLocator({ registry, probes: new Map([[node, "probe"]]), woken, waitMs }), wake };
+  const waitsReached = async (n: number) => {
+    while (waitCount < n) await new Promise<void>((resolve) => waited.add(resolve));
+  };
+  return { locator: registryLocator({ registry, probes: new Map([[node, "probe"]]), woken, waitMs, ...clock }), wake, waitsReached };
 }
 
 const capacity = testCapacity({ memoryGiB: 32 });
@@ -46,7 +56,13 @@ test("a running pylon on an offline node is not reachable, and the wait ends at 
   const registry = seeded(t);
   observeNode(registry, { node, capacity, pylons: [running] });
   registry.nodes.markOffline(node);
-  await assert.rejects(locator(registry, 300).locator.awaitRunning(pylonId), /was not running by/);
+  let clock = 1_000;
+  const sleeps: number[] = [];
+  await assert.rejects(
+    locator(registry, 300, { now: () => clock, sleep: async (ms) => { sleeps.push(ms); clock += ms; } }).locator.awaitRunning(pylonId),
+    /was not running by/,
+  );
+  assert.deepEqual(sleeps, [300]);
 });
 
 test("the wait for a deleted thread's pylon ends at once", async (t) => {
@@ -64,12 +80,14 @@ test("a boot a settle sealed is neither located nor handed out for work until it
   observeNode(registry, { node, capacity, pylons: [running] });
   registry.threads.sealBoot(pylonId, running.bootedAt);
   registry.threads.setThreadStatus(threadId, "active");
-  const { locator: l, wake } = locator(registry);
+  const { locator: l, wake, waitsReached } = locator(registry);
   const located = l.awaitRunning(pylonId);
   let found = false;
   void located.then(() => { found = true; });
+  await Promise.race([waitsReached(1), located]);
   wake();
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  await Promise.race([waitsReached(2), located]);
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual([found, runningProbe(registry, probes, { pylonId }, "work"), runningProbe(registry, probes, { pylonId }, "usage")], [false, null, "probe"],
     "no tool, message or launch reaches the sealed boot, and the settle's read still does");
   observeNode(registry, { node, capacity, pylons: [runningPylon(pylonId, { bootedAt: "2027-01-01T00:05:00Z" })] });

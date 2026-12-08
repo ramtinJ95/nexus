@@ -11,6 +11,7 @@ import { once } from "node:events";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -42,6 +43,13 @@ const [edit, toCancel, ready] = recordedPrompts("tool") as [string, string, stri
 /** An agent session no handoff placed, which a start that already has one ignores. */
 const laptopSessionNotPlaced = "c0ffee00-0000-4000-8000-000000000000";
 
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const bridgeUp = (workers: string, id: string): Promise<boolean> => new Promise((resolve) => {
+  const socket = createConnection(`\0nexus-acp-${createHash("sha256").update(join(workers, id)).digest("hex").slice(0, 24)}`);
+  socket.once("connect", () => { socket.destroy(); resolve(true); });
+  socket.once("error", () => resolve(false));
+});
+
 /** A pylon with one ACP worker session: the driver, the guest it runs in, and what the bridge and the agent left. */
 async function pylon(t: TestContext, env: NodeJS.ProcessEnv = {}) {
   const home = await mkdtemp(join(tmpdir(), "nexus-acp-"));
@@ -60,12 +68,15 @@ async function pylon(t: TestContext, env: NodeJS.ProcessEnv = {}) {
   };
   const traced = (): Traced[] => existsSync(trace) ? readFileSync(trace, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
   t.after(async () => {
-    for (const line of traced()) if ("pid" in line) try { process.kill(line.pid, "SIGKILL"); } catch {}
-    // Each bridge ends once its agent has, and removing the home stops the outbox sender it started.
-    await sleep(300);
+    const pids = traced().flatMap((line) => "pid" in line ? [line.pid] : []);
+    for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
+    const sessions = new Set<string>([session]);
+    if (existsSync(workers)) for (const name of readdirSync(workers)) if (name.endsWith(".jsonl") || name.endsWith(".json")) sessions.add(name.replace(/\.jsonl?$/, ""));
+    // Each bridge ends once its agent has, freeing its abstract socket, and removing the home stops the outbox sender it started.
+    await until("bridges exit", async () => pids.every((pid) => !alive(pid)) && (await Promise.all([...sessions].map((id) => bridgeUp(workers, id)))).every((up) => !up), 5_000).catch(() => {});
     server.closeAllConnections();
     server.close();
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 10 });
   });
   const guest: Guest = {
     exec: (argv, { timeoutMs }) => new Promise((resolve) => {

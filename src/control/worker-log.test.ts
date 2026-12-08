@@ -1,14 +1,14 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import { localPipes } from "../backends/fake-guest.ts";
 import { tempDir, until } from "../test-support/kit.ts";
 import type { WorkerEntry } from "../contract/worker-entry.ts";
@@ -41,15 +41,22 @@ test("a log the bridge wrote for the fake agent's turn reads as every entry it w
   await once(server, "listening");
   const trace = join(home, "trace.jsonl");
   const env = { ...process.env, HOME: home, NEXUS_API: `http://127.0.0.1:${(server.address() as { port: number }).port}`, PATH: `${dirname(process.execPath)}:${process.env.PATH}`, NEXUS_FAKE_ACP_SPEED: "20", NEXUS_FAKE_ACP_TRACE: trace };
-  t.after(async () => {
-    for (const line of (await readFile(trace, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))) if ("pid" in line) try { process.kill(line.pid, "SIGKILL"); } catch {}
-    await sleep(300);
-    server.closeAllConnections();
-    server.close();
-    await rm(home, { recursive: true, force: true });
-  });
   const session = randomUUID();
   const folder = join(home, ".nexus", "workers");
+  t.after(async () => {
+    const pids = (await readFile(trace, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).flatMap((line) => "pid" in line ? [line.pid as number] : []);
+    for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const bridgeUp = () => new Promise<boolean>((resolve) => {
+      const socket = createConnection(`\0nexus-acp-${createHash("sha256").update(join(folder, session)).digest("hex").slice(0, 24)}`);
+      socket.once("connect", () => { socket.destroy(); resolve(true); });
+      socket.once("error", () => resolve(false));
+    });
+    await until("bridge exits", async () => pids.every((pid) => !alive(pid)) && !(await bridgeUp()), 5_000).catch(() => {});
+    server.closeAllConnections();
+    server.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 10 });
+  });
   const text = join(home, "prompt.txt");
   await writeFile(text, toolPrompt);
   await new Promise<void>((resolve, reject) => execFile(process.execPath, [bridge, "send", session, text, "--workers", folder, "--", process.execPath, fakeAgent], { env, cwd: home }, (err) => err === null ? resolve() : reject(err)));

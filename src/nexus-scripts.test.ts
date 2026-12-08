@@ -5,11 +5,12 @@ import { access, copyFile, mkdir, readdir, readFile, rename, rm, symlink, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { tempDir } from "./test-support/kit.ts";
+import { tempDir, until } from "./test-support/kit.ts";
 
 const repo = new URL("..", import.meta.url).pathname;
 const which = (name: string) => execFileSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).trim();
 const mv = which("mv");
+const realSleep = which("sleep");
 const changedLock = '{"lockfileVersion":3,"packages":{}}\n';
 
 interface Faults { fail?: boolean; block?: boolean; restoreFails?: boolean; publishFails?: boolean; race?: boolean }
@@ -314,7 +315,7 @@ esac
     }
   };
   const resume = () => promisify(execFile)(join(root, ".nexus", "resume"), [], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
-  return { root, run, resume, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
+  return { dir, bin, root, run, resume, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
 }
 
 test("check installs nothing while node_modules records an install of this package.json and package-lock.json, and runs npm ci otherwise", async (t) => {
@@ -362,9 +363,19 @@ test("when both fail, the typecheck's errors and both exit codes are in the 6,00
 test("check waits for an install a boot's resume still has staged, rather than install beside it", async (t) => {
   const c = await checkCheckout(t);
   await c.resume();
+  const sleeps = join(c.dir, "sleeps");
+  await writeFile(join(c.bin, "sleep"), `#!/bin/sh
+if [ "$1" = "1" ]; then
+  echo "$1" >> ${sleeps}
+  exec ${realSleep} 0.01
+fi
+exec ${realSleep} "$@"
+`, { mode: 0o755 });
   await mkdir(join(c.root, ".nexus-install"));
-  const check = c.run();
-  await new Promise((wake) => setTimeout(wake, 1_500));
+  let done = false;
+  const check = c.run().finally(() => { done = true; });
+  await until("check sleeps while .nexus-install is staged", async () => done || (await readFile(sleeps, "utf8").catch(() => "")).split("\n").filter(Boolean).length >= 2);
+  assert.equal(done, false, "check is still waiting for the staged install");
   assert.equal((await c.calls()).length, 1, "nothing ran while the install was staged");
   await rm(join(c.root, ".nexus-install"), { recursive: true });
   assert.equal((await check).code, 0);
