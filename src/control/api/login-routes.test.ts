@@ -4,10 +4,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { request, type IncomingMessage } from "node:http";
-import { dir, phone, testApi } from "../../test-support/api-kit.ts";
-import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
-import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
-import { peopleOf } from "../people.ts";
+import { aliceLogin as alice, bobLogin as bob, callerOfAnswer as answer, dir, phone, sharedApi, testApi } from "../../test-support/api-kit.ts";
+import { tailnet } from "../../test-support/people.ts";
 import { githubIdentity, loginStore, NoGithubIdentity } from "../logins.ts";
 import { chatgptRedirect } from "../../contract/logins.ts";
 import { chatgptLogins, chatgptSignInMs, githubLogins, type ChatgptSignInFlow } from "../login-flows.ts";
@@ -17,10 +15,6 @@ import type { GitIdentity } from "../../protocol/spawn.ts";
 import { harnesses, type HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { Person, TailnetNodeId } from "../../ids.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
-const bob = tailnet.bob.UserProfile!.LoginName as Person;
-const people = peopleOf({ [alice]: "admin", [bob]: "engineer" });
-const answer = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
 /** The control plane's own node, as whois would name it were it owned by alice. */
 const controlAsAlice = answer({ ...tailnet.alice, Node: { ...tailnet.alice.Node, StableID: "nFIREBAT" as TailnetNodeId } });
 
@@ -30,15 +24,14 @@ const none = { claude: false, github: false, chatgpt: false };
 
 async function shared(t: Parameters<typeof testApi>[0], options: Partial<Parameters<typeof testApi>[1]> = {}) {
   const store = join(dir, randomUUID());
-  let caller = answer(tailnet.alice);
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller, logins: loginStore(store), ...options });
+  const s = await sharedApi(t, { logins: loginStore(store), ...options });
   const bodies: string[] = [];
   const call = async (method: string, path: string, body?: unknown) => {
     const r = await s.call(method, path, body);
     bodies.push(JSON.stringify(r.body));
     return r;
   };
-  return { ...s, store, call, bodies, as(a: WhoisAnswer | TailnetCaller) { caller = "Node" in a ? answer(a) : a; } };
+  return { ...s, store, call, bodies };
 }
 
 test("a person sets and removes only their own logins, and each sees only their own", async (t) => {

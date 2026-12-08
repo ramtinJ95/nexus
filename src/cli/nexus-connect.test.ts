@@ -16,8 +16,8 @@ import type { TailnetNodeId } from "../ids.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
 import { testCertificate } from "../test-certificate.ts";
 import { version } from "../version.ts";
-import { deadPort, tempDir, until } from "../test-support/kit.ts";
-import { cli, laptop, phone, apiName, project, withHealth, listening, socksProxy, setup, observeRunning } from "../test-support/cli-kit.ts";
+import { deadPort, listening, tempDir, until } from "../test-support/kit.ts";
+import { cli, laptop, phone, apiName, project, withHealth, socksProxy, setup, observeRunning } from "../test-support/cli-kit.ts";
 
 /** A pipe to the relay in the guest that prints Herdr's screen once its source is in, and exits 0 when its stdin ends. */
 function herdrPipe(): ByteStream {

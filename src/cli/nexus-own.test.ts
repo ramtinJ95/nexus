@@ -3,15 +3,12 @@ import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { main } from "./main.ts";
 import { setup } from "../test-support/cli-kit.ts";
-import { alice, bob } from "../test-support/api-kit.ts";
-import { tailnet } from "../test-support/people.ts";
-import { peopleOf } from "../control/people.ts";
+import { alice, bob, twoPeople } from "../test-support/api-kit.ts";
 
 const value = "alice-mcp-made-up-0000";
-const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
 
 test("a person adds a host and a secret, reads back their names and hosts, and an admin lists each person's", async (t) => {
-  const s = await setup(t, { people });
+  const s = await setup(t, { people: twoPeople });
   s.callAs(alice);
   const host = await s.nexus(["host", "add", "mcp.alice.example"]);
   assert.equal(host.code, 0, host.stderr);

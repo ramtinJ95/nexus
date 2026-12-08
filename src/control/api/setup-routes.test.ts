@@ -4,17 +4,12 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { dir, testApi } from "../../test-support/api-kit.ts";
+import { aliceLogin as alice, bobLogin as bob, callerOfAnswer, dir, testApi, twoPeople } from "../../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
-import { parseWhois } from "../../node-base/tailscaled.ts";
-import { peopleOf } from "../people.ts";
 import { setupStore } from "../setups.ts";
-import type { Person, TailnetNodeId } from "../../ids.ts";
+import type { TailnetNodeId } from "../../ids.ts";
 import { bundleIdOf } from "../../setup-bundle.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
-const bob = tailnet.bob.UserProfile!.LoginName as Person;
-const people = peopleOf({ [alice]: "admin", [bob]: "engineer" });
 const line = "alice-wrote-this-0001";
 /** The control plane's own node, as whois would name it were it owned by alice. */
 const controlAsAlice: WhoisAnswer = { ...tailnet.alice, Node: { ...tailnet.alice.Node, StableID: "nFIREBAT" as TailnetNodeId } };
@@ -36,10 +31,10 @@ const bundle = {
 const leftOut = [{ what: "claude plugin hello@alice-tools", path: "docs/shot.jpg", why: "it is not UTF-8 text, and a bundle carries text only" }];
 const refOf = (id: string) => ({ id, plugins: [{ id: "hello@alice-tools", version: "1.0.0", hooks: true }], skills: { "claude-code": ["teach"] }, leftOut });
 
-async function shared(t: Parameters<typeof testApi>[0], options: { people?: typeof people } = { people }) {
+async function shared(t: Parameters<typeof testApi>[0], options: { people?: typeof twoPeople } = { people: twoPeople }) {
   const store = join(dir, randomUUID());
   let caller: WhoisAnswer = tailnet.alice;
-  const s = await testApi(t, { ...options, ...options.people === undefined ? {} : { allowed: new Set() }, setups: setupStore(store), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }) });
+  const s = await testApi(t, { ...options, ...options.people === undefined ? {} : { allowed: new Set() }, setups: setupStore(store), whois: async () => callerOfAnswer(caller) });
   const bodies: string[] = [];
   const call = async (method: string, path: string, body?: unknown) => {
     const r = await s.call(method, path, body);

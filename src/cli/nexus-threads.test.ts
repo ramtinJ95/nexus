@@ -3,7 +3,7 @@
  * real API with a fake harness behind it. src/test-support/cli-kit.ts says when a test runs the CLI in its own process
  * and when as a child.
  */
-import { until } from "../test-support/kit.ts";
+import { listening, until } from "../test-support/kit.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -23,7 +23,7 @@ import { stoppedPylon, tempDir, testCapacity, testObservation } from "../test-su
 import { CliError } from "./transport.ts";
 import type { Api } from "./kit.ts";
 import { threadsCommands } from "./commands/threads.ts";
-import { node, project, withHealth, listening, setup, claudeWatched, timeless } from "../test-support/cli-kit.ts";
+import { node, project, withHealth, setup, claudeWatched, timeless } from "../test-support/cli-kit.ts";
 import { localTime } from "./kit.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 

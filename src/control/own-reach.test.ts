@@ -4,28 +4,23 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { node, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
+import { aliceLogin as alice, bobLogin as bob, callerOfAnswer, node, sharedProject, testApi, twoPeople, seedApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
-import { parseWhois } from "../node-base/tailscaled.ts";
 import { networkOptions } from "../pylon-vm/network.ts";
 import type { BootSpec } from "../pylon-vm/contracts.ts";
-import type { Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
+import type { ProjectId, PylonId, ThreadId } from "../ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
-import { peopleOf } from "./people.ts";
 import { effectiveAllowedHosts } from "./project.ts";
 import { setupHashOf } from "./templates.ts";
 import { harnesses, type HarnessDefinition } from "../protocol/harnesses.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
-const bob = tailnet.bob.UserProfile!.LoginName as Person;
-const people = peopleOf({ [alice]: "admin", [bob]: "engineer" });
 const mcpHost = "mcp.alice.example";
 const aliceMcp = "alice-mcp-made-up-0000";
 
 /** A shared install whose people the kit signed in to Claude and GitHub, with sharedProject, which grants STRIPE_KEY to api.stripe.com. */
 async function shared(t: Parameters<typeof testApi>[0], options: Partial<Parameters<typeof testApi>[1]> = {}) {
   let caller: WhoisAnswer = tailnet.alice;
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }), ...options });
+  const s = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => callerOfAnswer(caller), ...options });
   await seedApi(s, sharedProject);
   const start = async (who: WhoisAnswer) => {
     caller = who;

@@ -13,9 +13,9 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { judgmentsOnly, openHarnessHost, type HarnessHost, type HarnessHostOptions } from "./harness/host.ts";
 import { harnessModels } from "./harness/credentials.ts";
 import { peopleOf, type People } from "./people.ts";
-import { project, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
-import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
-import { parseWhois, type TailnetCaller } from "../node-base/tailscaled.ts";
+import { aliceLogin as alice, bobLogin as bob, callerOfAnswer as answer, project, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
+import { tailnet } from "../test-support/people.ts";
+import type { TailnetCaller } from "../node-base/tailscaled.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { addThread, seedRegistry, testPr } from "../test-support/registry-kit.ts";
 import { openRegistry } from "./registry.ts";
@@ -23,17 +23,14 @@ import { arcMigrations } from "./schema.ts";
 import { DatabaseSync } from "node:sqlite";
 import { chatgptTokenGrant, ownerGrants } from "../protocol/secret-grants.ts";
 import { heldSecrets } from "../protocol/observations.ts";
-import type { Person, PylonId, ThreadId } from "../ids.ts";
+import type { PylonId, ThreadId } from "../ids.ts";
 import { reviewLoop } from "./review.ts";
 import { reviewerCaller } from "./agent-protocol.ts";
 import { heard } from "./agent-conversation.ts";
 import type { CheckRuns } from "./gate.ts";
 import type { ChangedFile, PrSnapshot } from "./github.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
-const bob = tailnet.bob.UserProfile!.LoginName as Person;
 const shared = peopleOf({ [alice]: "admin", [bob]: "engineer" });
-const answer = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
 
 /**
  * The real harness on one login, and every model request it sent, by the marker each one's text carried. `open` opens

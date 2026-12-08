@@ -13,12 +13,18 @@ import { runningPylon, testCapacity, testObservation } from "../test-support/kit
 const node = "node" as NodeName;
 const session = "c0ffee00-0000-4000-8000-000000000000";
 
-test("a message whose earlier send failed partway counts as delivered, is not typed again, and says so in the injected log", async (t) => {
+/** A registry with the node and its project, and thread th-1 of that project, which each test creates with a pylon of its own. */
+function seeded(t: Parameters<typeof testRegistry>[0]) {
   const registry = testRegistry(t);
   const project = { id: "project" as ProjectId, repoUrl: "https://github.com/acme/repo.git", defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null };
   registry.nodes.upsertNode({ name: node, tailnetHost: "node.ts.net", tailnetNodeId: "nNODE" as TailnetNodeId });
   registry.projects.createProject(project);
   const thread = testThread({ id: "th-1" as ThreadId, title: "test", project: project.id, startedBy: "test", createdAt: 1, lastHumanActivityAt: 1 });
+  return { registry, project, thread };
+}
+
+test("a message whose earlier send failed partway counts as delivered, is not typed again, and says so in the injected log", async (t) => {
+  const { registry, project, thread } = seeded(t);
   registry.threads.createThread(thread, testPylon(thread, { node, liveHash: "hash", boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "main", commit: "main" } }, dotfiles: { repo: project.repoUrl, ref: "main" } } }), { claude: { prompt: "/poteto-mode fix it" } });
   claudeWorkerAt(registry, thread.id, "started", { session });
   registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
@@ -42,11 +48,7 @@ test("a message whose earlier send failed partway counts as delivered, is not ty
 });
 
 test("a message too long to type is sent whole to a probe that sends it by a file, and refused before it is asked of one too old to", async (t) => {
-  const registry = testRegistry(t);
-  const project = { id: "project" as ProjectId, repoUrl: "https://github.com/acme/repo.git", defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null };
-  registry.nodes.upsertNode({ name: node, tailnetHost: "node.ts.net", tailnetNodeId: "nNODE" as TailnetNodeId });
-  registry.projects.createProject(project);
-  const thread = testThread({ id: "th-1" as ThreadId, title: "test", project: project.id, startedBy: "test", createdAt: 1, lastHumanActivityAt: 1 });
+  const { registry, project, thread } = seeded(t);
   registry.threads.createThread(thread, testPylon(thread, { node, liveHash: "hash", boot: { repo: { kind: "clone", url: project.repoUrl, checkout: { branch: "main", commit: "main" } }, dotfiles: { repo: project.repoUrl, ref: "main" } } }), { claude: { prompt: "review it" } });
   claudeWorkerAt(registry, thread.id, "started", { session });
   registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
@@ -75,11 +77,7 @@ test("a message too long to type is sent whole to a probe that sends it by a fil
 });
 
 test("a message to an ACP worker longer than its log keeps is Nexus's own in the log, and the worker's turns are never the person's, as no terminal reaches its agent", async (t) => {
-  const registry = testRegistry(t);
-  const project = { id: "project" as ProjectId, repoUrl: "https://github.com/acme/repo.git", defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null };
-  registry.nodes.upsertNode({ name: node, tailnetHost: "node.ts.net", tailnetNodeId: "nNODE" as TailnetNodeId });
-  registry.projects.createProject(project);
-  const thread = testThread({ id: "th-1" as ThreadId, title: "test", project: project.id, startedBy: "test", createdAt: 1, lastHumanActivityAt: 1 });
+  const { registry, thread } = seeded(t);
   registry.threads.createThread(thread, testPylon(thread, { node, liveHash: "hash" }), { claude: { prompt: "review it", harness: "fake-acp" as HarnessId } });
   claudeWorkerAt(registry, thread.id, "started", { session });
   registry.threads.apply({ record: "node", node, state: "online", capacity: testCapacity() });
@@ -102,11 +100,7 @@ test("a message to an ACP worker longer than its log keeps is Nexus's own in the
 });
 
 test("a message that reaches a handed-off ACP worker names the session its seed placed, so the bridge loads it if the message starts the worker", async (t) => {
-  const registry = testRegistry(t);
-  const project = { id: "project" as ProjectId, repoUrl: "https://github.com/acme/repo.git", defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null };
-  registry.nodes.upsertNode({ name: node, tailnetHost: "node.ts.net", tailnetNodeId: "nNODE" as TailnetNodeId });
-  registry.projects.createProject(project);
-  const thread = testThread({ id: "th-1" as ThreadId, title: "test", project: project.id, startedBy: "test", createdAt: 1, lastHumanActivityAt: 1 });
+  const { registry, thread } = seeded(t);
   const harnesses = harnessDefinitionsSchema.parse({ "fake-acp": { label: "Fake ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "fake-acp-agent.mjs"] } } });
   const handoff = {
     from: { host: "laptop", path: "/work/acme" }, git: { head: "1".repeat(40), index: "2".repeat(40), worktree: "3".repeat(40) },

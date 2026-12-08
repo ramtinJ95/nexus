@@ -13,10 +13,9 @@ import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { processStream } from "../process-stream.ts";
 import { stoppedPylon, tempDir, testObservation, until } from "../test-support/kit.ts";
 import { claudeWorkerAt } from "../test-support/registry-kit.ts";
-import { node, observeRunning, seedApi, sent, sharedProject, testApi, withThread } from "../test-support/api-kit.ts";
+import { callerOfAnswer, node, observeRunning, seedApi, sent, sharedProject, testApi, withThread } from "../test-support/api-kit.ts";
 import { peopleOf } from "./people.ts";
 import { tailnet } from "../test-support/people.ts";
-import { parseWhois } from "../node-base/tailscaled.ts";
 import type { Person, ThreadId } from "../ids.ts";
 import type { PipelineItem } from "./pipeline.ts";
 
@@ -164,7 +163,7 @@ test("a repeat of a default start under its request ID is refused once the build
 test("on a shared install a start names only an agent whose definition is shared, as a session of it opens only then", async (t) => {
   const alice = tailnet.alice.UserProfile!.LoginName as Person;
   const both = { ...harnesses, ...harnessDefinitionsSchema.parse({ "shared-acp": { ...harnesses["fake-acp"], label: "Shared ACP", shared: true } }) };
-  const s = await testApi(t, { harnesses: both, people: peopleOf({ [alice]: "admin" }), allowed: new Set(), whois: async () => ({ id: tailnet.alice.Node.StableID, ...parseWhois(tailnet.alice).identity }) });
+  const s = await testApi(t, { harnesses: both, people: peopleOf({ [alice]: "admin" }), allowed: new Set(), whois: async () => callerOfAnswer(tailnet.alice) });
   await seedApi(s, sharedProject);
   const refused = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix it" });
   assert.equal(refused.status, 403, JSON.stringify(refused.body));

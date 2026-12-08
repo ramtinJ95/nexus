@@ -5,7 +5,7 @@ import { cpSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { testPr, testPylon, testRegistry, testThread, claudeWorkerAt, storedTranscripts } from "../test-support/registry-kit.ts";
+import { testPr, testPylon, testQueued, testRegistry, testThread, claudeWorkerAt, storedTranscripts } from "../test-support/registry-kit.ts";
 import { agentInbox, type Inbox } from "./inbox.ts";
 import { fakeHarness } from "../test-support/fake-harness.ts";
 import { builderNudger } from "./nudge.ts";
@@ -195,10 +195,7 @@ test("a builder that declares its task needs no change is archived instead of nu
   const corrected = await f.add("th-corrected");
   const starts: ThreadId[] = [];
   const queue = threadQueue({ registry: f.registry, gate: { run: (action) => action() }, send: async () => {}, async startThread({ queued }) { starts.push(queued!); throw new Error("not started in this test"); } });
-  f.registry.queue.saveQueued({
-    id: "th-u114" as ThreadId, title: "U114", project: "reviewed" as ProjectId, startedBy: "nLAPTOP", createdAt: 1, after: [builder],
-    request: { project: "reviewed", title: "U114", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
-  });
+  f.registry.queue.saveQueued(testQueued({ id: "th-u114" as ThreadId, title: "U114", project: "reviewed" as ProjectId, startedBy: "nLAPTOP", after: [builder] }));
   const reason = "U55 (#545) already made every change this task asks for, and main has them";
   const declaration = (token: string) => `\`\`\`nexus-no-change\n${JSON.stringify({ token, reason })}\n\`\`\``;
   f.turn(builder, `Checked main: nothing is left to do.\n\n${declaration(builder)}`);

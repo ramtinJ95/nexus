@@ -11,7 +11,7 @@ import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHttpServer, type RequestListener } from "node:http";
-import { connect, createServer, type Server } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,7 @@ import type { ByteStream } from "../protocol/streams.ts";
 import { defaultReleaseRepository } from "../protocol/deploy.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { testCertificate } from "../test-certificate.ts";
-import { runningPylon, tempDir, testCapacity, testImage, testObservation } from "./kit.ts";
+import { listening, runningPylon, tempDir, testCapacity, testImage, testObservation } from "./kit.ts";
 import { version } from "../version.ts";
 import { claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { Readable, Writable } from "node:stream";
@@ -105,13 +105,6 @@ export const image = testImage();
 export const withHealth = (handler: RequestListener): RequestListener => (req, res) => req.method === "GET" && req.url === "/v1/health"
   ? void res.writeHead(200, { "content-type": "application/json", connection: "keep-alive" }).end(JSON.stringify({ commit: null, version }))
   : handler(req, res);
-
-export async function listening(t: TestContext, server: Server): Promise<number> {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  return (server.address() as { port: number }).port;
-}
 
 /**
  * A SOCKS5 proxy without authentication. A `reply` other than 0 refuses every CONNECT with that code, and "close"

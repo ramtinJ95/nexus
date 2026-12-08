@@ -14,9 +14,7 @@ import { defaultProjectResources, type Project } from "../control/project.ts";
 import type { ProjectId } from "../ids.ts";
 import { deadPort } from "../test-support/kit.ts";
 import { cli, node, laptop, phone, project, setup } from "../test-support/cli-kit.ts";
-import { alice } from "../test-support/api-kit.ts";
-import { tailnet } from "../test-support/people.ts";
-import { peopleOf } from "../control/people.ts";
+import { alice, twoPeople } from "../test-support/api-kit.ts";
 
 test("project remove keeps history, lists it only with --all, and reports refusals", async (t) => {
   const s = await setup(t);
@@ -347,8 +345,7 @@ test("item add lines up items behind each other, project edit --pipeline decides
 const ghNote = "Template builds clone with this project's GH_TOKEN, the value each node holds, which should be a read-only token. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though api.github.com and github.com still join the allowlist.";
 
 test("on a shared install project show, edit and add say what a grant an owner brings does, and a solo install says nothing new", async (t) => {
-  const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
-  const s = await setup(t, { people });
+  const s = await setup(t, { people: twoPeople });
   s.callAs(alice);
   s.registry.projects.createProject({ ...project, id: "granted" as ProjectId, secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] }] });
   const shown = await s.nexus(["project", "show", "granted"]);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { addThread, claudeWorkerAt, observeNode, seedRegistry, testPr, testPylon, testRegistry, testReview, testThread, type PylonOptions } from "../test-support/registry-kit.ts";
+import { addThread, claudeWorkerAt, observeNode, seedRegistry, testPr, testPylon, testQueued, testRegistry, testReview, testThread, type PylonOptions } from "../test-support/registry-kit.ts";
 import { stoppedPylon, tempDir } from "../test-support/kit.ts";
 import { withThread } from "../test-support/api-kit.ts";
 import { openRegistry, type Registry } from "./registry.ts";
@@ -151,11 +151,7 @@ test("an archived thread a feature still reads stays past its week, and the pass
   const free = w.closed("archived");
   const waitedFor = w.closed("archived");
   const queuedId = "th-queued" as ThreadId;
-  r.queue.saveQueued({
-    id: queuedId, title: "Next", project: "acme" as ProjectId, startedBy: "nLAPTOP", createdAt: w.now, after: [waitedFor],
-    request: { project: "acme", title: "Next", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status: "queued",
-    startNow: null, lastError: null, startedAt: null, firstMessage: null,
-  });
+  r.queue.saveQueued(testQueued({ id: queuedId, title: "Next", project: "acme" as ProjectId, startedBy: "nLAPTOP", createdAt: w.now, after: [waitedFor] }));
   const [ahead, behind] = ["it-000000000001", "it-000000000002"] as [ItemId, ItemId];
   const built = testThread();
   r.threads.createThread(built, testPylon(built), { key: { requestId: requestIds.pipeline(ahead), body: "{}" } });

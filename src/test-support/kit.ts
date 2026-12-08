@@ -48,6 +48,14 @@ export async function freePort(): Promise<number> {
   return port;
 }
 
+/** Listens on a port of 127.0.0.1 the system picks, until `t` ends, and answers the port. */
+export async function listening(t: TestContext, server: Server): Promise<number> {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return (server.address() as { port: number }).port;
+}
+
 /**
  * A port on 127.0.0.1 that refuses each connection until `t` ends. It is the local end of a connection this process
  * holds open, which has no listener. On Linux it is bound without SO_REUSEADDR, so a listen there fails with

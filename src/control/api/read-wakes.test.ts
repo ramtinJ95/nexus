@@ -2,24 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { deployment, localCheckout, observeRunning, sharedProject, testApi, withThread, seedApi } from "../../test-support/api-kit.ts";
+import { aliceLogin as alice, deployment, localCheckout, observeRunning, sharedApi, sharedProject, type testApi, withThread, seedApi } from "../../test-support/api-kit.ts";
 import { probeError } from "../../protocol/http.ts";
-import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
-import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
+import { tailnet } from "../../test-support/people.ts";
 import { desiredPhase } from "../reconcile.ts";
-import { peopleOf } from "../people.ts";
-import type { Person, ThreadId } from "../../ids.ts";
+import type { ThreadId } from "../../ids.ts";
 import type { Thread } from "../thread-store.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
-const people = peopleOf({ [alice]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
-const as = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
 
 /** A shared install where alice started a thread an hour ago that nobody has touched since, so its pylon is to be paused. */
 async function idleThreadOfAlice(t: Parameters<typeof testApi>[0]) {
   const hourAgo = Date.now() - 60 * 60_000;
-  let caller = as(tailnet.alice);
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller, clock: () => hourAgo });
+  const s = await sharedApi(t, { clock: () => hourAgo });
   await seedApi(s, sharedProject);
   const thread = (await s.call("POST", "/v1/threads", { project: "acme", claude: "alice's" })).body as Thread;
   // Its pylon booted an hour ago, so the idle rules decide whether it runs.
@@ -27,7 +21,7 @@ async function idleThreadOfAlice(t: Parameters<typeof testApi>[0]) {
   const facts = () => s.registry.threads.thread(thread.id as ThreadId)!;
   assert.equal(desiredPhase(facts(), Date.now()), "paused", "the pylon of an idle thread is to be paused");
   s.woken.length = 0;
-  return { ...s, thread, hourAgo, facts, as(who: WhoisAnswer) { caller = as(who); } };
+  return { ...s, thread, hourAgo, facts };
 }
 
 const reads = ["changes", "files", "diff", "files/content?path=README.md"];
