@@ -28,6 +28,7 @@ import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
+import { heartbeatIntervalMs } from "./nexus-heartbeat.ts";
 import { enqueue, startSender } from "./nexus-outbox.ts";
 
 /** The folder of each session's files, which the driver names from the contract's workersDir. The control plane reads that folder, so the home of whoever runs the bridge must not move it. */
@@ -35,6 +36,8 @@ const workers = argsOf(process.argv.slice(4)).flag("--workers");
 const limits = { prompt: 32 << 10, reply: 64 << 10, input: 4 << 10, output: 8 << 10, summary: 500 };
 /** In W0, `session/new` took up to 1.4 s and `session/load` 1.1 s. The rest is room for a refresh of an expired sign-in, after which a turn took 11.6 s to its first chunk. */
 const startMs = 45_000;
+const envHeartbeatMs = Number(process.env.NEXUS_ACP_HEARTBEAT_MS);
+const heartbeatMs = Number.isFinite(envHeartbeatMs) && envHeartbeatMs > 0 ? envHeartbeatMs : heartbeatIntervalMs;
 /** The request IDs a bridge remembers, so that a send the probe repeats after a restart sends nothing. */
 const keptRequests = 200;
 const maxRequestBytes = 8 << 20;
@@ -135,6 +138,7 @@ async function serve(session, agent, model, load) {
   let reply = null;
   /** At most one prompt is in flight, since an agent answers a running prompt early when a second arrives. */
   let running = false;
+  let lastBeat = 0;
   /**
    * The running turn's tool calls that have not finished, each with the terminal output its updates carried so far. A
    * call that outlives its turn, as a command Codex lets finish after a cancel, writes nothing into a later one.
@@ -160,11 +164,18 @@ async function serve(session, agent, model, load) {
       return;
     }
     const u = params.update;
+    if (u.sessionUpdate === "tool_call_update" && !tools.has(u.toolCallId)) return;
+    if (running) {
+      const now = Date.now();
+      if (now - lastBeat >= heartbeatMs) {
+        lastBeat = now;
+        void report("session.heartbeat", now);
+      }
+    }
     if (u.sessionUpdate === "agent_message_chunk" && isFields(u.content) && u.content.type === "text" && typeof u.content.text === "string") {
       reply = (reply ?? "") + u.content.text;
       return;
     }
-    if (u.sessionUpdate === "tool_call_update" && !tools.has(u.toolCallId)) return;
     flush();
     const at = Date.now();
     if (u.sessionUpdate === "tool_call" && typeof u.toolCallId === "string") {
@@ -219,6 +230,7 @@ async function serve(session, agent, model, load) {
     flush();
     const at = Date.now();
     running = true;
+    lastBeat = at;
     entry({ kind: "prompt", at, text: cut(text, limits.prompt), from: "person" });
     void report("session.turn-started", at, { promptSha256: createHash("sha256").update(text).digest("hex") });
     call("session/prompt", { sessionId: agentSession, prompt: [{ type: "text", text }] }).then((answer) => ended(at, answer, null), (err) => ended(at, null, err));
