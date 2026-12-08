@@ -138,15 +138,15 @@ function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions):
 }
 
 /**
- * Refuses a handoff whose seed would ask an agent that its pylon, booted with `secrets`, never signs in. Only the boot
- * runs a harness's login, and only on a pylon granted one of its sign-in grants (signInGranted), so such an agent
- * answers `session/list` with its refusal, after the checkout has moved. A harness with no sign-in is not refused.
+ * Refuses a handoff whose seed would ask an agent that lists sessions only once signed in, when its pylon, booted with
+ * `secrets`, never signs it in. Only the boot runs a harness's login, and only on a pylon granted one of its sign-in
+ * grants (signInGranted), so such an agent answers `session/list` with its refusal, after the checkout has moved.
  */
 export function checkSeedSignIn({ conversation }: Handoff, project: string, known: HarnessDefinitions, secrets: readonly SecretGrant[]): void {
   if (conversation === undefined || askedAgent(conversation.harness, known) === undefined) return;
   const definition = known[conversation.harness]!;
   const { signIn } = definition;
-  if (signIn === null || signInGranted(definition, secrets)) return;
+  if (definition.conversation?.listsSignedIn !== true || signIn === null || signInGranted(definition, secrets)) return;
   const [through, fix] = signIn.login !== undefined ? [`the ${signIn.login} login`, `Add the ${signIn.login} login to project ${project}`]
     : [signIn.grants.map(({ name }) => name).join(" or "), `Grant project ${project} ${signIn.grants[0]!.name}`];
   throw new Refusal("conflict", `the seed of this handoff asks ${definition.label} where its session started, and a pylon signs ${definition.label} in only through ${through}, which project ${project} does not grant its pylons. ${fix}, then hand off again`, "no-login");

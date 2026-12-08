@@ -126,6 +126,11 @@ test("a handoff of a session whose agent the pylon's boot would not sign in is r
   const started = await s.call("POST", "/v1/threads", moved);
   assert.equal(started.status, 201, JSON.stringify(started.body));
   assert.equal(s.registry.threads.claudeWorker((started.body as Thread).id)!.harness, "antigravity");
+
+  // Pi's adapter lists a session from its file, signed in or not, so a project without the chatgpt login still takes one.
+  assert.equal((await s.call("PATCH", "/v1/projects/acme", { logins: [] })).status, 200);
+  const pi = await s.call("POST", "/v1/threads", { ...moved, agent: "pi", requestId: "handoff:pi", handoff: { ...handoff, conversation: { harness: "pi", session: "p-1", files: [{ path: "agent/sessions/--work-acme--/2026-12-06T21-39-43-101Z_p-1.jsonl" }] } } });
+  assert.equal(pi.status, 201, JSON.stringify(pi.body));
 });
 
 test("a handoff start that names its worker as agent claude-code, with the message, starts the same worker", async (t) => {
