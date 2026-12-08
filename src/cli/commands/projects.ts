@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { buffer } from "node:stream/consumers";
 import { secretHostPattern, secretNamePattern } from "../../protocol/secret-grants.ts";
 import { CliError, UsageError } from "../transport.ts";
-import { type Command, listText, str, strs, request, resourcesOf, resourceOptions, table } from "../kit.ts";
+import { type Command, type Io, listText, str, strs, request, resourcesOf, resourceOptions, table } from "../kit.ts";
 import { defaultSecondReview, projectRoutes, type LoginKind, type Project, type ProjectAnswer, type SecondReview } from "../../contract/projects.ts";
 import type { ReviewerSeat } from "../../protocol/roles.ts";
 
@@ -73,9 +74,9 @@ const seatsOf = ({ roles }: Project) => [
 const seatsText = (p: Project) => seatsOf(p).length === 0 ? "the install's reviewer seats" : `seats: ${seatsOf(p).join(", ")}`;
 
 /** The API trims it and refuses one that is empty or too long. */
-function rulesFileOf(path: string): string {
+async function rulesFileOf(path: string, stdin: Io["stdin"]): Promise<string> {
   try {
-    return readFileSync(path === "-" ? 0 : path, "utf8");
+    return (path === "-" ? await buffer(stdin) : await readFile(path)).toString("utf8");
   } catch (err) {
     throw new CliError("invalid", `--rules-file could not read ${path === "-" ? "stdin" : path}: ${(err as Error).message}`);
   }
@@ -156,7 +157,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       "auto-review": { type: "string" }, pipeline: { type: "string" }, "rules-file": { type: "string" }, "clear-rules": { type: "boolean" },
       "second-reviewer": { type: "string" }, "reviewer-agent": { type: "string" }, "second-reviewer-agent": { type: "string" },
     },
-    async run(api, [id], v) {
+    async run(api, [id], v, _follow, { io }) {
       const patch: Record<string, unknown> = {};
       for (const [flag, field] of [["node", "defaultNode"], ["branch", "defaultBranch"]] as const) {
         if (v[flag] !== undefined) patch[field] = str(v, flag);
@@ -188,7 +189,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       const rulesFile = str(v, "rules-file");
       if (v["clear-rules"] && rulesFile !== undefined) throw new UsageError("--clear-rules conflicts with --rules-file");
       if (v["clear-rules"]) patch.standingRules = null;
-      else if (rulesFile !== undefined) patch.standingRules = rulesFileOf(rulesFile);
+      else if (rulesFile !== undefined) patch.standingRules = await rulesFileOf(rulesFile, io.stdin);
       if (Object.keys(seats).length) {
         // The API replaces a project's roles whole, so the flags change only the seats they name.
         const current = (await request(api, projectRoutes.list, { query: { removed: true } })).find((project) => project.id === id);
@@ -212,7 +213,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
       "allow-host": { type: "string", multiple: true }, login: { type: "string", multiple: true }, secret: { type: "string", multiple: true },
       scratch: { type: "boolean" }, "rules-file": { type: "string" }, "auto-review": { type: "string" },
     },
-    async run(api, [id, url], v) {
+    async run(api, [id, url], v, _follow, { io }) {
       // A forgotten URL must not quietly make a scratch project.
       if ((url === undefined) === (v.scratch !== true)) throw new UsageError("project add takes a <repo-url> or --scratch, and not both");
       const repoUrl = url ?? null;
@@ -225,7 +226,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
         id: id!, repoUrl, ...branch === undefined ? {} : { defaultBranch: branch }, ...node === undefined ? {} : { defaultNode: node }, ...resources === undefined ? {} : { resources },
         // The API refuses a login it does not know.
         allowedHosts: strs(v, "allow-host"), secrets, logins: strs(v, "login") as LoginKind[],
-        ...rulesFile === undefined ? {} : { standingRules: rulesFileOf(rulesFile) },
+        ...rulesFile === undefined ? {} : { standingRules: await rulesFileOf(rulesFile, io.stdin) },
       } });
       // Only an edit records who turned auto review on, so a new project's add cannot name someone else.
       let p = added;

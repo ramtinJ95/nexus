@@ -1,8 +1,9 @@
 /**
  * The reader of `nexus setup sync`: the files setupFiles lists under one home, on macOS or Linux. It opens nothing else,
  * so no credentials file is read: ~/.claude/.credentials.json, which holds Claude Code's OAuth tokens on Linux (macOS
- * keeps them in the Keychain), ~/.codex/auth.json, which holds Codex's API key or ChatGPT tokens, and
- * ~/.codex/.credentials.json, where Codex keeps MCP servers' OAuth tokens when it has no keyring. A listed path that is a
+ * keeps them in the Keychain), ~/.codex/auth.json, which holds Codex's API key or ChatGPT tokens,
+ * ~/.codex/.credentials.json, where Codex keeps MCP servers' OAuth tokens when it has no keyring, and
+ * ~/.gemini/antigravity-cli/antigravity-oauth-token, where Antigravity keeps its OAuth token. A listed path that is a
  * link to one of those is refused by its real path, which is resolved without opening the file. readBundle packs the
  * plugins Claude Code has under ~/.claude/plugins and each harness's skills from the folders skillFolders names, and
  * reads nothing else there.
@@ -18,8 +19,8 @@ import { bundleName, bundleTooLarge, canonicalBundle, largestFiles, pluginLabel,
 import { bundleSecrets } from "../setup-scrub.ts";
 import { compare } from "../util/compare.ts";
 
-/** The names of the files that hold a token: those in ~/.claude and ~/.codex, and ~/.claude.json, which Claude Code keeps beside ~/.claude. */
-const credentialFiles: readonly string[] = [".credentials.json", "auth.json", ".claude.json"];
+/** The names of the files that hold a token: those in ~/.claude, ~/.codex and ~/.gemini/antigravity-cli, and ~/.claude.json, which Claude Code keeps beside ~/.claude. */
+const credentialFiles: readonly string[] = [".credentials.json", "auth.json", ".claude.json", "antigravity-oauth-token"];
 
 /** The calls the reader makes, which a test records. */
 export interface SetupIo { readFile(path: string): Promise<Buffer>; readdir: typeof readdir; lstat: typeof lstat; stat: typeof stat; realpath: typeof realpath; readlink: typeof readlink }

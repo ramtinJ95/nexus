@@ -2,7 +2,7 @@ import { type Command, request, table } from "../kit.ts";
 import { versionsText } from "../config.ts";
 import { doctorRoutes, type DoctorReport } from "../../contract/reports.ts";
 
-export function doctorText(report: DoctorReport): string {
+function doctorText(report: DoctorReport): string {
   const rows = report.checks.map((c) => [`  ${c.status}`, c.name, c.text]);
   const [head, ...widths] = table(["  Status", "Check", "Result"], rows).split("\n");
   const lines: string[] = [head!];

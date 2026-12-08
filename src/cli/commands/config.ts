@@ -9,7 +9,7 @@ const seatSource = (s: ConfigSeat) => s.rule === null ? s.source : `${s.source},
 const conversationText = ({ conversation: c }: ConfigHarness) =>
   c === null || c === undefined ? "" : `~/${c.store.path}${c.store.env === undefined ? "" : ` ($${c.store.env})`}: ${c.files.map((f) => f.path).join(", ")}`;
 
-export function configText(view: ConfigView): string {
+function configText(view: ConfigView): string {
   return [
     view.project === null ? "Roles" : `Roles, with project ${view.project}`,
     table(["  Role", "Agent", "Model", "Effort", "Source"], view.roles.map((s) =>

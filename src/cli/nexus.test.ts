@@ -15,6 +15,7 @@ import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { Readable, Writable } from "node:stream";
 import type { Thread } from "../control/thread-store.ts";
 import { titleOf } from "../thread-title.ts";
 import type { TailnetNodeId } from "../ids.ts";
@@ -22,7 +23,8 @@ import { testCertificate } from "../test-certificate.ts";
 import { deadPort, listening, tempDir } from "../test-support/kit.ts";
 import { call, CliError, follow } from "./transport.ts";
 import { apiIdleMs } from "../contract/route.ts";
-import { whenRunning, type Api } from "./kit.ts";
+import { globalOptions, whenRunning, type Api } from "./kit.ts";
+import { main } from "./main.ts";
 import { allCommands, commandModules, commandNames, sections } from "./commands/index.ts";
 import { version } from "../version.ts";
 import { harnessIds } from "../protocol/harnesses.ts";
@@ -255,14 +257,25 @@ test("global flags work before the command as after it", async (t) => {
   const dead = { NEXUS_URL: `http://127.0.0.1:${await deadPort(t)}`, NEXUS_SOCKS: "" };
   assert.deepEqual(await listed(["--socks", "none", "--url", s.localUrl, "--json", "projects"], dead), [project], "--socks and --url before projects");
   assert.deepEqual(await listed([`--url=${s.localUrl}`, "--socks=none", "--json", "projects"], dead), [project], "and as --flag=value");
+  assert.deepEqual(await listed(["--timeout", "5", "--json", "projects"]), [project], "--timeout before projects");
   assert.equal((await s.nexus(["-h", "start"])).stdout, (await s.nexus(["start", "--help"])).stdout);
-  assert.deepEqual(await s.nexus(["--bogus", "projects"]), { code: 64, stdout: "", stderr: "nexus: unknown flag --bogus, since before a command nexus takes only --json, --url, --socks, --help and --version. Run nexus --help for usage\n" });
+  const expectedFlags = [...Object.keys(globalOptions).map((flag) => `--${flag}`), "--version"];
+  const expectedList = `${expectedFlags.slice(0, -1).join(", ")} and ${expectedFlags.at(-1)}`;
+  assert.deepEqual(await s.nexus(["--bogus", "projects"]), { code: 64, stdout: "", stderr: `nexus: unknown flag --bogus, since before a command nexus takes only ${expectedList}. Run nexus --help for usage\n` });
+  assert.ok(expectedFlags.includes("--timeout"));
   const thread: Thread = await s.json(["start", "--project", "acme", "--title", "Flags"]);
   const sent = s.fake.calls.length;
   assert.deepEqual(await s.nexus(["help", "send", thread.id, "--", "hello"]), await s.nexus(["send", "--help"]));
   assert.equal(s.fake.calls.length, sent, "help sends nothing");
   assert.equal((await s.nexus(["--json", "send", thread.id, "--", "--json"])).code, 0);
   assert.deepEqual(s.fake.calls.at(-1)?.slice(0, 3), ["send", thread.id, "--json"], "a leading flag stays before --");
+  const afterDash = await s.nexus(["send", "th-0123456789ab", "--", "--json"]);
+  assert.deepEqual([afterDash.code, afterDash.stdout, afterDash.stderr], [4, "", "nexus: no thread th-0123456789ab\n"], "--json after -- is text, not a flag");
+  const groupAfterDash = await s.nexus(["image", "--", "--json"]);
+  assert.equal(groupAfterDash.code, 64);
+  assert.match(groupAfterDash.stderr, /^  nexus image build/, "--json after -- does not turn group help into JSON");
+  const beforeDash = await s.nexus(["--json", "send", "th-0123456789ab", "--", "--json"]);
+  assert.deepEqual([beforeDash.code, JSON.parse(beforeDash.stderr)], [4, { error: "no thread th-0123456789ab", kind: "not-found", status: 404, code: null }]);
 });
 
 test("a usage error points at its command's help, and an error that is not about usage points nowhere", async (t) => {
@@ -591,4 +604,39 @@ test("whenRunning tries a retryable refusal again and fails at once on any other
     await assert.rejects(whenRunning(api, process, "th-0123456789ab", () => { refusals++; throw refusal; }, "nothing was sent"), refusal);
     assert.equal(refusals, 1, `${refusal.code}: a refusal that is not retryable is not tried again, whatever its code`);
   }
+});
+
+test("a mutation rides a control-plane restart during its health preflight before sending the mutation", async (t) => {
+  const asked: string[] = [];
+  let drops = 1;
+  const server = createHttpServer(withHealth((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    req.resume();
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "th-0123456789ab", status: "archived" }));
+  }));
+  server.on("connection", (socket) => {
+    if (drops-- > 0) socket.resetAndDestroy();
+  });
+  const port = await listening(t, server);
+  const home = await tempDir("nexus-restart-preflight-", t);
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const waits: number[] = [];
+  const out = (chunks: string[]) => new Writable({
+    decodeStrings: false,
+    write(chunk: Buffer | string, _encoding, done) { chunks.push(chunk.toString()); done(); },
+  });
+  const code = await main(["archive", "th-0123456789ab", "--url", `http://127.0.0.1:${port}`, "--socks", "none"], {
+    stdin: Readable.from([]),
+    stdout: out(stdout),
+    stderr: Object.assign(out(stderr), { isTTY: true }),
+    env: { PATH: process.env.PATH!, HOME: home },
+    sleep: async (ms) => { waits.push(ms); },
+  });
+  assert.equal(code, 0, stderr.join(""));
+  assert.deepEqual(waits, [1_000]);
+  assert.deepEqual(asked, ["POST /v1/threads/th-0123456789ab/archive"]);
+  assert.equal(stderr.length, 1);
+  assert.match(stderr[0]!, /Trying again for up to 15 s, as the control plane restarts on each deploy/);
+  assert.equal(stdout.join(""), "Archived th-0123456789ab.\n");
 });
