@@ -136,7 +136,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     return started === undefined ? undefined : itemView(registry, started.record, c.now);
   };
   const homePage = (c: Context, dialogs: Parameters<typeof home>[2], peek: Peek | null = null, card: string | null = null) =>
-    ok(home(c, { offline: offline(), role: c.role }, dialogs, peek, card));
+    ok(home(c, { offline: offline() }, dialogs, peek, card));
 
   /** A conversation's items. Only a Claude worker's transcript reads the thread's questions and who typed its prompts. */
   const itemsOf = (thread: ThreadId, worker: ShownWorker | null): ItemsOf => (view) =>

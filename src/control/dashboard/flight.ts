@@ -10,7 +10,7 @@ import type { Project } from "../project.ts";
 import type { PipelineItem } from "../pipeline.ts";
 import { needKind, needLabels, roundOf } from "../wording.ts";
 import { Html, html, act, since, dot, icon, ago, state, actualBadge, threadState, dims, type Part, type Tone } from "./view.ts";
-import type { Context, HomeView, Latest, Peek } from "./context.ts";
+import type { Context, Latest, Peek } from "./context.ts";
 import type { HeldWork } from "../work.ts";
 import { span } from "./elapsed.ts";
 import { prose } from "./markdown.ts";
@@ -60,12 +60,12 @@ const itemLine = (c: Context, i: PipelineItem): Line => ({ key: i.id, title: i.t
  * archived one only once it landed, for `deployedForMs` after its archive. A review's reviewer and check threads show
  * on their builder's line.
  */
-export function flightLines(c: Context, h: HomeView): Map<Stage, Line[]> {
+export function flightLines(c: Context): Map<Stage, Line[]> {
   const recent = (t: Thread) => isOpenStatus(t.status) || (t.status === "archived" && t.archivedAt !== undefined && c.now - t.archivedAt < deployedForMs);
   const lines = [
     ...c.items.filter((i) => i.thread === null).map((i) => itemLine(c, i)),
     ...c.projects.flatMap((p) => c.queuedIn(p.id)).map((q) => queuedLine(c, q)),
-    ...c.threads.filter((t) => recent(t) && h.role(t) === "builder").map((t) => [t, threadLine(c, t)] as const).filter(([t, l]) => t.status !== "archived" || l.life.stage === "deployed").map(([, l]) => l),
+    ...c.threads.filter((t) => recent(t) && c.role(t) === "builder").map((t) => [t, threadLine(c, t)] as const).filter(([t, l]) => t.status !== "archived" || l.life.stage === "deployed").map(([, l]) => l),
   ];
   const placed = Map.groupBy(lines.filter((l) => l.life.stage !== null), (l) => l.life.stage!);
   for (const stage of placed.values()) stage.sort((a, b) => a.order - b.order);
@@ -151,7 +151,7 @@ ${i.brief === null ? html`<p class="empty">No brief.</p>` : html`<div class="pee
 }
 
 /** The preview: where the work is, what moves it on, its latest reply, and the way to its page. */
-export function peekView(c: Context, h: HomeView, p: Peek | null): Html | false {
+export function peekView(c: Context, p: Peek | null): Html | false {
   if (p === null) return false;
   if (p.kind === "item") {
     const i = p.item;
@@ -179,7 +179,7 @@ ${next(life, q.waits.every((w) => w.state === "landed") ? undefined : html`<ul c
   }
   const { d } = p;
   const t = d.thread;
-  const role = h.role(t);
+  const role = c.role(t);
   const life = role === "builder" ? lifeOfThread(c, t.id) : null;
   const [label, tone] = threadState(p.row, c.now);
   const r = d.review;

@@ -105,6 +105,12 @@ const noteHeader = (note) => `**[${kinds[note.kind].label.toUpperCase()}]** \`${
 /** The numbered entries' header lines a message holds. */
 const headersIn = (text) => text.split("\n").map((line) => /^\d+\. (.*)$/.exec(line)?.[1]).filter((header) => header !== undefined);
 
+/** Those of `notes` whose header line `text` holds once for each note that shares it, grouped by header. */
+function heldNotes(notes, text) {
+  const headers = headersIn(text);
+  return [...Map.groupBy(notes, noteHeader)].flatMap(([header, group]) => headers.filter((h) => h === header).length >= group.length ? group : []);
+}
+
 /**
  * The review after a message is sent: `sent` is what the composer held when the send began, the review composed into
  * it and its notes as they were then. A note is done if the message holds its entry's header line and the note has
@@ -113,10 +119,7 @@ const headersIn = (text) => text.split("\n").map((line) => /^\d+\. (.*)$/.exec(l
  */
 export function afterSend(review, sent, text) {
   if (sent.composed === null) return review;
-  const headers = headersIn(text);
-  const groups = Map.groupBy(sent.notes, noteHeader);
-  const done = new Map([...groups].filter(([header, group]) => headers.filter((h) => h === header).length >= group.length)
-    .flatMap(([, group]) => group.map((note) => [note.id, JSON.stringify(note)])));
+  const done = new Map(heldNotes(sent.notes, text).map((note) => [note.id, JSON.stringify(note)]));
   return {
     ...review,
     notes: review.notes.filter((note) => done.get(note.id) !== JSON.stringify(note)),
@@ -131,10 +134,7 @@ export function afterSend(review, sent, text) {
  */
 export function heldBy(review, text) {
   if (review.composed === null || text.includes(review.composed.text)) return review;
-  const headers = headersIn(text);
-  const composed = review.notes.filter((n) => review.composed.ids.includes(n.id));
-  const held = [...Map.groupBy(composed, noteHeader)].filter(([header, group]) => headers.filter((h) => h === header).length >= group.length);
-  const ids = held.flatMap(([, group]) => group.map((n) => n.id));
+  const ids = heldNotes(review.notes.filter((n) => review.composed.ids.includes(n.id)), text).map((n) => n.id);
   if (ids.length === review.composed.ids.length) return review;
   return { ...review, composed: ids.length === 0 ? null : { ...review.composed, ids } };
 }

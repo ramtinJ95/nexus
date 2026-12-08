@@ -3,7 +3,7 @@
 // and polls the page to swap in each `data-live` region that changed. A thread page also follows its stream, which
 // sends the conversation region as the run streams, and reads its checkout's changes into the inspector, opening
 // each changed file's diff as a tab beside the conversation.
-import { coordinator, notificationChannel } from "./notifications.js";
+import { coordinator } from "./notifications.js";
 import { api } from "./request.js";
 import { chunk, el, end, follow, main, pollMs, recordVisit, refreshAfter, refreshNow, stream, tick, toggled } from "./page.js";
 import { pickPane, setOpen } from "./nav.js";
@@ -79,7 +79,7 @@ const showRow = (row, raises, quiet = false) => {
 };
 // A focused tab shows its own notice, and the tab that follows the events says which tab raises a background one.
 const notifications = coordinator((row) => void showRow(row, !focused() && raises(row)));
-const health = (change) => void checks.then((m) => m.showHealth(change, notificationChannel));
+const health = (change) => void checks.then((m) => m.showHealth(change));
 const caughtUp = (hand) => void checks.then((m) => m.caughtUp(hand));
 if (location.pathname === "/health") void checks.then((m) => m.markHealthSeen());
 const permission = el("button", { type: "button", className: "btn side-add", disabled: true });

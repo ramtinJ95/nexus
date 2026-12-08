@@ -134,7 +134,7 @@ export function permissionControl(button, { window, navigator } = globalThis) {
 const shown = new Map();
 // The newest change the page showed, so no change from before it notifies.
 const fresh = newChanges(Number(globalThis.document?.getElementById("health-link")?.dataset.change ?? 0));
-export function showHealth(change, notificationChannel, refreshed = refresh) {
+export function showHealth(change, refreshed = refresh) {
   if (!fresh(change)) return;
   const n = healthNotice(change);
   void shown.get(n.key)?.then((close) => close());
