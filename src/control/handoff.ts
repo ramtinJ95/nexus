@@ -147,9 +147,7 @@ export function checkSeedSignIn({ conversation }: Handoff, project: string, know
   const definition = known[conversation.harness]!;
   const { signIn } = definition;
   if (definition.conversation?.listsSignedIn !== true || signIn === null || signInGranted(definition, secrets)) return;
-  const [through, fix] = signIn.login !== undefined ? [`the ${signIn.login} login`, `Add the ${signIn.login} login to project ${project}`]
-    : [signIn.grants.map(({ name }) => name).join(" or "), `Grant project ${project} ${signIn.grants[0]!.name}`];
-  throw new Refusal("conflict", `the seed of this handoff asks ${definition.label} where its session started, and a pylon signs ${definition.label} in only through ${through}, which project ${project} does not grant its pylons. ${fix}, then hand off again`, "no-login");
+  throw new Refusal("conflict", `the seed of this handoff asks ${definition.label} where its session started, and a pylon signs ${definition.label} in only through ${signIn.grants.map(({ name }) => name).join(" or ")}, which project ${project} does not grant its pylons. Grant project ${project} ${signIn.grants[0]!.name}, then hand off again`, "no-login");
 }
 
 /**

@@ -20,6 +20,7 @@ import type { WorkerHandoff } from "../control/claude-worker.ts";
 import { codexProvider, harnesses, withBuiltIns } from "../protocol/harnesses.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { claudeConversation, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
+import { launchers } from "../probe/guest/launchers.ts";
 import { checkoutOf, snapshot } from "./handoff-git.ts";
 
 const run = promisify(execFile);
@@ -308,6 +309,31 @@ test("an ACP worker's session gets the folder its agent lists it in, made empty 
   const withoutList = await seed(join(pylon.root, "elsewhere"), "f-1.jsonl", { NEXUS_FAKE_ACP_NO_LIST: "1" });
   assert.equal(withoutList.code, 0, withoutList.output);
   assert.ok(!existsSync(join(pylon.root, "elsewhere")), "an agent without session/list gets the link only");
+});
+
+test("an agent that lists sessions only once signed in fails the seed with its refusal, and gets its folder once the boot's login has run", async (t) => {
+  const { laptop, state, pack, handoff: claude } = await handedOff(t);
+  const pylon = await pylonCheckout(t, laptop.origin, state.branch, state.base);
+  const fake = { ...notesHarness, worker: { driver: "acp", argv: [process.execPath, "fake-acp-agent.mjs"] }, conversation: { store: { path: ".fake-acp-agent" }, files: [{ path: "{id}.jsonl", snapshot: "lines" }] } } as const;
+  const tokenFile = join(pylon.root, ".gemini/antigravity-cli/antigravity-oauth-token");
+  const main = join(pylon.root, "laptop/main");
+  const seed = () => {
+    const conversation = Buffer.from(`${JSON.stringify({ cwd: main })}\n${JSON.stringify({ prompt: "remember lantern", reply: "ok", tools: [] })}\n`);
+    const handoff: WorkerHandoff = { ...claude, conversation: { harness: "fake", session: "f-1", files: [{ path: "f-1.jsonl" }] }, session: "f-1" };
+    return apply(pylon.root, handoff, state.branch, [conversation.length], [conversation, pack], withBuiltIns({ fake }), { NEXUS_FAKE_ACP_SIGNED_OUT: tokenFile });
+  };
+
+  const refused = await seed();
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /nexus-acp-bridge: the agent answered session\/list with an error: \{"code":-32000,"message":"Authentication required"\}\nnexus handoff: the agent did not say which folder the session started in, so it cannot resume here\n$/);
+  assert.ok(!existsSync(main));
+
+  // What a boot granted NEXUS_ANTIGRAVITY_TOKEN runs as Antigravity's login, here with a placeholder for its value.
+  const login = await run("sh", ["-c", launchers.antigravity.login!], { env: { ...process.env, HOME: pylon.root, NEXUS_ANTIGRAVITY_TOKEN: "placeholder" } });
+  assert.match(login.stdout, /agy: signed in to Google through NEXUS_ANTIGRAVITY_TOKEN/);
+  const applied = await seed();
+  assert.equal(applied.code, 0, applied.output);
+  assert.deepEqual(await readdir(main), [], "the folder the session started in, which the agent now lists, is made");
 });
 
 /** A laptop's Pi session `id`, started in `cwd`, as Pi writes one: its header, a prompt and its reply. */

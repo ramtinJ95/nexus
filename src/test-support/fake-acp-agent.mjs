@@ -17,7 +17,8 @@
  *   the agent reads another message, as codex-acp 2.13.0 sends Codex's warning about its config. It waits 20 ms after
  *   the answer, so that a client that sends its prompt at once has sent it before the text.
  * - With NEXUS_FAKE_ACP_SIGNED_OUT=1, `session/new` answers without models, as with a refused sign-in, and each
- *   prompt gets the recorded error reply and `end_turn`.
+ *   prompt gets the recorded error reply and `end_turn`. Set to a path instead, it is signed out until that file exists, and
+ *   while signed out `session/list` answers `Authentication required`, as agy 1.5.25 does until its token file exists.
  * - `session/list` gives each session's ID and the `cwd` it was made in, as agy's does. With NEXUS_FAKE_ACP_NO_LIST=1
  *   it offers no `session/list`, as an agent without one does.
  * - The prompt `recall`, in a session this process loaded, replies with that session's first prompt, as an agent that
@@ -39,7 +40,10 @@ const fixtures = new URL("./acp-fixtures/", import.meta.url);
 /** Each log by its scenario, the start of its file name. */
 const logs = Object.fromEntries(readdirSync(fixtures).map((name) => [name.split("-")[0], readFileSync(new URL(name, fixtures), "utf8").trim().split("\n").map((l) => JSON.parse(l))]));
 const speed = Number(process.env.NEXUS_FAKE_ACP_SPEED ?? 1);
-const signedOut = process.env.NEXUS_FAKE_ACP_SIGNED_OUT === "1";
+const signedOutAs = process.env.NEXUS_FAKE_ACP_SIGNED_OUT;
+const signedInBy = signedOutAs === undefined || signedOutAs === "1" ? undefined : signedOutAs;
+const listRefused = () => signedInBy !== undefined && !existsSync(signedInBy);
+const signedOut = () => signedOutAs === "1" || listRefused();
 const onLoad = process.env.NEXUS_FAKE_ACP_ON_LOAD;
 const lists = process.env.NEXUS_FAKE_ACP_NO_LIST !== "1";
 const trace = process.env.NEXUS_FAKE_ACP_TRACE;
@@ -196,7 +200,7 @@ function prompt(msg) {
   let stop;
   const run = {
     id: msg.id, session: sessionId, answered: false, cancelled: false, openTool: null,
-    turn: signedOut ? signedOutTurn : turns.get(text) ?? echoTurn(text === "recall" && loadedHere.has(sessionId) ? historyOf(sessionId)[0]?.prompt ?? text : text),
+    turn: signedOut() ? signedOutTurn : turns.get(text) ?? echoTurn(text === "recall" && loadedHere.has(sessionId) ? historyOf(sessionId)[0]?.prompt ?? text : text),
     kept: { prompt: text, reply: "", tools: [] },
     stopped: new Promise((resolve) => { stop = resolve; }),
   };
@@ -227,7 +231,7 @@ function handle(msg) {
       const sessionId = randomUUID();
       sessions.set(sessionId, { cwd: msg.params.cwd, turns: [] });
       save(sessionId);
-      return reply({ ...signedOut ? openedSignedOut : opened, sessionId });
+      return reply({ ...signedOut() ? openedSignedOut : opened, sessionId });
     }
     case "session/load": {
       const history = historyOf(msg.params.sessionId);
@@ -243,6 +247,7 @@ function handle(msg) {
     }
     case "session/list": {
       if (!lists) return fail({ code: -32601, message: `Method not found: ${msg.method}` });
+      if (listRefused()) return fail({ code: -32000, message: "Authentication required" });
       const ids = (existsSync(store) ? readdirSync(store, { withFileTypes: true }) : []).flatMap((f) => f.isFile() && f.name.endsWith(".jsonl") ? [f.name.slice(0, -".jsonl".length)] : []);
       return reply({ sessions: ids.flatMap((id) => { const s = read(id); return s === undefined ? [] : [{ sessionId: id, cwd: s.cwd }]; }) });
     }
