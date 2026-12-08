@@ -21,7 +21,7 @@ import { modelOf, type ShownWorker } from "./items.ts";
 import { runOf, stateBar, composer, type Run } from "./conversation.ts";
 import { isOpen } from "../questions.ts";
 import { convo, shownKey } from "./live-frames.ts";
-import { judgmentCards, questionCards, landing, cancelReview, nudgeCard, resumeCard } from "./cards.ts";
+import { judgmentCards, questionCards, landing, cancelReview, nudgeCard, resumeCard, holdsList } from "./cards.ts";
 import { layout, queuedLook } from "./shell.ts";
 import { lifeOfThread, roleLine } from "./lifecycle.ts";
 import { lifeTrack, timeline } from "./timeline.ts";
@@ -80,7 +80,7 @@ ${role === "builder" ? html`<nav class="life-bar" id="life" data-live aria-label
 ${life !== null && html`<section class="timeline-view" id="timeline-view" role="tabpanel" aria-label="Timeline" hidden><div class="tl-wrap" id="timeline" data-live>${timeline(c, page, life)}</div></section>`}
 <div class="scroll" id="scroll" role="tabpanel"><div class="convo" id="convo" data-rendered-reply-at="${read === null ? "" : renderedReplyAt ?? ""}"${shows !== null && html` data-shows="${shows}"`} data-live${agent.kind !== "none" && t.status !== "deleted" && html` data-stream="/threads/${t.id}/stream"`}>${shows === null && convo(t, view, items, model, worker, c.now)}</div><button type="button" class="btn btn-xs jump-end" id="jump-end" hidden>Jump to latest</button></div>
 <section class="file-view" id="file-view" role="tabpanel" aria-label="File diff" hidden></section>
-${t.status !== "deleted" && termView(t)}
+${t.status !== "deleted" && termView()}
 <div class="dock">
 <p id="action-status" class="comp-note" role="status" hidden></p>
 <div id="judgments" data-live>${judgmentCards(c, d)}</div>
@@ -101,7 +101,7 @@ ${t.status !== "deleted" && termView(t)}
  * terminal is the pylon's Herdr Core and its conversation stays in the composer. A Claude worker's lands in its
  * terminal, and Show in terminal attaches it to any session's, so the head names the whole core.
  */
-function termView(t: Thread): Html {
+function termView(): Html {
   return html`<section class="term-view" id="term-view" role="tabpanel" aria-label="Terminal" hidden>
 <div class="tv-head"><span class="tv-where">The pylon's Herdr Core</span><span class="tv-status" id="term-status" role="status"></span><button type="button" class="btn btn-xs" id="term-again" hidden>Attach again</button><button type="button" class="btn btn-xs btn-ghost" id="term-detach" hidden>Detach</button></div>
 <p class="tv-clip" id="term-copied" role="status" hidden></p><p class="tv-clip" id="term-refused" role="status" hidden></p>
@@ -280,7 +280,7 @@ ${pylon.notAnswering !== undefined && html`<p class="error">The guest has not an
 <section aria-labelledby="outputs-h"><h2 id="outputs-h">Outputs ${count(outputs.length + d.pullRequests.length)}</h2>
 ${!d.prWatch.enabled ? html`<p class="empty">${prWatchText(d.prWatch)}.</p>` : html`<p>${prWatchText(d.prWatch)}${d.prWatch.error && html` — ${d.prWatch.error}`}</p>`}
 ${d.pullRequests.map((pr) => html`<p><a href="${pr.url}" target="_blank" rel="noreferrer">PR #${pr.number}: ${pr.title}</a> — ${pr.state}, checks ${pr.checks}, review ${pr.review}</p>`)}
-${d.review != null && html`<p>Nexus ${reviewLine(d.review).lead}<a href="/threads/${d.review.reviewer}">${d.review.reviewer}</a>${reviewLine(d.review).tail}</p>${reviewersNote(d.review) !== null && html`<p class="dim">${reviewersNote(d.review)}</p>`}${roundNote(d.review) !== null && html`<p class="dim">${roundNote(d.review)}</p>`}${liveNote(d.review) !== null && html`<p class="dim">${liveNote(d.review)}</p>`}${d.review.phase.kind === "needs-person" && html`<ul class="error">${d.review.phase.holds.map((h) => html`<li>${h.text}</li>`)}</ul>`}${cancelReview(t.id, d.review, "btn-xs btn-ghost danger")}`}
+${d.review != null && html`<p>Nexus ${reviewLine(d.review).lead}<a href="/threads/${d.review.reviewer}">${d.review.reviewer}</a>${reviewLine(d.review).tail}</p>${reviewersNote(d.review) !== null && html`<p class="dim">${reviewersNote(d.review)}</p>`}${roundNote(d.review) !== null && html`<p class="dim">${roundNote(d.review)}</p>`}${liveNote(d.review) !== null && html`<p class="dim">${liveNote(d.review)}</p>`}${d.review.phase.kind === "needs-person" && holdsList(d.review.phase.holds)}${cancelReview(t.id, d.review, "btn-xs btn-ghost danger")}`}
 ${outputs.length === 0 ? html`<p class="empty">No other outputs yet.</p>` : html`<ul class="list outs">${outputs.map((o) => html`<li><span class="o-kind">${outputLabel[o.kind]}</span><code>${o.ref}</code></li>`)}</ul>`}
 </section>
 ${d.worker === undefined || worker === null ? "" : html`<section><h2>${worker.short} worker</h2><p>${d.worker.state} · ${d.worker.model ?? "unknown"}</p>${d.worker.handoff === undefined ? "" : html`<p>Handoff: ${handoffLine(d.worker.handoff, d.worker.state === "seeding")}</p>`}${d.worker.message === undefined ? "" : html`<pre>${d.worker.message}</pre>`}</section>`}

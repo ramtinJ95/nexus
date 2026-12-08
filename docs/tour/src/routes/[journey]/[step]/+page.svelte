@@ -2,7 +2,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import CodeLinks from "#lib/CodeLinks.svelte";
-  import { editions } from "#lib/kinds.ts";
+  import { editions, tintStyle, tintVars } from "#lib/kinds.ts";
   import { inline } from "#lib/markdown.ts";
   import { componentPage, homePage, multiplayerPage, stepPage } from "#lib/pages.ts";
   import { stageLines } from "#lib/stage/lines.ts";
@@ -97,7 +97,7 @@
               <span aria-hidden="true">·</span>
               <span class="count">Step {step.index + 1} of {journey.steps.length}</span>
               {#if journey.edition === "multiplayer"}
-                <span class="pill" style="color: var(--good); background: var(--good-wash);">
+                <span class="pill" style={tintStyle("good")}>
                   {editions.multiplayer}
                 </span>
               {/if}
@@ -163,7 +163,7 @@
 
           {#if step.callout}
             {@const callout = callouts[step.callout.kind]}
-            <aside style="--tint: var(--{callout.tint}); --wash: var(--{callout.tint}-wash);">
+            <aside style={tintVars(callout.tint)}>
               <strong>{callout.label}</strong>
               <!-- eslint-disable-next-line svelte/no-at-html-tags -->
               <p>{@html inline(step.callout.text)}</p>

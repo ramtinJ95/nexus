@@ -10,7 +10,8 @@ import { defaultClaudeModel, defaultHarnessModel } from "../../protocol/models.t
 import { antigravityTokenGrant, chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import { shellQuote as q } from "../../shell.ts";
 import { callTimeoutMs, onClaudeTranscript } from "../../guest-contract.ts";
-import { checkoutDir, claudeManagedSettings, claudeProjects, home, piSessions, pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
+import { checkoutDir, claudeManagedSettings, claudeProjects, piSessions, pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
+import { quickExec } from "./core.ts";
 
 /** The behaviour of a harness whose sessions start in a terminal. */
 interface Slots {
@@ -327,9 +328,7 @@ export function launcherIn(known: HarnessDefinitions, id: HarnessId): Launcher |
  */
 async function claudeResume(guest: Guest, id: string): Promise<{ args: readonly string[]; hasHistory: boolean }> {
   const argv = ["sh", "-c", onClaudeTranscript(":", 1), id, claudeProjects];
-  const { exitCode, output } = guest.directExec !== undefined
-    ? await guest.directExec(argv, { timeoutMs: callTimeoutMs })
-    : await guest.exec(argv, { cwd: home, timeoutMs: callTimeoutMs });
+  const { exitCode, output } = await quickExec(guest, argv, callTimeoutMs);
   if (exitCode === 0) return { args: ["--resume", id], hasHistory: true };
   if (exitCode === 1) return { args: ["--session-id", id], hasHistory: false };
   throw new Error(`looking for Claude Code transcript ${id} failed with exit ${exitCode}: ${output}`);
@@ -337,9 +336,7 @@ async function claudeResume(guest: Guest, id: string): Promise<{ args: readonly 
 
 async function seedClaude(guest: Guest): Promise<void> {
   const argv = ["node", "-e", seedClaudeState, checkoutDir, pylonInfoFile, claudeManagedSettings];
-  const seeded = guest.directExec !== undefined
-    ? await guest.directExec(argv, { timeoutMs: callTimeoutMs })
-    : await guest.exec(argv, { cwd: home, timeoutMs: callTimeoutMs });
+  const seeded = await quickExec(guest, argv, callTimeoutMs);
   if (seeded.exitCode !== 0) throw new Error(`seeding Claude state failed: ${seeded.output}`);
 }
 

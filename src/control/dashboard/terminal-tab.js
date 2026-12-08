@@ -30,7 +30,7 @@ const fading = new Map();
  * Shows the session in the terminal at `address` in the terminal tab, which shows one terminal at a time: an attached one detaches, and
  * the tab attaches again there. herdr-app shows every session of the pylon at once.
  */
-export async function showSession(thread, address) {
+export async function showSession(address) {
   landing = address;
   (await terminal)?.close();
   showTab(terminalTab);

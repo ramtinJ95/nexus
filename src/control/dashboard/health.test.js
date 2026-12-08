@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { caughtUp, healthNotice, newChanges, notice, owedHealthSeen, showHealth } from "./health.js";
-import { notificationChannel } from "./notifications.js";
 import * as health from "./health.js";
 import { readFileSync } from "node:fs";
 
@@ -72,10 +71,10 @@ test("a change in a background tab shows a system notification that its recovery
   t.after(() => { for (const [k, d] of Object.entries(before)) d === undefined ? delete globalThis[k] : Object.defineProperty(globalThis, k, d); });
   let refreshes = 0;
   const refreshed = async () => { refreshes += 1; };
-  showHealth({ ...change("ok", "warn"), id: 101 }, notificationChannel, refreshed);
+  showHealth({ ...change("ok", "warn"), id: 101 }, refreshed);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(shown.map((n) => [n.title, n.body, n.open]), [["rj-firebat disk: warn", "12.4 of 98.0 GiB free", true]]);
-  showHealth({ ...change("warn", "ok"), id: 102 }, notificationChannel, refreshed);
+  showHealth({ ...change("warn", "ok"), id: 102 }, refreshed);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(shown.map((n) => n.open), [false], "the recovery closes the alert, and says so in no system notification");
   assert.equal(refreshes, 2, "each change refreshes the sidebar's count");

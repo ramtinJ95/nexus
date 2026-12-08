@@ -13,7 +13,7 @@
  */
 import type { WebSocket } from "ws";
 import type { ByteStream } from "../protocol/streams.ts";
-import { maxQueuedKeys, type Ending } from "./attach.ts";
+import { inputQueue, keepAlive, type Ending } from "./attach.ts";
 
 export async function serveExec(ws: WebSocket, stream: ByteStream, signal: AbortSignal, pingMs: number): Promise<void> {
   ws.on("error", () => undefined);
@@ -21,23 +21,8 @@ export async function serveExec(ws: WebSocket, stream: ByteStream, signal: Abort
   ws.on("close", () => left.abort());
   const ended = AbortSignal.any([signal, left.signal]);
   ended.addEventListener("abort", () => stream.abort(), { once: true });
-  let answered = true;
-  ws.on("pong", () => { answered = true; });
-  const ping = setInterval(() => {
-    if (!answered) return void ws.terminate();
-    answered = false;
-    ws.ping();
-  }, pingMs);
-  let input = Promise.resolve();
-  let queued = 0;
-  const enqueue = (bytes: number, write: () => Promise<void>) => {
-    queued += bytes;
-    if (queued > maxQueuedKeys) ws.pause();
-    input = input.then(write).catch(() => undefined).finally(() => {
-      queued -= bytes;
-      if (queued <= maxQueuedKeys && ws.isPaused) ws.resume();
-    });
-  };
+  const ping = keepAlive(ws, pingMs);
+  const { enqueue } = inputQueue(ws);
   ws.on("message", (data, binary) => {
     if (binary) {
       const bytes = data as Buffer;

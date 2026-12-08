@@ -10,7 +10,7 @@ import { readdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { tempDir } from "../test-support/kit.ts";
+import { listening, tempDir } from "../test-support/kit.ts";
 import { version } from "../version.ts";
 
 const cli = fileURLToPath(new URL("./nexus.ts", import.meta.url));
@@ -25,10 +25,7 @@ async function manyProjects(t: TestContext): Promise<string> {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(req.url === "/v1/health" ? { commit: null, version } : projects));
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  return `http://127.0.0.1:${await listening(t, server)}`;
 }
 
 /** Runs the CLI with its stdout read by `read`, and resolves with its exit and its stderr. */

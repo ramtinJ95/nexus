@@ -1,12 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { Writable } from "node:stream";
 import { createServer } from "node:http";
 import { localTime, pollUntil, request, restartMs, ridingRestarts, table, when, type Api, type Result } from "./kit.ts";
 import { call, CliError } from "./transport.ts";
 import { createServer as createTcpServer } from "node:net";
-import { deadPort } from "../test-support/kit.ts";
+import { deadPort, listening } from "../test-support/kit.ts";
 import { allCommands } from "./commands/index.ts";
 import type { Preview } from "../contract/threads.ts";
 import { apiIdleMs, apiPingMs, pylonWaitMs } from "../contract/route.ts";
@@ -74,10 +73,8 @@ test("a GET that meets a refused connection says so once and succeeds once the c
   const reading = api("GET", "/v1/projects");
   await first;
   // The dead port cannot be freed and taken back without a window another test could listen in, so the next try reaches a server of its own.
-  const server = createServer((_req, res) => res.writeHead(200, { "content-type": "application/json" }).end("[]")).listen(0, "127.0.0.1");
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  await once(server, "listening");
-  endpoint.url = new URL(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
+  const server = createServer((_req, res) => res.writeHead(200, { "content-type": "application/json" }).end("[]"));
+  endpoint.url = new URL(`http://127.0.0.1:${await listening(t, server)}`);
   t.mock.timers.tick(1_000);
   assert.deepEqual(await reading, []);
   assert.equal(notes.length, 1);
@@ -107,10 +104,8 @@ test("a wait on a terminal says the state it knows before its first poll answers
 });
 
 test("a GET over TLS whose handshake the control plane drops tries again, as one whose connection it refuses does", async (t) => {
-  const dropping = createTcpServer((socket) => socket.destroy()).listen(0, "127.0.0.1");
-  t.after(() => new Promise((resolve) => dropping.close(resolve)));
-  await once(dropping, "listening");
-  const { notes, first, api } = await restarting(t, (dropping.address() as { port: number }).port, "https");
+  const dropping = createTcpServer((socket) => socket.destroy());
+  const { notes, first, api } = await restarting(t, await listening(t, dropping), "https");
   const reading = api("GET", "/v1/projects");
   await first;
   assert.match(notes[0]!, /^the TLS handshake with 127\.0\.0\.1 failed: .+\. Trying again for up to 15 s/);

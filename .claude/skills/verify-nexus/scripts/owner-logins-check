@@ -20,7 +20,6 @@ claude_bob="sk-ant-oat01-bob-made-up-$(date +%s)"
 github_alice="ghp_verifyalice0$(date +%s)"
 github_bob="ghp_verifybob0$(date +%s)"
 val() { eval "printf '%s' \"\${${1}_${2}}\""; }
-as() { [ "$1" = bob ] && echo "--as bob" || true; }
 
 code=0
 "$V" cli olc-start-bob-signed-out --as bob -- start --project spoon --claude "owner logins: bob signed out" --json >/dev/null 2>&1 || code=$?
@@ -31,12 +30,9 @@ jq -e '.code == "no-login"' <<< "$said" >/dev/null || fail "bob's refusal is not
 grep -q "has no Claude or GitHub login" <<< "$said" || fail "bob's refusal does not name the Claude and GitHub logins"
 
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  printf '%s\n' "$(val claude "$who")" | "$V" cli "olc-login-claude-$who" $(as "$who") -- login claude >/dev/null
-  # shellcheck disable=SC2046
-  printf '%s\n' "$(val github "$who")" | "$V" cli "olc-login-github-$who" $(as "$who") -- login github >/dev/null
-  # shellcheck disable=SC2046
-  tid=$("$V" cli "olc-start-$who" $(as "$who") -- start --project spoon --claude "owner logins: $who's" --json | jq -r .id)
+  printf '%s\n' "$(val claude "$who")" | "$V" cli "olc-login-claude-$who" --as "$who" -- login claude >/dev/null
+  printf '%s\n' "$(val github "$who")" | "$V" cli "olc-login-github-$who" --as "$who" -- login github >/dev/null
+  tid=$("$V" cli "olc-start-$who" --as "$who" -- start --project spoon --claude "owner logins: $who's" --json | jq -r .id)
   eval "thread_$who=\$tid"
   echo "$who started $(val thread "$who")"
 done

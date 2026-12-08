@@ -10,6 +10,7 @@ import { reservedCases } from "../contract/reserved.ts";
 import type { ProjectId, ThreadId } from "../ids.ts";
 import type { ThreadStatus } from "./reconcile.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
+import { compare } from "../util/compare.ts";
 
 /**
  * The model a worker builder runs when it named none and Nexus knows no default of its harness's. No reviewer can be
@@ -202,7 +203,7 @@ export function changeOf(base: string, files: readonly ChangedFile[] | null): Ch
   const unshown = files.find((f) => f.patch === "");
   if (unshown !== undefined) return { kind: "unknown", why: `GitHub shows no patch for ${unshown.path}` };
   const id = (f: ChangedFile) => createHash("sha256").update(JSON.stringify([f.previous, f.path, f.modes ?? null, f.patch.split("\n").filter((line) => !line.startsWith("@@"))])).digest("hex");
-  return { kind: "known", base, files: files.map((f) => ({ path: f.path, id: id(f) })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0) };
+  return { kind: "known", base, files: files.map((f) => ({ path: f.path, id: id(f) })).sort((a, b) => compare(a.path, b.path)) };
 }
 /** The paths whose patches differ between two changes, an empty list for the same change. */
 export function changedPaths(a: Extract<Change, { kind: "known" }>, b: Extract<Change, { kind: "known" }>): string[] {

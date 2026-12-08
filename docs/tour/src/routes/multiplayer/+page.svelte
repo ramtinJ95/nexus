@@ -4,7 +4,7 @@
   import { componentKinds, tintStyle } from "#lib/kinds.ts";
   import { inline } from "#lib/markdown.ts";
   import { componentPage } from "#lib/pages.ts";
-  import { spread } from "#lib/stage/lines.ts";
+  import { mapLines } from "#lib/stage/lines.ts";
   import Stage from "#lib/stage/Stage.svelte";
 
   let { data } = $props();
@@ -12,18 +12,7 @@
   const multiplayer = $derived(data.multiplayer);
   const map = $derived(data.maps.multiplayer);
   const everything = $derived(map.nodes.map((node) => node.id));
-  const lines = $derived(
-    spread(
-      map.edges.map((edge) => ({
-        from: edge.from,
-        to: edge.to,
-        label: edge.label,
-        back: false,
-        state: "before" as const,
-        order: 0
-      }))
-    )
-  );
+  const lines = $derived(mapLines(map.edges));
   // The parts a shared install adds stand out on its map.
   const added = $derived(data.added.map((component) => component.id));
   const sections = $derived(data.sections.filter((section) => section.edition === "multiplayer"));
@@ -55,7 +44,7 @@
 <main>
   <section class="intro">
     <div class="words">
-      <p><span class="pill" style="color: var(--good); background: var(--good-wash);">Shared install</span></p>
+      <p><span class="pill" style={tintStyle("good")}>Shared install</span></p>
       <h1>Multiplayer: one install, a whole team</h1>
       <!-- eslint-disable-next-line svelte/no-at-html-tags -->
       <p class="lead">{@html inline(multiplayer.summary)}</p>

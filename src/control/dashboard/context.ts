@@ -78,7 +78,7 @@ export interface Context {
   role(thread: Thread): Role;
 }
 
-export interface HomeView { offline: ReadonlySet<NodeName>; role(thread: Thread): Role }
+export interface HomeView { offline: ReadonlySet<NodeName> }
 
 /**
  * `cancelled` is, for the closed fold, the queued threads cancelled or deleted before they started, newest first. `project`

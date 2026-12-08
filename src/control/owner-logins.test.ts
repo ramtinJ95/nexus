@@ -2,25 +2,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { dir, image, observeNode, testApi, seedApi } from "../test-support/api-kit.ts";
+import { aliceLogin as alice, bobLogin as bob, callerOfAnswer, dir, image, observeNode, testApi, twoPeople, seedApi } from "../test-support/api-kit.ts";
 import { testObservation } from "../test-support/kit.ts";
 import { loginStore } from "./logins.ts";
 import { chatgptSignedOut, githubSignedOut, ownerLogins } from "./owner-logins.ts";
 import { GithubRefreshRefused, type GithubOAuthCredential } from "./github-app.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
-import { parseWhois } from "../node-base/tailscaled.ts";
 import { networkOptions } from "../pylon-vm/network.ts";
 import { githubGuardOf } from "../backends/pylon-vm/pylon-vm-backend.ts";
 import type { BootSpec } from "../pylon-vm/contracts.ts";
 import type { NodeName, Person, PylonId } from "../ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
-import { peopleOf } from "./people.ts";
 import { nodeSecrets } from "../probe/config.ts";
 import { ownerGrants } from "../protocol/secret-grants.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
-const bob = tailnet.bob.UserProfile!.LoginName as Person;
-const people = peopleOf({ [alice]: "admin", [bob]: "engineer" });
 const bobClaude = "sk-ant-oat01-bob-made-up-0000";
 const bobGithub = "ghp_bobMadeUp0000";
 const bobIdentity = { name: "Owner of ghp_bobM", email: `${bobGithub.length}+ghp_bobm@users.noreply.github.com` };
@@ -35,7 +30,7 @@ const mono = {
 /** An install whose people have signed in to nothing. */
 async function shared(t: Parameters<typeof testApi>[0]) {
   let caller: WhoisAnswer = tailnet.alice;
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }), logins: loginStore(join(dir, randomUUID())) });
+  const s = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => callerOfAnswer(caller), logins: loginStore(join(dir, randomUUID())) });
   const as = (a: WhoisAnswer) => { caller = a; };
   await seedApi(s, mono);
   return { ...s, as };

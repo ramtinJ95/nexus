@@ -129,6 +129,9 @@ ${aq.options.map((o, j) => html`<div class="ask-opt"><label><input type="${aq.mu
 </section>`;
 }
 
+/** What holds a review for a person, one line each. */
+export const holdsList = (holds: readonly { text: string }[]): Html => html`<ul class="error">${holds.map((h) => html`<li>${h.text}</li>`)}</ul>`;
+
 /**
  * Above the composer, for a builder whose review the person can land or is landing. The land route decides who may
  * land, and the page says so up front rather than offer a button that fails. In the inbox it leaves out the title and
@@ -160,13 +163,13 @@ ${phase.kind === "quoting" ? html`<p class="land-note">The reviewer quotes, from
   : phase.kind === "deploying" ? html`<p class="land-note">Deploying the merge commit ${short(phase.commit)} until every service reports it healthy.</p>`
   : phase.kind === "rolling-back" ? html`<p class="error">${phase.why} Rolling back to ${short(phase.previous)}.</p>`
   : phase.kind === "landed" ? html`<p class="land-note">Merged as ${short(phase.commit)}${c.deploys(r) && ", deployed, and every service reports it healthy"}.</p>`
-  : phase.kind === "needs-person" && html`<ul class="error">${phase.holds.map((h) => html`<li>${h.text}</li>`)}</ul>
+  : phase.kind === "needs-person" && html`${holdsList(phase.holds)}
 <p class="land-note">The merge commit ${short(r.merged!)} is on the default branch, but not deployed. Deploy it from a deployer with nexus deploy ${r.merged!}, or leave the fleet where it is, and cancel the review once nothing more is needed.</p>
 <div class="land-act need-act">${cancelReview(d.thread.id, r, "btn-ghost")}</div>`}
 </section>`;
   }
   const pr = reviewPr(d);
-  if (cannotLand(r, d.thread, pr) !== null) return r.phase.kind === "needs-person" ? heldReview(c, d, r, pr, lands, place) : null;
+  if (cannotLand(r, d.thread, pr) !== null) return r.phase.kind === "needs-person" ? heldReview(c, d, r, pr, lands, place, named, top) : null;
   const round = r.rounds.at(-1)!;
   // The PR watch can read a push before the loop's next pass starts a round on it.
   const moved = pushedHead(r, pr);
@@ -219,19 +222,18 @@ ${moved !== null ? html`<p class="land-note">The PR watch last read the pull req
  * One that merged or closed outside the review has nothing left to review. Cancelling it ends it for the person, who
  * then owns the pull request, and archives its reviewer.
  */
-function heldReview(c: Context, d: ServerDetail, r: Review, pr: ReturnType<typeof reviewPr>, land: boolean, place: Place): Html {
+function heldReview(c: Context, d: ServerDetail, r: Review, pr: ReturnType<typeof reviewPr>, land: boolean, place: Place, named: (title: string) => Html, top: (title: string) => Html | false): Html {
   const card = place === "inbox";
-  const id = namer(place, d.thread.id);
   const outside = pr === undefined || pr.state === "open" ? null : pr.state;
   const refusal = land || c.landRefusal === "no review loop" ? c.landRefusal : null;
   const again = outside === null && d.thread.status === "active";
   const confirm = `Review pull request #${r.pr.number}, "${r.pr.title}", again? A new reviewer thread starts at round 1${land ? ", and Nexus lands the pull request once it approves, as this project lands its reviews" : ""}.`;
   const title = outside === "merged" ? "Merged outside its review" : outside === "closed" ? "Closed outside its review" : needLabels["held-review"];
-  return html`<section class="landing held-review" ${card ? html`aria-label="${title}"` : html`aria-labelledby="${id("landing-h")}"`}>
-${!card && html`<div class="land-top"><h2 id="${id("landing-h")}">${title}</h2><a href="${r.pr.url}" target="_blank" rel="noreferrer">#${r.pr.number} ${r.pr.title} ↗</a></div>`}
+  return html`<section class="landing held-review" ${named(title)}>
+${top(title)}
 <p class="land-meta">${card ? "Reviewer" : `Ended in ${roundOf(r)} · reviewer`} <a href="/threads/${r.reviewer}">${r.reviewer}</a> on ${r.models.reviewer} (${r.reviewerKind})${r.second?.kind === "worker" && html` · second reviewer <a href="/threads/${r.second.thread}">${r.second.thread}</a> on ${r.second.model}`}</p>
 ${reviewersNote(r) !== null && html`<p class="land-note">${reviewersNote(r)}</p>`}
-${r.phase.kind === "needs-person" && html`<ul class="error">${r.phase.holds.map((h) => html`<li>${h.text}</li>`)}</ul>`}
+${r.phase.kind === "needs-person" && holdsList(r.phase.holds)}
 ${outside === "merged" ? html`<p class="land-note">Pull request #${r.pr.number} merged on GitHub outside this review, so nothing is left to review or land.${c.deploys(r) && " Nexus deploys only what it lands, so deploy the merge commit with nexus deploy if it should run."} Cancel the review once nothing more is needed.</p>`
   : outside === "closed" ? html`<p class="land-note">Pull request #${r.pr.number} closed on GitHub, so nothing is left to review or land. Cancel the review once nothing more is needed.</p>`
   : !again && html`<p class="land-note">The thread is ${d.thread.status}, so it cannot be reviewed again.</p>`}

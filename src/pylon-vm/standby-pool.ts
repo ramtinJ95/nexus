@@ -69,20 +69,16 @@ export interface StandbyPool {
 }
 
 interface ReadySlot {
-	id: string;
 	name: string;
 	dir: string;
 	scratchDir: string;
 	keyStr: string;
 	key: StandbyKey;
-	diskPath: string;
 	imageAssets: string;
-	createdAt: number;
 	ttlTimer: ReturnType<typeof setTimeout>;
 }
 
 interface WarmingSlot {
-	id: string;
 	keyStr: string;
 	key: StandbyKey;
 	abort: AbortController;
@@ -194,7 +190,7 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 		const scratchDir = scratchDirectory(stateRoot, dir);
 		const abort = new AbortController();
 
-		const entry: WarmingSlot = { id, keyStr: ks, key, abort, done: Promise.resolve() };
+		const entry: WarmingSlot = { keyStr: ks, key, abort, done: Promise.resolve() };
 		const done = (async () => {
 			await ensureSwept();
 			if (closed || abort.signal.aborted) return;
@@ -240,15 +236,12 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 				}, idleTtlMs);
 				ttlTimer.unref();
 				const slot: ReadySlot = {
-					id,
 					name,
 					dir,
 					scratchDir,
 					keyStr: ks,
 					key,
-					diskPath,
 					imageAssets,
-					createdAt: Date.now(),
 					ttlTimer,
 				};
 				ready.push(slot);
@@ -288,36 +281,27 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 			if (existsError(err, "ENOENT") || existsError(err, "EEXIST") || existsError(err, "ENOTEMPTY")) return null;
 			throw err;
 		}
-		try {
-			const inspection = await sendToDir(
-				staging,
-				{
-					action: "claim",
-					name: slot.name,
-					newName: target.name,
-					fromDir: staging,
-					dir: target.dir,
-					config: target.config,
-					boot: target.boot,
-					labels: target.labels,
-				},
-				signal,
-			);
-			if (inspection === null) {
-				// Standby controller died right before claim; remove staging dir and let caller fall back cleanly to cold create.
-				await rm(staging, { recursive: true, force: true }).catch(() => {});
-				await rm(slot.scratchDir, { recursive: true, force: true }).catch(() => {});
-				return null;
-			}
-			return inspection;
-		} catch (err) {
-			if (existsError(err, "ENOENT") || existsError(err, "ECONNREFUSED")) {
-				await rm(staging, { recursive: true, force: true }).catch(() => {});
-				await rm(slot.scratchDir, { recursive: true, force: true }).catch(() => {});
-				return null;
-			}
-			throw err;
+		const inspection = await sendToDir(
+			staging,
+			{
+				action: "claim",
+				name: slot.name,
+				newName: target.name,
+				fromDir: staging,
+				dir: target.dir,
+				config: target.config,
+				boot: target.boot,
+				labels: target.labels,
+			},
+			signal,
+		);
+		if (inspection === null) {
+			// Standby controller died right before claim; remove staging dir and let caller fall back cleanly to cold create.
+			await rm(staging, { recursive: true, force: true }).catch(() => {});
+			await rm(slot.scratchDir, { recursive: true, force: true }).catch(() => {});
+			return null;
 		}
+		return inspection;
 	};
 
 	const claim: StandbyPool["claim"] = async (key, diskPath, imageAssets, target, signal) => {

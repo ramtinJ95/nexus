@@ -80,11 +80,11 @@ export const handlers = {
   // As `nexus session open`, then shows the session in the terminal.
   "open-session": async (thread, { harness }) => {
     const { terminal } = await whenRunning(thread, () => request(pylonRoutes.openSession, { thread, body: { harness } }));
-    await showSession(thread, terminal);
+    await showSession(terminal);
   },
   // As `nexus session close`.
   "close-session": (thread, { session }) => request(pylonRoutes.closeSession, { thread, session }),
-  "show-session": (thread, { address }) => showSession(thread, address),
+  "show-session": (_, { address }) => showSession(address),
 };
 
 document.addEventListener("click", async (event) => {

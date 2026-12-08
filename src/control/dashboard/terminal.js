@@ -128,7 +128,7 @@ export function clipboardOf(clipboard, focused, told) {
 }
 
 /** What the terminal says about a clipboard write from the pylon: what became of it, its length and how it starts. */
-export function clipboardNotice(outcome, text) {
+function clipboardNotice(outcome, text) {
   const chars = `${text.length.toLocaleString("en-US")} character${text.length === 1 ? "" : "s"}`;
   const start = text.slice(0, clipStartChars).replace(/\r?\n/g, "⏎").replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]/gu, "�");
   const shown = `“${start}${text.length > clipStartChars ? "…" : ""}”`;

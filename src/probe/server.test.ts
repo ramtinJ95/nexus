@@ -41,7 +41,7 @@ import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, ty
 import { ensureCore } from "../guest-contract.ts";
 import { checkoutReader } from "../checkout-files.ts";
 import type { HostBridge, HostBridgeAnswer } from "../host-bridge.ts";
-import { tempDir, testImage, until } from "../test-support/kit.ts";
+import { freePort, listening, tempDir, testImage, until } from "../test-support/kit.ts";
 import { acpBridge, outputsDir, sessionsFile, workersDir } from "../../images/pylon/nexus-contract.ts";
 
 const node = "test-node" as NodeName;
@@ -520,9 +520,7 @@ test("jobs that finish together publish fewer snapshots than jobs, and the last 
   fake.hold();
   const envs = ids.map((id) => envelope({ ...spawnJob, pylonId: id, boot: { ...boot, pylonId: id } } as Job, node, Date.now()));
   for (const env of envs) await client.submit(env);
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   assert.equal((await events.next()).value?.type, "snapshot");
   const list = fake.backend.list;
   fake.backend.list = async () => { await new Promise((resolve) => setTimeout(resolve, 50)); return list(); };
@@ -858,6 +856,22 @@ test("observations name the secrets the node holds, never their values, and whet
   }
 });
 
+/** The events `client` observes from here on, which the test's end stops. */
+function observing(t: import("node:test").TestContext, client: ReturnType<typeof connectProbe>) {
+  const abort = new AbortController();
+  t.after(() => abort.abort());
+  return client.observe(abort.signal)[Symbol.asyncIterator]();
+}
+
+/** The snapshot an observe of `client` opens with, read once. */
+async function snapshotOf(client: ReturnType<typeof connectProbe>) {
+  const abort = new AbortController();
+  const snapshot: ProbeEvent | undefined = (await client.observe(abort.signal)[Symbol.asyncIterator]().next()).value;
+  abort.abort();
+  assert.ok(snapshot?.type === "snapshot");
+  return snapshot;
+}
+
 async function running(client: ReturnType<typeof connectProbe>) {
   const env = envelope(spawnJob, node, Date.now());
   await client.submit(env);
@@ -1016,9 +1030,7 @@ test("a message that resumes its Claude session publishes the session's new term
     ?? (argv[0] === "node" || argv[0] === "sh" ? { exitCode: argv.at(-1) === sessionsFile ? 3 : 0, output: "" } : assert.fail(`unexpected exec ${argv.join(" ")}`)));
   const { client } = await setup(t, {}, guest);
   await running(client);
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   assert.equal((await events.next()).value?.type, "snapshot");
   assert.deepEqual(await client.command(pylonId, { kind: "send-worker", session, text: "carry on" }), { kind: "send-worker", outcome: "sent", terminal: "t1", resumed: true });
   const e = (await events.next()).value;
@@ -1231,9 +1243,7 @@ test("each command kind waits for the reads or its Claude session or nothing, pu
 
   const list = fake.backend.list;
   fake.backend.list = () => { listed++; return list(); };
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   assert.equal((await events.next()).value?.type, "snapshot");
   let received = 1;
   void (async () => {
@@ -1331,10 +1341,7 @@ test("NEXUS_API calls reach the API as the pylon the bridge named, get the URL o
   };
   const dir = await mkdtemp(join(tmpdir(), "nexus-probe-"));
   t.after(() => rm(dir, { recursive: true }));
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  const gatewayPort = (free.address() as { port: number }).port;
-  await new Promise((resolve) => free.close(resolve));
+  const gatewayPort = await freePort();
   const fake = fakeBackend();
   const guest = { ...fakeGuest(() => ({ exitCode: 1, output: "unused" })), linkPort: async () => "web", previewOrigin: () => "http://127.0.0.1:9" as const };
   const previews = { gatewayPort, routesFile: join(dir, "routes.json"), tailscale: fakeTailscale().cli, get: viaGateway(() => `http://127.0.0.1:${gatewayPort}`).get };
@@ -1615,10 +1622,7 @@ test("a dropped connection is a lost stream, and the guest process's stdin ends"
 async function previewSetup(t: import("node:test").TestContext, services: Guest["services"] = () => Promise.reject(new Error("unused"))) {
   const dir = await mkdtemp(join(tmpdir(), "nexus-probe-"));
   t.after(() => rm(dir, { recursive: true }));
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  const gatewayPort = (free.address() as { port: number }).port;
-  await new Promise((resolve) => free.close(resolve));
+  const gatewayPort = await freePort();
   const tailscale = fakeTailscale();
   const fake = fakeBackend();
   let answer: HostBridgeAnswer | undefined;
@@ -1666,9 +1670,7 @@ test("spawn publishes its previews, a hit arrives on observe, pause keeps them a
   await run(client, withPreview(pylonId, 10000));
   assert.deepEqual(Object.keys(tailscale.entries()), ["10000"]);
 
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   const snapshot: ProbeEvent | undefined = (await events.next()).value;
   assert.ok(snapshot?.type === "snapshot");
   const observed = snapshot.observation.pylons.find((p) => p.pylonId === pylonId);
@@ -1748,9 +1750,7 @@ test("observations carry the ports the guest listens on, and one that starts lis
   const env = envelope(spawnJob, node, Date.now());
   await client.submit(env);
   await finished(client, env.jobId);
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   assert.deepEqual(runningPylon((await events.next()).value)?.listening, [{ port: 5173 }]);
   ports = [3000, 5173];
   for (;;) {
@@ -1767,9 +1767,7 @@ test("a listening poll reads the ports of the pylons the last snapshot saw runni
   const env = envelope(spawnJob, node, Date.now());
   await client.submit(env);
   await finished(client, env.jobId);
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   assert.deepEqual(runningPylon((await events.next()).value)?.listening, [{ port: 5173 }]);
   let listed = 0;
   const list = fake.backend.list;
@@ -1787,9 +1785,7 @@ test("a link-port command links the port in the guest, answers its service, and 
   const env = envelope(spawnJob, node, Date.now());
   await client.submit(env);
   await finished(client, env.jobId);
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   assert.equal((await events.next()).value?.type, "snapshot");
   assert.deepEqual(await client.command(pylonId, { kind: "link-port", port: 3000 }), { kind: "link-port", service: "port-3000" });
   assert.deepEqual(linked, [3000]);
@@ -1805,9 +1801,7 @@ test("opening or closing a session publishes a snapshot that lists the change", 
   const guest = fakeGuest((argv) => core.reply(argv) ?? { exitCode: argv.at(-1) === sessionsFile ? 3 : 0, output: "" });
   const { client } = await setup(t, {}, guest);
   await running(client);
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   assert.equal((await events.next()).value?.type, "snapshot");
   const sessions = async () => {
     const e = (await events.next()).value;
@@ -1884,10 +1878,7 @@ test("observations report the previews of the pylon's last successful spawn, not
   const { tailscale, open, run, gatewayPort } = await previewSetup(t);
   const { client } = await open();
   const observedPreviews = async () => {
-    const abort = new AbortController();
-    const snapshot: ProbeEvent | undefined = (await client.observe(abort.signal)[Symbol.asyncIterator]().next()).value;
-    abort.abort();
-    assert.ok(snapshot?.type === "snapshot");
+    const snapshot = await snapshotOf(client);
     const observed = snapshot.observation.pylons.find((p) => p.pylonId === pylonId);
     assert.ok(observed?.phase === "running");
     return observed.previews;
@@ -1906,10 +1897,7 @@ test("an unlinked port's route is withdrawn at once, and the pylon counts as una
   const { client } = await open();
   const linked: Job = { ...spawnJob, live: { previews: [{ service: "web", httpsPort: 10000 }, { service: "port-3000", httpsPort: 10001 }], overlay: [] } };
   const observed = async () => {
-    const abort = new AbortController();
-    const snapshot: ProbeEvent | undefined = (await client.observe(abort.signal)[Symbol.asyncIterator]().next()).value;
-    abort.abort();
-    assert.ok(snapshot?.type === "snapshot");
+    const snapshot = await snapshotOf(client);
     const pylon = snapshot.observation.pylons.find((p) => p.pylonId === pylonId);
     assert.ok(pylon?.phase === "running");
     return { liveHash: pylon.liveHash, previews: pylon.previews.map((p) => p.service) };
@@ -1934,10 +1922,7 @@ test("a spawn planned before an unlink that reaches the probe after it leaves th
   const { client } = await open();
   const linked: Job = { ...spawnJob, live: { previews: [{ service: "web", httpsPort: 10000 }, { service: "port-3000", httpsPort: 10001 }], overlay: [] } };
   const observed = async () => {
-    const abort = new AbortController();
-    const snapshot: ProbeEvent | undefined = (await client.observe(abort.signal)[Symbol.asyncIterator]().next()).value;
-    abort.abort();
-    assert.ok(snapshot?.type === "snapshot");
+    const snapshot = await snapshotOf(client);
     const pylon = snapshot.observation.pylons.find((p) => p.pylonId === pylonId);
     assert.ok(pylon?.phase === "running");
     return { liveHash: pylon.liveHash, previews: pylon.previews.map((p) => p.service), routes: snapshot.observation.previewRoutes?.map((r) => r.service) };
@@ -1989,10 +1974,7 @@ test("a spawn that started before an unlink leaves the unlinked port unrouted, s
   assert.deepEqual(Object.keys(tailscale.entries()), ["10000"]);
 
   await run(client, { kind: "pause", pylonId, checkpoint: "ckpt-unit-1" });
-  const abort = new AbortController();
-  const snapshot: ProbeEvent | undefined = (await client.observe(abort.signal)[Symbol.asyncIterator]().next()).value;
-  abort.abort();
-  assert.ok(snapshot?.type === "snapshot");
+  const snapshot = await snapshotOf(client);
   assert.deepEqual(snapshot.observation.previewRoutes, [{ httpsPort: 10000, pylonId, service: "web" }], "the paused pylon keeps only web's route");
 });
 
@@ -2002,10 +1984,7 @@ test("a service declared under an unlinked port's name with a preview is routed 
   const { client } = await open();
   const linked: Job = { ...spawnJob, live: { previews: [{ service: "web", httpsPort: 10000 }, { service: "port-3000", httpsPort: 10001 }], overlay: [] } };
   const observedHash = async () => {
-    const abort = new AbortController();
-    const snapshot: ProbeEvent | undefined = (await client.observe(abort.signal)[Symbol.asyncIterator]().next()).value;
-    abort.abort();
-    assert.ok(snapshot?.type === "snapshot");
+    const snapshot = await snapshotOf(client);
     const pylon = snapshot.observation.pylons.find((p) => p.pylonId === pylonId);
     assert.ok(pylon?.phase === "running");
     return pylon.liveHash;
@@ -2032,9 +2011,7 @@ test("after a probe restart a paused pylon keeps its preview, and a hit gets the
   await run(client, withPreview("pylon-other" as PylonId, 10001));
   assert.deepEqual(Object.keys(tailscale.entries()).sort(), ["10000", "10001"]);
 
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   assert.equal((await events.next()).value?.type, "snapshot");
   const page = await visit(10000, { accept: "text/html,application/xhtml+xml" });
   assert.equal(page.status, 503);
@@ -2317,9 +2294,7 @@ test("a drain for the node's shutdown records every running pylon before its fir
     recordAtPauses.push(await recordIn(file));
     return pause(id, checkpoint, signal);
   };
-  const abort = new AbortController();
-  t.after(() => abort.abort());
-  const events = client.observe(abort.signal)[Symbol.asyncIterator]();
+  const events = observing(t, client);
   assert.equal((await events.next()).value?.type, "snapshot");
   const before = Date.now();
 
@@ -2626,9 +2601,7 @@ test("connectProbe never sends probeKey over HTTP or stream upgrade to a socket 
     sawRequest = true;
     socket.destroy();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const { port } = server.address() as { port: number };
+  const port = await listening(t, server);
 
   const client = connectProbe(node, "127.0.0.1", probeNodeId, { port, whois: async () => "nImpostorCNTRL" as TailnetNodeId, probeKey });
   await assert.rejects(client.job("job-1" as JobId), /expected nPROBE/);

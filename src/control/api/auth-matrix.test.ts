@@ -8,10 +8,8 @@ import { request } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { tokenDigest } from "../../protocol/deploy.ts";
 import type { NodeName, TailnetNodeId } from "../../ids.ts";
-import { laptop, phone, testApi, attachTo, sharedProject, seedApi } from "../../test-support/api-kit.ts";
-import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
-import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
-import { peopleOf } from "../people.ts";
+import { callerOfAnswer, laptop, phone, testApi, attachTo, sharedProject, twoPeople, seedApi } from "../../test-support/api-kit.ts";
+import { tailnet } from "../../test-support/people.ts";
 
 const update = process.env.NEXUS_AUTH_MATRIX_UPDATE === "1";
 const file = new URL("./auth-matrix.txt", import.meta.url);
@@ -133,19 +131,17 @@ test("each caller gets the allow, deny or 404 auth-matrix.txt records for every 
  * person's own hosts and secrets and the list of people, sent by each. The admin's delete comes last, as it ends the thread.
  */
 async function sharedLines(t: Parameters<typeof testApi>[0]): Promise<string[]> {
-  const as = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
-  let caller = as(tailnet.alice);
-  const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller });
+  let caller = callerOfAnswer(tailnet.alice);
+  const s = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => caller });
   await seedApi(s, sharedProject);
   const owned = { alice: (await s.call("POST", "/v1/threads", { project: "acme", claude: "alice's" })).body.id as string, bob: "" };
-  caller = as(tailnet.bob);
+  caller = callerOfAnswer(tailnet.bob);
   owned.bob = (await s.call("POST", "/v1/threads", { project: "acme", claude: "bob's" })).body.id as string;
   const acting = requests.filter(([method, path]) => (method !== "GET" && (path.startsWith(`/v1/threads/${t0}`) || path.startsWith("/v1/projects"))) || path.startsWith("/v1/own") || path.startsWith("/v1/people"));
   const ordered = [...acting.filter(([method, path]) => !(method === "DELETE" && path === `/v1/threads/${t0}`)), ...acting.filter(([method, path]) => method === "DELETE" && path === `/v1/threads/${t0}`)];
   const lines: string[] = [];
   for (const [who, other] of [["engineer", "alice"], ["admin", "bob"]] as const) {
-    caller = as(who === "engineer" ? tailnet.bob : tailnet.alice);
+    caller = callerOfAnswer(who === "engineer" ? tailnet.bob : tailnet.alice);
     const id = owned[other];
     const shown = (path: string) => path.replace(id, `{${other}'s thread}`);
     const attach = await attachTo(s.port, `/v1/threads/${id}/attach?cols=100&rows=30`);

@@ -13,6 +13,7 @@ import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { runningProbe } from "./locator.ts";
 import type { Registry } from "./registry.ts";
+import { keyedSerialQueue } from "../single-flight.ts";
 import { textSha256, typedForm, type ClaudeSent } from "./claude-worker.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
 import { harnessField, workerDriver } from "./claude-launch.ts";
@@ -43,21 +44,16 @@ type ClaudeTyped =
  * answer may only have been lost, as when the wait for it ran out while the probe still had it queued.
  */
 export function typeIntoClaude(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person" = "person"): Promise<ClaudeTyped> {
-  const held = attempts.get(registry) ?? new Map<string, Promise<unknown>>();
+  const held = attempts.get(registry) ?? keyedSerialQueue<string>();
   attempts.set(registry, held);
-  const key = `${thread} ${requestId}`;
-  const next = (held.get(key) ?? Promise.resolve()).then(() => typeOnce(registry, thread, session, model, requestId, text, ask, sender));
-  const settled = next.catch(() => undefined);
-  held.set(key, settled);
-  void settled.then(() => { if (held.get(key) === settled) held.delete(key); });
-  return next;
+  return held.run(`${thread} ${requestId}`, () => typeOnce(registry, thread, session, model, requestId, text, ask, sender));
 }
 
 /**
  * One send per thread and request ID at a time. A resend asked while its first send waits on the probe would get the
  * same answer, and if that typed nothing, whichever came later would clear the fence a newer send had set meanwhile.
  */
-const attempts = new WeakMap<InboxRegistry, Map<string, Promise<unknown>>>();
+const attempts = new WeakMap<InboxRegistry, ReturnType<typeof keyedSerialQueue<string>>>();
 
 async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: string, model: string | null, requestId: string, text: string, ask: (command: PylonCommand) => Promise<CommandResult>, sender: Sender | "person"): Promise<ClaudeTyped> {
   const stored = registry.threads.claudeMessage(thread, requestId);

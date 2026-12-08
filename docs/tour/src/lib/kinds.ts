@@ -16,3 +16,7 @@ export const editions: Record<Edition, string> = { main: "Solo", multiplayer: "M
 export function tintStyle(tint: string) {
   return `color: var(--${tint}); background: var(--${tint}-wash);`;
 }
+
+export function tintVars(tint: string) {
+  return `--tint: var(--${tint}); --wash: var(--${tint}-wash);`;
+}

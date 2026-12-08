@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { openRegistry } from "./registry.ts";
-import { testPr, testPylon, testRegistry, testReview, testThread, claudeWorkerAt } from "../test-support/registry-kit.ts";
+import { testPr, testPylon, testQueued, testRegistry, testReview, testThread, claudeWorkerAt } from "../test-support/registry-kit.ts";
 import { transcriptStart } from "./claude-transcript.ts";
 import { desiredPhase, ingest } from "./reconcile.ts";
 import { fakeGuest } from "../backends/fake-guest.ts";
@@ -156,10 +156,7 @@ test("a pull request linked from a transcript follows a close and a reopen, is n
   assert.deepEqual(stateOf(builder), ["open"], "and so is one reopened after another session's transcript replaced the one that named it");
 
   // A predecessor the comment cap stopped, whose transcript names a pull request the watch never linked.
-  const queued = (id: string, after: ThreadId[]) => f.registry.queue.saveQueued({
-    id: id as ThreadId, title: "after", project: "project" as ProjectId, startedBy: "test", createdAt: 1, after,
-    request: { project: "project", title: "after", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
-  });
+  const queued = (id: string, after: ThreadId[]) => f.registry.queue.saveQueued(testQueued({ id: id as ThreadId, title: "after", project: "project" as ProjectId, after }));
   const capped = f.add("th-capped", true, null);
   opens(capped);
   f.registry.prWatches.savePrWatch(capped, { links: [], commentWakes: commentCap, pending: null, error: null });
@@ -405,10 +402,7 @@ test("a failing read fires one pull-request.error with the retry notice, and the
 
 test("a failed read of a queued thread's predecessor is the predecessor's error, kept until a read of it succeeds, archived or capped", async (t) => {
   const f = fixture(); t.after(() => f.registry.close()); await f.watcher.poll();
-  f.registry.queue.saveQueued({
-    id: "th-q" as ThreadId, title: "after", project: "project" as ProjectId, startedBy: "test", createdAt: 1, after: [f.id],
-    request: { project: "project", title: "after", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
-  });
+  f.registry.queue.saveQueued(testQueued({ id: "th-q" as ThreadId, title: "after", project: "project" as ProjectId, after: [f.id] }));
   const events = () => f.registry.threads.events("0", { kinds: ["pull-request.error", "pull-request.error-cleared"] }).map((e) => e.kind);
   const settling = prWatcher({ ...f.options, github: { ...f.github, async find(repo: string, branch: string, state?: string) { if (state === "all") throw new Error("secret-token"); return f.github.find(repo, branch, state); } } });
   await settling.poll();
@@ -844,10 +838,7 @@ test("the watch fires pull-request.linked once for each PR when it saves the lin
 
 test("a thread a queued thread waits for has its PR's merge seen when archived, capped or closed, and only then", async (t) => {
   const f = fixture(); t.after(() => f.registry.close());
-  const queued = (after: ThreadId[], status: "queued" | "archived" = "queued") => f.registry.queue.saveQueued({
-    id: `th-q${after.length}${status}` as ThreadId, title: "after", project: "project" as ProjectId, startedBy: "test", createdAt: 1, after,
-    request: { project: "project", title: "after", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status, startNow: null, lastError: null, startedAt: null, firstMessage: null,
-  });
+  const queued = (after: ThreadId[], status: "queued" | "archived" = "queued") => f.registry.queue.saveQueued(testQueued({ id: `th-q${after.length}${status}` as ThreadId, title: "after", project: "project" as ProjectId, after, status }));
   const merged = (id: ThreadId) => f.registry.prWatches.prWatch(id)?.links[0]?.pr.state;
   await f.watcher.poll();
   f.registry.threads.setThreadStatus(f.id, "archived");
@@ -889,10 +880,7 @@ test("a thread a queued thread waits for has its PR's merge seen when archived, 
 
 test("a predecessor's PR that opened and merged between two reads, or behind a message the watch cannot deliver, is seen merged", async (t) => {
   const f = fixture(); t.after(() => f.registry.close());
-  f.registry.queue.saveQueued({
-    id: "th-queued" as ThreadId, title: "after", project: "project" as ProjectId, startedBy: "test", createdAt: 1, after: [f.id],
-    request: { project: "project", title: "after", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
-  });
+  f.registry.queue.saveQueued(testQueued({ id: "th-queued" as ThreadId, title: "after", project: "project" as ProjectId, after: [f.id] }));
   f.snapshot = { ...f.snapshot, pr: { ...f.snapshot.pr, state: "merged" } };
   await f.watcher.poll();
   assert.equal(f.registry.prWatches.prWatch(f.id)?.links[0]?.pr.state, "merged", "a PR first found after its merge is linked merged");
@@ -914,10 +902,7 @@ test("a predecessor's PR that opened and merged between two reads, or behind a m
 
 test("a predecessor with one PR merged and another open, neither linked yet, still waits", async (t) => {
   const f = fixture(); t.after(() => f.registry.close());
-  f.registry.queue.saveQueued({
-    id: "th-queued" as ThreadId, title: "after", project: "project" as ProjectId, startedBy: "test", createdAt: 1, after: [f.id],
-    request: { project: "project", title: "after", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
-  });
+  f.registry.queue.saveQueued(testQueued({ id: "th-queued" as ThreadId, title: "after", project: "project" as ProjectId, after: [f.id] }));
   f.registry.prWatches.savePrWatch(f.id, { links: [], commentWakes: 10, pending: null, error: null });
   const pr = (number: number, state: "open" | "merged") => ({ ...structuredClone(f.snapshot), pr: { ...f.snapshot.pr, number, state, url: `https://github.com/acme/repo/pull/${number}` } });
   const watcher = prWatcher({ ...f.options, github: { find: async (_repo: string, _branch: string, state = "open") => state === "all" ? [1, 2] : [2], poll: async (_repo: string, n: number) => pr(n, n === 1 ? "merged" : "open") } });
@@ -929,10 +914,7 @@ test("a predecessor with one PR merged and another open, neither linked yet, sti
 
 test("a predecessor's PRs are read before any is saved, and a known one that closes or reopens keeps its state current", async (t) => {
   const f = fixture(); t.after(() => f.registry.close());
-  f.registry.queue.saveQueued({
-    id: "th-queued" as ThreadId, title: "after", project: "project" as ProjectId, startedBy: "test", createdAt: 1, after: [f.id],
-    request: { project: "project", title: "after", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
-  });
+  f.registry.queue.saveQueued(testQueued({ id: "th-queued" as ThreadId, title: "after", project: "project" as ProjectId, after: [f.id] }));
   f.registry.prWatches.savePrWatch(f.id, { links: [], commentWakes: 10, pending: null, error: null });
   const pr = (number: number, state: "open" | "merged" | "closed") => ({ ...structuredClone(f.snapshot), pr: { ...f.snapshot.pr, number, state, url: `https://github.com/acme/repo/pull/${number}` } });
   const states = new Map<number, "open" | "merged" | "closed">([[1, "merged"], [2, "open"]]);
@@ -1001,10 +983,7 @@ test("a branch a thread checks out links no PR, so a thread queued after it wait
   const watcher = prWatcher({ registry: f.registry, github, inbox: f.inbox() });
   const starts: ThreadId[] = [];
   const queue = threadQueue({ registry: f.registry, gate: { run: (action) => action() }, send: async () => {}, async startThread({ queued }) { starts.push(queued!); throw new Error("not started in this test"); } });
-  f.registry.queue.saveQueued({
-    id: "th-after" as ThreadId, title: "after", project: "project" as ProjectId, startedBy: "test", createdAt: 1, after: [builder],
-    request: { project: "project", title: "after", resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
-  });
+  f.registry.queue.saveQueued(testQueued({ id: "th-after" as ThreadId, title: "after", project: "project" as ProjectId, after: [builder] }));
   pr(180, "feat/pipeline-items", "merged");
 
   await observe();

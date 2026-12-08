@@ -297,6 +297,14 @@ function seed(registry: Registry, activity: Partial<Pick<Thread, "agentTurnRunni
   return addThread(registry, { node, boot: { image }, thread: activity, claudePrompt });
 }
 
+/** A fresh registry, the thread `seed` adds to it, and a fake node: how most tests open. */
+function opened(options: Parameters<typeof fakeNode>[0], claudePrompt?: string) {
+  const registry = openRegistry(tempDb());
+  const thread = seed(registry, {}, claudePrompt);
+  const fake = fakeNode(options);
+  return { registry, thread, fake };
+}
+
 function run(t: import("node:test").TestContext, registry: Registry, probe: ProbeClient | readonly ProbeClient[], overrides: { gitIdentity?: { name: string; email: string }; offlineAfterMs?: number; silenceMs?: number; ingest?: Ingest; onSnapshot?: LoopOptions["onSnapshot"]; previewPorts?: PortRange; log?: (line: string) => void; claudeLaunchRetryMs?: number; intervalMs?: number; people?: LoopOptions["people"]; githubAppToken?: LoopOptions["githubAppToken"] } = {}): Loop {
   const loop = polled(startLoop({ guide: undefined,
     ...(overrides.githubAppToken === undefined ? {} : { githubAppToken: overrides.githubAppToken }),
@@ -315,9 +323,7 @@ function run(t: import("node:test").TestContext, registry: Registry, probe: Prob
 }
 
 test("a thread's pylon follows its thread: spawn, pause on archive, resume on activity, delete", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   run(t, registry, fake.probe);
 
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
@@ -840,9 +846,7 @@ test("a pylon's spawn goes out while a template build on its node still waits on
 });
 
 test("a job that fails for good gives up with the probe's message and the end of its log", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const logged: string[] = [];
   run(t, registry, fake.probe, { log: (line) => logged.push(line) });
   await until("the spawn runs", () => fake.running().length === 1);
@@ -862,9 +866,7 @@ test("a job that fails for good gives up with the probe's message and the end of
 });
 
 test("a delete that keeps failing gives up with attention, counting only its own failures after the boots that used up the budget", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const logged: string[] = [];
   run(t, registry, fake.probe, { log: (line) => logged.push(line) });
   await until("the spawn runs", () => fake.running().length === 1);
@@ -893,9 +895,7 @@ test("a delete that keeps failing gives up with attention, counting only its own
 });
 
 test("a wake its node has no memory for waits with no attempt counted, and boots once the room frees", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const loop = run(t, registry, fake.probe);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   registry.threads.setThreadStatus(thread.id, "archived");
@@ -1319,9 +1319,7 @@ async function archive(registry: Registry, fake: ReturnType<typeof fakeNode>, lo
 }
 
 test("a wake for reading that fails after the backfill let go of its pylon fails nothing, and the thread's next wake boots at once", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const logged: string[] = [];
   const loop = run(t, registry, fake.probe, { log: (line) => logged.push(line) });
   await until("the spawn runs", () => fake.running().length === 1);
@@ -1356,9 +1354,7 @@ test("a wake for reading that fails after the backfill let go of its pylon fails
 });
 
 test("a record from before failed wakes for reading were kept apart, whose last failure is one, plans the thread's next wake at once", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const loop = run(t, registry, fake.probe);
   await until("the spawn runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!);
@@ -1375,9 +1371,7 @@ test("a record from before failed wakes for reading were kept apart, whose last 
 });
 
 test("a wake for reading the planner gives up on, as for an image no online node holds, is an attempt the backfill skips, never a failed pylon", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const logged: string[] = [];
   const loop = run(t, registry, fake.probe, { log: (line) => logged.push(line) });
   await until("the spawn runs", () => fake.running().length === 1);
@@ -1442,9 +1436,7 @@ test("a fetch of its image for a wake for reading that fails after the backfill 
 });
 
 test("a human retry of a pylon whose fresh setup failed spawns it fresh again, and the new setup's failure is the verdict", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const loop = run(t, registry, fake.probe, { log: () => {} });
   await until("the spawn runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!, setupFailed(thread.pylonId, 1));
@@ -1498,9 +1490,7 @@ test("a retry and a wake boot the size the thread started with, though its proje
 });
 
 test("a human retry of a pylon broken after a resume pauses it onto its newest disk and resumes that", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const loop = run(t, registry, fake.probe, { log: () => {} });
   const next = async (what: string) => {
     await until(what, () => fake.running().length === 1);
@@ -1528,9 +1518,7 @@ test("a human retry of a pylon broken after a resume pauses it onto its newest d
 });
 
 test("a broken pylon nobody retried is never replaced, even after an earlier retry", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const loop = run(t, registry, fake.probe, { log: () => {} });
   await until("the spawn runs", () => fake.running().length === 1);
   fake.finish(fake.running()[0]!, setupFailed(thread.pylonId, 1));
@@ -1549,9 +1537,7 @@ test("a broken pylon nobody retried is never replaced, even after an earlier ret
 });
 
 test("a retry never deletes a pylon whose checkpoint the registry did not count", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const loop = run(t, registry, fake.probe, { log: () => {} });
   const next = async (what: string) => {
     await until(what, () => fake.running().length === 1);
@@ -1577,9 +1563,7 @@ test("a retry never deletes a pylon whose checkpoint the registry did not count"
 });
 
 test("a retry of a pylon left broken by a fresh setup, as an older backend left it, removes it with a pause and spawns it fresh", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   // The older backend kept the VM whose first boot's setup failed, so the planner gave up on the broken pylon.
   fake.breakPylon(thread.pylonId, "Setup exited 128. Read controller logs", "setup");
   const loop = run(t, registry, fake.probe, { log: () => {} });
@@ -1621,9 +1605,7 @@ test("an idle pylon whose fresh setup failed fails with the reason and attention
 });
 
 test("a retry of a pylon whose checkpoint holds a failed setup boots nothing again, and says to start again", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   fake.stopOnFailedSetup(thread.pylonId, `ckpt-${thread.id}-1`);
   const loop = run(t, registry, fake.probe, { log: () => {} });
   await until("the resume runs", () => fake.running().length === 1);
@@ -1863,9 +1845,7 @@ test("an idle thread whose pylon was paused before the reboot, which the node do
 });
 
 test("a probe draining for its node's shutdown refuses a spawn, which counts no attempt and goes again once the node is back", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   let draining = true;
   let refused = 0;
   const probe: ProbeClient = {
@@ -1886,9 +1866,7 @@ test("a probe draining for its node's shutdown refuses a spawn, which counts no 
 });
 
 test("an unreachable node gets no jobs, is recorded offline after the grace period, and catches up when it returns", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   fake.disconnect();
   run(t, registry, fake.probe, { offlineAfterMs: 30 });
 
@@ -1951,9 +1929,7 @@ test("with the real ingest, a pylon's sessions reach the registry and a working 
 });
 
 test("with the real ingest, a paused pylon lists its sessions as paused, and once it runs again they run, with the status each read gives", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   run(t, registry, fake.probe, { ingest: realIngest });
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   const review: SessionFact = { id: "t1", state: "running", terminal: "t1", harness: "claude-code", harnessSessionId: "s1", status: "working", title: "review" };
@@ -2028,9 +2004,7 @@ test("with the real ingest, sessions the probe could not read record no agent ac
 });
 
 test("services the probe could not read change nothing: the next diff sees the last list read", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const servicesOf = (o: PylonObservation | "absent" | undefined) => o !== undefined && o !== "absent" && o.phase === "running" ? o.services : undefined;
   /** Per snapshot, the services read, and those of the last observation it is diffed against. */
   const seen: { read: readonly ServiceFact[] | null | undefined; before: readonly ServiceFact[] | null | undefined }[] = [];
@@ -2053,9 +2027,7 @@ test("services the probe could not read change nothing: the next diff sees the l
 });
 
 test("listening ports the probe could not read are stored as unknown, not as the ports read before", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   run(t, registry, fake.probe);
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   const stored = () => {
@@ -2087,9 +2059,7 @@ test("a node that goes quiet, as a sleeping one does, is treated as unreachable"
 });
 
 test("each snapshot is ingested against the last observation ingested for each known pylon", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const previous: string[][] = [];
   run(t, registry, fake.probe, {
     ingest: (event, eventNode, known, now, unlisted, counts) => {
@@ -2109,9 +2079,7 @@ test("each snapshot is ingested against the last observation ingested for each k
 });
 
 test("a snapshot's journal applies each report past the node's receipt in order, and the reports before it change nothing", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const loop = run(t, registry, fake.probe, { ingest: realIngest });
   const at = Date.now();
   const report = (sequence: number, kind: ReportedEvent["event"]["kind"], session: string, offset: number): ReportedEvent =>
@@ -2139,9 +2107,7 @@ test("a snapshot's journal applies each report past the node's receipt in order,
 });
 
 test("session, job and preview-hit events apply their writes and leave the stored observation as the last snapshot stored it", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const loop = run(t, registry, fake.probe, { ingest: realIngest });
   await until("the spawn's job event is ingested", () => registry.threads.job(thread.pylonId)?.state === "running");
   await settled(fake, loop);
@@ -2325,9 +2291,7 @@ const overlayFile = (live: LiveSpec | undefined, path: string) => live?.overlay.
 const previewsIn = (live: LiveSpec | undefined) => JSON.parse(overlayFile(live, "/home/user/.nexus/pylon.json")).previews;
 
 test("a service that wants a preview gets a port, and the next spawn publishes it with an overlay that names its URL", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   run(t, registry, fake.probe, { ingest: realIngest });
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   assert.deepEqual(previewsIn(fake.lives.get(thread.pylonId)), [], "the first spawn already carries the overlay");
@@ -2347,9 +2311,7 @@ test("a service that wants a preview gets a port, and the next spawn publishes i
 });
 
 test("a linked port's preview goes once a read of the pylon's services leaves it out, and a read that failed changes nothing", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const loop = run(t, registry, fake.probe, { ingest: realIngest });
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   const linked: ServiceFact = { name: "port-3000", state: "ready", port: 3000, declared: false, wantsPreview: true };
@@ -2403,9 +2365,7 @@ test("preview ports are unique on a node and keep their port across pause, a con
 });
 
 test("a deleted thread's ports go back only once its node no longer has the pylon", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const finishNext = async (kind: Job["kind"]) => {
     await until(`a ${kind} job runs`, () => fake.running().length === 1 && fake.submitted.at(-1)?.kind === kind);
     fake.finish(fake.running()[0]!);
@@ -2425,9 +2385,7 @@ test("a deleted thread's ports go back only once its node no longer has the pylo
 });
 
 test("a port the node still serves for a pylon the registry lost goes to no new preview, and its route is left alone", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const lost = "pylon-th-lost" as PylonId;
   fake.pylons.set(lost, stoppedPylon(lost, { sessions: null }));
   fake.routes.set(10200, { httpsPort: 10200, pylonId: lost, service: "web" });
@@ -2441,9 +2399,7 @@ test("a port the node still serves for a pylon the registry lost goes to no new 
 });
 
 test("a deleted thread whose pylon was removed by hand gets a delete that unpublishes its previews, and only then its ports back", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: false });
+  const { registry, thread, fake } = opened({ autoFinish: false });
   const finishNext = async (kind: Job["kind"]) => {
     await until(`a ${kind} job runs`, () => fake.running().length === 1 && fake.submitted.at(-1)?.kind === kind);
     fake.finish(fake.running()[0]!);
@@ -2473,9 +2429,7 @@ test("a deleted thread whose pylon was removed by hand gets a delete that unpubl
 });
 
 test("a deleted thread's pylon that is gone is torn down again whenever its node lists or routes it again", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const loop = run(t, registry, fake.probe, { ingest: realIngest });
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   registry.threads.setThreadStatus(thread.id, "deleted");
@@ -2497,9 +2451,7 @@ test("a deleted thread's pylon that is gone is torn down again whenever its node
 });
 
 test("follow leaves out a deleted thread's pylon its node no longer lists, and diffs it afresh when the node lists it again", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const snapshots: { lists: boolean; known: PylonId[]; unlisted: PylonId[] }[] = [];
   const loop = run(t, registry, fake.probe, {
     ingest: (event, eventNode, known, now, unlisted) => {
@@ -2687,9 +2639,7 @@ test("an archived thread's pylon that is gone boots for a wake for reading, and 
 });
 
 test("a used-up port range is logged, and the services that got a port are still published", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const logged: string[] = [];
   run(t, registry, fake.probe, { ingest: realIngest, previewPorts: { first: 10200, last: 10200 }, log: (line) => logged.push(line) });
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
@@ -2822,9 +2772,7 @@ test("a boot asking for the ChatGPT token right after a probe restart boots once
 });
 
 test("every new boot takes the configured git identity, but a checkpoint keeps its original grants", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const gitIdentity = { name: "Example Person", email: "person@example.com" };
   run(t, registry, fake.probe, { gitIdentity });
   await until("the pylon runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
@@ -2846,9 +2794,7 @@ test("every new boot takes the configured git identity, but a checkpoint keeps i
 });
 
 test("a queued Claude worker launches once after its pylon runs", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "/poteto-mode implement it");
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true }, "/poteto-mode implement it");
   const commands: unknown[] = [];
   const probe: ProbeClient = { ...fake.probe, command: async (pylonId, command) => {
     assert.equal(pylonId, thread.pylonId);
@@ -2863,9 +2809,7 @@ test("a queued Claude worker launches once after its pylon runs", async (t) => {
 });
 
 test("a stalled Claude launch reports its screen and failed attention without resubmitting", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "/poteto-mode hello");
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true }, "/poteto-mode hello");
   let launches = 0;
   const probe: ProbeClient = { ...fake.probe, command: async () => {
     launches++;
@@ -2881,9 +2825,7 @@ test("a stalled Claude launch reports its screen and failed attention without re
 });
 
 test("a launch error that says the launch stalled is a failed launch, since only the result marks a stall", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "hello");
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true }, "hello");
   const probe: ProbeClient = { ...fake.probe, command: async () => {
     throw new Error("Claude launch stalled: no UserPromptSubmit within 30 seconds");
   } };
@@ -2893,9 +2835,7 @@ test("a launch error that says the launch stalled is a failed launch, since only
 });
 
 test("a submission receipt wins over a late launch error without a contradictory failed event", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "hello");
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true }, "hello");
   let launches = 0;
   const probe: ProbeClient = { ...fake.probe, command: async (_pylon, command) => {
     assert.equal(command.kind, "open-session");
@@ -2914,9 +2854,7 @@ test("a submission receipt wins over a late launch error without a contradictory
 });
 
 test("a submission receipt wins over a late stalled result without a contradictory failed event", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "hello");
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true }, "hello");
   const probe: ProbeClient = { ...fake.probe, command: async (_pylon, command) => {
     if (command.kind !== "open-session") throw new Error("wrong command");
     registry.threads.reportSession(node, { sequence: 1, pylon: thread.pylonId, time: Date.now(), event: { kind: "session.turn-started", session: command.resume! } });
@@ -2930,9 +2868,7 @@ test("a submission receipt wins over a late stalled result without a contradicto
 });
 
 test("a failed launch persists the same diagnostic it publishes and never resubmits", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "hello");
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true }, "hello");
   let launches = 0;
   const probe: ProbeClient = { ...fake.probe, command: async () => {
     launches++;
@@ -2964,9 +2900,7 @@ function restartingProbe(fake: ReturnType<typeof fakeNode>, answers: ("restart" 
 }
 
 test("a Claude launch whose probe restarts mid-way is sent again under its session once the probe is back, and starts once", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "/poteto-mode hello");
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true }, "/poteto-mode hello");
   const commands: PylonCommand[] = [];
   const logged: string[] = [];
   run(t, registry, restartingProbe(fake, ["restart", "restart", { kind: "open-session", terminal: "t1" }], commands), { log: (line) => logged.push(line) });
@@ -3012,9 +2946,7 @@ test("a pass wakes a paused pylon while another's Claude launch on its node wait
 });
 
 test("a Claude launch whose probe stays away fails once the wait is over", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "hello");
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true }, "hello");
   const commands: PylonCommand[] = [];
   const probe: ProbeClient = { ...fake.probe, command: async (_pylonId, command) => {
     commands.push(command);
@@ -3069,9 +3001,7 @@ test("a Claude launch a control plane restart cut off before it recorded a sessi
 });
 
 test("retry of a failed job stops its still-running boot before resuming its newest disk", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const loop = run(t, registry, fake.probe, { log: () => {} });
   await until("the first boot runs", () => fake.pylons.get(thread.pylonId)?.phase === "running");
   await until("the first spawn is settled", () => registry.threads.pylon(thread.pylonId)?.submitted === null);
@@ -3092,9 +3022,7 @@ test("retry of a failed job stops its still-running boot before resuming its new
 
 
 for (const phase of ["booting", "stopping"] as const) test(`retry recovers a controller still ${phase} after its old job was lost`, async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry);
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true });
   const loop = run(t, registry, fake.probe, { log: () => {} });
   await until("the first spawn is settled", () => fake.pylons.get(thread.pylonId)?.phase === "running" && registry.threads.pylon(thread.pylonId)?.submitted === null);
   await settled(fake, loop);
@@ -3192,9 +3120,7 @@ test("a removed person's pylon that failed while it ran is paused once a snapsho
 });
 
 test("a fresh spawn on a probe with initialLaunch fences the Claude session ID and shares it with the follow-up open-session", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "/poteto-mode ship it");
-  const fake = fakeNode({ autoFinish: true, initialLaunch: true, longPrompts: true });
+  const { registry, thread, fake } = opened({ autoFinish: true, initialLaunch: true, longPrompts: true }, "/poteto-mode ship it");
   const commands: unknown[] = [];
   const probe: ProbeClient = {
     ...fake.probe,
@@ -3260,9 +3186,7 @@ test("an ACP worker a handoff started launches once its seed is applied, and its
 });
 
 test("a probe without initialLaunch receives no initialSession on spawn", async (t) => {
-  const registry = openRegistry(tempDb());
-  const thread = seed(registry, {}, "/poteto-mode older probe");
-  const fake = fakeNode({ autoFinish: true });
+  const { registry, thread, fake } = opened({ autoFinish: true }, "/poteto-mode older probe");
   const probe: ProbeClient = { ...fake.probe, command: async () => ({ kind: "open-session", terminal: "t1" }) };
   const loop = run(t, registry, probe);
   await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");

@@ -28,7 +28,7 @@ import { claudeCode, launcherIn, type Launcher } from "./launchers.ts";
 import { claudeSessionId, harnessIdSchema } from "../../protocol/agent-kinds.ts";
 import { harnesses, withBuiltIns, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
 import { callTimeoutMs, coreStartMs, coreViewer, ensureCore } from "../../guest-contract.ts";
-import { core, CoreError, noCore, type Terminal } from "./core.ts";
+import { core, CoreError, noCore, quickExec, type Terminal } from "./core.ts";
 import { checkoutDir, claudeLaunchesDir, home, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
 
 const agentStartTimeoutMs = 30_000;
@@ -321,7 +321,7 @@ async function promptedLaunch(guest: Guest, agent: Launcher, harness: HarnessId,
 /** Whether `path` exists in the guest. */
 async function exists(guest: Guest, path: string): Promise<boolean> {
   const argv = ["sh", "-c", 'test -e "$1"', "exists", path];
-  const { exitCode, output } = guest.directExec !== undefined ? await guest.directExec(argv, { timeoutMs: callTimeoutMs }) : await guest.exec(argv, { cwd: home, timeoutMs: callTimeoutMs });
+  const { exitCode, output } = await quickExec(guest, argv, callTimeoutMs);
   if (exitCode !== 0 && exitCode !== 1) throw new Error(`looking for ${path} failed with exit ${exitCode}: ${output}`);
   return exitCode === 0;
 }
@@ -354,9 +354,7 @@ async function liveNamed(guest: Guest, name: string): Promise<string | null> {
  */
 async function awaitSubmission(guest: Guest, terminal: string, launchDir: string, note: string): Promise<void> {
   const argv = ["sh", "-c", 'i=0; until test -f "$1"; do i=$((i+1)); test "$i" -lt 1500 || exit 1; sleep 0.02; done', "claude-submitted", `${launchDir}/submitted`];
-  const submitted = await (guest.directExec !== undefined
-    ? guest.directExec(argv, { timeoutMs: 35_000 })
-    : guest.exec(argv, { cwd: home, timeoutMs: 35_000 })).catch(() => ({ exitCode: null }));
+  const submitted = await quickExec(guest, argv, 35_000).catch(() => ({ exitCode: null }));
   if (submitted.exitCode === 0) return;
   const live = await liveTerminalAt(guest, terminal).catch(() => null);
   if (live?.harness === "claude-code" && live.status === "working") return;
@@ -760,9 +758,7 @@ async function recordOutcomes(guest: Guest, file: SessionsFile, outcomes: readon
  */
 export async function attachedTerminals(guest: Guest, timeoutMs = callTimeoutMs): Promise<number> {
   const argv = ["pgrep", "-c", "-x", "-f", coreViewer];
-  const { exitCode, output } = guest.directExec !== undefined
-    ? await guest.directExec(argv, { timeoutMs })
-    : await guest.exec(argv, { cwd: home, timeoutMs });
+  const { exitCode, output } = await quickExec(guest, argv, timeoutMs);
   // pgrep prints the count, 0 included, and exits 1 when it is 0.
   const count = Number(output.trim());
   if ((exitCode !== 0 && exitCode !== 1) || output.trim() === "" || !Number.isInteger(count)) {
@@ -871,9 +867,7 @@ function startedWith(argv: readonly string[], { modelFlag, sessionFlags = [] }: 
 /** A missing file means a pylon that has never paused, so there is nothing to relaunch. */
 async function readSessionsFile(guest: Guest, timeoutMs = callTimeoutMs): Promise<SessionsFile | null> {
   const argv = ["sh", "-c", 'test -e "$0" || exit 3; exec cat -- "$0"', sessionsFile];
-  const { exitCode, output } = guest.directExec !== undefined
-    ? await guest.directExec(argv, { timeoutMs })
-    : await guest.exec(argv, { cwd: home, timeoutMs });
+  const { exitCode, output } = await quickExec(guest, argv, timeoutMs);
   if (exitCode === 3) return null;
   if (exitCode !== 0) throw new Error(`reading ${sessionsFile} failed with exit ${exitCode}: ${output}`);
   return parseSessionsFile(output);

@@ -14,8 +14,8 @@ import type { Thread } from "../control/thread-store.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { processStream } from "../process-stream.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
-import { tempDir, testCapacity, testObservation } from "../test-support/kit.ts";
-import { node, image, setup, bare, inProcessBytes, listening, withHealth } from "../test-support/cli-kit.ts";
+import { listening, tempDir, testCapacity, testObservation } from "../test-support/kit.ts";
+import { node, image, setup, bare, inProcessBytes, withHealth } from "../test-support/cli-kit.ts";
 
 test("images, node show and thread show print what image list, node and show print", async (t) => {
   const s = await setup(t);

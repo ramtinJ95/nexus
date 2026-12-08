@@ -11,6 +11,7 @@ import { newThreadId, pylonIdOf, type LiveHash, type NodeName, type ProjectId, t
 import type { RemoteProject } from "../control/project.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { WatchedPr } from "../control/pr-watch-store.ts";
+import type { QueuedRecord } from "../control/queue-store.ts";
 import { openRegistry, type Registry } from "../control/registry.ts";
 import type { StoredPylon, Thread } from "../control/thread-store.ts";
 import type { Review } from "../control/review-model.ts";
@@ -103,6 +104,16 @@ export function observeNode(registry: Registry, over: Partial<NodeObservation> =
 export function testPr(over: Partial<WatchedPr> = {}): WatchedPr {
   const { repo = "acme/repo", number = 1 } = over;
   return { repo, number, title: "Fix", url: `https://github.com/${repo}/pull/${number}`, state: "open", checks: "none", review: "none", conflict: false, ...over };
+}
+
+/** A thread the queue holds for `after`: queued by "test" at 1 with the smallest resources, no message and no start tried. */
+export function testQueued(over: Partial<QueuedRecord> & Pick<QueuedRecord, "id" | "title" | "project" | "after">): QueuedRecord {
+  const { id, title, project, after, ...rest } = over;
+  return {
+    id, title, project, startedBy: "test", createdAt: 1, after,
+    request: { project, title, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 } }, message: null, status: "queued", startNow: null, lastError: null, startedAt: null, firstMessage: null,
+    ...rest,
+  };
 }
 
 /** Review rv-1 of acme/repo's PR #7 in its first round, by a harness reviewer on gpt-6-astra of a builder on claude-opus-5-5. */

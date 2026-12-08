@@ -64,7 +64,7 @@ import type { GitIdentity } from "../../protocol/spawn.ts";
 import { loginRoutes } from "./login-routes.ts";
 import { ownRoutes } from "./own-routes.ts";
 import { setupRoutes } from "./setup-routes.ts";
-import { pylonAccess } from "./pylon-access.ts";
+import { notRunning, pylonAccess } from "./pylon-access.ts";
 import { eventStreams, maxStreams } from "./sse.ts";
 import { threadViews } from "./thread-view.ts";
 import { releaseRoutes, type DeploymentOptions } from "./release-routes.ts";
@@ -190,7 +190,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const access = apiAccess(registry, wake, options);
   const { thread, threadRefusal, guard, current, roleOf, refusedAs, enforce } = access;
   const pylon = pylonAccess({ registry, probes, wake, guard, current });
-  const { inPylon, whileRunning } = pylon;
+  const { inPylon, whileRunning, probeOf } = pylon;
   const wakeThread = access.wakeThread;
   const agents: ThreadAgents = threadAgents({ registry, harness, claude, inPylon, whileRunning, wake: wakeThread, planning: options.features.planning });
 
@@ -397,12 +397,16 @@ export async function startApi(options: ApiOptions): Promise<Api> {
       throw new Refusal("invalid", (err as Error).message);
     }
     guard(t, { status: "active" });
-    const pylon = registry.threads.pylon(t.pylonId)!;
-    const probe = probes.get(pylon.node);
-    if (probe === undefined) throw new Refusal("unavailable", `no probe is configured for ${pylon.node}`);
+    const { pylon, probe } = probeOf(t);
     const full = noRoom(caller, `${maxStreams} streams are open, the most this control plane serves at once`);
     if (full !== null) throw new Refusal("unavailable", full);
     return { t, pylon, probe, request };
+  }
+
+  /** Refuses an exec or a seed once every place is taken, or once `caller` holds its share. */
+  function execRoom(caller: TailnetNodeId) {
+    if (execs.size >= maxExecs) throw new Refusal("unavailable", `${maxExecs} execs are open, the most this control plane serves at once`);
+    if ([...execs].filter((e) => e.caller === caller).length >= maxExecsPerCaller) throw new Refusal("unavailable", `${maxExecsPerCaller} execs of ${caller} are open, the most one caller holds at once`);
   }
 
   /**
@@ -417,11 +421,8 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     guard(t, { status: "active" });
     const { actualState } = pylonState(current(t));
     if (actualState !== "running") throw new Refusal("conflict", `the pylon of ${t.id} is ${actualState}, and exec does not wake it`);
-    const pylon = registry.threads.pylon(t.pylonId)!;
-    const probe = probes.get(pylon.node);
-    if (probe === undefined) throw new Refusal("unavailable", `no probe is configured for ${pylon.node}`);
-    if (execs.size >= maxExecs) throw new Refusal("unavailable", `${maxExecs} execs are open, the most this control plane serves at once`);
-    if ([...execs].filter((e) => e.caller === caller).length >= maxExecsPerCaller) throw new Refusal("unavailable", `${maxExecsPerCaller} execs of ${caller} are open, the most one caller holds at once`);
+    const { pylon, probe } = probeOf(t);
+    execRoom(caller);
     return { t, pylon, probe, line };
   }
 
@@ -449,14 +450,11 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     const known = options.harnessDefinitions ?? harnesses;
     const places = placesOf(handoff, known);
     if (files.length !== places.length) throw new Refusal("invalid", `${sizes}, and thread ${t.id}'s handoff has ${places.length}`);
-    const pylon = registry.threads.pylon(t.pylonId)!;
-    const probe = probes.get(pylon.node);
-    if (probe === undefined) throw new Refusal("unavailable", `no probe is configured for ${pylon.node}`);
-    if (execs.size >= maxExecs) throw new Refusal("unavailable", `${maxExecs} execs are open, the most this control plane serves at once`);
-    if ([...execs].filter((e) => e.caller === caller).length >= maxExecsPerCaller) throw new Refusal("unavailable", `${maxExecsPerCaller} execs of ${caller} are open, the most one caller holds at once`);
+    const { pylon, probe } = probeOf(t);
+    execRoom(caller);
     registry.threads.recordActivity(t.id, { human: Date.now() });
     wake(pylon.node);
-    if (runningNode(registry, pylon.pylonId, "work") === null) throw new Refusal("conflict", `pylon ${pylon.pylonId} is not running yet. This request wakes it, so ask again once it runs`, "not-running");
+    if (runningNode(registry, pylon.pylonId, "work") === null) throw notRunning.owner(pylon.pylonId, t.owner);
     const branch = pylon.boot.repo.kind === "clone" ? pylon.boot.repo.checkout.branch : pylon.boot.repo.branch;
     const argv = applyArgv(handoff, branch, places.map((place, i) => ({ place, bytes: files[i]! })), known);
     return { t, pylon, probe, argv, record: (output: string) => recordSeed(registry, t.id, handoff, files, output, workerNames(worker.harness, known).label) };
@@ -479,19 +477,25 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     const handle = { thread: t.id, caller, end: () => stop.abort("deleted" satisfies Ending) };
     open.add(handle);
     try {
-      // ws answers a malformed handshake with a 400 itself and never calls back, so the socket's close ends the wait.
-      const ws = await new Promise<WebSocket | null>((resolve) => {
-        socket.once("close", () => resolve(null));
-        sockets.handleUpgrade(req, socket, head, resolve);
-      });
-      if (ws === null) return;
-      if (stopping) stop.abort("stopping" satisfies Ending);
-      const session = { end: (why: Ending) => stop.abort(why), served: serveAttach(ws, door(t, pylon, probe), request, stop.signal, timing) };
-      attached.add(session);
-      await session.served.finally(() => attached.delete(session));
+      await serveSocket(req, socket, head, stop, (ws) => serveAttach(ws, door(t, pylon, probe), request, stop.signal, timing));
     } finally {
       open.delete(handle);
     }
+  }
+
+  /** Upgrades the request and serves its WebSocket as one of the attached, until `serve` ends. False is a socket that closed before the upgrade. */
+  async function serveSocket(req: IncomingMessage, socket: Duplex, head: Buffer, stop: AbortController, serve: (ws: WebSocket) => Promise<void>): Promise<boolean> {
+    // ws answers a malformed handshake with a 400 itself and never calls back, so the socket's close ends the wait.
+    const ws = await new Promise<WebSocket | null>((resolve) => {
+      socket.once("close", () => resolve(null));
+      sockets.handleUpgrade(req, socket, head, resolve);
+    });
+    if (ws === null) return false;
+    if (stopping) stop.abort("stopping" satisfies Ending);
+    const session = { end: (why: Ending) => stop.abort(why), served: serve(ws) };
+    attached.add(session);
+    await session.served.finally(() => attached.delete(session));
+    return true;
   }
 
   async function upgradeExec(req: IncomingMessage, socket: Duplex, head: Buffer) {
@@ -519,7 +523,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
       }, (message) => options.log(`${pylon.pylonId}: ${message}`)));
     } catch (err) {
       // The probe refuses a pylon that stopped since its node last reported it running.
-      if ((err as Partial<ProbeError>).code === "not-running") throw new Refusal("conflict", `pylon ${pylon.pylonId} is not running yet. This request wakes it, so ask again once it runs`, "not-running");
+      if ((err as Partial<ProbeError>).code === "not-running") throw notRunning.owner(pylon.pylonId, t.owner);
       throw err;
     } finally {
       seeding.delete(t.id);
@@ -534,15 +538,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     try {
       const stream = await opened();
       if (socket.destroyed || stop.signal.aborted) return stream.abort();
-      const ws = await new Promise<WebSocket | null>((resolve) => {
-        socket.once("close", () => resolve(null));
-        sockets.handleUpgrade(req, socket, head, resolve);
-      });
-      if (ws === null) return stream.abort();
-      if (stopping) stop.abort("stopping" satisfies Ending);
-      const session = { end: (why: Ending) => stop.abort(why), served: serveExec(ws, stream, stop.signal, timing.pingMs) };
-      attached.add(session);
-      await session.served.finally(() => attached.delete(session));
+      if (!await serveSocket(req, socket, head, stop, (ws) => serveExec(ws, stream, stop.signal, timing.pingMs))) return stream.abort();
     } finally {
       execs.delete(handle);
     }

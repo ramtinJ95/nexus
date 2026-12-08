@@ -1,16 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sharedProject, testApi, seedApi } from "../../test-support/api-kit.ts";
-import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
-import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
+import { callerOfAnswer, sharedProject, testApi, twoPeople, seedApi } from "../../test-support/api-kit.ts";
+import { tailnet } from "../../test-support/people.ts";
 import type { ThreadId } from "../../ids.ts";
 import type { Question } from "../questions.ts";
 import type { ReviewLoop } from "../review.ts";
-import { peopleOf } from "../people.ts";
 import { Refusal } from "../refusal.ts";
 
-const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
-const as = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
 const landingOff = { status: 403, body: { error: "Nexus never merges on a shared install, so it lands no pull request. An engineer merges it on GitHub", code: "landing-off", retryable: false } };
 
 /** A shared install whose review loop records what reaches it, with a thread for alice, the admin, and one for bob, the engineer. */
@@ -21,13 +17,13 @@ async function shared(t: Parameters<typeof testApi>[0]) {
     land: () => { reached.push("land"); return {}; },
     answerHolds: (question: Question, option: string, by: string) => { reached.push(`answer ${option}`); return { ...question, answer: { option, by, at: 1 } }; },
   } as never as ReviewLoop;
-  let caller = as(tailnet.alice);
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller, reviews });
+  let caller = callerOfAnswer(tailnet.alice);
+  const s = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => caller, reviews });
   await seedApi(s, sharedProject);
   const alice = (await s.call("POST", "/v1/threads", { project: "acme", claude: "alice's" })).body.id as ThreadId;
-  caller = as(tailnet.bob);
+  caller = callerOfAnswer(tailnet.bob);
   const bob = (await s.call("POST", "/v1/threads", { project: "acme", claude: "bob's" })).body.id as ThreadId;
-  const callAs = (who: "alice" | "bob") => { caller = as(who === "alice" ? tailnet.alice : tailnet.bob); };
+  const callAs = (who: "alice" | "bob") => { caller = callerOfAnswer(who === "alice" ? tailnet.alice : tailnet.bob); };
   return { s, reached, threads: { alice, bob }, callAs };
 }
 

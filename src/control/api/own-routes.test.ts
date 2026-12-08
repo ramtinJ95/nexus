@@ -2,18 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { dir, phone, testApi } from "../../test-support/api-kit.ts";
-import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
-import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
-import { peopleOf } from "../people.ts";
+import { aliceLogin as alice, bobLogin as bob, callerOfAnswer as answer, dir, phone, sharedApi, testApi } from "../../test-support/api-kit.ts";
+import { tailnet } from "../../test-support/people.ts";
 import { loginStore, ownCaps } from "../logins.ts";
 import { chatgptTokenGrant, ownerOnlyNames } from "../../protocol/secret-grants.ts";
 import type { Person, TailnetNodeId } from "../../ids.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
-const bob = tailnet.bob.UserProfile!.LoginName as Person;
-const people = peopleOf({ [alice]: "admin", [bob]: "engineer" });
-const answer = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
 /** The control plane's own node, as whois would name it were it owned by alice. */
 const controlAsAlice = answer({ ...tailnet.alice, Node: { ...tailnet.alice.Node, StableID: "nFIREBAT" as TailnetNodeId } });
 
@@ -25,8 +19,7 @@ const nothing = (person: Person) => ({ person, hosts: [], secrets: [] });
 /** A shared install whose every answer is kept, so a test can show none holds a value. */
 async function shared(t: Parameters<typeof testApi>[0]) {
   const store = join(dir, randomUUID());
-  let caller = answer(tailnet.alice);
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller, logins: loginStore(store) });
+  const s = await sharedApi(t, { logins: loginStore(store) });
   const bodies: string[] = [];
   const call = async (method: string, path: string, body?: unknown) => {
     const r = await s.call(method, path, body);
@@ -36,7 +29,7 @@ async function shared(t: Parameters<typeof testApi>[0]) {
   const noValueIn = (...values: string[]) => {
     for (const body of bodies) assert.ok(values.every((value) => !body.includes(value)), `${body.slice(0, 200)} holds no value`);
   };
-  return { ...s, store, call, noValueIn, as(a: WhoisAnswer | TailnetCaller) { caller = "Node" in a ? answer(a) : a; } };
+  return { ...s, store, call, noValueIn };
 }
 
 test("a person adds hosts and secrets for their own pylons only, and no route reaches another person's", async (t) => {

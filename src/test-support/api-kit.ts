@@ -36,8 +36,9 @@ import { processStream } from "../process-stream.ts";
 import { tokenDigest } from "../protocol/deploy.ts";
 import { withBuiltIns } from "../protocol/harnesses.ts";
 import { tailnet, type WhoisAnswer } from "./people.ts";
+import { peopleOf } from "../control/people.ts";
 import { call as callJson, runningPylon, tempDir, testCapacity, testImage, testObservation } from "./kit.ts";
-import type { ImageId, NodeName, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { ImageId, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
 import { parseWhois, type TailnetCaller } from "../node-base/tailscaled.ts";
 import type { NodeObservation, ServiceFact } from "../protocol/observations.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
@@ -58,6 +59,12 @@ export const phone = "nPHONE" as TailnetNodeId;
 /** Two allowed people, each on their own device, whose whois answers people.ts holds. */
 export const alice = tailnet.alice.Node.StableID;
 export const bob = tailnet.bob.Node.StableID;
+/** The two people's logins, and a shared install's people: alice its admin and bob an engineer. */
+export const aliceLogin = tailnet.alice.UserProfile!.LoginName as Person;
+export const bobLogin = tailnet.bob.UserProfile!.LoginName as Person;
+export const twoPeople = peopleOf({ [aliceLogin]: "admin", [bobLogin]: "engineer" });
+/** What the API's whois keeps of a whois answer: the device's ID and the identity tailscaled gives it. */
+export const callerOfAnswer = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
 /** The whois answer tailscaled would give for each caller people.ts knows, user fields and tags included. */
 const answers = new Map<TailnetNodeId, WhoisAnswer>(Object.values(tailnet).map((a) => [a.Node.StableID, a]));
 /** What the API's whois keeps of `id`'s answer. A device people.ts does not know answers with no user and no tags. */
@@ -264,8 +271,6 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     /** How many times the API asked whois: for every request, unless the test set a `callerTtlMs`. */
     requests: () => requests,
     callAs(id: TailnetNodeId | null) { caller = id; },
-    /** The whole answer the fake whois holds for the current caller. */
-    whoisAnswer: () => caller === null ? null : answers.get(caller) ?? null,
     nodeHealth(next: typeof health) { health = next; },
     /** Holds each whois from now on until `release`. `asked` settles once one is held. */
     holdWhois() {
@@ -293,6 +298,13 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
       return async () => { api = await startApi(optionsAt(port)); };
     },
   };
+}
+
+/** A shared install of alice and bob whose whois names whoever `as` was last given, alice at first. */
+export async function sharedApi(t: Parameters<typeof testApi>[0], options: TestApiOptions = {}) {
+  let caller = callerOfAnswer(tailnet.alice);
+  const s = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => caller, ...options });
+  return { ...s, as(a: WhoisAnswer | TailnetCaller) { caller = "Node" in a ? callerOfAnswer(a) : a; } };
 }
 
 /** Adds the project and the kit's image, and makes that image the current one. */

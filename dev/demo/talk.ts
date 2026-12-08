@@ -16,7 +16,6 @@ export function harnessTalk(start: number, model = "gpt-6-astra") {
   let calls = 0;
   const t = {
     messages,
-    get at() { return at; },
     person(text: string, gap = 2 * minute) { messages.push({ role: "user", content: text, timestamp: step(gap) }); return t; },
     say(text: string) { messages.push(assistant([{ type: "text", text }])); return t; },
     think(thinking: string, text: string) { messages.push(assistant([{ type: "thinking", thinking }, { type: "text", text }])); return t; },
@@ -42,7 +41,6 @@ export function claudeTalk(start: number) {
   const step = (ms: number) => (at += ms);
   const t = {
     entries,
-    get at() { return at; },
     prompt(text: string, from: "person" | "nexus" = "person") { entries.push({ kind: "prompt", at: step(2 * minute), text, from } as WorkerEntry); return t; },
     reply(text: string) { entries.push({ kind: "reply", at: step(30_000), text }); return t; },
     tool(name: string, input: Record<string, unknown>, output: string, isError = false) {
@@ -62,12 +60,11 @@ export function claudeTalk(start: number) {
       return t;
     },
     pr(number: number, repository: string) { entries.push({ kind: "pull-request", at: step(1_000), number, url: `https://github.com/${repository}/pull/${number}`, repository }); return t; },
-    task(summary: string, result: string) { entries.push({ kind: "task", at: step(60_000), toolUseId: null, status: "completed", summary, result }); return t; },
   };
   return t;
 }
 
-export const diffSnippet = `\`\`\`diff
+const diffSnippet = `\`\`\`diff
 --- a/src/control/node-metrics.ts
 +++ b/src/control/node-metrics.ts
 @@ -81,7 +81,9 @@ const minute = 60_000;

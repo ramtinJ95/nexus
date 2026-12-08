@@ -3,21 +3,18 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { ModelsError } from "@earendil-works/pi-ai/models";
-import { dir, image, node, observeRunning, project, sharedProject, testApi, withThread, seedApi } from "../../test-support/api-kit.ts";
+import { aliceLogin as alice, callerOfAnswer, dir, image, node, observeRunning, project, sharedProject, testApi, withThread, seedApi } from "../../test-support/api-kit.ts";
 import { runningPylon, testObservation } from "../../test-support/kit.ts";
 import { tailnet } from "../../test-support/people.ts";
-import { parseWhois } from "../../node-base/tailscaled.ts";
 import { peopleOf } from "../people.ts";
 import { loginStore } from "../logins.ts";
-import type { Person } from "../../ids.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
 const people = peopleOf({ [alice]: "admin" });
 
 /** alice's running pylon on a shared install, where she has her Claude and GitHub logins and no ChatGPT one. */
 async function alicesPylon(t: Parameters<typeof testApi>[0]) {
   const logins = loginStore(join(dir, randomUUID()));
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: tailnet.alice.Node.StableID, ...parseWhois(tailnet.alice).identity }), logins });
+  const s = await testApi(t, { people, allowed: new Set(), whois: async () => callerOfAnswer(tailnet.alice), logins });
   await logins.set(alice, { kind: "claude", token: "sk-ant-oat01-alice-made-up" });
   await logins.set(alice, { kind: "github", token: "ghp_aliceMadeUp", identity: { name: "Alice", email: "alice@example.com" } });
   await seedApi(s, sharedProject);

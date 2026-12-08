@@ -320,7 +320,7 @@ const reloadLoses = () => document.querySelector("dialog[open]") !== null
   || holds.some((held) => held());
 let outdated = false;
 /** Says the page runs an older client than the control plane serves, as when a chunk it asked for did not load. */
-export function offerReload() {
+function offerReload() {
   if (outdated) return;
   outdated = true;
   document.getElementById("refresh-state")?.replaceChildren("Dashboard updated — ",

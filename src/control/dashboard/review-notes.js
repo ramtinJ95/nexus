@@ -11,6 +11,8 @@ const reviewKey = storageKeys.review(thread);
 export let review = readReview(kept.read(reviewKey));
 holdReload(() => review.notes.length > 0 || review.draft !== null);
 const saveReview = () => kept.write(reviewKey, JSON.stringify(review));
+/** Keeps the review as it now is and draws it. */
+const reviewChanged = () => { saveReview(); decorate(); };
 const newNoteId = () => `note:${Date.now().toString(36)}${[...crypto.getRandomValues(new Uint8Array(4))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 /** The diff on show, `{ view, path, rows }` with each entry's rows, or null when no diff's lines are drawn. */
 let annotated = null;
@@ -59,8 +61,7 @@ function startDraft(kind) {
   const range = selectedRange();
   if (range === null || annotated === null) return;
   review.draft = noteOn({ id: newNoteId(), kind, path: annotated.path, entry: range.entry, rows: annotated.rows[range.entry], first: range.first, last: range.last });
-  saveReview();
-  decorate();
+  reviewChanged();
   focusDraft();
 }
 const focusDraft = () => {
@@ -80,15 +81,13 @@ function saveDraft() {
   review.draft = null;
   selection = null;
   deleted = null;
-  saveReview();
-  decorate();
+  reviewChanged();
   annotated?.view.node.focus({ preventScroll: true });
 }
 
 function cancelDraft() {
   review.draft = null;
-  saveReview();
-  decorate();
+  reviewChanged();
   annotated?.view.node.focus({ preventScroll: true });
 }
 
@@ -109,16 +108,14 @@ function noteCard(note, entry = null, range = null) {
   edit.addEventListener("click", () => {
     if (review.draft !== null && review.draft.id !== note.id && review.draft.body.trim() !== "" && !confirm("Discard the note you are writing?")) return;
     review.draft = { ...note };
-    saveReview();
-    decorate();
+    reviewChanged();
     focusDraft();
   });
   const remove = el("button", { type: "button", className: "btn btn-xs btn-ghost danger", textContent: "Delete" });
   remove.addEventListener("click", () => {
     deleted = { note, at: review.notes.findIndex((n) => n.id === note.id) };
     review.notes = review.notes.filter((n) => n.id !== note.id);
-    saveReview();
-    decorate();
+    reviewChanged();
   });
   const card = el("div", { className: `rnote rnote-${note.kind}` },
     el("div", { className: "note-head" }, el("span", { className: "note-kind", textContent: kinds[note.kind].label }),
@@ -255,8 +252,7 @@ function undoDelete() {
   const { note, at } = deleted;
   deleted = null;
   if (!review.notes.some((n) => n.id === note.id)) review.notes = review.notes.toSpliced(Math.min(at, review.notes.length), 0, note);
-  saveReview();
-  decorate();
+  reviewChanged();
 }
 
 /**
@@ -267,8 +263,7 @@ export function composerHolds(text) {
   const after = heldBy(review, text);
   if (after === review) return;
   review = after;
-  saveReview();
-  decorate();
+  reviewChanged();
 }
 
 /** Puts the review in the composer, in place of the review put there before if the composer still holds it. */
@@ -281,8 +276,7 @@ function composeReview() {
     : prompt.value.trim() === "" ? text : `${prompt.value.trimEnd()}\n\n${text}`;
   prompt.dispatchEvent(new Event("input", { bubbles: true }));
   review.composed = { text, ids: review.notes.map((n) => n.id) };
-  saveReview();
-  decorate();
+  reviewChanged();
   showTab(null);
   prompt.focus();
   prompt.setSelectionRange(prompt.value.length, prompt.value.length);
@@ -294,8 +288,7 @@ export function reviewSent(sent, text) {
   if (after === review) return;
   review = after;
   deleted = null;
-  saveReview();
-  decorate();
+  reviewChanged();
 }
 
 function rowAt(event) {

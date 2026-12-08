@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { Guest } from "../backends/backend.ts";
 import type { HostBridgeAnswer } from "../host-bridge.ts";
 import type { PortLinks } from "./run.ts";
+import { quickExec } from "./guest/core.ts";
 import { addOutput, listOutputs, OutputRefused } from "./guest/outputs.ts";
 import { serviceDecl, serviceName, type ParsesTo, type ServiceDecl, type ServiceName } from "../services-file.ts";
 import type { PreviewAssignment } from "../protocol/spawn.ts";
@@ -162,9 +163,7 @@ export function createPylonApi(deps: PylonApiDeps): PylonApi {
 
   async function info(guest: Guest, pylonId: PylonId): Promise<PylonInfo> {
     const argv = ["cat", pylonInfoFile];
-    const read = guest.directExec !== undefined
-      ? await guest.directExec(argv, { timeoutMs: callTimeoutMs })
-      : await guest.exec(argv, { cwd: "/", timeoutMs: callTimeoutMs });
+    const read = await quickExec(guest, argv, callTimeoutMs, "/");
     if (read.exitCode !== 0) throw new Error(`reading ${pylonInfoFile} failed with exit ${read.exitCode}: ${read.output}`);
     const info = parseJson(pylonInfoSchema, read.output, `${pylonInfoFile} is not the file Nexus wrote`);
     if (info.pylonId !== pylonId) throw new Error(`${pylonInfoFile} names ${info.pylonId}, but the request came from ${pylonId}`);

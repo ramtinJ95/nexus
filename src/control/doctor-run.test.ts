@@ -4,7 +4,7 @@ import { lstat, mkdir, symlink, writeFile } from "node:fs/promises";
 import { createServer, TLSSocket } from "node:tls";
 import { join } from "node:path";
 import type { ImageId, JobId, NodeName, TailnetNodeId, ThreadId } from "../ids.ts";
-import { deadPort, stoppedPylon, tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
+import { deadPort, listening, stoppedPylon, tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 import { testCertificate } from "../test-certificate.ts";
 import { ModelsError, type Models } from "@earendil-works/pi-ai/models";
 import { harnessModels, loginState, openCredentials } from "./harness/credentials.ts";
@@ -226,9 +226,7 @@ test("the dashboard's certificate is read as a browser gets it, an expiring one 
   const dir = await tempDir("nexus-doctor-cert-", t);
   const hostname = "dashboard.example.ts.net";
   const server = createServer(await testCertificate(dir, hostname));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const { port } = server.address() as import("node:net").AddressInfo;
+  const port = await listening(t, server);
   const served = await servedCertificate("127.0.0.1", port, hostname);
   assert.equal(served.kind, "served");
   assert.ok(served.kind === "served" && served.forHostname && Date.parse(served.validTo) - Date.now() < 2 * day + 60_000, "the test certificate is valid two days");
@@ -288,12 +286,11 @@ test("a login that no longer refreshes keeps only pi-ai's error code, never the 
 test("a certificate that throws while it is read becomes an unreachable fact, not an uncaught error", async (t) => {
   const dir = await tempDir("nexus-doctor-badcert-", t);
   const server = createServer(await testCertificate(dir, "dashboard.example.ts.net"));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const port = await listening(t, server);
   const read = TLSSocket.prototype.getPeerX509Certificate;
   TLSSocket.prototype.getPeerX509Certificate = function () { throw new Error("the certificate is malformed"); };
   t.after(() => { TLSSocket.prototype.getPeerX509Certificate = read; });
-  const fact = await servedCertificate("127.0.0.1", (server.address() as import("node:net").AddressInfo).port, "dashboard.example.ts.net");
+  const fact = await servedCertificate("127.0.0.1", port, "dashboard.example.ts.net");
   assert.deepEqual(fact, { kind: "unreachable", hostname: "dashboard.example.ts.net", error: "its certificate does not read: the certificate is malformed" });
 });
 

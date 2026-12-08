@@ -6,12 +6,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
-import { image, node, observeNode, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
+import { aliceLogin as alice, bobLogin as bob, callerOfAnswer, image, node, observeNode, sharedProject, testApi, twoPeople, seedApi } from "../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
-import { parseWhois } from "../node-base/tailscaled.ts";
 import { bootHooks } from "../backends/pylon-boot.ts";
 import type { ImageId, ItemId, Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
-import { operator, peopleOf } from "./people.ts";
+import { operator } from "./people.ts";
 import { pylonLive, seatOf } from "./live.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
 import { tempDir, testObservation, until } from "../test-support/kit.ts";
@@ -19,15 +18,12 @@ import type { BundleId } from "../ids.ts";
 import { setupStore } from "./setups.ts";
 import { refusedRetryMs } from "./queue.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
-const bob = tailnet.bob.UserProfile!.LoginName as Person;
-const people = peopleOf({ [alice]: "admin", [bob]: "engineer" });
 const line = "alice-wrote-this-0001";
 const sync = { files: [{ path: ".claude/CLAUDE.md", content: `${line}\n` }, { path: ".claude/rules/style.md", content: "short sentences\n" }], leftOut: [], bundle: null };
 
 async function shared(t: Parameters<typeof testApi>[0]) {
   let caller: WhoisAnswer = tailnet.alice;
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => ({ id: caller.Node.StableID, ...parseWhois(caller).identity }) });
+  const s = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => callerOfAnswer(caller) });
   await seedApi(s, sharedProject);
   const start = async (who: WhoisAnswer) => {
     caller = who;

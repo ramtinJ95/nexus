@@ -25,13 +25,10 @@ chmod 000 "$home/.claude/.credentials.json"
 NEXUS_VERIFY_PEOPLE=1 "$V" up
 run=$(cat "$base/current")
 evidence=$("$V" evidence)
-as() { [ "$1" = bob ] && echo "--as bob" || true; }
 
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "setup-login-claude-$who" $(as "$who") -- login claude >/dev/null
-  # shellcheck disable=SC2046
-  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "setup-login-github-$who" $(as "$who") -- login github >/dev/null
+  printf '%s\n' "sk-ant-oat01-$who-made-up-$(date +%s)" | "$V" cli "setup-login-claude-$who" --as "$who" -- login claude >/dev/null
+  printf '%s\n' "ghp_verify${who}0$(date +%s)" | "$V" cli "setup-login-github-$who" --as "$who" -- login github >/dev/null
 done
 
 synced=$(HOME="$home" "$V" cli setup-sync-alice -- setup sync --json)
@@ -43,8 +40,7 @@ mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
 val() { eval "printf '%s' \"\${${1}_${2}}\""; }
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  tid=$("$V" cli "setup-start-$who" $(as "$who") -- start --project spoon --claude "setup sync: $who's" --json | jq -r .id)
+  tid=$("$V" cli "setup-start-$who" --as "$who" -- start --project spoon --claude "setup sync: $who's" --json | jq -r .id)
   eval "thread_$who=\$tid"
   echo "$who started $(val thread "$who")"
 done
@@ -62,8 +58,7 @@ running alice
 running bob
 
 for who in alice bob; do
-  # shellcheck disable=SC2046
-  m=$("$V" cli "setup-memory-$who" $(as "$who") -- exec "$(val thread "$who")" "cat /home/user/.claude/CLAUDE.md 2>/dev/null; ls -R /home/user/.nexus/own 2>/dev/null || true")
+  m=$("$V" cli "setup-memory-$who" --as "$who" -- exec "$(val thread "$who")" "cat /home/user/.claude/CLAUDE.md 2>/dev/null; ls -R /home/user/.nexus/own 2>/dev/null || true")
   eval "memory_$who=\$m"
 done
 echo "alice's ~/.claude/CLAUDE.md: $(head -3 <<< "$memory_alice" | tr '\n' '|')"

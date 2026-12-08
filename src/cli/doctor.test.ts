@@ -2,7 +2,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { once } from "node:events";
+import { listening } from "../test-support/kit.ts";
 import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,12 +19,10 @@ async function doctor(t: TestContext, report: DoctorReport) {
     const body = req.url === "/v1/health" ? { commit: null, version } : req.url === "/v1/doctor" ? report : null;
     res.writeHead(body === null ? 404 : 200, { "content-type": "application/json" }).end(JSON.stringify(body ?? { error: `no route ${req.url}` }));
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const port = await listening(t, server);
   const home = await mkdtemp(join(tmpdir(), "nexus-doctor-cli-"));
   t.after(() => rm(home, { recursive: true }));
-  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const url = `http://127.0.0.1:${port}`;
   return (args: readonly string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
     execFile(process.execPath, [cli, "doctor", ...args], { env: { PATH: process.env.PATH!, HOME: home, NEXUS_URL: url, NEXUS_SOCKS: "none" } }, (err, stdout, stderr) => {
       resolve({ code: err === null ? 0 : (err as { code: number }).code, stdout, stderr });

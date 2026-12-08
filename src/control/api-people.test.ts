@@ -1,27 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { attachPathOf, attachTo, deployment, laptop, node, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
-import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
+import { aliceLogin as alice, attachPathOf, attachTo, bobLogin as bob, callerOfAnswer as answer, deployment, laptop, node, sharedApi, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
+import { tailnet } from "../test-support/people.ts";
 import { addThread, observeNode } from "../test-support/registry-kit.ts";
-import { parseWhois, type TailnetCaller } from "../node-base/tailscaled.ts";
-import { operator, peopleOf } from "./people.ts";
+import { operator } from "./people.ts";
 import type { Person, TailnetNodeId, ThreadId } from "../ids.ts";
 
-const alice = tailnet.alice.UserProfile!.LoginName as Person;
-const bob = tailnet.bob.UserProfile!.LoginName as Person;
-const people = peopleOf({ [alice]: "admin", [bob]: "engineer" });
-
-const answer = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
 /** The control plane's own node, rj-firebat, registered in the registry, as whois would name it were it owned by alice. */
 const nodeAsAlice = answer({ ...tailnet.alice, Node: { ...tailnet.alice.Node, StableID: "nFIREBAT" as TailnetNodeId } });
 const carol = answer({ ...tailnet.bob, Node: { ...tailnet.bob.Node, StableID: "nCAROL" as TailnetNodeId }, UserProfile: { ...tailnet.bob.UserProfile!, LoginName: "carol@example.com" } });
 
 /** A shared install whose whois names whoever `as` was last given, with alice's project and image in place. */
 async function shared(t: Parameters<typeof testApi>[0], options: Parameters<typeof testApi>[1] = {}) {
-  let caller: TailnetCaller = answer(tailnet.alice);
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller, ...options });
+  const s = await sharedApi(t, options);
   await seedApi(s, sharedProject);
-  return { ...s, as(c: TailnetCaller) { caller = c; } };
+  return s;
 }
 
 test("on a shared install a person is admitted by tailnet login, an admin holds a deployer's role, and an engineer does not", async (t) => {

@@ -10,8 +10,8 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { version } from "../version.ts";
 import { minControlVersion } from "./config.ts";
-import { tempDir } from "../test-support/kit.ts";
-import { inProcess, listening, onTerminal } from "../test-support/cli-kit.ts";
+import { listening, tempDir } from "../test-support/kit.ts";
+import { inProcess, onTerminal } from "../test-support/cli-kit.ts";
 
 const desired = { commit: "a".repeat(40), requestedBy: "nLAPTOP", requestedAt: 0 };
 const caller = { node: "nLAPTOP", allowed: true, person: true, deployer: true };

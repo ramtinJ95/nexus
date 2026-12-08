@@ -57,7 +57,7 @@ function fakeRegistry(nodes: FakeNode[]) {
   }));
   return {
     now: () => now,
-    nodes: { nodes: () => nodes.map(record) },
+    nodes: { nodes: () => nodes.map(record), node: (name: NodeName) => nodes.map(record).find((n) => n.name === name) },
     nodeMetrics: { latestHealthSample: (name: string) => { const n = byName.get(name); return n === undefined ? null : sample(n); } },
     threads: {
       pylonsWithStatusOn: (name: NodeName) => (byName.get(name)?.pylons ?? []).map((p) => ({
@@ -519,7 +519,7 @@ test("a report freezes the clock so a health sample cannot expire between decisi
 test("a start with its owner's logins and an SSH repo is refused on every node, though a node has the git SSH key", () => {
   const registry = fakeRegistry([{ name: "node-a", total: 64, committed: 0 }]);
   const keyed = registry.nodes.nodes().map((n) => ({ ...n, observation: { ...n.observation!, grants: { secrets: [], gitSsh: true } } }));
-  const withKey = { ...registry, nodes: { nodes: () => keyed } } as unknown as Parameters<typeof placeAuto>[0];
+  const withKey = { ...registry, nodes: { nodes: () => keyed, node: (name: NodeName) => keyed.find((n) => n.name === name) } } as unknown as Parameters<typeof placeAuto>[0];
   const ssh = { ...need(), repo: { kind: "clone", url: "git@github.com:acme/mono.git", checkout: { branch: "main", commit: "c0ffee" } } } as Parameters<typeof placeAuto>[1];
   assert.equal(placeAuto(withKey, ssh).node, "node-a", "a solo install's start keeps SSH");
   const owned = { ...ssh, network: { allowedHosts: [], secrets: [{ name: "GH_TOKEN", hosts: ["api.github.com", "github.com"], owner: true as const }] } };

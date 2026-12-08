@@ -3,12 +3,9 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setup } from "../test-support/cli-kit.ts";
-import { alice, bob } from "../test-support/api-kit.ts";
-import { tailnet } from "../test-support/people.ts";
-import { peopleOf } from "../control/people.ts";
+import { alice, bob, twoPeople } from "../test-support/api-kit.ts";
 import { setupFiles } from "../setup-files.ts";
 
-const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
 const value = "alice-mcp-made-up-0000";
 const put = async (home: string, path: string, content: string) => {
   await mkdir(dirname(join(home, path)), { recursive: true });
@@ -16,7 +13,7 @@ const put = async (home: string, path: string, content: string) => {
 };
 
 test("alice syncs her setup, sees each key left out and each secret named, and bob and an admin read only paths and sizes", async (t) => {
-  const s = await setup(t, { people });
+  const s = await setup(t, { people: twoPeople });
   s.callAs(alice);
   await put(s.home, ".claude/CLAUDE.md", "alice-wrote-this\n");
   await put(s.home, ".claude/settings.json", JSON.stringify({ model: "sonnet", hooks: { Stop: [] }, env: { MCP_TOKEN: value } }));
@@ -106,7 +103,7 @@ test("setup sync's help lists every file it reads, and a solo install syncs file
 });
 
 test("alice's sync packs her plugins and skills into one bundle and prints its ID, the plugins that bring hooks, and each item left out by path, as show does", async (t) => {
-  const s = await setup(t, { people });
+  const s = await setup(t, { people: twoPeople });
   s.callAs(alice);
   const plugin = ".claude/plugins/cache/alice-tools/hello/1.0.0";
   await put(s.home, ".claude/plugins/installed_plugins.json", JSON.stringify({ version: 2, plugins: {

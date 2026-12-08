@@ -19,14 +19,14 @@ import type { Thread } from "../control/thread-store.ts";
 import { titleOf } from "../thread-title.ts";
 import type { TailnetNodeId } from "../ids.ts";
 import { testCertificate } from "../test-certificate.ts";
-import { deadPort, tempDir } from "../test-support/kit.ts";
+import { deadPort, listening, tempDir } from "../test-support/kit.ts";
 import { call, CliError, follow } from "./transport.ts";
 import { apiIdleMs } from "../contract/route.ts";
 import { whenRunning, type Api } from "./kit.ts";
 import { allCommands, commandModules, commandNames, sections } from "./commands/index.ts";
 import { version } from "../version.ts";
 import { harnessIds } from "../protocol/harnesses.ts";
-import { cli, node, phone, apiName, project, withHealth, listening, socksProxy, setup, versioned, bare } from "../test-support/cli-kit.ts";
+import { cli, node, phone, apiName, project, withHealth, socksProxy, setup, versioned, bare } from "../test-support/cli-kit.ts";
 
 const commands = await allCommands();
 

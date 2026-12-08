@@ -13,7 +13,8 @@ type ReleasesRegistry = Pick<Registry, "releases" | "nodes">;
 export function releaseView(registry: ReleasesRegistry, self: string | undefined, now = Date.now()): ReleaseView {
   const desired = registry.releases.desiredRelease();
   const reports = registry.releases.releaseReports();
-  return { desired, controlNode: registry.nodes.nodes().find((n) => n.tailnetNodeId === self)?.name ?? null, nodes: registry.nodes.nodes().flatMap((n) => {
+  const nodes = registry.nodes.nodes();
+  return { desired, controlNode: nodes.find((n) => n.tailnetNodeId === self)?.name ?? null, nodes: nodes.flatMap((n) => {
     const roles = n.tailnetNodeId === self ? ["control", "probe"] as const : ["probe"] as const;
     return roles.map((role) => {
       const report = reports.find((r) => r.node === n.name && r.role === role);

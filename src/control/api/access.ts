@@ -238,9 +238,8 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
   function refuseLanding() {
     if (people.shared) throw landingOff();
   }
-  function lands(r: { roles: ReadonlySet<Role>; caller: TailnetNodeId }) {
-    refuseLanding();
-    if (refusal(r.roles, landing) !== null) demand(r.roles, landing, refusedAs(r.caller)());
+  function lands(r: Caller & { caller: TailnetNodeId }) {
+    enforce(landing, r);
   }
 
   /** Enforces every check `policy` requires after `admit`: landing, role, thread ownership, and admin status. */

@@ -46,6 +46,11 @@ export function spread<Line extends { from: string; to: string }>(lines: Line[])
   });
 }
 
+// Every edge of a map as a quiet line, for a stage that shows the whole map.
+export function mapLines(edges: { from: string; to: string; label: string }[]): StageLine[] {
+  return spread(edges.map(({ from, to, label }) => ({ from, to, label, back: false, state: "before" as const, order: 0 })));
+}
+
 // How long one dot travels, how long the next one waits for it, and the rest before the
 // step's dots start over, in seconds.
 export const TRAVEL = 0.9;

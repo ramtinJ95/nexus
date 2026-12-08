@@ -13,7 +13,7 @@ import { defaultClaudeModel, type ClaudeModelPolicy } from "../protocol/models.t
 import { singleFlight } from "../single-flight.ts";
 import { newItemId, requestIds, type ItemId, type Person, type ProjectId, type ThreadId } from "../ids.ts";
 import { Refusal } from "./refusal.ts";
-import { queuedView, refusedRetryMs, waitOf, type ThreadQueue } from "./queue.ts";
+import { queuedView, refusedLately, startRefused, waitOf, type ThreadQueue } from "./queue.ts";
 import { settled, trackStep, type Review } from "./review-model.ts";
 import { checkBeside, heldNote, liveNote, phaseNote } from "./wording.ts";
 import type { Registry } from "./registry.ts";
@@ -167,8 +167,7 @@ export function threadStage(registry: PipelineRegistry, id: ThreadId, now: numbe
   };
 }
 
-export function itemPhase(registry: PipelineRegistry, item: ItemRecord, now: number): ItemPhase {
-  const thread = itemThread(registry, item.id);
+export function itemPhase(registry: PipelineRegistry, item: ItemRecord, now: number, thread = itemThread(registry, item.id)): ItemPhase {
   if (thread !== null) return threadStage(registry, thread, now).phase;
   const waiting = unqueued(registry, item);
   if (waiting !== null) return waiting;
@@ -179,10 +178,11 @@ export function itemPhase(registry: PipelineRegistry, item: ItemRecord, now: num
 export function itemView(registry: PipelineRegistry, item: ItemRecord, now: number): PipelineItem {
   const claude = item.request.claude !== undefined;
   const agent = claude ? item.request.agent ?? "claude-code" : null;
+  const thread = itemThread(registry, item.id);
   return {
     id: item.id, project: item.project, title: item.title, addedBy: item.addedBy, addedAt: item.addedAt, after: item.after,
     worker: claude ? "worker" : "harness", agent, model: item.request.model ?? (agent === "claude-code" ? defaultClaudeModel : null), brief: item.message ?? item.request.claude ?? null,
-    thread: itemThread(registry, item.id), phase: itemPhase(registry, item, now), approved: item.approved === null ? null : { by: item.approved.by, at: item.approved.at },
+    thread, phase: itemPhase(registry, item, now, thread), approved: item.approved === null ? null : { by: item.approved.by, at: item.approved.at },
   };
 }
 
@@ -213,7 +213,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
     let queuedAny = false;
     for (const candidate of registry.pipeline.items()) {
       if (itemThread(registry, candidate.id) !== null || unqueued(registry, candidate) !== null) continue;
-      if (candidate.refused !== undefined && Date.now() - candidate.refused.at < refusedRetryMs) continue;
+      if (refusedLately(candidate)) continue;
       // Read the owner's configured prefix before re-checking and queuing synchronously so no await sits between
       // checking cancellation (or other guards) and inserting the queued record.
       let prefix: string | null = null;
@@ -236,7 +236,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
       if (item === undefined || itemThread(registry, item.id) !== null || unqueued(registry, item) !== null) continue;
       const starter = starterOf(item);
       if (prefixOwner !== undefined && starter.owner !== prefixOwner) continue;
-      if (item.refused !== undefined && Date.now() - item.refused.at < refusedRetryMs) continue;
+      if (refusedLately(item)) continue;
       const after = item.after.map((id) => itemThread(registry, id)!);
       try {
         queue.addWithPrefix(item.request, item.message, after, starter, prefix, startKey(requestIds.pipeline(item.id), { request: item.request, message: item.message, after }));
@@ -248,12 +248,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
       } catch (err) {
         const message = (err as Error).message;
         if (item.lastError !== message) log(`pipeline item ${item.id} was not queued: ${message}`);
-        const { refused: _, ...rest } = item;
-        registry.pipeline.saveItem({
-          ...rest,
-          lastError: message,
-          ...err instanceof Refusal && (err.code === "no-branch" || err.code === "too-long") ? { refused: { at: Date.now() } } : {},
-        });
+        registry.pipeline.saveItem(startRefused(item, err));
       }
     }
     if (queuedAny) void queue.poll();

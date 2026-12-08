@@ -9,6 +9,7 @@
 import type { Guest } from "../../backends/backend.ts";
 import { reservedPorts } from "../../protocol/ports.ts";
 import type { ListeningFact } from "../../protocol/observations.ts";
+import { quickExec } from "./core.ts";
 
 /** The kernel's TCP_LISTEN state, as /proc/net/tcp prints it. */
 const listenState = "0A";
@@ -38,9 +39,7 @@ export function parseListening(text: string): number[] {
 /** One exec. A guest without IPv6 has no tcp6 file, which reads as no IPv6 listeners. Any other failure rejects. */
 export async function listeningFacts(guest: Guest, timeoutMs: number): Promise<readonly ListeningFact[]> {
   const argv = ["sh", "-c", "cat /proc/net/tcp && { cat /proc/net/tcp6 2>/dev/null || true; }"];
-  const read = guest.directExec !== undefined
-    ? await guest.directExec(argv, { timeoutMs })
-    : await guest.exec(argv, { cwd: "/", timeoutMs });
+  const read = await quickExec(guest, argv, timeoutMs, "/");
   if (read.exitCode !== 0) throw new Error(`reading /proc/net/tcp exited ${read.exitCode}: ${read.output.trim()}`);
   return parseListening(read.output).map((port) => ({ port }));
 }

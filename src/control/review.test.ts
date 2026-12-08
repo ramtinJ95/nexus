@@ -862,6 +862,14 @@ async function reviewing(f: ReturnType<typeof fixture>, options: Parameters<Retu
   return loop;
 }
 
+/** A review the project's auto-review opens for the fixture's pull request, after the loop's next pass. */
+async function autoReviewing(f: ReturnType<typeof fixture>) {
+  const loop = f.loop();
+  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
+  await loop.poll();
+  return loop;
+}
+
 /** A review whose reviewer asked for changes in round 1, so its builder has the findings. */
 async function changesAsked(f: ReturnType<typeof fixture>, options: Parameters<ReturnType<ReturnType<typeof fixture>["loop"]>["start"]>[1] = { land: null }) {
   const loop = await reviewing(f, options);
@@ -1210,9 +1218,7 @@ test("a builder in a turn as its review lands, as one answering the approval's n
   const f = fixture(t, { autoReview: { mode: "yolo", enabledBy: "nLAPTOP" } });
   released(f, previous);
   f.files = [{ path: "images/pylon/Dockerfile", previous: null, patch: "@@ -1 +1 @@\n-FROM a\n+FROM b" }];
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   claudeRead(f, [{ kind: "reply", at: f.now, text: "Opened #7." }, { kind: "prompt", at: f.now + 1, text: "Keep the cache small", from: "person" }], []);
   f.tick(1_000);
   f.reply(f.review().reviewer, verdict(f.review(), { findings: [{ id: "N1", priority: "P3", where: "src/cache.ts:1", summary: "Name the constant" }] }));
@@ -3674,9 +3680,7 @@ test("a PR that another thread on its branch has a review of gets none on its ow
 
 test("a PR stays reviewed once its builder's record moves on to a review of another PR", async (t) => {
   const f = fixture(t, { autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.equal(f.review().phase.kind, "approved");
@@ -5302,9 +5306,7 @@ const yolo = { mode: "yolo" as const, enabledBy: "nLAPTOP" };
 test("a yolo project's review answers its own holds question with Land for whoever turned it on, and lands with the waiver naming the setting", async (t) => {
   const f = fixture(t, { autoReview: yolo });
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   const [question, ...more] = holdQuestions(f);
   assert.deepEqual(more, []);
   assert.deepEqual({ option: question!.answer?.option, by: question!.answer?.by }, { option: "Land", by: "nLAPTOP" }, "answered in the pass that asked it");
@@ -5321,9 +5323,7 @@ test("a yolo project's waiver never covers what the policy lets no one waive: a 
   const f = fixture(t, { autoReview: yolo });
   f.files = dockerfile;
   f.check = { kind: "done", passed: false, output: "boom" };
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   assert.deepEqual(f.review().waiver?.yolo, "nexus");
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -5335,9 +5335,7 @@ test("a yolo project's waiver never covers what the policy lets no one waive: a 
 test("a project switched from yolo to land answers no more holds questions, and the one it answered stays answered", async (t) => {
   const f = fixture(t, { autoReview: yolo });
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   const [first] = holdQuestions(f);
   assert.equal(first!.answer?.option, "Land");
   f.registry.projects.editProject("nexus" as ProjectId, (p) => ({ ...p, autoReview: { mode: "land", enabledBy: "nLAPTOP" } }));
@@ -5352,9 +5350,7 @@ test("a project switched from yolo to land answers no more holds questions, and 
 
 test("a landing a yolo setting answered at approval holds again once the project stops landing on its own", async (t) => {
   const f = fixture(t, { autoReview: yolo });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), { reserved: [{ case: "cli-breaking", why: "it renames a flag" }] }));
   f.check = { kind: "running" };
   await loop.poll();
@@ -5374,9 +5370,7 @@ test("a landing a yolo setting answered at approval holds again once the project
 test("a yolo setting turned on by someone who is not a deployer answers nothing", async (t) => {
   const f = fixture(t, { autoReview: { mode: "yolo", enabledBy: "nPHONE" } });
   f.files = dockerfile;
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   assert.equal(openHolds(f).length, 1);
   assert.equal(f.review().waiver, null);
 });
@@ -6103,9 +6097,7 @@ const doctorOf = (f: ReturnType<typeof fixture>) => runDoctor({
 
 test("a builder's second pull request, opened while its first is under review, is reviewed once the first lands, after the builder rebases it, and the builder stays open meanwhile", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   const first = f.review();
   const second = secondPr(f);
   await loop.auto(f.registry.threads.thread(f.builder)!, second);
@@ -6142,9 +6134,7 @@ test("a builder's second pull request, opened while its first is under review, i
 
 test("a builder in a turn as its review lands, which opens another pull request in that turn, stays open once the turn ends", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   f.registry.threads.recordActivity(f.builder, { agent: f.now, agentTurnRunning: true });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -6161,9 +6151,7 @@ test("a builder in a turn as its review lands, which opens another pull request 
 
 test("an open pull request on an archived builder, as one archived before this change, is named in its attention, the inbox, items and doctor, and is reviewed once the builder is unarchived", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.deepEqual(f.statuses(), ["archived", "archived"], "with only #7 open, its landing archives the builder");
@@ -6198,9 +6186,7 @@ test("a harness builder's pull request that no reviewer on another model can rev
 
 test("a second pull request waits behind its builder's approved review, which only the person lands, and starts once they land it", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "review", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
   assert.equal(f.review().phase.kind, "approved");
@@ -6216,9 +6202,7 @@ test("a second pull request waits behind its builder's approved review, which on
 
 test("an owed review's start gives way to a review of its pull request the person saved while it read GitHub", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   secondPr(f, { conflict: true });
   github8(f, { conflict: true });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
@@ -6241,9 +6225,7 @@ test("an owed review's start gives way to a review of its pull request the perso
 test("a pull request the PR watch links while the loop reads whether the person wrote to a landed builder keeps the builder open", async (t) => {
   let link = () => {};
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" }, personWrote: () => async () => { link(); return false; } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   f.registry.threads.recordActivity(f.builder, { agent: f.now, agentTurnRunning: true });
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -6259,9 +6241,7 @@ test("a pull request the PR watch links while the loop reads whether the person 
 
 test("a builder whose earlier pull request the PR watch has not seen merge is archived as its last one lands", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   secondPr(f);
   await loop.poll();
@@ -6288,9 +6268,7 @@ test("a project edit, and another thread's review of the same pull request, reco
 test("a pull request the PR watch links while a landing asks GitHub about the builder's others keeps the builder open", async (t) => {
   let asked = () => {};
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" }, personWrote: () => async () => { asked(); return false; } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   secondPr(f);
   github8(f, { state: "closed" });
   f.registry.threads.recordActivity(f.builder, { agent: f.now, agentTurnRunning: true });
@@ -6316,9 +6294,7 @@ test("a pull request the PR watch links while a landing asks GitHub about the bu
 
 test("a landing whose read of the builder's other pull request fails is stepped again, and archives the builder once GitHub answers", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   watchRead(f, 8, {});
   f.reply(f.review().reviewer, verdict(f.review(), {}));
   await loop.poll();
@@ -6332,9 +6308,7 @@ test("a landing whose read of the builder's other pull request fails is stepped 
 
 test("a queued pull request the PR watch last read conflicting, and reads no more past its comment cap, is reviewed once GitHub says it merges cleanly", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   secondPr(f, { conflict: true });
   f.registry.prWatches.savePrWatch(f.builder, { ...f.registry.prWatches.prWatch(f.builder)!, commentWakes: commentCap });
   github8(f, { conflict: true });
@@ -6350,9 +6324,7 @@ test("a queued pull request the PR watch last read conflicting, and reads no mor
 
 test("behind a stopped PR watch, a queued pull request that closed does not hold back the rebased one after it", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   secondPr(f, { conflict: true });
   const nine = testPr({ repo: f.pr.repo, number: 9, title: "Name the constant", conflict: true });
   f.others.set(9, { pr: { ...nine }, detail: { head: "9".repeat(40), branch: "name", base: "main", body: "Names it.\n\nNot checked live: the cache under real traffic.", mergeCommit: null }, failures: [], comments: [] });
@@ -6372,9 +6344,7 @@ test("behind a stopped PR watch, a queued pull request that closed does not hold
 
 test("behind a stopped PR watch, a queued pull request that closed does not hold back a clean one after it", async (t) => {
   const f = fixture(t, { repo: "acme/shop", autoReview: { mode: "land", enabledBy: "nLAPTOP" } });
-  const loop = f.loop();
-  await loop.auto(f.registry.threads.thread(f.builder)!, f.pr);
-  await loop.poll();
+  const loop = await autoReviewing(f);
   secondPr(f);
   const nine = testPr({ repo: f.pr.repo, number: 9, title: "Name the constant" });
   f.others.set(9, { pr: { ...nine }, detail: { head: "9".repeat(40), branch: "name", base: "main", body: "Names it.\n\nNot checked live: the cache under real traffic.", mergeCommit: null }, failures: [], comments: [] });

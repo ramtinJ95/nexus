@@ -364,7 +364,7 @@ export async function provision(role: "control" | "node", host: Host, answers: A
       say: "Claude workers and reviewers need a Claude token, which `claude setup-token` prints wherever Claude Code runs with a browser, or an Anthropic API key. Paste it, or press Enter to skip:",
       check: token,
     });
-    if (value !== undefined) await addSecret(value.startsWith("sk-ant-api") ? "ANTHROPIC_API_KEY" : "CLAUDE_CODE_OAUTH_TOKEN", value);
+    if (value !== undefined) await addSecret(claudeNameOf(value), value);
   }
 
   const existing = secrets.value("GH_TOKEN");

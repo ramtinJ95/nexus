@@ -60,6 +60,12 @@ type SetupRead = { kind: "read"; files: readonly SetupUpload[] } | { kind: "refu
 
 const missing = (err: unknown) => ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
 
+/** `call`'s answer, or `fallback` when the path it reads is not there. */
+const orMissing = <T, F>(call: Promise<T>, fallback: F): Promise<T | F> => call.catch((err: unknown) => {
+  if (!missing(err)) throw err;
+  return fallback;
+});
+
 /**
  * The path at `full` and each target its links name in turn, none of them opened, or null when the chain ends at
  * nothing. `known` is `full`'s own lstat, when the caller already has it.
@@ -93,11 +99,8 @@ const agentDirNames = [...new Set(setupFiles.map((file) => file.path.split("/")[
 async function resolveAgentDirs(home: string, io: SetupIo): Promise<{ real: string; name: string }[]> {
   const dirs: { real: string; name: string }[] = [];
   for (const name of agentDirNames) {
-    try {
-      dirs.push({ real: await io.realpath(join(home, name)), name });
-    } catch (err) {
-      if (!missing(err)) throw err;
-    }
+    const real = await orMissing(io.realpath(join(home, name)), null);
+    if (real !== null) dirs.push({ real, name });
   }
   return dirs;
 }
@@ -125,13 +128,8 @@ export async function readSetup(home: string, given: SetupIo = fsIo): Promise<Se
     if (hops === null) return null;
     const credFault = credentialLinkFault(`~/${path}`, hops);
     if (credFault !== null) return { problem: credFault };
-    let real: string;
-    try {
-      real = await io.realpath(full);
-    } catch (err) {
-      if (missing(err)) return null;
-      throw err;
-    }
+    const real = await orMissing(io.realpath(full), null);
+    if (real === null) return null;
     if (credentialFiles.includes(basename(real))) return { problem: `~/${path} is a link to ${real}, a credentials file, which nexus setup sync never reads` };
     const inside = agentDirs.find((dir) => real.startsWith(`${dir.real}${sep}`));
     if (inside !== undefined && !isSetupPath(`${inside.name}/${relative(inside.real, real).split(sep).join("/")}`)) {
@@ -150,13 +148,7 @@ export async function readSetup(home: string, given: SetupIo = fsIo): Promise<Se
 
   /** The .md files under a listed folder, in name order, links to files followed, links to folders not, at most four folders deep. */
   async function walk(folder: string, depth: number): Promise<Listed[]> {
-    let entries: string[];
-    try {
-      entries = (await io.readdir(join(home, folder))).sort();
-    } catch (err) {
-      if (missing(err)) return [];
-      throw err;
-    }
+    const entries = (await orMissing(io.readdir(join(home, folder)), [])).sort();
     const found = await Promise.all(entries.map(async (name) => {
       const path = `${folder}/${name}`;
       const kind = await io.lstat(join(home, path));
@@ -268,16 +260,8 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, rul
   const enabled = record(settings.enabledPlugins);
   const off = new Set(Object.entries(record(settings.skillOverrides)).flatMap(([name, value]) => value === "off" ? [name] : []));
 
-  async function pluginsRealRoot(): Promise<string | null> {
-    try {
-      return await io.realpath(join(claude, "plugins"));
-    } catch (err) {
-      if (!missing(err)) throw err;
-      return null;
-    }
-  }
   /** Real directories of ~/.claude and ~/.codex, so a Stow-style SKILL.md symlink never widens a skill's root into agent config. */
-  const [pluginsRoot, agentRealDirs] = await Promise.all([pluginsRealRoot(), resolveAgentDirs(home, io).then((dirs) => dirs.map((d) => d.real))]);
+  const [pluginsRoot, agentRealDirs] = await Promise.all([orMissing(io.realpath(join(claude, "plugins")), null), resolveAgentDirs(home, io).then((dirs) => dirs.map((d) => d.real))]);
 
   async function packPlugin(id: string, installs: unknown): Promise<Found[]> {
     const install = (Array.isArray(installs) ? installs as unknown[] : []).map(record).find((i) => i.scope === "user");
@@ -289,14 +273,7 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, rul
     if (!bundleName.test(name) || !bundleName.test(marketplace)) return [{ left: { what, why: "it is not <name>@<marketplace>, each a folder's name a pylon can make" } }];
     const at = typeof install.installPath === "string" ? install.installPath : "";
     const inside = (path: string, under: string | null) => under !== null && path.startsWith(`${under}${sep}`);
-    let real: string | null = null;
-    if (at !== "") {
-      try {
-        real = await io.realpath(at);
-      } catch (err) {
-        if (!missing(err)) throw err;
-      }
-    }
+    const real = at === "" ? null : await orMissing(io.realpath(at), null);
     if (!inside(normalize(at), join(claude, "plugins")) || real === null || !inside(real, pluginsRoot)) {
       return [{ problem: `${what}: its installPath ${at || "(none)"} is not a folder under ~/.claude/plugins, which is all nexus setup sync reads of a plugin` }];
     }
@@ -340,12 +317,7 @@ export async function readBundle(home: string, secrets: ReadonlySet<string>, rul
       return [...packed, { listed: harness, name }];
     }
     for (const rootRel of skillFolders[harness].read) {
-      let entries: string[] = [];
-      try {
-        entries = (await io.readdir(join(home, rootRel))).sort();
-      } catch (err) {
-        if (!missing(err)) throw err;
-      }
+      const entries = (await orMissing(io.readdir(join(home, rootRel)), [])).sort();
       // A root's names are its own, so only an earlier root's skills can hide one of them.
       const checked = await Promise.all(entries.filter((name) => !name.startsWith(".") && !seen.has(name)).map(async (name) => {
         const at = join(home, rootRel, name);

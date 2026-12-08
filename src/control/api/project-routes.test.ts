@@ -1,17 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { project, testApi } from "../../test-support/api-kit.ts";
-import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
-import { parseWhois, type TailnetCaller } from "../../node-base/tailscaled.ts";
-import { peopleOf } from "../people.ts";
+import { callerOfAnswer as answer, project, testApi, twoPeople } from "../../test-support/api-kit.ts";
+import { tailnet } from "../../test-support/people.ts";
 
-const people = peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin", [tailnet.bob.UserProfile!.LoginName]: "engineer" });
-const answer = (a: WhoisAnswer): TailnetCaller => ({ id: a.Node.StableID, ...parseWhois(a).identity });
 const https = { ...project, repoUrl: "https://github.com/acme/mono.git" };
 
 test("on a shared install an engineer reads projects and an admin alone adds, edits and removes them", async (t) => {
   let caller = answer(tailnet.alice);
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller });
+  const s = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => caller });
   assert.equal((await s.call("POST", "/v1/projects", https)).status, 201, "alice, an admin, adds a project");
 
   caller = answer(tailnet.bob);
@@ -43,7 +39,7 @@ test("a solo install lets its person add, edit and remove a project as before pe
 
 test("on a shared install a project with an SSH repoUrl is refused, and a solo install still takes one", async (t) => {
   const caller = answer(tailnet.alice);
-  const shared = await testApi(t, { people, allowed: new Set(), whois: async () => caller });
+  const shared = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => caller });
   for (const repoUrl of ["git@github.com:acme/mono.git", "ssh://git@github.com/acme/mono.git"]) {
     const r = await shared.call("POST", "/v1/projects", { ...project, repoUrl });
     assert.deepEqual([r.status, r.body.error], [400, `${repoUrl} is SSH, and git on a shared install goes over HTTPS only, with each person's own GitHub token. Add the project with its https:// URL`]);
@@ -65,7 +61,7 @@ const ghNote = "Template builds clone with this project's GH_TOKEN, the value ea
 
 test("on a shared install an edit that names GH_TOKEN is accepted and its answer says what the grant does", async (t) => {
   const caller = answer(tailnet.alice);
-  const s = await testApi(t, { people, allowed: new Set(), whois: async () => caller });
+  const s = await testApi(t, { people: twoPeople, allowed: new Set(), whois: async () => caller });
   const added = await s.call("POST", "/v1/projects", { ...https, secrets: [npmToken] });
   assert.deepEqual([added.status, added.body.ownerGrantNotes], [201, undefined], "a grant no owner brings carries no note");
 

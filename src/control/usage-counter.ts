@@ -16,6 +16,7 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { singleFlight, type SingleFlight } from "../single-flight.ts";
 import type { EventKind } from "./events.ts";
 import { runningProbe } from "./locator.ts";
+import { logOnce } from "./log-once.ts";
 import { transcriptIn } from "./handoff.ts";
 import type { Registry } from "./registry.ts";
 
@@ -66,7 +67,7 @@ export function usageCounter(options: {
   const { registry, probes, harness, sweepMs = 600_000, logs = agentLogs, log = (message) => console.error(message) } = options;
   let closed = false;
   const reads = new Map<string, SingleFlight>();
-  const failures = new Map<string, string>();
+  const failures = logOnce(log);
   const held = new Set<string>();
 
   /** Runs `read` once at a time per key, and logs a failure once until the key reads again. */
@@ -76,11 +77,9 @@ export function usageCounter(options: {
       reads.set(key, flight = singleFlight(async () => {
         try {
           await read();
-          failures.delete(key);
+          failures.ok(key);
         } catch (err) {
-          const message = (err as Error).message;
-          if (failures.get(key) !== message) log(`${key}: reading token usage failed, so the counts keep what was read before: ${message}`);
-          failures.set(key, message);
+          failures.failed(key, `${key}: reading token usage failed, so the counts keep what was read before: ${(err as Error).message}`);
         }
       }, () => closed || held.has(key)));
     }
@@ -166,7 +165,7 @@ export function usageCounter(options: {
     for (const [key, flight] of reads) {
       if (keys.has(key) || held.has(key) || flight.busy()) continue;
       reads.delete(key);
-      failures.delete(key);
+      failures.ok(key);
     }
   }
 

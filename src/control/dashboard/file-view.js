@@ -150,7 +150,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 let diffRead = 0;
-export async function readDiff(path) {
+async function readDiff(path) {
   const file = openTabs.find((f) => f.path === path);
   if (file === undefined || fileView === null) return;
   const read = ++diffRead;

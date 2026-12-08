@@ -4,9 +4,8 @@
  * messages typed into it. The thread store makes it, and hands it the thread's reconcile, attention and turn.
  */
 import { inlinePromptChars, messageFile, messagePointer, promptFile, promptPointer } from "../protocol/commands.ts";
-import { claudeLaunchesDir } from "../../images/pylon/nexus-contract.ts";
+import { claudeLaunchesDir, claudeTurn } from "../../images/pylon/nexus-contract.ts";
 import { createHash } from "node:crypto";
-import { claudeTurn } from "../../images/pylon/nexus-contract.ts";
 import type { ThreadId } from "../ids.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import type { Sender } from "./agent-protocol.ts";
@@ -180,6 +179,13 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       session: row.session as string, cursor: { offset: row.byte_offset as number, skipping: row.skipping === 1, before: row.before_hash as string }, dropped: row.dropped as number, readAt: row.read_at as number,
     };
   }
+  function saveTranscript(thread: ThreadId, session: string, cursor: TranscriptCursor, dropped: number, readAt: number) {
+    sql(`INSERT INTO worker_transcripts (thread, session, byte_offset, skipping, before_hash, dropped, read_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (thread) DO UPDATE SET session = excluded.session, byte_offset = excluded.byte_offset, skipping = excluded.skipping, before_hash = excluded.before_hash,
+        dropped = excluded.dropped, read_at = excluded.read_at`)
+      .run(thread, session, cursor.offset, cursor.skipping ? 1 : 0, cursor.before, dropped, readAt);
+  }
+  const repoOf = (thread: ThreadId) => githubRepo(sql("SELECT json_extract(p.record, '$.repoUrl') AS url FROM threads t JOIN projects p ON p.id = t.project WHERE t.id = ?").get(thread)?.url as string | null ?? null);
 
   /**
    * What stopped the latest turn of each of the Claude worker threads among `ids`. Derived from the newest entries
@@ -265,11 +271,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
         sql("UPDATE workers SET handoff = ? WHERE thread = ?").run(JSON.stringify({ ...worker.handoff, seeded } satisfies WorkerHandoff), thread);
         sql("DELETE FROM worker_entries WHERE thread = ?").run(thread);
         sql("INSERT INTO worker_entries (thread, seq, entry) VALUES (?, 0, ?)").run(thread, JSON.stringify(notice));
-        const from = transcript ?? transcriptStart;
-        sql(`INSERT INTO worker_transcripts (thread, session, byte_offset, skipping, before_hash, dropped, read_at) VALUES (?, ?, ?, ?, ?, 0, ?)
-          ON CONFLICT (thread) DO UPDATE SET session = excluded.session, byte_offset = excluded.byte_offset, skipping = excluded.skipping, before_hash = excluded.before_hash,
-            dropped = excluded.dropped, read_at = excluded.read_at`)
-          .run(thread, worker.handoff.session, from.offset, from.skipping ? 1 : 0, from.before, at);
+        saveTranscript(thread, worker.handoff.session, transcript ?? transcriptStart, 0, at);
         return moveClaudeWorker(thread, { to: "pending" });
       });
     },
@@ -339,7 +341,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
     claudeTranscript,
     /** The stored entries from the one numbered `from`, where the oldest kept is numbered as the transcript's `dropped`. */
     claudeEntries(thread: ThreadId, from = 0): WorkerEntry[] {
-      const repo = githubRepo(sql("SELECT json_extract(p.record, '$.repoUrl') AS url FROM threads t JOIN projects p ON p.id = t.project WHERE t.id = ?").get(thread)?.url as string | null ?? null);
+      const repo = repoOf(thread);
       return sql("SELECT entry FROM worker_entries WHERE thread = ? AND seq >= ? ORDER BY seq").all(thread, from).map((r) => storedEntry(json<WorkerEntry>(r.entry), repo));
     },
     /**
@@ -347,7 +349,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
      * pylon writes the transcript, as it reports the branches it pushed.
      */
     claudePullRequests(thread: ThreadId): number[] {
-      const repo = githubRepo(sql("SELECT json_extract(p.record, '$.repoUrl') AS url FROM threads t JOIN projects p ON p.id = t.project WHERE t.id = ?").get(thread)?.url as string | null ?? null);
+      const repo = repoOf(thread);
       const opened = sql("SELECT entry FROM worker_entries WHERE thread = ? AND json_extract(entry, '$.kind') = 'pull-request' ORDER BY seq").all(thread)
         .flatMap((r) => { const entry = storedEntry(json<WorkerEntry>(r.entry), repo); return entry.kind === "pull-request" ? [entry.number] : []; });
       return [...new Set(opened)];
@@ -371,10 +373,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
         const first = Math.max(0, read.entries.length - maxEntries);
         read.entries.slice(first).forEach((entry, i) => insert.run(thread, base + first + i, JSON.stringify(entry)));
         sql("DELETE FROM worker_entries WHERE thread = ? AND seq < ?").run(thread, total - maxEntries);
-        sql(`INSERT INTO worker_transcripts (thread, session, byte_offset, skipping, before_hash, dropped, read_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (thread) DO UPDATE SET session = excluded.session, byte_offset = excluded.byte_offset, skipping = excluded.skipping, before_hash = excluded.before_hash,
-            dropped = excluded.dropped, read_at = excluded.read_at`)
-          .run(thread, read.session, read.cursor.offset, read.cursor.skipping ? 1 : 0, read.cursor.before, Math.max(0, total - maxEntries), read.readAt);
+        saveTranscript(thread, read.session, read.cursor, Math.max(0, total - maxEntries), read.readAt);
         // An image without the StopFailure hook reports no end to the turn a usage limit stopped, so the transcript ends it.
         const stop = claudeStops([thread], new Map()).get(thread)?.usageLimit;
         if (stop !== undefined) on.endTurn(thread, read.session, stop.stoppedAt);

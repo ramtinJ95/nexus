@@ -25,7 +25,7 @@ import { findText, found, peekHref, type NoticeAttention } from "./contract.ts";
  */
 export function home(c: Context, h: HomeView, dialogs: Pick<Shell, "start" | "addProject">, peek: Peek | null = null, card: string | null = null): Html {
   const cards = needCards(c);
-  const placed = flightRows(flightLines(c, h), cards);
+  const placed = flightRows(flightLines(c), cards);
   // An item that became a thread is that thread's work, and its card is the thread's.
   const peeked = peek === null ? null : peek.kind === "item" && peek.item.thread !== null ? peek.item.thread : peekKey(peek);
   const carded = peeked !== null && cards.has(peeked);
@@ -38,8 +38,8 @@ export function home(c: Context, h: HomeView, dialogs: Pick<Shell, "start" | "ad
     main: html`<header class="bar">${menu}<div class="crumb"><h1>Threads</h1></div><div class="bar-end"><a class="btn btn-ghost" href="/projects/new" data-new-project>New project</a><a class="btn btn-new phone-only" href="/threads/new" data-start>New thread</a></div></header>
 <div class="seg-bar home-seg" role="radiogroup" aria-label="Show"><label class="seg-tab"><input type="radio" name="home-side" value="needs" id="side-needs" checked>Needs you<span class="seg-n" id="seg-needs-n" data-live>${waiting || ""}</span></label><label class="seg-tab"><input type="radio" name="home-side" value="flight" id="side-flight">In flight<span class="seg-n" id="seg-flight-n" data-live>${flying === 0 ? "" : ownCount(flying, flyingMine)}</span></label></div>
 <div class="split${peek !== null && !carded && " peeking"}" id="split">
-<section class="split-needs" id="needs-you" aria-labelledby="needs-h" data-live>${needsList(c, h, carded ? { key: peeked, card, reply: peek?.kind === "thread" ? peek.latest.reply : null } : null)}</section>
-<div class="split-peek" id="peek" data-live>${peekView(c, h, carded ? null : peek)}</div>
+<section class="split-needs" id="needs-you" aria-labelledby="needs-h" data-live>${needsList(c, carded ? { key: peeked, card, reply: peek?.kind === "thread" ? peek.latest.reply : null } : null)}</section>
+<div class="split-peek" id="peek" data-live>${peekView(c, carded ? null : peek)}</div>
 <section class="split-flight" id="in-flight" aria-labelledby="flight-h">
 <div class="ov-head flight-head"><h2 id="flight-h">In flight</h2><span class="count" id="flight-n" data-live>${ownCount(flying, flyingMine)}</span>
 ${c.viewer !== null && html`<div class="seg-bar flight-owners" role="radiogroup" aria-label="Whose threads"><label class="seg-tab"><input type="radio" name="flight-owners" value="mine" id="owners-mine" checked>Mine</label><label class="seg-tab"><input type="radio" name="flight-owners" value="all" id="owners-all">Everyone</label></div>
@@ -181,7 +181,7 @@ const heldKey = (w: HeldWork) => w.kind === "item" ? w.item.id : w.kind === "que
  * opening in place to where its work is and the card its thread's page shows where there is one, or for held work to
  * what moves it on. The work the person picked is marked, and its card has the latest reply `picked` read.
  */
-function needsList(c: Context, h: HomeView, picked: { key: string; card: string | null; reply: Latest["reply"] } | null): Html {
+function needsList(c: Context, picked: { key: string; card: string | null; reply: Latest["reply"] } | null): Html {
   const needs = c.needs;
   // A thread with several cards says where its work is, and is picked, on the card the person picked, or else its first.
   const lead = (key: string) => needs.find((n) => keyOf(n) === key && key === picked?.key && needId(n) === picked.card) ?? needs.find((n) => keyOf(n) === key);
@@ -199,15 +199,15 @@ ${needs.length === 0 ? html`<p class="empty">Nothing waits on you.</p>` : html`<
     const what = item === undefined ? (l.state[0] === "blocked" ? "Blocked" : "Held") : item.approved === null && project?.pipeline?.autoStart === false ? "Approve item" : "Held item";
     return html`<article class="need need-held${mark(n)}" id="${needId(n)}" data-peek-key="${l.key}" tabindex="-1" aria-label="${what}: ${l.title}">
 ${fold(needId(n), html`<div class="need-head"><span class="need-what">${what}</span><a class="need-thread" href="${peekHref(l.key)}" data-peek="${l.key}"><span class="dim">${l.project} /</span> ${l.title}</a><span class="need-at">${l.when}</span></div>`,
-  html`${n.work.kind === "thread" ? whereNow(c, h, n.work.d, l.life, replyOf(l.key)) : html`<div class="need-ctx">${lifeTrack(l.life, false)}</div>`}<p class="land-note">${l.life.why.replace(/\.$/, "")}.</p>${item !== undefined && itemBrief(c, item)}${item !== undefined && project !== undefined ? itemActions(item, project) : n.work.kind === "queued" && html`<div class="need-act"><a class="btn btn-xs" href="/threads/${l.key}">Open thread</a></div>`}`, l.life.why, mark(n))}
+  html`${n.work.kind === "thread" ? whereNow(c, n.work.d, l.life, replyOf(l.key)) : html`<div class="need-ctx">${lifeTrack(l.life, false)}</div>`}<p class="land-note">${l.life.why.replace(/\.$/, "")}.</p>${item !== undefined && itemBrief(c, item)}${item !== undefined && project !== undefined ? itemActions(item, project) : n.work.kind === "queued" && html`<div class="need-act"><a class="btn btn-xs" href="/threads/${l.key}">Open thread</a></div>`}`, l.life.why, mark(n))}
 </article>`;
   }
   const t = n.d.thread;
-  const [what, body] = needCard(c, h, n);
+  const [what, body] = needCard(c, n);
   const life = lifeOfThread(c, t.id);
   const why = needWording(n, c.now).why || life.why;
   return html`<article class="need need-${n.kind}${mark(n)}" id="${needId(n)}" data-thread="${t.id}" data-attention="${(n.kind === "thread" ? n.attention : "decision") satisfies NoticeAttention}" tabindex="-1" aria-label="${what}: ${t.title}">
-${fold(needId(n), html`<div class="need-head"><span class="need-what">${what}</span><a class="need-thread" href="/threads/${t.id}" data-peek="${t.id}"><span class="dim">${t.project} /</span> ${t.title}</a><span class="need-at">${ago(n.since, c.now)}</span></div>`, html`${leads.has(n) ? whereNow(c, h, n.d, life, replyOf(t.id)) : n.kind === "review" && html`<p class="need-facts">${prFact(n.d.review!.pr, n.d.review)}</p>`}${body}`, why, mark(n))}
+${fold(needId(n), html`<div class="need-head"><span class="need-what">${what}</span><a class="need-thread" href="/threads/${t.id}" data-peek="${t.id}"><span class="dim">${t.project} /</span> ${t.title}</a><span class="need-at">${ago(n.since, c.now)}</span></div>`, html`${leads.has(n) ? whereNow(c, n.d, life, replyOf(t.id)) : n.kind === "review" && html`<p class="need-facts">${prFact(n.d.review!.pr, n.d.review)}</p>`}${body}`, why, mark(n))}
 </article>`;
 })}</div>`}`;
 }
@@ -217,11 +217,11 @@ ${fold(needId(n), html`<div class="need-head"><span class="need-what">${what}</s
  * person at, and for any other thread its role line, then its pull request and round, its pylon, and the latest reply
  * once the person picked it, as reading it costs a read of the conversation.
  */
-function whereNow(c: Context, h: HomeView, d: ServerDetail, life: Life, reply: Latest["reply"]): Html {
+function whereNow(c: Context, d: ServerDetail, life: Life, reply: Latest["reply"]): Html {
   // A review still under way names the pull request Land merges. One that ended may be of an older one.
   const r = d.review !== null && !settled(d.review) ? d.review : null;
   const pr = r?.pr ?? d.pullRequests.find((x) => x.state === "open") ?? d.pullRequests.at(-1);
-  const role = h.role(d.thread);
+  const role = c.role(d.thread);
   return html`<div class="need-ctx">${role === "builder" ? lifeTrack(life, false) : roleLine(c, d.thread.id, role)}
 <p class="need-facts">${pr !== undefined && prFact(pr, r)}<span>${state(...actualBadge[d.pylon.actualState])} <span class="dim">on</span> ${d.pylon.node}</span><a class="link" href="/threads/${d.thread.id}">Open thread</a></p>
 ${reply !== null && html`<p class="need-reply"><span class="dim">Latest reply${reply.at !== null && html` ${ago(reply.at, c.now)}`}</span> ${inline(reply.text.replace(/```[\s\S]*?```/g, " ").replace(/\s+/g, " ").trim())}</p>`}
@@ -232,7 +232,7 @@ ${reply !== null && html`<p class="need-reply"><span class="dim">Latest reply${r
 const prFact = (pr: { url: string; title: string; number: number }, r: Review | null) => html`<span><a class="link" href="${pr.url}" target="_blank" rel="noreferrer" title="${pr.title}">#${pr.number}</a>${r !== null && r.rounds.length > 0 && html` <span class="dim">${roundOf(r)}</span>`}</span>`;
 
 /** What the card is, and what it shows: a review, question or nudge as its thread's page shows it, or what stopped the thread and the one action that gets past it. */
-function needCard(c: Context, h: HomeView, n: ThreadNeed): [what: string, body: Html] {
+function needCard(c: Context, n: ThreadNeed): [what: string, body: Html] {
   const { d } = n;
   const t = d.thread;
   const { label, fix } = needWording(n, c.now);
