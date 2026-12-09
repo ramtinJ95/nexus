@@ -139,7 +139,7 @@ function dashboardProbes(): Probe[] {
 
 /** Instantiates featureRoutes() with a dummy kit to inspect the live [method, regex] route table. */
 function registeredFeatureRoutes(): readonly RouteEntry[] {
-  const stubKit = new Proxy({}, { get: () => () => {} }) as ApiKit;
+  const stubKit = new Proxy({ registry: { harnesses: {} } }, { get: (target, prop) => prop in target ? target[prop as keyof typeof target] : () => {} }) as unknown as ApiKit;
   return featureRoutes(
     stubKit,
     {
@@ -147,7 +147,7 @@ function registeredFeatureRoutes(): readonly RouteEntry[] {
       services: { previewPorts: { first: 10200, last: 10299 }, health: () => null },
       features: {
         reviews: null, cleanup: null, doctor: null, images: null, usageBackfill: null, queue: null, pipeline: null, planning: null,
-        config: { pins: { release: {} as never, overrides: {} }, harnessModel: "gpt-6-astra", harnesses: {} },
+        config: { pins: { release: {} as never, overrides: {} }, harnessModel: "gpt-6-astra" },
       },
     },
     async () => { throw new Error("unused"); },
@@ -354,6 +354,18 @@ function inspectServerRoutes(discovery: ContractDiscovery, tsSource = readFileSy
   const resolved: (readonly [string, RegExp])[] = [];
   let sawFeatureRoutes = false;
 
+  function parseOnCall(expr: string, where: string): readonly [string, RegExp] {
+    const onCall = /^on\s*\(/.exec(expr);
+    assert.ok(onCall !== null && findMatchingClose(expr, onCall[0].length - 1) === expr.length - 1, `expected on(...) call in ${where}, got: ${expr}`);
+    const argOpen = onCall[0].length - 1;
+    const firstArg = splitTopLevel(expr.slice(argOpen + 1, expr.length - 1))[0] ?? "";
+    const prop = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(firstArg);
+    assert.ok(prop !== null, `unrecognized on(...) route target ${JSON.stringify(firstArg)} in ${where}`);
+    const route = discovery.routeTables.get(prop[1]!)?.[prop[2]!];
+    assert.ok(route !== undefined, `unknown contract route ${firstArg} in ${where}`);
+    return [route.method, pathPattern(route.path)];
+  }
+
   function inspectHelperCall(fnName: string, where: string): void {
     const fnDecl = new RegExp(`\\bfunction ${fnName}\\s*\\(`).exec(js);
     assert.ok(fnDecl !== null, `could not locate helper ${fnName}() referenced in ${where}`);
@@ -372,12 +384,22 @@ function inspectServerRoutes(discovery: ContractDiscovery, tsSource = readFileSy
         topReturns.push(tok.end);
       }
     }
-    assert.equal(topReturns.length, 1, `helper ${fnName}() in ${where} must have a single top-level return returning a RouteEntry tuple`);
+    assert.equal(topReturns.length, 1, `helper ${fnName}() in ${where} must have a single top-level return returning a RouteEntry tuple or on(...) call`);
     const next = body.slice(topReturns[0]!).search(/\S/);
-    assert.ok(next !== -1 && body[topReturns[0]! + next] === "[", `helper ${fnName}() in ${where} must return a literal RouteEntry tuple`);
-    const tupleStart = topReturns[0]! + next;
-    const tupleClose = findMatchingClose(body, tupleStart);
-    resolved.push(parseRouteTuple(body.slice(tupleStart, tupleClose + 1), discovery.regexExports, `server.ts ${fnName}()`));
+    assert.ok(next !== -1, `helper ${fnName}() in ${where} must return a literal RouteEntry tuple or on(...) call`);
+    const exprStart = topReturns[0]! + next;
+    if (body[exprStart] === "[") {
+      const tupleClose = findMatchingClose(body, exprStart);
+      resolved.push(parseRouteTuple(body.slice(exprStart, tupleClose + 1), discovery.regexExports, `server.ts ${fnName}()`));
+      return;
+    }
+    const onCall = /^on\s*\(/.exec(body.slice(exprStart));
+    if (onCall !== null) {
+      const callClose = findMatchingClose(body, exprStart + onCall[0].length - 1);
+      resolved.push(parseOnCall(body.slice(exprStart, callClose + 1), `server.ts ${fnName}()`));
+      return;
+    }
+    assert.fail(`helper ${fnName}() in ${where} must return a literal RouteEntry tuple or on(...) call`);
   }
 
   function inspectElement(raw: string, where: string): void {
@@ -390,13 +412,7 @@ function inspectServerRoutes(discovery: ContractDiscovery, tsSource = readFileSy
     }
     const onCall = /^on\s*\(/.exec(el);
     if (onCall !== null && findMatchingClose(el, onCall[0].length - 1) === el.length - 1) {
-      const argOpen = onCall[0].length - 1;
-      const firstArg = splitTopLevel(el.slice(argOpen + 1, el.length - 1))[0] ?? "";
-      const prop = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(firstArg);
-      assert.ok(prop !== null, `unrecognized on(...) route target ${JSON.stringify(firstArg)} in ${where}`);
-      const route = discovery.routeTables.get(prop[1]!)?.[prop[2]!];
-      assert.ok(route !== undefined, `unknown contract route ${firstArg} in ${where}`);
-      resolved.push([route.method, pathPattern(route.path)]);
+      resolved.push(parseOnCall(el, where));
       return;
     }
     if (el.startsWith("[") && findMatchingClose(el, 0) === el.length - 1) {
@@ -490,19 +506,21 @@ const upgradeProbeFor = (name: string): Probe => {
 async function buildProbes(): Promise<{ probes: Probe[]; discovery: ContractDiscovery }> {
   const discovery = await discoverContractRoutes();
 
-  // 1. Every route declared in src/contract/*.ts.
-  const apiProbes: Probe[] = discovery.api.map((r) => ({
+  // 1. Every route declared in src/contract/*.ts, except POST /v1/join which sits in the server.ts block below so auth-matrix.txt keeps its row order.
+  const isJoin = (r: ApiRoute) => r.method === "POST" && r.path === "/v1/join";
+  const probeOf = (r: ApiRoute): Probe => ({
     label: `${r.method} ${r.path}`,
     kind: "http",
     method: r.method,
     path: fillPath(r.path),
     ...r.method === "GET" ? {} : { body: { bogus: 1 } },
     template: r.path,
-  }));
+  });
+  const apiProbes: Probe[] = discovery.api.filter((r) => !isJoin(r)).map(probeOf);
 
-  // 2. Non-contract HTTP routes registered directly in server.ts (verified against live server.ts inspection below).
+  // 2. Routes registered directly in server.ts (verified against live server.ts inspection below).
   const serverProbes: Probe[] = [
-    { label: "POST /v1/join", kind: "http", method: "POST", path: "/v1/join", body: { bogus: 1 }, template: "/v1/join" },
+    ...discovery.api.filter(isJoin).map(probeOf),
     { label: "GET /v1/threads/{thread}/attach", kind: "http", method: "GET", path: `/v1/threads/${t0}/attach?cols=100&rows=30`, template: "/v1/threads/{thread}/attach" },
   ];
 
@@ -681,6 +699,13 @@ test("route inspection catches extra registrations inside conditional spreads, u
     "...joins === undefined ? [] : hiddenJoinRoutes(joins),",
   );
   assert.throws(() => inspectServerRoutes(discovery, withNonArrayBranch), /fail closed/);
+
+  const withUnknownHelperReturn = realServer.replace(
+    "return on(systemRoutes.join,",
+    "return customJoin(systemRoutes.join,",
+  );
+  assert.notEqual(withUnknownHelperReturn, realServer);
+  assert.throws(() => inspectServerRoutes(discovery, withUnknownHelperReturn), /must return a literal RouteEntry tuple or on\(\.\.\.\) call/);
 
   // Inline WS upgrade spec added to ws-upgrades.ts specs must be discovered.
   const withInlineWs = realWs.replace(
