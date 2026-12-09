@@ -413,7 +413,7 @@ test("the health, release, deployer and event routes answer each caller and meth
     ["GET", "/v1/events?kind=unknown"],
     ["DELETE", "/v1/events"],
   ];
-  const summary = (error: string) => error.replace(/\. [^:]+: sudo deploy\/install\.sh --admit (\S+)$/, " [admit $1]");
+  const summary = (error: string) => error.replace(/\. [^:]+ to let it ([^:]+): sudo deploy\/install\.sh --admit (\S+)$/, " [admit $2 to $1]");
   const answers: Record<string, string[]> = {};
   for (const [who, s, id, headers] of callers) {
     s.callAs(id as TailnetNodeId);
@@ -517,12 +517,12 @@ test("the health, release, deployer and event routes answer each caller and meth
     "DELETE /v1/events 403 caller is not a tailnet node this control plane allows",
   ];
   const stranger = [
-    "GET /v1/health?past=admission 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "POST /v1/health 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "GET /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "PUT /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "PUT /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "POST /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
+    "GET /v1/health?past=admission 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "POST /v1/health 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "PUT /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "PUT /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "POST /v1/release 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
     "GET /v1/deployer/release 403 caller is not a tailnet node this control plane allows",
     "POST /v1/deployer/release 403 caller is not a tailnet node this control plane allows",
     "POST /v1/deployer/report 403 caller is not a tailnet node this control plane allows",
@@ -532,14 +532,14 @@ test("the health, release, deployer and event routes answer each caller and meth
     "POST /v1/deployer/drain 403 caller is not a tailnet node this control plane allows",
     "POST /v1/deployer/drain 403 caller is not a tailnet node this control plane allows",
     "GET /v1/deployer/drain 403 caller is not a tailnet node this control plane allows",
-    "POST /v1/deployer/nothing 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "GET /v1/deployer/nothing 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "GET /v1/events?kind=release.changed 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "GET /v1/events?since=-1 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "GET /v1/events?kind=unknown 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
-    "DELETE /v1/events 403 caller is not a tailnet node this control plane allows [admit nSTRANGER]",
+    "POST /v1/deployer/nothing 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/deployer/nothing 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/events?kind=release.changed 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/events?since=-1 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "GET /v1/events?kind=unknown 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
+    "DELETE /v1/events 403 caller is not a tailnet node this control plane allows [admit nSTRANGER to use Nexus and deploy]",
   ];
-  const person = allowed.map((line) => line.startsWith("PUT /v1/release 403") ? `${line} [admit ${laptop}]` : line);
+  const person = allowed.map((line) => line.startsWith("PUT /v1/release 403") ? `${line} [admit ${laptop} to deploy]` : line);
   assert.deepEqual(answers, {
     "a deployer": deployer,
     "an allowed caller who is not a deployer": person,

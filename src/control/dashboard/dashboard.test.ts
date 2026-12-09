@@ -224,6 +224,7 @@ test("an archive whose usage will not be read without the person needs them, as 
   assert.match(textOf(kept), /disk is kept past its 24 hours/);
   assert.match(textOf(kept), /failed 3 times/);
   assert.match(textOf(kept), /its pylon did not boot within 10 minutes/);
+  assert.ok(textOf(kept).includes("Nexus tries the read again on its own, or delete the thread, which deletes the disk with the token usage on it unread."));
   assert.match(kept, /data-action="delete"[^>]*data-confirm="Delete &quot;Old spike&quot;\? Its disk goes with the token usage on it unread\."/);
 
   s.registry.threads.markUnread(old.id, "its pylon failed: gave up after 5 failed attempts");
@@ -394,7 +395,7 @@ test("a running review's line offers to cancel it behind a confirm, and one that
   assert.ok(cancelBtn !== null, "offers a cancel-review button");
   assert.equal(cancelBtn[1], "Cancel review");
   assert.match(cancelBtn[0], new RegExp(`data-thread="${fix.id}"`));
-  assert.match(textOf(/data-confirm="([^"]*)"/.exec(cancelBtn[0])?.[1] ?? ""), /Cancel review rv-1 .*#7/);
+  assert.equal(textOf(/data-confirm="([^"]*)"/.exec(cancelBtn[0])![1]!), "Cancel review rv-1 of pull request #7? Its reviewer thread is archived, and this thread stays as it is.");
   for (const phase of [{ kind: "deploying", commit: "m".repeat(40), previous: null, requested: true, deadline: 0 }, { kind: "approved" }] as const) {
     s.registry.reviews.saveReview({ ...review, phase });
     assert.doesNotMatch((await s.call("GET", `/threads/${fix.id}`)).text, /data-action="cancel-review"/, phase.kind);
@@ -565,6 +566,7 @@ test("a Claude worker's open AskUserQuestion is a form in the dock from the pylo
     assert.ok(cardText.includes(part), `ask card includes ${part}`);
   }
   assert.ok(cardText.indexOf("Which drink?") < cardText.indexOf("What goes in it?"), "questions keep their order");
+  assert.ok(cardText.includes("Answer here or in the pylon's terminal, whichever comes first."));
   assert.match(card, /<button type="submit"[^>]*>Answer<\/button>/);
   const fields = card.match(/<input [^>]*>/g)!.map((input) => [/type="([^"]+)"/.exec(input)![1], /name="([^"]+)"/.exec(input)![1], /value="([^"]*)"/.exec(input)?.[1] ?? null]);
   assert.deepEqual(fields, [
@@ -692,12 +694,20 @@ test("a hold the policy reserves for the person is marked waivable, and pressing
   assert.ok(!landingOf((await s.call("GET", `/threads/${fix.id}`)).text).includes("data-holds"), "a card with nothing to waive waives nothing");
 
   s.registry.reviews.saveReview(approvedReview(fix.id, { kind: "approved" }, { reviewerKind: "worker" }));
-  const claude = textOf(landingOf((await s.call("GET", `/threads/${fix.id}`)).text));
+  const claudeHtml = landingOf((await s.call("GET", `/threads/${fix.id}`)).text);
+  const claude = textOf(claudeHtml);
   assert.match(claude, /A Claude reviewer approved it\./, "names the hold");
   assert.match(claude, /holds again\s+Nothing here stands in for a harness reviewer's approval/, "an approval the policy never lands is marked before any landing tries");
-  assert.match(claude, /nexus deploy/);
+  const claudeNote = textOf(/<p class="land-note">([\s\S]*?)<\/p>/.exec(claudeHtml)?.[1] ?? "");
+  assert.equal(claudeNote, 'Landing checks the merge policy again, and what is marked "holds again" holds every landing of this commit. Only you can get past it, by merging the pull request on GitHub and deploying it with nexus deploy.');
   assert.ok(!claude.includes("Land #7"));
 });
+
+/** The step marked held on a card's lifecycle track, scoped to its own <li>. */
+const heldStepOf = (html: string) => {
+  const m = /<li class="life-held" aria-current="step">([\s\S]*?)<\/li>/.exec(html);
+  return m === null ? null : textOf(m[1]!);
+};
 
 /** The home page's Needs you cards as a reader takes them in: what each is, its thread, and the card's text. */
 function needsOf(page: string) {
@@ -753,7 +763,7 @@ test("Needs you lists, oldest first, each held review, open question and ask, an
   const land = cards[0]!;
   assert.match(land.text, /^Review needs you acme \/ Cache the list /);
   assert.match(land.text, /The pull request's GitHub checks are pending\./);
-  assert.match(land.html, /<li class="life-held" aria-current="step">[\s\S]*In review/);
+  assert.equal(heldStepOf(land.html), "In review held for you");
   assert.match(land.text, /#7 round 2 of 5/);
   assert.match(land.html, new RegExp(`<a class="link" href="/threads/${held.id}">Open thread</a>`));
   assert.ok(land.text.includes("Caches the thread list between polls."), "shows PR summary");
@@ -792,6 +802,7 @@ test("Needs you gives a thread whose boot the planner has held for a minute a ca
   assert.deepEqual([card.kind, card.attention], ["thread", "boot-held"]);
   assert.match(card.text, /^Pylon held acme \/ Wake me /);
   assert.ok(card.text.includes(why), "card includes the planner's hold reason");
+  assert.ok(card.text.includes("Nexus boots it once that ends, or archive it to stop it waiting."));
   assert.match(card.html, new RegExp(`data-action="archive" data-thread="${stuck.id}"`));
   const page = await s.call("GET", `/threads/${stuck.id}`);
   assert.equal(page.status, 200);
@@ -848,7 +859,7 @@ test("a thread in Needs you has its call to action once, in its card, with where
   const heldCard = waiting.split(`id="need-${approved.id}-review"`)[1]!.split("</article>")[0]!;
   const heldText = textOf(heldCard.replace(/^[^>]*>/, ""));
   assert.match(heldText, /^Review needs you acme \/ Name the TTL /);
-  assert.match(heldCard, /<li class="life-held" aria-current="step">[\s\S]*In review/);
+  assert.equal(heldStepOf(heldCard), "In review held for you");
   assert.match(heldText, /#8 round 2 of 5/);
   assert.match(heldText, /pull request #8 is closed on GitHub/, "with where its work is and why it cannot land");
   assert.ok(!heldCard.includes('data-action="land"'), "a closed PR offers no Land button");
@@ -1290,12 +1301,13 @@ test("a running pylon whose node reports its guest not answering says so in its 
   report({ since, timeouts: 5 });
   assert.deepEqual((JSON.parse((await s.call("GET", `/v1/threads/${fix.id}`)).text) as ThreadDetail).pylon.notAnswering, { since, timeouts: 5 });
   const html = (await s.call("GET", `/threads/${fix.id}`)).text;
+  const freshVmWarning = "Archive and unarchive the thread to give it a fresh VM. If the guest does not answer the pause either, the changes since its last saved disk are lost, so push or copy what you can first.";
   const composerDock = conversationOf(html).dock;
   assert.match(composerDock, /guest has not answered its commands since 3 min ago/);
-  assert.match(composerDock, /Archive and unarchive/);
+  assert.ok(composerDock.includes(freshVmWarning), "composer warns about potential data loss before archiving");
   const pylonPane = textOf(sectionOf(html, "pylon-h"));
   assert.match(pylonPane, /not answered its last 5 commands, since 3 min ago/);
-  assert.match(pylonPane, /Archive and unarchive/);
+  assert.ok(pylonPane.includes(freshVmWarning), "pylon pane warns about potential data loss before archiving");
   report();
   assert.equal("notAnswering" in (JSON.parse((await s.call("GET", `/v1/threads/${fix.id}`)).text) as ThreadDetail).pylon, false);
   assert.doesNotMatch(textOf((await s.call("GET", `/threads/${fix.id}`)).text), /has not answered/);
@@ -3019,7 +3031,7 @@ test("the work in flight lists each item at its phase, an item held for the pers
   const cardText = textOf(card.replace(/^[^>]*>/, ""));
   assert.match(cardText, /^Approve item acme \/ Greet in French /);
   assert.ok(cardText.includes(`project acme waits for the person to approve each item: nexus item approve ${b.id}`));
-  assert.match(card, /<li class="life-held" aria-current="step">[\s\S]*Planned/);
+  assert.equal(heldStepOf(card), "Planned held for you");
   assert.ok(cardText.indexOf("After Greet by name") > 0 && cardText.indexOf("After Greet by name") < cardText.indexOf("Brief Build Greet in French."), "dependency precedes brief");
   assert.match(card, new RegExp(`<a class="link" href="/\\?peek=${thread}" data-peek="${thread}">Greet by name</a>`), "what it is after links its preview, as the thread it became");
   assert.match(card, new RegExp(`<button type="button" class="btn btn-xs" data-action="approve-item" data-item="${b.id}">Approve</button>`));
