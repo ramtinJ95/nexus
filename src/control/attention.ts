@@ -5,7 +5,7 @@ export { needsPerson, type Attention } from "../contract/attention.ts";
 
 /**
  * A thing of a thread's that waits on the person: its review, held for them or stopped at an approval only they land,
- * a question no one has answered, a builder that stopped short of a pull request after its nudges, a Claude worker
+ * a question no one has answered, a builder that stopped short of a pull request after its nudges, a worker
  * whose turn died and that Nexus does not resume, or an open pull request in a project that reviews on its own that no
  * review will start for. `since` is when it began to wait, so far as the records say.
  */

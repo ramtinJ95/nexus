@@ -1,6 +1,6 @@
 /**
  * Messages Nexus itself sends to a thread's agent, such as the PR watch's feedback and the review loop's findings.
- * A harness thread gets them as attributed input entries. A Claude worker gets them typed into its session, as a
+ * A harness thread gets them as attributed input entries. A worker gets them typed into its session, as a
  * person's message is, but they count only as agent activity, so they wake a paused pylon without holding it awake
  * for the twenty minutes a human visit does.
  */
@@ -109,11 +109,11 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
   return { kind: "sent", sent };
 }
 
-/** Who typed a prompt a Claude transcript reads as the person's: a Nexus sender, or null for the person. */
+/** Who typed a prompt a worker transcript reads as the person's: a Nexus sender, or null for the person. */
 export type PromptSenders = (text: string) => Sender | null;
 
 /**
- * Who typed each prompt of the thread's Claude worker that its transcript reads as the person's. Nexus types its
+ * Who typed each prompt of the thread's worker that its transcript reads as the person's. Nexus types its
  * messages as the person would, so a prompt is Nexus's only when Nexus recorded typing exactly its text into the
  * thread. A thread with sends recorded before the record kept senders may show a prompt Nexus typed then, which only
  * its prefix tells apart.

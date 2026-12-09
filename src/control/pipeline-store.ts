@@ -9,7 +9,7 @@ export interface ItemRecord {
   title: string;
   /** What its queued thread starts with, as checked when the item was added. */
   request: StartRequest;
-  /** A harness builder's brief, sent as the person's first message. Null for a Claude worker, whose brief is request.claude. */
+  /** A harness builder's brief, sent as the person's first message. Null for a worker, whose brief is request.claude. */
   message: string | null;
   /** Items of the same project whose threads must merge their pull requests first. Each was added before this one. */
   after: readonly ItemId[];

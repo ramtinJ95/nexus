@@ -1,11 +1,11 @@
 /**
- * The conversations of Claude worker threads. Each is read from its session's transcript in the pylon and kept in
+ * The conversations of worker threads. Each is read from its session's transcript in the pylon and kept in
  * the registry, so a paused pylon, or a control plane that restarted, still shows what the last read saw.
  *
  * Reading never wakes a pylon and is never human activity: a thread is read only while its node's last observation
  * reports its pylon running, and a read that fails, such as on a pylon that stopped meanwhile, keeps what is stored.
  * The session events say when to read, so an idle thread no loop waits on costs no pylon traffic. Each session event
- * the log retains for a Claude worker thread is followed by a read, a watched thread is read every `workingReadMs`
+ * the log retains for a worker thread is followed by a read, a watched thread is read every `workingReadMs`
  * while a turn of its session runs, so its entries show during the turn, and a watch reads once when it starts. The
  * review loop reads each Claude party it waits on at each pass, and the conversation route at each request.
  *

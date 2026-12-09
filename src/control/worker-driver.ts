@@ -20,10 +20,8 @@ export type WorkerDriverKind = "terminal" | "acp";
 /** The default worker harness when a start request names `claude` without `agent`. */
 export const defaultWorkerHarness: HarnessId = "claude-code";
 
-/** Resolves an optional worker harness ID to the default worker harness. */
 export const resolveWorkerHarness = (harness?: HarnessId): HarnessId => harness ?? defaultWorkerHarness;
 
-/** Indefinite article ("a" or "an") for a worker's short display name. */
 export const indefinite = (word: string): "a" | "an" => /^[aeiou]/i.test(word) ? "an" : "a";
 
 /**
@@ -144,13 +142,10 @@ export interface WorkerDriver {
   launchCommand(input: { title: string; session: string; prompt: string; model: string | null; handoff?: WorkerHandoffRef | undefined }): PylonCommand;
   /** Builds a follow-up `send-worker` command, including `load` for a handed-off ACP conversation. */
   sendCommand(input: { session: string; text: string; requestId: string; model: string | null; handoff?: WorkerHandoffRef | undefined }): PylonCommand;
-  /** Builds an `interrupt-worker` command. */
   interruptCommand(session: string): PylonCommand;
-  /** Reads new transcript/log entries since `from`. */
   readTranscript(open: OpenPipe, session: string, from: TranscriptCursor, repo: string | null): Promise<TranscriptRead | null>;
   /** Exact text form hashed in `worker_senders` to match against the transcript / hook prompt hash. */
   promptHashForm(session: string, text: string): string;
-  /** Handoff placement, rewrite, and seed-probe hooks. */
   readonly handoff: WorkerHandoffHooks;
   /** The file in the pylon whose seeded bytes are skipped by usage counting, or undefined when none. */
   importedUsageFile(handoff: WorkerHandoffRef, logs: UsageLogDirs): string | undefined;
