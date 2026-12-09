@@ -19,8 +19,6 @@ import { compare } from "../util/compare.ts";
 export const unknownModel = (harness: HarnessId) => `${harness}'s default model`;
 export const isUnknownModel = (model: string) => /^[a-z][a-z0-9-]*'s default model$/.test(model);
 
-/** The most rounds a review runs, and how many it runs unless asked for fewer. */
-export const maxRounds = 5;
 export const humanLabel = "needs human review";
 
 export const priorities = ["P0", "P1", "P2", "P3"] as const;

@@ -6,7 +6,8 @@
  */
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fullCommit } from "../protocol/deploy.ts";
+import { fullCommit, releaseName } from "../protocol/deploy.ts";
+export { releaseName };
 
 export const prefix = "/opt/nexus";
 export const etc = "/etc/nexus";
@@ -78,9 +79,6 @@ export const deployJournal = (role: keyof typeof roleLinks) => `${role}-deploy.j
 /** The probe writes it to start the deployer, and deploy/nexus-deployer.path watches it. */
 export const deployerWakeFile = join(stateDirs.probe, "deployer-wake");
 export const backupStatusFile = join(stateDirs.backup, "status.json");
-
-/** A release is named by its content hash, as release.sh cuts it, or by the full commit the deployer installed. */
-export const releaseName = /^(?:[0-9a-f]{12}|[0-9a-f]{40})$/;
 
 /** The file release.sh writes at the root of the release in `dir`, naming the commit it was built from. */
 export const releaseCommitFile = (dir: string) => join(dir, "release-commit");

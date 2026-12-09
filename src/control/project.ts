@@ -1,5 +1,4 @@
 /** Nexus owns where and with what access: the Project record. Secret values live only on nodes. */
-import { z } from "zod";
 import type { NodeName, ProjectId } from "../foundation/ids.ts";
 import { anthropicApiHost, chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
 import { ownerBoot, type BootInputs, type GitIdentity } from "../protocol/spawn.ts";
@@ -52,8 +51,6 @@ export interface Project {
   /** Markdown every builder thread the project starts gets with its first message. Absent until a person first sets it. */
   standingRules?: StandingRules | null | undefined;
 }
-/** What `nexus project add` and the dashboard's new-project dialog give a project unless told otherwise. */
-export const defaultProjectResources: Readonly<Project["resources"]> = { cpus: 2, memoryGiB: 3, diskGiB: 10 };
 export type AutoReviewMode = "review" | "land" | "yolo";
 export interface AutoReview { mode: AutoReviewMode; enabledBy: string }
 /** Whether the setting lands what its reviews approve, which yolo does too. */
@@ -134,9 +131,6 @@ export function effectiveAllowedHosts(project: Project): readonly string[] {
     ...project.secrets.flatMap((grant) => grant.hosts),
   ], project.repoUrl === null ? [] : [project.repoUrl]);
 }
-
-/** A repo or dotfiles URL as Nexus accepts it, so withHttpsHosts can read the host of any HTTPS one. */
-export const gitUrl = z.string().min(1).refine((url) => !url.startsWith("https://") || URL.canParse(url), "an https:// git URL must be a valid URL");
 
 /** `hosts` plus the host of each HTTPS git URL in `urls`, sorted and deduped. */
 export function withHttpsHosts(hosts: readonly string[], urls: readonly string[]): readonly string[] {

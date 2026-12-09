@@ -14,7 +14,8 @@ export type { RefusalCode } from "../control/refusal.ts";
 export type { Preview, Thread } from "../control/thread-store.ts";
 export type { Placement, Room } from "../control/placement-model.ts";
 export type { ThreadSetup } from "../control/templates.ts";
-export type { WorkerConversation, WorkerEntry, PromptSource } from "../control/claude-transcript.ts";
+export type { WorkerConversation } from "../control/claude-transcript.ts";
+export type { WorkerEntry, PromptSource } from "./worker-entry.ts";
 
 export type AgentView = { kind: "harness"; view: ConversationView } | { kind: "worker"; view: WorkerConversation };
 

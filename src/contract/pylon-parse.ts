@@ -1,11 +1,10 @@
 /** These schemas need zod, so they stay out of pylon.ts, which a browser can bundle. */
 import { z } from "zod";
-import { pathsFit } from "../checkout-files.ts";
-import { maxRecordBytes } from "../control/claude-transcript.ts";
+import { maxRecordBytes } from "./worker-entry.ts";
 import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { digestPattern } from "../protocol/deploy.ts";
 import { reservedPorts } from "../protocol/ports.ts";
-import { changesBases, type ImageSource, type SessionRequest } from "./pylon.ts";
+import { changesBases, pathsFit, type ImageSource, type SessionRequest } from "./pylon.ts";
 
 export const previewSchema = z.strictObject({ port: z.int().min(1).max(65535).refine((port) => !reservedPorts.has(port), "is Nexus's own") }) satisfies z.ZodType<unknown, { port: number }>;
 export const sessionSchema = z.strictObject({

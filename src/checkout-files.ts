@@ -15,7 +15,7 @@ import { z } from "zod";
 import { imageType } from "./util/image-types.ts";
 import { openPython, PipeError, pipeOutput, type OpenPipe } from "./pipe.ts";
 import type { ByteStream } from "./protocol/streams.ts";
-import { changeStatuses, changesBases, type Changes, type ChangesBase, type Diff, type Listing } from "./contract/pylon.ts";
+import { changeStatuses, changesBases, pathsFit, type Changes, type ChangesBase, type Diff, type Listing } from "./contract/pylon.ts";
 
 let helperCache: Buffer | undefined;
 const loadHelper = (): Buffer => helperCache ??= readFileSync(new URL("../images/pylon/checkout-files.py", import.meta.url));
@@ -55,14 +55,6 @@ export function checkoutLimiter(max = maxOpenPipes): CheckoutLimiter {
     },
   };
 }
-/**
- * The probe takes a stream's argv in its request's URL, which Node caps with the request's headers at 16 KiB. This
- * leaves room for the rest of the request.
- */
-const maxPathsBytes = 8192;
-/** Whether the paths of one read, such as a diff's, fit in its request. The API checks with this too. */
-export const pathsFit = (paths: readonly string[]): boolean => encodeURIComponent(JSON.stringify(paths)).length <= maxPathsBytes;
-
 const refusalKinds = ["missing", "outside", "kind", "large", "no-base", "slow", "busy", "long"] as const;
 export type RefusalKind = (typeof refusalKinds)[number];
 /** A refusal the person asking can act on, such as a path that does not exist, rather than a failed pylon. */

@@ -43,3 +43,9 @@ export interface TranscriptImage { offset: number; bytes: number; sha256: string
 
 /** `resetsAt` is in Unix milliseconds, null when Claude Code did not say. */
 interface UsageLimit { resetsAt: number | null }
+
+/**
+ * The most one read takes from the file. A record longer than this is skipped, and a `record` entry says so. A Read of
+ * an image records its base64 twice, so its record is about 2.7 times the image, and one of up to about 1.4 MiB fits.
+ */
+export const maxRecordBytes = 4 << 20;

@@ -5,10 +5,17 @@ import { antigravityTokenGrant, chatgptTokenGrant, secretHostPattern, secretName
 import { gitIdentitySchema } from "../protocol/spawn.ts";
 import { harnessLogins } from "../protocol/harnesses.ts";
 import { harnessIdSchema } from "../protocol/agent-kinds.ts";
-import { defaultProjectResources, gitUrl } from "../control/project.ts";
-import { standingRulesLimit } from "../control/standing-rules.ts";
+import type { PylonResources } from "../protocol/images.ts";
 import { agentField, briefSchema, itemRules, resourcesSchema, startFields, withAgent } from "./threads-parse.ts";
 import { efforts, reservedAgentNames, type RolesLayer } from "../protocol/roles.ts";
+
+/** What `nexus project add` and the dashboard's new-project dialog give a project unless told otherwise. */
+export const defaultProjectResources: Readonly<PylonResources> = { cpus: 2, memoryGiB: 3, diskGiB: 10 };
+/** The longest rules a project takes, so a brief with them still fits a Claude prompt. */
+export const standingRulesLimit = 8_192;
+
+/** A repo or dotfiles URL as Nexus accepts it, so withHttpsHosts can read the host of any HTTPS one. */
+export const gitUrl = z.string().min(1).refine((url) => !url.startsWith("https://") || URL.canParse(url), "an https:// git URL must be a valid URL");
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 const host = z.string().min(1);

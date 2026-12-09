@@ -2,9 +2,6 @@ import type { ThreadId } from "../foundation/ids.ts";
 import type { Project, StandingRules } from "./project.ts";
 import type { Start } from "./start-request.ts";
 
-/** The longest rules a project takes, so a brief with them still fits a Claude prompt. */
-export const standingRulesLimit = 8_192;
-
 /**
  * The rules a thread was started with. `carriedBy` is the request ID of the first message the harness took with them,
  * `prompt` for a Claude worker's prompt, which its launch retries until it starts, or null until a message carries them.

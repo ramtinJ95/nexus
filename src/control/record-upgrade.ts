@@ -9,7 +9,8 @@ import { noAttempts, type Attempts, type FailedAttempt } from "./reconcile.ts";
 import type { JobEnvelope } from "../protocol/jobs.ts";
 import { personOnly, type HoldCode } from "./holds.ts";
 import { reservedCases, reservedNames } from "../contract/reserved.ts";
-import { blocks, findingSchema, maxRounds, secondReads, type Change, type Review, type Verdict } from "./review-model.ts";
+import { blocks, findingSchema, secondReads, type Change, type Review, type Verdict } from "./review-model.ts";
+import { maxRounds } from "../contract/reviews-parse.ts";
 
 /** What a waiver saved before Nexus recorded the change it waives reads as, so it holds at its own head alone. */
 const unrecordedChange: Change = { kind: "unknown", why: "the waiver was saved before Nexus recorded the change it waives" };

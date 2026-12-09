@@ -5,6 +5,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
 export const fullCommit = /^[0-9a-f]{40}$/;
+/** A release is named by its content hash, as release.sh cuts it, or by the full commit the deployer installed. */
+export const releaseName = /^(?:[0-9a-f]{12}|[0-9a-f]{40})$/;
 export const digestPattern = /^[0-9a-f]{64}$/;
 export const tsNet = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/;
 

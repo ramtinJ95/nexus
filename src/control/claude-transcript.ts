@@ -15,7 +15,7 @@ import { pipeOutput, type OpenPipe } from "../pipe.ts";
 import { claudeSessionId } from "../protocol/agent-kinds.ts";
 import { onClaudeTranscript } from "../guest-contract.ts";
 import { claudeProjects, unpasted } from "../../images/pylon/nexus-contract.ts";
-import type { PromptSource, TranscriptImage, WorkerEntry } from "../contract/worker-entry.ts";
+import { maxRecordBytes, type PromptSource, type TranscriptImage, type WorkerEntry } from "../contract/worker-entry.ts";
 
 export type { PromptSource, TranscriptImage, WorkerEntry } from "../contract/worker-entry.ts";
 
@@ -58,11 +58,6 @@ export const beforeBytes = 4 << 10;
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 export const transcriptStart: TranscriptCursor = { offset: 0, skipping: false, before: sha256(new Uint8Array()) };
 
-/**
- * The most one read takes from the file. A record longer than this is skipped, and a `record` entry says so. A Read of
- * an image records its base64 twice, so its record is about 2.7 times the image, and one of up to about 1.4 MiB fits.
- */
-export const maxRecordBytes = 4 << 20;
 /** Cuts for each entry's text, so a transcript of many megabytes keeps to a bounded model. */
 export const textLimits = { prompt: 32 << 10, reply: 64 << 10, input: 4 << 10, output: 8 << 10, summary: 500 } as const;
 

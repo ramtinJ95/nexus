@@ -5,9 +5,8 @@
  */
 import type { Readable, Writable } from "node:stream";
 import type { WebSocket } from "ws";
-import { attachPath, encodeMessage, type ServerMessage } from "../contract/attach.ts";
+import { attachPath, encodeMessage, terminalSize, type ServerMessage, type TerminalSize } from "../contract/attach.ts";
 import { parseServerMessage, termOf } from "../contract/attach-parse.ts";
-import { terminalSize, type TerminalSize } from "../guest-terminal.ts";
 import { CliError } from "./transport.ts";
 import { reconnectMs, type Io } from "./kit.ts";
 

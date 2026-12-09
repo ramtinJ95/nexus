@@ -21,7 +21,7 @@ import { requestIds, type ImageId, type ItemId, type NodeName, type ProjectId, t
 import type { ServiceFact } from "../../protocol/observations.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
 import { recordingHealth, sampleOf } from "../node-metrics.ts";
-import { defaultProjectResources } from "../project.ts";
+import { defaultProjectResources } from "../../contract/projects-parse.ts";
 import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
 import { parseRecord, transcriptStart, type WorkerConversation, type WorkerEntry } from "../claude-transcript.ts";

@@ -4,6 +4,14 @@ import type { HarnessId } from "../protocol/harnesses.ts";
 import { pylonWaitMs, queryOf, route, type FileBytes, type QueryCodec } from "./route.ts";
 
 /**
+ * The probe takes a stream's argv in its request's URL, which Node caps with the request's headers at 16 KiB. This
+ * leaves room for the rest of the request.
+ */
+const maxPathsBytes = 8192;
+/** Whether the paths of one read, such as a diff's, fit in its request. The API checks with this too. */
+export const pathsFit = (paths: readonly string[]): boolean => encodeURIComponent(JSON.stringify(paths)).length <= maxPathsBytes;
+
+/**
  * What the Changes view and the diff are read against: `start` is what the pylon booted at, which its first boot
  * records as refs/nexus/base, `head` the last commit, and `turn` where the latest turn began, the hidden snapshot
  * commit taken before the latest reply.

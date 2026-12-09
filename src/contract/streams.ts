@@ -1,7 +1,7 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import type { NexusEvent } from "../control/events.ts";
-import type { WorkerEntry } from "../control/claude-transcript.ts";
+import type { WorkerEntry } from "./worker-entry.ts";
 import { queryOf, route, type EventStream, type QueryCodec } from "./route.ts";
 
 export type { NexusEvent } from "../control/events.ts";
