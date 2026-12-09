@@ -159,47 +159,62 @@ function registeredFeatureRoutes(): readonly RouteEntry[] {
 
 const regexPrefixKeywords = new Set(["return", "case", "throw", "in", "of", "typeof", "void", "delete", "await", "yield", "new", "else"]);
 
-/** Finds the matching closing bracket (`]`/`}`/`)`) for `openAt`, skipping JS strings, templates, comments and regex literals. */
-function findMatchingClose(code: string, openAt: number): number {
-  const open = code[openAt]!;
-  const close = open === "[" ? "]" : open === "{" ? "}" : ")";
-  let depth = 0;
+interface JsToken {
+  kind: "comment" | "punct" | "other";
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** Single-pass JS tokenizer handling comments, strings, nested template literals, and regex literals. */
+function tokenizeJs(code: string): JsToken[] {
+  const tokens: JsToken[] = [];
   let lastSig = "";
   let lastWord = "";
-  for (let i = openAt; i < code.length; i++) {
+  let i = 0;
+  while (i < code.length) {
     const ch = code[i]!;
     if (ch === "/" && code[i + 1] === "/") {
       const nl = code.indexOf("\n", i + 2);
-      i = nl === -1 ? code.length : nl;
+      const end = nl === -1 ? code.length : nl;
+      tokens.push({ kind: "comment", start: i, end, text: code.slice(i, end) });
+      i = end;
       continue;
     }
     if (ch === "/" && code[i + 1] === "*") {
       const end = code.indexOf("*/", i + 2);
       if (end === -1) throw new Error("unterminated block comment");
-      i = end + 1;
+      tokens.push({ kind: "comment", start: i, end: end + 2, text: code.slice(i, end + 2) });
+      i = end + 2;
       continue;
     }
     if (ch === "'" || ch === '"') {
-      i++;
+      const start = i++;
       while (i < code.length && code[i] !== ch) i += code[i] === "\\" ? 2 : 1;
+      const end = Math.min(i + 1, code.length);
+      tokens.push({ kind: "other", start, end, text: code.slice(start, end) });
       lastSig = ch;
       lastWord = "";
+      i = end;
       continue;
     }
     if (ch === "`") {
-      i++;
+      const start = i++;
       while (i < code.length && code[i] !== "`") {
         if (code[i] === "\\") i += 2;
-        else if (code[i] === "$" && code[i + 1] === "{") { i = findMatchingClose(code, i + 1) + 1; }
+        else if (code[i] === "$" && code[i + 1] === "{") i = findMatchingClose(code, i + 1) + 1;
         else i++;
       }
+      const end = Math.min(i + 1, code.length);
+      tokens.push({ kind: "other", start, end, text: code.slice(start, end) });
       lastSig = "`";
       lastWord = "";
+      i = end;
       continue;
     }
     if (ch === "/" && (lastSig === "" || "([{,;:?= !&|^+-*%~<>".includes(lastSig) || regexPrefixKeywords.has(lastWord))) {
+      const start = i++;
       let inClass = false;
-      i++;
       while (i < code.length) {
         if (code[i] === "\\") { i += 2; continue; }
         if (code[i] === "[") inClass = true;
@@ -208,93 +223,70 @@ function findMatchingClose(code: string, openAt: number): number {
         i++;
       }
       while (i + 1 < code.length && /[a-z]/i.test(code[i + 1]!)) i++;
+      const end = Math.min(i + 1, code.length);
+      tokens.push({ kind: "other", start, end, text: code.slice(start, end) });
       lastSig = "/";
       lastWord = "";
+      i = end;
       continue;
     }
-    if (ch === open) depth++;
-    else if (ch === close && --depth === 0) return i;
-    if (!/\s/.test(ch)) {
-      if (/[A-Za-z0-9_$]/.test(ch)) {
-        lastWord = /[A-Za-z0-9_$]/.test(lastSig) ? lastWord + ch : ch;
-      } else {
-        lastWord = "";
-      }
+    if ("()[]{},?:".includes(ch)) {
+      tokens.push({ kind: "punct", start: i, end: i + 1, text: ch });
       lastSig = ch;
+      lastWord = "";
+      i++;
+      continue;
     }
+    const start = i;
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      while (i < code.length && /[A-Za-z0-9_$]/.test(code[i]!)) i++;
+      const text = code.slice(start, i);
+      tokens.push({ kind: "other", start, end: i, text });
+      lastWord = text;
+      lastSig = text.at(-1)!;
+      continue;
+    }
+    i++;
+    tokens.push({ kind: "other", start, end: i, text: ch });
+    if (!/\s/.test(ch)) {
+      lastSig = ch;
+      lastWord = "";
+    }
+  }
+  return tokens;
+}
+
+/** Finds the matching closing delimiter (`]`/`}`/`)`) for `openAt` using the shared JS tokenizer. */
+function findMatchingClose(code: string, openAt: number): number {
+  const open = code[openAt]!;
+  const close = open === "[" ? "]" : open === "{" ? "}" : ")";
+  let depth = 0;
+  for (const tok of tokenizeJs(code.slice(openAt))) {
+    if (tok.kind !== "punct") continue;
+    if (tok.text === open) depth++;
+    else if (tok.text === close && --depth === 0) return openAt + tok.start;
   }
   throw new Error(`unmatched ${open} at offset ${openAt}`);
 }
 
-/** Splits the top-level comma-separated elements of a JS list (`[...]`, `(...)`, `{...}`), stripping line comments. */
+function stripJsComments(code: string): string {
+  return tokenizeJs(code).filter((t) => t.kind !== "comment").map((t) => t.text).join("");
+}
+
+/** Splits the top-level comma-separated elements of a JS list (`[...]`, `(...)`, `{...}`), stripping comments. */
 function splitTopLevel(inner: string): string[] {
   const parts: string[] = [];
+  let depth = 0;
   let start = 0;
-  let lastSig = "";
-  let lastWord = "";
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i]!;
-    if (ch === "/" && inner[i + 1] === "/") {
-      const nl = inner.indexOf("\n", i + 2);
-      i = nl === -1 ? inner.length : nl;
-      continue;
-    }
-    if (ch === "/" && inner[i + 1] === "*") {
-      const end = inner.indexOf("*/", i + 2);
-      i = end === -1 ? inner.length : end + 1;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      i++;
-      while (i < inner.length && inner[i] !== ch) i += inner[i] === "\\" ? 2 : 1;
-      lastSig = ch;
-      lastWord = "";
-      continue;
-    }
-    if (ch === "`") {
-      i++;
-      while (i < inner.length && inner[i] !== "`") {
-        if (inner[i] === "\\") i += 2;
-        else if (inner[i] === "$" && inner[i + 1] === "{") i = findMatchingClose(inner, i + 1) + 1;
-        else i++;
+  for (const tok of tokenizeJs(inner)) {
+    if (tok.kind === "punct") {
+      if (tok.text === "(" || tok.text === "[" || tok.text === "{") depth++;
+      else if (tok.text === ")" || tok.text === "]" || tok.text === "}") depth--;
+      else if (tok.text === "," && depth === 0) {
+        const piece = stripJsComments(inner.slice(start, tok.start)).trim();
+        if (piece !== "") parts.push(piece);
+        start = tok.end;
       }
-      lastSig = "`";
-      lastWord = "";
-      continue;
-    }
-    if (ch === "/" && (lastSig === "" || "([{,;:?= !&|^+-*%~<>".includes(lastSig) || regexPrefixKeywords.has(lastWord))) {
-      let inClass = false;
-      i++;
-      while (i < inner.length) {
-        if (inner[i] === "\\") { i += 2; continue; }
-        if (inner[i] === "[") inClass = true;
-        else if (inner[i] === "]") inClass = false;
-        else if (inner[i] === "/" && !inClass) break;
-        i++;
-      }
-      while (i + 1 < inner.length && /[a-z]/i.test(inner[i + 1]!)) i++;
-      lastSig = "/";
-      lastWord = "";
-      continue;
-    }
-    if (ch === "(" || ch === "[" || ch === "{") {
-      i = findMatchingClose(inner, i);
-      lastSig = inner[i]!;
-      lastWord = "";
-      continue;
-    }
-    if (ch === ",") {
-      const piece = stripJsComments(inner.slice(start, i)).trim();
-      if (piece !== "") parts.push(piece);
-      start = i + 1;
-      lastSig = ",";
-      lastWord = "";
-      continue;
-    }
-    if (!/\s/.test(ch)) {
-      if (/[A-Za-z0-9_$]/.test(ch)) lastWord = /[A-Za-z0-9_$]/.test(lastSig) ? lastWord + ch : ch;
-      else lastWord = "";
-      lastSig = ch;
     }
   }
   const tail = stripJsComments(inner.slice(start)).trim();
@@ -302,72 +294,25 @@ function splitTopLevel(inner: string): string[] {
   return parts;
 }
 
-function stripJsComments(code: string): string {
-  let out = "";
-  let lastSig = "";
-  let lastWord = "";
-  for (let i = 0; i < code.length; i++) {
-    const ch = code[i]!;
-    if (ch === "/" && code[i + 1] === "/") {
-      const nl = code.indexOf("\n", i + 2);
-      if (nl === -1) break;
-      out += "\n";
-      i = nl;
-      continue;
-    }
-    if (ch === "/" && code[i + 1] === "*") {
-      const end = code.indexOf("*/", i + 2);
-      if (end === -1) break;
-      i = end + 1;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      const s = i;
-      i++;
-      while (i < code.length && code[i] !== ch) i += code[i] === "\\" ? 2 : 1;
-      out += code.slice(s, i + 1);
-      lastSig = ch;
-      lastWord = "";
-      continue;
-    }
-    if (ch === "`") {
-      const s = i;
-      i++;
-      while (i < code.length && code[i] !== "`") {
-        if (code[i] === "\\") i += 2;
-        else if (code[i] === "$" && code[i + 1] === "{") i = findMatchingClose(code, i + 1) + 1;
-        else i++;
+/** Splits a top-level ternary `<cond> ? <thenExpr> : <elseExpr>` into `[thenExpr, elseExpr]`, or null if not a ternary. */
+function splitTopLevelTernary(expr: string): readonly [string, string] | null {
+  let depth = 0;
+  let qAt = -1;
+  let ternaryDepth = 0;
+  for (const tok of tokenizeJs(expr)) {
+    if (tok.kind !== "punct") continue;
+    if (tok.text === "(" || tok.text === "[" || tok.text === "{") depth++;
+    else if (tok.text === ")" || tok.text === "]" || tok.text === "}") depth--;
+    else if (depth === 0 && tok.text === "?") {
+      if (qAt === -1) qAt = tok.start;
+      ternaryDepth++;
+    } else if (depth === 0 && tok.text === ":" && qAt !== -1) {
+      if (--ternaryDepth === 0) {
+        return [stripJsComments(expr.slice(qAt + 1, tok.start)).trim(), stripJsComments(expr.slice(tok.end)).trim()];
       }
-      out += code.slice(s, i + 1);
-      lastSig = "`";
-      lastWord = "";
-      continue;
-    }
-    if (ch === "/" && (lastSig === "" || "([{,;:?= !&|^+-*%~<>".includes(lastSig) || regexPrefixKeywords.has(lastWord))) {
-      const s = i;
-      let inClass = false;
-      i++;
-      while (i < code.length) {
-        if (code[i] === "\\") { i += 2; continue; }
-        if (code[i] === "[") inClass = true;
-        else if (code[i] === "]") inClass = false;
-        else if (code[i] === "/" && !inClass) break;
-        i++;
-      }
-      while (i + 1 < code.length && /[a-z]/i.test(code[i + 1]!)) i++;
-      out += code.slice(s, i + 1);
-      lastSig = "/";
-      lastWord = "";
-      continue;
-    }
-    out += ch;
-    if (!/\s/.test(ch)) {
-      if (/[A-Za-z0-9_$]/.test(ch)) lastWord = /[A-Za-z0-9_$]/.test(lastSig) ? lastWord + ch : ch;
-      else lastWord = "";
-      lastSig = ch;
     }
   }
-  return out;
+  return null;
 }
 
 /** Resolves a JS RegExp literal or an imported contract `*Route` identifier to a live RegExp, failing closed otherwise. */
@@ -383,7 +328,7 @@ function resolveRegexExpr(expr: string, regexExports: ReadonlyMap<string, RegExp
 /** Parses a RouteEntry tuple expression `["METHOD", pattern, ...]` into `[method, RegExp]`. */
 function parseRouteTuple(expr: string, regexExports: ReadonlyMap<string, RegExp>, where: string): readonly [string, RegExp] {
   const trimmed = expr.trim();
-  assert.ok(trimmed.startsWith("[") && trimmed.endsWith("]"), `expected RouteEntry tuple in ${where}, got: ${trimmed}`);
+  assert.ok(trimmed.startsWith("[") && findMatchingClose(trimmed, 0) === trimmed.length - 1, `expected RouteEntry tuple in ${where}, got: ${trimmed}`);
   const items = splitTopLevel(trimmed.slice(1, -1));
   assert.ok(items.length >= 2, `incomplete RouteEntry tuple in ${where}: ${trimmed}`);
   const methodMatch = /^["'](GET|POST|PUT|PATCH|DELETE)["']$/.exec(items[0]!);
@@ -393,11 +338,11 @@ function parseRouteTuple(expr: string, regexExports: ReadonlyMap<string, RegExp>
 
 /**
  * Inspects the actual `const routes = [...]` registration table in `src/control/api/server.ts` (after stripping TS
- * types via esbuild) and expands `...featureRoutes(...)` via the live `featureRoutes()` call. Fails closed on any
- * unrecognized element so no directly registered HTTP route can slip past without an auth-matrix probe.
+ * types via esbuild) and expands `...featureRoutes(...)` via the live `featureRoutes()` call. Recursively inspects
+ * every element of conditional array spreads and fails closed on any unrecognized expression or trailing tokens.
  */
-function inspectServerRoutes(discovery: ContractDiscovery): readonly (readonly [string, RegExp])[] {
-  const js = transformSync(readFileSync(serverFile, "utf8"), { loader: "ts" }).code;
+function inspectServerRoutes(discovery: ContractDiscovery, tsSource = readFileSync(serverFile, "utf8")): readonly (readonly [string, RegExp])[] {
+  const js = transformSync(tsSource, { loader: "ts" }).code;
   const routesDecl = /\bconst routes\s*=\s*\[/.exec(js);
   assert.ok(routesDecl !== null, "could not locate `const routes = [...]` in src/control/api/server.ts");
   const open = routesDecl.index + routesDecl[0].length - 1;
@@ -408,46 +353,82 @@ function inspectServerRoutes(discovery: ContractDiscovery): readonly (readonly [
   const resolved: (readonly [string, RegExp])[] = [];
   let sawFeatureRoutes = false;
 
-  for (const el of elements) {
-    if (/^\.\.\.featureRoutes\s*\(/.test(el)) {
+  function inspectHelperCall(fnName: string, where: string): void {
+    const fnDecl = new RegExp(`\\bfunction ${fnName}\\s*\\(`).exec(js);
+    assert.ok(fnDecl !== null, `could not locate helper ${fnName}() referenced in ${where}`);
+    const bodyOpen = js.indexOf("{", fnDecl.index);
+    const bodyClose = findMatchingClose(js, bodyOpen);
+    const body = js.slice(bodyOpen + 1, bodyClose);
+    const tokens = tokenizeJs(body).filter((t) => t.kind !== "comment");
+    let depth = 0;
+    const topReturns: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]!;
+      if (tok.kind === "punct") {
+        if (tok.text === "(" || tok.text === "[" || tok.text === "{") depth++;
+        else if (tok.text === ")" || tok.text === "]" || tok.text === "}") depth--;
+      } else if (depth === 0 && tok.text === "return") {
+        topReturns.push(tok.end);
+      }
+    }
+    assert.equal(topReturns.length, 1, `helper ${fnName}() in ${where} must have a single top-level return returning a RouteEntry tuple`);
+    const next = body.slice(topReturns[0]!).search(/\S/);
+    assert.ok(next !== -1 && body[topReturns[0]! + next] === "[", `helper ${fnName}() in ${where} must return a literal RouteEntry tuple`);
+    const tupleStart = topReturns[0]! + next;
+    const tupleClose = findMatchingClose(body, tupleStart);
+    resolved.push(parseRouteTuple(body.slice(tupleStart, tupleClose + 1), discovery.regexExports, `server.ts ${fnName}()`));
+  }
+
+  function inspectElement(raw: string, where: string): void {
+    const el = raw.trim();
+    const featCall = /^\.\.\.featureRoutes\s*\(/.exec(el);
+    if (featCall !== null && findMatchingClose(el, featCall[0].length - 1) === el.length - 1) {
       sawFeatureRoutes = true;
       for (const [method, regex] of registeredFeatureRoutes()) resolved.push([method, regex]);
-      continue;
+      return;
     }
     const onCall = /^on\s*\(/.exec(el);
-    if (onCall !== null) {
+    if (onCall !== null && findMatchingClose(el, onCall[0].length - 1) === el.length - 1) {
       const argOpen = onCall[0].length - 1;
-      const argClose = findMatchingClose(el, argOpen);
-      const firstArg = splitTopLevel(el.slice(argOpen + 1, argClose))[0] ?? "";
+      const firstArg = splitTopLevel(el.slice(argOpen + 1, el.length - 1))[0] ?? "";
       const prop = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(firstArg);
-      assert.ok(prop !== null, `unrecognized on(...) route target ${JSON.stringify(firstArg)} in server.ts`);
+      assert.ok(prop !== null, `unrecognized on(...) route target ${JSON.stringify(firstArg)} in ${where}`);
       const route = discovery.routeTables.get(prop[1]!)?.[prop[2]!];
-      assert.ok(route !== undefined, `unknown contract route ${firstArg} in server.ts`);
+      assert.ok(route !== undefined, `unknown contract route ${firstArg} in ${where}`);
       resolved.push([route.method, pathPattern(route.path)]);
-      continue;
+      return;
     }
-    if (el.startsWith("[")) {
-      resolved.push(parseRouteTuple(el, discovery.regexExports, "server.ts routes"));
-      continue;
+    if (el.startsWith("[") && findMatchingClose(el, 0) === el.length - 1) {
+      resolved.push(parseRouteTuple(el, discovery.regexExports, where));
+      return;
     }
-    // Conditional single-helper spread such as `...joins === void 0 ? [] : [joinRoute(joins)]`.
-    const condHelper = /^\.\.\.[\s\S]+\?\s*\[\s*\]\s*:\s*\[\s*([A-Za-z_$][\w$]*)\s*\(/.exec(el);
-    if (condHelper !== null) {
-      const fnName = condHelper[1]!;
-      const fnDecl = new RegExp(`\\bfunction ${fnName}\\s*\\(`).exec(js);
-      assert.ok(fnDecl !== null, `could not locate helper ${fnName}() referenced in server.ts routes`);
-      const bodyOpen = js.indexOf("{", fnDecl.index);
-      const bodyClose = findMatchingClose(js, bodyOpen);
-      const body = js.slice(bodyOpen + 1, bodyClose);
-      const ret = /\breturn\s*\[/.exec(body);
-      assert.ok(ret !== null, `helper ${fnName}() in server.ts does not return a literal RouteEntry tuple`);
-      const tupleOpen = ret.index + ret[0].length - 1;
-      const tupleClose = findMatchingClose(body, tupleOpen);
-      resolved.push(parseRouteTuple(body.slice(tupleOpen, tupleClose + 1), discovery.regexExports, `server.ts ${fnName}()`));
-      continue;
+    const helperCall = /^([A-Za-z_$][\w$]*)\s*\(/.exec(el);
+    if (helperCall !== null && findMatchingClose(el, helperCall[0].length - 1) === el.length - 1) {
+      inspectHelperCall(helperCall[1]!, where);
+      return;
     }
-    assert.fail(`unrecognized registration in server.ts routes (fail closed): ${el}`);
+    if (el.startsWith("...")) {
+      const spreadExpr = el.slice(3).trim();
+      const ternary = splitTopLevelTernary(spreadExpr);
+      if (ternary !== null) {
+        for (const branch of ternary) {
+          assert.ok(
+            branch.startsWith("[") && findMatchingClose(branch, 0) === branch.length - 1,
+            `conditional spread branch in ${where} must be an array literal (fail closed): ${branch}`,
+          );
+          for (const item of splitTopLevel(branch.slice(1, -1))) inspectElement(item, `${where} conditional spread`);
+        }
+        return;
+      }
+      if (spreadExpr.startsWith("[") && findMatchingClose(spreadExpr, 0) === spreadExpr.length - 1) {
+        for (const item of splitTopLevel(spreadExpr.slice(1, -1))) inspectElement(item, `${where} spread`);
+        return;
+      }
+    }
+    assert.fail(`unrecognized registration in ${where} (fail closed): ${el}`);
   }
+
+  for (const el of elements) inspectElement(el, "server.ts routes");
   assert.ok(sawFeatureRoutes, "server.ts routes must include ...featureRoutes(...)");
   return resolved;
 }
@@ -457,8 +438,8 @@ function inspectServerRoutes(discovery: ContractDiscovery): readonly (readonly [
  * `shouldUpgrade` dispatches exclusively through `specs`). Fails closed on any unrecognized spec or pattern so an
  * inline WebSocket upgrade route without a contract export cannot bypass the auth matrix.
  */
-function inspectWsUpgrades(discovery: ContractDiscovery): readonly { name: string; route: RegExp }[] {
-  const js = transformSync(readFileSync(wsUpgradesFile, "utf8"), { loader: "ts" }).code;
+function inspectWsUpgrades(discovery: ContractDiscovery, tsSource = readFileSync(wsUpgradesFile, "utf8")): readonly { name: string; route: RegExp }[] {
+  const js = transformSync(tsSource, { loader: "ts" }).code;
   assert.match(js, /shouldUpgrade\s*=\s*\(req\)\s*=>[\s\S]*?specs\.some\(\(s\)\s*=>\s*s\.route\.test\(/, "ws-upgrades.ts shouldUpgrade must dispatch through specs");
   const specsDecl = /\bconst specs\s*=\s*\[/.exec(js);
   assert.ok(specsDecl !== null, "could not locate `const specs = [...]` in src/control/api/ws-upgrades.ts");
@@ -468,7 +449,7 @@ function inspectWsUpgrades(discovery: ContractDiscovery): readonly { name: strin
   assert.ok(elements.length > 0, "ws-upgrades.ts specs table is empty");
 
   const extractRouteFromObject = (objText: string, label: string): { name: string; route: RegExp } => {
-    assert.ok(objText.startsWith("{") && objText.endsWith("}"), `expected UpgradeSpec object for ${label}, got: ${objText}`);
+    assert.ok(objText.startsWith("{") && findMatchingClose(objText, 0) === objText.length - 1, `expected UpgradeSpec object for ${label}, got: ${objText}`);
     const props = splitTopLevel(objText.slice(1, -1));
     let name: string | undefined;
     let routeExpr: string | undefined;
@@ -657,6 +638,58 @@ test("every route in featureRoutes, src/contract/, server.ts and ws-upgrades.ts 
     unexercisedWs.map(({ name, route }) => `${name} ${route}`),
     [],
     "every WebSocket upgrade registered in ws-upgrades.ts must be exercised by the auth matrix",
+  );
+});
+
+test("route inspection catches extra registrations inside conditional spreads, unrecognized spreads, and inline WS specs", async () => {
+  const discovery = await discoverContractRoutes();
+  const realServer = readFileSync(serverFile, "utf8");
+  const realWs = readFileSync(wsUpgradesFile, "utf8");
+
+  // Extra tuple appended inside an existing conditional spread array must be discovered.
+  const withExtraInCond = realServer.replace(
+    "...joins === undefined ? [] : [joinRoute(joins)],",
+    '...joins === undefined ? [] : [joinRoute(joins), ["GET", /^\\/v1\\/unlisted-debug$/, anyAllowed, () => ok({})]],',
+  );
+  assert.notEqual(withExtraInCond, realServer);
+  const routesWithExtra = inspectServerRoutes(discovery, withExtraInCond);
+  assert.ok(
+    routesWithExtra.some(([m, r]) => m === "GET" && r.source === "^\\/v1\\/unlisted-debug$"),
+    "extra tuple in conditional spread must be extracted",
+  );
+
+  // Extra helper in the `then` branch of a conditional spread must also be discovered.
+  const withThenHelper = realServer.replace(
+    "...joins === undefined ? [] : [joinRoute(joins)],",
+    '...joins === undefined ? [["POST", /^\\/v1\\/alt-join$/, anyAllowed, () => ok({})]] : [joinRoute(joins)],',
+  );
+  assert.ok(
+    inspectServerRoutes(discovery, withThenHelper).some(([m, r]) => m === "POST" && r.source === "^\\/v1\\/alt-join$"),
+    "tuple in then-branch of conditional spread must be extracted",
+  );
+
+  // Unrecognized helper spread or non-array conditional branch must fail closed.
+  const withUnknownSpread = realServer.replace(
+    "...featureRoutes(kit, options, nodeHealth),",
+    "...hiddenRoutes(),\n    ...featureRoutes(kit, options, nodeHealth),",
+  );
+  assert.throws(() => inspectServerRoutes(discovery, withUnknownSpread), /fail closed/);
+
+  const withNonArrayBranch = realServer.replace(
+    "...joins === undefined ? [] : [joinRoute(joins)],",
+    "...joins === undefined ? [] : hiddenJoinRoutes(joins),",
+  );
+  assert.throws(() => inspectServerRoutes(discovery, withNonArrayBranch), /fail closed/);
+
+  // Inline WS upgrade spec added to ws-upgrades.ts specs must be discovered.
+  const withInlineWs = realWs.replace(
+    "const specs: readonly UpgradeSpec<any>[] = [attachSpec, execSpec, seedSpec];",
+    'const specs: readonly UpgradeSpec<any>[] = [attachSpec, execSpec, seedSpec, { name: "debug" as any, route: /^\\/v1\\/threads\\/([^/]+)\\/debug$/, policy: attachPolicy, prepare: () => null, run: async () => {} }];',
+  );
+  assert.notEqual(withInlineWs, realWs);
+  assert.ok(
+    inspectWsUpgrades(discovery, withInlineWs).some(({ name, route }) => name === "debug" && route.source === "^\\/v1\\/threads\\/([^/]+)\\/debug$"),
+    "inline WS upgrade spec must be extracted",
   );
 });
 
