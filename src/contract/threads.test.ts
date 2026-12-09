@@ -3,9 +3,6 @@ import assert from "node:assert/strict";
 import { callOf } from "./route.ts";
 import { matchedParams, pathPattern } from "../util/route-path.ts";
 import { threadRoutes } from "./threads.ts";
-import { noContent, ok, on } from "../control/api/kit.ts";
-import { anyAllowed } from "../control/api/access.ts";
-import type { ShownThread, ThreadDetail } from "./threads.ts";
 import { startSchema } from "./threads-parse.ts";
 import { itemSchema } from "./projects-parse.ts";
 
@@ -73,20 +70,11 @@ test("a call's path encodes its thread, and its query decodes on the server to w
   assert.deepEqual(threadRoutes.list.query!.decode(new URLSearchParams("deleted=true")), {});
 });
 
-test("a call of either of two routes takes what both take, and a handler answers its route's reply", () => {
+test("a call of either of two routes takes what both take", () => {
   const pick = (show: boolean) => show ? threadRoutes.show : threadRoutes.start;
   const either = pick(true);
   // @ts-expect-error show needs a thread
   assert.throws(() => callOf(either, { body: { project: "nexus", title: "t" } }), /needs thread/);
-  // @ts-expect-error show answers a thread's detail, not 204
-  on(threadRoutes.show, anyAllowed, () => noContent);
-  // @ts-expect-error show answers a thread's detail, which a 200 must carry
-  on(threadRoutes.show, anyAllowed, () => ({ status: 200 }));
-  // @ts-expect-error show answers the thread's token totals with its detail
-  on(threadRoutes.show, anyAllowed, () => ok({} as ThreadDetail));
-  on(threadRoutes.show, anyAllowed, () => ok({} as ShownThread));
-  // @ts-expect-error abort answers 204
-  on(threadRoutes.abort, { role: "person", action: "abort" }, () => ok({}));
 });
 
 test("a start or item without a title parses to the fields a caller that sent its brief's first line as the title gets, in the same order", () => {

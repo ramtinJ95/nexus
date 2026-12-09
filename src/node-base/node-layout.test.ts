@@ -5,6 +5,8 @@ import * as layout from "./node-layout.ts";
 import { backupStatusFile, configFiles, controlPath, deployerFiles, deployerLink, deployerWakeFile, etc, ports, prefix, releasesDir, roleLinks, servicePath, stateDirs, unitDir, unitNames, users } from "./node-layout.ts";
 import { defaultPreviewPorts, parseConfig } from "../control/main.ts";
 import { probePort } from "../protocol/routes.ts";
+import { personRoles as contractPersonRoles } from "../contract/own.ts";
+import { personRoles as layoutPersonRoles } from "./people-layout.ts";
 import { stores } from "../deploy/credentials.ts";
 import { parseFlags, setup } from "../deploy/setup.ts";
 import { backupBudgetMs, drainYieldMs } from "../deploy/worker.ts";
@@ -133,6 +135,7 @@ test("the example configs and the probe protocol use the layout's ports, and the
   const probe = JSON.parse(read("deploy/probe.example.json")) as { listen: { port: number }; previews: { gatewayPort: number } };
   assert.equal(control.listen.port, ports.control);
   assert.equal(ports.probe, probePort, "src/protocol may not import the layout, so routes.ts keeps its own copy");
+  assert.deepEqual(layoutPersonRoles, contractPersonRoles, "people-layout.ts runs before npm ci, so it keeps its own copy of personRoles");
   assert.equal(probe.listen.port, ports.probe);
   assert.equal(probe.previews.gatewayPort, ports.gateway);
   for (const port of Object.values(ports)) assert.ok(port < defaultPreviewPorts.first || port > defaultPreviewPorts.last, `${port} is outside the preview range`);
