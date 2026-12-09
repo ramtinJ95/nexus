@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { turnGate } from "./drain.ts";
 import { fakeHarness } from "../test-support/fake-harness.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
-import type { PullRequest } from "./github.ts";
+import type { PullRequest } from "../contract/threads.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { testPr, testPylon, testReview, testThread } from "../test-support/registry-kit.ts";
 import { queuedView, threadQueue, waitOf } from "./queue.ts";
 import type { QueuedRecord } from "./queue-store.ts";
-import { personPhase, type Phase } from "./review-model.ts";
+import { personPhase } from "./review-model.ts";
+import type { Phase } from "../contract/reviews.ts";
 import { threadStarter } from "./threads.ts";
 import type { StartRequest } from "./start-request.ts";
 import type { NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
@@ -163,12 +164,15 @@ test("a queue record is checked as a start is, and freezes the size the project 
   assert.equal(queuedView(f.registry, record).node, node, "a start that names no node shows the project's default");
   assert.equal(f.registry.threads.thread(record.id), undefined, "a queued thread has no row");
   assert.deepEqual(f.registry.threads.threads().map((x) => x.id).sort(), ["th-a", "th-check", "th-review", "th-verify"]);
+  assert.equal(queuedView(f.registry, record).harness, null, "a Nexus agent queued thread has harness null");
   const claude = await q.add(f.request({ claude: "Fix it", node: "auto" }), null, [record.id], { caller: laptop, owner: operator });
   assert.deepEqual(queuedView(f.registry, f.registry.queue.queuedThread(claude.id)!), {
     id: claude.id, title: "After", project: project.id, startedBy: laptop, owner: operator, createdAt: claude.createdAt, status: "queued", after: [record.id],
-    waits: [{ thread: record.id, state: "waiting", why: "is queued" }], blocked: false, node: "auto", worker: "worker", model: "claude-opus-5-5",
+    waits: [{ thread: record.id, state: "waiting", why: "is queued" }], blocked: false, node: "auto", worker: "worker", harness: "claude-code", model: "claude-opus-5-5",
     prompt: "Fix it", branch: null, commit: null, resources: project.resources, startNow: null, lastError: null,
   });
+  const codex = await q.add(f.request({ agent: "codex", claude: "Ship it", node: "auto" }), null, [record.id], { caller: laptop, owner: operator });
+  assert.equal(queuedView(f.registry, f.registry.queue.queuedThread(codex.id)!).harness, "codex");
   await q.poll();
   assert.deepEqual(f.starts, [], "nothing starts before its predecessors land");
 });

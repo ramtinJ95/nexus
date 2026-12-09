@@ -9,7 +9,7 @@ import { openRegistry } from "./registry.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { testRegistry } from "../test-support/registry-kit.ts";
 import type { NewHealthChange } from "./health-store.ts";
-import type { Status } from "./doctor-model.ts";
+import type { Status } from "../contract/reports.ts";
 
 const dir = await tempDir("nexus-health-store-");
 const node = "rj-firebat" as NodeName;

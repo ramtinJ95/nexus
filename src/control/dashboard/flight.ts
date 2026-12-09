@@ -6,8 +6,7 @@
 import type { Thread } from "../thread-store.ts";
 import type { QueuedThread } from "../../contract/threads.ts";
 import { peekHref } from "./contract.ts";
-import type { Project } from "../project.ts";
-import type { PipelineItem } from "../pipeline.ts";
+import type { Project, PipelineItem } from "../../contract/projects.ts";
 import { needKind, needLabels, roundOf } from "../wording.ts";
 import { Html, html, act, since, dot, icon, ago, state, actualBadge, threadState, dims, type Part, type Tone } from "./view.ts";
 import type { Context, Latest, Peek } from "./context.ts";

@@ -19,7 +19,8 @@ import { observeNode, image, laptop, type testApi } from "../../src/test-support
 import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../../src/test-support/kit.ts";
 import { testPr, testReview } from "../../src/test-support/registry-kit.ts";
 import { sampleOf } from "../../src/control/node-metrics.ts";
-import { personPhase, type Review, type Round } from "../../src/control/review-model.ts";
+import { personPhase } from "../../src/control/review-model.ts";
+import type { Review, Round } from "../../src/contract/reviews.ts";
 import { personOnly } from "../../src/control/holds.ts";
 import { reservedNames } from "../../src/contract/reserved.ts";
 import { proposalQuestion } from "../../src/control/planning.ts";
@@ -30,13 +31,11 @@ import { checkCaller, reviewerCaller, senders, verifyCaller } from "../../src/co
 import type { AgentCall } from "../../src/control/agent-usage.ts";
 import { requestIds, type ImageId, type ItemId, type NodeName, type ProjectId, type PylonId, type ThreadId } from "../../src/foundation/ids.ts";
 import type { ItemRecord } from "../../src/control/pipeline-store.ts";
-import type { Thread } from "../../src/control/thread-store.ts";
+import type { PullRequest, Thread, WatchedPr } from "../../src/contract/threads.ts";
 import type { NodeHealth } from "../../src/protocol/client.ts";
 import type { PylonObservation } from "../../src/protocol/observations.ts";
 import type { CommandResult } from "../../src/protocol/commands.ts";
-import type { DoctorReport, Check } from "../../src/control/doctor-model.ts";
-import type { PullRequest } from "../../src/control/github.ts";
-import type { WatchedPr } from "../../src/control/pr-watch-store.ts";
+import type { DoctorReport, Check } from "../../src/contract/reports.ts";
 import type { Features } from "../../src/control/features.ts";
 import { claudeTalk, failingTests, harnessTalk, longConversation, testOutput, typescriptSnippet } from "./talk.ts";
 

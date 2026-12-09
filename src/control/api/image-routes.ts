@@ -1,7 +1,7 @@
 import { imagesView } from "../image-rollout.ts";
 import { HttpError } from "../http-error.ts";
 import { feature, type Features } from "../features.ts";
-import type { ImageOperation } from "../image-store.ts";
+import type { ImageOperation } from "../../contract/release.ts";
 import type { ImageId } from "../../foundation/ids.ts";
 import type { ImageManifest } from "../../protocol/images.ts";
 import { ok, created, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";

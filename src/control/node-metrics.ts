@@ -6,14 +6,7 @@
  */
 import type { PylonId, ThreadId } from "../foundation/ids.ts";
 import type { NodeHealth, ProbeClient } from "../protocol/client.ts";
-
-/** One series of a node's health. A pylon's are keyed by the pylon and the thread it ran for, null for an orphan. */
-export type Series =
-  | { kind: "load1" | "load5" | "load15" | "cpus" | "memTotal" | "memAvailable" | "swapTotal" | "swapUsed" | "diskTotal" | "diskFree" }
-  | { kind: "temp"; sensor: string }
-  | { kind: "pylonCpu" | "pylonResident"; pylon: PylonId; thread: ThreadId | null }
-  /** The pylons past `maxPylons` in a range, summed, which only the API serves. */
-  | { kind: "otherPylonsCpu" | "otherPylonsResident" };
+import { tiers, type MetricSeries, type Series, type Tier } from "../contract/reports.ts";
 
 const plain = new Set<string>(["load1", "load5", "load15", "cpus", "memTotal", "memAvailable", "swapTotal", "swapUsed", "diskTotal", "diskFree", "otherPylonsCpu", "otherPylonsResident"]);
 
@@ -78,26 +71,6 @@ export function sampleOf(health: NodeHealth, at: number, threadOf: (pylon: Pylon
   return { at, values: Object.fromEntries(series.filter(([, v]) => Number.isFinite(v)).map(([s, v]) => [seriesKey(s), v])) };
 }
 
-const minute = 60_000;
-const hour = 60 * minute;
-const day = 24 * hour;
-
-/**
- * How the registry keeps samples. `raw` keeps each sample. Each other tier keeps one bucket per series per `stepMs`,
- * which every sample in it adds to. Every tier holds the newest data, and each drops what is older than `keepMs`. Each
- * range of the node page's picker is served at a tier's own step, 15 min and 1 h raw, 6 h by the minute, 24 h by two
- * minutes, 7 d by 15 minutes and 30 d by the hour, so reading one regroups nothing.
- */
-export const tiers = [
-  { name: "raw", stepMs: 0, keepMs: 2 * hour },
-  { name: "1m", stepMs: minute, keepMs: 7 * hour },
-  { name: "2m", stepMs: 2 * minute, keepMs: 25 * hour },
-  { name: "15m", stepMs: 15 * minute, keepMs: 8 * day },
-  { name: "1h", stepMs: hour, keepMs: 31 * day },
-] as const satisfies readonly { name: string; stepMs: number; keepMs: number }[];
-export type Tier = typeof tiers[number];
-export type TierName = Tier["name"];
-
 /**
  * A read sooner than this after the node's last recorded sample is not recorded, so pages open in two tabs, or a
  * judgment as the page polls, add no more rows than one page every 5 s. A raw bucket of this width holds one sample.
@@ -120,14 +93,6 @@ export function servingOf(from: number, to: number, now: number): { tier: Tier; 
   const unit = tier.stepMs === 0 ? 1_000 : tier.stepMs;
   return { tier, bucketMs: Math.max(unit, Math.ceil(width / unit) * unit) };
 }
-
-/**
- * A series as the API serves it: its points in time order, each the time of its first sample, its bucket's min,
- * average of every sample and max, and `n` the samples in it. `key` is the series' kind, with `:<sensor>` for a
- * temperature and `:<pylon>:<thread>` for a pylon's. `label` is such as "1-minute load", the sensor, or a pylon's
- * thread title, else its ID.
- */
-export interface MetricSeries { key: string; series: Series; label: string; t: number[]; min: number[]; avg: number[]; max: number[]; n: number[] }
 
 /**
  * How many pylons a range shows a line of their own. A busy month runs hundreds, each a series for as long as it ran,
@@ -179,14 +144,6 @@ export function foldPylons(series: readonly Served[], bucketMs: number): { serie
   }
   return { series: out.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0), otherPylons: [...peak.keys()].filter((id) => !kept.has(id)).sort() };
 }
-
-/**
- * `GET /v1/nodes/<name>/metrics`: the node's series over `from` to `to`, in ms since the epoch. `sampledAt`: the newest
- * sample the points hold, null when none, so a reader that appends later samples counts none twice. `otherPylons`: the
- * pylons, as `<pylon>:<thread>`, summed into the other pylons' series. `tier` is the tier the range is served from,
- * `bucketMs` each point's width, a point starting at a multiple of it, and `series` are by key.
- */
-export interface NodeMetrics { node: string; from: number; to: number; tier: TierName; bucketMs: number; sampledAt: number | null; series: MetricSeries[]; otherPylons: string[] }
 
 /**
  * The probe client with each health read recorded. A read that fails records nothing, and a record that fails is

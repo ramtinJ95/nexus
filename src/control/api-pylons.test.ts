@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ThreadDetail } from "./wire.ts";
+import type { ThreadDetail } from "../contract/threads.ts";
 import { ingest } from "./reconcile.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { repoInitCommand } from "../backends/pylon-boot.ts";

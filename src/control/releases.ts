@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { NexusEvent } from "./events.ts";
+import type { NexusEvent } from "../contract/streams.ts";
 import type { Registry } from "./registry.ts";
 import type { ReleaseView } from "../protocol/deploy.ts";
 import { command, type Command } from "../deploy/install.ts";

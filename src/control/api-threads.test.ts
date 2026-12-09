@@ -6,8 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ThreadDetail, ThreadRow } from "./wire.ts";
-import type { QueuedThread } from "../contract/threads.ts";
+import type { QueuedThread, ThreadDetail, ThreadRow } from "../contract/threads.ts";
 import type { Judgment } from "./judgment-store.ts";
 import type { Thread } from "./thread-store.ts";
 import { liveHashOf } from "../protocol/spawn.ts";
@@ -497,6 +496,7 @@ test("a start repeated under its request ID answers the same thread and delivers
   const other = await s.call("POST", "/v1/threads", { ...body, title: "Another" });
   assert.equal(other.status, 409);
   assert.match(other.body.error, new RegExp(`request ID start:1 started thread ${id} with another body`));
+  assert.deepEqual(other.body.conflict, { threadId: id, status: "active", mismatch: true });
   assert.equal((await s.call("POST", "/v1/threads", { ...body, message: "Something else." })).status, 409, "the first message is part of the body");
   assert.equal((await s.call("GET", "/v1/threads")).body.length, 1);
 
@@ -504,6 +504,7 @@ test("a start repeated under its request ID answers the same thread and delivers
   const archived = await s.call("POST", "/v1/threads", body);
   assert.equal(archived.status, 409, "a repeat does not pass an archived thread off as the start it asks for");
   assert.equal(archived.body.error, `request ID start:1 started thread ${id}, which is archived, so it starts nothing. Start a new thread under a new request ID`);
+  assert.deepEqual(archived.body.conflict, { threadId: id, status: "archived", mismatch: false });
   assert.equal(s.calls.filter((c) => c[0] === "send").length, 2, "an archived thread is not sent its brief again");
 });
 
@@ -522,7 +523,11 @@ test("a thread purged from the registry answers as unknown, and a start repeated
   }
   for (const [body, id] of [[now, started.id], [later, queued.id]] as const) {
     assert.deepEqual(await s.call("POST", "/v1/threads", body), {
-      status: 409, body: { error: `request ID ${body.requestId} started thread ${id}, which is purged from the registry, so it starts nothing. Start a new thread under a new request ID`, code: null, retryable: false },
+      status: 409,
+      body: {
+        error: `request ID ${body.requestId} started thread ${id}, which is purged from the registry, so it starts nothing. Start a new thread under a new request ID`,
+        code: null, retryable: false, conflict: { threadId: id, status: "purged", mismatch: false },
+      },
     });
   }
   assert.deepEqual((await s.call("GET", "/v1/threads")).body.map((r: ThreadRow) => r.id), [s.first.id], "nothing started again");
@@ -535,7 +540,11 @@ test("a start repeated under the request ID of a queued start that was cancelled
   assert.equal((await s.call("POST", "/v1/threads", body)).status, 201, "a repeat while it waits answers it");
   assert.equal((await s.call("POST", `/v1/threads/${queued.id}/archive`)).status, 200);
   assert.deepEqual(await s.call("POST", "/v1/threads", body), {
-    status: 409, body: { error: `request ID start:queued started thread ${queued.id}, which is cancelled, so it starts nothing. Start a new thread under a new request ID`, code: null, retryable: false },
+    status: 409,
+    body: {
+      error: `request ID start:queued started thread ${queued.id}, which is cancelled, so it starts nothing. Start a new thread under a new request ID`,
+      code: null, retryable: false, conflict: { threadId: queued.id, status: "cancelled", mismatch: false },
+    },
   });
   assert.equal(s.registry.queue.queuedThreads().length, 1, "nothing was queued again");
 });
@@ -557,6 +566,7 @@ test("starts repeated at once under one request ID start one thread, and one wit
   assert.equal((b.body as Thread).id, (a.body as Thread).id);
   assert.equal(other.status, 409);
   assert.match(other.body.error, /request ID start:same is starting a thread with another body/);
+  assert.deepEqual(other.body.conflict, { threadId: null, status: "starting", mismatch: true });
   assert.deepEqual((await s.call("GET", "/v1/threads")).body.map((r: ThreadRow) => r.id), [(a.body as Thread).id]);
   assert.equal(s.calls.filter((c) => c[0] === "start").length, 1);
 });

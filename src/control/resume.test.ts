@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testPylon, testReview, testThread, claudeWorkerAt, storedTranscripts } from "../test-support/registry-kit.ts";
-import { personPhase, type Phase } from "./review-model.ts";
+import { personPhase } from "./review-model.ts";
+import type { Phase } from "../contract/reviews.ts";
 import { agentInbox } from "./inbox.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { deadTurnResumer, resumeWaitsMs } from "./resume.ts";

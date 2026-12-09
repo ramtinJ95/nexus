@@ -2,15 +2,14 @@
 import { operator } from "./people.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ThreadDetail, ThreadRow } from "./wire.ts";
-import type { Question } from "./questions.ts";
-import type { PipelineItem } from "./pipeline.ts";
+import type { ThreadDetail, ThreadRow } from "../contract/threads.ts";
+import type { ProposalQuestion, Question } from "../contract/reviews.ts";
+import type { PipelineItem } from "../contract/projects.ts";
 import { planningPrefix } from "./agent-protocol.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Thread } from "./thread-store.ts";
 import type { ImageId, PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import { node, laptop, phone, project, image, testApi, withImage, deployment, withQueue, seedApi } from "../test-support/api-kit.ts";
-import type { ProposalQuestion } from "./questions.ts";
 
 test("an item is added to a project the pipeline runs for, becomes a queued thread behind the items it is after, and only a person adds, approves or cancels one", async (t) => {
   const s = await testApi(t, { pipeline: true, deployment });
@@ -73,7 +72,7 @@ test("a start after other threads is queued with no row or pylon, until start-qu
   const queued = answer.body as QueuedThread;
   assert.deepEqual(queued, {
     id: queued.id, title: "Then", project: "acme", startedBy: laptop, owner: operator, createdAt: queued.createdAt, status: "queued", after: [s.first.id],
-    waits: [{ thread: s.first.id, state: "waiting", why: "has no pull request yet" }], blocked: false, node, worker: "harness", model: null,
+    waits: [{ thread: s.first.id, state: "waiting", why: "has no pull request yet" }], blocked: false, node, worker: "harness", harness: null, model: null,
     prompt: "Fix the next bug.", branch: null, commit: null, resources: project.resources, startNow: null, lastError: null,
   });
   assert.deepEqual((await s.call("GET", "/v1/threads")).body.map((r: ThreadRow) => r.id), [s.first.id], "the thread list leaves queued threads out");

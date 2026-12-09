@@ -9,7 +9,9 @@ import { backgroundReadMs, seriesOf, type HealthSample } from "./node-metrics.ts
 import type { Registry } from "./registry.ts";
 import type { NodeRecord } from "./node-store.ts";
 import type { StoredPylon, Thread } from "./thread-store.ts";
-import type { HeldFor, Placement, Room, Weighed } from "./placement-model.ts";
+import type { HeldFor } from "./placement-model.ts";
+import type { Placement, Room, Weighed } from "../contract/threads.ts";
+import type { MemoryAdmission, MemoryShortfall, NodePylons, PlacementReport, StuckPylon, Tally } from "../contract/reports.ts";
 import type { PylonCap } from "./people.ts";
 import { compare } from "../util/compare.ts";
 
@@ -33,23 +35,6 @@ type WakeRegistry = Pick<Registry, "now"> & {
 
 type Need = Pick<BootInputs, "image" | "resources" | "network" | "repo" | "dotfiles"> & { ownerSetup?: BootInputs["ownerSetup"] };
 
-export interface MemoryAdmission {
-  /** The scheduler's ceiling, before rounding; negative means even a zero-sized start lacks headroom. */
-  maxMemoryGiB: number;
-  availableGiB: number | null;
-  untouchedGiB: number | null;
-  pendingGiB: number;
-  reclaimableGiB: number;
-  headroomGiB: number;
-  sampledAt: number | null;
-}
-export interface MemoryShortfall { node: NodeName; missingGiB: number }
-export interface PlacementReport {
-  at: number;
-  nodes: { node: NodeName; admitted: boolean; reason: string | null; memory: MemoryAdmission | null }[];
-  best: NodeName | null;
-  nearest: MemoryShortfall | null;
-}
 /** Round a positive shortage up to tenths of a GiB, never telling a waiter that zero more will suffice. */
 const roundUpTenths = (value: number) => Math.ceil(value * 10) / 10;
 const shortfallText = (s: MemoryShortfall) => `${s.node} needs ${roundUpTenths(s.missingGiB)} GiB more memory`;
@@ -533,30 +518,11 @@ export function overcommitted(c: NodeRecord["capacity"]): boolean {
   return c !== null && c.committedMemoryGiB > c.memoryGiB;
 }
 
-export interface Tally { pylons: number; cpus: number; memoryGiB: number }
-/**
- * The pylons in a node's latest observation, by what they hold. One that is up, in any phase but stopped, or broken by
- * anything but a controller that exited, holds its CPUs and memory, and a paused one, stopped with its thread not
- * archived or deleted, needs them back to wake. A crashed one, broken because its controller exited or failed to boot
- * the VM, holds only its disk, and needs its CPUs and memory back for a retry. An archived one, paused or crashed with
- * its thread archived or deleted, holds only its disk and boots only once the thread is unarchived. An orphaned VM is
- * one the registry has not placed on the node, whose CPUs and memory the control plane does not know.
- */
-export interface NodePylons { up: Tally; paused: Tally; archived: Tally; crashed: Tally; orphaned: readonly PylonId[]; stuck: readonly StuckPylon[] }
-
 /**
  * Longer than a fresh boot's setup may run, 20 minutes, with its boot hooks and the deadline the controller gives each, and
  * than a delete that backs off over 5 failed tries, so a pylon in one phase this long will not leave it on its own.
  */
 export const stuckAfterMs = 30 * 60_000;
-/**
- * A pylon in no tally because it has been booting, stopping or deleting at least `stuckAfterMs`, with what it holds.
- * `doing` is the phase the node shows it in, since `since`, or `deleting` when the node shows none. A delete counts from
- * `deleteAskedAt`, the thread's delete or its archived disk's, as pylon-vm shows a pylon it deletes in the phase it was in.
- */
-export interface StuckPylon {
-  pylonId: PylonId; thread: string; doing: "booting" | "stopping" | "deleting"; since: string; deleteAskedAt: string | null; cpus: number; memoryGiB: number;
-}
 
 export function nodePylons(registry: TallyRegistry, node: NodeRecord): NodePylons | null {
   if (node.observation === null) return null;

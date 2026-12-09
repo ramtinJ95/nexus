@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { cleanupPass } from "./cleanup.ts";
 import { addThread, observeNode, seedRegistry, testNode, testRegistry } from "../test-support/registry-kit.ts";
 import { testImage } from "../test-support/kit.ts";
-import type { ReleaseInventory } from "../deploy/release-cleanup.ts";
+import type { ReleaseInventory } from "../protocol/deploy.ts";
 import type { DeleteOutcome } from "../protocol/cleanup.ts";
 import type { BundleId, ImageId, NodeName, Person, PortableArtifactId, ProjectId, TailnetNodeId, TemplateId } from "../foundation/ids.ts";
 import type { TemplateRecord } from "./templates.ts";

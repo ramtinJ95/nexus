@@ -4,8 +4,9 @@
  */
 import type { ThreadId } from "../foundation/ids.ts";
 import type { Registry } from "./registry.ts";
-import type { PrWatchState, WatchedPr } from "./pr-watch-store.ts";
-import type { Review } from "./review-model.ts";
+import type { PrWatchState } from "./pr-watch-store.ts";
+import type { WatchedPr } from "../contract/threads.ts";
+import type { Review } from "../contract/reviews.ts";
 
 /** How often the watch reads GitHub. */
 export const prWatchMs = 120_000;

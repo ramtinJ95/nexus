@@ -826,3 +826,17 @@ test("watch --until-idle ends on what the thread's detail says, though the conve
   const res = await watch;
   assert.deepEqual([res.code, res.stdout], [10, `-- 1 parked tasks hold the run, which \`nexus retry ${thread.id}\` retries\n`]);
 });
+
+test("conversation names the worker from WorkerConversation.harness without calling thread show, and defaults to Claude when omitted", async () => {
+  for (const [harness, expected] of [["codex", "Codex"], [undefined, "Claude"]] as const) {
+    const paths: string[] = [];
+    const api = async (_method: string, path: string) => {
+      paths.push(path);
+      return { kind: "worker", ...(harness === undefined ? {} : { harness }), session: null, entries: [], dropped: 0, readAt: null, working: false, usageLimit: null };
+    };
+    const result = await watchCommands.conversation!.run(api as never, ["th-1"], {}, (() => Promise.resolve()) as never, {} as never);
+    assert.deepEqual(paths, ["/v1/threads/th-1/conversation"], "makes no extra thread show request");
+    assert.ok(result !== undefined && typeof result !== "number");
+    assert.match(result.text, new RegExp(expected));
+  }
+});

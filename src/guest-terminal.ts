@@ -9,24 +9,12 @@ import { readFileSync } from "node:fs";
 import { openPython, type OpenPipe } from "./pipe.ts";
 import { encodeTlvFrame } from "./util/tlv-frame.ts";
 import type { StreamEnd } from "./protocol/streams.ts";
+import type { TerminalSize } from "./contract/attach.ts";
 
 let relayCache: Buffer | undefined;
 const loadRelay = (): Buffer => relayCache ??= readFileSync(new URL("./guest-terminal.py", import.meta.url));
 
 const frameType = { keys: 0, resize: 1 } as const;
-const maxSide = 9999;
-
-declare const checked: unique symbol;
-/** Whole cols and rows from 1 to 9999. Only terminalSize makes one, so a zero size cannot reach a guest. */
-export type TerminalSize = { readonly cols: number; readonly rows: number; readonly [checked]: true };
-
-/** Throws a message naming the bad side. */
-export function terminalSize(cols: number, rows: number): TerminalSize {
-  for (const [side, n] of [["cols", cols], ["rows", rows]] as const) {
-    if (!Number.isInteger(n) || n < 1 || n > maxSide) throw new Error(`${side} must be a whole number from 1 to ${maxSide}, got ${n}`);
-  }
-  return { cols, rows } as TerminalSize;
-}
 
 /** A program on a pty in the guest. Dropping it hangs up, as closing an ssh session does, so Herdr Core's client detaches and its session stays. */
 export interface Terminal extends AsyncIterable<Uint8Array> {

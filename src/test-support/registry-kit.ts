@@ -10,11 +10,11 @@ import { newPylonRecord, type PylonRecord } from "../control/tick.ts";
 import { newThreadId, pylonIdOf, type LiveHash, type NodeName, type ProjectId, type TailnetNodeId, type ThreadId } from "../foundation/ids.ts";
 import type { RemoteProject } from "../control/project.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
-import type { WatchedPr } from "../control/pr-watch-store.ts";
+import type { WatchedPr } from "../contract/threads.ts";
 import type { QueuedRecord } from "../control/queue-store.ts";
 import { openRegistry, type Registry } from "../control/registry.ts";
 import type { StoredPylon, Thread } from "../control/thread-store.ts";
-import type { Review } from "../control/review-model.ts";
+import type { Review } from "../contract/reviews.ts";
 import type { ClaudeConversations } from "../control/claude-conversation.ts";
 
 export const testNode = "rj-firebat" as NodeName;

@@ -1,11 +1,10 @@
 /** The view kit every dashboard page renders with: safe markup and the page's headers, icons, tones and badges. */
 import { createHash } from "node:crypto";
-import { isOpenStatus, type ActualState, type DesiredPhase } from "../reconcile.ts";
+import { isOpenStatus } from "../reconcile.ts";
+import type { ActualState, DesiredPhase, Output, Thread, ThreadRow } from "../../contract/threads.ts";
 import type { TerminalStatus } from "../../protocol/observations.ts";
-import type { ThreadRow } from "../wire.ts";
 import { needsPerson, type Attention } from "../attention.ts";
 import { agentIdle, attentionLabels } from "../plain-wording.ts";
-import type { Output, Thread } from "../thread-store.ts";
 import type { ThreadId } from "../../foundation/ids.ts";
 import { limitText } from "../wording.ts";
 import { utc } from "../../contract/usage.ts";

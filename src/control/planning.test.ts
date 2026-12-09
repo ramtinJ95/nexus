@@ -13,7 +13,7 @@ import { agentReader } from "./agent-conversation.ts";
 import { threadServices } from "./thread-services.ts";
 import type { NodeName, ProjectId, TailnetNodeId } from "../foundation/ids.ts";
 import { tempDir, testImage } from "../test-support/kit.ts";
-import type { ProposalQuestion } from "./questions.ts";
+import type { ProposalQuestion } from "../contract/reviews.ts";
 
 const node = "rj-firebat" as NodeName;
 const image = testImage({ id: "img-000000000000", sha256: "0".repeat(64) });

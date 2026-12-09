@@ -27,11 +27,13 @@ import { grantsClaude, type Owed } from "./owed-review.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
 import { defaultRoles, familyIn, layered, resolveRoles, soloRoles, type Agent, type Effort, type RolesLayer, type Runnable } from "../protocol/roles.ts";
 import { harnesses, notWorker, withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
-import type { ChangedFile, GitHub, GitHubLanding, PrSnapshot, PullRequest } from "./github.ts";
+import type { ChangedFile, GitHub, GitHubLanding, PrSnapshot } from "./github.ts";
+import type { PullRequest } from "../contract/threads.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Inbox } from "./inbox.ts";
 import { logOnce, type Log } from "./log-once.ts";
-import { caseOf, remedyOf, waivable, waivedName, type Hold } from "./holds.ts";
+import { caseOf, remedyOf, waivable, waivedName } from "./holds.ts";
+import type { Hold } from "../contract/reserved.ts";
 import { carryWaiver, headHolds, holdsAt, landPress, secondReviewRule, staleQuote, unstated, unwaived } from "./policy.ts";
 import type { CheckRuns } from "./gate.ts";
 import type { AgentState } from "./agent-conversation.ts";
@@ -39,14 +41,16 @@ import { prWatchMs, reviewedPr, watchedPrs, watchStopped } from "./pr-watch-mode
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import { newThreadId, type ProjectId, type TailnetNodeId, type ThreadId } from "../foundation/ids.ts";
-import { holdOptions, landOption } from "../contract/reviews.ts";
-import { askingHolds, isOpen, type HeldQuestion, type HoldsQuestion, type Unanswered } from "./questions.ts";
+import { holdOptions, landOption, type Behind, type GateRun, type HeldQuestion, type HoldCause, type HoldsQuestion, type ModelFailure, type Phase, type PhaseKind, type Refused, type Review, type Round, type SecondReviewer, type Talk, type Unanswered, type Waiver } from "../contract/reviews.ts";
+import { maxRounds } from "../contract/reviews-parse.ts";
+import { askingHolds, isOpen } from "./questions.ts";
 import {
   answered, approves, behindOf, blocks, cancellable, cannotLand, changedPaths, changeOf, checkOutput, checkThread, descriptionDigest, ended, type EndedKind, findingsOf, gateAhead, gateFailure, gateRun, heldForGate, humanLabel,
-  inLanding, landable, landingVerb, liveOutput, maxRounds, unknownModel, personPhase, pushedHead, reviewerApproved, reviewersFindings, roundsSpent, sameBehind, seatsFor, settled, seatsOf, verdictAt, verdictsFor, waitsOnPerson,
-  type Behind, type GateRun, type HoldCause, type Refused, type ModelFailure, type Phase, type PhaseKind, type Review, type Round, type Seat, type SecondReviewer, type Talk, type Waiver,
+  inLanding, landable, landingVerb, liveOutput, unknownModel, personPhase, pushedHead, reviewerApproved, reviewersFindings, roundsSpent, sameBehind, seatsFor, settled, seatsOf, verdictAt, verdictsFor, waitsOnPerson,
+  type Seat,
 } from "./review-model.ts";
-import { landsOnItsOwn, type Project } from "./project.ts";
+import { landsOnItsOwn } from "./project.ts";
+import type { Project } from "../contract/projects.ts";
 import { landing } from "./landing.ts";
 import { deliverDurable } from "./durable-message.ts";
 import type { Start, StartRequest } from "./start-request.ts";

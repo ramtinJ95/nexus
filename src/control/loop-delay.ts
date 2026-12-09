@@ -5,18 +5,8 @@
  * control plane unreachable six hours later.
  */
 import { createHistogram, performance } from "node:perf_hooks";
+import type { LoopDelay } from "../contract/system.ts";
 
-/** One stretch of the loop's time, a minute once the control plane has run that long. */
-export interface LoopDelay {
-  /** How long the stretch is, in milliseconds. */
-  overMs: number;
-  /** How late the loop ran at the 99th percentile of the stretch's samples, in milliseconds. */
-  p99Ms: number;
-  /** The latest it ran, in milliseconds. */
-  maxMs: number;
-  /** The share of the stretch the loop was at work rather than waiting, from 0 to 1. */
-  busy: number;
-}
 /** The slowest of the last `minutes` full minutes, or with `minutes` 0 the time since the start. */
 export interface LoopLate { slowest: LoopDelay; minutes: number }
 

@@ -5,7 +5,7 @@
  * memory, and no GitHub, deployer key or tailnet. A timer keeps the running threads working and a reply arriving.
  */
 import type { TailnetNodeId } from "../../src/foundation/ids.ts";
-import type { DoctorReport } from "../../src/control/doctor-model.ts";
+import type { DoctorReport } from "../../src/contract/reports.ts";
 import { laptop, testApi } from "../../src/test-support/api-kit.ts";
 import { demoCheckout, demoClock, demoProbes, demoReviews, seedDemo } from "./fixtures.ts";
 

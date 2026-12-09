@@ -21,10 +21,10 @@ import { senders } from "./agent-protocol.ts";
 import { singleFlight } from "../util/single-flight.ts";
 import type { Inbox } from "./inbox.ts";
 import type { Registry } from "./registry.ts";
-import { resumeStartMs, type ClaudeResume } from "./claude-worker.ts";
-import type { Thread } from "./thread-store.ts";
+import { resumeStartMs } from "./claude-worker.ts";
+import type { ClaudeResume, Thread } from "../contract/threads.ts";
 import { requestIds, type ThreadId } from "../foundation/ids.ts";
-import type { PhaseKind } from "./review-model.ts";
+import type { PhaseKind } from "../contract/reviews.ts";
 import { threadRole } from "./work-model.ts";
 import { isOpenStatus, openStatuses } from "./reconcile.ts";
 

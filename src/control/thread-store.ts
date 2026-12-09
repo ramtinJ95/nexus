@@ -2,60 +2,31 @@
  * The thread core. It makes the Claude worker's store (claude-worker.ts) and serves it. The features with per-thread
  * state of their own take part through a ThreadParticipant each, which the registry registers.
  */
-import { attentionOf, holdShownAfterMs, type Attention, type BootHold, type Need } from "./attention.ts";
+import { attentionOf, holdShownAfterMs, type Attention, type Need } from "./attention.ts";
+import type { BootHold } from "../contract/attention.ts";
 import { previewFailed } from "./plain-wording.ts";
-import { eventCursor, sessionActivityTtlMs, maxActiveSessions, type EventFilter, type EventKind, type NexusEvent } from "./events.ts";
+import { eventCursor, sessionActivityTtlMs, maxActiveSessions, type EventFilter } from "./events.ts";
+import type { EventKind, NexusEvent } from "../contract/streams.ts";
 import type { StartKey } from "./start-request.ts";
 import { standingRulesSender, type StandingRulesStamp } from "./standing-rules.ts";
 import { Refusal } from "./refusal.ts";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
-import { desiredPhase, finalCodes, isOpenStatus, maxAttempts, noAttempts, type ActivityFacts, type ArchiveFacts, type FailedAttempt, type RegistryWrite, type ThreadStatus } from "./reconcile.ts";
+import { desiredPhase, finalCodes, isOpenStatus, maxAttempts, noAttempts, type FailedAttempt, type RegistryWrite } from "./reconcile.ts";
 import { pylonIdOf, type NodeName, type Person, type PylonId, type ThreadId } from "../foundation/ids.ts";
 import type { JobStatus, Subject } from "../protocol/jobs.ts";
 import { pylonEventSchema, type TerminalStatus, type NodeObservation, type ReportedEvent } from "../protocol/observations.ts";
 import type { ProjectId } from "../foundation/ids.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
-import type { ThreadSetup } from "./templates.ts";
 import type { PylonRecord } from "./tick.ts";
-import { claudeWorkerStore, clockSkewMs, turnUnended, type ClaudeStop, type ClaudeWorker, type WorkerHandoff } from "./claude-worker.ts";
+import { claudeWorkerStore, clockSkewMs, turnUnended, type ClaudeWorker, type WorkerHandoff } from "./claude-worker.ts";
 import type { NodeStore } from "./node-store.ts";
-import type { Placement } from "./placement-model.ts";
 import { upgradeAttempts, upgradeSubmitted } from "./record-upgrade.ts";
 import { removalOf, type Removal, type RetainedThread, type RetentionClock } from "./retention.ts";
 import { ownerLeft, ownerLeftText, solo, type People } from "./people.ts";
+import type { ArchiveFacts, ClaudeStop, Output, Placement, Preview, Session, StoredThread, Thread, ThreadSetup, ThreadStatus } from "../contract/threads.ts";
 
-/** A thread's own row, without what its sessions and the usage backfill say. */
-export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt"> {
-  id: ThreadId;
-  title: string;
-  project: ProjectId;
-  pylonId: PylonId;
-  conversationId: string | null; // set once pi-durable runs the thread's agent
-  startedBy: string;
-  /** The person whose thread it is. A reviewer, check or verify thread is its builder's owner's. */
-  owner: Person;
-  createdAt: number;
-  seenAt: number | null;
-  lastReplyAt: number | null;
-  /** Absent from a thread started before placements were recorded. */
-  placement?: Placement;
-  /** Absent from a thread started before setups were recorded. */
-  setup?: ThreadSetup;
-  /** The revision of its project's standing rules its first message carried. Absent until a message carries them, or when it gets none. */
-  standingRulesRevision?: number;
-}
-
-export interface Thread extends StoredThread, ActivityFacts, ArchiveFacts, ClaudeStop {
-  ownerLeft?: true;
-  sessionWaiting?: boolean;
-  /** What the most recently waiting session's report said, when it said anything. */
-  sessionWaitingMessage?: string;
-  /** A harness turn or a session's turn runs, such as a Claude worker's. */
-  working: boolean;
-  /** The earliest known start of a running harness or session turn. Absent when none runs or no start is known. */
-  workingSince?: number;
-}
+export type { Thread } from "../contract/threads.ts";
 
 /** Appends an event to the event log, which hands it to its followers once it commits. */
 export type AppendEvent = (kind: EventKind, thread: ThreadId | null, payload: Record<string, unknown>, time?: number) => NexusEvent;
@@ -74,35 +45,8 @@ export type StoredPylon = Omit<PylonRecord, "desired" | "thread"> & { thread: Th
 /** A pylon's node, its failure, its job in flight or last finished, and its thread's attention. */
 export interface ListedPylon { node: NodeName; failed: string | null; job: JobStatus | null; attention: Attention }
 
-/**
- * A session of a pylon. `id` names it, and is what closes it: the address of its Herdr Core terminal, such as `t7`,
- * or for a failed session in no terminal the address it was recorded at. A `paused` session comes back when its pylon
- * wakes. A `failed` one did not come back from the last wake, `message` says why, and the next wake tries it again. A
- * paused session's `terminal` is the terminal it had, and a failed one's the terminal it left behind, such as a
- * Claude whose launch stalled. `harness` is `shell` for an agent Nexus does not launch, such as Codex run by hand. A
- * failed session can name a harness this build has no definition of, which its pylon's wake did not start.
- * `harnessSessionId` is the Claude Code session ID or the pi session file, which a wake resumes. `status` is Core's
- * status of the terminal when last read running, `unknown` if never. `title` is its terminal's `nexus.title` label,
- * or for a terminal opened by hand its name or its harness's label, and null for a session last observed from a probe
- * that did not report titles.
- */
-export type Session = { pylon: PylonId; id: string; harness: HarnessId; harnessSessionId: string | null; title: string | null; status: TerminalStatus } & (
-  | { state: "running"; terminal: string; message: null }
-  | { state: "paused"; terminal: string | null; message: null }
-  | { state: "failed"; terminal: string | null; message: string });
-/**
- * `url` is what the data model calls a preview's URL, on its node's tailnet name. `failed` says why the preview
- * cannot answer while its node's last observation reports its service failed or its port without a route into the
- * pylon, and null otherwise. `ready` is true once the node publishes the URL, unless the running pylon's last read
- * reports the service starting, stopped or failed, or its port unrouted, whose URL answers 502 or 404 though the node
- * may publish it. A service the read does not list, such as a port linked since, is ready once published. `service` is
- * a declared or ad hoc service, or `port-<port>` for a linked port. `httpsPort` is the https port on the pylon's node,
- * fixed for the thread's life, and `url` is `https://<node's MagicDNS name>:<httpsPort>/`, which a client uses as it is.
- */
-export interface Preview { pylon: PylonId; service: string; httpsPort: number; ready: boolean; failed: string | null; url: string }
 /** The https ports a node's previews are published on, both ends included. */
 export interface PortRange { first: number; last: number }
-export interface Output { thread: ThreadId; kind: Extract<RegistryWrite, { record: "output" }>["kind"] | "pull-request"; ref: string }
 
 const noAttemptsSql = `'${JSON.stringify(noAttempts)}'`;
 const revisionOf = (stamp: StandingRulesStamp | null) => stamp === null || stamp.carriedBy === null ? {} : { standingRulesRevision: stamp.revision };

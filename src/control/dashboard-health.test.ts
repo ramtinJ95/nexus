@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { callText } from "../test-support/kit.ts";
-import type { DoctorReport } from "./doctor-model.ts";
+import type { DoctorReport } from "../contract/reports.ts";
 import { laptop, testApi } from "../test-support/api-kit.ts";
 
 const latest: DoctorReport = {

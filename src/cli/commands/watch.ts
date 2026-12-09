@@ -415,8 +415,7 @@ export const watchCommands: Readonly<Record<string, Command>> = {
       const served = agentView((await request(api, threadRoutes.conversation, { thread: id! }))!);
       if (last === null) {
         if (served.kind !== "worker") return { json: served.view, text: conversationText(served.view) };
-        // The conversation does not name its worker, so its text reads the thread's for the name.
-        return { json: served.view, text: claudeText(served.view, workerName((await request(api, threadRoutes.show, { thread: id! }))!)) };
+        return { json: served.view, text: claudeText(served.view, workerNames(served.view.harness ?? "claude-code").short) };
       }
       if (served.kind === "worker") {
         const pullRequests = new Set<string>();

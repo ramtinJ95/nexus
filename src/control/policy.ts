@@ -12,10 +12,11 @@
  * them. Every other condition is one no person can waive: it clears only when what failed changes.
  */
 import type { ChangedFile, PrSnapshot } from "./github.ts";
-import type { SecondReview } from "./project.ts";
-import { holdRule, personOnly, remedyOf, waivable, type Hold, type HoldCode } from "./holds.ts";
-import { reservedNames, type ReservedCase } from "../contract/reserved.ts";
-import { answered, blocks, changedPaths, descriptionDigest, findingsOf, isUnknownModel, seatsFor, unapprovedSeat, type Change, type Review, type Round } from "./review-model.ts";
+import type { SecondReview } from "../contract/projects.ts";
+import { holdRule, personOnly, remedyOf, waivable } from "./holds.ts";
+import { reservedNames, type Hold, type HoldCode, type ReservedCase } from "../contract/reserved.ts";
+import { answered, blocks, changedPaths, descriptionDigest, findingsOf, isUnknownModel, seatsFor, unapprovedSeat } from "./review-model.ts";
+import type { Change, LandPress, Review, Round } from "../contract/reviews.ts";
 
 /** What the approved head alone decides its holds from: the review's record and the PR's files at that head. */
 interface HeadFacts {
@@ -54,7 +55,7 @@ const reservedPaths: readonly { case: ReservedCase; matches(path: string, patch:
     || /^(npm-shrinkwrap\.json|\.npmrc)$/.test(p) },
   { case: "egress", matches: (p, patch) => ["src/pylon-vm/host-bridge.ts", "src/pylon-vm/runtime.ts"].includes(p) || names(p, /network|egress|allowlist/i)
     || ((["src/control/project.ts", "src/control/overlay.ts", "src/control/threads.ts", "src/control/live.ts"].includes(p) || shipsFrom(p, "src/pylon-vm/", "src/backends/pylon-vm/")) && changes(patch, egressWords)) },
-  { case: "auth", matches: (p, patch) => ["src/control/api/server.ts", "src/control/login.ts", "src/control/attach.ts", "src/control/policy.ts", "src/control/holds.ts", "src/control/review.ts", "src/control/review-model.ts", "src/control/gate.ts", "src/control/landing.ts", "src/control/github.ts", "src/control/prompts.ts", "src/contract/reserved.ts", "src/protocol/http.ts", "src/protocol/routes.ts", "src/control/api/access.ts", "src/control/api/kit.ts", "src/control/api/pylon-access.ts", "src/probe/config.ts", "src/probe/server.ts", "src/deploy/control-plane.ts", "src/deploy/http.ts"].includes(p) || names(p, /auth|login|whois/i)
+  { case: "auth", matches: (p, patch) => ["src/control/api/server.ts", "src/control/login.ts", "src/control/attach.ts", "src/control/policy.ts", "src/control/holds.ts", "src/control/review.ts", "src/control/review-model.ts", "src/control/gate.ts", "src/control/landing.ts", "src/control/github.ts", "src/control/prompts.ts", "src/contract/reserved.ts", "src/contract/reviews.ts", "src/contract/reviews-parse.ts", "src/protocol/http.ts", "src/protocol/routes.ts", "src/control/api/access.ts", "src/control/api/kit.ts", "src/control/api/pylon-access.ts", "src/probe/config.ts", "src/probe/server.ts", "src/deploy/control-plane.ts", "src/deploy/http.ts"].includes(p) || names(p, /auth|login|whois/i)
     || ((["src/control/main.ts", "src/control/releases.ts", "src/protocol/deploy.ts", "src/protocol/harnesses.ts"].includes(p) || shipsFrom(p, "src/control/api/", "src/probe/", "src/deploy/")) && changes(patch, authWords))
     || (shipsFrom(p, "src/pylon-vm/", "src/backends/pylon-vm/") && changes(patch, modeWords)) },
   { case: "tailnet", matches: (p) => names(p, /tailnet|tailscale/i) },
@@ -151,15 +152,6 @@ export const staleQuote = (round: Round, body: string) => quoteOf(round) !== nul
 /** Whether the round ran no live check and has no quote of what could not be checked live, which holds its landing. */
 export const unstated = (round: Round) => round.live?.kind === "absent" && quoteOf(round) === null;
 
-/**
- * What the person's Land press does now, the one rule the land route and the dashboard both follow. It is `stuck` on
- * the holds that meet every landing of the approved head again and that the person may not waive, which no press gets
- * past. Otherwise it lands past the holds it `waives`, and `quotes` first when no live check ran and the landing needs
- * the reviewer's quote of what could not be checked live, which only a description the reviewer reads again can give.
- * `early` is what the head alone decides, read from its change before the loop recorded it, so the person can answer
- * while the reviewer and the check run.
- */
-export type LandPress = { kind: "stuck"; holds: Hold[] } | { kind: "lands"; waives: Hold[]; quotes: boolean };
 export function landPress(review: Review, early: readonly Hold[] | null = null): LandPress {
   const holds = holdsAt(review, { early });
   const stuck = holds.filter((h) => holdRule(h.code).holdsAgain && !holdRule(h.code).waivable);

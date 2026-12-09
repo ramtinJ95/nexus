@@ -1,5 +1,5 @@
-import type { Question } from "./questions.ts";
-import type { Attention } from "../contract/attention.ts";
+import type { Question } from "../contract/reviews.ts";
+import type { Attention, BootHold } from "../contract/attention.ts";
 
 export { needsPerson, type Attention } from "../contract/attention.ts";
 
@@ -21,12 +21,6 @@ export type Need =
  * starts and the room a pause in flight frees both end a hold sooner, and neither is worth a notice.
  */
 export const holdShownAfterMs = 60_000;
-
-/**
- * A boot or wake the planner holds: `why` goes on after "as ", `since` is when it first held it, and `lasting` says it
- * has held long enough to be the thread's attention, so a wait on it is not worth going on with.
- */
-export interface BootHold { why: string; since: number; lasting: boolean }
 
 /**
  * What a thread's attention is read from. `waiting` is a dialog its session waits on, `limited` its Claude session

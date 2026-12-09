@@ -6,10 +6,10 @@ import type { NodeName, Person, TailnetNodeId, ThreadId } from "../../foundation
 import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
 import type { QueuedRecord } from "../queue-store.ts";
 import type { Registry } from "../registry.ts";
-import type { Thread } from "../thread-store.ts";
-import type { ThreadStatus } from "../reconcile.ts";
+import type { Thread, ThreadStatus } from "../../contract/threads.ts";
 import { HttpError } from "../http-error.ts";
-import { answerRefusal, type AnswerRefusal, type Question } from "../questions.ts";
+import { answerRefusal, type AnswerRefusal } from "../questions.ts";
+import type { Question } from "../../contract/reviews.ts";
 import { bearerDigestMatches } from "../../protocol/deploy.ts";
 import { Refusal } from "../refusal.ts";
 import { noConversation } from "../thread-agent.ts";

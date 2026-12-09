@@ -7,12 +7,13 @@
 import { releaseOutcome, type ReleaseView } from "../protocol/deploy.ts";
 import { deployWaitMs } from "../contract/release.ts";
 import { isDraining } from "./drain.ts";
-import type { Hold } from "./holds.ts";
+import type { Hold } from "../contract/reserved.ts";
 import { landsOnItsOwn } from "./project.ts";
 import { releaseView } from "./releases.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
-import { landingVerb, type HoldCause, type Phase, type Review, type Round } from "./review-model.ts";
+import { landingVerb } from "./review-model.ts";
+import type { HoldCause, Phase, Review, Round } from "../contract/reviews.ts";
 
 type LandingRegistry = Pick<Registry, "releases" | "nodes" | "now" | "projects" | "reviews">;
 type Releasing = Extract<Phase, { kind: "deploying" | "rolling-back" }>;

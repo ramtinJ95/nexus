@@ -14,7 +14,7 @@ import type { ConversationId } from "./harness/host.ts";
 import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { singleFlight, type SingleFlight } from "../util/single-flight.ts";
-import type { EventKind } from "./events.ts";
+import type { EventKind } from "../contract/streams.ts";
 import { runningProbe } from "./locator.ts";
 import { logOnce } from "./log-once.ts";
 import { transcriptIn } from "./handoff.ts";

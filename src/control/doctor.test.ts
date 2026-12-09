@@ -7,9 +7,8 @@ import { testCapacity } from "../test-support/kit.ts";
 import { releasePins } from "../image/recipe.ts";
 import { doctorReport, type DoctorFacts } from "./doctor.ts";
 import { reviewerCaller, verifyCaller } from "./agent-protocol.ts";
-import type { Check, Status } from "./doctor-model.ts";
-import type { ImageFetch } from "./image-store.ts";
-import type { NodeSummary } from "./wire.ts";
+import type { Check, NodeSummary, Status } from "../contract/reports.ts";
+import type { ImageFetch } from "../contract/release.ts";
 import type { HarnessDefinition } from "../protocol/harnesses.ts";
 
 const now = Date.parse("2026-11-01T12:00:00Z");

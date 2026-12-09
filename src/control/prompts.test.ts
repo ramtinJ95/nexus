@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ThreadId } from "../foundation/ids.ts";
-import type { Finding, Review, Round, Verdict } from "./review-model.ts";
+import type { Finding, Review, Round, Verdict } from "../contract/reviews.ts";
 import { testReview } from "../test-support/registry-kit.ts";
 import { builderFindings, builderNotes, nextRound, quoteRequest, reminder, reviewerRequest } from "./prompts.ts";
 

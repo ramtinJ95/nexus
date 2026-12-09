@@ -3,7 +3,8 @@
  * the node's latest observation, and submits it. The caller owns where the record lives: the control
  * plane's loop saves it to the registry, and the slice test keeps it in memory.
  */
-import { envelope, failureMessage, noAttempts, planPylon, type DesiredPhase, type FailedAttempt, type PlanInput, type PlanStep } from "./reconcile.ts";
+import { envelope, failureMessage, noAttempts, planPylon, type FailedAttempt, type PlanInput, type PlanStep } from "./reconcile.ts";
+import type { DesiredPhase } from "../contract/threads.ts";
 import { checkpointId, type CheckpointId, type JobId, type NodeName, type ThreadId } from "../foundation/ids.ts";
 import type { InitialSession, Job, JobEnvelope, JobStatus } from "../protocol/jobs.ts";
 import type { NodeObservation } from "../protocol/observations.ts";

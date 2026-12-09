@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { claudeMoves, type ClaudeMove, type ClaudeWorkerState } from "./claude-worker.ts";
+import { claudeMoves, type ClaudeMove } from "./claude-worker.ts";
+import type { ClaudeWorkerState } from "../contract/threads.ts";
 import { addThread, claudeWorkerAt, seedRegistry, testNode, testRegistry } from "../test-support/registry-kit.ts";
 import type { Registry } from "./registry.ts";
 import type { ThreadId } from "../foundation/ids.ts";

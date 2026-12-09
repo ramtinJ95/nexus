@@ -8,7 +8,7 @@
  * transcript and its `/worker/events` stream. Only the transcript carries a kind, which `agentView` reads.
  */
 import type { ConversationView } from "@earendil-works/pi-durable";
-import type { WorkerConversation } from "./claude-transcript.ts";
+import type { WorkerConversation } from "../contract/worker-entry.ts";
 import type { PylonId } from "../foundation/ids.ts";
 import type { CommandResult } from "../protocol/commands.ts";
 import type { ProbeError } from "../protocol/http.ts";
@@ -26,8 +26,7 @@ import { harnessField } from "./claude-launch.ts";
 import { waitsForSeed } from "./handoff.ts";
 import type { Planning } from "./planning.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
-import type { Sent, ThreadDetail } from "./wire.ts";
+import type { Sent, Thread, ThreadDetail } from "../contract/threads.ts";
 
 type ThreadAgentRegistry = Pick<Registry, "threads" | "nodes">;
 

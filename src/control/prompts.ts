@@ -10,8 +10,9 @@ import type { PrSnapshot } from "./github.ts";
 import { reservedCases, reservedFor, reservedNames, type ReservedCase } from "../contract/reserved.ts";
 import {
   answersSchema, blocks, findingsOf, gateFailure, quoteSchema, reviewersFindings, roundsSpent, secondFindings, secondId, verdictSchema,
-  type Answer, type Finding, type Review, type Round, type Seat,
+  type Seat,
 } from "./review-model.ts";
+import type { Answer, Finding, Review, Round } from "../contract/reviews.ts";
 
 /**
  * A fenced block an agent ends its reply with, whose JSON `schema` parses and `example` shows the agent with its token.

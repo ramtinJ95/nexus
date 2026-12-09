@@ -1,4 +1,5 @@
-import { Refusal, type RefusalCode, type RefusalKind } from "./refusal.ts";
+import { Refusal, type RefusalKind } from "./refusal.ts";
+import type { RefusalCode, RequestIdConflict } from "../contract/threads.ts";
 
 /** The HTTP status the API answers each kind of refusal with. */
 export const refusalStatus = {
@@ -11,8 +12,8 @@ const kindOf = Object.fromEntries(Object.entries(refusalStatus).map(([kind, stat
 /** A refusal named by the HTTP status of its kind, as control-plane code not yet moved to refusal kinds throws it. */
 export class HttpError extends Refusal {
   readonly status: RefusalStatus;
-  constructor(status: RefusalStatus, message: string, code?: RefusalCode) {
-    super(kindOf[status], message, code);
+  constructor(status: RefusalStatus, message: string, code?: RefusalCode, conflict?: RequestIdConflict) {
+    super(kindOf[status], message, code ?? null, conflict ?? null);
     this.status = status;
   }
 }

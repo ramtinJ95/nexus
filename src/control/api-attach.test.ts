@@ -9,7 +9,7 @@ import type { AttachTiming } from "./attach.ts";
 import type { Thread } from "./thread-store.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { encodeMessage } from "../contract/attach.ts";
-import { terminalSize } from "../guest-terminal.ts";
+import { terminalSize } from "../contract/attach.ts";
 import { defaultBootedAt, runningPylon, testObservation, until } from "../test-support/kit.ts";
 import type { TailnetNodeId } from "../foundation/ids.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";

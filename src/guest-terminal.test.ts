@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { openTerminal, terminalSize, type Terminal } from "./guest-terminal.ts";
+import { openTerminal, type Terminal } from "./guest-terminal.ts";
+import { terminalPattern as contractTerminalPattern, terminalSize } from "./contract/attach.ts";
+import { terminalPattern as guestTerminalPattern } from "./guest-contract.ts";
 import { localPipes } from "./backends/fake-guest.ts";
 import { attachScript } from "./guest-contract.ts";
 
@@ -37,6 +39,11 @@ test("a size outside 1 to 9999 on either side, or not whole, is refused", () => 
     assert.throws(() => terminalSize(cols, rows), /must be a whole number from 1 to 9999/);
   }
   assert.deepEqual(terminalSize(9999, 1), { cols: 9999, rows: 1 });
+});
+
+test("terminalPattern in src/contract/attach.ts matches src/guest-contract.ts", () => {
+  assert.equal(contractTerminalPattern.source, guestTerminalPattern.source);
+  assert.equal(contractTerminalPattern.flags, guestTerminalPattern.flags);
 });
 
 test("the program starts at the opening size, with TERM set, and its exit code passes through", async () => {

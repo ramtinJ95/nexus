@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { version } from "../version.ts";
-import type { DoctorReport } from "../control/doctor-model.ts";
+import type { DoctorReport } from "../contract/reports.ts";
 
 const cli = fileURLToPath(new URL("./nexus.ts", import.meta.url));
 

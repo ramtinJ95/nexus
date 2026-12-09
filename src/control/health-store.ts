@@ -1,7 +1,8 @@
 /** The table keeps the name `doctor_reports` from when it held daily reports. */
 import { json, type Db, type Holding } from "./db.ts";
 import type { AppendEvent } from "./thread-store.ts";
-import { checkKey, statuses, type HealthChange, type Status } from "./doctor-model.ts";
+import { checkKey } from "./doctor-model.ts";
+import { statuses, type HealthChange, type Status } from "../contract/reports.ts";
 
 export type NewHealthChange = Omit<HealthChange, "id" | "seenAt">;
 

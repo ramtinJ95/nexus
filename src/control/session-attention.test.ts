@@ -1,8 +1,7 @@
 import { test, type TestContext } from "node:test";
 import { claudeWorkerAt } from "../test-support/registry-kit.ts";
 import assert from "node:assert/strict";
-import type { Thread } from "./thread-store.ts";
-import type { ThreadRow } from "./wire.ts";
+import type { Thread, ThreadRow } from "../contract/threads.ts";
 import type { ImageId, NodeName, TailnetNodeId } from "../foundation/ids.ts";
 import { testImage } from "../test-support/kit.ts";
 import { testApi } from "../test-support/api-kit.ts";

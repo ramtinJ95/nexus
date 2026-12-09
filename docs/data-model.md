@@ -9,18 +9,18 @@ The control plane writes every record. Probes send facts in observations, and th
 | Record | Table | Type | Comes from |
 |---|---|---|---|
 | Node | `nodes` | [`NodeRecord`](../src/control/node-store.ts) | You add a node. Capacity and `state` come from its probe's observations |
-| Project | `projects` | [`Project`](../src/control/project.ts) | You |
-| Image | `images` | [`RecordedImage`](../src/control/image-store.ts) | `nexus image build`: the manifest the build node's probe wrote, and the control plane release whose recipe it built. `release` is null for an image recorded by hand |
+| Project | `projects` | [`Project`](../src/contract/projects.ts) | You |
+| Image | `images` | [`RecordedImage`](../src/contract/release.ts) | `nexus image build`: the manifest the build node's probe wrote, and the control plane release whose recipe it built. `release` is null for an image recorded by hand |
 | Template | `templates` | [`TemplateRecord`](../src/control/templates.ts) | Thread starts, which record a build, and the results of its `build-template` job |
-| Thread | `threads` | [`Thread`](../src/control/thread-store.ts) | You, and the harness. [Retention](#retention) deletes an archived thread idle for 7 days and purges a deleted one 7 days later |
+| Thread | `threads` | [`Thread`](../src/contract/threads.ts) | You, and the harness. [Retention](#retention) deletes an archived thread idle for 7 days and purges a deleted one 7 days later |
 | Queued thread | `queued_threads` | [`QueuedThread`](../src/contract/threads.ts) | `nexus start --after`, until the thread starts. [Queued thread records](#queued-thread-records) describes it |
 | Claude transcript | `worker_transcripts` and `worker_entries` |  | Reads of the Claude worker's transcript in the pylon |
 | Pylon | `pylons` | [`StoredPylon`](../src/control/thread-store.ts) | Thread start |
-| Session | `sessions` | [`Session`](../src/control/thread-store.ts) | Observations. Terminals opened by hand, such as in herdr-app, are adopted. A paused pylon's sessions keep their records |
-| Preview | `previews` | [`Preview`](../src/control/thread-store.ts) | The control plane allocates the port, never one its node's probe still routes. Observations list it once its node has published it and warmed its URL |
-| Output | `outputs` | [`Output`](../src/control/thread-store.ts) | Observations, including outputs the agent declares with `nexus output add` |
-| NexusEvent | `events` | [`NexusEvent`](../src/control/events.ts) | Accepted pylon lifecycle reports and control-plane changes |
-| Question | `questions` | [`Question`](../src/control/questions.ts) | A failure judgment that leaves its failure to the person, one item a planning thread proposed, a Claude worker's AskUserQuestion call while its dialog waits, or the holds at a review's head that the person may waive, and the person's answer. [Question records](#question-records) describes it |
+| Session | `sessions` | [`Session`](../src/contract/threads.ts) | Observations. Terminals opened by hand, such as in herdr-app, are adopted. A paused pylon's sessions keep their records |
+| Preview | `previews` | [`Preview`](../src/contract/pylon.ts) | The control plane allocates the port, never one its node's probe still routes. Observations list it once its node has published it and warmed its URL |
+| Output | `outputs` | [`Output`](../src/contract/threads.ts) | Observations, including outputs the agent declares with `nexus output add` |
+| NexusEvent | `events` | [`NexusEvent`](../src/contract/streams.ts) | Accepted pylon lifecycle reports and control-plane changes |
+| Question | `questions` | [`Question`](../src/contract/reviews.ts) | A failure judgment that leaves its failure to the person, one item a planning thread proposed, a Claude worker's AskUserQuestion call while its dialog waits, or the holds at a review's head that the person may waive, and the person's answer. [Question records](#question-records) describes it |
 | Cleanup delete | `cleanup_deletes` |  | The cleanup, one row per template, image or release a node's probe or deployer deleted. [Cleanup deletes](#cleanup-deletes) describes it |
 | Judgment | `judgments` | [`Judgment`](../src/control/judgment-store.ts) | The judgment pass, for a builder's failed pylon. [Judgment records](#judgment-records) describes it |
 | Aborted conversation | `aborted_conversations` |  | The harness, once it aborts a deleted thread's conversation at a delete or at open. Open aborts only the deleted threads' conversations without one, which a delete that crashed partway left running. A purge removes it with its thread |

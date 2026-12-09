@@ -6,6 +6,8 @@ import { imageRoutes, releaseRoutes } from "./release.ts";
 import { doctorRoutes, nodeRoutes, usageRoutes } from "./reports.ts";
 import { itemRoutes, projectRoutes } from "./projects.ts";
 import { questionRoutes, reviewRoutes } from "./reviews.ts";
+import { systemRoutes } from "./system.ts";
+import { execPath, execRoute } from "./attach.ts";
 
 /** Each route's method and RegExp as the route modules declared them before the contract. */
 const before: readonly (readonly [string, RegExp, ApiRoute, readonly string[]])[] = [
@@ -47,11 +49,13 @@ const before: readonly (readonly [string, RegExp, ApiRoute, readonly string[]])[
   ["POST", /^\/v1\/threads\/([^/]+)\/land$/, reviewRoutes.land, ["thread"]],
   ["GET", /^\/v1\/questions\/([^/]+)$/, questionRoutes.show, ["question"]],
   ["POST", /^\/v1\/questions\/([^/]+)\/answer$/, questionRoutes.answer, ["question"]],
+  ["GET", /^\/v1\/health$/, systemRoutes.health, []],
+  ["GET", /^\/v1\/whoami$/, systemRoutes.whoami, []],
 ];
 
-const families = [releaseRoutes, imageRoutes, nodeRoutes, usageRoutes, doctorRoutes, projectRoutes, itemRoutes, reviewRoutes, questionRoutes];
+const families = [releaseRoutes, imageRoutes, nodeRoutes, usageRoutes, doctorRoutes, projectRoutes, itemRoutes, reviewRoutes, questionRoutes, systemRoutes];
 const roots = ["release", "deployer/release", "deployer/report", "deployer/releases", "deployer/drain", "deployer", "images", "images/current", "images/build", "images/rollout",
-  "images/rollback", "images/x/build", "nodes", "usage", "usage/backfill", "usage/backfill/x", "doctor", "checks", "checks/changes", "checks/seen", "projects", "items"];
+  "images/rollback", "images/x/build", "nodes", "usage", "usage/backfill", "usage/backfill/x", "doctor", "checks", "checks/changes", "checks/seen", "projects", "items", "health", "whoami"];
 const segments = ["n-1", "a%2Fb", "", "x:y"];
 const tails = ["", "/health", "/metrics", "/metrics/x", "/cancel", "/approve", "/review", "/review/cancel", "/land", "/answer", "/answer/x"];
 const corpus = [...roots.flatMap((root) => [`/v1/${root}`, `/v1/${root}/`, `/v2/${root}`]),
@@ -85,4 +89,9 @@ test("each query is the one the CLI and the dashboard built by hand", () => {
   }
   assert.deepEqual(itemRoutes.list.query!.decode(new URLSearchParams("cancelled=true")), {});
   assert.equal(callOf(questionRoutes.answer, { question: "q/1", body: { option: "Land" } }).path, "/v1/questions/q%2F1/answer");
+  assert.equal(callOf(systemRoutes.health, {}).path, "/v1/health");
+  assert.equal(callOf(systemRoutes.whoami, {}).path, "/v1/whoami");
+  assert.equal(execPath("th 1/x", "echo a&b=c"), "/v1/threads/th%201%2Fx/exec?line=echo%20a%26b%3Dc");
+  assert.equal(execRoute.exec("/v1/threads/th-1/exec")?.[1], "th-1");
+  assert.equal(execRoute.exec("/v1/threads/th-1/exec/extra"), null);
 });

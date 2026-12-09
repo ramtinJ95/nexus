@@ -3,10 +3,8 @@
  * describes. It imports nothing at run time.
  */
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import type { WorkerEntry } from "../control/claude-transcript.ts";
-import type { ActualState } from "../control/reconcile.ts";
-import type { Thread } from "../control/thread-store.ts";
-import type { ThreadDetail } from "../control/wire.ts";
+import type { WorkerEntry } from "./worker-entry.ts";
+import type { ActualState, Thread, ThreadDetail } from "./threads.ts";
 
 /** What watch reports of a thread, as one event whenever any of it changes. */
 export interface ThreadStateEvent {

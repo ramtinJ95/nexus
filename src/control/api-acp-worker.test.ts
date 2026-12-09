@@ -5,7 +5,7 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeHook, claudeProjects, workersDir } from "../../images/pylon/nexus-contract.ts";
-import type { WorkerConversation } from "./claude-transcript.ts";
+import type { WorkerConversation } from "../contract/worker-entry.ts";
 import type { Thread } from "./thread-store.ts";
 import type { WorkerEntry } from "../contract/worker-entry.ts";
 import type { CommandResult } from "../protocol/commands.ts";
@@ -17,7 +17,7 @@ import { callerOfAnswer, node, observeRunning, seedApi, sent, sharedProject, tes
 import { peopleOf } from "./people.ts";
 import { tailnet } from "../test-support/people.ts";
 import type { Person, ThreadId } from "../foundation/ids.ts";
-import type { PipelineItem } from "./pipeline.ts";
+import type { PipelineItem } from "../contract/projects.ts";
 
 const fakeAgent = fileURLToPath(new URL("../test-support/fake-acp-agent.mjs", import.meta.url));
 /** The fake agent as control.json defines it, parsed as the control plane parses control.json. */
@@ -60,7 +60,8 @@ test("a start that names an ACP agent makes that agent's worker on its default m
     [{ agent: "Fake ACP", message: "x" }, /expected a harness ID/],
     [{ agent: "fake-acp", message: "fix\tit" }, /^fake-acp's first prompt, with project acme's standing rules if it has any, cannot be sent: the message holds a tab/],
     [{ agent: "fake-acp", message: "x".repeat(16_385) }, /expected string to have <=16384 characters\n  → at message$/],
-    [{ agent: "claude-code", message: "fix\0it" }, /a Claude prompt cannot hold a NUL character, which no command-line argument can\n  → at message$/],
+    [{ agent: "claude-code", message: "fix\0it" }, /a worker prompt cannot hold a NUL character, which no command-line argument can\n  → at message$/],
+    [{ agent: "fake-acp", message: "fix\0it" }, /a worker prompt cannot hold a NUL character, which no command-line argument can\n  → at message$/],
   ];
   const threads = s.registry.threads.threads().length;
   for (const [body, why] of refusals) {
@@ -212,6 +213,7 @@ test("an ACP worker's conversation is its log, read from the running pylon, kept
   ];
   await writeFile(s.log, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
   const first = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation;
+  assert.equal(first.harness, "fake-acp");
   assert.deepEqual(first.entries, entries);
   assert.equal(first.session, session);
 

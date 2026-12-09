@@ -26,18 +26,10 @@ import { jobOutcome, submitJob } from "./tick.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import type { NodeRecord } from "./node-store.ts";
-import { maxImageFetches, type ImageFetch, type ImageOperation, type ImageStep, type Outcome, type RecordedImage } from "./image-store.ts";
+import { maxImageFetches } from "./image-store.ts";
+import type { ImageEntry, ImageFetch, ImageOperation, ImageStep, ImagesView, Outcome } from "../contract/release.ts";
 
 type ImageRolloutRegistry = Pick<Registry, "images" | "nodes" | "now">;
-
-/** A recorded image, and the registry nodes whose last observation lists it, online or not. */
-export type ImageEntry = RecordedImage & { nodes: NodeName[] };
-/**
- * `previous` is the image current before the last rollout, which rollback makes current again. `images` are newest
- * build first, and `operation` is the running operation, or the last one. `fetches` are the copies of the current image
- * the control plane sends outside a rollout, one per online node that lacks it.
- */
-export interface ImagesView { current: ImageId | null; previous: ImageId | null; images: ImageEntry[]; operation: ImageOperation | null; fetches: ImageFetch[] }
 
 export function imagesView(registry: ImageRolloutRegistry): ImagesView {
   const nodes = registry.nodes.nodes();

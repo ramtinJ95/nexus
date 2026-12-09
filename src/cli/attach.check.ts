@@ -34,7 +34,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { Thread, ThreadDetail } from "../contract/threads.ts";
 import type { OpenedSession } from "../contract/pylon.ts";
-import { openTerminal, terminalSize, type Terminal, type TerminalSize } from "../guest-terminal.ts";
+import { openTerminal, type Terminal } from "../guest-terminal.ts";
+import { terminalSize, type TerminalSize } from "../contract/attach.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { shellQuote } from "../foundation/shell.ts";
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { NexusEvent } from "./events.ts";
+import type { NexusEvent } from "../contract/streams.ts";
 import { openDb } from "./db.ts";
 import { testRegistry } from "../test-support/registry-kit.ts";
 import { until } from "../test-support/kit.ts";

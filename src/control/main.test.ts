@@ -61,7 +61,7 @@ test("a shared install's config refuses a reviewer seat other than a Claude work
   const { callers: _, deployers: __, ...shared } = { ...JSON.parse(example), people: { "alice@example.com": "admin" } };
   const roles = { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } };
   assert.deepEqual(parseConfig(JSON.stringify({ ...shared, roles })).roles, roles);
-  for (const reviewer of [{ agent: "nexus" }, { rule: "other-family" }]) {
+  for (const reviewer of [{ agent: "nexus" }, { agent: "pi", model: "openai/gpt-6.1-sol" }, { rule: "other-family" }]) {
     assert.throws(() => parseConfig(JSON.stringify({ ...shared, roles: { reviewer } })), /a shared install's Nexus agent runs no person's work, so roles.reviewer must be a claude-code seat/, JSON.stringify(reviewer));
   }
 });

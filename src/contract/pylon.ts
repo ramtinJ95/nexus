@@ -1,7 +1,26 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
-import type { Preview } from "../control/thread-store.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import { pylonWaitMs, queryOf, route, type FileBytes, type QueryCodec } from "./route.ts";
+
+/**
+ * `url` is what the data model calls a preview's URL, on its node's tailnet name. `failed` says why the preview
+ * cannot answer while its node's last observation reports its service failed or its port without a route into the
+ * pylon, and null otherwise. `ready` is true once the node publishes the URL, unless the running pylon's last read
+ * reports the service starting, stopped or failed, or its port unrouted, whose URL answers 502 or 404 though the node
+ * may publish it. A service the read does not list, such as a port linked since, is ready once published. `service` is
+ * a declared or ad hoc service, or `port-<port>` for a linked port. `httpsPort` is the https port on the pylon's node,
+ * fixed for the thread's life, and `url` is `https://<node's MagicDNS name>:<httpsPort>/`, which a client uses as it is.
+ */
+export interface Preview { pylon: PylonId; service: string; httpsPort: number; ready: boolean; failed: string | null; url: string }
+
+/**
+ * The probe takes a stream's argv in its request's URL, which Node caps with the request's headers at 16 KiB. This
+ * leaves room for the rest of the request.
+ */
+const maxPathsBytes = 8192;
+/** Whether the paths of one read, such as a diff's, fit in its request. The API checks with this too. */
+export const pathsFit = (paths: readonly string[]): boolean => encodeURIComponent(JSON.stringify(paths)).length <= maxPathsBytes;
 
 /**
  * What the Changes view and the diff are read against: `start` is what the pylon booted at, which its first boot

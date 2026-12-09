@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { callerOfAnswer, sharedProject, testApi, twoPeople, seedApi } from "../../test-support/api-kit.ts";
 import { tailnet } from "../../test-support/people.ts";
 import type { ThreadId } from "../../foundation/ids.ts";
-import type { Question } from "../questions.ts";
+import type { Question } from "../../contract/reviews.ts";
 import type { ReviewLoop } from "../review.ts";
 import { Refusal } from "../refusal.ts";
 

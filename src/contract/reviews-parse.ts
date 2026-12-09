@@ -1,7 +1,9 @@
 /** These schemas need zod, so they stay out of reviews.ts, which a browser can bundle. */
 import { z } from "zod";
-import { maxRounds } from "../control/review-model.ts";
 import { commitSchema } from "./release-parse.ts";
+
+/** The most rounds a review runs, and how many it runs unless asked for fewer. */
+export const maxRounds = 5;
 
 export const reviewSchema = z.strictObject({
   pr: z.int().positive().optional(),

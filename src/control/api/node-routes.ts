@@ -1,7 +1,8 @@
 import type { NodeHealth } from "../../protocol/client.ts";
 import type { NodeName, ProjectId } from "../../foundation/ids.ts";
 import { HttpError } from "../http-error.ts";
-import { foldPylons, seriesLabel, type MetricSeries, type NodeMetrics, type Series } from "../node-metrics.ts";
+import { foldPylons, seriesLabel } from "../node-metrics.ts";
+import type { MetricSeries, NodeMetrics, Series } from "../../contract/reports.ts";
 import { nodeSummary, placementReport } from "../placement.ts";
 import { placementNeed } from "../threads.ts";
 import { noReach } from "../project.ts";

@@ -22,50 +22,11 @@ import type {
 import { nodeGrants, requiredArtifacts, type BootInputs, type LiveSpec, type PylonSource } from "../protocol/spawn.ts";
 import { harnessNamed, type HarnessId } from "../protocol/harnesses.ts";
 import { startedByNexus } from "./agent-protocol.ts";
+import type { ActivityFacts, ActualState, ArchiveFacts, DesiredPhase, ThreadStatus } from "../contract/threads.ts";
 
-export type ThreadStatus = "active" | "idle" | "archived" | "deleted";
 export const openStatuses = ["active", "idle"] as const satisfies readonly ThreadStatus[];
 /** A thread that does not exist is not open. */
 export const isOpenStatus = (status: ThreadStatus | undefined): status is (typeof openStatuses)[number] => status === "active" || status === "idle";
-/** `reading` runs an archived thread's pylon for the usage backfill without bringing its sessions back. */
-export type DesiredPhase = "running" | "reading" | "paused" | "deleted";
-
-export interface ActivityFacts {
-  status: ThreadStatus;
-  sessionTurnRunning?: boolean;
-  sessionActiveUntil?: number;
-  /** A feature expects to message the thread's agent before this, such as a review whose reviewer is reading its pull request. */
-  awaitedUntil?: number;
-  agentTurnRunning: boolean; // the pi-durable turn for this thread, known locally
-  lastAgentActivityAt: number; // pi-durable turns, Claude hooks and other observed sessions in `working`
-  lastHumanActivityAt: number; // messages, attached terminals, preview hits, dashboard opens
-  /**
-   * Its pylon was made and has never booted, as a start that waits for room or for its owner's cap. Its thread wants it
-   * until it boots, however long that takes with no one active, and the idle rules apply once it has.
-   */
-  awaitingFirstBoot?: boolean;
-}
-
-/**
- * An archived thread's disk, as its archive row, the newest backup and the usage module say: whether its usage is read
- * now, and how far it was read, which the disk's delete waits on.
- */
-export interface ArchiveFacts {
-  /** When the thread was archived, present only while it is. */
-  archivedAt?: number;
-  /** The usage backfill, or the settle of this archive, reads this archived thread's pylon now. */
-  readingUsage?: boolean;
-  /** When this archive's settle read every transcript on its pylon to the end, in a wake for reading after its pause. */
-  usageSettledAt?: number;
-  /** This archive's last settle that failed, why, and how many failed in a row. Present only while it is unsettled. */
-  settleFailure?: { reason: string; at: number; count: number };
-  /** When the newest backup the control plane has seen verify began, for an archived thread, whose disk waits on one. */
-  backedUpAt?: number;
-  /** Why this archive's next settle waits, such as no room on its node, while it is unsettled and waits. */
-  settleWaiting?: string;
-  /** Why this archive's usage cannot be read, as of a failed pylon, so its disk goes at the end of its hold with it unread. */
-  usageUnread?: string;
-}
 
 /** What decides when an archived thread's disk goes: its status, its archive, and who started it, which sets its hold. */
 export type DiskFacts = Pick<ActivityFacts, "status"> & ArchiveFacts & { startedBy: string };
@@ -342,12 +303,6 @@ export function planPylon(input: PlanInput, now: number): PlanStep {
   }
   throw new Error("unreachable: the last plan rule always returns a step");
 }
-
-/**
- * `absent` means only that the node does not have the pylon: not created yet, deleted, or lost. Nothing
- * records a deletion, so the thread's status, not this state, says whether the pylon is gone for good.
- */
-export type ActualState = "spawning" | "running" | "pausing" | "paused" | "deleting" | "absent" | "failed" | "unknown";
 
 const inFlightState: Partial<Record<Job["kind"], ActualState>> = { spawn: "spawning", pause: "pausing", delete: "deleting" };
 const observedState: { readonly [P in PylonObservation["phase"] | "absent"]: ActualState } = {

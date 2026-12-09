@@ -17,7 +17,6 @@
 import { z } from "zod";
 import { judgmentPrefix, latest, mint, roleOf } from "./agent-protocol.ts";
 import type { ConversationId, HarnessHost } from "./harness/host.ts";
-import type { ThreadSetup } from "./templates.ts";
 import { liveHashOf } from "../protocol/spawn.ts";
 import type { BundleId, NodeName, Person, ThreadId } from "../foundation/ids.ts";
 import type { BundleDelivery } from "./setups.ts";
@@ -29,35 +28,14 @@ import { pylonLive, seatOf } from "./live.ts";
 import { logOnce } from "./log-once.ts";
 import { observedPylon } from "./observed.ts";
 import { refusals, weighNodes } from "./placement.ts";
-import type { Weighed } from "./placement-model.ts";
 import { gib } from "../util/gib.ts";
 import type { StoredPylon, Thread } from "./thread-store.ts";
 import type { Registry } from "./registry.ts";
-import { answers, type Judgment, type Outcome, type Phase, type Verdict } from "./judgment-store.ts";
+import type { Judgment } from "./judgment-store.ts";
+import { answers, type JudgmentView, type Outcome, type Phase, type Verdict } from "../contract/judgment.ts";
+import type { ThreadSetup, Weighed } from "../contract/threads.ts";
 
 type JudgmentRegistry = Pick<Registry, "threads" | "questions" | "judgments" | "nodeMetrics" | "nodes" | "now" | "projects" | "usage" | "placement">;
-
-/** A judgment as `nexus show` and the thread page show it. */
-export interface JudgmentView {
-  /** The failure's thread.failed event ID. */
-  failure: number;
-  /** Where the pylon failed. */
-  node: NodeName;
-  failed: string;
-  /** Unix milliseconds. */
-  startedAt: number;
-  phase: Phase["kind"];
-  /** Null while it judges. */
-  verdict: Verdict | null;
-  /** What Nexus did, once done, such as "retried the pylon on node-a". */
-  outcome: string | null;
-  /** The question the person answers, `judgment:<failure>`, while it is asked. */
-  question: string | null;
-  /** What the judgment was asked, null when the control plane decided without one. */
-  brief: string | null;
-  /** The judgment's reply, at most its last 8,000 characters. */
-  reply: string | null;
-}
 
 /** How many times Nexus retries one thread's pylon on its own. Every later failure goes to the person. */
 const maxRetries = 2;

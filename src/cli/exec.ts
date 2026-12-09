@@ -5,6 +5,7 @@
  */
 import type { Readable, Writable } from "node:stream";
 import type { WebSocket } from "ws";
+import { execPath } from "../contract/attach.ts";
 import { CliError } from "./transport.ts";
 
 const maxSendingBytes = 1 << 20;
@@ -59,6 +60,6 @@ export async function pipe(ws: WebSocket, what: string, input: Readable, output:
 }
 
 export async function execLine(connect: (path: string) => Promise<WebSocket>, thread: string, line: string): Promise<number> {
-  const ws = await connect(`/v1/threads/${encodeURIComponent(thread)}/exec?line=${encodeURIComponent(line)}`);
+  const ws = await connect(execPath(thread, line));
   return await pipe(ws, `the exec on ${thread}`, process.stdin, process.stdout);
 }

@@ -13,7 +13,7 @@ import { seedRegistry, testPylon, testProject, testRegistry, testReview, testThr
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { migrations } from "./schema.ts";
 import type { QueuedRecord } from "./queue-store.ts";
-import type { PullRequest } from "./github.ts";
+import type { PullRequest } from "../contract/threads.ts";
 import type { PylonRecord } from "./tick.ts";
 import { trackActivity } from "./harness/activity.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -24,7 +24,7 @@ import type { TemplateRecord } from "./templates.ts";
 import { parseRecord, transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import { maxEntries } from "../contract/streams.ts";
 import { runningPylon, stoppedPylon, tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
-import type { WaitingAsk } from "./questions.ts";
+import type { WaitingAsk } from "../contract/reviews.ts";
 import { desiredPhase, idlePolicy } from "./reconcile.ts";
 import { promptFile, promptPointer } from "../protocol/commands.ts";
 import { claudeLaunchesDir } from "../../images/pylon/nexus-contract.ts";

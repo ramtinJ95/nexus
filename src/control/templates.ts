@@ -1,6 +1,7 @@
 import type { Checkout } from "../protocol/spawn.ts";
 import { canonicalSha256 } from "../foundation/canonical-sha256.ts";
-import { effectiveAllowedHosts, type Project, type RemoteProject } from "./project.ts";
+import { effectiveAllowedHosts, type RemoteProject } from "./project.ts";
+import type { Project } from "../contract/projects.ts";
 import { githubTokenGrant, type SecretGrant } from "../protocol/secret-grants.ts";
 import type { JobEnvelope } from "../protocol/jobs.ts";
 import { isImageId, isTemplateId, type ArtifactId, type ImageId, type NodeName, type PortableArtifactId, type ProjectId, type TemplateId } from "../foundation/ids.ts";
@@ -97,11 +98,6 @@ export type TemplateChoice =
   | { kind: "build"; template: TemplateId; on: NodeName; inputs: TemplateBuildInputs; githubApp?: true }
   | { kind: "wait"; template: TemplateId } // another thread's build of this key is running on the node
   | { kind: "fresh"; reason: string }; // the last build of this key on the node failed: boot the image and run setup inline
-
-/** How a thread's pylon got its setup, decided once when the thread starts. */
-export type ThreadSetup =
-  | { how: "template"; template: TemplateId; builtAt: number; commit: string } // commit: the full ID the pylon checks out over the template
-  | { how: "fresh"; reason: string; building?: TemplateId }; // building: the build this start asked for or found running, for the next thread
 
 /**
  * Only records on targetNode count, and a ready one only while `held`, the node's last reported artifacts, lists it:

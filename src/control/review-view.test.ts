@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reviewView } from "./review-view.ts";
 import { landPress } from "./policy.ts";
-import type { HoldsQuestion } from "./questions.ts";
+import type { HoldsQuestion } from "../contract/reviews.ts";
 import type { ThreadId } from "../foundation/ids.ts";
 import { testReview } from "../test-support/registry-kit.ts";
 

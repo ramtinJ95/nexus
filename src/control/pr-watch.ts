@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Inbox } from "./inbox.ts";
-import { githubRepo, type GitHub, type PrSnapshot, type PullRequest } from "./github.ts";
+import { githubRepo, type GitHub, type PrSnapshot } from "./github.ts";
 import type { Registry } from "./registry.ts";
-import type { StoredThread, Thread } from "./thread-store.ts";
+import type { PullRequest, StoredThread, Thread, WatchedPr } from "../contract/threads.ts";
 import type { ThreadId } from "../foundation/ids.ts";
-import { wasRead, type PrWatchState, type WatchedPr } from "./pr-watch-store.ts";
+import { wasRead, type PrWatchState } from "./pr-watch-store.ts";
 import { scopedFlight, serialQueue } from "../util/single-flight.ts";
 import { boundedMap } from "../util/bounded-map.ts";
 import { senders } from "./agent-protocol.ts";

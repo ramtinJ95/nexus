@@ -3,9 +3,10 @@
  * pre-npm-ci deploy scripts. Imports only Node builtins.
  */
 import { dirname, join } from "node:path";
+import type { PersonRole } from "../contract/own.ts";
 
-export const personRoles = ["admin", "engineer"] as const;
-export type PersonRole = (typeof personRoles)[number];
+export type { PersonRole };
+export const personRoles = ["admin", "engineer"] as const satisfies readonly PersonRole[];
 export const personLoginPattern = /^[^@\s]+@[^@\s]+$/;
 
 export const personFolders = { people: "people", setups: "setups" } as const;

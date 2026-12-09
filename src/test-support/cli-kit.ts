@@ -25,7 +25,7 @@ import type { GithubLogins } from "../control/login-flows.ts";
 import { startImageRollout } from "../control/image-rollout.ts";
 import { usageBackfill } from "../control/usage-backfill.ts";
 import { testApi } from "./api-kit.ts";
-import type { Project } from "../control/project.ts";
+import type { Project } from "../contract/projects.ts";
 import { processStream } from "../backends/process-stream.ts";
 import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import type { ServiceFact } from "../protocol/observations.ts";

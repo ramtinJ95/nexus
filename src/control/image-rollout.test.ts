@@ -5,7 +5,7 @@ import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { startImageRollout, type ImageRollout } from "./image-rollout.ts";
 import { Refusal } from "./refusal.ts";
-import type { ImageOperation } from "./image-store.ts";
+import type { ImageOperation } from "../contract/release.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { weighNodes } from "./placement.ts";
 import { backoffMs } from "./reconcile.ts";

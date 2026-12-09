@@ -3,11 +3,8 @@ import assert from "node:assert/strict";
 import { callOf } from "./route.ts";
 import { matchedParams, pathPattern } from "../util/route-path.ts";
 import { threadRoutes } from "./threads.ts";
-import { noContent, ok, on } from "../control/api/kit.ts";
-import { anyAllowed } from "../control/api/access.ts";
-import type { ShownThread, ThreadDetail } from "../control/wire.ts";
 import { startSchema } from "./threads-parse.ts";
-import { itemSchema } from "./projects-parse.ts";
+import { itemSchema, projectAddSchema, sharedSeatsWhy } from "./projects-parse.ts";
 
 /** Each route's method and RegExp as thread-routes.ts declared them before the contract. seen and unseen shared one. */
 const before = [
@@ -73,20 +70,11 @@ test("a call's path encodes its thread, and its query decodes on the server to w
   assert.deepEqual(threadRoutes.list.query!.decode(new URLSearchParams("deleted=true")), {});
 });
 
-test("a call of either of two routes takes what both take, and a handler answers its route's reply", () => {
+test("a call of either of two routes takes what both take", () => {
   const pick = (show: boolean) => show ? threadRoutes.show : threadRoutes.start;
   const either = pick(true);
   // @ts-expect-error show needs a thread
   assert.throws(() => callOf(either, { body: { project: "nexus", title: "t" } }), /needs thread/);
-  // @ts-expect-error show answers a thread's detail, not 204
-  on(threadRoutes.show, anyAllowed, () => noContent);
-  // @ts-expect-error show answers a thread's detail, which a 200 must carry
-  on(threadRoutes.show, anyAllowed, () => ({ status: 200 }));
-  // @ts-expect-error show answers the thread's token totals with its detail
-  on(threadRoutes.show, anyAllowed, () => ok({} as ThreadDetail));
-  on(threadRoutes.show, anyAllowed, () => ok({} as ShownThread));
-  // @ts-expect-error abort answers 204
-  on(threadRoutes.abort, { role: "person", action: "abort" }, () => ok({}));
 });
 
 test("a start or item without a title parses to the fields a caller that sent its brief's first line as the title gets, in the same order", () => {
@@ -114,4 +102,14 @@ test("a start or item keeps agent default with its message for the builder seat,
   }
   assert.deepEqual(startSchema.parse({ project: "p", agent: "default", message: "fix it", after: ["th-1"] }).agent, "default", "a queued start takes the builder seat too");
   assert.throws(() => startSchema.parse({ project: "p", agent: "default", message: "fix it", planning: true }), /agent starts that agent's worker, and planning a Nexus agent thread/);
+});
+
+test("worker prompt errors generalize beyond Claude Code while shared reviewer seats stay Claude-only", () => {
+  assert.throws(() => startSchema.parse({ project: "p", agent: "codex", message: "fix\0it" }), /a worker prompt cannot hold a NUL character/);
+  assert.throws(() => projectAddSchema.parse({ id: "p", repoUrl: null, standingRules: "bad\0rule" }), /which no worker prompt can/);
+  assert.equal(sharedSeatsWhy({ reviewer: { agent: "claude-code" } }), null);
+  assert.match(sharedSeatsWhy({ reviewer: { agent: "codex" } }) ?? "", /must be a claude-code seat or absent/);
+  assert.match(sharedSeatsWhy({ reviewer: { agent: "nexus" } }) ?? "", /must be a claude-code seat or absent/);
+  assert.match(sharedSeatsWhy({ reviewer: { rule: "other-family" } }) ?? "", /must be a claude-code seat or absent/);
+  assert.match(sharedSeatsWhy({ secondReviewer: { agent: "claude-code" } }) ?? "", /secondReviewer must be null or absent/);
 });

@@ -16,7 +16,8 @@
  * at each read until the hook reports none, once it reported some. The working reads alone do not ask otherwise.
  */
 import { claudeHook, maxAsksBytes, sessionKinds } from "../../images/pylon/nexus-contract.ts";
-import { readTranscript, transcriptDeadlineMs, transcriptStart, type WorkerConversation, type WorkerEntry, type TranscriptRead } from "./claude-transcript.ts";
+import { readTranscript, transcriptDeadlineMs, transcriptStart, type TranscriptRead } from "./claude-transcript.ts";
+import type { WorkerConversation, WorkerEntry } from "../contract/worker-entry.ts";
 import { readWorkerLog } from "./worker-log.ts";
 import { workerDriver } from "./claude-launch.ts";
 import { pipeOutput, type OpenPipe } from "../pipe.ts";
@@ -25,7 +26,8 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { githubRepo } from "./github.ts";
 import { runningProbe } from "./locator.ts";
 import { logOnce, type Log, type LogOnce } from "./log-once.ts";
-import { reportedAsks, type WaitingAsk } from "./questions.ts";
+import { reportedAsks } from "./questions.ts";
+import type { WaitingAsk } from "../contract/reviews.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import type { Watch } from "./conversation-view.ts";
@@ -92,14 +94,16 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
 
   function view(t: Thread): WorkerConversation {
     const now = registry.threads.thread(t.id) ?? t;
-    const session = registry.threads.claudeWorker(t.id)?.session ?? null;
+    const worker = registry.threads.claudeWorker(t.id);
+    const session = worker?.session ?? null;
+    const harness = worker?.harness ?? "claude-code";
     const stored = registry.threads.claudeTranscript(t.id);
     // A transcript of another session than the worker's is one its launch replaced, and the next read replaces it.
     const current = stored !== undefined && stored.session === session ? stored : undefined;
     const r = readers.get(t.id);
     const kept = r !== undefined && r.watchers.size > 0 ? r.kept : undefined;
     const value: WorkerConversation = {
-      kind: "worker", session,
+      kind: "worker", harness, session,
       entries: current === undefined ? [] : entriesOf(t.id, current.dropped, kept?.session === session ? kept : null), dropped: current?.dropped ?? 0, readAt: current?.readAt ?? null,
       working: now.sessionTurnRunning === true, usageLimit: now.usageLimit ?? null,
     };

@@ -19,10 +19,11 @@ import type { WebSocket } from "ws";
 import { encodeMessage, type AttachErrorKind, type AttachRequest, type ServerMessage } from "../contract/attach.ts";
 import { parseClientMessage } from "../contract/attach-parse.ts";
 import { apiPingMs } from "../contract/route.ts";
-import type { Terminal, TerminalSize } from "../guest-terminal.ts";
+import type { Terminal } from "../guest-terminal.ts";
+import type { TerminalSize } from "../contract/attach.ts";
 import type { StreamEnd } from "../protocol/streams.ts";
 import type { ProbeError } from "../protocol/http.ts";
-import type { ActualState } from "./reconcile.ts";
+import type { ActualState } from "../contract/threads.ts";
 
 export interface AttachError { kind: AttachErrorKind; message: string }
 

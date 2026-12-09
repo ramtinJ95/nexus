@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
-import type { NodeMetrics } from "./node-metrics.ts";
+import type { NodeMetrics } from "../contract/reports.ts";
 import { sampleOf } from "./node-metrics.ts";
 import { node, phone, testApi, withThread, deployment, admitStep } from "../test-support/api-kit.ts";
 

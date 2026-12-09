@@ -161,7 +161,7 @@ export function queuedText(q: QueuedThread): string {
     ...isOperatorOwned(q.owner) ? [] : [`owner: ${q.owner}`],
     `status: ${queuedState(q)}`,
     `node: ${q.node === "auto" ? "auto, the node with the most room once it starts" : q.node}`,
-    `worker: ${q.worker === "worker" ? `${workerNames("claude-code").short} worker, model ${q.model ?? "unknown"}` : "Nexus agent"}`,
+    `worker: ${q.worker === "worker" ? `${workerNames(q.harness ?? "claude-code").short} worker, model ${q.model ?? "unknown"}` : "Nexus agent"}`,
     `size: ${cpus} CPUs, ${memoryGiB} GiB memory, ${diskGiB} GiB disk`,
     ...q.branch === null ? [] : [`branch: ${q.branch}`],
     ...q.commit === null ? [] : [`commit: ${q.commit}`],

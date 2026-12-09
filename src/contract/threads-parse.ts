@@ -39,7 +39,7 @@ interface Brief {
 interface BriefRule { broken(b: Brief): boolean; message(name: (field: keyof Brief) => string, b: Brief): string }
 
 const workerRules: readonly BriefRule[] = [
-  { broken: (b) => b.model !== undefined && b.claude === undefined && b.agent === undefined, message: (name) => `${name("model")} requires ${name("claude")}` },
+  { broken: (b) => b.model !== undefined && b.claude === undefined && b.agent === undefined, message: (name) => `${name("model")} requires ${name("claude")} or ${name("agent")}` },
   { broken: (b) => b.message != null && b.claude !== undefined, message: (name) => `${name("message")} is for a Nexus agent thread. A Claude worker's first prompt is its ${name("claude")}` },
 ];
 const agentRule: BriefRule = { broken: (b) => b.agent !== undefined && (b.claude !== undefined || b.message == null), message: (name) => `${name("agent")} starts that agent's worker with ${name("message")} as its first prompt, so it takes ${name("message")} and no ${name("claude")}` };
@@ -90,7 +90,7 @@ export const briefSchema = <S extends z.ZodObject & z.ZodType<Brief>>(fields: S,
 
 export const startFields = z.strictObject({
   model: z.string().trim().min(1).max(200).optional(),
-  claude: z.string().trim().min(1).max(maxPromptChars).refine((prompt) => !prompt.includes("\0"), "a Claude prompt cannot hold a NUL character, which no command-line argument can").optional(),
+  claude: z.string().trim().min(1).max(maxPromptChars).refine((prompt) => !prompt.includes("\0"), "a worker prompt cannot hold a NUL character, which no command-line argument can").optional(),
   project: z.string().min(1),
   title: z.string().min(1).optional(),
   node: z.string().min(1).optional(),

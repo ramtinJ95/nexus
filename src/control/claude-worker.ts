@@ -13,8 +13,9 @@ import { errorStop, storedEntry, transcriptStart, type WorkerEntry, type Transcr
 import { githubRepo } from "./github.ts";
 import { maxEntries } from "../contract/streams.ts";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
-import type { EventKind } from "./events.ts";
+import type { EventKind } from "../contract/streams.ts";
 import type { Handoff } from "../contract/handoff.ts";
+import type { ClaudeResume, ClaudeSent, ClaudeStop, ClaudeWorkerState } from "../contract/threads.ts";
 
 /**
  * What a handoff's worker keeps of its start: where it came from, the git state its seed applies, the conversation if
@@ -24,8 +25,6 @@ import type { Handoff } from "../contract/handoff.ts";
  * Pi's session file from there, so the turns and model calls another machine made are not the thread's own.
  */
 export interface WorkerHandoff extends Handoff { session: string; seeded: TranscriptCursor | null }
-
-export type ClaudeWorkerState = "seeding" | "pending" | "starting" | "started" | "stalled" | "failed";
 
 /**
  * The states each state moves to. A handoff's worker is seeding until its pylon has applied the seed, and no launch
@@ -56,33 +55,6 @@ export type ClaudeMove = { to: "pending" } | { to: "starting"; session: string }
 export type ClaudeWorker = { harness: HarnessId; prompt: string; model: string | null; session: string | null; handoff?: WorkerHandoff } & (
   | { state: "seeding" | "pending" | "starting" | "started"; message?: undefined }
   | { state: "stalled" | "failed"; message: string });
-
-/** What stopped the worker's latest turn, when no turn of a session runs since. */
-export interface ClaudeStop {
-  /** Its session stopped on its usage limit. `resetsAt` is null when Claude Code did not say when the limit resets. */
-  usageLimit?: { stoppedAt: number; resetsAt: number | null };
-  /**
-   * Its session ended during it, or it ended on a model error that was not its usage limit. `at` is when, by the
-   * pylon's clock, and `reason` says which, with the error's text for a model error.
-   */
-  turnDied?: { at: number; cause: "session-ended" | "model-error"; reason: string };
-}
-
-/**
- * Nexus resuming a Claude worker whose turn died (resume.ts). `turn` is the `turnDied.at` of the turn it answers, and
- * `count` the resumes in a row that turn makes. `from` is when Nexus began to wait on that death, which its pylon's hold
- * counts from. A resume `waiting` goes at `due`, one `sending` is saved before it is first sent at `since`, and one
- * `resumed` went at `at`. A death the person wrote to the thread after is `answered`, as Nexus found at `at`, and gets
- * no resume. `since` and `at` start again while the thread's node is offline. A death Nexus does not resume waits on the person, which makes
- * the attention `died` while that death stands, and `why` says why in a line: the last resume in a row was used, the
- * death is over an hour old, a resume or the person's message started no turn, or the session took no resume.
- */
-export type ClaudeResume =
-  | { state: "waiting"; turn: number; count: number; from: number; due: number }
-  | { state: "sending"; turn: number; count: number; from: number; since: number }
-  | { state: "resumed" | "answered"; turn: number; count: number; from: number; at: number }
-  /** `review` marks a death left to the person only because the builder's review waits on them, which is judged again once the review moves on. */
-  | { state: "person"; turn: number; count: number; why: string; review?: true };
 
 /** A resume types a prompt, whose turn starts at once whatever the model does, so a resume that starts none in this long has a fault of its own. */
 export const resumeStartMs = 10 * 60_000;
@@ -118,7 +90,6 @@ type ClaudeMessage = { state: "sending" } | { state: "sent"; result: ClaudeSent 
 /** Who typed a message into a Claude worker: the person, a Nexus sender, or `unknown` for a send recorded before senders were. */
 type ClaudeMessageSender = Sender | "person" | "unknown";
 /** What a send to a Claude worker answers, and answers again for a resend of its request ID. */
-export interface ClaudeSent { session: string; outcome: "sent" | "queued"; resumed: boolean }
 
 const deleted = { deletedWithThread: true } as const;
 /** A worker whose latest turn neither ended nor died, as SQL over workers' columns. A stop of its pylon kills that turn. */

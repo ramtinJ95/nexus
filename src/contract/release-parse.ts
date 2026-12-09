@@ -1,8 +1,6 @@
 /** These schemas need zod, so they stay out of release.ts, which a browser can bundle. */
 import { z } from "zod";
-import { digestPattern, fullCommit, reportStates, type ReportBody, type Role } from "../protocol/deploy.ts";
-import type { ReleaseInventory } from "../deploy/release-cleanup.ts";
-import { releaseName } from "../node-base/node-layout.ts";
+import { digestPattern, fullCommit, releaseName, reportStates, type ReleaseInventory, type ReportBody, type Role } from "../protocol/deploy.ts";
 import { deleteOutcomeSchema } from "../protocol/cleanup.ts";
 import { pinsSchema } from "../protocol/images.ts";
 import { isImageId, type ImageId, type NodeName } from "../foundation/ids.ts";

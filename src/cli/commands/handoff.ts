@@ -103,7 +103,18 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
           ...v.model === undefined ? {} : { model: str(v, "model")! }, ...v.node === undefined ? {} : { node: str(v, "node")! },
         };
         const t = await request(api, routes.start, { body }).catch((err: unknown) => {
-          if (!(err instanceof CliError) || err.status !== 409 || !err.message.includes(requestId)) throw err;
+          if (!(err instanceof CliError) || err.status !== 409) throw err;
+          const conflict = err.conflict;
+          if (conflict !== null) {
+            const statusText = conflict.status === "purged" ? "purged from the registry" : conflict.status;
+            const was = conflict.threadId === null ? "a thread that is still starting"
+              : conflict.mismatch ? `thread ${conflict.threadId}` : `thread ${conflict.threadId}, which is ${statusText}`;
+            throw new CliError(err.kind, conflict.mismatch
+              ? `this checkout and conversation were handed off before, to ${was}, with another --message, --title, --model or --node. Give those as before to find that thread, or --new to hand off to another`
+              : `this checkout and conversation were handed off before, to ${was}, so nothing was started. --new hands them off to another thread`, err.status, err.code);
+          }
+          // Fallback for an older control plane that sends text only without structured conflict metadata.
+          if (!err.message.includes(requestId)) throw err;
           // The control plane's words name the request ID, which this command made and the person never saw.
           const earlier = /thread (th-[0-9a-f]+)(?:, which is ([a-z ]+),)?/.exec(err.message);
           const was = earlier === null ? "a thread that is still starting" : `thread ${earlier[1]}${earlier[2] === undefined ? "" : `, which is ${earlier[2]}`}`;

@@ -1,6 +1,6 @@
 /** What waits on the person: the inbox, which lists each thread's needs beside what else stops a thread or holds work. */
 import type { ThreadId } from "../foundation/ids.ts";
-import type { ItemPhase, PipelineItem } from "./pipeline.ts";
+import type { ItemPhase, PipelineItem } from "../contract/projects.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";

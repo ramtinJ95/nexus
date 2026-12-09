@@ -68,7 +68,7 @@ import { forgetLogins } from "../../../../src/deploy/setup.ts";
 import { personStore } from "../../../../src/node-base/people-layout.ts";
 import type { ImageManifest } from "../../../../src/protocol/images.ts";
 import { githubStandIn } from "./github-stand-in.ts";
-import type { Project } from "../../../../src/control/project.ts";
+import type { Project } from "../../../../src/contract/projects.ts";
 
 const exec = promisify(execFile);
 /** Aborted by SIGTERM or SIGINT. Killing the docker CLI cancels its build, so no image lands after `verify-nexus down`. */

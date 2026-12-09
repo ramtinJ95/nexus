@@ -5,6 +5,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
 export const fullCommit = /^[0-9a-f]{40}$/;
+/** A release is named by its content hash, as release.sh cuts it, or by the full commit the deployer installed. */
+export const releaseName = /^(?:[0-9a-f]{12}|[0-9a-f]{40})$/;
 export const digestPattern = /^[0-9a-f]{64}$/;
 export const tsNet = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/;
 
@@ -44,6 +46,20 @@ export function bearerDigestMatches(authorization: string | undefined, expectedD
 }
 
 export type Role = "control" | "probe";
+/** The links under /opt/nexus into releases/. */
+export type ReleaseLinkName = "current" | "control-current" | "deployer-current";
+export interface ReleaseFact { name: string; commit: string | null; bytes: number; installedAt: number }
+
+export interface ReleaseInventory {
+  releases: readonly ReleaseFact[];
+  /** The release each link names, or null where the link is absent or names no release. */
+  links: Readonly<Record<ReleaseLinkName, string | null>>;
+  /** The release each role's last install replaced, from its journal, while its link still names that install's target. */
+  replaced: Readonly<Record<Role, string | null>>;
+  /** Each release some process runs from, such as a pylon's controller, with the PID of one. */
+  running: Readonly<Record<string, number>>;
+}
+
 export interface DesiredRelease { commit: string; requestedBy: string; requestedAt: number }
 
 export const reportStates = ["pending", "waiting-for-control", "waiting-for-idle", "installing", "healthy", "rolled-back", "failed"] as const;

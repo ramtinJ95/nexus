@@ -6,7 +6,8 @@
 import { parseArgs } from "node:util";
 import { call, CliError, exitCodes, follow, upgrade, UsageError, type Endpoint } from "./transport.ts";
 import { version } from "../version.ts";
-import { globalOptions, noteTo, ridingRestarts, type Api, type Io, type Values, type Versions } from "./kit.ts";
+import { globalOptions, noteTo, request, ridingRestarts, type Api, type Io, type Values, type Versions } from "./kit.ts";
+import { systemRoutes } from "../contract/system.ts";
 import { threadOf } from "./refs.ts";
 import { outdated, settings, skewNote, versionsOf } from "./config.ts";
 import { groups, helpNamesOf, nearest, subcommandsOf, usage, usageOf } from "./help.ts";
@@ -122,7 +123,7 @@ async function runCommand(name: string, args: readonly string[], io: Io): Promis
   const raw: Api = ridingRestarts(async (method, path, body, idleMs, as) => call(await at(), method, path, body, idleMs, as), note, io.sleep);
   const read = () => target ??= (async () => {
     const endpoint = await at();
-    const versions = versionsOf(await raw("GET", "/v1/health"));
+    const versions = versionsOf(await request(raw, systemRoutes.health, {}));
     const old = outdated(endpoint.url, versions);
     if (old !== null && command.anyVersion !== true) throw old;
     const line = skewNote(endpoint.url, versions);

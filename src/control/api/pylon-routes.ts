@@ -1,4 +1,5 @@
-import type { PortRange, Preview, Thread } from "../thread-store.ts";
+import type { PortRange } from "../thread-store.ts";
+import type { Preview, Thread } from "../../contract/threads.ts";
 import { HttpError } from "../http-error.ts";
 import { checkoutLimiter, checkoutReader, contentType, maxFileBytes, type CheckoutReader } from "../../checkout-files.ts";
 import { linkedName } from "../../services-file.ts";

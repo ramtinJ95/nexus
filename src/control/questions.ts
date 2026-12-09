@@ -8,57 +8,13 @@
  */
 import { z } from "zod";
 import type { AskAnswer } from "../../images/pylon/nexus-contract.ts";
-import { textLimits, type WorkerEntry } from "./claude-transcript.ts";
-import type { TailnetNodeId, ThreadId } from "../foundation/ids.ts";
-import type { Hold } from "./holds.ts";
-import type { ReservedCase } from "../contract/reserved.ts";
+import { textLimits } from "./claude-transcript.ts";
+import type { WorkerEntry } from "../contract/worker-entry.ts";
+import type { ThreadId } from "../foundation/ids.ts";
+import type { AskedQuestion, Choice, ClaudeAsk, ClaudeQuestion, HoldsQuestion, Question, Unanswered, WaitingAsk } from "../contract/reviews.ts";
 
-interface Asked<K extends string> {
-  kind: K;
-  /** Chosen by the asker, so asking again with one ID asks nothing new. */
-  id: string;
-  text: string;
-  /**
-   * Two or more distinct values, one of which the answer names, or none for a Claude worker's ask, which is answered
-   * through `choices`. The dashboard's cards.ts gives each its label, so a label reworded answers the same.
-   */
-  options: readonly string[];
-  /** A deployer question needs the right `nexus deploy` takes, since its answer may deploy. */
-  answerer: "person" | "deployer";
-  askedAt: number;
-  /** An ask's answer holds a choice per asked question, and `option` sums them up in one line. */
-  answer: { option: string; by: TailnetNodeId; at: number; choices?: readonly Choice[] } | null;
-  /** Set once the question closed unanswered, as an archive closes an open failure question. It takes no answer after. */
-  withdrawn?: { by: "archive"; at: number };
-}
-
-/** The merge policy reserves only what a holds question asks about. An older CLI's `nexus show` reads `reserved` on every question. */
-interface Unreserved { reserved: null }
-
-/** An item a planning thread proposed, which an answer to accept adds to the pipeline. */
-export interface ProposalQuestion extends Asked<"proposal">, Unreserved { thread: ThreadId; proposal: Proposal }
-/** A Claude worker's AskUserQuestion call. */
-export interface ClaudeQuestion extends Asked<"ask">, Unreserved { thread: ThreadId; ask: ClaudeAsk }
-/** The holds at the head of the thread's review that answering Land waives, as a Land press there does. */
-export interface HoldsQuestion extends Asked<"holds"> {
-  thread: ThreadId;
-  holds: HeldQuestion;
-  /** The merge policy's reserved case the holds are, or null for holds it does not reserve. */
-  reserved: ReservedCase | null;
-}
-/** What to do about a failure of the thread's pylon, the thread.failed event `failure`. Archiving the thread withdraws it while it is open. */
-export interface JudgmentQuestion extends Asked<"judgment">, Unreserved { thread: ThreadId; failure: number }
-
-/** A question about a thread, whose attention it holds while it is open. */
-export type Question = ProposalQuestion | ClaudeQuestion | HoldsQuestion | JudgmentQuestion;
-export type QuestionKind = Question["kind"];
-export type QuestionOf<K extends QuestionKind> = Extract<Question, { kind: K }>;
-/** A question as its asker hands it over, before any answer. */
-export type Unanswered<Q extends Question = Question> = Q extends unknown ? Omit<Q, "answer"> : never;
 export const isOpen = (q: Pick<Question, "answer" | "withdrawn">) => q.answer === null && q.withdrawn === undefined;
 
-/** The review a holds question is about, the head and base it was asked at, and the holds it names, each of which the person may waive. */
-export interface HeldQuestion { review: string; head: string; base: string | null; holds: readonly Hold[] }
 /**
  * The open question about the review's holds, asked at the round `at` when given. Land on it is taken only at the
  * review's latest round's head and base, since a change against another base is another change. The review loop asks
@@ -67,22 +23,6 @@ export interface HeldQuestion { review: string; head: string; base: string | nul
 export const askingHolds = (questions: readonly Question[], review: string, at?: { head: string; base?: string | undefined }): HoldsQuestion | undefined =>
   questions.find((q): q is HoldsQuestion => q.kind === "holds" && isOpen(q) && q.holds.review === review
     && (at === undefined || (q.holds.head === at.head && q.holds.base === (at.base ?? null))));
-
-/**
- * One item of a planning thread's block, as Question.proposal holds it. `block` is 12 hex characters, a hash of the
- * block's items, and `index` its place in the block, from 1. `after` holds keys of earlier items of the block, or
- * pipeline item IDs.
- */
-export interface Proposal { block: string; index: number; key: string; title: string; brief: string; after: readonly string[] }
-
-/** One question of a Claude worker's AskUserQuestion call, as the call's input holds it. */
-export interface AskedQuestion { question: string; header: string; multiSelect: boolean; options: readonly { label: string; description: string; preview?: string }[] }
-/** A Claude worker's AskUserQuestion call, which the pylon's PermissionRequest hook holds open until it is answered. */
-export interface ClaudeAsk { session: string; toolUseId: string; questions: readonly AskedQuestion[] }
-/** An ask whose dialog the pylon's hook reported waiting, and when the hook started waiting. */
-export interface WaitingAsk { ask: ClaudeAsk; at: number }
-/** The person's answer to one asked question: the options they picked, an answer of their own, and notes. */
-export interface Choice { picked: readonly string[]; own?: string; notes?: string }
 
 export type AnswerRefusal = "not a person" | "not a deployer" | "not the owner";
 

@@ -2,14 +2,15 @@
  * Renders the console every page shares: the layout, the sidebar of threads by project, the start and add-project
  * dialogs, and the not-found page.
  */
-import { defaultProjectResources, ownerGrantNote } from "../project.ts";
+import { ownerGrantNote } from "../project.ts";
+import { defaultProjectResources } from "../../contract/projects-parse.ts";
 import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { Thread } from "../thread-store.ts";
 import type { ThreadId } from "../../foundation/ids.ts";
 import { queuedState, type QueuedThread } from "../../contract/threads.ts";
-import type { Status } from "../doctor-model.ts";
+import type { Status } from "../../contract/reports.ts";
 import { span } from "./elapsed.ts";
 import { themeScript, Html, html, dot, icon, menu, shortcut, threadState, dims, workingFor, type Tone } from "./view.ts";
 import type { Context } from "./context.ts";

@@ -2,7 +2,7 @@
 // the page starts but outside its first script. It reads the page's pieces when it runs, so a test reads what a change says without a page.
 import { doctorRoutes } from "../../contract/reports.ts";
 import { checkName } from "../plain-wording.ts";
-import { statuses } from "../doctor-model.ts";
+import { statuses } from "../../contract/reports.ts";
 import { notificationChannel, noticeText, noticeUrl } from "./notifications.js";
 import { focused } from "./browser.js";
 

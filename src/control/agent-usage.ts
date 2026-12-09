@@ -8,9 +8,9 @@ import { z } from "zod";
 import { parseJson } from "../foundation/parse.ts";
 import { openPython, pipeOutput, type OpenPipe } from "../pipe.ts";
 import { claudeProjects, piSessions, workersDir } from "../../images/pylon/nexus-contract.ts";
+import type { Tokens } from "../contract/usage.ts";
 
 export type AgentKind = "claude" | "pi" | "acp";
-export interface Tokens { input: number; output: number; cacheWrite: number; cacheRead: number }
 
 /**
  * One model call as an agent recorded it. `id` names the call wherever it is read from: `claude:<message ID>` for

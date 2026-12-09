@@ -4,7 +4,8 @@
  * columns uPlot draws. Pure, so cluster-page.ts renders the charts' figures from it and a test reads it without a
  * browser.
  */
-import { backgroundReadMs, maxPylons, pylonOf, seriesOf, type NodeMetrics, type Series } from "../node-metrics.ts";
+import { backgroundReadMs, maxPylons, pylonOf, seriesOf } from "../node-metrics.ts";
+import type { NodeMetrics, Series } from "../../contract/reports.ts";
 
 const minute = 60_000;
 const hour = 60 * minute;
