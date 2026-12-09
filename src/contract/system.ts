@@ -1,5 +1,5 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
-import type { Person, TailnetNodeId } from "../foundation/ids.ts";
+import type { NodeName, Person, TailnetNodeId } from "../foundation/ids.ts";
 import { route } from "./route.ts";
 
 /** One stretch of the loop's time, a minute once the control plane has run that long. */
@@ -31,7 +31,14 @@ export interface ControlHealth {
  */
 export interface Whoami { node: TailnetNodeId; allowed: boolean; person: boolean; deployer: boolean; login: Person | null }
 
+/** What `POST /v1/join` takes: a one-time join token and the node deployer's token sha256 digest. */
+export interface JoinRequest { token: string; deployKey: string }
+
+/** What `POST /v1/join` answers once the node is registered. */
+export interface JoinedNodeReply { node: NodeName; tailnetNodeId: TailnetNodeId; probeKey?: string }
+
 export const systemRoutes = {
   health: route<ControlHealth>()("GET", "/v1/health"),
   whoami: route<Whoami>()("GET", "/v1/whoami"),
+  join: route<JoinedNodeReply, JoinRequest>()("POST", "/v1/join"),
 } as const;

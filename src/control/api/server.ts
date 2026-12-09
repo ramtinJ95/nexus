@@ -189,11 +189,11 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, policy, harness, startThread, claude, agents, viewsOf, agentOf, deleteThread, draining, gate };
 
   function joinRoute(j: NonNullable<ApiAuthOptions["joins"]>): RouteEntry {
-    return ["POST", /^\/v1\/join$/, { role: "joiner", why: "a token only root on the control plane's machine mints admits the machine that sends it" }, async (_, r) => {
+    return on(systemRoutes.join, { role: "joiner", why: "a token only root on the control plane's machine mints admits the machine that sends it" }, async (_, r) => {
       const node = joinNode(registry, allowed, j.configured, { id: r.caller, host: r.host! }, parse(joinRequestSchema, await r.body()));
       j.joined(node);
       return ok({ node: node.name, tailnetNodeId: node.tailnetNodeId, ...(j.probeKey === undefined ? {} : { probeKey: j.probeKey }) });
-    }];
+    });
   }
 
   let tls!: ReturnType<typeof startTlsRenewal>;
