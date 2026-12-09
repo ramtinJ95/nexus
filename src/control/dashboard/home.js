@@ -4,7 +4,7 @@
 // card into view, as a notice's link does, and opening the card reads its latest reply into it.
 import { afterSwap, refreshAfter, refreshNow, toggled } from "./page.js";
 import { needSelectors } from "./notifications.js";
-import { kept, narrow, peekParam, storageKeys } from "./contract.ts";
+import { kept, narrow, pageUrls, peekParam, storageKeys } from "./contract.ts";
 import { matchesShortcut } from "./keybindings.js";
 
 const split = document.getElementById("split");
@@ -75,7 +75,7 @@ if (split !== null) {
   }
   // A link to the hash the page is already at fires no hashchange.
   document.addEventListener("click", (event) => {
-    if (event.target instanceof Element && event.target.closest('a[href^="/#needs-you"]') !== null) document.getElementById("side-needs").checked = true;
+    if (event.target instanceof Element && event.target.closest(`a[href^="${pageUrls.home.needsYou()}"]`) !== null) document.getElementById("side-needs").checked = true;
   });
   addEventListener("change", ({ target }) => { if (target.name === "flight-view") kept.write(storageKeys.flightView, target.value); });
 
@@ -91,7 +91,7 @@ if (split !== null) {
     if (link === null || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
     // On a phone a Needs you card's thread link opens the thread, as the card it heads is the preview there.
     const head = link.closest(".need-sum");
-    if (head !== null && phone.matches && link.getAttribute("href").startsWith("/threads/")) return;
+    if (head !== null && phone.matches && pageUrls.thread.idOf(link.getAttribute("href") ?? "") !== null) return;
     event.preventDefault();
     if (head !== null) {
       const fold = head.parentElement;

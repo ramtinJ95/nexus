@@ -15,7 +15,7 @@
  * the diffs are read by the client from the JSON API, because each read reaches into the pylon and counts as a
  * human's visit, so they are read when asked for rather than with every poll.
  */
-import type { ItemId, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
+import type { ItemId, NodeName, Person, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 import type { AgentView, QueuedThread, Thread, ThreadDetail, ThreadRow } from "../../contract/threads.ts";
 import { queuedView } from "../queue.ts";
 import { offeredBreakdowns, periods, periodStart, type Period } from "../usage.ts";
@@ -47,6 +47,7 @@ import type { DoctorReport } from "../../contract/reports.ts";
 import { threadPage, queuedPage } from "../dashboard/thread-page.ts";
 import { liveStreams, type ItemsOf } from "../dashboard/live-frames.ts";
 import type { SetupStore } from "../setups.ts";
+import type { Log } from "../log-once.ts";
 import type { ServerDetail, ThreadNeed } from "../wire.ts";
 import type { ApiKit, RouteEntry } from "./kit.ts";
 import { anyAllowed, landing, refusal, type Caller } from "./access.ts";
@@ -71,12 +72,29 @@ const claudeStartDialogHarness = "claude-code";
 
 export function dashboardRoutes(
   kit: Pick<ApiKit, "registry" | "detail" | "conversation" | "personAs" | "shared" | "answerRefusalOf" | "owns" | "viewsOf" | "rows" | "row" | "thread" | "agentOf" | "stream">,
-  options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "stored">; harnessDefinitions?: HarnessDefinitions | undefined },
+  options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "promptPrefixes">; harnessDefinitions?: HarnessDefinitions | undefined; log?: Log | undefined },
   nodeHealth: (name: NodeName) => Promise<NodeHealth>,
 ): readonly RouteEntry[] {
   const { registry, detail } = kit;
   const deploys = (r: Review) => options.features.reviews?.deploys(r) ?? false;
   const live = liveStreams();
+  const log = options.log ?? ((message: string) => console.error(message));
+  const loggedPrefixError = new Map<Person, unknown>();
+
+  async function promptPrefixOf(person: Person | null): Promise<string | null> {
+    if (person === null) return null;
+    try {
+      const prefixes = await options.setups.promptPrefixes(person);
+      loggedPrefixError.delete(person);
+      return prefixes?.[claudeStartDialogHarness] ?? null;
+    } catch (err) {
+      if (loggedPrefixError.get(person) !== err) {
+        loggedPrefixError.set(person, err);
+        log(`dashboard: ${(err as Error).message}`);
+      }
+      return null;
+    }
+  }
 
   /** A failed read shows in the conversation, so the rest of the page still says what the pylon is doing. */
   async function transcript(t: Thread): Promise<AgentView | Error | null> {
@@ -92,7 +110,7 @@ export function dashboardRoutes(
    */
   async function loadShell({ roles, identity }: RequestCaller, now = Date.now()) {
     const person = kit.personAs({ roles, identity });
-    const promptPrefix = person === null ? null : (await options.setups.stored(person)).promptPrefix?.[claudeStartDialogHarness] ?? null;
+    const promptPrefix = await promptPrefixOf(person);
     let prs: ReadonlyMap<ThreadId, number[]> | undefined;
     // The closed threads a page shows are few, so a render reads the rest of them only as counts.
     const threads = registry.threads.threads({ status: openStatuses, archivedSince: now - deployedForMs });
@@ -299,7 +317,7 @@ export function dashboardRoutes(
       return ok(usagePage(c, { period, project, report: registry.usage.usageReport({ since: periodStart(period, c.now), project, by: offeredBreakdowns(kit.shared) }) }));
     }],
     // The pipeline's items show on the home page's work in flight now, and on their threads.
-    ["GET", pageUrls.pipeline.pattern, anyAllowed, () => ({ status: 303, headers: { location: "/#in-flight" }, body: "" })],
+    ["GET", pageUrls.pipeline.pattern, anyAllowed, () => ({ status: 303, headers: { location: pageUrls.home.inFlight() }, body: "" })],
     ["GET", pageUrls.cluster.pattern, anyAllowed, async (_, r) => {
       const first = registry.nodes.nodes()[0];
       if (first === undefined) return { ...ok(notFound(await shellContext(r), "No nodes yet.")), status: 404 };

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { gunzipSync } from "node:zlib";
@@ -138,4 +138,56 @@ test("a bundle stored before 0.100.0, with Claude Code's skills as an array and 
   assert.deepEqual((await setupStore(at).stored(alice)).bundle, { id, plugins: [], skills: { "claude-code": ["tdd"], codex: ["grilling"] }, leftOut: [], bytes: 7 });
   await writeFile(personJsonPath(at, alice), `${JSON.stringify({ files: {}, leftOut: [], bundle: { ...old, skills: [], codexSkills: undefined } })}\n`);
   assert.deepEqual((await setupStore(at).stored(alice)).bundle?.skills, {});
+});
+
+test("promptPrefixes returns stored prefixes alone, caches them by file state, and refreshes when the file changes", async () => {
+  const at = join(dir, randomUUID());
+  await mkdir(at, { recursive: true });
+  const store = setupStore(at);
+  assert.equal(await store.promptPrefixes(alice), null, "missing setup file reads as null");
+
+  const file = personJsonPath(at, alice);
+  const first = JSON.stringify({ files: { ".claude/CLAUDE.md": { content: "x".repeat(1024), changedAt: 1 } }, leftOut: [], promptPrefix: { "claude-code": "/alpha" } });
+  const second = JSON.stringify({ files: { ".claude/CLAUDE.md": { content: "x".repeat(1024), changedAt: 1 } }, leftOut: [], promptPrefix: { "claude-code": "/bravo" } });
+  assert.equal(first.length, second.length);
+  await writeFile(file, first);
+  await utimes(file, 1_700_000_000, 1_700_000_000);
+  assert.deepEqual(await store.promptPrefixes(alice), { "claude-code": "/alpha" });
+
+  // Overwrite in place with identical byte size and mtime: the cache serves the parsed prefix without re-reading the file.
+  await writeFile(file, second);
+  await utimes(file, 1_700_000_000, 1_700_000_000);
+  assert.deepEqual(await store.promptPrefixes(alice), { "claude-code": "/alpha" }, "unchanged mtime and size hit the cache");
+
+  // Advance mtime: the cache invalidates and reads the new prefix.
+  await utimes(file, 1_700_000_001, 1_700_000_001);
+  assert.deepEqual(await store.promptPrefixes(alice), { "claude-code": "/bravo" }, "changed mtime reloads the prefix");
+
+  // Damaged file throws the same Error instance while unchanged, and a new Error when changed.
+  await writeFile(file, "{bad1");
+  await utimes(file, 1_700_000_002, 1_700_000_002);
+  let err1: unknown;
+  await assert.rejects(async () => { try { await store.promptPrefixes(alice); } catch (e) { err1 = e; throw e; } }, /cannot be read: not JSON/);
+  let err2: unknown;
+  await assert.rejects(async () => { try { await store.promptPrefixes(alice); } catch (e) { err2 = e; throw e; } }, /cannot be read: not JSON/);
+  assert.equal(err2, err1, "unchanged damaged file reuses the cached failure");
+
+  await writeFile(file, "{bad22");
+  await utimes(file, 1_700_000_003, 1_700_000_003);
+  let err3: unknown;
+  await assert.rejects(async () => { try { await store.promptPrefixes(alice); } catch (e) { err3 = e; throw e; } }, /cannot be read: not JSON/);
+  assert.notEqual(err3, err1, "changed damaged file produces a fresh failure");
+
+  // Concurrent reads of a fresh unchanged damaged file share one in-flight read and reject with the same Error.
+  await writeFile(file, "{bad-concurrent");
+  await utimes(file, 1_700_000_004, 1_700_000_004);
+  const settled = await Promise.allSettled(Array.from({ length: 10 }, () => store.promptPrefixes(alice)));
+  const errors = settled.map((r) => {
+    assert.equal(r.status, "rejected");
+    return r.reason;
+  });
+  assert.equal(new Set(errors).size, 1, "concurrent reads of one malformed file share one Error instance");
+
+  await rm(file);
+  assert.equal(await store.promptPrefixes(alice), null, "removed file clears the cache");
 });

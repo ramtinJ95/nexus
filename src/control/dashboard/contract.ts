@@ -60,12 +60,20 @@ export const narrow = "(max-width: 760px)";
 export const peekParam = "peek";
 export const peekHref = (key: string) => `/?${peekParam}=${encodeURIComponent(key)}`;
 
+const threadPattern = /^\/threads\/([^/]+)$/;
+const homeHref = (hash?: `#${string}`) => hash === undefined ? "/" : `/${hash}`;
+
 /**
- * Every dashboard page URL: its builder (`href`) and its route matcher (`pattern`), shared by the templates and
- * `dashboard-routes.ts` so links and routes cannot drift apart.
+ * Every dashboard page URL: its builder (`href`) and its route matcher (`pattern`), shared by the templates,
+ * `dashboard-routes.ts` and the browser scripts so links and routes cannot drift apart.
  */
 export const pageUrls = {
-  home: { pattern: /^\/$/, href: () => "/" },
+  home: {
+    pattern: /^\/$/,
+    href: homeHref,
+    needsYou: () => homeHref("#needs-you"),
+    inFlight: () => homeHref("#in-flight"),
+  },
   newThread: {
     pattern: /^\/threads\/new$/,
     href: (project?: string | null) => project == null ? "/threads/new" : `/threads/new?project=${encodeURIComponent(project)}`,
@@ -82,8 +90,9 @@ export const pageUrls = {
   foldClosed: { pattern: /^\/threads\/closed$/, href: () => "/threads/closed" },
   foldQuiet: { pattern: /^\/threads\/quiet$/, href: () => "/threads/quiet" },
   thread: {
-    pattern: /^\/threads\/([^/]+)$/,
+    pattern: threadPattern,
     href: (id: string, hash?: string) => hash === undefined ? `/threads/${id}` : `/threads/${id}#${hash}`,
+    idOf: (path: string) => threadPattern.exec(path)?.[1] ?? null,
   },
   threadStream: { pattern: /^\/threads\/([^/]+)\/stream$/, href: (id: string) => `/threads/${id}/stream` },
   node: { pattern: /^\/nodes\/([^/]+)$/, href: (name: string) => `/nodes/${encodeURIComponent(name)}` },
