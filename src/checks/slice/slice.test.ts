@@ -49,7 +49,7 @@ import type { ProjectId } from "../../foundation/ids.ts";
 import { sessionFacts } from "../../probe/guest/sessions.ts";
 import type { SessionHarness } from "../../protocol/harnesses.ts";
 import { freePort } from "../../test-support/kit.ts";
-import { checkoutDir, dotfilesDir, pylonInfoFile, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
+import { bridgeRequestPath, checkoutDir, dotfilesDir, pylonInfoFile, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
 import { asUserIn } from "../../backends/pylon-boot.ts";
 import { sliceCommits, sliceRepo, sliceRepoStep } from "./slice-repo.ts";
 
@@ -668,7 +668,7 @@ test("the in-pylon CLI reaches the probe through the host bridge, and a declared
   };
   assert.deepEqual(await nexus("info"), JSON.parse(pylonJson));
   // A guest that names another pylon in the bridge's own header is still answered as itself.
-  const spoofed = `fetch((process.env.NEXUS_API || "http://nexus.pylon") + "/v1/request", { method: "POST", headers: { "x-nexus-pylon": "pylon-other", "content-type": "application/json" }, body: JSON.stringify({ op: "info" }) }).then(async (r) => console.log(r.status, (await r.json()).pylonId))`;
+  const spoofed = `fetch((process.env.NEXUS_API || "http://nexus.pylon") + ${JSON.stringify(bridgeRequestPath)}, { method: "POST", headers: { "x-nexus-pylon": "pylon-other", "content-type": "application/json" }, body: JSON.stringify({ op: "info" }) }).then(async (r) => console.log(r.status, (await r.json()).pylonId))`;
   assert.deepEqual(await backend.guest(pylonId).exec(["node", "-e", spoofed], { cwd: fixture.cwd, timeoutMs: 30_000 }), { exitCode: 0, output: `200 ${pylonId}\n`, truncated: false });
   assert.deepEqual(await inGuest(`printf 'shot' > ${fixture.cwd}/shot.txt`), { exitCode: 0, output: "", truncated: false });
   const { output } = await nexus("output", "add", "file", "shot.txt", "--title", "Shot") as { output: DeclaredOutput };

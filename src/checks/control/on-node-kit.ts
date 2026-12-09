@@ -20,8 +20,12 @@ import { defaultReleaseBranch, defaultReleaseRepository } from "../../protocol/d
 import { scriptedModel, scriptedModels } from "../../control/harness/test-fixture.ts";
 import { localApiWhois } from "../../node-base/tailscaled.ts";
 import { nodePreviews, readNodeFacts } from "./node-facts.ts";
-import { callText } from "../../test-support/kit.ts";
-import type { ThreadDetail } from "../../contract/threads.ts";
+import { request, type Api } from "../../cli/client.ts";
+import type { Endpoint } from "../../cli/dial.ts";
+import { CliError } from "../../cli/errors.ts";
+import { call as httpCall } from "../../cli/http.ts";
+import { apiIdleMs, type ApiRoute, type CallArgs, type ReplyOf } from "../../contract/route.ts";
+import { threadRoutes, type ThreadDetail } from "../../contract/threads.ts";
 import { defaultPreviewPorts, type ControlPlaneConfig } from "../../control/config.ts";
 import { startControlPlane } from "../../control/main.ts";
 import { openRegistry } from "../../control/registry.ts";
@@ -32,8 +36,8 @@ import type { PortRange } from "../../control/thread-store.ts";
  * node's only image when it is undefined), listens where the control plane reaches it, has previews, and trusts this
  * node as its control plane. With `resolvesToProbe`, this node's MagicDNS name must also resolve to the probe.
  */
-export async function openNodeCheck(options: { image: string | undefined; opens: string; resolvesToProbe: boolean }) {
-  const { probeConfig, self, dnsName, trustedControlPlane: trusted } = await readNodeFacts(process.argv[2] ?? "/etc/nexus/probe.json");
+export async function openNodeCheck(options: { probeJson?: string | undefined; image: string | undefined; opens: string; resolvesToProbe: boolean; dotfilesRepo?: string | undefined }) {
+  const { probeConfig, self, dnsName, trustedControlPlane: trusted } = await readNodeFacts(options.probeJson ?? process.argv[2] ?? "/etc/nexus/probe.json");
   const { backend, previews } = probeConfig;
   if (backend.kind !== "pylon-vm") throw new Error(`the probe runs the ${backend.kind} backend. This check is for pylon-vm`);
   const store = artifactDirectory(backend.artifacts, tarCodec);
@@ -60,7 +64,7 @@ export async function openNodeCheck(options: { image: string | undefined; opens:
     imageBuildNode: probeConfig.node,
     callers: [checkPerson],
     tailscaledSocket,
-    dotfiles: { repo: "https://github.com/octocat/Spoon-Knife.git", ref: "main" },
+    dotfiles: { repo: options.dotfilesRepo ?? "https://github.com/octocat/Spoon-Knife.git", ref: "main" },
     harness: { storage: join(dir, "harness.sqlite"), credentials: join(dir, "unused-credentials.json"), model: scriptedModel },
     previewPorts: defaultPreviewPorts,
     resumeAfterUsageLimit: false,
@@ -132,20 +136,19 @@ async function personWhois(self: TailnetNodeId): Promise<string> {
   return socket;
 }
 
-/** A client of a control plane's API. It reads the port at each request, so it follows a control plane the check replaces. */
+/** A typed client of a control plane's API over `src/cli/client.ts`. It reads the port at each request, so it follows a control plane the check replaces. */
 export function apiClient(host: string, port: () => number) {
-  async function call(method: string, path: string, body?: unknown): Promise<{ status: number; body: any }> {
-    const { status, text } = await callText({ host, port: port(), method, path: `/v1${path}`, body: body === undefined ? undefined : JSON.stringify(body) });
-    return { status, body: text === "" ? null : JSON.parse(text) };
-  }
+  let cached: { port: number; endpoint: Endpoint } | undefined;
+  const endpoint = (): Endpoint => {
+    const current = port();
+    if (cached?.port !== current) cached = { port: current, endpoint: { url: new URL(`http://${host}:${current}`), socks: null, idleMs: apiIdleMs } };
+    return cached.endpoint;
+  };
+  const raw: Api = (method, path, body, idleMs, as) => httpCall(endpoint(), method, path, body, idleMs, as);
+  const send = <R extends ApiRoute>(route: R, args: CallArgs<R>): Promise<ReplyOf<R>> => request(raw, route, args);
+  const getText = async (path: string): Promise<string> => (await raw("GET", path, undefined, undefined, "bytes") as Buffer).toString("utf8");
 
-  async function expect(status: number, method: string, path: string, body?: unknown) {
-    const res = await call(method, path, body);
-    if (res.status !== status) throw new Error(`${method} ${path}: HTTP ${res.status}, expected ${status}: ${JSON.stringify(res.body)}`);
-    return res.body;
-  }
-
-  const detail = async (threadId: string) => await expect(200, "GET", `/threads/${threadId}`) as ThreadDetail;
+  const detail = async (threadId: string): Promise<ThreadDetail> => await send(threadRoutes.show, { thread: threadId });
 
   /** The planner deletes a failed pylon all the same, so a deleted thread's wait ignores an earlier failure. */
   const reaches = (threadId: string, state: string, timeoutMs: number, pylon = "the pylon") => until(`${pylon} is ${state}`, timeoutMs, async () => {
@@ -160,10 +163,14 @@ export function apiClient(host: string, port: () => number) {
    * the agent's turn after that and fails the check by name.
    */
   async function runTool(threadId: string, requestId: string, command: string, { stepLimitS, read = JSON.stringify }: { stepLimitS?: number; read?: (result: ToolResult) => string } = {}): Promise<string> {
-    const results = async () => ((await expect(200, "GET", `/threads/${threadId}/conversation`)) as { entries: ToolResult[] }).entries.filter((e) => e.kind === "pi.tool-result").map((e) => read(e));
+    const results = async () => {
+      const conversation = await send(threadRoutes.conversation, { thread: threadId });
+      if (conversation === null || "kind" in conversation) throw new Error(`expected a harness conversation for ${threadId}: ${JSON.stringify(conversation)}`);
+      return (conversation.entries as unknown as readonly ToolResult[]).filter((e) => e.kind === "pi.tool-result").map((e) => read(e));
+    };
     const seen = (await results()).length;
     const bounded = stepLimitS === undefined ? command : `timeout ${stepLimitS} bash -c ${shellQuote(command)}; code=$?; if [ $code = 124 ]; then echo "STEP TIMED OUT"; fi`;
-    await expect(202, "POST", `/threads/${threadId}/messages`, { text: `bash: ${bounded}`, requestId });
+    await send(threadRoutes.message, { thread: threadId, body: { text: `bash: ${bounded}`, requestId } });
     const result = await until(`the result of ${requestId} is in the conversation`, stepLimitS === undefined ? 6 * 60_000 : (stepLimitS + 60) * 1000, async () => (await results())[seen]);
     await until("the run ends", 60_000, async () => (await detail(threadId)).thread.agentTurnRunning ? undefined : true);
     if (stepLimitS !== undefined && result.includes("STEP TIMED OUT")) throw new Error(`${requestId} ran past ${stepLimitS} s: ${result}`);
@@ -174,11 +181,17 @@ export function apiClient(host: string, port: () => number) {
   const runCli = (args: readonly string[]): Promise<Exit> => exit(process.execPath, [cli, ...args, "--url", `http://${host}:${port()}`, "--socks", "none"]);
 
   /** Deletes a thread the check left behind and waits for its pylon to be absent, or says what to delete by hand. */
-  const cleanup = (threadId: string) => call("DELETE", `/threads/${threadId}`).then(() => reaches(threadId, "absent", 5 * 60_000)).catch((err: unknown) => {
-    console.error(`cleanup: could not delete ${threadId}: ${(err as Error).message}. Delete pylon-${threadId} on the probe by hand`);
-  });
+  const cleanup = (threadId: string) => send(threadRoutes.delete, { thread: threadId })
+    .catch((err: unknown) => {
+      if (err instanceof CliError && err.status === 409) return;
+      throw err;
+    })
+    .then(() => reaches(threadId, "absent", 5 * 60_000))
+    .catch((err: unknown) => {
+      console.error(`cleanup: could not delete ${threadId}: ${(err as Error).message}. Delete pylon-${threadId} on the probe by hand`);
+    });
 
-  return { call, expect, detail, reaches, runTool, runCli, cleanup };
+  return { raw, request: send, getText, detail, reaches, runTool, runCli, cleanup };
 }
 
 const cli = fileURLToPath(new URL("../../cli/nexus.ts", import.meta.url));
