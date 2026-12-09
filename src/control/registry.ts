@@ -33,6 +33,7 @@ import type { ProjectId, ThreadId } from "../foundation/ids.ts";
 import type { Project } from "../contract/projects.ts";
 import { withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { RolesLayer } from "../protocol/roles.ts";
+import { soloPolicy, type InstallPolicy } from "./install-policy.ts";
 
 export type Registry = ReturnType<typeof openRegistry>;
 
@@ -42,6 +43,7 @@ export function openRegistry(
   log = (message: string) => console.error(message),
   roles?: RolesLayer,
   harnesses?: HarnessDefinitions,
+  policy: InstallPolicy = soloPolicy,
 ) {
   const definitions = withBuiltIns(harnesses);
   const kernel = openDb(path);
@@ -73,7 +75,7 @@ export function openRegistry(
         const role = roleOf(t.startedBy);
         if (!project.has(t.project)) project.set(t.project, projects.project(t.project));
         const owed = owedReviews({
-          status: t.status, serves: servesReview(role) || reviewers.has(id), agent: workers.get(id)?.harness ?? "nexus", roles, harnesses: definitions,
+          status: t.status, serves: servesReview(role) || reviewers.has(id), agent: workers.get(id)?.harness ?? "nexus", roles, harnesses: definitions, policy,
           project: project.get(t.project)!, prs: watches.get(id)!.links.map((l) => l.pr), review: reviewOf.get(id) ?? null, reviewed: reviews.prReviewed,
         });
         const since = t.archivedAt ?? Math.max(t.createdAt, t.lastAgentActivityAt);
@@ -94,6 +96,8 @@ export function openRegistry(
     roles,
     /** The install's harness definitions (built-ins plus control.json's), used by owed-review and reviewer seat resolution. */
     harnesses: definitions,
+    /** The install's solo-vs-shared policy, used by owed-review and thread-store owner checks. */
+    policy,
     threads,
     reviews,
     questions,

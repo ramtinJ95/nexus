@@ -31,7 +31,7 @@ import type { ItemPhase, PipelineItem } from "../contract/projects.ts";
 import { brokenRule, itemRules, briefOfRequest } from "../contract/threads-parse.ts";
 import { isOpenStatus } from "./reconcile.ts";
 
-type PipelineRegistry = Pick<Registry, "threads" | "images" | "reviews" | "pipeline" | "nodeMetrics" | "nodes" | "now" | "nudges" | "planning" | "prWatches" | "projects" | "queue" | "placement" | "roles" | "harnesses">;
+type PipelineRegistry = Pick<Registry, "threads" | "images" | "reviews" | "pipeline" | "nodeMetrics" | "nodes" | "now" | "nudges" | "planning" | "prWatches" | "projects" | "queue" | "placement" | "roles" | "harnesses" | "policy">;
 
 /** The steps every piece of work takes, in order. Held is not a step: work is held for the person at one of them. */
 export const steps = ["planned", "queued", "building", "review", "landing", "deployed"] as const;

@@ -29,7 +29,7 @@ export const claudeReviewHarness = "claude-code" as const;
  * Whether `secrets` grants a sign-in token (with all of its required hosts) for `harness`.
  * Interactive `/login` needs a person, so a reviewer worker relies on a granted token.
  */
-export const signInGranted = (harness: HarnessId, secrets: readonly SecretGrant[], definitions: HarnessDefinitions = harnesses): boolean =>
+export const projectGrantsToken = (harness: HarnessId, secrets: readonly SecretGrant[], definitions: HarnessDefinitions = harnesses): boolean =>
   definitions[harness]?.signIn?.grants.some((grant) => secrets.some((s) => s.name === grant.name && grant.hosts.every((host) => s.hosts.includes(host)))) ?? false;
 
 /** Each worker of `definitions`, running on its default model or the model its seat names, where the install lets it run. */
@@ -52,7 +52,7 @@ export const runnable = (
 ): Runnable => ({
   ...otherWorkers(definitions, policy),
   nexus: policy.harnessJudgmentsOnly ? { why: "a shared install's Nexus agent runs no person's work" } : nexus,
-  [claudeReviewHarness]: policy.personScopedLogins || signInGranted(claudeReviewHarness, secrets, definitions)
+  [claudeReviewHarness]: policy.personScopedLogins || projectGrantsToken(claudeReviewHarness, secrets, definitions)
     ? { model: workerDriverFor(claudeReviewHarness, definitions).defaultModel ?? undefined }
     : { why: noClaude },
 });
@@ -142,7 +142,7 @@ export function secondRuleFor(
   files: () => Promise<readonly ChangedFile[]>,
   deploys: boolean,
 ): Promise<string | null> {
-  if (policy.shared || layered(policy.defaultRoles, [installRoles, project.roles]).secondReviewer === null || project.secondReview == null) return Promise.resolve(null);
+  if (!policy.startsReviews || layered(policy.defaultRoles, [installRoles, project.roles]).secondReviewer === null || project.secondReview == null) return Promise.resolve(null);
   return files().then((changed) => secondReviewRule(project.secondReview!, changed, deploys));
 }
 

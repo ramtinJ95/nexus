@@ -17,6 +17,8 @@ export interface InstallPolicy {
   readonly harnessJudgmentsOnly: boolean;
   /** Whether the control plane may update and merge pull requests on GitHub. */
   readonly landingEnabled: boolean;
+  /** Whether the control plane starts reviews (and second reviews) on its own. */
+  readonly startsReviews: boolean;
   /** Whether template builds and reuse are restricted to the project's default branch head. */
   readonly defaultBranchTemplatesOnly: boolean;
   /** Whether preview hits keep a pylon awake only when made by the thread's owner. */
@@ -46,6 +48,7 @@ export function installPolicy(people: People): InstallPolicy {
       personScopedLogins: false,
       harnessJudgmentsOnly: false,
       landingEnabled: true,
+      startsReviews: true,
       defaultBranchTemplatesOnly: false,
       previewHitsOwnerOnly: false,
       ownersCanLeave: false,
@@ -66,6 +69,7 @@ export function installPolicy(people: People): InstallPolicy {
     personScopedLogins: true,
     harnessJudgmentsOnly: true,
     landingEnabled: false,
+    startsReviews: false,
     defaultBranchTemplatesOnly: true,
     previewHitsOwnerOnly: true,
     ownersCanLeave: true,

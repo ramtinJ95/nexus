@@ -22,10 +22,10 @@ export function threadRole(registry: Pick<Registry, "reviews" | "planning">, t: 
 export { servesReview } from "./agent-protocol.ts";
 
 /** The reviews thread `t` is owed (owed-review.ts), as the registry says now. */
-export const owedOf = (registry: Pick<Registry, "reviews" | "planning" | "prWatches" | "projects" | "threads" | "roles" | "harnesses">, t: Thread): Owed[] => {
+export const owedOf = (registry: Pick<Registry, "reviews" | "planning" | "prWatches" | "projects" | "threads" | "roles" | "harnesses" | "policy">, t: Thread): Owed[] => {
   const agent = registry.threads.agent(t);
   return owedReviews({
-    status: t.status, serves: servesReview(threadRole(registry, t)), agent: agent.kind === "claude" ? agent.worker.harness : "nexus", roles: registry.roles, harnesses: registry.harnesses,
+    status: t.status, serves: servesReview(threadRole(registry, t)), agent: agent.kind === "claude" ? agent.worker.harness : "nexus", roles: registry.roles, harnesses: registry.harnesses, policy: registry.policy,
     project: registry.projects.project(t.project), prs: watchedPrs(registry.prWatches.prWatch(t.id)), review: registry.reviews.review(t.id), reviewed: registry.reviews.prReviewed,
   });
 };

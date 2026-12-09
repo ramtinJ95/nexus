@@ -121,7 +121,9 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   if (guide !== undefined && guide.trim() === "") throw new Error("guideFile must hold Markdown");
   const tailscaled = config.tailscaledSocket ?? linuxTailscaledSocket;
   const whois = localApiWhois(tailscaled);
-  const registry = openRegistry(config.db, undefined, undefined, config.roles, config.harnesses);
+  const people = peopleOf(config.people);
+  const policy = installPolicy(people);
+  const registry = openRegistry(config.db, undefined, undefined, config.roles, config.harnesses, policy);
   for (const node of config.nodes) {
     registry.nodes.upsertNode({ name: node.name, tailnetHost: node.tailnetHost, tailnetNodeId: node.tailnetNodeId });
   }
@@ -137,8 +139,6 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   };
   for (const node of [...config.nodes, ...registry.nodes.joinedNodes()]) if (!probeMap.has(node.name)) connect(node);
   const services = startServices();
-  const people = peopleOf(config.people);
-  const policy = installPolicy(people);
   archiveOwnersLeft(registry, people, log);
   const appToken = appInstallation === null ? undefined : () => appInstallation.token();
   // The harness's ChatGPT login is the install's one, so a shared install hands it to no probe.

@@ -60,7 +60,7 @@ import { defaultWorkerHarness, resolveWorkerHarness } from "./worker-driver.ts";
 
 export { githubChecksMs, reviewerFor, secondReviewerFor };
 
-type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects" | "roles" | "harnesses"> & { placement: Pick<Registry["placement"], "heldFor"> };
+type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects" | "roles" | "harnesses" | "policy"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
 const checkMs = 60 * 60_000;
 /** How long a second reviewer's start is tried, once a minute, before the review goes on without it. */
@@ -543,7 +543,7 @@ export function reviewLoop(deps: ReviewDeps) {
    * has told the builder of the conflict.
    */
   async function startOwed() {
-    if (policy.shared) return;
+    if (!policy.startsReviews) return;
     let threads: ThreadId[];
     try {
       threads = registry.threads.storedThreads({ status: ["active"] }).map((t) => t.id);
@@ -556,7 +556,7 @@ export function reviewLoop(deps: ReviewDeps) {
       let owed: Owed[];
       try {
         const t = registry.threads.thread(id);
-        owed = t === undefined ? [] : owedOf(deps.harnesses === undefined ? registry : { ...registry, harnesses: definitions }, t);
+        owed = t === undefined ? [] : owedOf({ ...registry, harnesses: definitions, policy }, t);
       } catch (err) {
         retried.failed(`${id} owed`, `${id}: its owed reviews were not read and will be tried again (${(err as Error).name})`);
         continue;
@@ -798,7 +798,7 @@ export function reviewLoop(deps: ReviewDeps) {
      */
     async auto(t: Thread, pr: Pick<PullRequest, "repo" | "number">): Promise<void> {
       const setting = registry.projects.project(t.project)?.autoReview;
-      if (setting == null || policy.shared || servesReview(threadRole(registry, t))) return;
+      if (setting == null || !policy.startsReviews || servesReview(threadRole(registry, t))) return;
       // Another thread on the same branch links the same PR, which has had its review, even one its builder's next replaced.
       if (registry.reviews.prReviewed(pr.repo, pr.number)) return;
       const current = registry.reviews.review(t.id);

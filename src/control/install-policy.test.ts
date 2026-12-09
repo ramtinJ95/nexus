@@ -15,6 +15,7 @@ test("solo InstallPolicy permits operator work, landing, arbitrary templates, al
   assert.equal(policy.personScopedLogins, false);
   assert.equal(policy.harnessJudgmentsOnly, false);
   assert.equal(policy.landingEnabled, true);
+  assert.equal(policy.startsReviews, true);
   assert.equal(policy.defaultBranchTemplatesOnly, false);
   assert.equal(policy.previewHitsOwnerOnly, false);
   assert.equal(policy.ownersCanLeave, false);
@@ -38,6 +39,7 @@ test("shared InstallPolicy enables fair-share caps, person-scoped logins, defaul
   assert.equal(policy.personScopedLogins, true);
   assert.equal(policy.harnessJudgmentsOnly, true);
   assert.equal(policy.landingEnabled, false);
+  assert.equal(policy.startsReviews, false);
   assert.equal(policy.defaultBranchTemplatesOnly, true);
   assert.equal(policy.previewHitsOwnerOnly, true);
   assert.equal(policy.ownersCanLeave, true);

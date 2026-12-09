@@ -31,7 +31,8 @@ import type { ProjectMirror } from "../control/templates.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { tokenDigest } from "../protocol/deploy.ts";
 import { tailnet, type WhoisAnswer } from "./people.ts";
-import { peopleOf } from "../control/people.ts";
+import { peopleOf, solo } from "../control/people.ts";
+import { installPolicy } from "../control/install-policy.ts";
 import { call as callJson, runningPylon, tempDir, testCapacity, testImage, testObservation } from "./kit.ts";
 import type { ImageId, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { parseWhois, type TailnetCaller } from "../node-base/tailscaled.ts";
@@ -119,7 +120,7 @@ export type TestApiOptions = Partial<ApiListenOptions> & Omit<Partial<ApiAuthOpt
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
   const { deployment, roles, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, callerClock, db = join(dir, `${randomUUID()}.db`), guide, harnesses, ...apiOptions } = options;
-  const registry = openRegistry(db, clock, undefined, controlRoles, harnesses);
+  const registry = openRegistry(db, clock, undefined, controlRoles, harnesses, installPolicy(apiOptions.people ?? solo));
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
