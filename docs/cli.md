@@ -1280,6 +1280,8 @@ interface QueuedThread {
   /** A node, or "auto". */
   node: string;
   worker: "harness" | "worker";
+  /** The worker's harness, null for a Nexus agent thread. */
+  harness?: HarnessId | null;
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
   /** The first message, or the Claude prompt as given, without any configured first-prompt prefix a start puts in front. */
@@ -1537,7 +1539,7 @@ worker's session in the pylon, `~/.claude/projects/<cwd>/<session>.jsonl`. The
 control plane reads it over the probe's raw pipe, from where its last read stopped,
 and keeps what it read in the registry. `GET /v1/threads/<thread>/conversation`
 answers a `WorkerConversation` for such a thread: `kind: "worker"`, the worker's
-`session`, its `entries`, how many older entries were `dropped` (at most 3,000 are
+`harness` (optional, Claude Code when absent), its `session`, its `entries`, how many older entries were `dropped` (at most 3,000 are
 kept), when it was last read (`readAt`), whether a turn runs (`working`) and, since
 0.21.0, the session's `usageLimit` stop or null. An entry
 is a prompt (with who it came from), a reply, a tool call, a tool result paired with

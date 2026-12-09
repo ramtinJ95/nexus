@@ -330,6 +330,8 @@ export interface QueuedThread {
   /** A node, or "auto". */
   node: string;
   worker: "harness" | "worker";
+  /** The worker's harness, null for a Nexus agent thread. */
+  harness?: HarnessId | null;
   /** A Claude worker's model, null for a Nexus agent thread. */
   model: string | null;
   /** The first message, or the Claude prompt as given, without any configured first-prompt prefix a start puts in front. */

@@ -362,7 +362,7 @@ test("a Claude worker thread's conversation is its transcript, read from the run
   const reply = await s.call("GET", `/v1/threads/${s.thread.id}/conversation`);
   assert.equal(reply.status, 200);
   const first = reply.body as WorkerConversation;
-  assert.deepEqual({ ...first, entries: [], readAt: null }, { kind: "worker", session: claudeSession, entries: [], dropped: 0, readAt: null, working: false, usageLimit: null });
+  assert.deepEqual({ ...first, entries: [], readAt: null }, { kind: "worker", harness: "claude-code", session: claudeSession, entries: [], dropped: 0, readAt: null, working: false, usageLimit: null });
   assert.ok(first.readAt !== null && first.readAt >= Date.now() - 10_000);
   const prompt = first.entries[0]!;
   assert.ok(prompt.kind === "prompt" && prompt.from === "person" && prompt.text.startsWith("Do these steps one at a time"), JSON.stringify(prompt));

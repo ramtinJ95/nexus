@@ -212,6 +212,7 @@ test("an ACP worker's conversation is its log, read from the running pylon, kept
   ];
   await writeFile(s.log, entries.map((e) => `${JSON.stringify(e)}\n`).join(""));
   const first = (await s.call("GET", `/v1/threads/${s.thread.id}/conversation`)).body as WorkerConversation;
+  assert.equal(first.harness, "fake-acp");
   assert.deepEqual(first.entries, entries);
   assert.equal(first.session, session);
 

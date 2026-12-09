@@ -94,14 +94,16 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
 
   function view(t: Thread): WorkerConversation {
     const now = registry.threads.thread(t.id) ?? t;
-    const session = registry.threads.claudeWorker(t.id)?.session ?? null;
+    const worker = registry.threads.claudeWorker(t.id);
+    const session = worker?.session ?? null;
+    const harness = worker?.harness ?? "claude-code";
     const stored = registry.threads.claudeTranscript(t.id);
     // A transcript of another session than the worker's is one its launch replaced, and the next read replaces it.
     const current = stored !== undefined && stored.session === session ? stored : undefined;
     const r = readers.get(t.id);
     const kept = r !== undefined && r.watchers.size > 0 ? r.kept : undefined;
     const value: WorkerConversation = {
-      kind: "worker", session,
+      kind: "worker", harness, session,
       entries: current === undefined ? [] : entriesOf(t.id, current.dropped, kept?.session === session ? kept : null), dropped: current?.dropped ?? 0, readAt: current?.readAt ?? null,
       working: now.sessionTurnRunning === true, usageLimit: now.usageLimit ?? null,
     };

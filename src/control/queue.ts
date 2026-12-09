@@ -87,10 +87,11 @@ export function queuedView(registry: QueueRegistry, record: QueuedRecord): Queue
   const ahead = record.startNow === null && after.every((w) => w.state === "landed") ? gateAhead(registry.reviews.reviewsToStep()) : null;
   const waits = ahead === null ? after : [...after, waiting(ahead.builder, behindGate(behindOf(ahead)))];
   const claude = request.claude !== undefined;
+  const harness = claude ? (request.agent ?? "claude-code") : null;
   return {
     id: record.id, title: record.title, project: record.project, startedBy: record.startedBy, owner: record.owner ?? operator, createdAt: record.createdAt, status: record.status,
     after: record.after, waits, blocked: record.refused !== undefined || waits.some((w) => w.state === "blocked"), node: request.node ?? registry.projects.project(record.project)?.defaultNode ?? "auto",
-    worker: claude ? "worker" : "harness", model: claude ? request.model ?? defaultClaudeModel : null,
+    worker: claude ? "worker" : "harness", harness, model: claude ? request.model ?? defaultClaudeModel : null,
     prompt: record.message ?? request.claude ?? null, branch: request.branch ?? null, commit: request.commit ?? null,
     resources: request.resources, startNow: record.startNow, lastError: record.lastError,
   };
