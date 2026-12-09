@@ -123,7 +123,7 @@ export async function attachTerminal(connect: (path: string) => Promise<WebSocke
     try {
       return await new Promise<LinkEnd>((resolve, reject) => {
         ws.on("error", (err) => { cause ??= err; });
-        ws.on("close", () => resolve(final ?? { kind: "lost", why: `the connection to the control plane dropped${cause === null ? "" : `: ${cause.message}`}` }));
+        ws.on("close", () => resolve(final ?? { kind: "lost", why: `the connection to the control plane dropped${cause === null ? "" : `: ${cause instanceof CliError ? formatError(cause) : cause.message}`}` }));
         ws.on("message", (data, binary) => {
           if (binary) {
             if (!output.write(data as Buffer)) unwritten();

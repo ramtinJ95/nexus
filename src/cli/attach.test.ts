@@ -285,3 +285,20 @@ test("SIGTERM while attached restores the terminal, closes the socket, and exits
   cp.clients[0]!.terminate();
   await assert.rejects(attaching, kindOf("unreachable", /dropped/));
 });
+
+test("attach preserves troubleshooting hints when the socket drops with an idle-timeout CliError", async () => {
+  const t = fakeTty();
+  let links = 0;
+  const cp = controlPlane((ws) => {
+    send(ws, { type: "attached" });
+    if (++links === 2) endWith(ws, { type: "exit", code: 0 });
+  });
+  const attaching = attachTerminal(cp.connect, "th-0123456789ab", t.tty, { tries: 8, delayMs: () => 0, steadyMs: 0 });
+  await until(() => t.modes.length === 1);
+  cp.clients[0]!.emit("error", new CliError("unreachable", "the control plane at nexus:7443 sent nothing for 30s", null, null, false, false, null, ["control-busy"]));
+  cp.links[0]!.destroy();
+  await attaching;
+  assert.deepEqual(t.status, [
+    "the connection to the control plane dropped: the control plane at nexus:7443 sent nothing for 30s. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer. Attaching again in 0 s, Ctrl-C quits",
+  ]);
+});

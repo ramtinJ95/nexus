@@ -29,6 +29,14 @@ test("each shell's script names every command, subcommand and flag the registry 
     ].filter((word) => !named(script, word)).map((word) => `${name}: ${word}`));
     assert.deepEqual(missing, [], shell);
     for (const flag of ["--json", "--url", "--socks", "--help"]) assert.ok(named(script, flag), `${shell}: ${flag}`);
+    if (shell === "zsh") {
+      assert.match(script, /"archive"\).*arg=threads ;;/);
+      assert.ok(script.includes("elif (( n == 0 )) || [[ $arg == threads ]]; then"), "zsh completes thread: each for any arg count");
+    }
+    if (shell === "fish") {
+      assert.match(script, /case "archive"\n\s+printf '%s\\n' '[^']*' '[^']*' 'threads'/);
+      assert.ok(script.includes('else if test $n -eq 0 -o "$spec[3]" = threads'), "fish completes thread: each for any arg count");
+    }
   }
   assert.equal((await s.nexus(["completion", "powershell"])).stderr, "nexus: completion takes zsh, bash, fish, got powershell. Run nexus completion --help for usage\n");
 });

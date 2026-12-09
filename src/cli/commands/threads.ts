@@ -9,7 +9,7 @@ import { execLine } from "../exec.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { type Api, request, fileOf } from "../client.ts";
 import { type Values, type Command, type Io, type Result, str, int, textFrom } from "../command.ts";
-import { colourOf } from "../format.ts";
+import { colourOf, formatError } from "../format.ts";
 import { waitMs, waitPollMs, pollUntil, whenRunning } from "../wait.ts";
 import { thenWatch, watchOf, watchOptions } from "./watch.ts";
 import { detailText, portsText, listingText, changesText, queuedTable, queuedText, threadsText } from "../thread-text.ts";
@@ -92,8 +92,9 @@ async function eachThread(api: Api, given: readonly string[], one: (thread: stri
         lines[i] = done.text;
       } catch (err) {
         if (!(err instanceof CliError)) throw err;
-        outcomes[i] = { given: g, error: err.message, kind: err.kind, status: err.status, code: err.code };
-        lines[i] = `${g}: ${err.message}`;
+        const message = formatError(err);
+        outcomes[i] = { given: g, error: message, kind: err.kind, status: err.status, code: err.code };
+        lines[i] = `${g}: ${message}`;
       }
     }
   };

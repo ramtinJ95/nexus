@@ -73,7 +73,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
         const saved = { ...config, url: url.origin, ...str(v, "socks") === undefined ? {} : { socks: str(v, "socks") } };
         await mkdir(dirname(file), { recursive: true });
         await saveJson(file, saved);
-        const skew = versions === null ? undefined : skewNote(url, versions, anyVersion ?? []);
+        const skew = versions === null ? undefined : skewNote(url, versions, anyVersion);
         if (skew !== undefined) noteTo(io.stderr)(skew);
         return { json: { url: url.origin, socks: saved.socks ?? null, config: file, caller, versions: versions ?? { cli: version, control: null }, nexusAgentOff: off }, text: connectText(url.origin, file, caller, versions, off, io.env) };
       }

@@ -123,7 +123,7 @@ test("preview --wait on a terminal says the preview it published before its firs
   const published: Preview = { pylon: "pylon-th-1", service: "port-3000", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" } as Preview;
   let answer!: (detail: unknown) => void;
   const api: Api = async (method) => method === "POST" ? published : new Promise((resolve) => { answer = resolve; });
-  const waiting = commands.preview!.run(api, ["th-1", "3000"], { wait: true }, null as never, { connect: null as never, versions: null as never, io: { ...process, stderr } });
+  const waiting = commands.preview!.run(api, ["th-1", "3000"], { wait: true }, null as never, { connect: null as never, versions: null as never, anyVersion: [], io: { ...process, stderr } });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(typeof answer, "function", "the first poll is out");
   assert.deepEqual(written, [`${published.url} is published, and not served yet\n`], "said while the first poll is out");
@@ -185,5 +185,43 @@ test("formatError attaches troubleshooting hints outside the socket layer", () =
   assert.equal(
     formatError(err),
     "the control plane at host:7470 sent nothing for 1s after POST /v1/threads went out, so the request may have gone through. Check with nexus show <thread>, or nexus threads for a start, before you try again. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer",
+  );
+});
+
+test("troubleshooting hints survive eachThread, pollUntil and project add partial-failure wrappers", async () => {
+  const busyPost = new CliError(
+    "unreachable",
+    "the control plane at 127.0.0.1:7470 sent nothing for 1s after POST /v1/threads/th-aaaaaaaaaaaa/archive went out, so the request may have gone through",
+    null, null, false, false, null, ["post-write", "control-busy"],
+  );
+  const expectedBusyPost = formatError(busyPost);
+
+  const archiveApi: Api = async (_method, path) => {
+    if (path.includes("th-aaaaaaaaaaaa")) throw busyPost;
+    return { id: "th-bbbbbbbbbbbb", status: "archived" };
+  };
+  const multi = await commands.archive!.run(archiveApi, ["th-aaaaaaaaaaaa", "th-bbbbbbbbbbbb"], {}, null as never, {
+    connect: null as never, versions: null as never, anyVersion: [], io: process,
+  }) as Result;
+  assert.equal(multi.exit, "unreachable");
+  assert.equal(multi.text, `th-aaaaaaaaaaaa: ${expectedBusyPost}\nArchived th-bbbbbbbbbbbb.`);
+  assert.deepEqual((multi.json as { error?: string }[])[0]!.error, expectedBusyPost);
+
+  const busyGet = new CliError("unreachable", "the control plane at 127.0.0.1:7470 sent nothing for 1s", null, null, false, false, null, ["control-busy"]);
+  await assert.rejects(
+    pollUntil({ deadlineMs: 0, everyMs: 0, timedOut: () => new CliError("failed", "timed out") }, async () => { throw busyGet; }),
+    (err: CliError) => err instanceof CliError && err.message === `timed out\nThe last poll failed: ${formatError(busyGet)}`,
+  );
+
+  const projectAddApi: Api = async (method) => {
+    if (method === "POST") return { id: "acme", defaultNode: "n1", repoUrl: null, standingRules: null };
+    throw busyPost;
+  };
+  await assert.rejects(
+    commands["project add"]!.run(projectAddApi, ["acme"], { scratch: true, "auto-review": "review" }, null as never, {
+      connect: null as never, versions: null as never, anyVersion: [], io: process,
+    }),
+    (err: CliError) => err instanceof CliError
+      && err.message === `Added project acme, but its auto review was not set: ${expectedBusyPost}. Set it with nexus project edit acme --auto-review`,
   );
 });

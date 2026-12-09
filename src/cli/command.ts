@@ -28,7 +28,7 @@ export interface Local {
   /** The versions the health read before the command's first request found. */
   versions(): Promise<Versions>;
   /** Commands allowed against a control plane older than `minControlVersion`, from the registry. */
-  readonly anyVersion?: readonly string[];
+  readonly anyVersion: readonly string[];
   io: Io;
 }
 export interface Command {

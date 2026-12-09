@@ -4,7 +4,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { threadRoutes } from "../contract/threads.ts";
 import { CliError } from "./errors.ts";
-import { noteTo } from "./format.ts";
+import { formatError, noteTo } from "./format.ts";
 import { request, type Api } from "./client.ts";
 import type { Io } from "./command.ts";
 
@@ -60,7 +60,7 @@ export async function pollUntil<T>(o: { deadlineMs: number; everyMs: number | ((
       show();
       if (Date.now() >= deadline) {
         const timedOut = o.timedOut();
-        throw lost === null ? timedOut : new CliError(timedOut.kind, `${timedOut.message}\nThe last poll failed: ${lost.message}`);
+        throw lost === null ? timedOut : new CliError(timedOut.kind, `${formatError(timedOut)}\nThe last poll failed: ${formatError(lost)}`);
       }
       const wait = nextDelay();
       if (wait > 0) await sleep(wait);

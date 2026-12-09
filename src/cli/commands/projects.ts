@@ -5,7 +5,7 @@ import { defaultClaudeModel } from "../../protocol/models.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { request } from "../client.ts";
 import { type Command, type Io, str, strs, resourcesOf, resourceOptions } from "../command.ts";
-import { listText, table } from "../format.ts";
+import { formatError, listText, table } from "../format.ts";
 import { defaultSecondReview, projectRoutes, type HarnessLogin, type Project, type ProjectAnswer, type SecondReview } from "../../contract/projects.ts";
 import type { ReviewerSeat } from "../../protocol/roles.ts";
 
@@ -245,7 +245,7 @@ export const projectsCommands: Readonly<Record<string, Command>> = {
           p = await request(api, projectRoutes.edit, { project: added.id, body: { autoReview: auto } });
         } catch (err) {
           if (!(err instanceof CliError)) throw err;
-          throw new CliError(err.kind, `Added project ${added.id}, but its auto review was not set: ${err.message}. Set it with nexus project edit ${added.id} --auto-review`, err.status, err.code, err.retryable);
+          throw new CliError(err.kind, `Added project ${added.id}, but its auto review was not set: ${formatError(err)}. Set it with nexus project edit ${added.id} --auto-review`, err.status, err.code, err.retryable);
         }
       }
       const rules = p.standingRules == null ? "" : ", with standing rules";

@@ -534,6 +534,7 @@ test("handoff reads structured requestId conflict metadata without parsing Engli
     return await handoffCommands.handoff!.run(api as never, [], { agent: "claude-code", message: "Go." }, (() => Promise.resolve()) as never, {
       connect: () => Promise.reject(new Error("no ws")),
       versions: async () => ({ cli: "0.108.0", control: "0.108.0" }),
+      anyVersion: [],
       io: { stdin: Readable.from([]), stdout: new Writable({ write(_c, _e, d) { d(); } }), stderr: new Writable({ write(_c, _e, d) { d(); } }), env: { PATH: process.env.PATH!, HOME: h.s.home }, cwd: () => h.laptop.repo },
     });
   };

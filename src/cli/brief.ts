@@ -1,6 +1,6 @@
 /**
  * The brief a start or an item add sends: its text fields from flags, files or stdin, checked by the API's own rules
- * before it is sent. Apart from kit.ts, since those rules load zod and the contract's parsers, which only these two
+ * before it is sent. Apart from command.ts, since those rules load zod and the contract's parsers, which only these two
  * commands need.
  */
 import type { Readable } from "node:stream";
