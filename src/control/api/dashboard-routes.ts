@@ -40,7 +40,7 @@ import { itemThreads, itemView, threadStage } from "../pipeline.ts";
 import { promptSenders } from "../inbox.ts";
 import { claudeItems, conversationItems, type Item, type ShownWorker } from "../dashboard/items.ts";
 import { threadRole } from "../work-model.ts";
-import { readOnce } from "../read-once.ts";
+import { readOnce } from "./read-once.ts";
 import { landsOnItsOwn } from "../project.ts";
 import { healthPage } from "../dashboard/health-page.ts";
 import type { DoctorReport } from "../../contract/reports.ts";

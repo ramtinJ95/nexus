@@ -51,7 +51,7 @@ import { apiKeepAliveMs } from "../../contract/route.ts";
 import { perSocket } from "../../util/per-socket.ts";
 import { openTerminal } from "../../guest-terminal.ts";
 import { attachTiming, serveAttach, type AttachTiming, type Ending, type PylonDoor } from "../attach.ts";
-import { serveExec } from "../exec.ts";
+import { serveExec } from "./exec.ts";
 import { refusalStatus } from "../http-error.ts";
 import { Refusal, type RefusalKind } from "../refusal.ts";
 import { ok, on, parse, type ApiKit, type RouteEntry } from "./kit.ts";
