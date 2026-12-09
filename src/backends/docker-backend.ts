@@ -377,16 +377,16 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       }
     },
 
-    async ensurePaused(pylonId, checkpoint, signal, _retry, pause?: PauseSessions) {
+    async ensurePaused(pylonId, checkpoint, signal, _retry, pause: PauseSessions) {
       const existing = await container(pylonId, signal);
       // No container: only checkpoints remain, or nothing does. Both are already paused.
       if (existing === null) return;
       let sessions: string;
       if (existing.State.Status !== "running") {
         // Such as a pause that died after its stop: the file on the disk is what the wake relaunches.
-        sessions = encoded(pause?.fromStoppedFile !== undefined ? await stoppedSessions(existing.Id, signal, pause.fromStoppedFile) : decoded(labelsOf(existing)));
+        sessions = encoded(await stoppedSessions(existing.Id, signal, pause.fromStoppedFile));
       } else {
-        sessions = encoded(pause !== undefined ? await pause.record(guest(pylonId), containerLog(pylonId), containerMark(pylonId)) : decoded(labelsOf(existing)));
+        sessions = encoded(await pause.record(guest(pylonId), containerLog(pylonId), containerMark(pylonId)));
         // On the disk, so the checkpoint carries it to the wake.
         await markRelaunch(pylonId);
       }

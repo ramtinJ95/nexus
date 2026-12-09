@@ -69,7 +69,7 @@ export interface ProbeDeps {
   secrets: SecretSource;
   serve: TailscaleServe;
   ports: PortLinks;
-  initialLaunches?: InitialLaunches;
+  initialLaunches: InitialLaunches;
   /** Per-probe worker session lock table, shared by job wakes, initial launches and pylon commands. */
   sessionLocks: ClaudeSessionLocks;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
@@ -100,19 +100,19 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
         // A pylon that is up already holds its overlay.
         if (deps.backend.storage !== null && ["absent", "stopped"].includes(await deps.backend.state(job.pylonId))) await refuseShortDisk(deps.backend.storage, job.boot.resources.diskGiB);
         await deps.backend.ensureRunning(job.boot, job.live, signal);
-        if (job.relaunch !== false && deps.backend.sessionWake !== undefined) {
+        if (job.relaunch !== false) {
           const { log, mark } = deps.backend.sessionWake(job.pylonId);
           if (await mark.pending()) {
             await relaunchAfterWake(job.pylonId, deps.backend.guest(job.pylonId), log, deps.sessionLocks(job.pylonId));
             await mark.clear();
           }
         }
-        if (job.initialSession !== undefined && !signal.aborted) deps.initialLaunches?.start(job.pylonId, job.initialSession);
+        if (job.initialSession !== undefined && !signal.aborted) deps.initialLaunches.start(job.pylonId, job.initialSession);
         await deps.serve.converge(job.pylonId, job.live.previews, signal);
         return;
       case "pause":
         // Previews stay published, so a hit on a paused pylon reaches the gateway, which reports it and shows a waking page.
-        await deps.backend.ensurePaused(job.pylonId, job.checkpoint, signal, job.retry, probePauseSessions);
+        await deps.backend.ensurePaused(job.pylonId, job.checkpoint, signal, job.retry ?? false, probePauseSessions);
         return;
       case "delete":
         await deps.serve.converge(job.pylonId, [], signal);

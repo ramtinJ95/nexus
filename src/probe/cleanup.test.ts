@@ -10,6 +10,7 @@ import { artifactDirectory, fileCodec } from "../image/artifacts.ts";
 import { connectProbe } from "../protocol/client.ts";
 import { JobFailure } from "../protocol/jobs.ts";
 import { tempDir } from "../test-support/kit.ts";
+import { noSessionWake } from "../test-support/session-hooks.ts";
 import { diskBytes } from "../node-base/disk-bytes.ts";
 import type { VmBackend } from "../backends/backend.ts";
 import type { ImageId, NodeName, PortableArtifactId, TailnetNodeId, TemplateId } from "../foundation/ids.ts";
@@ -31,7 +32,7 @@ test("the probe sizes each artifact in its directory, deletes those it is sent u
   let slow = Promise.resolve();
   const gates = new Map<PortableArtifactId, Promise<void>>();
   const backend: VmBackend = {
-    ensureRunning: fail, ensurePaused: fail, ensureDeleted: fail, buildTemplate: fail, buildImage: fail, guest: fail,
+    ensureRunning: fail, ensurePaused: fail, sessionWake: noSessionWake, ensureDeleted: fail, buildTemplate: fail, buildImage: fail, guest: fail,
     list: async () => [], state: async () => "absent", updateSecret: async () => [],
     gitSsh: false, nestedVirtualization: false, eventJournal: null, hostBridge: null, storage: null, processes: async () => null,
     artifacts: {

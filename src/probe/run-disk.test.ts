@@ -8,6 +8,8 @@ import type { BootInputs } from "../protocol/spawn.ts";
 import { createClaudeSessionLocks } from "./guest/session-wake.ts";
 import { runJob, type ProbeDeps } from "./run.ts";
 import { tempDir } from "../test-support/kit.ts";
+import { fakeGuest } from "../test-support/fake-guest.ts";
+import { noInitialLaunches, noSessionWake } from "../test-support/session-hooks.ts";
 
 const image = "img-000000000000" as ImageId;
 const pylonId = "pylon-disk" as PylonId;
@@ -28,11 +30,14 @@ async function deps(t: import("node:test").TestContext, vm: BackendPylon["vm"] |
     storage: storage ? dir : null,
     state: async () => vm,
     async ensureRunning() { calls.push("ensureRunning"); },
+    sessionWake: noSessionWake,
+    guest: () => fakeGuest(() => assert.fail("unused")),
   } as Partial<VmBackend> as VmBackend;
   const d: ProbeDeps = {
     node: "n" as NodeName, backend, secrets: { value: () => undefined, names: () => [] },
     serve: { converge: async () => undefined, withdraw: async () => undefined },
     ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
+    initialLaunches: noInitialLaunches,
     sessionLocks: createClaudeSessionLocks(),
     fetchPeer: () => assert.fail("unused"),
     hold: () => assert.fail("unused"),

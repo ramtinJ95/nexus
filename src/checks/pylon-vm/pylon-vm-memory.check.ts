@@ -18,6 +18,7 @@ import type { BootInputs } from "../../protocol/spawn.ts";
 import { checkpointId, pylonIdOf, threadOfPylon, type ThreadId } from "../../foundation/ids.ts";
 import { parseMeminfo } from "../../probe/host.ts";
 import { checkBackend, checkBoot, emptyLive } from "./pylon-vm-check-kit.ts";
+import { noPauseSessions } from "../../test-support/session-hooks.ts";
 
 const [imageArg, stateArg, memoryArg, touchArg, diskArg] = process.argv.slice(2);
 if (imageArg === undefined || stateArg === undefined) throw new Error("usage: node src/checks/pylon-vm/pylon-vm-memory.check.ts <image directory> <state root> [memory GiB] [GiB to touch]");
@@ -128,7 +129,7 @@ print('released', flush=True)
 
   const checkpoint = checkpointId(threadOfPylon(pylonId), 1);
   const paused = performance.now();
-  await backend.ensurePaused(pylonId, checkpoint, signal());
+  await backend.ensurePaused(pylonId, checkpoint, signal(), false, noPauseSessions);
   step("PAUSE_SECONDS", ((performance.now() - paused) / 1000).toFixed(1));
   await sample("PAUSED");
   const woken = performance.now();

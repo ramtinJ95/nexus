@@ -20,6 +20,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import { checkpointId, pylonIdOf, threadOfPylon, type ThreadId } from "../../foundation/ids.ts";
 import { checkBackend, checkBoot, emptyLive } from "./pylon-vm-check-kit.ts";
+import { noPauseSessions } from "../../test-support/session-hooks.ts";
 import { unstamped } from "../../pylon-vm/controller-log.ts";
 
 const [imageArg, stateArg, roundsArg, readersArg] = process.argv.slice(2);
@@ -93,7 +94,7 @@ try {
     await delay(500 + Math.random() * 1_000);
     const [beganBefore, closedBefore] = [(await logged(began)).length, (await logged(closedUnder)).length];
     const pauseAt = Date.now();
-    await backend.ensurePaused(pylonId, checkpointId(threadOfPylon(pylonId), round), signal());
+    await backend.ensurePaused(pylonId, checkpointId(threadOfPylon(pylonId), round), signal(), false, noPauseSessions);
     const pausedAt = Date.now();
     paused = true;
     // Before the controller stops, the pause records the guest's sessions through the same guest calls the readers
