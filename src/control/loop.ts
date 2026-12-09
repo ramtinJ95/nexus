@@ -23,7 +23,6 @@ import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promi
 import { desiredPhase, previewHitter, type PreviewHitter, type RegistryWrite } from "./reconcile.ts";
 import { linkedPort } from "../services-file.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
-import { defaultClaudeModel } from "../protocol/models.ts";
 import { liveHashOf, ownerBoot, type GitIdentity } from "../protocol/spawn.ts";
 import { singleFlight, type SingleFlight } from "../util/single-flight.ts";
 import { tick, type TickContext } from "./tick.ts";
@@ -36,7 +35,8 @@ import { gitIdentityOf } from "./project.ts";
 import { elsewhere, freeHeldRoom, wakeShort } from "./placement.ts";
 import type { HeldFor } from "./placement-model.ts";
 import { pylonCapOf, solo, type People } from "./people.ts";
-import { claudeLaunch, workerDriver } from "./claude-launch.ts";
+import { claudeLaunch } from "./claude-launch.ts";
+import { threadWorkerDriver } from "./worker-driver.ts";
 import type { Registry } from "./registry.ts";
 import type { PortRange, StoredPylon, Thread } from "./thread-store.ts";
 import { tickTemplateBuild } from "./template-builds.ts";
@@ -270,14 +270,15 @@ export function startLoop(options: LoopOptions): Loop {
           const worker = registry.threads.claudeWorker(current.id);
           if (worker === undefined || (worker.state !== "pending" && (worker.state !== "starting" || worker.session === null))) return undefined;
           // An ACP worker's first launch is the send that starts its bridge, which its launch step makes once the pylon runs.
-          if (workerDriver(registry, current, worker.harness) !== "terminal") return undefined;
+          const driver = threadWorkerDriver(registry, current, worker.harness);
+          if (!driver.supportsInitialSession) return undefined;
           if (worker.prompt.length > inlinePromptChars && observation(node)?.longPrompts !== true) return undefined;
           // A handoff's launch continues the transcript its seed wrote, which a spawn's own launch does not say, so it
           // goes as the open-session that follows.
           if (worker.handoff !== undefined) return undefined;
           const session = worker.state === "starting" ? worker.session! : randomUUID();
           if (worker.state === "pending") registry.threads.moveClaudeWorker(current.id, { to: "starting", session });
-          return { harness: "claude-code", title: current.title.slice(0, 80), resume: session, prompt: worker.prompt, model: worker.model ?? defaultClaudeModel };
+          return driver.initialSession({ title: current.title, session, prompt: worker.prompt, model: worker.model });
         },
         uncountedFailed: (failure) => {
           registry.usage.failUsageRead(thread.id, failure);

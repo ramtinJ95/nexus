@@ -16,8 +16,8 @@ import { pylonIdOf, type NodeName, type Person, type PylonId, type ThreadId } fr
 import type { JobStatus, Subject } from "../protocol/jobs.ts";
 import { pylonEventSchema, type TerminalStatus, type NodeObservation, type ReportedEvent } from "../protocol/observations.ts";
 import type { ProjectId } from "../foundation/ids.ts";
-import type { HarnessId } from "../protocol/harnesses.ts";
-import { defaultClaudeModel } from "../protocol/models.ts";
+import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
+import { resolveWorkerHarness, workerDriverFor } from "./worker-driver.ts";
 import type { PylonRecord } from "./tick.ts";
 import { claudeWorkerStore, clockSkewMs, turnUnended, type ClaudeWorker, type WorkerHandoff } from "./claude-worker.ts";
 import type { NodeStore } from "./node-store.ts";
@@ -728,8 +728,9 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
           // later than now, unless Nexus typed it or launched the worker with it. An image from before hashes no prompt,
           // so its turns count for nobody. An ACP worker has no terminal: its bridge takes prompts from Nexus's sends alone.
           const worker = claude.claudeWorker(thread);
-          const acp = worker !== undefined && worker.harness !== "claude-code" && worker.session === event.session;
-          if (event.promptSha256 !== undefined && !acp && !claude.typedByNexus(thread, event.promptSha256)) humanActivity(Math.min(at, clock()), thread);
+          const bootHarnesses = worker === undefined ? undefined : jsonOrNull<HarnessDefinitions>(sql("SELECT json_extract(boot, '$.harnesses') AS harnesses FROM pylons WHERE thread = ?").get(thread)?.harnesses as string | null) ?? undefined;
+          const nonTerminal = worker !== undefined && worker.session === event.session && !workerDriverFor(worker.harness, bootHarnesses).hasTerminalInput;
+          if (event.promptSha256 !== undefined && !nonTerminal && !claude.typedByNexus(thread, event.promptSha256)) humanActivity(Math.min(at, clock()), thread);
         }
         // Only reports at the cursor's own stamp can still be resent and pass the stamp checks, so only their IDs are kept.
         const ids = [...(previous !== undefined && at === previous.at ? previousIds : []), ...(event.id === undefined ? [] : [event.id])];
@@ -799,7 +800,10 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         sql(`INSERT INTO pylons (id, thread, node, boot, first_boot, live, live_hash, pauses, submitted, attempts, failed, retrying, booted_at)
           VALUES ($id, $thread, $node, $boot, $firstBoot, $live, $liveHash, $pauses, $submitted, $attempts, $failed, $retrying, $bootedAt)`).run({ ...pylonParams(pylon), $bootedAt: pylon.bootedAt ?? null });
         // Another agent's worker without a model runs its agent's default.
-        if (claude !== undefined) addWorker(thread.id, claude.prompt, claude.harness ?? "claude-code", claude.model ?? (claude.harness === undefined || claude.harness === "claude-code" ? defaultClaudeModel : null), claude.handoff);
+        if (claude !== undefined) {
+          const harness = resolveWorkerHarness(claude.harness);
+          addWorker(thread.id, claude.prompt, harness, workerDriverFor(harness, pylon.boot.harnesses).modelFor(claude.model), claude.handoff);
+        }
         if (key !== undefined) saveStartKey(key, thread.id);
       });
     },

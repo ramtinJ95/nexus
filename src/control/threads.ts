@@ -15,7 +15,7 @@ import { NoRoom, Refusal } from "./refusal.ts";
 import { memoryShort, namedDiskShort, placeAuto, placeNear } from "./placement.ts";
 import type { Placement, Thread, ThreadSetup } from "../contract/threads.ts";
 import { pylonLive } from "./live.ts";
-import { defaultClaudeModel, deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
+import { deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
 import { defaultRoles, layered, type Roles } from "../protocol/roles.ts";
 import { notWorker, withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import { claudeTextProblem } from "../protocol/agent-kinds.ts";
@@ -27,6 +27,7 @@ import { pylonAgentsOnly, solo, type People } from "./people.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
 import type { BundleDelivery, FrozenBundle, FrozenSetup, SetupStore } from "./setups.ts";
 import type { PromptPrefixes } from "../contract/setup.ts";
+import { indefinite, resolveWorkerHarness, workerDriverFor } from "./worker-driver.ts";
 
 type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles" | "roles">;
 
@@ -67,12 +68,9 @@ export function checkAgent(agent: string | undefined, known: HarnessDefinitions,
   if (shared && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
 }
 
-/** Whether a start's worker, if it has one, is Claude Code, whose model, effort and first-prompt prefix are the owner's Claude settings. */
-const claudeCode = (request: Pick<StartRequest, "agent">) => (request.agent ?? "claude-code") === "claude-code";
-
 /** The owner's first-prompt prefix for the harness of a start's worker, or null when the start has no worker prompt or the owner set none for it. */
 export const prefixFor = (prefixes: PromptPrefixes | null | undefined, request: Pick<StartRequest, "agent" | "claude">): string | null =>
-  request.claude === undefined ? null : prefixes?.[request.agent ?? "claude-code"] ?? null;
+  request.claude === undefined ? null : prefixes?.[resolveWorkerHarness(request.agent)] ?? null;
 
 /**
  * A handoff's conversation continues only in a worker of its own harness, and names one path per file its harness's
@@ -82,7 +80,7 @@ function checkHandoff({ handoff, agent }: Pick<StartRequest, "handoff" | "agent"
   const conversation = handoff?.conversation;
   if (conversation === undefined) return;
   const { harness } = conversation;
-  if (harness !== (agent ?? "claude-code")) throw new Refusal("invalid", `handoff moves a ${harness} session, which only a ${harness} worker continues, so its agent is ${harness}`);
+  if (harness !== resolveWorkerHarness(agent)) throw new Refusal("invalid", `handoff moves a ${harness} session, which only a ${harness} worker continues, so its agent is ${harness}`);
   const definition = Object.hasOwn(known, conversation.harness) ? known[conversation.harness]!.conversation : undefined;
   if (definition === undefined) throw new Refusal("invalid", `handoff: a ${conversation.harness} session's conversation cannot be handed off, since its harness's definition names no conversation. A handoff without a conversation moves the checkout alone`);
   const { files } = definition;
@@ -111,19 +109,20 @@ export function claudePromptOf({ request, role }: Pick<Start, "request" | "role"
   return new RegExp(`^${escaped}(?:\\s|$)`).test(request.claude) ? request.claude : `${prefix} ${request.claude}`;
 }
 
-/** Checks that a Claude worker's first prompt fits, with its optional prefix and the project's standing rules. */
-function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "role">, claudePrompt: string | undefined, prefix: string | null, rules: ReturnType<typeof standingRulesFor>) {
+/** Checks that a worker's first prompt fits, with its optional prefix and the project's standing rules. */
+function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "role">, claudePrompt: string | undefined, prefix: string | null, rules: ReturnType<typeof standingRulesFor>, harnesses?: HarnessDefinitions) {
   if (claudePrompt === undefined) return;
+  const driver = workerDriverFor(start.request.agent, harnesses);
   // A reviewer's first request carries the pull request's description and the builder's brief, which Nexus does not
   // bound, so it may be as long as an open session takes. The probe hands one past the command line's room in a file.
   const maxPromptChars = start.role === "reviewer" ? maxOpenPromptChars : maxPersonPromptChars;
   const added = start.request.handoff?.conversation !== undefined ? " with the note that its session moved" : prefix !== null && claudePrompt !== start.request.claude ? ` including ${prefix}` : "";
-  if (claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `Claude prompt${added} exceeds ${maxPromptChars} characters`, "too-long");
+  if (claudePrompt.length > maxPromptChars) throw new Refusal("invalid", `${driver.shortName} prompt${added} exceeds ${maxPromptChars} characters`, "too-long");
   if (withStandingRules(claudePrompt, rules).length > maxPromptChars) {
-    throw new Refusal("invalid", `Claude prompt${added} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
+    throw new Refusal("invalid", `${driver.shortName} prompt${added} and project ${project.id}'s standing rules exceeds ${maxPromptChars} characters. Shorten the brief, or the rules that nexus project show ${project.id} prints`, "too-long");
   }
-  // Another agent's first prompt is sent as its messages are, which take only what Claude's prompt takes as typed.
-  const unsendable = claudeCode(start.request) ? null : claudeTextProblem(withStandingRules(claudePrompt, rules));
+  // An ACP worker's first prompt is sent as its messages are, which take only what Claude's prompt takes as typed.
+  const unsendable = driver.checksFirstPromptAsTyped ? claudeTextProblem(withStandingRules(claudePrompt, rules)) : null;
   if (unsendable !== null) throw new Refusal("invalid", `${start.request.agent}'s first prompt, with project ${project.id}'s standing rules if it has any, cannot be sent: ${unsendable}`);
 }
 
@@ -161,17 +160,18 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
  * model is denied. With `nexusAgentOff`, why the Nexus agent is off, a thread with a conversation must run a pylon agent
  * too, and a solo install's project must not grant the chatgpt login, whose token the pylon would wait for.
  */
-export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string): Project {
+export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string, harnesses?: HarnessDefinitions): Project {
   const { request } = start;
   if (request.claude === undefined && hasConversation(start.role)) {
     if (people.shared) throw pylonAgentsOnly(harnessStarts[start.role]);
     if (nexusAgentOff !== undefined) throw new Refusal("conflict", `${harnessStarts[start.role]}. ${nexusAgentOff}`, "no-login");
   }
-  const model = request.claude === undefined || !claudeCode(request) ? undefined : request.model ?? defaultClaudeModel;
+  const driver = workerDriverFor(request.agent, harnesses);
+  const model = request.claude === undefined || !driver.enforcesManagedModels ? undefined : driver.modelFor(request.model) ?? undefined;
   const denied = model === undefined || models === undefined ? undefined : deniedEntry(models.deniedModels, model);
   if (denied !== undefined) {
-    const instead = request.model === undefined || deniedEntry(models!.deniedModels, defaultClaudeModel) !== undefined ? "Name a model it does not deny" : `Name another model, or leave out the model for ${defaultClaudeModel}`;
-    throw new Refusal("invalid", `model ${model} is denied by ${denied} in the deniedModels of ${models!.file}, so Claude Code in a pylon would run another model in its place. ${instead}`);
+    const instead = request.model === undefined || driver.defaultModel === null || deniedEntry(models!.deniedModels, driver.defaultModel) !== undefined ? "Name a model it does not deny" : `Name another model, or leave out the model for ${driver.defaultModel}`;
+    throw new Refusal("invalid", `model ${model} is denied by ${denied} in the deniedModels of ${models!.file}, so ${driver.displayName} in a pylon would run another model in its place. ${instead}`);
   }
   const claudePrompt = claudePromptOf(start, prefix);
   const project = registry.projects.project(request.project as ProjectId);
@@ -180,7 +180,7 @@ export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start
   if (!people.shared && nexusAgentOff !== undefined && project.logins.includes("chatgpt")) {
     throw new Refusal("conflict", `Project ${project.id} grants its pylons the chatgpt login, the control plane's ChatGPT token, so its pylons cannot boot. ${nexusAgentOff}`, "no-login");
   }
-  checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start));
+  checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start), harnesses);
   if (request.node !== undefined && request.node !== "auto" && registry.nodes.node(request.node as NodeName) === undefined) throw new Refusal("invalid", `no node ${request.node}`);
   if (!hasRemote(project) && request.handoff !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, which has no remote for a handoff's pylon to clone, so it takes no handoff yet`);
   if (!hasRemote(project) && request.commit !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, so it has no commit to check out`);
@@ -317,19 +317,20 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
   /** The conversation is created before the registry row, as HarnessHost.startThread requires. */
   return async function startThread(start: Start): Promise<Thread> {
     const { request, caller, owner, role, queued, key } = start;
-    // A Claude builder runs at its seat's effort only when the table seats Claude Code as the builder.
+    // A builder runs at its seat's effort only when its driver supports effort and the table seats that harness as the builder.
+    const driver = workerDriverFor(request.agent, harnesses);
     const seat = layered(roles, [registry.roles, registry.projects.project(request.project as ProjectId)?.roles]).builder;
-    const effort = start.effort ?? (role === "builder" && request.claude !== undefined && claudeCode(request) && seat.agent === "claude-code" ? seat.effort : undefined);
+    const effort = start.effort ?? (role === "builder" && request.claude !== undefined && driver.supportsEffort && seat.agent === driver.harness ? seat.effort : undefined);
     checkAgent(request.agent, withBuiltIns(harnesses), people.shared);
     checkHandoff(request, withBuiltIns(harnesses));
-    checkStart(registry, start, people, models, null, nexusAgentOff);
+    checkStart(registry, start, people, models, null, nexusAgentOff, harnesses);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
     const ownerSetup = ownerLogins?.setup ?? (setups === undefined ? null : await setups.frozen(owner));
     const prefix = prefixFor(ownerSetup?.promptPrefix, request);
     // Re-check synchronously after reading logins/setup so a project removal or edit during the await is observed before
     // placing the pylon and reserving the project.
-    const project = checkStart(registry, start, people, models, prefix, nexusAgentOff);
+    const project = checkStart(registry, start, people, models, prefix, nexusAgentOff, harnesses);
     // Decided once from the project as read now, so the thread records the rules its first message carries.
     const rules = standingRulesFor(project, start);
     const prompt = claudePromptOf(start, prefix);
@@ -357,8 +358,8 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const observed = registry.nodes.node(node)?.observation;
     if (claudePrompt !== undefined && claudePrompt.length > inlinePromptChars && observed?.longPrompts !== true) {
       throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can start a Claude session with a first prompt of ${claudePrompt.length} characters is unknown`)
-        : new Refusal("conflict", `${node}'s probe cannot start a Claude session with a first prompt of ${claudePrompt.length} characters, over the ${inlinePromptChars} its command line takes, so it needs this release of Nexus on its probe`, "probe-too-old");
+        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters is unknown`)
+        : new Refusal("conflict", `${node}'s probe cannot start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters, over the ${inlinePromptChars} its command line takes, so it needs this release of Nexus on its probe`, "probe-too-old");
     }
     if (people.shared && observed?.ownerGrants !== true) {
       throw observed == null
@@ -423,7 +424,8 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         ...rules?.carriedBy == null ? {} : { standingRulesRevision: rules.revision },
       };
       // Ports are allocated once the pylon reports the services that want a preview.
-      const live = pylonLive({ pylonId, thread: id, node, boot }, project, [], claudePrompt === undefined || effort === undefined ? undefined : { model: request.model ?? defaultClaudeModel, effort }, guide);
+      const seatModel = driver.modelFor(request.model);
+      const live = pylonLive({ pylonId, thread: id, node, boot }, project, [], claudePrompt === undefined || effort === undefined || seatModel === null ? undefined : { model: seatModel, effort }, guide);
       const { desired: _, ...pylon } = newPylonRecord({
         thread: id, pylonId, node, desired: "running",
         boot,

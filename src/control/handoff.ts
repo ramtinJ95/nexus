@@ -6,11 +6,11 @@
  * own, never as shell text.
  */
 import { randomUUID } from "node:crypto";
-import { acpBridge, checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
+import { acpBridge, checkoutDir } from "../../images/pylon/nexus-contract.ts";
 import { secretsProfile } from "../guest-contract.ts";
 import { shellQuote } from "../foundation/shell.ts";
-import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, refusedSeed, type Handoff } from "../contract/handoff.ts";
-import { codexProvider, harnessLoginCommand, isHarness, signInGranted, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
+import { badSeed, maxSeedBytes, notCarried, refusedSeed, type Handoff } from "../contract/handoff.ts";
+import { harnessLoginCommand, isHarness, signInGranted, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
 import type { ThreadId } from "../foundation/ids.ts";
@@ -18,6 +18,8 @@ import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
 import type { WorkerHandoff } from "./claude-worker.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
+import { transcriptIn, workerDriverFor } from "./worker-driver.ts";
+export { transcriptIn };
 
 const cameFrom = ({ from }: Handoff) => `${from.host}:${from.path}`;
 
@@ -30,84 +32,15 @@ export const continuesFrom = (handoff: Handoff, label: string): string => handof
   ? `This thread continues work from ${cameFrom(handoff)} in a new ${label} session.`
   : `This thread continues the ${label} session from ${cameFrom(handoff)}. Its earlier turns are in the session's own history and are not shown or counted here.`;
 
-/**
- * A session's transcript under `projects`, Claude Code's folder of them, which in a pylon is the guest contract's
- * `claudeProjects`: in the folder of the pylon's checkout, named by the session Nexus picked.
- */
-export const transcriptIn = (projects: string, session: string): string => `${projects}/${claudeProjectSlug(checkoutDir)}/${session}.jsonl`;
-
-/**
- * The harnesses whose conversation a function of their own places in the pylon, in place of its files' paths under the
- * store, beside the `terminal` driver's other code. Claude Code resumes a session by its file's name, in the folder of
- * the directory it is launched in, so its transcript goes under the pylon checkout's folder, named by a session ID
- * Nexus picks at the start. That transcript is the one the control plane reads, which starts after what the seed wrote.
- */
-const placedByCode: Readonly<Record<HarnessId, (session: string) => readonly string[]>> = {
-  "claude-code": (session) => [transcriptIn(claudeProjects, session)],
-};
-const placementOf = (harness: HarnessId) => Object.hasOwn(placedByCode, harness) ? placedByCode[harness] : undefined;
-
-/**
- * A program `node -e` runs on a Codex session's file as it lands, with the file's path, which points the two fields
- * that name its model provider at the pylon's and changes no other byte. Codex refuses to resume a session under a
- * provider other than the one it recorded, and a person's machine records `openai` (interrogate/handoff/codex.md). A
- * file whose header is not one it knows, or that `codex exec` made, which codex-acp does not list, is refused: it prints
- * why and exits refusedSeed, since the file stays what it is on a rerun.
- */
-const codexProviderRewrite = String.raw`
-const fs = require("node:fs");
-const file = process.argv[1];
-const provider = ${JSON.stringify(codexProvider)};
-const bytes = fs.readFileSync(file);
-const refuse = (why) => { console.log(why); process.exit(${refusedSeed}); };
-const parse = (start, end) => { try { return JSON.parse(bytes.subarray(start, end).toString()); } catch { return undefined; } };
-const edits = [];
-function retarget(start, end, key, old) {
-  const field = Buffer.from('"' + key + '":' + JSON.stringify(old));
-  const at = bytes.indexOf(field, start);
-  const again = at < 0 ? -1 : bytes.indexOf(field, at + 1);
-  if (at < 0 || at >= end || (again >= 0 && again < end)) refuse("its " + key + " is not written once on its line as " + field + ", so it cannot be pointed at this pylon's provider, " + provider);
-  edits.push([at + key.length + 3, at + field.length]);
-}
-const first = bytes.indexOf(10);
-const header = first < 0 ? undefined : parse(0, first);
-const meta = header?.type === "session_meta" ? header.payload : undefined;
-if (typeof meta?.model_provider !== "string") refuse("its first line is not the session_meta of a Codex session that names its model_provider, so it cannot be pointed at this pylon's provider, " + provider);
-if (meta.source === "exec") refuse("\x60codex exec\x60 made this session, and codex-acp, which runs a pylon's Codex, does not list such sessions, so it cannot resume there. A session of Codex's interactive terminal moves");
-retarget(0, first, "model_provider", meta.model_provider);
-const key = Buffer.from('"model_provider_id"');
-for (let at = bytes.indexOf(key, first); at >= 0;) {
-  const start = bytes.lastIndexOf(10, at) + 1;
-  const next = bytes.indexOf(10, at);
-  const end = next < 0 ? bytes.length : next;
-  const record = parse(start, end);
-  const settings = record?.type === "event_msg" && record.payload?.type === "thread_settings_applied" ? record.payload.thread_settings : undefined;
-  if (typeof settings?.model_provider_id === "string") retarget(start, end, "model_provider_id", settings.model_provider_id);
-  at = bytes.indexOf(key, end);
-}
-const out = fs.openSync(file, "w");
-const put = (part) => { for (let done = 0; done < part.length;) done += fs.writeSync(out, part, done); };
-let from = 0;
-for (const [start, end] of edits) {
-  put(bytes.subarray(from, start));
-  put(Buffer.from(JSON.stringify(provider)));
-  from = end;
-}
-put(bytes.subarray(from));
-fs.closeSync(out);
-`;
-
-/** The harnesses whose files a program of their own rewrites as each lands, before anything in the pylon changes, beside the ones placed by code. */
-const rewrittenByCode: Readonly<Record<HarnessId, string>> = { codex: codexProviderRewrite };
 const rewriteOf = ({ conversation }: WorkerHandoff) =>
-  conversation !== undefined && Object.hasOwn(rewrittenByCode, conversation.harness) ? rewrittenByCode[conversation.harness]! : "";
+  conversation === undefined ? "" : workerDriverFor(conversation.harness).handoff.rewriteScript;
 
 /**
  * The session a handoff's worker launches, picked at its start: a new one for a handoff of the checkout alone and for a
  * conversation its harness's function places, and the session's own ID for one whose files keep their names.
  */
 export const handoffSession = ({ conversation }: Handoff): string =>
-  conversation === undefined || placementOf(conversation.harness) !== undefined ? randomUUID() : conversation.session;
+  conversation === undefined || workerDriverFor(conversation.harness).handoff.placeFiles !== undefined ? randomUUID() : conversation.session;
 
 /**
  * Where each of a handoff's files lands in the pylon, in its order: an absolute path where its harness's function
@@ -116,17 +49,11 @@ export const handoffSession = ({ conversation }: Handoff): string =>
 export function placesOf(handoff: WorkerHandoff, known: HarnessDefinitions): readonly string[] {
   const { conversation } = handoff;
   if (conversation === undefined) return [];
-  const placed = placementOf(conversation.harness);
+  const placed = workerDriverFor(conversation.harness, known).handoff.placeFiles;
   if (placed !== undefined) return placed(handoff.session);
   const store = Object.hasOwn(known, conversation.harness) ? known[conversation.harness]!.conversation?.store.path : undefined;
   if (store === undefined) throw new Refusal("conflict", `the handoff moves a ${conversation.harness} session, and this control plane's definition of ${conversation.harness} no longer says where its conversation goes`);
   return conversation.files.map(({ path }) => `${store}/${path}`);
-}
-
-/** The ACP server the seed starts to ask where a session of `harness` started: its worker's, when its files keep their places. */
-function askedAgent(harness: HarnessId, known: HarnessDefinitions): readonly string[] | undefined {
-  const worker = placementOf(harness) === undefined && Object.hasOwn(known, harness) ? known[harness]!.worker : undefined;
-  return worker?.driver === "acp" ? worker.argv : undefined;
 }
 
 /**
@@ -135,7 +62,7 @@ function askedAgent(harness: HarnessId, known: HarnessDefinitions): readonly str
  */
 function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions): string[] {
   if (conversation === undefined) return [];
-  const agent = askedAgent(conversation.harness, known);
+  const agent = workerDriverFor(conversation.harness, known).handoff.askedAgent;
   return agent === undefined ? [] : ["--", "node", acpBridge, "recorded", conversation.session, "--", ...agent];
 }
 
@@ -158,7 +85,7 @@ function loginOf({ conversation, from }: WorkerHandoff, known: HarnessDefinition
  * token to write.
  */
 export function checkSeedSignIn({ conversation }: Handoff, project: string, known: HarnessDefinitions, secrets: readonly SecretGrant[]): void {
-  if (conversation === undefined || askedAgent(conversation.harness, known) === undefined) return;
+  if (conversation === undefined || workerDriverFor(conversation.harness, known).handoff.askedAgent === undefined) return;
   const definition = known[conversation.harness]!;
   const { signIn } = definition;
   if (definition.conversation?.listsSignedIn !== true || signIn === null || signInGranted(definition, secrets)) return;
@@ -285,7 +212,7 @@ export function recordSeed(registry: Pick<Registry, "threads" | "now">, thread: 
   const seeded = seededBy(files[0] ?? 0, output);
   if (seeded === null) throw new Error("the seed's script did not end with the line that says what it seeded");
   const { conversation } = handoff;
-  const transcript = conversation !== undefined && placementOf(conversation.harness) !== undefined ? seeded : null;
+  const transcript = conversation !== undefined && workerDriverFor(conversation.harness).handoff.seedsTranscript ? seeded : null;
   const at = registry.now();
   if (!registry.threads.seedClaudeWorker(thread, conversation === undefined ? null : seeded, transcript, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
 }
@@ -342,7 +269,7 @@ export function seedPipe(stream: ByteStream, record: (output: string) => void, l
 export const handoffPrompt = (handoff: Handoff, branch: string, message: string): string => [
   `This conversation was handed off to Nexus with \`nexus handoff\`. It began on ${handoff.from.host} in ${handoff.from.path}, and you now run in a Nexus pylon, a machine of this thread's own.`,
   `The repository is at ${checkoutDir} here. A path under ${handoff.from.path} earlier in this conversation still resolves here, and the checkout's own path is ${checkoutDir}.`,
-  ...handoff.conversation === undefined || placementOf(handoff.conversation.harness) !== undefined ? [] : [
+  ...handoff.conversation === undefined || workerDriverFor(handoff.conversation.harness).handoff.seedsTranscript ? [] : [
     `You may resume in the folder this session started in on ${handoff.from.host}. When that folder is outside ${handoff.from.path}, the work is not in it here: it is in ${checkoutDir}.`,
   ],
   `What came along: branch ${branch} at the same commit with its unpushed commits, the staged and unstaged changes, and the untracked files that are not ignored.`,

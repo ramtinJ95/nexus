@@ -3148,6 +3148,37 @@ test("a fresh spawn on a probe with initialLaunch fences the Claude session ID a
   assert.deepEqual(commands, [{ kind: "open-session", ...spawn.initialSession }]);
 });
 
+test("a fresh spawn's initialSession uses the thread worker's harness rather than hardcoding claude-code", async (t) => {
+  const registry = openRegistry(tempDb());
+  seedRegistry(registry, { nodes: [node] });
+  const harnesses = {
+    "alt-terminal": {
+      label: "Alt Terminal",
+      menu: { text: "New Alt", place: 99 },
+      activity: "hooks" as const,
+      signIn: null,
+      session: { command: "alt", flags: [], oneTerminal: true, prompt: true },
+      setup: { files: [] },
+      shared: false,
+      install: { kind: "none" as const },
+      worker: { driver: "terminal" as const },
+    },
+  };
+  const thread = testThread();
+  registry.threads.createThread(thread, testPylon(thread, { node, boot: { image, harnesses } }), { claude: { prompt: "ship it", harness: "alt-terminal" } });
+  const fake = fakeNode({ autoFinish: true, initialLaunch: true, longPrompts: true });
+  const commands: PylonCommand[] = [];
+  const probe: ProbeClient = { ...fake.probe, command: async (_, command) => { commands.push(command); return { kind: "open-session", terminal: "t1" }; } };
+  const loop = run(t, registry, probe);
+  await until("worker started", () => registry.threads.claudeWorker(thread.id)?.state === "started");
+  await loop.wake(node);
+  const spawn = fake.submitted.find((j) => j.kind === "spawn");
+  assert.ok(spawn?.kind === "spawn" && spawn.initialSession !== undefined, "terminal worker spawn carries initialSession");
+  const session = registry.threads.claudeWorker(thread.id)!.session;
+  assert.deepEqual(spawn.initialSession, { harness: "alt-terminal", title: thread.title, resume: session, prompt: "ship it" });
+  assert.deepEqual(commands, [{ kind: "open-session", ...spawn.initialSession }]);
+});
+
 test("an ACP worker's fresh spawn carries no initialSession, and its launch sends its first prompt through its driver once, under its session", async (t) => {
   const registry = openRegistry(tempDb());
   seedRegistry(registry, { nodes: [node] });

@@ -14,6 +14,7 @@ import { commentCap, reviewedPr } from "./pr-watch-model.ts";
 import { changesKeptMs, checkEveryMs, settleMs } from "./doctor-run.ts";
 import { blocks, cannotLand, ended, gateRun, humanLabel, prRounds, reviewerApproved } from "./review-model.ts";
 import type { Behind, ModelFailure, Review, Verdict } from "../contract/reviews.ts";
+import { workerDriverFor } from "./worker-driver.ts";
 
 const spelled = (n: number) => ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][n] ?? String(n);
 const counted = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -34,9 +35,9 @@ export const stoppedShort = `Its turn ended without a pull request after ${spell
 export const parkedText = (tasks: number) => `${counted(tasks, "task")} hit the restart limit and hold the run`;
 export const dialogWaits = (t: Pick<Thread, "sessionWaitingMessage">) => `${t.sessionWaitingMessage ?? "A dialog waits for input"}, in the pylon's terminal`;
 export const plannerGaveUp = (failed: string) => `The planner gave up on its pylon: ${firstLine(failed)}`;
-/** Why a failed thread failed: the planner gave up on its pylon, or its Claude worker failed. */
+/** Why a failed thread failed: the planner gave up on its pylon, or its worker failed. */
 export const failedText = (d: Pick<ThreadDetail, "pylon" | "worker">) => d.pylon.failed !== null ? plannerGaveUp(d.pylon.failed)
-  : `The Claude worker failed${d.worker?.message === undefined ? "" : `: ${firstLine(d.worker.message)}`}`;
+  : `The ${workerDriverFor(d.worker?.harness).shortName} worker failed${d.worker?.message === undefined ? "" : `: ${firstLine(d.worker.message)}`}`;
 
 /** Why the planner holds a pylon's boot or wake, as `nexus show`, `nexus wake`, `nexus send` and the inbox say it. */
 export const bootHeldText = (held: BootHold) => `The planner holds its pylon's boot, as ${held.why}`;

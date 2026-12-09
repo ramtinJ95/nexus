@@ -20,7 +20,8 @@ import {
   type PortableArtifactId, type PylonId, type TemplateId,
 } from "../foundation/ids.ts";
 import { imageId, nodeNameSchema, objectAs, pylonIdField, sha256, templateId } from "./fields.ts";
-import { claudeSessionId, harnessDefinitionsSchema, maxOpenPromptChars } from "./agent-kinds.ts";
+import { claudeSessionId, harnessDefinitionsSchema, harnessIdSchema, maxOpenPromptChars } from "./agent-kinds.ts";
+import { harnessNamed, type HarnessId } from "./harnesses.ts";
 
 /**
  * A prompted Claude Code session a fresh `spawn` starts as soon as the VM is running, overlapping launch setup with
@@ -28,7 +29,7 @@ import { claudeSessionId, harnessDefinitionsSchema, maxOpenPromptChars } from ".
  * before sending the spawn, so the follow-up `open-session` command joins the same in-flight launch.
  */
 export interface InitialSession {
-  harness: "claude-code";
+  harness: HarnessId;
   title: string;
   resume: string;
   prompt: string;
@@ -175,7 +176,7 @@ const bootSchema = z.looseObject({
 }) satisfies z.ZodType<BootInputs>;
 
 const initialSessionSchema = z.looseObject({
-  harness: z.literal("claude-code"),
+  harness: harnessIdSchema.refine((id) => harnessNamed(id)?.worker?.driver === "terminal", "expected a terminal worker harness"),
   title: nonEmpty,
   resume: z.string().regex(claudeSessionId, "expected a Claude Code session ID"),
   prompt: nonEmpty.max(maxOpenPromptChars),

@@ -22,7 +22,7 @@ import { viewFrames, type Frames, type Watch } from "./conversation-view.ts";
 import { workerFrames } from "../contract/streams.ts";
 import { Refusal } from "./refusal.ts";
 import { typeIntoClaude } from "./inbox.ts";
-import { harnessField } from "./claude-launch.ts";
+import { threadWorkerDriver } from "./worker-driver.ts";
 import { waitsForSeed } from "./handoff.ts";
 import type { Planning } from "./planning.ts";
 import type { Registry } from "./registry.ts";
@@ -121,26 +121,27 @@ export function threadAgents(options: {
        * types it.
        */
       async send(t, message) {
+        const { harness: workerHarness, session, model, state, handoff } = worker(t);
+        const name = threadWorkerDriver(registry, t, workerHarness).shortName;
         const text = message.text.replace(/\r\n?/g, "\n").trim();
         const problem = claudeTextProblem(text);
-        if (problem !== null) throw new Refusal("invalid", `Claude cannot take this message as typed: ${problem}`);
-        if (text.length > maxPromptChars) throw new Refusal("invalid", `a message to Claude is at most ${maxPromptChars} characters, and this one is ${text.length}`);
-        const { session, model, state, handoff } = worker(t);
+        if (problem !== null) throw new Refusal("invalid", `${name} cannot take this message as typed: ${problem}`);
+        if (text.length > maxPromptChars) throw new Refusal("invalid", `a message to ${name} is at most ${maxPromptChars} characters, and this one is ${text.length}`);
         // No retry of the message ends this wait, so the refusal carries no code a client would wait on.
         if (state === "seeding" && handoff !== undefined) throw new Refusal("conflict", waitsForSeed(t.id, handoff));
-        if (session === null) throw new Refusal("conflict", `the Claude worker of ${t.id} has not started a session yet, so it takes no messages. Send it once it has started`, "not-ready");
+        if (session === null) throw new Refusal("conflict", `the ${name} worker of ${t.id} has not started a session yet, so it takes no messages. Send it once it has started`, "not-ready");
         const stored = registry.threads.claudeMessage(t.id, message.requestId);
         if (stored?.state === "sent") return { worker: stored.result };
         const typed = await inPylon(t, (probe, pylonId) => typeIntoClaude(registry, t.id, session, model, message.requestId, text, (command) => probe.command(pylonId, command)).catch((err: Partial<ProbeError>) => {
           if (err.code !== "unreachable") throw err;
-          throw Object.assign(new Error(`${err.message}. The message may still reach Claude, as one queued in the pylon behind an earlier send does, and reaches it at most once. Send it again under request ID ${message.requestId} to learn what became of it`), { code: "unreachable" });
+          throw Object.assign(new Error(`${err.message}. The message may still reach ${name}, as one queued in the pylon behind an earlier send does, and reaches it at most once. Send it again under request ID ${message.requestId} to learn what became of it`), { code: "unreachable" });
         }));
-        if (typed.kind === "uncertain") throw new Refusal("unprocessable", `an earlier send of request ${message.requestId} failed partway, or its pylon no longer knows how far it got, so Claude may have some or all of it. Check the conversation before sending it again under a new request ID`);
+        if (typed.kind === "uncertain") throw new Refusal("unprocessable", `an earlier send of request ${message.requestId} failed partway, or its pylon no longer knows how far it got, so ${name} may have some or all of it. Check the conversation before sending it again under a new request ID`);
         if (typed.kind === "nothing") {
           const [refusal, code] = ({
-            blocked: [`Claude waits at a prompt in its terminal, so nothing was typed. Attach to the pylon (\`nexus attach ${t.id}\`) and answer it, then send again`, "blocked"],
-            starting: [`Claude is not ready to take a message yet, so nothing was typed. Ask again in a moment`, "not-ready"],
-            moved: [`Terminal ${typed.terminal} stopped running Claude session ${session} before the message was typed, so nothing was typed. Send again to resume the session`, "moved"],
+            blocked: [`${name} waits at a prompt in its terminal, so nothing was typed. Attach to the pylon (\`nexus attach ${t.id}\`) and answer it, then send again`, "blocked"],
+            starting: [`${name} is not ready to take a message yet, so nothing was typed. Ask again in a moment`, "not-ready"],
+            moved: [`Terminal ${typed.terminal} stopped running ${name} session ${session} before the message was typed, so nothing was typed. Send again to resume the session`, "moved"],
           } as const)[typed.outcome];
           throw new Refusal("conflict", refusal, code);
         }
@@ -153,15 +154,17 @@ export function threadAgents(options: {
        * cancelled.
        */
       async abort(t) {
-        const { session, harness } = worker(t);
-        if (session === null) throw new Refusal("conflict", `the Claude worker of ${t.id} has not started a session yet, so it has no turn to interrupt`);
-        const { outcome } = await whileRunning(t, (probe, pylonId) => probe.command(pylonId, { kind: "interrupt-worker", session, ...harnessField(harness) })) as Extract<CommandResult, { kind: "interrupt-worker" }>;
+        const { session, harness: workerHarness } = worker(t);
+        const driver = threadWorkerDriver(registry, t, workerHarness);
+        const name = driver.shortName;
+        if (session === null) throw new Refusal("conflict", `the ${name} worker of ${t.id} has not started a session yet, so it has no turn to interrupt`);
+        const { outcome } = await whileRunning(t, (probe, pylonId) => probe.command(pylonId, driver.interruptCommand(session))) as Extract<CommandResult, { kind: "interrupt-worker" }>;
         if (outcome === "interrupted") return;
         throw new Refusal("conflict", {
-          blocked: `Claude waits at a prompt in its terminal, which Esc would cancel, so nothing was pressed. Attach to the pylon (\`nexus attach ${t.id}\`) and answer it`,
-          idle: `Claude is not working, so there is no turn to interrupt, and nothing was pressed`,
-          unknown: `Herdr Core cannot tell yet whether Claude works or waits at a prompt, so nothing was pressed. Ask again in a moment`,
-          "not-running": `no terminal runs Claude session ${session}, so there is no turn to interrupt`,
+          blocked: `${name} waits at a prompt in its terminal, which Esc would cancel, so nothing was pressed. Attach to the pylon (\`nexus attach ${t.id}\`) and answer it`,
+          idle: `${name} is not working, so there is no turn to interrupt, and nothing was pressed`,
+          unknown: `Herdr Core cannot tell yet whether ${name} works or waits at a prompt, so nothing was pressed. Ask again in a moment`,
+          "not-running": `no terminal runs ${name} session ${session}, so there is no turn to interrupt`,
         }[outcome], outcome === "blocked" ? "blocked" : undefined);
       },
       latestTurn: async (t) => registry.threads.latestClaudeTurn(t.id),
