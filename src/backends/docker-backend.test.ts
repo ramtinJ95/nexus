@@ -56,6 +56,8 @@ if (argv[0] === "exec") {
     process.stdin.on("data", (chunk) => chunks.push(chunk)).on("end", () => writeFileSync(remap(command[4]), remap(Buffer.concat(chunks).toString("latin1")), "latin1"));
   } else if (command.some((arg) => /^('runuser'|chown )/.test(arg))) {
     if (command.some((arg) => arg.includes("nexus-hook-fails-boot"))) { process.stdout.write("hook preamble\\ndotfiles hook refused boot\\n"); process.exit(${hookFailsBoot}); }
+    if (command.some((arg) => arg.includes("nexus-hook-timeout-124"))) process.exit(124);
+    if (command.some((arg) => arg.includes("nexus-hook-timeout-137"))) process.exit(137);
     if (command.some((arg) => arg.includes("nexus-hook-hangs"))) { setTimeout(() => {}, 60_000); }
     else process.exit(command.some((arg) => arg.includes("nexus-fails")) ? 3 : 0);
   }
@@ -371,6 +373,38 @@ test("a boot hook that times out fails the boot and removes the container this c
     );
     const calls = await docker.calls();
     assert.ok(calls.some((argv) => argv.join(" ") === "rm --force c11"), "the newly created container is removed when a boot hook times out");
+  } finally {
+    await docker.answer({});
+    await backend.ensureDeleted(pylon, AbortSignal.timeout(60_000));
+  }
+});
+
+test("in-container boot hook watchdog expirations (124 and 137) fail the boot and remove the container, while an ordinary nonzero hook exit only logs and continues", async (t) => {
+  const docker = await fakeDocker(t, { images: { stdout: "nexus-test\n" }, "ps -a -q --filter name=^pylon-a$": { stdout: "c12\n" } });
+  t.after(() => execFileAsync("pkill", ["-f", join(docker.root, "pi-sandbox")]).catch(() => undefined));
+  t.after(() => rm(join(tmpdir(), "nexus-docker-services", pylon), { recursive: true, force: true }));
+  const makeBoot = (repo: string): BootInputs & { source: { kind: "fresh" } } => ({
+    pylonId: pylon, image: "img-test00000000", source: { kind: "fresh", preSetup: null }, resources: { cpus: 1, memoryGiB: 1, diskGiB: 1 },
+    network: { allowedHosts: [], secrets: [] }, repo: { kind: "empty", branch: "main" },
+    dotfiles: { repo, ref: "main" },
+  });
+  const backend = createDockerBackend({ images });
+  try {
+    for (const code of [124, 137]) {
+      const from = (await docker.calls()).length;
+      await assert.rejects(
+        backend.ensureRunning(makeBoot(`https://example.com/nexus-hook-timeout-${code}.git`), { previews: [], overlay: [] }, AbortSignal.timeout(60_000)),
+        { code: "backend", message: "Boot hook 1 of 2 did not finish within 120 s, so the boot failed" },
+      );
+      const calls = (await docker.calls()).slice(from);
+      assert.ok(calls.some((argv) => argv.join(" ") === "rm --force c12"), `watchdog exit ${code} removes the newly created container`);
+    }
+
+    const from = (await docker.calls()).length;
+    await backend.ensureRunning(makeBoot("https://example.com/nexus-fails.git"), { previews: [], overlay: [] }, AbortSignal.timeout(60_000));
+    const calls = (await docker.calls()).slice(from);
+    assert.ok(!calls.some((argv) => argv[0] === "rm"), "ordinary nonzero hook exit does not remove the container");
+    assert.match(await readFile(join(docker.root, "container.log"), "utf8"), /Boot hook exited 3/);
   } finally {
     await docker.answer({});
     await backend.ensureDeleted(pylon, AbortSignal.timeout(60_000));

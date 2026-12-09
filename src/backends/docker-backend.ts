@@ -49,6 +49,7 @@ const decoded = (labels: Record<string, string>): readonly PausedSession[] | nul
 /** The harness definitions of control.json that the pylon's boot carried, which its container and every checkpoint of it keep. */
 const harnessesLabel = "nexus.harnesses";
 const savedImage = "image.tar";
+const setupLimitText = `passed its ${bootPolicyLimits.setupMs / 60_000}-minute limit`;
 const nexusApiProfile = "/etc/profile.d/nexus-api.sh";
 
 /** Runs each resume command in turn, and prints its outcome as a pylon's controller logs it. */
@@ -204,11 +205,15 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       if (options.hostBridgePort !== undefined) await dockerExec(pylonId, ["sh", "-c", `printf 'export NEXUS_API=%s\\n' "$NEXUS_API" > ${nexusApiProfile}`]);
       await guest(pylonId).writeFiles(parts);
       const hooks = bootHooks(boot);
-      const hookTimeoutMs = options.hookTimeoutMs ?? bootPolicyLimits.hookMs + bootPolicyLimits.dockerExecGraceMs;
+      const hookLimitMs = bootPolicyLimits.hookMs;
+      const hookTimeoutMs = options.hookTimeoutMs ?? hookLimitMs + bootPolicyLimits.dockerExecGraceMs;
       for (let i = 0; i < hooks.length; i++) {
-        const { exitCode, output } = await dockerExec(pylonId, asRoot(hooks[i]!, bootPolicyLimits.hookMs), { cwd: "/", timeoutMs: hookTimeoutMs });
+        const { exitCode, output } = await dockerExec(pylonId, asRoot(hooks[i]!, hookLimitMs), { cwd: "/", timeoutMs: hookTimeoutMs });
         if (output !== "") await log(output.trimEnd());
-        if (exitCode === null) throw new JobFailure("backend", `Boot hook ${i + 1} of ${hooks.length} did not finish within ${hookTimeoutMs / 1000} s, so the boot failed`);
+        if (exitCode === null || exitCode === 124 || exitCode === 137) {
+          const budgetMs = exitCode === null ? hookTimeoutMs : hookLimitMs;
+          throw new JobFailure("backend", `Boot hook ${i + 1} of ${hooks.length} did not finish within ${budgetMs / 1000} s, so the boot failed`);
+        }
         if (exitCode === hookFailsBoot) throw new JobFailure("backend", output.trimEnd().split("\n").at(-1) || "a boot hook failed the boot");
         if (exitCode !== 0) await log(`Boot hook exited ${exitCode}`);
       }
@@ -217,7 +222,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       const setup = diskSetup({ ...boot, source });
       const { exitCode, output } = await runSetup(pylonId, setup.commands);
       if (exitCode !== 0) {
-        throw setupRemoved(pylonId, setup.retry, `Setup ${exitCode === null ? "passed its 20-minute limit" : `exited ${exitCode}`}`, output.slice(-4096), exitCode ?? undefined);
+        throw setupRemoved(pylonId, setup.retry, `Setup ${exitCode === null ? setupLimitText : `exited ${exitCode}`}`, output.slice(-4096), exitCode ?? undefined);
       }
       if (output !== "") await log(output.trimEnd());
     }
@@ -453,7 +458,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       try {
         await dockerExec(build, ["mkdir", "-p", workspaceDir]);
         const setup = await runSetup(build, templateSetup(inputs));
-        if (setup.exitCode !== 0) throw new JobFailure("setup-failed", `the setup of template ${template} ${setup.exitCode === null ? "passed its 20-minute limit" : `exited ${setup.exitCode}`}`, setup.output.slice(-4096));
+        if (setup.exitCode !== 0) throw new JobFailure("setup-failed", `the setup of template ${template} ${setup.exitCode === null ? setupLimitText : `exited ${setup.exitCode}`}`, setup.output.slice(-4096));
         await docker(["stop", build], { signal });
         await docker(["commit", build, templateRef(template)], { signal });
       } finally {
