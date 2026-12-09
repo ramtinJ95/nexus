@@ -41,7 +41,7 @@ import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, ty
 import { ensureCore } from "../guest-contract.ts";
 import { checkoutReader } from "../checkout-files.ts";
 import type { HostBridge, HostBridgeAnswer } from "../host-bridge.ts";
-import { freePort, listening, tempDir, testImage, until } from "../test-support/kit.ts";
+import { freePort, listening, tempDir, testImage, until, watch } from "../test-support/kit.ts";
 import { acpBridge, outputsDir, sessionsFile, workersDir } from "../../images/pylon/nexus-contract.ts";
 
 const node = "test-node" as NodeName;
@@ -1123,6 +1123,7 @@ test("the outcome of a Claude send waits for one queued behind a slow send, type
   const core = fakeCore();
   core.add(claudeTerminal(session, "working"));
   const base = fakeGuest((argv) => core.reply(argv) ?? assert.fail(`unexpected exec ${argv.join(" ")}`));
+  const slowEntered = Promise.withResolvers<void>();
   const slow = Promise.withResolvers<void>();
   const typed: string[] = [];
   const guest: Guest = {
@@ -1131,22 +1132,38 @@ test("the outcome of a Claude send waits for one queued behind a slow send, type
       const request = coreRequest(argv);
       if (request?.method !== "terminal.send") return base.exec(argv, options);
       const text = request.params.text as string;
-      if (text === "slow") await slow.promise;
+      if (text === "slow") {
+        slowEntered.resolve();
+        await slow.promise;
+      }
       typed.push(text);
       return text === "breaks" ? { exitCode: 1, output: "herdr-core: connection to the core closed", truncated: false } : base.exec(argv, options);
     },
   };
-  const { client } = await setup(t, {}, guest);
+  let whoisCalls = 0;
+  const { client, connect } = await setup(t, { whois: async () => { whoisCalls++; return controlPlane; } }, guest);
   await running(client);
-  const sending = ["slow", "queued"].map((text) => client.command(pylonId, { kind: "send-worker", session, text, requestId: `msg:${text}` }));
-  let settled = false;
-  const outcome = client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:queued" }).finally(() => { settled = true; });
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.equal(settled, false, "the outcome waits while the send waits behind the slow one");
+  const slowSend = client.command(pylonId, { kind: "send-worker", session, text: "slow", requestId: "msg:slow" });
+  await slowEntered.promise;
+  const queuedClient = connect();
+  t.after(() => queuedClient.close());
+  const whoisBeforeQueued = whoisCalls;
+  const queuedSend = queuedClient.command(pylonId, { kind: "send-worker", session, text: "queued", requestId: "msg:queued" });
+  await until("the queued send reached the probe", () => whoisCalls > whoisBeforeQueued);
+  // A full round-trip on the probe ensures the queued POST body has been parsed and remembered before asking for its outcome.
+  assert.deepEqual(await client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:never" }), { kind: "send-worker-outcome", send: "unknown" });
+  const outcomeClient = connect();
+  t.after(() => outcomeClient.close());
+  const whoisBeforeOutcome = whoisCalls;
+  const outcome = outcomeClient.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:queued" });
+  const outcomeSettled = watch(outcome);
+  await until("the outcome query reached the probe", () => whoisCalls > whoisBeforeOutcome);
+  assert.equal(await client.job("job-none" as JobId), "unknown");
+  assert.equal(await outcomeSettled(), false, "the outcome waits while the send waits behind the slow one");
   slow.resolve();
   const queued = { outcome: "queued", terminal: "t1", resumed: false };
   assert.deepEqual(await outcome, { kind: "send-worker-outcome", send: queued });
-  assert.deepEqual(await Promise.all(sending), [{ kind: "send-worker", ...queued }, { kind: "send-worker", ...queued }]);
+  assert.deepEqual(await Promise.all([slowSend, queuedSend]), [{ kind: "send-worker", ...queued }, { kind: "send-worker", ...queued }]);
   assert.deepEqual(await client.command(pylonId, { kind: "send-worker-outcome", requestId: "msg:queued" }), { kind: "send-worker-outcome", send: queued }, "a settled send is still known");
 
   await assert.rejects(client.command(pylonId, { kind: "send-worker", session, text: "breaks", requestId: "msg:breaks" }), /whether the message went in is unknown/);
@@ -1157,6 +1174,7 @@ test("the outcome of a Claude send waits for one queued behind a slow send, type
 
 test("a prompted Claude launch sent again while the first still runs waits for it", async (t) => {
   const execs: string[] = [];
+  const firstEntered = Promise.withResolvers<void>();
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
   const core = fakeCore();
@@ -1165,18 +1183,26 @@ test("a prompted Claude launch sent again while the first still runs waits for i
     ...base,
     async exec(argv, options) {
       execs.push(argv[2] === ensureCore ? "ensureCore" : coreRequest(argv)?.method ?? argv[0]!);
-      if (execs.length === 1) await held;
+      if (execs.length === 1) {
+        firstEntered.resolve();
+        await held;
+      }
       return base.exec(argv, options);
     },
   };
-  const { client } = await setup(t, {}, guest);
+  let whoisCalls = 0;
+  const { client, connect } = await setup(t, { whois: async () => { whoisCalls++; return controlPlane; } }, guest);
   await running(client);
   const launch = { kind: "open-session" as const, harness: "claude-code" as const, title: "worker", resume: "6f1c2a9e-3b7d-4e05-8c21-9d4b7a1e5f30", prompt: "hello" };
   execs.length = 0;
   const first = client.command(pylonId, launch);
-  while (execs.length === 0) await new Promise((r) => setTimeout(r, 5));
-  const again = client.command(pylonId, launch);
-  await new Promise((r) => setTimeout(r, 100));
+  await firstEntered.promise;
+  const secondClient = connect();
+  t.after(() => secondClient.close());
+  const whoisBeforeAgain = whoisCalls;
+  const again = secondClient.command(pylonId, launch);
+  await until("the second launch reached the probe", () => whoisCalls > whoisBeforeAgain);
+  assert.equal(await client.job("job-none" as JobId), "unknown");
   assert.equal(execs.length, 1, "the second launch ran nothing while the first held the guest");
   release();
   await Promise.all([assert.rejects(first, /seeding Claude state failed: no node in this guest/), assert.rejects(again, /seeding Claude state failed/)]);
@@ -2417,19 +2443,55 @@ test("a drain stops a running spawn, lets a pause the control plane sent finish,
   assert.deepEqual(await client.submit(envelope({ kind: "delete", pylonId: pylonC }, node, Date.now())), { rejected: "draining" }, "draining lasts until close");
 });
 
+function fakeDrainClock(start = 10_000) {
+  let now = start;
+  const timers: { at: number; fire: () => void }[] = [];
+  const schedule = (ms: number, fire: () => void) => {
+    if (ms <= 0) { queueMicrotask(fire); return; }
+    timers.push({ at: now + ms, fire });
+  };
+  return {
+    timing: {
+      now: () => now,
+      sleep: (ms: number) => new Promise<void>((resolve) => schedule(ms, resolve)),
+      timeoutSignal: (ms: number) => {
+        const ac = new AbortController();
+        schedule(ms, () => ac.abort(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })));
+        return ac.signal;
+      },
+    },
+    async advance(ms: number) {
+      now += ms;
+      for (const timer of timers.filter((entry) => entry.at <= now)) {
+        const i = timers.indexOf(timer);
+        if (i !== -1) timers.splice(i, 1);
+        timer.fire();
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+    pending: () => timers.length,
+  };
+}
+
 test("a drain records why a pause failed, and a pause still running when its time is up as out of time, within that time", async (t) => {
   const file = await shutdownFile(t);
-  const { probe, fake } = await setup(t, { shutdownFile: file, log: () => {} });
+  const clock = fakeDrainClock();
+  const { probe, fake } = await setup(t, { shutdownFile: file, log: () => {}, timing: clock.timing });
   fake.pylons.set(pylonA, up(pylonA));
   fake.pylons.set(pylonB, up(pylonB));
+  const pausedB = Promise.withResolvers<void>();
   fake.backend.ensurePaused = async (id, _checkpoint, signal) => {
     if (id === pylonA) throw new JobFailure("checkpoint-failed", `${pylonA}: qemu refused the checkpoint`);
+    pausedB.resolve();
     await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   };
-  const started = Date.now();
-  const outcomes = await probe.drain(300);
-  const took = Date.now() - started;
-  assert.ok(took >= 300 && took < 60_000, `${took} ms: at least the drain's time, and the upper bound only ends a hang`);
+  const draining = probe.drain(300);
+  const settled = watch(draining);
+  await pausedB.promise;
+  await clock.advance(299);
+  assert.equal(await settled(), false, "the drain waits out the full 300 ms budget");
+  await clock.advance(1);
+  const outcomes = await draining;
   const failures = { [pylonA]: `${pylonA}: qemu refused the checkpoint`, [pylonB]: "it did not pause within the shutdown's 0.3 s" };
   assert.deepEqual(outcomes, [{ pylonId: pylonA, failed: failures[pylonA] }, { pylonId: pylonB, failed: failures[pylonB] }]);
   assert.deepEqual(await recordIn(file), { pylons: { [pylonA]: { failed: failures[pylonA] }, [pylonB]: { failed: failures[pylonB] } } });
@@ -2437,15 +2499,20 @@ test("a drain records why a pause failed, and a pause still running when its tim
 
 test("a drain keeps its time though the backend's pause ignores the abort, and records that pylon as out of time", async (t) => {
   const file = await shutdownFile(t);
-  const { probe, fake } = await setup(t, { shutdownFile: file, log: () => {} });
+  const clock = fakeDrainClock();
+  const { probe, fake } = await setup(t, { shutdownFile: file, log: () => {}, timing: clock.timing });
   fake.pylons.set(pylonA, up(pylonA));
+  const pausedStarted = Promise.withResolvers<void>();
   const paused = Promise.withResolvers<void>();
-  fake.backend.ensurePaused = () => paused.promise;
+  fake.backend.ensurePaused = () => { pausedStarted.resolve(); return paused.promise; };
   try {
-    const started = Date.now();
-    const outcomes = await probe.drain(300);
-    const took = Date.now() - started;
-    assert.ok(took >= 300 && took < 60_000, `${took} ms: at least the drain's time, and the upper bound only ends a hang`);
+    const draining = probe.drain(300);
+    const settled = watch(draining);
+    await pausedStarted.promise;
+    await clock.advance(299);
+    assert.equal(await settled(), false, "the drain waits out the full 300 ms budget");
+    await clock.advance(1);
+    const outcomes = await draining;
     const failed = "it did not pause within the shutdown's 0.3 s";
     assert.deepEqual(outcomes, [{ pylonId: pylonA, failed }]);
     assert.deepEqual(await recordIn(file), { pylons: { [pylonA]: { failed } } });
