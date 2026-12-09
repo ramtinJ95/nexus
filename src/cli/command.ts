@@ -71,7 +71,6 @@ export const globalFlags: readonly GlobalFlag[] = [
   { name: "help", type: "boolean", short: "h" },
 ];
 
-/** The flags every command takes, before or after its name, derived from `globalFlags`. */
 export const globalOptions: ParseArgsOptionsConfig = Object.fromEntries(
   globalFlags.map(({ name, type, short }) => [name, short === undefined ? { type } : { type, short }]),
 );

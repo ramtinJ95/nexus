@@ -15,16 +15,13 @@ export async function request<R extends ApiRoute>(api: Api, route: R, args: Call
   return await api(route.method, path, body, route.idleMs) as ReplyOf<R>;
 }
 
-/** The bytes a route that answers a file serves. */
 export async function fileOf<R extends ApiRoute<"GET", string, FileBytes>>(api: Api, route: R, args: CallArgs<R>): Promise<Buffer> {
   const { path, body } = callOf(route, args);
   return await api(route.method, path, body, route.idleMs, "bytes") as Buffer;
 }
 
-/** The event payload type `E` of a route whose reply includes `EventStream<E>`. */
 export type StreamEventOf<R> = Extract<ReplyOf<R>, EventStream<unknown>> extends EventStream<infer E> ? E : never;
 
-/** Follows an SSE route, delivering each parsed event typed by the route's `EventStream<E>`. */
 export function followRoute<R extends ApiRoute<"GET", string, unknown>>(
   follow: Follow,
   route: R & (StreamEventOf<R> extends never ? never : unknown),

@@ -69,7 +69,6 @@ const action = (done: string, call: (api: Api, thread: string) => Promise<null>)
 /** One outcome of a command given several threads, in the order given, as `--json` prints it. */
 type Outcome = { given: string; reply: unknown } | { given: string; error: string; kind: CliError["kind"]; status: number | null; code: string | null };
 
-/** How many threads a command given several works on at once. */
 const eachAtOnce = 4;
 
 /**
@@ -331,7 +330,7 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
       const requestId = str(v, "request-id") ?? `msg:${randomUUID()}`;
       const body = { text, requestId, mode: steer ? "steer" as const : "followUp" as const };
       const message = () => request(api, routes.message, { thread: id!, body });
-      // A Claude worker's message is typed in its pylon, so its send waits for a paused pylon to wake. Only a
+      // A worker's message is delivered in its pylon, so its send waits for a paused pylon to wake. Only a
       // refusal that ends by itself is asked again, and the API takes the same request ID as the same message, so a
       // send that does not watch waits that way for any thread rather than reading the thread first. A watch needs
       // the thread as it was before the message, to tell its reply from the last one.

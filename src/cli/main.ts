@@ -159,8 +159,7 @@ async function runCommand(name: string, args: readonly string[], io: Io): Promis
 
 /**
  * One run of the CLI, which returns its exit code. Tests call it in their own process with streams and an environment
- * of their own. attach and --rules-file - still read the process's own terminal and stdin, and a start without
- * --project the process's working directory.
+ * of their own.
  */
 export async function main(argv: readonly string[], io: Io = process): Promise<number> {
   const invocation = invocationOf(argv);
