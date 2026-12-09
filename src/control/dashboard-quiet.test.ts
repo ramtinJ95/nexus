@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Thread } from "./thread-store.ts";
-import type { ImageId, NodeName, TailnetNodeId } from "../ids.ts";
+import type { ImageId, NodeName, TailnetNodeId } from "../foundation/ids.ts";
 import { callText, runningPylon, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 import { testApi } from "../test-support/api-kit.ts";
 

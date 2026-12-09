@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { seedClaudeState } from "./launchers.ts";
 import { coreError, coreNotRunning, fakeCore, fakeGuest, sessionsFileReply, type ExecReply, type FakeCore } from "../../backends/fake-guest.ts";
-import type { PylonId } from "../../ids.ts";
+import type { PylonId } from "../../foundation/ids.ts";
 import type { PausedSession } from "../../protocol/observations.ts";
 import { claudeSessionLock, finishRelaunch, pauseSessions, recordBeforePause, relaunchAfterWake, type RelaunchMark } from "./session-wake.ts";
 import { openSession, sendToClaude, sessionFacts, type SessionRecord } from "./sessions.ts";

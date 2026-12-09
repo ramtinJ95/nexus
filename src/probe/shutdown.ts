@@ -11,12 +11,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { VmBackend } from "../backends/backend.ts";
-import { shutdownCheckpointId, type JobId, type NodeName, type PylonId } from "../ids.ts";
+import { shutdownCheckpointId, type JobId, type NodeName, type PylonId } from "../foundation/ids.ts";
 import { readJson, saveJson } from "../node-base/json-file.ts";
-import { nonEmpty, parse } from "../parse.ts";
+import { nonEmpty, parse } from "../foundation/parse.ts";
 import { pylonIdSchema } from "../protocol/fields.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
-import { serialQueue } from "../single-flight.ts";
+import { serialQueue } from "../util/single-flight.ts";
 import type { createJobTable } from "./jobs.ts";
 
 /** How long a shutdown gives its pauses. deploy/nexus-probe.service's TimeoutStopSec leaves 30 s more for the close. */

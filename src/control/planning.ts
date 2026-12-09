@@ -17,14 +17,14 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { mint, planningPrefix, tokenBlocks } from "./agent-protocol.ts";
 import { maxPromptChars } from "../protocol/commands.ts";
-import { singleFlight } from "../single-flight.ts";
+import { singleFlight } from "../util/single-flight.ts";
 import { Refusal } from "./refusal.ts";
 import type { Pipeline } from "./pipeline.ts";
 import type { ItemRecord } from "./pipeline-store.ts";
 import type { Proposal, ProposalQuestion, Unanswered } from "./questions.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
-import { isItemId, itemIdFrom, type ItemId, type ThreadId } from "../ids.ts";
+import { isItemId, itemIdFrom, type ItemId, type ThreadId } from "../foundation/ids.ts";
 import { notConfigured } from "./not-configured.ts";
 import { isOpenStatus } from "./reconcile.ts";
 

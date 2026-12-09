@@ -3,7 +3,9 @@
  * Code session ID and typed text must pass. Each kind's definition is in harnesses.ts.
  */
 import { z } from "zod";
+import { digestPattern } from "./deploy.ts";
 import { harnessIdPattern, harnesses, type HarnessDefinition } from "./harnesses.ts";
+import { reservedAgentNames } from "./roles.ts";
 import { secretHostPattern, secretNamePattern, signInFlows } from "./secret-grants.ts";
 
 /** A Claude Code session ID as Nexus takes one: it names the session's transcript file and its launch directory. */
@@ -18,8 +20,7 @@ export const maxOpenPromptChars = 131_072;
 
 export const harnessIdSchema = z.string().regex(harnessIdPattern, "expected a harness ID: lowercase letters, digits and hyphens, starting with a letter");
 
-const hexSha256 = /^[0-9a-f]{64}$/;
-const sha256 = z.string().regex(hexSha256, "expected a sha256 in lowercase hex");
+const sha256 = z.string().regex(digestPattern, "expected a sha256 in lowercase hex");
 const npmVersion = "an npm install in control.json names its version and its tarball's sha256, as only a built-in takes a pin of pins.json";
 const envName = z.string().regex(secretNamePattern, "expected an environment variable's name");
 /** A path a handoff writes in the pylon, under `folder`, which it cannot leave. */
@@ -75,7 +76,7 @@ const definitionSchema = z.strictObject({
       kind: z.literal("npm"),
       package: z.string().regex(/^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/, "expected an npm package name"),
       version: z.string({ error: npmVersion }).regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, "expected an exact version"),
-      sha256: z.string({ error: npmVersion }).regex(hexSha256, "expected a sha256 in lowercase hex"),
+      sha256: z.string({ error: npmVersion }).regex(digestPattern, "expected a sha256 in lowercase hex"),
     }),
     z.strictObject({
       kind: z.literal("archive"),
@@ -106,7 +107,7 @@ export const harnessDefinitionsSchema = z.record(harnessIdSchema, definitionSche
     }
   }
   // A seat's agent and a start's agent take these two words, so no harness can be named either.
-  for (const id of ["nexus", "default"]) if (Object.hasOwn(added, id)) ctx.addIssue({ code: "custom", path: [id], message: `${id} names the Nexus agent or the builder seat's agent wherever an agent is named, so no harness can be named ${id}` });
+  for (const id of reservedAgentNames) if (Object.hasOwn(added, id)) ctx.addIssue({ code: "custom", path: [id], message: `${id} names the Nexus agent or the builder seat's agent wherever an agent is named, so no harness can be named ${id}` });
 });
 
 /**

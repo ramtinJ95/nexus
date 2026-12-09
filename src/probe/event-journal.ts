@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { maxSnapshotEvents, type PylonEvent, type ReportedEvent } from "../protocol/observations.ts";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 
 /**
  * Each pylon keeps its newest reports, so one that reports in a loop cannot evict another's before control reads them.

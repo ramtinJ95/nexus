@@ -16,8 +16,8 @@ import { createRegistry, Harness, LiveDoc, type ConversationId, type Conversatio
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import type { Models } from "@earendil-works/pi-ai/models";
-import { checkoutReader } from "../../checkout-files.ts";
-import type { PylonId } from "../../ids.ts";
+import { checkoutLimiter, checkoutReader } from "../../checkout-files.ts";
+import type { PylonId } from "../../foundation/ids.ts";
 import { trackActivity, type AgentFacts, type HarnessActivity } from "./activity.ts";
 import { pylonEnvs, type PylonLocator } from "./pylon-env.ts";
 import { latestTurn, turnSnapshots } from "./turn-snapshot.ts";
@@ -150,9 +150,10 @@ export async function openHarnessHost(options: HarnessHostOptions): Promise<Harn
   const envs = pylonEnvs(options.locator, { tailscaled: options.tailscaled, ...(options.probeKeyFile === undefined ? {} : { probeKeyFile: options.probeKeyFile }), log });
   const registry = createRegistry();
   registry.install(CodingTools);
+  const checkoutPipes = checkoutLimiter();
   registry.install(turnSnapshots(() => harness, async (pylon, turn) => {
     const { client } = await options.locator.awaitRunning(pylon);
-    await checkoutReader((argv) => client.stream(pylon, argv), checkoutDir).snapshot(turn);
+    await checkoutReader((argv) => client.stream(pylon, argv), checkoutDir, undefined, undefined, checkoutPipes).snapshot(turn);
   }, log));
   const harness = await Harness.open(await openNodeSqliteStorage(options.storagePath), {
     models: options.models,

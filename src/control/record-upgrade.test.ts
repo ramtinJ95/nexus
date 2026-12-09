@@ -8,7 +8,7 @@ import { personOnly, type HoldCode } from "./holds.ts";
 import { reservedNames, type ReservedCase } from "../contract/reserved.ts";
 import { upgradeAttempts, upgradeReview, upgradeSubmitted } from "./record-upgrade.ts";
 import { findingSchema, maxRounds, secondReads, type Review, type SecondReviewer } from "./review-model.ts";
-import type { JobId, NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { JobId, NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import { addThread, seedRegistry, testRegistry, testReview } from "../test-support/registry-kit.ts";
 import { openRegistry } from "./registry.ts";
 import { noAttempts, type Attempts, type FailedAttempt } from "./reconcile.ts";

@@ -1,6 +1,6 @@
 /** Renders the home page: what waits on the person beside the work in flight, and the preview of a thread picked from either. */
 import { desiredPhase } from "../reconcile.ts";
-import type { NodeName } from "../../ids.ts";
+import type { NodeName } from "../../foundation/ids.ts";
 import type { ServerDetail, ThreadNeed } from "../wire.ts";
 import type { Thread } from "../thread-store.ts";
 import { landsOnItsOwn, type Project } from "../project.ts";

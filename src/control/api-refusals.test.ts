@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { processStream } from "../process-stream.ts";
+import { processStream } from "../backends/process-stream.ts";
 import { probeError } from "../protocol/http.ts";
 import { BodyTooLarge } from "../node-base/request-body.ts";
 import { deployment, reporterHeaders, testApi, withThread } from "../test-support/api-kit.ts";
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 import { errorReply } from "./api/server.ts";
 import { DeployDraining } from "./drain.ts";
 import { HttpError, type RefusalStatus } from "./http-error.ts";

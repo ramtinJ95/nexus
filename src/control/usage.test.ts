@@ -14,9 +14,9 @@ import { usageFilter } from "./usage.ts";
 import { tokenCount, utc } from "../contract/usage.ts";
 import type { AgentCall, Tokens } from "./agent-usage.ts";
 import { checkCaller, reviewerCaller, roleOf, verifyCaller } from "./agent-protocol.ts";
-import { processStream } from "../process-stream.ts";
+import { processStream } from "../backends/process-stream.ts";
 import type { ConversationId } from "./harness/host.ts";
-import type { ImageId, LiveHash, NodeName, Person, ProjectId, PylonId, ThreadId } from "../ids.ts";
+import type { ImageId, LiveHash, NodeName, Person, ProjectId, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { runningPylon, tempDir } from "../test-support/kit.ts";
 

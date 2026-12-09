@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { JobFailure } from "../protocol/jobs.ts";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import { readRoutes, servedMaxAgeMs, startPreviews } from "./serve.ts";
 import { fakeTailscale, nodeHost, viaGateway } from "./fake-tailscale.ts";
 

@@ -15,7 +15,7 @@
  * the diffs are read by the client from the JSON API, because each read reaches into the pylon and counts as a
  * human's visit, so they are read when asked for rather than with every poll.
  */
-import type { ItemId, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../../ids.ts";
+import type { ItemId, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 import type { ThreadDetail, ThreadRow } from "../wire.ts";
 import type { Thread } from "../thread-store.ts";
 import type { AgentView, QueuedThread } from "../../contract/threads.ts";

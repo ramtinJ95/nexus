@@ -1,6 +1,6 @@
 import type { Starter } from "../people.ts";
 import type { z } from "zod";
-import { isPipelineRequestId, requestIds, type Person, type ProjectId, type ThreadId } from "../../ids.ts";
+import { isPipelineRequestId, requestIds, type Person, type ProjectId, type ThreadId } from "../../foundation/ids.ts";
 import type { StartKey } from "../start-request.ts";
 import type { Thread } from "../thread-store.ts";
 import { HttpError } from "../http-error.ts";

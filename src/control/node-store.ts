@@ -1,5 +1,5 @@
 import { jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
-import type { NodeName, PylonId, TailnetNodeId } from "../ids.ts";
+import type { NodeName, PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import type { NodeCapacity, NodeObservation, PylonObservation } from "../protocol/observations.ts";
 
 /** A phase a pylon passes through on its way to another, and when the node's observations first showed it there. */

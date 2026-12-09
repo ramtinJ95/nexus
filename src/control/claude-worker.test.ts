@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { claudeMoves, type ClaudeMove, type ClaudeWorkerState } from "./claude-worker.ts";
 import { addThread, claudeWorkerAt, seedRegistry, testNode, testRegistry } from "../test-support/registry-kit.ts";
 import type { Registry } from "./registry.ts";
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 
 /** The states of a launch. A handoff's worker waits in `seeding` before them, which api-handoff.test.ts covers. */
 type LaunchState = Exclude<ClaudeWorkerState, "seeding">;

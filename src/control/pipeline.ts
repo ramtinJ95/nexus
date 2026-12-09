@@ -10,8 +10,8 @@
  */
 import { operator, solo, type People, type Starter } from "./people.ts";
 import { defaultClaudeModel, type ClaudeModelPolicy } from "../protocol/models.ts";
-import { singleFlight } from "../single-flight.ts";
-import { newItemId, requestIds, type ItemId, type Person, type ProjectId, type ThreadId } from "../ids.ts";
+import { singleFlight } from "../util/single-flight.ts";
+import { newItemId, requestIds, type ItemId, type Person, type ProjectId, type ThreadId } from "../foundation/ids.ts";
 import { Refusal } from "./refusal.ts";
 import { queuedView, refusedLately, startRefused, waitOf, type ThreadQueue } from "./queue.ts";
 import { settled, trackStep, type Review } from "./review-model.ts";

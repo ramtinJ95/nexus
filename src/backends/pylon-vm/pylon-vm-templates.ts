@@ -12,7 +12,7 @@ import { refuseShortDisk } from "../../disk-space.ts";
 import { JobFailure } from "../../protocol/jobs.ts";
 import type { ArtifactDirectory } from "../../image/artifacts.ts";
 import type { TemplateManifest } from "../../protocol/images.ts";
-import type { ImageId, TemplateId } from "../../ids.ts";
+import type { ImageId, TemplateId } from "../../foundation/ids.ts";
 import { imageLabel, settled, type BootSpec, type Inspection, type SandboxConfig } from "../../pylon-vm/contracts.ts";
 import { ControllerUnavailable } from "../../pylon-vm/client.ts";
 import { linkOrCopy } from "../../pylon-vm/disk-file.ts";

@@ -1,6 +1,6 @@
 /** Nexus owns where and with what access: the Project record. Secret values live only on nodes. */
 import { z } from "zod";
-import type { NodeName, ProjectId } from "../ids.ts";
+import type { NodeName, ProjectId } from "../foundation/ids.ts";
 import { anthropicApiHost, chatgptTokenGrant, githubTokenGrant, ownerGrants, ownerOnlyNames, type SecretGrant } from "../protocol/secret-grants.ts";
 import { ownerBoot, type BootInputs, type GitIdentity } from "../protocol/spawn.ts";
 import type { PylonResources } from "../protocol/images.ts";
@@ -25,7 +25,7 @@ export interface Project {
   resources: PylonResources;
   allowedHosts: readonly string[];
   secrets: readonly SecretGrant[];
-  logins: readonly LoginKind[];
+  logins: readonly HarnessLogin[];
   /** A script stored in Nexus, not the repo. It runs as user before .nexus/setup, so a project can be set up without a commit. */
   preSetup: string | null;
   /**
@@ -107,14 +107,12 @@ export function ownerGrantNote(grant: SecretGrant): string | undefined {
   if (grant.name === githubTokenGrant.name) return `Template builds clone with this project's ${grant.name}, the value each node holds, which should be a read-only token. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though ${reach}`;
   return `No pylon or template build gets this project's ${grant.name}, and each engineer's pylon uses its owner's own login from nexus login instead, though ${reach}`;
 }
-export type LoginKind = HarnessLogin;
-
 /**
  * One table of the hosts each interactive login needs. Evidence: S2 and S5, and for Claude Code the required hosts
  * that code.claude.com/docs/en/network-config lists for a claude.ai login. platform.claude.com takes the OAuth
  * token exchange and refresh too. Its optional hosts are left out, such as Datadog telemetry and claude.ai connectors.
  */
-export const loginHosts: { readonly [K in LoginKind]: readonly string[] } = {
+export const loginHosts: { readonly [K in HarnessLogin]: readonly string[] } = {
   claude: [anthropicApiHost, "claude.ai", "claude.com", "platform.claude.com", "downloads.claude.ai"],
   chatgpt: ["auth.openai.com", "chatgpt.com", "api.openai.com"],
 };

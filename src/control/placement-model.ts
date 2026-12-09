@@ -2,7 +2,7 @@
  * Placement's records and the state it keeps in this process, apart from its rules (placement.ts), so the thread store
  * and the registry hold them without importing the rules.
  */
-import type { NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 
 /** Why the planner holds a pylon's boot on a shared install: its owner's cap, or its place in its node's line for memory. */
 export type HeldFor = "cap" | "memory";

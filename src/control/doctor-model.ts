@@ -1,5 +1,5 @@
 /** What `nexus doctor` and the health alerts say: one verdict per check, grouped by node and the control plane. */
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 
 export const statuses = ["ok", "warn", "fail"] as const;
 export type Status = (typeof statuses)[number];

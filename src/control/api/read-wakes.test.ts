@@ -6,7 +6,7 @@ import { aliceLogin as alice, deployment, localCheckout, observeRunning, sharedA
 import { probeError } from "../../protocol/http.ts";
 import { tailnet } from "../../test-support/people.ts";
 import { desiredPhase } from "../reconcile.ts";
-import type { ThreadId } from "../../ids.ts";
+import type { ThreadId } from "../../foundation/ids.ts";
 import type { Thread } from "../thread-store.ts";
 
 

@@ -11,7 +11,7 @@ import { testPr, testReview } from "../test-support/registry-kit.ts";
 import { personPhase, type Phase } from "./review-model.ts";
 import type { StartRequest } from "./start-request.ts";
 import { threadServices } from "./thread-services.ts";
-import type { ItemId, NodeName, Person, ProjectId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { ItemId, NodeName, Person, ProjectId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import type { PipelineSetting } from "./project.ts";
 import type { SetupStore } from "./setups.ts";
 import { tempDir, testImage } from "../test-support/kit.ts";

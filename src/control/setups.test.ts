@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { bundleIdOf } from "../setup-bundle.ts";
-import type { Person } from "../ids.ts";
+import type { Person } from "../foundation/ids.ts";
 import type { SetupBundle } from "../contract/setup.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { personJsonPath } from "./person-files.ts";

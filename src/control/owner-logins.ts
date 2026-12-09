@@ -18,15 +18,15 @@
  */
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
-import { boundedMap } from "../bounded-map.ts";
-import type { NodeName, Person, PylonId } from "../ids.ts";
+import { boundedMap } from "../util/bounded-map.ts";
+import type { NodeName, Person, PylonId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { ownerGrants } from "../protocol/secret-grants.ts";
 import { ownerBoot, type GitIdentity } from "../protocol/spawn.ts";
-import { loginNames, type LoginKind } from "../contract/logins.ts";
-import { singleFlight, type SingleFlight } from "../single-flight.ts";
+import { loginNames, type PersonLoginKind } from "../contract/logins.ts";
+import { singleFlight, type SingleFlight } from "../util/single-flight.ts";
 import type { Log } from "./log-once.ts";
 import { refusedForGood, type LoginStore, type Owned } from "./logins.ts";
 import type { GithubOAuthCredential } from "./github-app.ts";
@@ -59,7 +59,7 @@ async function eachBounded<T>(items: readonly T[], limit: number, work: (item: T
   if (failures.length > 0) throw failures[0];
 }
 
-const kinds = Object.keys(ownerGrants) as LoginKind[];
+const kinds = Object.keys(ownerGrants) as PersonLoginKind[];
 /**
  * What a pylon holds for its owner's ChatGPT token while they have no login that works, which OpenAI refuses as a key.
  * So a ChatGPT login is never missing, and a person without one starts Claude threads as before.
@@ -70,7 +70,7 @@ export const githubSignedOut = "nexus-github-not-signed-in";
 /** What a removed owner's pylon holds in place of each of their values, which no service takes as a token. */
 export const ownerLeftValue = "nexus-owner-left-people";
 
-function loginValue(owned: Owned, kind: LoginKind, fallbackGithubSignedOut: boolean): string | undefined {
+function loginValue(owned: Owned, kind: PersonLoginKind, fallbackGithubSignedOut: boolean): string | undefined {
   if (kind === "claude") return owned.claude;
   if (kind === "github") return owned.github?.token ?? (fallbackGithubSignedOut ? githubSignedOut : undefined);
   return owned.chatgpt ?? chatgptSignedOut;

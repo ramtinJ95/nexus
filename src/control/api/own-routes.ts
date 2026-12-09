@@ -3,8 +3,8 @@ import type { LoginStore } from "../logins.ts";
 import type { People } from "../people.ts";
 import { Refusal } from "../refusal.ts";
 import { compare } from "../../util/compare.ts";
-import type { Person } from "../../ids.ts";
-import type { LoginKind } from "../../contract/logins.ts";
+import type { Person } from "../../foundation/ids.ts";
+import type { PersonLoginKind } from "../../contract/logins.ts";
 import { maxGrantHosts, ownRoutes as routes, type Own } from "../../contract/own.ts";
 import { githubTokenGrant, ownerGrants, ownerOnlyNames, secretHostPattern, secretNamePattern, secretValueFault } from "../../protocol/secret-grants.ts";
 import { isStrictObject, ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
@@ -20,7 +20,7 @@ function hostOf(host: string): string {
 
 function reservedWhy(name: string): string | undefined {
   if (!ownerOnlyNames.includes(name)) return undefined;
-  const login = (Object.keys(ownerGrants) as LoginKind[]).find((kind) => ownerGrants[kind].name === name);
+  const login = (Object.keys(ownerGrants) as PersonLoginKind[]).find((kind) => ownerGrants[kind].name === name);
   return login === undefined ? "a pylon on a shared install takes it from no grant, since its owner's own nexus login is its only Claude or GitHub credential" : `your pylons get it from your own nexus login ${login}`;
 }
 

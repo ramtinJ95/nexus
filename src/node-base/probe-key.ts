@@ -5,7 +5,8 @@
  *
  * Uses only Node builtins so deploy scripts can load it before npm ci.
  */
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { timingSafeBearerDigest } from "../protocol/deploy.ts";
 import { readPrivateFile, writeAtomicFile } from "./private-file.ts";
 
 /** 32 to 256 RFC 6750 b64token chars with up to 2 `=` padding chars (such as 64 hex chars from randomBytes(32)). */
@@ -32,8 +33,7 @@ const digestOf = (value: string) => createHash("sha256").update(value).digest();
 
 /** Constant-time check that an Authorization header carries `Bearer <expected>`. */
 export function bearerMatches(authorization: string | undefined, expected: string): boolean {
-  if (typeof authorization !== "string" || !authorization.startsWith("Bearer ") || authorization.length > maxBearerLength) return false;
-  return timingSafeEqual(digestOf(authorization.slice(7)), digestOf(expected));
+  return timingSafeBearerDigest(authorization, digestOf(expected), { allowEmpty: true, maxLength: maxBearerLength });
 }
 
 export async function writeProbeKeyFile(path: string, key: string): Promise<void> {

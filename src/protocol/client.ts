@@ -7,9 +7,9 @@ import { Agent, request, type IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { asSent, named, parseJson, unchecked } from "../parse.ts";
+import { asSent, named, parseJson, unchecked } from "../foundation/parse.ts";
 import type { ArtifactManifest, BundleManifest } from "./images.ts";
-import type { JobId, NodeName, PortableArtifactId, PylonId, TailnetNodeId, TemplateId } from "../ids.ts";
+import type { JobId, NodeName, PortableArtifactId, PylonId, TailnetNodeId, TemplateId } from "../foundation/ids.ts";
 import { jobStatusSchema, parseSubmitReply, type JobEnvelope, type JobStatus, type SubmitReply } from "./jobs.ts";
 import { OlderProbe, parseProbeEvent, type DiskFact, type ProbeEvent } from "./observations.ts";
 import { parseCommandResult, type CommandResult, type PylonCommand } from "./commands.ts";
@@ -21,6 +21,12 @@ import { routePath } from "../util/route-path.ts";
 import { perSocket } from "../util/per-socket.ts";
 import { isProbeError, probeError, ProbeHttpError, text, verifyPeer, type Whois } from "./http.ts";
 
+/** Whether `observe()` has seen a compatible snapshot, an older probe below `minProbeContract`, or no snapshot yet. */
+export type ProbeContractState =
+  | { status: "unobserved" }
+  | { status: "compatible" }
+  | { status: "older"; reason: string };
+
 /**
  * The control plane's handle on one probe. Methods reject with ProbeError when the probe cannot be reached or is not
  * the node whois must name, with ProbeHttpError for a status the method gives no meaning, and with a plain Error for
@@ -28,8 +34,8 @@ import { isProbeError, probeError, ProbeHttpError, text, verifyPeer, type Whois 
  */
 export interface ProbeClient {
   readonly node: NodeName;
-  /** PUT /v1/jobs/{jobId}. Retry the same envelope on a transport error until it is accepted or expires. */
-  submit(env: JobEnvelope): Promise<SubmitReply>;
+  /** PUT /v1/jobs/{jobId}. Retry the same envelope on a transport error until it is accepted, expires, or `signal` aborts. */
+  submit(env: JobEnvelope, signal?: AbortSignal): Promise<SubmitReply>;
   job(jobId: JobId): Promise<JobStatus | "unknown">;
   /** Ends when the link drops. The registry marks the node offline after 30 s without a reconnect. */
   observe(signal: AbortSignal): AsyncIterable<ProbeEvent>;
@@ -38,6 +44,10 @@ export interface ProbeClient {
    * such a probe would act on the command and answer in a shape this control plane cannot read.
    */
   command(pylonId: PylonId, command: PylonCommand): Promise<CommandResult>;
+  /** Explicit state of the probe contract observed via `observe()`, which gates `command()`. */
+  contractState?(): ProbeContractState;
+  /** Closes pooled keep-alive connections held by this client. */
+  close?(): void;
   stream(pylonId: PylonId, argv: readonly string[]): Promise<ByteStream>;
   /** GET /v1/manifests/{id}: the manifest of an image or template the node holds, or null when it holds none. */
   manifest(artifact: PortableArtifactId): Promise<ArtifactManifest | null>;
@@ -103,12 +113,14 @@ const dropTimeoutMs = 120_000;
 const commandTimeoutMs = 90_000;
 /** How long a call's connection waits idle for the next call: a second short of the probe's, so the probe never closes one as it is reused. */
 const pooledMs = probeKeepAliveMs - 1_000;
+/** Cap on retries when the probe resets a reused keep-alive socket before answering. */
+const maxKeepAliveRetries = 3;
 
 /** A connection the probe closed while it sat idle, found as a call reused it. */
 const isReset = (err: NodeJS.ErrnoException) => err.code === "ECONNRESET" || err.code === "EPIPE";
 
 /** `whois` is the local tailscaled's, or a test's fake. `port` exists so tests can run a probe on a free loopback port. */
-export function connectProbe(node: NodeName, tailnetHost: string, expected: TailnetNodeId, options: { whois: Whois; port?: number; streamTimeoutMs?: number; probeKey?: string | undefined }): ProbeClient {
+export function connectProbe(node: NodeName, tailnetHost: string, expected: TailnetNodeId, options: { whois: Whois; port?: number; streamTimeoutMs?: number; probeKey?: string | undefined }): ProbeClient & { contractState(): ProbeContractState; close(): void } {
   // Plain HTTP, because WireGuard already encrypts the link. The identity check is whois on the socket we got, plus the shared probeKey when configured.
   const port = options.port ?? probePort;
   const { whois, probeKey } = options;
@@ -119,8 +131,8 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
   /** whois of each connection's peer: the node at the other end of a connection never changes while it is open. */
   const peerOf = perSocket<TailnetNodeId | null>();
   const streamTimeoutMs = options.streamTimeoutMs ?? streamAnswerMs;
-  /** Why the last snapshot was refused, until one at or above the contract arrives. */
-  let older: string | null = null;
+  /** Explicit state of the probe contract observed by `observe()`, gating `command()`. */
+  let contract: ProbeContractState = { status: "unobserved" };
 
   function sendAfterWhois(req: ReturnType<typeof request>, what: "connection" | "stream", body?: string | Buffer): void {
     if (probeKey !== undefined) req.setHeader("authorization", `Bearer ${probeKey}`);
@@ -133,9 +145,10 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
   /**
    * A silent socket for `timeoutMs` fails the call as unreachable. Observe lifts the limit once its stream starts, on a
    * connection of its own, as `pooled` false gives it. A call whose kept connection the probe reset before it answered
-   * is sent again on another, unless it is a POST whose request went out: only a GET or a PUT may run twice.
+   * is sent again on another (at most `maxKeepAliveRetries` times), unless it is a POST whose request went out: only a
+   * GET or a PUT may run twice.
    */
-  function open(method: ProbeRoute["method"], path: string, body: string | Buffer | null, { signal, timeoutMs = requestTimeoutMs, contentType = "application/json", headers = {}, pooled = true }: { signal?: AbortSignal; timeoutMs?: number; contentType?: string; headers?: Record<string, string>; pooled?: boolean } = {}): Promise<IncomingMessage> {
+  function open(method: ProbeRoute["method"], path: string, body: string | Buffer | null, { signal, timeoutMs = requestTimeoutMs, contentType = "application/json", headers = {}, pooled = true }: { signal?: AbortSignal; timeoutMs?: number; contentType?: string; headers?: Record<string, string>; pooled?: boolean } = {}, retriesLeft = maxKeepAliveRetries): Promise<IncomingMessage> {
     return new Promise((resolve, reject) => {
       let answered = false;
       const req = request({ host: tailnetHost, port, method, path, agent: pooled ? agent : false, timeout: timeoutMs, ...(signal ? { signal } : {}) }, (res) => {
@@ -148,8 +161,8 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
       });
       req.on("timeout", () => req.destroy(new Error(`no answer within ${timeoutMs} ms`)));
       req.on("error", (err: NodeJS.ErrnoException) => {
-        if (req.reusedSocket && !answered && !signal?.aborted && isReset(err) && (method !== "POST" || !req.writableEnded)) {
-          return resolve(open(method, path, body, { ...signal ? { signal } : {}, timeoutMs, contentType, headers, pooled }));
+        if (retriesLeft > 0 && req.reusedSocket && !answered && !signal?.aborted && isReset(err) && (method !== "POST" || !req.writableEnded)) {
+          return resolve(open(method, path, body, { ...signal ? { signal } : {}, timeoutMs, contentType, headers, pooled }, retriesLeft - 1));
         }
         reject(signal?.aborted || isProbeError(err) ? err : probeError("unreachable", `${node}: ${err.message}`));
       });
@@ -176,26 +189,30 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
     if (res.status !== expected) throw statusError(res.method, res.path, res.status, res.body, conflict);
   }
 
-  async function call(method: ProbeRoute["method"], path: string, body: string | Buffer | null = null, timeoutMs = requestTimeoutMs, contentType?: string, headers?: Record<string, string>): Promise<Reply> {
-    const res = await open(method, path, body, { timeoutMs, ...contentType === undefined ? {} : { contentType }, ...headers === undefined ? {} : { headers } });
+  async function call(method: ProbeRoute["method"], path: string, body: string | Buffer | null = null, timeoutMs = requestTimeoutMs, contentType?: string, headers?: Record<string, string>, signal?: AbortSignal): Promise<Reply> {
+    const res = await open(method, path, body, { timeoutMs, ...signal === undefined ? {} : { signal }, ...contentType === undefined ? {} : { contentType }, ...headers === undefined ? {} : { headers } });
     try {
       return { method, path, status: res.statusCode ?? 0, body: await text(res) };
     } catch (err) {
+      if (signal?.aborted) throw err;
       throw probeError("unreachable", `${node}: the response broke off: ${(err as Error).message}`);
     }
   }
 
   return {
     node,
-    async submit(env) {
-      const { method, retry } = probeRoutes.submit;
+    contractState: () => contract,
+    close: () => { agent.destroy(); },
+    async submit(env, signal) {
+      const { method } = probeRoutes.submit;
       for (;;) {
+        signal?.throwIfAborted();
         try {
-          const res = await call(method, routePath(probeRoutes.submit, { jobId: env.jobId }), JSON.stringify(env));
+          const res = await call(method, routePath(probeRoutes.submit, { jobId: env.jobId }), JSON.stringify(env), requestTimeoutMs, undefined, undefined, signal);
           return parseSubmitReply(res.status, res.body);
         } catch (err) {
-          if (retry !== "until-expired" || !isProbeError(err) || err.code !== "unreachable" || Date.now() >= Date.parse(env.notAfter)) throw err;
-          await delay(500);
+          if (signal?.aborted || !isProbeError(err) || err.code !== "unreachable" || Date.now() >= Date.parse(env.notAfter)) throw err;
+          await delay(500, undefined, signal === undefined ? undefined : { signal });
         }
       }
     },
@@ -217,16 +234,16 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
         try {
           event = parseProbeEvent(line);
         } catch (err) {
-          if (err instanceof OlderProbe) older = err.message;
+          if (err instanceof OlderProbe) contract = { status: "older", reason: err.message };
           throw err;
         }
-        if (event.type === "snapshot") older = null;
+        if (event.type === "snapshot") contract = { status: "compatible" };
         yield event;
       }
     },
     /** Never retried here. */
     async command(pylonId, command) {
-      if (older !== null) throw probeError("not-running", older);
+      if (contract.status === "older") throw probeError("not-running", contract.reason);
       const res = await call(probeRoutes.command.method, routePath(probeRoutes.command, { pylonId }), JSON.stringify(command), commandTimeoutMs);
       expectStatus(res, 200, "not-running");
       return parseCommandResult(command, res.body);

@@ -8,13 +8,12 @@
 import { randomUUID } from "node:crypto";
 import { acpBridge, checkoutDir, claudeProjects } from "../../images/pylon/nexus-contract.ts";
 import { secretsProfile } from "../guest-contract.ts";
-import { shellQuote } from "../shell.ts";
+import { shellQuote } from "../foundation/shell.ts";
 import { badSeed, claudeProjectSlug, maxSeedBytes, notCarried, refusedSeed, type Handoff } from "../contract/handoff.ts";
-import { codexProvider, isHarness, signInGranted, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
-import { launchers } from "../probe/guest/launchers.ts";
+import { codexProvider, harnessLoginCommand, isHarness, signInGranted, type HarnessDefinitions, type HarnessId } from "../protocol/harnesses.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { ByteStream, StreamEnd } from "../protocol/streams.ts";
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
 import type { WorkerHandoff } from "./claude-worker.ts";
 import { Refusal } from "./refusal.ts";
@@ -149,7 +148,7 @@ function recordedBy({ conversation }: WorkerHandoff, known: HarnessDefinitions):
  */
 function loginOf({ conversation, from }: WorkerHandoff, known: HarnessDefinitions): string {
   if (conversation === undefined || !isHarness(conversation.harness) || !Object.hasOwn(known, conversation.harness)) return "";
-  const login = known[conversation.harness]!.conversation?.listsSignedIn === true ? launchers[conversation.harness]?.login : undefined;
+  const login = known[conversation.harness]!.conversation?.listsSignedIn === true ? harnessLoginCommand(conversation.harness) : undefined;
   return login === undefined ? "" : `[ ! -r ${secretsProfile} ] || . ${secretsProfile}; ${login} ${shellQuote(from.path)}`;
 }
 

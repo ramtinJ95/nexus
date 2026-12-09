@@ -1,4 +1,4 @@
-import type { ProjectId, ThreadId } from "../ids.ts";
+import type { ProjectId, ThreadId } from "../foundation/ids.ts";
 import { breakdowns, type Breakdown } from "../contract/usage.ts";
 import { Refusal } from "./refusal.ts";
 

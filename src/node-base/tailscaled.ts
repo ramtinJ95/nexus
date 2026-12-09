@@ -9,7 +9,7 @@ import { createSecureContext } from "node:tls";
 import { Agent, request } from "node:http";
 import { isIPv6, type Socket } from "node:net";
 import { BodyTooLarge, readBody } from "./request-body.ts";
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 import type { Whois } from "../protocol/http.ts";
 
 /**
@@ -92,16 +92,17 @@ function hostPort(address: string, port: number): string {
  * exits, and drops one idle for `localApiIdleMs`, since tailscaled keeps an idle connection open for good.
  */
 const localApiIdleMs = 30_000;
+const maxKeepAliveRetries = 3;
 const localApi = new Agent({ keepAlive: true, maxSockets: 16, timeout: localApiIdleMs });
 
 /**
  * A GET over tailscaled's Unix socket. `what` names the request in its errors: an answer over `limit` characters, or none
  * within `timeoutMs`. A GET whose kept connection was reset before any answer, as one tailscaled closed when it
- * restarted, is sent again, since a GET may run twice: each reset connection leaves the pool, so the tries end.
+ * restarted, is sent again (at most `maxKeepAliveRetries` times), since a GET may run twice.
  */
 function localApiGet(socketPath: string, path: string, what: string, limit: number, timeoutMs?: number): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
-    const send = () => {
+    const send = (retriesLeft: number) => {
       let answered = false;
       // tailscaled refuses LocalAPI requests with any other Host, as a DNS rebinding defence.
       const req = request({ socketPath, method: "GET", path, agent: localApi, headers: { host: "local-tailscaled.sock" } }, (res) => {
@@ -116,10 +117,10 @@ function localApiGet(socketPath: string, path: string, what: string, limit: numb
         const deadline = setTimeout(() => req.destroy(new Error(`tailscaled ${what} request timed out`)), timeoutMs);
         req.on("close", () => clearTimeout(deadline));
       }
-      req.on("error", (err: NodeJS.ErrnoException) => req.reusedSocket && !answered && (err.code === "ECONNRESET" || err.code === "EPIPE") ? send() : reject(err));
+      req.on("error", (err: NodeJS.ErrnoException) => retriesLeft > 0 && req.reusedSocket && !answered && (err.code === "ECONNRESET" || err.code === "EPIPE") ? send(retriesLeft - 1) : reject(err));
       req.end();
     };
-    send();
+    send(maxKeepAliveRetries);
   });
 }
 

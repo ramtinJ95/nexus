@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import type { Guest } from "../../backends/backend.ts";
-import { nonEmpty, parse, parseJson } from "../../parse.ts";
+import { nonEmpty, parse, parseJson } from "../../foundation/parse.ts";
 import { callTimeoutMs, coreHeld, coreRunning, execOutputMaxBytes } from "../../guest-contract.ts";
 import { home } from "../../../images/pylon/nexus-contract.ts";
 

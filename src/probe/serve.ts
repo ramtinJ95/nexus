@@ -17,9 +17,9 @@ import { JobFailure } from "../protocol/jobs.ts";
 import type { TailscaleServe } from "./run.ts";
 import { readJson, saveJson } from "../node-base/json-file.ts";
 import type { PreviewAssignment } from "../protocol/spawn.ts";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import type { TailscaleCli } from "../tailscale.ts";
-import { serialQueue } from "../single-flight.ts";
+import { serialQueue } from "../util/single-flight.ts";
 import { startGateway, warmHeader, type GatewayOptions, type PreviewGateway, type PreviewRoute } from "./gateway.ts";
 
 /** Tests route it to the gateway without TLS. */

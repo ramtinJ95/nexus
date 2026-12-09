@@ -4,9 +4,9 @@
  */
 import type { AuthInteraction, Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { chatgptRedirect, type ChatgptSignIn, type GithubSignIn } from "../contract/logins.ts";
-import type { Person } from "../ids.ts";
+import type { Person } from "../foundation/ids.ts";
 import type { GitIdentity } from "../protocol/spawn.ts";
-import { serialQueue } from "../single-flight.ts";
+import { serialQueue } from "../util/single-flight.ts";
 import type { GitHubDeviceFlow } from "./github-app.ts";
 import { harnessModels, loginChatGpt } from "./harness/credentials.ts";
 import { HttpError } from "./http-error.ts";

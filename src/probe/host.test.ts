@@ -4,7 +4,7 @@ import fs, { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join, relative } from "node:path";
 import { parseLoadavg, parseMeminfo, parseResident, parseStat, readNodeHealth } from "./host.ts";
-import type { NodeName, PylonId } from "../ids.ts";
+import type { NodeName, PylonId } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
 
 const fixtures = new URL("../fixtures/host/", import.meta.url).pathname;

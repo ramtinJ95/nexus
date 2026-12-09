@@ -4,7 +4,7 @@
  * `GET /localapi/v0/whois`, in its shape, so a test reads the same fields Nexus reads from the real one: Node.StableID,
  * Node.Name, Node.Tags and UserProfile.LoginName. It imports only types, so stack.ts loads it as it is.
  */
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 
 /** LocalAPI whois's answer, the part of it Nexus may read. A person's device has a user. A tagged node has tags and tailscaled's placeholder user. */
 export interface WhoisAnswer {

@@ -1,9 +1,9 @@
 import type { Checkout } from "../protocol/spawn.ts";
-import { canonicalSha256 } from "../util/canonical-sha256.ts";
+import { canonicalSha256 } from "../foundation/canonical-sha256.ts";
 import { effectiveAllowedHosts, type Project, type RemoteProject } from "./project.ts";
 import { githubTokenGrant, type SecretGrant } from "../protocol/secret-grants.ts";
 import type { JobEnvelope } from "../protocol/jobs.ts";
-import { isImageId, isTemplateId, type ArtifactId, type ImageId, type NodeName, type PortableArtifactId, type ProjectId, type TemplateId } from "../ids.ts";
+import { isImageId, isTemplateId, type ArtifactId, type ImageId, type NodeName, type PortableArtifactId, type ProjectId, type TemplateId } from "../foundation/ids.ts";
 import type { TemplateBuildInputs, TemplateKey } from "../protocol/images.ts";
 
 /**

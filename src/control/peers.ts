@@ -4,9 +4,9 @@
  * a snapshot from a node puts its list again unless the last put that succeeded sent the same list to the same probe
  * boot. A join puts every node's.
  */
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
-import { singleFlight, type SingleFlight } from "../single-flight.ts";
+import { singleFlight, type SingleFlight } from "../util/single-flight.ts";
 import type { Log } from "./log-once.ts";
 import type { Registry } from "./registry.ts";
 

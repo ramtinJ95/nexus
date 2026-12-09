@@ -12,7 +12,7 @@ import { dockerHostBridge } from "./docker-host-bridge.ts";
 import { dockerServiceGuest } from "./docker-service-guest.ts";
 import { GuestServices } from "../pylon-vm/services.ts";
 import { checkedIn } from "../pylon-vm/guest.ts";
-import type { BundleId, PylonId } from "../ids.ts";
+import type { BundleId, PylonId } from "../foundation/ids.ts";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";

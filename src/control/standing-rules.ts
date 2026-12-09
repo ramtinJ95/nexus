@@ -1,4 +1,4 @@
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import type { Project, StandingRules } from "./project.ts";
 import type { Start } from "./start-request.ts";
 

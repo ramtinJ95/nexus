@@ -3,8 +3,10 @@ import { z } from "zod";
 import { maxPromptChars } from "../protocol/commands.ts";
 import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { fullCommit } from "../protocol/deploy.ts";
+import { defaultAgent } from "../protocol/roles.ts";
+export { defaultAgent };
 import { isNormalPath, sessionIdPattern, type Handoff } from "./handoff.ts";
-import { titleOf } from "../thread-title.ts";
+import { titleOf } from "./thread-title.ts";
 
 /** A branch name as git's check-ref-format takes one. None starts with a dash, so none reads as an option. */
 const isBranchName = (name: string) => name.length <= 255 && name !== "@" && !/^[-./]|[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\/|\/\.|\.lock(?:\/|$)|[/.]$/.test(name);
@@ -114,8 +116,6 @@ export const startFields = z.strictObject({
    */
   handoff: handoffSchema.optional(),
 });
-/** `default` names the agent of the install's builder seat, which the API reads when it starts the thread. */
-export const defaultAgent = "default";
 /** Why `text` cannot be a worker's first prompt, or null. */
 export const promptProblem = (text: string): string | null => {
   const parsed = startFields.shape.claude.unwrap().safeParse(text);

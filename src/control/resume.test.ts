@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { checkCaller, reviewerCaller, senders } from "./agent-protocol.ts";
 import { transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
-import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { PylonEvent } from "../protocol/observations.ts";
 import { runningPylon, stoppedPylon, tempDir, testCapacity, testObservation } from "../test-support/kit.ts";

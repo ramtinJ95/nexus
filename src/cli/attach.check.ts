@@ -35,8 +35,8 @@ import { parseArgs } from "node:util";
 import type { Thread, ThreadDetail } from "../contract/threads.ts";
 import type { OpenedSession } from "../contract/pylon.ts";
 import { openTerminal, terminalSize, type Terminal, type TerminalSize } from "../guest-terminal.ts";
-import { processStream } from "../process-stream.ts";
-import { shellQuote } from "../shell.ts";
+import { processStream } from "../backends/process-stream.ts";
+import { shellQuote } from "../foundation/shell.ts";
 
 /** Threads people work in. The check refuses any command that names one. */
 const untouchable: readonly string[] = ["th-884e6960c34f", "th-9d91e1aa1625"];

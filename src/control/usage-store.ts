@@ -1,5 +1,5 @@
 import type { Db, Holding, Row } from "./db.ts";
-import type { ProjectId, ThreadId } from "../ids.ts";
+import type { ProjectId, ThreadId } from "../foundation/ids.ts";
 import { roleOf } from "./agent-protocol.ts";
 import type { AgentCall } from "./agent-usage.ts";
 import type { ArchiveFacts, FailedAttempt } from "./reconcile.ts";

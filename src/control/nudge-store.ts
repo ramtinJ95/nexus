@@ -1,6 +1,6 @@
 /** A save recomputes the thread's attention, in its transaction. */
 import type { Db, Holding } from "./db.ts";
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import type { Need } from "./attention.ts";
 
 export type Nudge =

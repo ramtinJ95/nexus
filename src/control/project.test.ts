@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { bootSecrets, effectiveAllowedHosts, type Project } from "./project.ts";
 import { renderOverlay, type PylonOverlay } from "./overlay.ts";
 import { chatgptTokenGrant, githubTokenGrant, secretHostPattern, secretNamePattern } from "../protocol/secret-grants.ts";
-import { installFileCommand } from "../shell.ts";
-import type { NodeName, ProjectId, PylonId } from "../ids.ts";
+import { installFileCommand } from "../foundation/shell.ts";
+import type { NodeName, ProjectId, PylonId } from "../foundation/ids.ts";
 
 const project: Project = {
   id: "acme-web" as ProjectId,

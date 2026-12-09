@@ -24,7 +24,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Guest } from "../../backends/backend.ts";
-import { exit } from "../../exec.ts";
+import { exit } from "../../foundation/exec.ts";
 import { unusedGuest } from "../../backends/fake-guest.ts";
 import type { SessionFact } from "../../protocol/observations.ts";
 import { closeSession, dropFailedSession, openSession, recordSessions, relaunchSessions, sendToClaude, sessionFacts, type RecordedSession, type ClaudeSessionLock, type RelaunchOutcome, type SessionRecord } from "./sessions.ts";

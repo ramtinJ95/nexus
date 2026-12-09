@@ -1,5 +1,5 @@
 import { json, type Db, type Holding, type Row } from "./db.ts";
-import type { ProjectId } from "../ids.ts";
+import type { ProjectId } from "../foundation/ids.ts";
 import { upgradeProject, type Project } from "./project.ts";
 
 export const holding = { tables: { projects: {} } } as const satisfies Holding;

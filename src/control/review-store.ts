@@ -3,7 +3,7 @@
  * transaction.
  */
 import { json, type Db, type Holding } from "./db.ts";
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import type { ThreadStatus } from "./reconcile.ts";
 import type { EventFilter, EventKind, NexusEvent } from "./events.ts";
 import { reviewerCaller } from "./agent-protocol.ts";

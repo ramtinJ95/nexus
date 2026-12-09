@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { Duplex, PassThrough } from "node:stream";
-import { clientByteStream, frame, serveByteStream, type ByteStream, type StreamEnd } from "./streams.ts";
+import { encodeTlvFrame } from "../util/tlv-frame.ts";
+import { clientByteStream, serveByteStream, StreamProtocolError, type ByteStream, type StreamEnd } from "./streams.ts";
+
+const frame = (type: number, payload: Uint8Array) => Buffer.from(encodeTlvFrame(type, payload));
 
 const exitFrame = (code: number) => {
   const payload = Buffer.alloc(4);
@@ -38,12 +41,60 @@ test("a frame larger than any chunk is decoded whole, whatever the chunks' sizes
   assert.ok(output.equals(want), "a head that splits the first header");
 });
 
-test("a stream that ends inside a frame, or announces one over the limit, is lost", async () => {
+test("a stream that ends inside a frame, announces one over the limit, or sends an unknown type is lost with a protocolError distinct from a clean disconnect", async () => {
   const cut = Buffer.concat([frame(0, Buffer.from("whole")), frame(0, Buffer.alloc(100_000)).subarray(0, 50_000)]);
-  assert.deepEqual((await decoded(cut, 4096)).end, { kind: "lost" });
-  assert.deepEqual((await decoded(Buffer.concat([frame(0, Buffer.from("x")), Buffer.from([0, 0])]), 1)).end, { kind: "lost" }, "a header cut short");
+  assert.deepEqual((await decoded(cut, 4096)).end, { kind: "lost", protocolError: "the stream ended inside a frame" });
+  assert.deepEqual((await decoded(Buffer.concat([frame(0, Buffer.from("x")), Buffer.from([0, 0])]), 1)).end, { kind: "lost", protocolError: "the stream ended inside a frame" }, "a header cut short");
   const huge = Buffer.from([0, 0x01, 0x00, 0x00, 0x01]);
-  assert.deepEqual((await decoded(huge, 2)).end, { kind: "lost" }, "16 MiB and one byte is refused from its header alone");
+  assert.deepEqual((await decoded(huge, 2)).end, { kind: "lost", protocolError: `stream frame of ${16 * 1024 * 1024 + 1} bytes is over ${16 * 1024 * 1024}` }, "16 MiB and one byte is refused from its header alone");
+
+  const clientErrors: StreamProtocolError[] = [];
+  const badTypeSocket = new PassThrough();
+  const badStream = clientByteStream(badTypeSocket, Buffer.alloc(0), { onProtocolError: (err) => clientErrors.push(err) });
+  badTypeSocket.end(frame(99, Buffer.alloc(0)));
+  for await (const _ of badStream) { /* drain */ }
+  assert.deepEqual(await badStream.done, { kind: "lost", protocolError: "unexpected stream frame type 99" });
+  assert.equal(clientErrors.length, 1);
+  assert.ok(clientErrors[0] instanceof StreamProtocolError);
+
+  // A protocol violation arriving AFTER an exit frame still surfaces as a protocol error, never a clean exit.
+  const afterExitErrors: StreamProtocolError[] = [];
+  const afterExitBadType = new PassThrough();
+  const afterExitStream = clientByteStream(afterExitBadType, Buffer.alloc(0), { onProtocolError: (err) => afterExitErrors.push(err) });
+  afterExitBadType.end(Buffer.concat([exitFrame(0), frame(255, Buffer.alloc(0))]));
+  for await (const _ of afterExitStream) { /* drain */ }
+  assert.deepEqual(await afterExitStream.done, { kind: "lost", protocolError: "unexpected stream frame type 255" });
+  assert.equal(afterExitErrors.length, 1);
+
+  const afterExitTruncated = Buffer.concat([exitFrame(0), Buffer.from([0, 0])]);
+  assert.deepEqual((await decoded(afterExitTruncated, 4)).end, { kind: "lost", protocolError: "the stream ended inside a frame" });
+
+  // Server side: protocol error triggers onProtocolError while still closing stream input; a clean disconnect does not.
+  const runServer = async (sendWire: (socket: Duplex) => void) => {
+    let closed = false;
+    const protocolErrors: StreamProtocolError[] = [];
+    const output = new PassThrough();
+    const guest: ByteStream = {
+      [Symbol.asyncIterator]: () => output[Symbol.asyncIterator]() as AsyncIterator<Uint8Array>,
+      write: async () => undefined,
+      close: async () => { closed = true; output.end(); },
+      abort: () => undefined,
+      done: new Promise((resolve) => output.on("end", () => resolve({ kind: "exited", code: 0 }))),
+    };
+    const socket = new Duplex({ read() {}, write(_chunk, _enc, cb) { cb(); } });
+    const served = serveByteStream(socket, Buffer.alloc(0), guest, { onProtocolError: (err) => protocolErrors.push(err) });
+    sendWire(socket);
+    await served;
+    return { closed, protocolErrors };
+  };
+  const proto = await runServer((s) => { s.push(frame(99, Buffer.alloc(0))); s.push(null); });
+  assert.equal(proto.closed, true);
+  assert.equal(proto.protocolErrors.length, 1);
+  assert.match(proto.protocolErrors[0]!.message, /unexpected stream frame type 99/);
+
+  const disconnect = await runServer((s) => { s.destroy(new Error("ECONNRESET")); });
+  assert.equal(disconnect.closed, true);
+  assert.deepEqual(disconnect.protocolErrors, []);
 });
 
 test("the probe's side sends output and the exit code in frames, and reads stdin and its end", async () => {

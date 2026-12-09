@@ -8,7 +8,7 @@ import { aliceLogin as alice, bobLogin as bob, callerOfAnswer, node, sharedProje
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { networkOptions } from "../pylon-vm/network.ts";
 import type { BootSpec } from "../pylon-vm/contracts.ts";
-import type { ProjectId, PylonId, ThreadId } from "../ids.ts";
+import type { ProjectId, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { effectiveAllowedHosts } from "./project.ts";
 import { setupHashOf } from "./templates.ts";

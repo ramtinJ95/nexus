@@ -1,5 +1,5 @@
 import { nodeGrants, ownerBoot, sshRefusal, type BootInputs } from "../protocol/spawn.ts";
-import type { NodeName, Person, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, Person, PylonId, ThreadId } from "../foundation/ids.ts";
 import { diskRefusal, keptFreeGiB } from "../disk-space.ts";
 import { heldSecrets, type NodeCapacity, type NodeObservation, type PylonObservation } from "../protocol/observations.ts";
 import { desiredPhase, isOpenStatus, wantsToRun } from "./reconcile.ts";

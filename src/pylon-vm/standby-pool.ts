@@ -10,6 +10,7 @@ import { instanceFiles, scratchDirectory, stagingDirectory, stateFiles } from ".
 import { existsError, privateDirectory } from "./storage.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import { signalGroup } from "../process-group.ts";
+import { parseMeminfoKiB } from "../util/meminfo.ts";
 import type { WarmDaemonPool } from "./warm-daemons.ts";
 
 export interface StandbyKey {
@@ -91,9 +92,8 @@ const keyString = (k: StandbyKey): string =>
 /** Reads Linux `/proc/meminfo` MemAvailable in bytes, or null on non-Linux/error. */
 function defaultAvailableMemoryBytes(): number | null {
 	try {
-		const text = readFileSync("/proc/meminfo", "utf8");
-		const match = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(text);
-		return match ? Number(match[1]) * 1024 : null;
+		const kib = parseMeminfoKiB(readFileSync("/proc/meminfo", "utf8")).get("MemAvailable");
+		return kib !== undefined ? kib * 1024 : null;
 	} catch {
 		return null;
 	}

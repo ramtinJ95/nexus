@@ -9,7 +9,7 @@
 import { z } from "zod";
 import type { AskAnswer } from "../../images/pylon/nexus-contract.ts";
 import { textLimits, type WorkerEntry } from "./claude-transcript.ts";
-import type { TailnetNodeId, ThreadId } from "../ids.ts";
+import type { TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import type { Hold } from "./holds.ts";
 import type { ReservedCase } from "../contract/reserved.ts";
 

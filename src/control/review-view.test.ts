@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { reviewView } from "./review-view.ts";
 import { landPress } from "./policy.ts";
 import type { HoldsQuestion } from "./questions.ts";
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import { testReview } from "../test-support/registry-kit.ts";
 
 const holdsQuestion = (id: string, review: string, answered: boolean) => ({

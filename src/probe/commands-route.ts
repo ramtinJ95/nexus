@@ -1,5 +1,5 @@
 /** The probe's pylon commands: each kind's policy around runCommand, and the record of Claude sends that a send-worker-outcome reads. */
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import { claudeSessionLock } from "./guest/session-wake.ts";
 import { commandPolicies, runCommand, type ClaudeSends, type CommandPolicy, type ProbeDeps } from "./run.ts";

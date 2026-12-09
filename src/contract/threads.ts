@@ -1,7 +1,7 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import type { z } from "zod";
 import type { ConversationView } from "@earendil-works/pi-durable";
-import type { Person, ProjectId, ThreadId } from "../ids.ts";
+import type { Person, ProjectId, ThreadId } from "../foundation/ids.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { WorkerConversation } from "../control/claude-transcript.ts";
 import type { Thread } from "../control/thread-store.ts";

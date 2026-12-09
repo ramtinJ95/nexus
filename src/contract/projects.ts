@@ -5,7 +5,8 @@ import type { PipelineItem } from "../control/pipeline.ts";
 import type { itemSchema, projectAddSchema, projectEditSchema } from "./projects-parse.ts";
 import { queryOf, route, type QueryCodec } from "./route.ts";
 
-export type { LoginKind, Project, SecondReview } from "../control/project.ts";
+export type { HarnessLogin } from "../protocol/harnesses.ts";
+export type { Project, SecondReview } from "../control/project.ts";
 export type { PipelineItem } from "../control/pipeline.ts";
 
 /**

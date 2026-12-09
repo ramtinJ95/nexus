@@ -11,7 +11,7 @@ import { awaitHealthy } from "./health.ts";
 import { deleteReleases, readReleases } from "./release-cleanup.ts";
 import { checkControlPlaneFile, parseWorkerConfig, readControlPlane, type WorkerConfig } from "./control-plane.ts";
 import { readJson, saveJson } from "../node-base/json-file.ts";
-import { controlFields, listenAddress } from "../node-base/node-config.ts";
+import { controlFields, listenAddress } from "./node-config.ts";
 import { localApiWhois } from "../node-base/tailscaled.ts";
 import type { Whois } from "../protocol/http.ts";
 import { backupStatusFile, configFiles, deployerFiles, deployerLink, etc, prefix, readReleaseCommit, releasesDir, stateDirs, unitDir, unitNames } from "../node-base/node-layout.ts";

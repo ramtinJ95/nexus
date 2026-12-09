@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { listening } from "../test-support/kit.ts";
 import { DeployHttpError, jsonRequest } from "./http.ts";
 import { joinControlPlane } from "./setup.ts";
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 
 test("node requests verify the control identity before sending the root credential", async (t) => {
   const seen: string[] = [];

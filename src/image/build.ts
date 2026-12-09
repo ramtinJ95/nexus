@@ -23,8 +23,8 @@ import { reapGroup, signalGroup } from "../process-group.ts";
 import { compare } from "../util/compare.ts";
 import { buildPinsSchema, imageIdOf, type BuildPins, type ImageManifest, type ImageRecipe } from "../protocol/images.ts";
 import { loadImageRecipe } from "./recipe.ts";
-import { shellQuote } from "../shell.ts";
-import type { ImageId, NodeName } from "../ids.ts";
+import { shellQuote } from "../foundation/shell.ts";
+import type { ImageId, NodeName } from "../foundation/ids.ts";
 import { asUser } from "../guest-contract.ts";
 import { agentSetupInstaller, bakedDotfilesDir, claudeManagedSettings, home, nexusKvm, nexusTurn, piEnv, pylonGuideFile } from "../../images/pylon/nexus-contract.ts";
 

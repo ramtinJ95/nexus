@@ -10,12 +10,12 @@
 import { randomUUID } from "node:crypto";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
-import type { Person } from "../ids.ts";
+import type { Person } from "../foundation/ids.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
-import { loginKinds, type BrokenLogin, type LoginKind, type Logins, type TokenKind } from "../contract/logins.ts";
+import { loginKinds, type BrokenLogin, type Logins, type PersonLoginKind, type TokenKind } from "../contract/logins.ts";
 import type { Own, OwnSecret } from "../contract/own.ts";
 import { tokenChecks } from "../protocol/secret-grants.ts";
-import { keyedSerialQueue } from "../single-flight.ts";
+import { keyedSerialQueue } from "../util/single-flight.ts";
 import { compare } from "../util/compare.ts";
 import { githubApiHeaders } from "./github.ts";
 import { githubRefreshLeadMs, GithubRefreshRefused, type GithubOAuthCredential } from "./github-app.ts";
@@ -51,8 +51,8 @@ export const ownCaps = { hosts: 64, secrets: 32 } as const;
 export interface LoginStore {
   set(person: Person, login: Login): Promise<void>;
   /** Removing a kind that is not set leaves the store as it was. A ChatGPT login keeps its device ID. */
-  remove(person: Person, kind: LoginKind): Promise<void>;
-  kinds(person: Person): Promise<Record<LoginKind, boolean>>;
+  remove(person: Person, kind: PersonLoginKind): Promise<void>;
+  kinds(person: Person): Promise<Record<PersonLoginKind, boolean>>;
   broken(person: Person): Promise<Logins["broken"]>;
   /** The device ID the person's ChatGPT sign-ins send OpenAI, made at their first. */
   chatgptDevice(person: Person): Promise<string>;
@@ -199,7 +199,7 @@ export function loginStore(dir: string, writes: Partial<AtomicWriteIo> = {}): Lo
           : kind === "github"
             ? stored.githubApp !== undefined || typeof stored.github === "string"
             : typeof stored[kind] === "string",
-      ])) as Record<LoginKind, boolean>;
+      ])) as Record<PersonLoginKind, boolean>;
     },
     async broken(person) {
       const { chatgpt, githubApp } = await read(person);

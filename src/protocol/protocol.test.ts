@@ -7,12 +7,12 @@ import { once } from "node:events";
 import { connect, createServer as createNetServer, type AddressInfo } from "node:net";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
-import { isBundleId, type LiveHash, type NodeName, type PortableArtifactId, type PylonId, type TailnetNodeId } from "../ids.ts";
+import { isBundleId, type LiveHash, type NodeName, type PortableArtifactId, type PylonId, type TailnetNodeId } from "../foundation/ids.ts";
 import type { HashedManifest } from "./images.ts";
 import { encodeSubmitReply, parseJobEnvelope, parseSubmitReply } from "./jobs.ts";
 import { brokenCauses, parseProbeEvent, probeContract, type BrokenCause } from "./observations.ts";
 import {
-  closeSessionOutcomes, interruptWorkerOutcomes, parsePylonCommand, sendWorkerOutcomes, type CloseSessionOutcome, type InterruptWorkerOutcome,
+  closeSessionOutcomes, interruptWorkerOutcomes, needsHarnesses, parseCommandBody, parsePylonCommand, parsePylonCommandValue, sendWorkerOutcomes, type CloseSessionOutcome, type InterruptWorkerOutcome,
   type PylonCommand, type SendWorkerOutcome,
 } from "./commands.ts";
 import { notAnswering, parseStreamRequest } from "./streams.ts";
@@ -474,9 +474,12 @@ test("a probe whose last snapshot is below the contract is sent no command until
   await once(server, "listening");
   t.after(() => server.close());
   const client = connectProbe(node as NodeName, "127.0.0.1", "nPROBE" as TailnetNodeId, { port: (server.address() as AddressInfo).port, whois: async () => "nPROBE" as TailnetNodeId });
+  t.after(() => client.close());
+  assert.deepEqual(client.contractState(), { status: "unobserved" });
   const observe = async () => { for await (const event of client.observe(AbortSignal.timeout(5_000))) return event.type; };
   const open: PylonCommand = { kind: "open-session", harness: "shell", title: "sh" };
   await assert.rejects(observe(), { message: new RegExp(`runs a probe of contract ${contract}, older than`) });
+  assert.equal(client.contractState().status, "older");
   await assert.rejects(client.command(pylonId as PylonId, open), (err: Error & Partial<ProbeError>) => {
     assert.equal(err.code, "not-running", "refused as for a pylon not running, having sent nothing");
     assert.match(err.message, /older than the \d+ this control plane reads\. Upgrade it with nexus deploy$/);
@@ -485,6 +488,7 @@ test("a probe whose last snapshot is below the contract is sent no command until
   assert.deepEqual(commanded, [], "the older probe got no command");
   contract = probeContract;
   assert.equal(await observe(), "snapshot");
+  assert.deepEqual(client.contractState(), { status: "compatible" });
   assert.deepEqual(await client.command(pylonId as PylonId, open), { kind: "open-session", terminal: "t1" });
   assert.deepEqual(commanded, [`/v1/pylons/${pylonId}/commands`], "the upgraded probe gets it");
 });
@@ -543,7 +547,7 @@ test("each union's list holds exactly its type's members, and the parser that re
 });
 
 test("ids.ts imports only Node builtins, so every module can take its IDs from it without a cycle", () => {
-  const source = readFileSync(new URL("../ids.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../foundation/ids.ts", import.meta.url), "utf8");
   assert.doesNotMatch(source, /^\s*import\b(?![^;]*\bfrom\s*"node:[a-z/]+";)|\bimport\s*\(/m);
   assert.doesNotMatch(source, /^\s*export\b[^;]*\bfrom\s*["']/m);
 });
@@ -701,4 +705,59 @@ test("an archive that fails mid-copy breaks the zstd copy off with an error on b
   const corrupt = await fetchArtifact({ host: "127.0.0.1", port: (server.address() as AddressInfo).port }, template as PortableArtifactId, hex, { whois: async () => "nPEER" as TailnetNodeId, peers: ["nPEER" as TailnetNodeId] }, AbortSignal.timeout(10_000));
   assert.ok("stream" in corrupt);
   await assert.rejects(corrupt.stream.toArray());
+});
+
+test("ProbeClient.submit honors AbortSignal during unreachable polling and close() shuts down pooled sockets", async (t) => {
+  const closedPort = await deadPort(t);
+  const client = connectProbe(node as NodeName, "127.0.0.1", "nPROBE" as TailnetNodeId, { port: closedPort, whois: async () => "nPROBE" as TailnetNodeId });
+  t.after(() => client.close());
+  const controller = new AbortController();
+  const reason = new Error("caller aborted");
+  setTimeout(() => controller.abort(reason), 40);
+  const env = {
+    jobId: "job-abort" as never,
+    node: node as NodeName,
+    issuedAt: new Date().toISOString(),
+    notAfter: new Date(Date.now() + 60_000).toISOString(),
+    job: { kind: "delete" as const, pylonId: pylonId as PylonId },
+  };
+  const started = Date.now();
+  await assert.rejects(client.submit(env, controller.signal), (err) => err === reason || (err instanceof Error && err.name === "AbortError"));
+  assert.ok(Date.now() - started < 1_000, "abort stopped the retry loop promptly");
+  client.close();
+});
+
+test("parseCommandBody parses JSON once for needsHarnesses, rejects doubly-encoded strings, and ACP workers skip Claude-only text checks while matching the bridge session ID contract", () => {
+  const openRaw = parseCommandBody(JSON.stringify({ kind: "open-session", harness: "shell", title: "sh" }));
+  assert.equal(needsHarnesses(openRaw), true);
+  assert.deepEqual(parsePylonCommandValue(openRaw), { kind: "open-session", harness: "shell", title: "sh" });
+  assert.equal(needsHarnesses(parseCommandBody(JSON.stringify({ kind: "send-worker", harness: "pi", session: "s-1", text: "hi" }))), false);
+  assert.equal(needsHarnesses(parseCommandBody(JSON.stringify({ kind: "send-worker", harness: "custom-acp", session: "s-1", text: "hi" }))), true);
+  assert.throws(() => parseCommandBody("not json"), /^Error: command: /);
+
+  // Doubly-encoded JSON string must never be reparsed by parsePylonCommandValue (or parsePylonCommand).
+  const doubleEncodedBody = JSON.stringify(JSON.stringify({ kind: "open-session", harness: "shell", title: "sh" }));
+  const doubleRaw = parseCommandBody(doubleEncodedBody);
+  assert.equal(typeof doubleRaw, "string");
+  assert.equal(needsHarnesses(doubleRaw), false);
+  assert.throws(() => parsePylonCommandValue(doubleRaw), /^Error: command: /);
+  assert.throws(() => parsePylonCommand(doubleEncodedBody), /^Error: command: /);
+
+  // ACP workers accept tabs and carriage returns (not constrained by claudeTextProblem) with valid bridge session/load IDs.
+  const acpSend = { kind: "send-worker", harness: "pi", session: "sess-1", text: "col1\tcol2\r\nline2", load: "agent-session-42" };
+  assert.deepEqual(parsePylonCommand(JSON.stringify(acpSend)), acpSend);
+  const acpInterrupt = { kind: "interrupt-worker", harness: "codex", session: "sess-1" };
+  assert.deepEqual(parsePylonCommand(JSON.stringify(acpInterrupt)), acpInterrupt);
+
+  // ACP workers enforce the bridge's [A-Za-z0-9-]{1,200} session and load ID grammar and reject unpaired UTF-16 surrogates.
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, session: "sess_1.2" })), /^Error: command\.session:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, load: "agent_session:42" })), /^Error: command\.load:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, session: "../escape" })), /^Error: command\.session:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpInterrupt, session: "sess_1.2" })), /^Error: command\.session:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ ...acpSend, text: "bad\uD800" })), /^Error: command\.text:/);
+
+  // Claude Code (explicit or omitted harness) enforces both the session ID grammar and claudeTextProblem.
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", harness: "claude-code", session: "sess_1.2", text: "hi" })), /^Error: command\.session:/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "send-worker", harness: "claude-code", session: "s-1", text: "a\tb" })), /Replace tabs with spaces/);
+  assert.throws(() => parsePylonCommand(JSON.stringify({ kind: "interrupt-worker", harness: "claude-code", session: "sess_1.2" })), /^Error: command\.session:/);
 });

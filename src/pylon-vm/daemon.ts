@@ -11,7 +11,7 @@ import { publishIdentity, readIdentity } from "./identity.ts";
 import { controllerLogLimit, rotateLog } from "./log-rotation.ts";
 import { stampLines } from "./controller-log.ts";
 import { agentError, existsError, readRecord } from "./storage.ts";
-import { parse } from "../parse.ts";
+import { parse } from "../foundation/parse.ts";
 import { BodyTooLarge, readBody } from "../node-base/request-body.ts";
 import { saveJson } from "../node-base/json-file.ts";
 

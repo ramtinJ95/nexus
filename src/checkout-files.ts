@@ -12,12 +12,13 @@
  */
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { imageType } from "./image-types.ts";
-import { openPython, type OpenPipe } from "./pipe.ts";
+import { imageType } from "./util/image-types.ts";
+import { openPython, PipeError, pipeOutput, type OpenPipe } from "./pipe.ts";
 import type { ByteStream } from "./protocol/streams.ts";
 import { changeStatuses, changesBases, type Changes, type ChangesBase, type Diff, type Listing } from "./contract/pylon.ts";
 
-const helper = readFileSync(new URL("../images/pylon/checkout-files.py", import.meta.url));
+let helperCache: Buffer | undefined;
+const loadHelper = (): Buffer => helperCache ??= readFileSync(new URL("../images/pylon/checkout-files.py", import.meta.url));
 
 export const maxFileBytes = 10 << 20;
 /** The helper's caps are 2000 entries, 3000 files and 4 MiB of diff. A JSON reply within them stays far below this. */
@@ -25,11 +26,35 @@ const maxReplyBytes = 16 << 20;
 /** Longer than the helper's 45 s for one git command, so a slow git is the helper's refusal. */
 const readDeadlineMs = 90_000;
 /**
- * Pipes open at once across every pylon, counting those still draining after their read passed its deadline, so a
- * pylon that never finishes cannot pile them up.
+ * Pipes open at once under one `CheckoutLimiter`, counting those still draining after their read passed its deadline,
+ * so a pylon that never finishes cannot pile them up.
  */
 export const maxOpenPipes = 32;
-let openPipes = 0;
+
+/** Tracks open checkout pipes across readers so one server shares a cap without module-global state. */
+export interface CheckoutLimiter {
+  readonly max: number;
+  /** Claims a slot if under `max`, returning an idempotent release function, or `null` when full. */
+  acquire(): (() => void) | null;
+}
+
+/** Creates an isolated checkout pipe concurrency limiter (default `maxOpenPipes`). */
+export function checkoutLimiter(max = maxOpenPipes): CheckoutLimiter {
+  let open = 0;
+  return {
+    max,
+    acquire() {
+      if (open >= max) return null;
+      open++;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        open--;
+      };
+    },
+  };
+}
 /**
  * The probe takes a stream's argv in its request's URL, which Node caps with the request's headers at 16 KiB. This
  * leaves room for the rest of the request.
@@ -80,54 +105,42 @@ export interface CheckoutReader {
   blob(base: ChangesBase, path: string): Promise<Buffer>;
 }
 
-export function checkoutReader(open: OpenPipe, checkout: string, deadlineMs = readDeadlineMs, expectedTurn?: string | null): CheckoutReader {
+export function checkoutReader(open: OpenPipe, checkout: string, deadlineMs = readDeadlineMs, expectedTurn?: string | null, limiter: CheckoutLimiter = checkoutLimiter()): CheckoutReader {
   async function run(paths: readonly string[], args: readonly string[]): Promise<Buffer> {
     if (!pathsFit(paths)) throw new CheckoutRefused("long", "the paths are too long together for one read");
-    if (openPipes >= maxOpenPipes) throw new CheckoutRefused("busy", `${maxOpenPipes} checkout reads are still open, some from pylons that did not finish theirs. Try again later`);
-    openPipes++;
+    const release = limiter.acquire();
+    if (release === null) throw new CheckoutRefused("busy", `${limiter.max} checkout reads are still open, some from pylons that did not finish theirs. Try again later`);
     let stream: ByteStream;
     try {
-      stream = await openPython(open, helper, [checkout, ...args], "checkout-files.py");
+      stream = await openPython(open, loadHelper(), [checkout, ...args], "checkout-files.py");
     } catch (err) {
-      openPipes--;
+      release();
       throw err;
     }
-    let abandoned = false;
-    let chunks: Uint8Array[] = [];
-    const reply = (async () => {
-      try {
-        await stream.close();
-        let bytes = 0;
-        // Past the cap, or once the read is abandoned, the rest is still read, so the stream ends, but not kept.
-        for await (const chunk of stream) {
-          bytes += chunk.length;
-          if (bytes <= maxReplyBytes && !abandoned) chunks.push(chunk);
-          else chunks = [];
-        }
-        return { end: await stream.done, bytes, out: Buffer.concat(chunks) };
-      } finally {
-        openPipes--;
+    let result: { code: number; out: Buffer };
+    try {
+      result = await pipeOutput(stream, {
+        deadlineMs,
+        maxBytes: maxReplyBytes,
+        what: "its checkout",
+        okCodes: [0, 3],
+        onTimeout: "drain",
+        onSettled: release,
+      });
+    } catch (err) {
+      if (err instanceof PipeError) {
+        if (err.kind === "timeout") throw new CheckoutRefused("slow", `the pylon did not finish reading its checkout within ${deadlineMs / 1000} s`);
+        if (err.kind === "lost") throw new Error("the pipe to the pylon was lost before the checkout reader finished");
+        if (err.kind === "overflow") throw new Error(`the checkout reader printed over ${maxReplyBytes} bytes`);
+        if (err.kind === "exit") throw new Error(`the checkout reader exited ${err.code}. Its stderr is in the node's probe log`);
       }
-    })();
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        abandoned = true;
-        chunks = [];
-        reject(new CheckoutRefused("slow", `the pylon did not finish reading its checkout within ${deadlineMs / 1000} s`));
-      }, deadlineMs);
-    });
-    // A reply that loses the race fails or finishes unwatched.
-    reply.catch(() => undefined);
-    const { end, bytes, out } = await Promise.race([reply, late]).finally(() => clearTimeout(timer));
-    if (end.kind === "lost") throw new Error("the pipe to the pylon was lost before the checkout reader finished");
-    if (bytes > maxReplyBytes) throw new Error(`the checkout reader printed over ${maxReplyBytes} bytes`);
-    if (end.code === 3) {
-      const refusal = parsed(refusalSchema, out);
+      throw err;
+    }
+    if (result.code === 3) {
+      const refusal = parsed(refusalSchema, result.out);
       throw new CheckoutRefused(refusal.refused, refusal.message);
     }
-    if (end.code !== 0) throw new Error(`the checkout reader exited ${end.code}. Its stderr is in the node's probe log`);
-    return out;
+    return result.out;
   }
   const json = async <T>(schema: z.ZodType<T>, paths: readonly string[], args: readonly string[]): Promise<T> => parsed(schema, await run(paths, args));
   const scoped = (base: ChangesBase) => base === "turn" && expectedTurn !== undefined ? `turn:${expectedTurn ?? "missing"}` : base;

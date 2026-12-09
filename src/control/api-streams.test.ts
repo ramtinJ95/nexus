@@ -8,7 +8,7 @@ import type { ServerResponse } from "node:http";
 import { eventStreams, maxStreams, maxStreamsPerCaller } from "./api/sse.ts";
 import { until } from "../test-support/kit.ts";
 import { openRegistry } from "./registry.ts";
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 import { laptop, phone, streamsAs, testApi, withThread, deployCommit, deployment, reporterHeaders } from "../test-support/api-kit.ts";
 
 /** An allowed caller that holds no stream of the test's. */

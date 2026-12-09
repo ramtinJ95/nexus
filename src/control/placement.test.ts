@@ -1,7 +1,7 @@
 /** Auto placement weighs a node by the memory its host has free, as well as by what its pylons have committed. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { HealthSample } from "./node-metrics.ts";
 import type { NodeRecord } from "./node-store.ts";
 import type { StoredPylon, Thread } from "./thread-store.ts";
@@ -13,7 +13,7 @@ import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
 import { alice, bob, image as testImage, observeNode, sharedProject, testApi, withImage } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";
 import { peopleOf, pylonCapOf } from "./people.ts";
-import type { ImageId, Person } from "../ids.ts";
+import type { ImageId, Person } from "../foundation/ids.ts";
 
 const image = "img-0123456789ab";
 const need = (memoryGiB = 4) => ({

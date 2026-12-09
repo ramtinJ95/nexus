@@ -1,5 +1,5 @@
 import { json, type Db, type Holding } from "./db.ts";
-import type { NodeName, ThreadId } from "../ids.ts";
+import type { NodeName, ThreadId } from "../foundation/ids.ts";
 
 export const answers = ["retry", "retry-elsewhere", "person"] as const;
 export type Answer = typeof answers[number];

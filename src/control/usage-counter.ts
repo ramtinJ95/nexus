@@ -11,9 +11,9 @@ import { readAgentUsage, agentLogs, sealAgentLogs, type FileCursor } from "./age
 import type { WorkerHandoff } from "./claude-worker.ts";
 import type { HarnessHost } from "./harness/host.ts";
 import type { ConversationId } from "./harness/host.ts";
-import type { NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
-import { singleFlight, type SingleFlight } from "../single-flight.ts";
+import { singleFlight, type SingleFlight } from "../util/single-flight.ts";
 import type { EventKind } from "./events.ts";
 import { runningProbe } from "./locator.ts";
 import { logOnce } from "./log-once.ts";

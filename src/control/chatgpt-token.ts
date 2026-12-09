@@ -8,7 +8,7 @@
 import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { ProbeClient } from "../protocol/client.ts";
-import { singleFlight } from "../single-flight.ts";
+import { singleFlight } from "../util/single-flight.ts";
 
 export function tokenHandoff(options: { grant: SecretGrant; probes(): readonly Pick<ProbeClient, "node" | "putSecret">[]; token(): Promise<string | undefined>; log?: (message: string) => void }) {
   const { grant: { name }, probes, token, log = (message: string) => console.error(message) } = options;

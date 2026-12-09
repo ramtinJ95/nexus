@@ -12,8 +12,8 @@ import { parseTailscaleStatus, selfDnsName, tailscaleCli } from "./tailscale.ts"
 import { localApiStatus, localApiWhois, localApiWhoisCaller, localApiWhoisNode, PeerRefused, tailnetNodeIdPattern, verifyPeer } from "./node-base/tailscaled.ts";
 import { tailnetDevices } from "./deploy/setup.ts";
 import { tailnetNodeIdSchema } from "./protocol/fields.ts";
-import type { Whois } from "./protocol/http.ts";
-import type { TailnetNodeId } from "./ids.ts";
+import { isProbeError, verifyPeer as protocolVerifyPeer, type Whois } from "./protocol/http.ts";
+import type { TailnetNodeId } from "./foundation/ids.ts";
 import { tailnet } from "./test-support/people.ts";
 
 // A stand-in for tailscaled's LocalAPI on a Unix socket. The real daemon is never contacted.
@@ -114,7 +114,7 @@ test("the API's whois keeps a person's device's login, and a tagged device's tag
 test("LocalAPI certificates use cert-only access, request renewal, and reject invalid replies", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "nexus-cert-"));
   t.after(() => rm(dir, { recursive: true }));
-  const { testCertificate } = await import("./test-certificate.ts");
+  const { testCertificate } = await import("./test-support/test-certificate.ts");
   const { localApiCertificate } = await import("./node-base/tailscaled.ts");
   const certificate = await testCertificate(dir);
   let status = 200;
@@ -172,6 +172,60 @@ test("verifyPeer asks whois once a connecting socket connects, and refuses a soc
 test("tailnetNodeIdPattern, which the bootstrap deployer checks with, accepts what protocol's tailnetNodeIdSchema accepts", () => {
   for (const id of ["nAbCdEf1CNTRL", "n1", "n", "AbCdEf1CNTRL", "nAb-Cd", " nAbCd", "nAbCd\n", ""]) {
     assert.equal(tailnetNodeIdPattern.test(id), tailnetNodeIdSchema.safeParse(id).success, JSON.stringify(id));
+  }
+});
+
+test("node-base/tailscaled.ts and protocol/http.ts verifyPeer agree on every outcome over a table of inputs", async (t) => {
+  const server = createNetServer((socket) => socket.end()).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const closedPort = await deadPort(t);
+
+  type Outcome = "accepted" | "closed" | "refused" | "whois-error";
+  const classifyNodeBase = async (fn: () => Promise<void>): Promise<Outcome> => {
+    try { await fn(); return "accepted"; }
+    catch (err) {
+      if (err instanceof PeerRefused) return err.peer === null ? "closed" : "refused";
+      return "whois-error";
+    }
+  };
+  const classifyProtocol = async (fn: () => Promise<void>): Promise<Outcome> => {
+    try { await fn(); return "accepted"; }
+    catch (err) {
+      if (isProbeError(err)) return err.code === "unreachable" ? "closed" : "refused";
+      return "whois-error";
+    }
+  };
+
+  const cases: readonly { name: string; targetPort: number; waitConnected?: boolean; whois: Whois; accepts: (id: TailnetNodeId) => boolean; expected: Outcome }[] = [
+    { name: "accepted connecting socket", targetPort: port, whois: async () => "nPeer" as TailnetNodeId, accepts: (id) => id === "nPeer", expected: "accepted" },
+    { name: "accepted connected socket", targetPort: port, waitConnected: true, whois: async () => "nPeer" as TailnetNodeId, accepts: (id) => id === "nPeer", expected: "accepted" },
+    { name: "refused peer id", targetPort: port, whois: async () => "nOther" as TailnetNodeId, accepts: (id) => id === "nPeer", expected: "refused" },
+    { name: "null whois peer", targetPort: port, whois: async () => null, accepts: () => true, expected: "refused" },
+    { name: "closed before whois", targetPort: closedPort, whois: async () => "nPeer" as TailnetNodeId, accepts: () => true, expected: "closed" },
+    { name: "whois error", targetPort: port, whois: async () => { throw new Error("tailscaled down"); }, accepts: () => true, expected: "whois-error" },
+  ];
+
+  const openSocket = async (targetPort: number, waitConnected?: boolean) => {
+    const sock = connect(targetPort, "127.0.0.1").on("error", () => undefined);
+    if (waitConnected) await once(sock, "connect");
+    return sock;
+  };
+
+  for (const c of cases) {
+    const s1 = await openSocket(c.targetPort, c.waitConnected);
+    const s2 = await openSocket(c.targetPort, c.waitConnected);
+    try {
+      const nb = await classifyNodeBase(() => verifyPeer(s1, c.whois, c.accepts));
+      const pr = await classifyProtocol(() => protocolVerifyPeer(s2, c.whois, c.accepts, "closed", () => "refused"));
+      assert.equal(nb, c.expected, `node-base: ${c.name}`);
+      assert.equal(pr, c.expected, `protocol: ${c.name}`);
+      assert.equal(nb, pr, `parity: ${c.name}`);
+    } finally {
+      s1.destroy();
+      s2.destroy();
+    }
   }
 });
 

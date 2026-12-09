@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scriptedModel, scriptedModels } from "./harness/test-fixture.ts";
 import { parseProbeConfig } from "../probe/config.ts";
-import type { NodeName, Person, TailnetNodeId } from "../ids.ts";
+import type { NodeName, Person, TailnetNodeId } from "../foundation/ids.ts";
 import { operator, peopleOf, pylonCapOf } from "./people.ts";
 import type { NodeHealth, ProbeClient } from "../protocol/client.ts";
 import { tokenDigest } from "../protocol/deploy.ts";

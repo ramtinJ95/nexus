@@ -8,7 +8,7 @@ import { imageIdOf, type ImageRecipe } from "../protocol/images.ts";
 import { parseProbeConfig } from "../probe/config.ts";
 import { tempDir, testCapacity, testObservation } from "../test-support/kit.ts";
 import { join } from "node:path";
-import type { ImageId, TailnetNodeId } from "../ids.ts";
+import type { ImageId, TailnetNodeId } from "../foundation/ids.ts";
 import { node, laptop, project, image, testApi, deployment, admitStep } from "../test-support/api-kit.ts";
 
 test("a thread cannot start before an image is current", async (t) => {

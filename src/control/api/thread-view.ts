@@ -14,7 +14,7 @@ import { linkedName } from "../../services-file.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import type { PylonObservation } from "../../protocol/observations.ts";
 import type { NodeRecord } from "../node-store.ts";
-import type { NodeName, PylonId } from "../../ids.ts";
+import type { NodeName, PylonId } from "../../foundation/ids.ts";
 import { bootReach, type Project } from "../project.ts";
 import { observedPylon } from "../observed.ts";
 import { watchStopped } from "../pr-watch-model.ts";

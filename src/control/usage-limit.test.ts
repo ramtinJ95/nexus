@@ -5,7 +5,7 @@ import { agentInbox } from "./inbox.ts";
 import { usageLimitResumer } from "./usage-limit.ts";
 import { senders } from "./agent-protocol.ts";
 import { transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
-import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import { runningPylon, testCapacity, testObservation, watch } from "../test-support/kit.ts";
 

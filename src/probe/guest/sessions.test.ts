@@ -14,7 +14,7 @@ import { deniedEntry } from "../../protocol/models.ts";
 import type { Guest } from "../../backends/backend.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import { coreError, coreOk, fakeCore, fakeGuest, launchedProgram, sessionsFileReply, shellWords, slowStart, stillStarting, type ExecReply, type FakeCore, type FakeTerminal } from "../../backends/fake-guest.ts";
-import { shellQuote } from "../../shell.ts";
+import { shellQuote } from "../../foundation/shell.ts";
 import { coreViewer, ensureCore } from "../../guest-contract.ts";
 import { coreCall } from "./core.ts";
 import { checkoutDir, claudeLaunchesDir, claudeProjects, piSessions, sessionsFile } from "../../../images/pylon/nexus-contract.ts";

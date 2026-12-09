@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { testPylon, testRegistry, testThread, claudeWorkerAt } from "../test-support/registry-kit.ts";
 import { agentInbox, promptSenders } from "./inbox.ts";
 import { cut, textLimits } from "./claude-transcript.ts";
-import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { maxMessageChars, type CommandResult, type PylonCommand } from "../protocol/commands.ts";
 import { textSha256, typedForm, type WorkerHandoff } from "./claude-worker.ts";
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";

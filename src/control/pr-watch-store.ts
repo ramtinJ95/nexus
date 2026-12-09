@@ -1,7 +1,7 @@
 /** A save tells the event log what changed, in its transaction. */
 import type { Db, Holding } from "./db.ts";
 import type { EventKind } from "./events.ts";
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import type { Output } from "./thread-store.ts";
 import type { PullRequest } from "./github.ts";
 

@@ -8,7 +8,7 @@ import type { ActualState, DesiredPhase } from "./reconcile.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { GuestNotAnswering } from "../protocol/observations.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
-import type { NodeName, Person, PylonId, TailnetNodeId } from "../ids.ts";
+import type { NodeName, Person, PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import type { ClaudeResume, ClaudeSent, ClaudeWorkerState } from "./claude-worker.ts";
 import type { HandoffView } from "../contract/handoff.ts";
 import type { Output, Preview, Session, Thread } from "./thread-store.ts";

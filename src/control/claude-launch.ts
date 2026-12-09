@@ -9,7 +9,7 @@
  * plane restart, names the same session and the probe finishes that one instead of submitting the task twice.
  */
 import { randomUUID } from "node:crypto";
-import type { PylonId, ThreadId } from "../ids.ts";
+import type { PylonId, ThreadId } from "../foundation/ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { ProbeError } from "../protocol/http.ts";

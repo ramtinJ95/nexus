@@ -5,7 +5,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 import { nodeNameSchema } from "../protocol/fields.ts";
 import { digestPattern } from "../protocol/deploy.ts";
 import { Refusal } from "./refusal.ts";

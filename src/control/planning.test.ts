@@ -11,7 +11,7 @@ import type { Thread } from "./thread-store.ts";
 import { storedTranscripts } from "../test-support/registry-kit.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { threadServices } from "./thread-services.ts";
-import type { NodeName, ProjectId, TailnetNodeId } from "../ids.ts";
+import type { NodeName, ProjectId, TailnetNodeId } from "../foundation/ids.ts";
 import { tempDir, testImage } from "../test-support/kit.ts";
 import type { ProposalQuestion } from "./questions.ts";
 

@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import type { PylonId } from "../../ids.ts";
+import type { PylonId } from "../../foundation/ids.ts";
 import { scriptedModels, streamedAnswer, streamedWordMs } from "../../control/harness/test-fixture.ts";
 import { callText } from "../../test-support/kit.ts";
 import type { ThreadDetail, ThreadRow } from "../../control/wire.ts";

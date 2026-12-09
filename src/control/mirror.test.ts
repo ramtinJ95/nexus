@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { parseSmartHttpRefs, projectMirror } from "./mirror.ts";
 import { setupHashOf } from "./templates.ts";
 import type { RemoteProject } from "./project.ts";
-import type { NodeName, ProjectId } from "../ids.ts";
+import type { NodeName, ProjectId } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
 
 const dir = await tempDir("nexus-mirror-test-");

@@ -5,7 +5,7 @@ import {
   checkpointId, isArtifactId, isCheckpointId, isItemId, isNodeName, isPipelineRequestId, isPortableArtifactId, isPylonId,
   bundleIdFrom, isBundleId, itemIdFrom, newItemId, newThreadId, pylonIdOf, requestIds, shutdownCheckpointId, threadOfPylon, type ItemId, type ThreadId,
 } from "./ids.ts";
-import { nodeNameSchema, pylonIdSchema } from "./protocol/fields.ts";
+import { nodeNameSchema, pylonIdSchema } from "../protocol/fields.ts";
 
 test("each ID's check takes its grammar and refuses a near miss of it", () => {
   const nodeNames: [string[], string[]] = [["rj-firebat", "7", "a".repeat(63)], ["auto", "Rj-firebat", "-firebat", "rj.firebat", " rj-firebat", "a".repeat(64), ""]];
