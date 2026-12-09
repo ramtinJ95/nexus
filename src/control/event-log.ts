@@ -80,7 +80,6 @@ export function eventLogStore(db: Db, clock: () => number, projectOf: (thread: T
     /** The newest event's ID, a cursor that follows only the events after it. */
     newestEvent: () => String(sql("SELECT max(id) AS id FROM events").get()?.id ?? 0),
     events: (since = "0", filter: EventFilter = {}) => eventBatch(since, filter).events,
-    /** Stamps `cause: 'pylon'` on pre-cause `thread.failed` events whose message matches the pylon's current failure. */
     upgradeFailedEvents(failedOf: (thread: ThreadId) => string | null) {
       // An older control plane's thread.failed named no cause, so the failure a pylon holds is the one with its message.
       for (const row of sql("SELECT id, thread, json_extract(payload, '$.message') AS message FROM events WHERE kind = 'thread.failed' AND json_extract(payload, '$.cause') IS NULL").all()) {

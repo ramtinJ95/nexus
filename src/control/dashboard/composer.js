@@ -60,7 +60,7 @@ async function send(form, message) {
       outgoing = null;
       return notify(new Error(terminalOnly));
     }
-    // A Claude worker's message is typed in its pylon, so it waits for a paused pylon to wake, under the same request
+    // A worker's message is typed in its pylon, so it waits for a paused pylon to wake, under the same request
     // ID, which the API types once however often it is asked.
     await (form.dataset.claude === undefined ? post() : whenRunning(thread, post, (err, detail) => {
       showStatus(detail.pylon.actualState === "running" ? `Not sent yet, trying again: ${err.message}` : "Waking the pylon. The message sends once Claude runs.");
@@ -75,7 +75,7 @@ async function send(form, message) {
   } catch (err) {
     showStatus(null);
     outgoing.inFlight = false;
-    // A Claude worker's send that failed partway may have typed the message, so the API refuses its request ID again.
+    // A worker's send that failed partway may have typed the message, so the API refuses its request ID again.
     // The reader checks the conversation, and sending again is a new message. A 503 may still be typed, and its
     // reason says so: sending the same text again keeps the request ID, which answers what became of it.
     if (err.status === 422) outgoing = null;

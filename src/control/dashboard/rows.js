@@ -109,7 +109,6 @@ export function startRows({ api, notifications, raise = () => {}, health = () =>
     rowsChannel.postMessage({ raise: row, to, key });
     return false;
   }
-  /** Whether another tab shows `thread`. */
   const elsewhere = (thread) => [...tabs.values()].some((tab) => tab.thread === thread);
   // The system notices this tab shows that would open a page, by tag, until clicked or closed or their thread's
   // attention moves on. A tab that comes to show the thread takes each over, raising it again under the same tag

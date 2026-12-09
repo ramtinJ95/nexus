@@ -27,13 +27,11 @@ export function onFileTab(listener) {
   return () => fileListeners.delete(listener);
 }
 
-/** Registers `listener()` to run whenever the terminal tab is shown. */
 export function onTerminalTab(listener) {
   terminalListeners.add(listener);
   return () => terminalListeners.delete(listener);
 }
 
-/** Registers `listener(tab)` to run whenever the active tab changes. */
 export function onTabChange(listener) {
   tabListeners.add(listener);
   return () => tabListeners.delete(listener);

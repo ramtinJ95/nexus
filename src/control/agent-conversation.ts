@@ -1,6 +1,6 @@
 /**
- * A thread's conversation as the control plane's loops read it, whichever kind of agent the thread has: a Claude
- * worker's transcript as last read, or its harness conversation now. The review loop, the planner and the nudge each
+ * A thread's conversation as the control plane's loops read it, whichever kind of agent the thread has: a worker's
+ * transcript as last read, or its harness conversation now. The review loop, the planner and the nudge each
  * take what they need from one read of it.
  */
 import { setTimeout as sleep } from "node:timers/promises";
@@ -37,7 +37,7 @@ export function harnessView(harness: Pick<HarnessHost, "watch">): (t: Pick<Threa
 }
 
 const claudeReadMs = 5_000;
-/** Reads what the transcript of `t`'s Claude worker gained, or stops waiting after `claudeReadMs`. */
+/** Reads what the transcript of `t`'s worker gained, or stops waiting after `claudeReadMs`. */
 export const refreshClaude = (claude: Pick<ClaudeConversations, "refresh">, t: Thread) =>
   Promise.race([claude.refresh(t), sleep(claudeReadMs, undefined, { ref: false })]);
 
@@ -71,11 +71,11 @@ export function personWrote(c: Conversation, since?: number): boolean {
 
 /**
  * The turn facts of `t` since `since`: `ended`, when its newest turn that ended after `since` ended, or null when none
- * has; `over`, that end once no newer turn runs, or null; and `mayAnswer`, whether it ended a turn or a Claude worker
+ * has; `over`, that end once no newer turn runs, or null; and `mayAnswer`, whether it ended a turn or a worker
  * replied since, the only time its replies can hold an answer. A Claude turn that ends with a background shell or
  * subagent running reports heartbeats rather than its end, for up to hours, and stays `working`, so a Claude worker's
  * turn also ends where its transcript says, and a newer one runs once a prompt or a finished task follows that end
- * there. `entries` is a Claude worker's transcript, or null for a harness thread.
+ * there. `entries` is a worker's transcript, or null for a harness thread.
  */
 export function heard(t: Pick<Thread, "lastReplyAt" | "working">, entries: readonly WorkerEntry[] | null, since: number) {
   const newest = Math.max(t.lastReplyAt ?? -Infinity, ...(entries ?? []).flatMap((e) => e.kind === "turn" ? [e.at] : []));

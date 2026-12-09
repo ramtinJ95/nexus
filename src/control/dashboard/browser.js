@@ -3,7 +3,6 @@
 /** Whether the browser runs on an Apple platform (Mac, iPhone, iPad), where ⌘ is the shortcut modifier. */
 export const isMac = (nav = globalThis.navigator) => /^(Mac|iP)/.test(nav?.platform ?? "");
 
-/** Whether the page is visible and its window holds focus. */
 export const focused = (doc = globalThis.document) => doc.visibilityState === "visible" && doc.hasFocus();
 
 /** Whether `el` is an editable field where bare-key shortcuts should stay text. */

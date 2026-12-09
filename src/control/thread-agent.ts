@@ -1,10 +1,10 @@
 /**
  * What the control plane does with a thread's agent, one implementation per kind. The registry says which agent a
  * thread has (`Registry.agent`), and the API takes that kind's implementation here: the harness for a harness thread,
- * and claude-conversation.ts and the registry for a Claude worker. A bare thread has neither, and its agent refuses
+ * and claude-conversation.ts and the registry for a worker. A bare thread has neither, and its agent refuses
  * everything a conversation would answer. Each kind also answers what the loops read of it (agent-conversation.ts).
  *
- * The wire keeps each kind's own shapes: a harness conversation's view and its `/events` stream, and a Claude worker's
+ * The wire keeps each kind's own shapes: a harness conversation's view and its `/events` stream, and a worker's
  * transcript and its `/worker/events` stream. Only the transcript carries a kind, which `agentView` reads.
  */
 import type { ConversationView } from "@earendil-works/pi-durable";
@@ -37,9 +37,9 @@ export interface AgentMessage { text: string; requestId: string; mode: "followUp
 export type PylonRun = <T>(t: Thread, act: (probe: Pick<ProbeClient, "command" | "stream">, pylonId: PylonId) => Promise<T>) => Promise<T>;
 
 export interface Agent<V> extends AgentRead {
-  /** The conversation now. A Claude worker's is its transcript as last read, so it never reaches the pylon. */
+  /** The conversation now. A worker's is its transcript as last read, so it never reaches the pylon. */
   view(t: Thread): Promise<V>;
-  /** What `GET /v1/threads/:id/conversation` answers. A Claude worker's transcript is read first, for at most 5 s. */
+  /** What `GET /v1/threads/:id/conversation` answers. A worker's transcript is read first, for at most 5 s. */
   read(t: Thread): Promise<V>;
   watch(t: Thread): Promise<Watch<V>>;
   /** The frames of one client of the CLI's stream of this kind. */

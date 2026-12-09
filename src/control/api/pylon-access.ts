@@ -29,7 +29,6 @@ export function pylonAccess({ registry, probes, wake, guard, current }: {
   registry: Registry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "command" | "stream">>; wake(node: NodeName): void;
   guard: Access["guard"]; current: Access["current"];
 }) {
-  /** The thread's pylon and its node's probe, which every request into the pylon needs. */
   function probeOf(t: Pick<Thread, "pylonId">) {
     const pylon = registry.threads.pylon(t.pylonId)!;
     const probe = probes.get(pylon.node);
@@ -81,7 +80,7 @@ export function pylonAccess({ registry, probes, wake, guard, current }: {
   function asReader<T>(t: Thread, act: (probe: Pick<ProbeClient, "command" | "stream">, pylonId: PylonId) => Promise<T>) {
     return inPylon(t, act, "reader");
   }
-  /** Whether the node, online, reports the pylon running, as a Claude transcript's reads ask. */
+  /** Whether the node, online, reports the pylon running, as a worker transcript's reads ask. */
   const running = (pylon: StoredPylon): boolean => runningNode(registry, pylon.pylonId, "work") !== null;
 
   async function execInPylon(t: Thread, argv: readonly string[]): Promise<{ exitCode: number | null; output: string }> {

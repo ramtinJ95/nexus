@@ -15,7 +15,7 @@ export interface QueuedRecord {
   createdAt: number;
   after: readonly ThreadId[];
   request: StartRequest & { resources: BootInputs["resources"] };
-  /** A harness thread's first message, sent as the person's once it starts. Null for a Claude worker, whose prompt is request.claude. */
+  /** A harness thread's first message, sent as the person's once it starts. Null for a worker, whose prompt is request.claude. */
   message: string | null;
   status: "queued" | "archived" | "deleted" | "started";
   /** `nexus start-queued`: start without waiting for the predecessors. */

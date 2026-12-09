@@ -151,7 +151,6 @@ export function wsUpgrades(options: WsUpgradesOptions) {
     }
   }
 
-  /** Refuses an exec or a seed once every place is taken, or once `caller` holds its share. */
   function execRoom(caller: TailnetNodeId) {
     if (execs.size >= maxExecs) throw new Refusal("unavailable", `${maxExecs} execs are open, the most this control plane serves at once`);
     if ([...execs].filter((e) => e.caller === caller).length >= maxExecsPerCaller) {
@@ -159,7 +158,6 @@ export function wsUpgrades(options: WsUpgradesOptions) {
     }
   }
 
-  /** What the attach route checks of the thread and the query before it upgrades. */
   function attachable(id: string, query: URLSearchParams, caller: TailnetNodeId) {
     if (stopping) throw new Refusal("unavailable", "the control plane is stopping");
     const t = thread(id);

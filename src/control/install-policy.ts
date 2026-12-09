@@ -8,7 +8,6 @@ import { ownerLeft, pylonCapOf, solo, type People, type PylonCap } from "./peopl
 
 export interface InstallPolicy {
   readonly people: People;
-  /** Whether the install is shared across named people (vs solo operator). */
   readonly shared: boolean;
   /** Whether starts and wakes share node memory through the fair-share line and per-person caps. */
   readonly fairShare: boolean;
@@ -24,11 +23,8 @@ export interface InstallPolicy {
   readonly previewHitsOwnerOnly: boolean;
   /** Whether an install's people list can drop a thread's owner (leaving their threads archived). */
   readonly ownersCanLeave: boolean;
-  /** Default role seats for this install mode. */
   readonly defaultRoles: Roles;
-  /** Whether a worker harness definition is permitted on this install. */
   workerAllowed(definition: { shared: boolean }): boolean;
-  /** Whether a template record is eligible for reuse on this install. */
   templateReusable(template: { state: string; defaultHead?: true }): boolean;
   /** The wake queue policy for a pylon owned by `owner`, or null when wakes do not queue or cap. */
   wakeQueue(owner: Person): { cap: PylonCap | null } | null;
@@ -38,7 +34,6 @@ export interface InstallPolicy {
   loginOwners(): Person[];
   /** Whether `owner` is scoped to a named person on a shared install rather than the solo operator. */
   personScoped(owner: Person): boolean;
-  /** Whether `owner` left this install's configured people. */
   ownerLeft(owner: Person): boolean;
 }
 
@@ -87,6 +82,5 @@ export function installPolicy(people: People): InstallPolicy {
 
 export const soloPolicy: InstallPolicy = installPolicy(solo);
 
-/** Accepts either an already-built `InstallPolicy` or a `People` value and returns its `InstallPolicy`. */
 export const installPolicyOf = (policyOrPeople: InstallPolicy | People): InstallPolicy =>
   "fairShare" in policyOrPeople ? policyOrPeople : installPolicy(policyOrPeople);

@@ -87,7 +87,7 @@ function landingView(c: ThreadContext, r: Review): Html | false {
   return track !== null && html`<ol class="land-steps">${track.steps.map(({ label, state }) => html`<li class="land-step land-${state}">${label}</li>`)}</ol>`;
 }
 
-/** The thread's brief: its item's, its Claude worker's prompt, or the first message it was sent. */
+/** The thread's brief: its item's, its worker's prompt, or the first message it was sent. */
 function briefOf({ agent, items, item }: ThreadView, turns: readonly Turn[]): { text: string | null; item: string | null } {
   const first = items.find((i) => i.kind === "user");
   const text = item?.brief ?? (agent.kind === "claude" ? agent.worker.prompt : null) ?? (first?.kind === "user" ? first.text : null) ?? (turns[0]?.text || null);

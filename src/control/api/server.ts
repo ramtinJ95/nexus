@@ -96,7 +96,7 @@ export interface ApiServicesOptions {
   /** The drain gate every turn start passes. */
   gate: TurnGate;
   harness: ThreadHarness;
-  /** The Claude workers' conversations, which the review loop's reads share. Whoever starts the API closes it. */
+  /** The workers' conversations, which the review loop's reads share. Whoever starts the API closes it. */
   claude: ClaudeConversations;
   startThread(start: Start): Promise<Thread>;
   /** Asks the loop for a pass over the node's pylons. */

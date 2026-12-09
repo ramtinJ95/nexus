@@ -185,7 +185,6 @@ const refreshed = [];
 /** `keep(regions)` runs before a swap replaces the regions, and the function it returns runs after. */
 export function onSwap(keep) { keepers.push(keep); }
 export function afterSwap(settle) { settlers.push(settle); }
-/** `listener()` runs after a page refresh finishes updating regions and metadata. */
 export function afterRefresh(listener) { refreshed.push(listener); }
 
 /**

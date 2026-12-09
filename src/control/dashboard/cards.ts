@@ -131,7 +131,6 @@ ${aq.options.map((o, j) => html`<div class="ask-opt"><label><input type="${aq.mu
 </section>`;
 }
 
-/** What holds a review for a person, one line each. */
 export const holdsList = (holds: readonly { text: string }[]): Html => html`<ul class="error">${holds.map((h) => html`<li>${h.text}</li>`)}</ul>`;
 
 /**
@@ -250,7 +249,7 @@ ${again && refusal !== null && html`<p class="error">${landRefusals[refusal](c.c
 export const cancelReview = (thread: ThreadId, r: Review, look: string) => cancellable(r)
   && html`<button type="button" class="btn ${look}"${act("cancel-review")} data-thread="${thread}" data-confirm="Cancel review ${r.id} of pull request #${r.pr.number}?${r.phase.kind === "needs-person" && " It stops waiting on you."} Its reviewer thread is archived, and this thread stays as it is.">Cancel review</button>`;
 
-/** For a Claude worker whose turn died and that Nexus does not resume, which waits on the person, with why. */
+/** For a worker whose turn died and that Nexus does not resume, which waits on the person, with why. */
 export function resumeCard(t: Thread, why: string, place: Place = "page"): Html {
   const id = namer(place, t.id);
   return html`<section class="landing nudge" aria-labelledby="${id("resume-h")}">

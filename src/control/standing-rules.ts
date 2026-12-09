@@ -4,7 +4,7 @@ import type { Start } from "./start-request.ts";
 
 /**
  * The rules a thread was started with. `carriedBy` is the request ID of the first message the harness took with them,
- * `prompt` for a Claude worker's prompt, which its launch retries until it starts, or null until a message carries them.
+ * `prompt` for a worker's prompt, which its launch retries until it starts, or null until a message carries them.
  */
 export interface StandingRulesStamp { revision: number; text: string; carriedBy: string | null }
 

@@ -21,9 +21,7 @@ import { connectProbe } from "../../protocol/client.ts";
 import { localApiWhois } from "../../node-base/tailscaled.ts";
 
 export const scriptedModel: ModelRef = { provider: "nexus-fixture", modelId: "scripted" };
-/** What each scripted answer reports it used. */
 export const scriptedUsage = { input: 1_234, output: 56, cacheWrite: 890, cacheRead: 7_000 } as const;
-/** How often a streamed answer gets its next word. */
 export const streamedWordMs = 20;
 export const streamedAnswer = (words: number) => Array.from({ length: words }, (_, i) => `word${i}`).join(" ");
 
@@ -41,7 +39,6 @@ function text(message: Message): string {
 /** What one request offered the model: the tools it could call, by name, and the text of its last message. */
 export interface ScriptedRequest { tools: string[]; last: string }
 
-/** The answer to a `nexus-judgment` request, or undefined for any other message. */
 function judgment(message: string): string | undefined {
   const token = /```nexus-judgment[^\n]*\n[^`]*?"token": "([^"]+)"/.exec(message)?.[1];
   if (token === undefined) return undefined;
