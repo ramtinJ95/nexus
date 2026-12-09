@@ -1,6 +1,9 @@
 /**
  * Node validation for one thread end to end, run by hand on a home-lab node as the probe's user:
- *   node src/checks/control/thread-on-node.ts [probe.json] [imageId] [holdSeconds]
+ *   node src/checks/control/thread-on-node.ts [probe.json] [imageId] [holdSeconds] [--probe PATH] [--image ID] [--hold-seconds N] [--repo URL] [--missing-repo URL] [--dotfiles-repo URL]
+ *
+ * Defaults: --probe /etc/nexus/probe.json, --hold-seconds 0, --repo https://github.com/octocat/Spoon-Knife.git,
+ * --missing-repo https://github.com/octocat/nexus-missing-<random>.git, --dotfiles-repo https://github.com/octocat/Spoon-Knife.git.
  *
  * It starts a control plane in this process (registry, loop, harness and API, as src/control/main.ts wires
  * them) over a temporary directory. Its harness uses the scripted model from src/control/harness/test-fixture.ts, so
@@ -17,26 +20,32 @@
  * so another tailnet device can open it. Deleting the thread must leave `tailscale serve` as the check found it.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import type { PylonId } from "../../foundation/ids.ts";
-import { scriptedModels, streamedAnswer, streamedWordMs } from "../../control/harness/test-fixture.ts";
-import { callText } from "../../test-support/kit.ts";
-import type { ThreadDetail, ThreadRow } from "../../contract/threads.ts";
+import { scriptedModels } from "../../control/harness/test-fixture.ts";
+import { CliError } from "../../cli/errors.ts";
+import { projectRoutes } from "../../contract/projects.ts";
+import { pylonRoutes } from "../../contract/pylon.ts";
+import { threadRoutes, type Thread, type ThreadDetail } from "../../contract/threads.ts";
 import { defaultPreviewPorts } from "../../control/config.ts";
 import { startControlPlane } from "../../control/main.ts";
-import { apiClient, fetchUntil, openNodeCheck, passLogger, until } from "./on-node-kit.ts";
+import { apiClient, fetchUntil, openNodeCheck, parseThreadOnNodeArgs, passLogger, until } from "./on-node-kit.ts";
+import { checkWatchedStream } from "./stream-check-kit.ts";
 import { openRegistry } from "../../control/registry.ts";
 
-const { probeConfig, stateRoot, image, dnsName, host, serveStatus, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ image: process.argv[3], opens: "a preview", resolvesToProbe: true });
-const holdMs = Number(process.argv[4] ?? 0) * 1000;
+const { probeJson, image: imageArg, holdMs, repoUrl, missingRepoUrl, dotfilesRepo } = parseThreadOnNodeArgs(process.argv.slice(2));
+const { probeConfig, stateRoot, image, dnsName, host, serveStatus, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({
+  probeJson,
+  image: imageArg,
+  opens: "a preview",
+  resolvesToProbe: true,
+  dotfilesRepo,
+});
 const serveBefore = await serveStatus();
 console.log(`tailscale serve status before: ${JSON.stringify(serveBefore)}`);
 // The check's registry is new, so its one preview gets the first port.
@@ -45,7 +54,7 @@ const dir = await mkdtemp(join(tmpdir(), "nexus-thread-on-node-"));
 const config = planeConfig(dir);
 let controlPlane = await startPlane(config);
 const api = apiClient(host, () => controlPlane.port);
-const { call, expect } = api;
+const { request } = api;
 const pass = passLogger();
 
 let threadId: string | undefined;
@@ -56,9 +65,7 @@ const runTool = (requestId: string, command: string) => api.runTool(threadId!, r
 
 /** The dashboard's thread page, which the API serves outside /v1 under the same host check. */
 async function threadPage(): Promise<string> {
-  const { status, text } = await callText({ host, port: controlPlane.port, method: "GET", path: `/threads/${threadId}` });
-  if (status !== 200) throw new Error(`GET /threads/${threadId}: HTTP ${status}: ${text}`);
-  return text;
+  return await api.getText(`/threads/${threadId}`);
 }
 function conversationSection(html: string): string {
   const conversation = html.split('id="convo"')[1]?.split('<div class="dock">')[0];
@@ -66,58 +73,31 @@ function conversationSection(html: string): string {
   return conversation;
 }
 
+/** Runs the real CLI against this check's control plane, directly on the tailnet. */
+const nexus = (...args: string[]) => api.runCli(args);
+
 /**
  * Follows the thread with the real CLI's watch over the control plane's tailnet address, as the Claude mod and the
  * pi extension do, and asks for an answer that streams for `seconds`. It must reach the watch as several live events
  * a second. The watch then stays open, quiet, past the CLI's 30 s idle timeout, which the API's ping must hold off.
  */
-const cli = fileURLToPath(new URL("../../cli/nexus.ts", import.meta.url));
-
-/** Runs the real CLI against this check's control plane, directly on the tailnet. */
-const nexus = (...args: string[]) => api.runCli(args);
-
 async function checkStreamedAnswer(seconds: number, quietMs: number) {
-  const words = Math.round((seconds * 1000) / streamedWordMs);
-  const watch = spawn(process.execPath, [cli, "watch", threadId!, "--json", "--url", `http://${host}:${controlPlane.port}`, "--socks", "none"], { stdio: ["ignore", "pipe", "pipe"] });
-  let stderr = "";
-  watch.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
-  const exited = new Promise<number | null>((resolve) => watch.on("exit", resolve));
-  const lines: { at: number; event: any }[] = [];
-  createInterface({ input: watch.stdout }).on("line", (line) => lines.push({ at: performance.now(), event: JSON.parse(line) }));
-  let code: number | null;
-  try {
-    await until("the watch prints its first live event", 30_000, async () => lines.some((l) => l.event.type === "live") || undefined);
-    const sent = performance.now();
-    await expect(202, "POST", `/threads/${threadId}/messages`, { text: `stream: ${words}`, requestId: "msg:node-check-stream" });
-    const entry = await until("the streamed answer's entry is printed", seconds * 1000 + 60_000, async () => lines.find((l) => l.event.type === "entry" && l.event.entry.kind === "pi.assistant"));
-    const cleared = await until("the live event that drops the partial is printed", 30_000, async () => lines.find((l) => l.at >= entry.at && l.event.type === "live" && l.event.partial === null));
-    assert.equal(entry.event.text, streamedAnswer(words), "the entry holds the whole answer");
-    assert.ok(lines.indexOf(entry) < lines.indexOf(cleared), "the answer's entry comes before the live event that drops its partial");
-    const lives = lines.filter((l) => l.event.type === "live" && l.event.partial !== null);
-    for (const [i, l] of lives.entries()) assert.ok(streamedAnswer(words).startsWith(l.event.partial) && l.event.partial.length > (lives[i - 1]?.event.partial.length ?? 0), "each partial is a longer prefix of the answer");
-    const span = (lives.at(-1)!.at - lives[0]!.at) / 1000;
-    const gaps = lives.slice(1).map((l, i) => l.at - lives[i]!.at);
-    const rate = (lives.length - 1) / span;
-    const median = Math.round(gaps.toSorted((a, b) => a - b)[gaps.length >> 1]!);
-    const first = Math.round(lives[0]!.at - sent);
-    // An answer held back until it ends would also come as many close events, all at its end.
-    assert.ok(first < 2000, `the first partial comes soon after the send: ${first} ms`);
-    assert.ok(span >= 0.8 * seconds, `the partials span most of the answer's ${seconds} s: ${span.toFixed(1)} s`);
-    assert.ok(rate >= 3, `several live events a second: ${rate.toFixed(1)}`);
-    assert.ok(Math.max(...gaps) < 1000, `no gap of a poll's length: ${Math.round(Math.max(...gaps))} ms`);
-    pass(`the watch printed the answer of ${words} words as ${lives.length} live events over ${span.toFixed(1)} s from ${first} ms after the send, ${rate.toFixed(1)} a second, gaps median ${median} ms and max ${Math.round(Math.max(...gaps))} ms, then its entry`);
-
-    const quiet = lines.length;
-    const held = await Promise.race([delay(quietMs, true), exited.then(() => false)]);
-    assert.ok(held, `the watch exited while quiet: ${stderr}`);
-    const errors = lines.slice(quiet).filter((l) => l.event.type === "error");
-    assert.deepEqual(errors, [], "a quiet watch keeps its stream");
-    pass(`the quiet watch stayed open ${quietMs / 1000} s with no error, past the CLI's 30 s idle timeout`);
-  } finally {
-    watch.kill("SIGTERM");
-    code = await exited;
-  }
-  assert.equal(code, 0, `the watch exits 0 at SIGTERM: ${stderr}`);
+  await checkWatchedStream({
+    url: `http://${host}:${controlPlane.port}`,
+    threadId: threadId!,
+    api: api.raw,
+    seconds,
+    requestId: "msg:node-check-stream",
+    maxFirstMs: 2000,
+    minSpanRatio: 0.8,
+    quietMs,
+    onStreamPassed: ({ words, liveCount, spanSec, firstMs, rate, medianGapMs, maxGapMs }) => {
+      pass(`the watch printed the answer of ${words} words as ${liveCount} live events over ${spanSec.toFixed(1)} s from ${firstMs} ms after the send, ${rate.toFixed(1)} a second, gaps median ${medianGapMs} ms and max ${maxGapMs} ms, then its entry`);
+    },
+    onQuietPassed: () => {
+      pass(`the quiet watch stayed open ${quietMs / 1000} s with no error, past the CLI's 30 s idle timeout`);
+    },
+  });
 }
 
 function assertIncludes(text: string, ...parts: string[]) {
@@ -245,9 +225,9 @@ async function checkUnpublish(pylonId: string, linked: { url: string; httpsPort:
   pass(`a second unpreview exits 0, and unpreview of web's port ${webPort} exits 1 with: ${owned.stderr.trim()}`);
 
   const linkedFile = join(stateRoot, "instances", pylonId, "linked.json");
-  await expect(200, "POST", `/threads/${threadId}/archive`);
+  await request(threadRoutes.archive, { thread: threadId! });
   await reaches("paused", 5 * 60_000);
-  await expect(200, "POST", `/threads/${threadId}/unarchive`);
+  await request(threadRoutes.unarchive, { thread: threadId! });
   await reaches("running", 5 * 60_000);
   await controlPlane.close();
   controlPlane = await startControlPlane(config, scriptedModels());
@@ -273,7 +253,7 @@ async function checkUnpublish(pylonId: string, linked: { url: string; httpsPort:
 
 /** Deletes the thread, then waits for its pylon to be absent and its instance directory to be gone. Returns that directory. */
 async function deleteThread(pylonId: string): Promise<string> {
-  await expect(200, "DELETE", `/threads/${threadId}`);
+  await request(threadRoutes.delete, { thread: threadId! });
   deleted = true;
   const instance = join(stateRoot, "instances", pylonId);
   await reaches("absent", 5 * 60_000);
@@ -307,19 +287,24 @@ const exists = (path: string) => stat(path).then(() => true, (err: NodeJS.ErrnoE
  * run a second setup job, which fails the same way.
  */
 async function checkFailedSetupRetry() {
-  const repo = `https://github.com/ramtinJ95/nexus-missing-${randomBytes(6).toString("hex")}.git`;
-  await expect(201, "POST", "/projects", {
-    id: "node-check-missing", repoUrl: repo, defaultBranch: "main", defaultNode: probeConfig.node,
-    resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
+  const repo = missingRepoUrl;
+  await request(projectRoutes.add, {
+    body: {
+      id: "node-check-missing", repoUrl: repo, defaultBranch: "main", defaultNode: probeConfig.node,
+      resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
+    },
   });
-  const thread = await expect(201, "POST", "/threads", { project: "node-check-missing", title: "missing repo" });
+  const thread = await request(threadRoutes.start, { body: { project: "node-check-missing", title: "missing repo" } }) as Thread;
   threadId = thread.id;
   deleted = false;
   const instance = join(stateRoot, "instances", thread.pylonId);
   pass(`start thread ${threadId} on ${repo}, which does not exist`);
   // While the first boot is on its way, so nothing can have failed yet.
-  const early = await call("POST", `/threads/${threadId}/pylon/retry`);
-  assert.equal(early.status, 409, `a retry before the pylon failed: ${JSON.stringify(early.body)}`);
+  await assert.rejects(
+    () => request(threadRoutes.retryPylon, { thread: threadId! }),
+    (err: unknown) => err instanceof CliError && err.status === 409,
+    "a retry before the pylon failed is refused with 409",
+  );
   pass("a retry of a pylon that has not failed is refused with 409");
 
   const first = await until("the planner gives up on the pylon", 10 * 60_000, async () => {
@@ -337,11 +322,14 @@ async function checkFailedSetupRetry() {
   assertIncludes(page, `<button type="button" class="btn" id="retry-pylon" data-action="retry-pylon" data-thread="${threadId}">Retry</button>`, "Start again</button>", "fatal:");
   pass("the thread page shows the setup output, and offers Retry next to Start again");
 
-  await expect(204, "POST", `/threads/${threadId}/pylon/retry`);
+  await request(threadRoutes.retryPylon, { thread: threadId! });
   const cleared = plannerState(thread.pylonId);
   assert.deepEqual([cleared.failed, cleared.attempts, cleared.retrying], [null, { count: 0, last: null }, true], "the retry clears the verdict and the attempts");
-  const again = await call("POST", `/threads/${threadId}/pylon/retry`);
-  assert.equal(again.status, 409, `a retry of a pylon that has not failed since: ${JSON.stringify(again.body)}`);
+  await assert.rejects(
+    () => request(threadRoutes.retryPylon, { thread: threadId! }),
+    (err: unknown) => err instanceof CliError && err.status === 409,
+    "a retry of a pylon that has not failed since is refused with 409",
+  );
   pass("the retry clears the verdict and the attempts, and a second retry before a new failure is refused with 409");
 
   const states = new Set<string>();
@@ -367,7 +355,6 @@ async function checkFailedSetupRetry() {
  * the CLI's defaults. Adding it again is a conflict, and leaving out --node defaults to auto.
  */
 async function addProject() {
-  const repoUrl = "https://github.com/octocat/Spoon-Knife.git";
   const added = await nexus("project", "add", "node-check", repoUrl, "--node", probeConfig.node, "--json");
   assert.equal(added.code, 0, added.stderr);
   const expected = {
@@ -375,7 +362,7 @@ async function addProject() {
     resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
   };
   assert.deepEqual(JSON.parse(added.stdout), expected);
-  assert.deepEqual(await expect(200, "GET", "/projects"), [expected]);
+  assert.deepEqual(await request(projectRoutes.list, {}), [expected]);
   pass(`nexus project add created node-check on ${probeConfig.node} with the CLI's defaults: ${added.stdout.replace(/\s+/g, " ")}`);
   const again = await nexus("project", "add", "node-check", repoUrl, "--node", probeConfig.node, "--json");
   assert.deepEqual([again.code, JSON.parse(again.stderr)], [5, { error: "project node-check exists", kind: "conflict", status: 409 }]);
@@ -387,7 +374,7 @@ async function addProject() {
 let verdict = "FAIL";
 try {
   await addProject();
-  const thread = await expect(201, "POST", "/threads", { project: "node-check", title: "thread on node" });
+  const thread = await request(threadRoutes.start, { body: { project: "node-check", title: "thread on node" } }) as Thread;
   threadId = thread.id;
   pass(`start thread ${threadId} on ${probeConfig.node} from ${image}`);
 
@@ -426,10 +413,10 @@ try {
   const ports = (await detail()).ports!;
   assert.ok(ports.some((l) => l.service === "web" && l.preview?.url === preview.url), `the declared service's port carries its preview: ${JSON.stringify(ports)}`);
   pass(`the thread's ports list ${linkedPort} unpublished, and web's port with its preview: ${JSON.stringify(ports)}`);
-  const linked = await expect(200, "POST", `/threads/${threadId}/previews`, { port: linkedPort }) as ThreadDetail["previews"][number];
+  const linked = await request(pylonRoutes.preview, { thread: threadId!, body: { port: linkedPort } });
   assert.equal(linked.service, `port-${linkedPort}`);
   assert.equal(linked.url, `https://${dnsName}:${linked.httpsPort}/`, "the reply names the URL at once");
-  const again = await expect(200, "POST", `/threads/${threadId}/previews`, { port: linkedPort }) as ThreadDetail["previews"][number];
+  const again = await request(pylonRoutes.preview, { thread: threadId!, body: { port: linkedPort } });
   // The first link's spawn may have published the preview by now, so only ready may differ.
   assert.deepEqual({ ...again, ready: linked.ready }, linked, "linking again answers the same preview");
   pass(`linking ${linkedPort} answers ${linked.url} at once, and again the same`);
@@ -441,7 +428,7 @@ try {
     await delay(holdMs);
   }
 
-  await expect(200, "POST", `/threads/${threadId}/archive`);
+  await request(threadRoutes.archive, { thread: threadId! });
   await reaches("paused", 5 * 60_000);
   pass("archiving pauses the pylon");
 
@@ -455,7 +442,7 @@ try {
   assert.ok(Object.keys((await serveStatus()).TCP ?? {}).includes(String(preview.httpsPort)), "tailscale serve keeps a paused pylon's preview");
   pass(`while paused, ${preview.url} answers 503 with the waking page`);
 
-  await expect(200, "POST", `/threads/${threadId}/unarchive`);
+  await request(threadRoutes.unarchive, { thread: threadId! });
   await reaches("running", 5 * 60_000);
   pass("unarchiving wakes the pylon");
 
@@ -492,7 +479,7 @@ try {
   if (threadId !== undefined) {
     await detail().then(async (d) => {
       console.error(`pylon: ${JSON.stringify(d.pylon, null, 2)}`);
-      const row = (await expect(200, "GET", "/threads") as ThreadRow[]).find((r) => r.id === threadId);
+      const row = (await request(threadRoutes.list, {})).find((r) => r.id === threadId);
       console.error(`planner: ${JSON.stringify({ status: row?.status, desired: row?.desired, ...plannerState(d.pylon.id) }, null, 2)}`);
     }, (detailErr: unknown) => {
       console.error(`could not read the thread detail: ${(detailErr as Error).message}`);

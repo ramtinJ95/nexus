@@ -220,7 +220,6 @@
     "src/probe/guest/listening.ts: reserved-path:auth",
     "src/probe/guest/outputs.ts: reserved-path:auth",
     "src/probe/guest/session-wake.ts: reserved-path:auth",
-    "src/probe/guest/sessions.check.ts: reserved-path:auth",
     "src/probe/guest/sessions.ts: reserved-path:auth",
     "src/probe/host.ts: reserved-path:auth",
     "src/probe/jobs.ts: reserved-path:auth",

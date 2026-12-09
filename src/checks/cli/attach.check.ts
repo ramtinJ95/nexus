@@ -1,6 +1,10 @@
 /**
  * Real-node validation of `nexus attach` through the control plane, run by hand on a Mac from a checkout:
- *   node src/cli/attach.check.ts --project P [--keep] [--skip-idle-pause] [--evidence DIR] [--url URL] [--socks HOST:PORT|none]
+ *   node src/checks/cli/attach.check.ts --project P [--keep] [--skip-idle-pause] [--evidence DIR] [--url URL] [--socks HOST:PORT|none] [--untouchable ID...]
+ *
+ * Protected thread IDs can be supplied via repeatable/comma-separated `--untouchable` flags or
+ * `NEXUS_ATTACH_UNTOUCHABLE`. With none given, the check refuses to run unless `--url` (or `NEXUS_URL`) points at a
+ * local loopback control plane.
  *
  * It drives the real CLI, `node src/cli/nexus.ts`, which finds the control plane and the proxy as it always does,
  * from the flags given here, its environment or its config file. Each attach runs on a real pty on this Mac, which
@@ -32,15 +36,13 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import type { Thread, ThreadDetail } from "../contract/threads.ts";
-import type { OpenedSession } from "../contract/pylon.ts";
-import { openTerminal, type Terminal } from "../guest-terminal.ts";
-import { terminalSize, type TerminalSize } from "../contract/attach.ts";
-import { processStream } from "../backends/process-stream.ts";
-import { shellQuote } from "../foundation/shell.ts";
-
-/** Threads people work in. The check refuses any command that names one. */
-const untouchable: readonly string[] = ["th-884e6960c34f", "th-9d91e1aa1625"];
+import type { Thread, ThreadDetail } from "../../contract/threads.ts";
+import type { OpenedSession } from "../../contract/pylon.ts";
+import { openTerminal, type Terminal } from "../../guest-terminal.ts";
+import { terminalSize, type TerminalSize } from "../../contract/attach.ts";
+import { processStream } from "../../backends/process-stream.ts";
+import { shellQuote } from "../../foundation/shell.ts";
+import { assertAttachTargetSafe, parseUntouchable, refuseUntouchable as checkUntouchable } from "./attach-guard.ts";
 
 const { values: flags } = parseArgs({
   options: {
@@ -50,22 +52,23 @@ const { values: flags } = parseArgs({
     evidence: { type: "string" },
     url: { type: "string" },
     socks: { type: "string" },
+    untouchable: { type: "string", multiple: true },
   },
   strict: true,
 });
 if (flags.project === undefined) throw new Error("name the project to start the check's thread in with --project");
+/** Threads people work in, supplied via `--untouchable` or `NEXUS_ATTACH_UNTOUCHABLE`. The check refuses any command that names one. */
+const untouchable = parseUntouchable(flags.untouchable, process.env["NEXUS_ATTACH_UNTOUCHABLE"]);
+assertAttachTargetSafe({ url: flags.url, envUrl: process.env["NEXUS_URL"], untouchable });
 /** Core's detach key, Ctrl+\, as the byte a terminal sends for it. */
 const detachKey = "\x1c";
 const evidence = flags.evidence ?? await mkdtemp(join(tmpdir(), "nexus-attach-check-"));
 await mkdir(evidence, { recursive: true });
 console.log(`evidence: ${evidence}`);
-const cli = fileURLToPath(new URL("./nexus.ts", import.meta.url));
+const cli = fileURLToPath(new URL("../../cli/nexus.ts", import.meta.url));
 const endpoint = [...flags.url === undefined ? [] : ["--url", flags.url], ...flags.socks === undefined ? [] : ["--socks", flags.socks]];
 
-function refuseUntouchable(words: readonly string[]): void {
-  const named = untouchable.filter((id) => words.some((word) => word.includes(id)));
-  if (named.length > 0) throw new Error(`refusing to touch ${named.join(" and ")}, which people work in`);
-}
+const refuseUntouchable = (words: readonly string[]) => checkUntouchable(untouchable, words);
 
 /** Runs the CLI without a terminal, and records the call and its output as `<name>.txt`. */
 async function nexus(name: string, args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> {

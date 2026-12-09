@@ -39,7 +39,7 @@ Preconditions:
 - **Attach.** Run the proof script against the stack, from the checkout, in a shell that may run for about five minutes:
 
   ```sh
-  node src/cli/attach.check.ts --project spoon --url http://127.0.0.1:7470 --socks none --skip-idle-pause --evidence "$($V evidence)/sessions-attach"
+  node src/checks/cli/attach.check.ts --project spoon --url http://127.0.0.1:7470 --socks none --skip-idle-pause --evidence "$($V evidence)/sessions-attach"
   ```
 
   It starts its own thread, so `T` is untouched, and makes each terminal itself, so it needs no terminal of yours. It exits 0 and prints `ATTACH_CHECK_PASS` last, after lines that show the attached shell's `attached-to=<terminal>` for the session it opened, the shell's size growing past 100x30 after the resize to 140x40, `lastHumanActivityAt` advancing while attached, `attach-exit=0` after the detach, with an `lflags` line that holds `icanon` and `echo` where `stty` prints one, as on macOS and not on Linux, and `attach-exit=5` with `archived` for the archived thread. `--skip-idle-pause` leaves out the wait of up to 30 minutes for the pylon to pause for idleness, and the attach that wakes it. Drop the flag to drive that too.

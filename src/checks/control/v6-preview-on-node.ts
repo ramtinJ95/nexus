@@ -27,11 +27,12 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { relayPorts } from "../../protocol/ports.ts";
 import { relayLog, relayStatus } from "../../pylon-vm/relay.ts";
-import type { ThreadDetail } from "../../contract/threads.ts";
+import { projectRoutes } from "../../contract/projects.ts";
+import { threadRoutes, type ThreadDetail } from "../../contract/threads.ts";
 import { defaultPreviewPorts } from "../../control/config.ts";
 import { apiClient, fetchUntil, openNodeCheck, passLogger, toolText, until } from "./on-node-kit.ts";
 
-const { probeConfig, image, host, serveStatus, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ image: process.argv[3] || undefined, opens: "previews", resolvesToProbe: false });
+const { probeConfig, image, host, serveStatus, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ probeJson: process.argv[2] || undefined, image: process.argv[3] || undefined, opens: "previews", resolvesToProbe: false });
 const holdMs = Number(process.argv[4] ?? 45) * 1000;
 const serveBefore = await serveStatus();
 // The check's registry is new, so its previews get the first ports.
@@ -40,7 +41,7 @@ await refuseServedPorts({ first: defaultPreviewPorts.first, last: defaultPreview
 const dir = await mkdtemp(join(tmpdir(), "nexus-v6-preview-"));
 const controlPlane = await startPlane(planeConfig(dir));
 const api = apiClient(host, () => controlPlane.port);
-const { expect } = api;
+const { request } = api;
 const pass = passLogger();
 
 let threadId: string | undefined;
@@ -147,11 +148,13 @@ async function relayLogged(step: string) {
 
 let verdict = "FAIL";
 try {
-  await expect(201, "POST", "/projects", {
-    id: "v6-check", repoUrl: "https://github.com/octocat/Spoon-Knife.git", defaultBranch: "main", defaultNode: probeConfig.node,
-    resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
+  await request(projectRoutes.add, {
+    body: {
+      id: "v6-check", repoUrl: "https://github.com/octocat/Spoon-Knife.git", defaultBranch: "main", defaultNode: probeConfig.node,
+      resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
+    },
   });
-  threadId = (await expect(201, "POST", "/threads", { project: "v6-check", title: "v6 preview" })).id;
+  threadId = (await request(threadRoutes.start, { body: { project: "v6-check", title: "v6 preview" } })).id;
   await reaches("running", 10 * 60_000);
   pass(`thread ${threadId} runs on ${probeConfig.node} from ${image}`);
 
@@ -196,9 +199,9 @@ try {
   assert.ok(goneStates.some((s) => s.state === "failed" && s.at >= gone.timeoutS - 1), `it fails once its ${gone.timeoutS} s start timeout passes: ${goneRestart}`);
   pass(`after a restart that never listens again, ${gone.name} stays starting until its ${gone.timeoutS} s timeout fails it, never ready: ${goneRestart}`);
 
-  await expect(200, "POST", `/threads/${threadId}/archive`);
+  await request(threadRoutes.archive, { thread: threadId! });
   await reaches("paused", 5 * 60_000);
-  await expect(200, "POST", `/threads/${threadId}/unarchive`);
+  await request(threadRoutes.unarchive, { thread: threadId! });
   await reaches("running", 5 * 60_000);
   pass("archiving pauses the pylon and unarchiving wakes it");
 
@@ -212,7 +215,7 @@ try {
   pass(`after the wake ${v6Preview.url} answers ${v6.body} and ${v4Preview.url} answers ${v4.body}, on the same URLs`);
   await hold([{ url: v6Preview.url, body: v6.body }, { url: v4Preview.url, body: v4.body }]);
 
-  await expect(200, "DELETE", `/threads/${threadId}`);
+  await request(threadRoutes.delete, { thread: threadId! });
   deleted = true;
   await reaches("absent", 5 * 60_000);
   await until("tailscale serve is as the check found it", 60_000, async () => JSON.stringify(await serveStatus()) === JSON.stringify(serveBefore) || undefined);
