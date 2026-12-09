@@ -1,4 +1,4 @@
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { defaultReleaseBranch, defaultReleaseRepository } from "../../protocol/deploy.ts";
 import { releaseView, resolveLatest, resolveMain } from "../releases.ts";
 import { feature, type Features } from "../features.ts";
@@ -28,7 +28,7 @@ export function releaseRoutes(kit: ApiKit, options: { deployment?: DeploymentOpt
       const input = parse(deploySchema, await r.body());
       const resolve = { main: options.deployment?.resolveMain ?? resolveMain, latest: options.deployment?.resolveLatest ?? resolveLatest };
       const commit = input.commit === "main" || input.commit === "latest" ? await resolve[input.commit](options.deployment?.releaseBranch ?? defaultReleaseBranch, options.deployment?.releaseRepository ?? defaultReleaseRepository) : input.commit;
-      if (draining()) throw new HttpError(409, "control plane is draining; wait for this deployment to finish");
+      if (draining()) throw new Refusal("conflict", "control plane is draining; wait for this deployment to finish");
       registry.releases.setDesiredRelease({ commit: commitSchema.parse(commit), requestedBy: r.caller, requestedAt: Date.now() });
       return ok(releaseView(registry, options.deployment?.self));
     }),
@@ -47,7 +47,7 @@ export function releaseRoutes(kit: ApiKit, options: { deployment?: DeploymentOpt
     }),
     on(routes.drain, { role: "control-node", action: "drains" }, async (_, r) => {
       const body = parse(drainSchema, await r.body());
-      if (body.commit !== registry.releases.desiredRelease()?.commit) throw new HttpError(409, "release was superseded");
+      if (body.commit !== registry.releases.desiredRelease()?.commit) throw new Refusal("conflict", "release was superseded");
       registry.releases.setDrain(body.release ? null : { commit: body.commit, expiresAt: Date.now() + 120_000, locked: registry.releases.drain()?.locked ?? false });
       const busy = body.release ? { threads: [], entering: false } : await busyTurns();
       const idle = !body.release && !busy.entering && busy.threads.length === 0;

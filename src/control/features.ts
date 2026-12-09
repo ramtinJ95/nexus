@@ -4,7 +4,7 @@
  */
 import type { CleanupPass } from "./cleanup.ts";
 import type { DoctorReport } from "../contract/reports.ts";
-import { HttpError } from "./http-error.ts";
+import { Refusal } from "./refusal.ts";
 import type { ImageRollout } from "./image-rollout.ts";
 import type { Pipeline } from "./pipeline.ts";
 import type { Planning } from "./planning.ts";
@@ -35,6 +35,6 @@ export const noFeatures: Features = { reviews: null, queue: null, pipeline: null
 /** The feature, or a 409 that says it is not configured. */
 export function feature<K extends keyof Features>(features: Features, name: K): NonNullable<Features[K]> {
   const found = features[name];
-  if (found === null) throw new HttpError(409, notConfigured[name]);
+  if (found === null) throw new Refusal("conflict", notConfigured[name]);
   return found as NonNullable<Features[K]>;
 }

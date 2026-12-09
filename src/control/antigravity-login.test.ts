@@ -104,7 +104,7 @@ test("the link asks for agy's scopes offline, with a PKCE challenge of the verif
 test("the callback's whole address is taken for its code when its state is this sign-in's", async (t) => {
   const s = await setup(t);
   const state = new URL((await s.logins.start()).url).searchParams.get("state")!;
-  await assert.rejects(s.logins.finish(`${antigravityRedirect}?state=other&code=4/0x`), { status: 400, message: /state differs/ });
+  await assert.rejects(s.logins.finish(`${antigravityRedirect}?state=other&code=4/0x`), { kind: "invalid", message: /state differs/ });
   s.google.answers.push(granted(1));
   await s.logins.finish(`${antigravityRedirect}?state=${state}&code=4/0from-url`);
   assert.equal(s.google.forms[0]!["code"], "4/0from-url");
@@ -203,7 +203,7 @@ test("an exchange Google refuses stores nothing and names only its status and er
   const s = await setup(t);
   await s.logins.start();
   s.google.answers.push({ status: 401, body: { error: "invalid_client", error_description: `The OAuth client was not found. ${leakMarker}` } });
-  await assert.rejects(s.caught(s.logins.finish("4/0made-up-code")), { status: 502, message: "the Antigravity sign-in was not stored: Google answered 401 invalid_client. Run nexus login antigravity again" });
+  await assert.rejects(s.caught(s.logins.finish("4/0made-up-code")), { kind: "upstream", message: "the Antigravity sign-in was not stored: Google answered 401 invalid_client. Run nexus login antigravity again" });
   await s.logins.start();
   s.google.answers.push(granted(1, false));
   await assert.rejects(s.caught(s.logins.finish("4/0made-up-code")), /Google's answer held no refresh token/);

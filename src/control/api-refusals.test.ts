@@ -7,7 +7,7 @@ import { deployment, reporterHeaders, testApi, withThread } from "../test-suppor
 import type { TailnetNodeId } from "../foundation/ids.ts";
 import { errorReply } from "./api/server.ts";
 import { DeployDraining } from "./drain.ts";
-import { HttpError, type RefusalStatus } from "./http-error.ts";
+import type { RefusalStatus } from "./http-error.ts";
 import { Refusal, type RefusalKind } from "./refusal.ts";
 
 /** Each kind of refusal with the status the API answered it with before refusals had kinds. */
@@ -19,7 +19,6 @@ const statuses: Readonly<Record<RefusalKind, RefusalStatus>> = {
 test("every refusal kind, and each error the API answered before kinds, keeps the status it had", () => {
   for (const [kind, status] of Object.entries(statuses) as [RefusalKind, RefusalStatus][]) {
     assert.deepEqual(errorReply(new Refusal(kind, "no")), { status, body: { error: "no", code: null, retryable: false } }, kind);
-    assert.deepEqual(errorReply(new HttpError(status, "no")), { status, body: { error: "no", code: null, retryable: false } }, `HttpError ${status}`);
   }
   const cases: [string, unknown, number, string | null, boolean][] = [
     ["a drain", new DeployDraining(), 409, "draining", true],
@@ -27,8 +26,8 @@ test("every refusal kind, and each error the API answered before kinds, keeps th
     ["an unreachable probe", probeError("unreachable", "down"), 503, "probe-unreachable", false],
     ["a stopped pylon", probeError("not-running", "stopped"), 409, "not-running", true],
     ["a probe refusing the control plane", probeError("forbidden", "refused"), 502, "probe-forbidden", false],
-    ["a coded refusal", new HttpError(409, "Claude is not ready", "not-ready"), 409, "not-ready", true],
-    ["a refusal waiting for a person", new HttpError(409, "Claude waits at a prompt", "blocked"), 409, "blocked", false],
+    ["a coded refusal", new Refusal("conflict", "Claude is not ready", "not-ready"), 409, "not-ready", true],
+    ["a refusal waiting for a person", new Refusal("conflict", "Claude waits at a prompt", "blocked"), 409, "blocked", false],
     ["any other error", new Error("disk full"), 500, null, false],
     ["an error whose code is no probe's", Object.assign(new Error("gone"), { code: "ENOENT" }), 500, null, false],
   ];

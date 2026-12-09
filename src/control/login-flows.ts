@@ -9,7 +9,6 @@ import type { GitIdentity } from "../protocol/spawn.ts";
 import { serialQueue } from "../util/single-flight.ts";
 import type { GitHubDeviceFlow } from "./github-app.ts";
 import { harnessModels, loginChatGpt } from "./harness/credentials.ts";
-import { HttpError } from "./http-error.ts";
 import { NoGithubIdentity, type LoginStore } from "./logins.ts";
 import { parseOAuthErrorCode, pendingOAuthSlot } from "./oauth-flow.ts";
 import { Refusal } from "./refusal.ts";
@@ -22,10 +21,10 @@ export const chatgptSignInMs = 10 * 60_000;
  */
 export type ChatgptSignInFlow = (deviceId: string, interaction: AuthInteraction) => Promise<Credential>;
 
-/** Converts a NoGithubIdentity error to the HTTP status callers expect (400 when GitHub refused the token, 502 when unreachable). */
-export function githubIdentityHttpError(what: string, err: unknown): never {
+/** Converts a NoGithubIdentity error to the refusal kind callers expect (invalid when GitHub refused the token, upstream when unreachable). */
+export function githubIdentityRefusal(what: string, err: unknown): never {
   if (!(err instanceof NoGithubIdentity)) throw err;
-  throw new HttpError(err.refused ? 400 : 502, `${what} was not stored: ${err.message}. Its git identity comes from GitHub${err.refused ? "" : ", so try again"}`);
+  throw new Refusal(err.refused ? "invalid" : "upstream", `${what} was not stored: ${err.message}. Its git identity comes from GitHub${err.refused ? "" : ", so try again"}`);
 }
 
 /** pi-ai's flow, run against a store of its own, so the person's file is written only in their turn. */
@@ -126,17 +125,17 @@ export function chatgptLogins(options: { logins: Pick<LoginStore, "chatgptDevice
       try {
         url = new URL(pastedUrl.trim());
       } catch {
-        throw new HttpError(400, `paste the whole address your browser shows once you approve, which starts with ${chatgptRedirect}`);
+        throw new Refusal("invalid", `paste the whole address your browser shows once you approve, which starts with ${chatgptRedirect}`);
       }
-      if (`${url.origin}${url.pathname}` !== chatgptRedirect) throw new HttpError(400, `the address must start with ${chatgptRedirect}, where OpenAI sends the browser once you approve`);
-      if (url.searchParams.get("state") !== p.state) throw new HttpError(400, "that address belongs to another sign-in, as its state differs from this one's. Paste the address from the browser that opened the URL nexus login chatgpt printed last. This sign-in is still pending");
+      if (`${url.origin}${url.pathname}` !== chatgptRedirect) throw new Refusal("invalid", `the address must start with ${chatgptRedirect}, where OpenAI sends the browser once you approve`);
+      if (url.searchParams.get("state") !== p.state) throw new Refusal("invalid", "that address belongs to another sign-in, as its state differs from this one's. Paste the address from the browser that opened the URL nexus login chatgpt printed last. This sign-in is still pending");
       const error = url.searchParams.get("error");
       if (error !== null) {
         const safe = parseOAuthErrorCode(error);
         await slot.claim(entry, () => end(p));
-        throw new HttpError(400, `ChatGPT turned the sign-in down${safe === null ? "" : ` with ${safe}`}, so it ended. Run nexus login chatgpt again`);
+        throw new Refusal("invalid", `ChatGPT turned the sign-in down${safe === null ? "" : ` with ${safe}`}, so it ended. Run nexus login chatgpt again`);
       }
-      if (!url.searchParams.get("code")) throw new HttpError(400, "that address holds no code. Paste the address your browser shows once you approve. This sign-in is still pending");
+      if (!url.searchParams.get("code")) throw new Refusal("invalid", "that address holds no code. Paste the address your browser shows once you approve. This sign-in is still pending");
       await slot.claim(entry, async () => {
         try {
           await logins.signedIn(person, () => {
@@ -145,7 +144,7 @@ export function chatgptLogins(options: { logins: Pick<LoginStore, "chatgptDevice
           });
         } catch (err) {
           await end(p);
-          throw new HttpError(502, `the ChatGPT sign-in was not stored: ${exchangeFault(err)}. Run nexus login chatgpt again`);
+          throw new Refusal("upstream", `the ChatGPT sign-in was not stored: ${exchangeFault(err)}. Run nexus login chatgpt again`);
         }
       });
       changed(person);
@@ -233,7 +232,7 @@ export function githubLogins(options: {
           answer = await flow.poll(p.deviceCode);
         } catch (err) {
           // 503 signals a transient poll hiccup while `pending` stays intact; terminal post-exchange identity errors use 502.
-          throw new HttpError(503, `polling GitHub for the sign-in failed: ${(err as Error).message}`);
+          throw new Refusal("unavailable", `polling GitHub for the sign-in failed: ${(err as Error).message}`);
         }
         if (pending.get(person) !== p) throw noGithubSignIn();
         if (answer.kind === "pending") return { status: "pending", intervalSeconds: p.intervalSeconds };
@@ -243,14 +242,14 @@ export function githubLogins(options: {
         }
         if (answer.kind === "failed") {
           pending.delete(person);
-          throw new HttpError(400, `${answer.why}. Run nexus login github again`);
+          throw new Refusal("invalid", `${answer.why}. Run nexus login github again`);
         }
         let identity: GitIdentity;
         try {
           identity = await githubIdentity(answer.credential.accessToken);
         } catch (err) {
           if (pending.get(person) === p) pending.delete(person);
-          githubIdentityHttpError("the github login", err);
+          githubIdentityRefusal("the github login", err);
         }
         if (pending.get(person) !== p) throw noGithubSignIn();
         pending.delete(person);

@@ -1,6 +1,6 @@
 import { feature, type Features } from "../features.ts";
 import type { TailnetNodeId } from "../../foundation/ids.ts";
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { answerDelivered, answerExits, claudeHook } from "../../../images/pylon/nexus-contract.ts";
 import { askAnswer, choicesSchema, choicesSummary, type AnswerRefusal } from "../questions.ts";
 import type { Choice, ClaudeQuestion, Question, QuestionKind, QuestionOf } from "../../contract/reviews.ts";
@@ -10,7 +10,7 @@ import { landOption, questionRoutes as routes } from "../../contract/reviews.ts"
 import { answerSchema } from "../../contract/reviews-parse.ts";
 import type { z } from "zod";
 
-const answeredConflict = (q: Question) => new HttpError(409, `question ${q.id} was answered ${JSON.stringify(q.answer!.option)} by ${q.answer!.by}`);
+const answeredConflict = (q: Question) => new Refusal("conflict", `question ${q.id} was answered ${JSON.stringify(q.answer!.option)} by ${q.answer!.by}`);
 const answerRefusals: Record<AnswerRefusal, (owner: string | undefined) => string> = {
   "not a person": () => "only a person's device may, never infrastructure nodes or pylons",
   "not a deployer": () => "its answer may deploy, so only deployers may",
@@ -22,8 +22,8 @@ type Body = z.output<typeof answerSchema>;
 type Answering = { [K in QuestionKind]: (question: QuestionOf<K>, body: Body, caller: TailnetNodeId) => Question | Promise<Question> };
 
 function optionOf(question: Question, body: Body): string {
-  if (!("option" in body)) throw new HttpError(400, `question ${question.id} is answered with {"option": "<one of its options>"}`);
-  if (!question.options.includes(body.option)) throw new HttpError(400, `${JSON.stringify(body.option)} is not an option of question ${question.id}, which are ${question.options.map((o) => JSON.stringify(o)).join(", ")}`);
+  if (!("option" in body)) throw new Refusal("invalid", `question ${question.id} is answered with {"option": "<one of its options>"}`);
+  if (!question.options.includes(body.option)) throw new Refusal("invalid", `${JSON.stringify(body.option)} is not an option of question ${question.id}, which are ${question.options.map((o) => JSON.stringify(o)).join(", ")}`);
   return body.option;
 }
 
@@ -52,17 +52,17 @@ export function questionRoutes(kit: ApiKit, features: Features): readonly RouteE
     void claude.refresh(t);
     if (exitCode === answerExits.nobodyWaits) {
       registry.questions.withdrawAsk(question.id);
-      throw new HttpError(409, "Claude no longer waits for this answer: it was answered in the terminal, its turn ended, or its pylon paused since. Send it to Claude as a message instead");
+      throw new Refusal("conflict", "Claude no longer waits for this answer: it was answered in the terminal, its turn ended, or its pylon paused since. Send it to Claude as a message instead");
     }
     if (exitCode === answerExits.answeredOtherwise) {
       const now = registry.questions.question(question.id);
-      throw now?.answer != null ? answeredConflict(now) : new HttpError(409, `another answer to question ${question.id} reached Claude first`);
+      throw now?.answer != null ? answeredConflict(now) : new Refusal("conflict", `another answer to question ${question.id} reached Claude first`);
     }
     if (exitCode === 127 || (exitCode === answerExits.delivered && !new RegExp(`^${answerDelivered}$`, "m").test(output))) {
-      throw new HttpError(409, `pylon ${t.pylonId} runs an image from before AskUserQuestion could be answered from the dashboard, so answer it in the pylon's terminal (\`nexus attach ${t.id}\`)`);
+      throw new Refusal("conflict", `pylon ${t.pylonId} runs an image from before AskUserQuestion could be answered from the dashboard, so answer it in the pylon's terminal (\`nexus attach ${t.id}\`)`);
     }
     if (exitCode !== answerExits.delivered) {
-      throw new HttpError(502, exitCode === null ? `the answer was not handed to Claude: nexus-claude-hook answer did not finish within 15 s in pylon ${t.pylonId}`
+      throw new Refusal("upstream", exitCode === null ? `the answer was not handed to Claude: nexus-claude-hook answer did not finish within 15 s in pylon ${t.pylonId}`
         : `the answer was not handed to Claude: nexus-claude-hook answer exited ${exitCode} in pylon ${t.pylonId}: ${output.trim().slice(0, 500)}`);
     }
     // A pull since the delivery, which finds the hook that took the answer gone, may have withdrawn the unanswered
@@ -78,7 +78,7 @@ export function questionRoutes(kit: ApiKit, features: Features): readonly RouteE
     answeredWith(registry.questions.answerQuestion(question, { option, by: caller, at: Date.now() }, then), option);
   const answering: Answering = {
     ask: (question, body, caller) => {
-      if (!("choices" in body)) throw new HttpError(400, `question ${question.id} is a Claude worker's AskUserQuestion, answered with {"choices": [...]}, a choice for each question it asks`);
+      if (!("choices" in body)) throw new Refusal("invalid", `question ${question.id} is a Claude worker's AskUserQuestion, answered with {"choices": [...]}, a choice for each question it asks`);
       return answerAsk(question, parse(choicesSchema(question.ask), body.choices), caller);
     },
     holds: (question, body, caller) => {
@@ -96,17 +96,17 @@ export function questionRoutes(kit: ApiKit, features: Features): readonly RouteE
   return [
     on(routes.show, anyAllowed, ({ question: id }) => {
       const question = registry.questions.question(id);
-      if (question === null) throw new HttpError(404, `no question ${id}`);
+      if (question === null) throw new Refusal("missing", `no question ${id}`);
       return ok(question);
     }),
     on(routes.answer, { role: "allowed", why: "each question says who may answer it, which refusalOf checks" }, async ({ question: id }, r) => {
       const body = parse(answerSchema, await r.body());
       const question = registry.questions.question(id);
-      if (question === null) throw new HttpError(404, `no question ${id}`);
-      if (question.withdrawn !== undefined) throw new HttpError(409, `question ${question.id} was withdrawn when its thread was archived`);
+      if (question === null) throw new Refusal("missing", `no question ${id}`);
+      if (question.withdrawn !== undefined) throw new Refusal("conflict", `question ${question.id} was withdrawn when its thread was archived`);
       if (question.kind === "holds" && "option" in body && body.option === landOption) refuseLanding();
       const refused = answerRefusalOf(r, question);
-      if (refused !== null) throw new HttpError(403, `caller may not answer this question: ${answerRefusals[refused](registry.threads.thread(question.thread)?.owner)}`);
+      if (refused !== null) throw new Refusal("forbidden", `caller may not answer this question: ${answerRefusals[refused](registry.threads.thread(question.thread)?.owner)}`);
       const answer = answering[question.kind] as (question: Question, body: Body, caller: TailnetNodeId) => Question | Promise<Question>;
       return ok(await answer(question, body, r.caller));
     }),

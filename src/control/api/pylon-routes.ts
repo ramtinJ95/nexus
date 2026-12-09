@@ -1,6 +1,5 @@
 import type { PortRange } from "../thread-store.ts";
 import type { Preview, Thread } from "../../contract/threads.ts";
-import { HttpError } from "../http-error.ts";
 import { checkoutLimiter, checkoutReader, contentType, maxFileBytes, type CheckoutReader } from "../../checkout-files.ts";
 import { linkedName } from "../../services-file.ts";
 import { readTranscriptImage } from "../claude-transcript.ts";
@@ -54,10 +53,10 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins, nexusAgentOff }
   async function conversationImage(t: Thread, source: ImageSource): Promise<Extract<Reply, { file: Buffer }>> {
     const read = imageReaders[source.source] as (t: Thread, source: ImageSource) => Promise<Buffer | null>;
     const bytes = await read(t, source);
-    if (bytes === null) throw new HttpError(404, "the image is gone: the conversation or file no longer holds it");
-    if (bytes.length > maxFileBytes) throw new HttpError(413, `the image is over the ${maxFileBytes}-byte limit`);
+    if (bytes === null) throw new Refusal("missing", "the image is gone: the conversation or file no longer holds it");
+    if (bytes.length > maxFileBytes) throw new Refusal("too-large", `the image is over the ${maxFileBytes}-byte limit`);
     const type = imageType(bytes);
-    if (type === null) throw new HttpError(415, "it is not a PNG, JPEG, GIF or WebP image");
+    if (type === null) throw new Refusal("unsupported", "it is not a PNG, JPEG, GIF or WebP image");
     return { status: 200, file: bytes, type, cache: imageCaching[source.source] };
   }
 
@@ -95,7 +94,7 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins, nexusAgentOff }
    */
   async function unlinkPort(t: Thread, port: number): Promise<void> {
     const { refused } = await pylonCommand(t, { kind: "unlink-port", port });
-    if (refused !== null) throw new HttpError(422, refused);
+    if (refused !== null) throw new Refusal("unprocessable", refused);
     registry.threads.releasePreview(t.pylonId, linkedName(port));
     wakeThread(t);
   }
@@ -133,7 +132,7 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins, nexusAgentOff }
     // The pylon runs the definitions its boot carries, from control.json as its thread started.
     const known = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses);
     const definition = known[harness];
-    if (definition === undefined) throw new HttpError(400, unknownHarness(harness, known));
+    if (definition === undefined) throw new Refusal("invalid", unknownHarness(harness, known));
     await refuseUnsigned(t, harness, definition);
     const { terminal } = await pylonCommand(t, { kind: "open-session", harness, title });
     return { terminal, harness, title };
@@ -150,17 +149,17 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins, nexusAgentOff }
     const session = registry.threads.session(t.pylonId, id);
     if (session?.state === "paused" && t.status !== "deleted") {
       const resumes = t.status === "archived" ? `when \`nexus unarchive ${t.id}\` wakes its pylon` : "when its pylon wakes";
-      throw new HttpError(409, `session ${id} is paused with its pylon and resumes ${resumes}. Close it once it runs`);
+      throw new Refusal("conflict", `session ${id} is paused with its pylon and resumes ${resumes}. Close it once it runs`);
     }
     if (session?.state === "failed" && session.terminal === null) {
       const { dropped } = await pylonCommand(t, { kind: "drop-failed-session", id });
-      if (!dropped) throw new HttpError(404, `pylon ${t.pylonId} holds no failed session ${id}`);
+      if (!dropped) throw new Refusal("missing", `pylon ${t.pylonId} holds no failed session ${id}`);
       return;
     }
     const listed = session === undefined ? {} : { session: { harness: session.harness, harnessSessionId: session.harnessSessionId, title: session.title } };
     const { outcome } = await pylonCommand(t, { kind: "close-session", terminal: id, ...listed });
-    if (outcome === "not-open") throw new HttpError(404, `no session is open in terminal ${id} of pylon ${t.pylonId}. A wake may have moved it to another terminal, which the thread's sessions list`);
-    if (outcome === "moved") throw new HttpError(404, `terminal ${id} of pylon ${t.pylonId} runs another session now, so it was left open. A wake moved session ${id} to another terminal, which the thread's sessions list`);
+    if (outcome === "not-open") throw new Refusal("missing", `no session is open in terminal ${id} of pylon ${t.pylonId}. A wake may have moved it to another terminal, which the thread's sessions list`);
+    if (outcome === "moved") throw new Refusal("missing", `terminal ${id} of pylon ${t.pylonId} runs another session now, so it was left open. A wake moved session ${id} to another terminal, which the thread's sessions list`);
   }
 
   return [

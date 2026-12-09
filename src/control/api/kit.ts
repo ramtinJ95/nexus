@@ -7,7 +7,7 @@ import type { TailnetNodeId } from "../../foundation/ids.ts";
 import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
 import type { ClaudeConversations } from "../claude-conversation.ts";
 import type { TurnGate } from "../drain.ts";
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import type { Registry } from "../registry.ts";
 import type { Thread } from "../thread-store.ts";
 import type { ThreadAgents, ThreadHarness } from "../thread-agent.ts";
@@ -61,7 +61,7 @@ export function on<R extends ApiRoute>(
 
 export function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
-  if (!result.success) throw new HttpError(400, z.prettifyError(result.error));
+  if (!result.success) throw new Refusal("invalid", z.prettifyError(result.error));
   return result.data;
 }
 

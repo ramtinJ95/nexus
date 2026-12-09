@@ -4,7 +4,7 @@ import type { Registry } from "../registry.ts";
 import type { Thread } from "../thread-store.ts";
 import type { TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 import type { NexusEvent } from "../../contract/streams.ts";
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { apiPingMs } from "../../contract/route.ts";
 
 type EventBatch = ReturnType<Registry["threads"]["eventBatch"]>;
@@ -37,7 +37,7 @@ export function eventStreams(streamStallMs: number) {
    */
   function eventStream(res: ServerResponse, caller: TailnetNodeId, thread: ThreadId | null, full: string, onEnd: () => void = () => {}) {
     const refused = noRoom(caller, full);
-    if (refused !== null) throw new HttpError(503, refused);
+    if (refused !== null) throw new Refusal("unavailable", refused);
     let timer: NodeJS.Timeout | undefined;
     let stalled: NodeJS.Timeout | undefined;
     let ended = false;

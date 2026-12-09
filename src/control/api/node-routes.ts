@@ -1,6 +1,6 @@
 import type { NodeHealth } from "../../protocol/client.ts";
 import type { NodeName, ProjectId } from "../../foundation/ids.ts";
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { foldPylons, seriesLabel } from "../node-metrics.ts";
 import type { MetricSeries, NodeMetrics, Series } from "../../contract/reports.ts";
 import { placementReport } from "../placement.ts";
@@ -21,7 +21,7 @@ function whole(query: URLSearchParams, name: string): number | null {
   const text = query.get(name);
   if (text === null) return null;
   const value = /^\d+$/.test(text) ? Number(text) : NaN;
-  if (!Number.isSafeInteger(value)) throw new HttpError(400, `${name} must be a whole number of milliseconds since the epoch`);
+  if (!Number.isSafeInteger(value)) throw new Refusal("invalid", `${name} must be a whole number of milliseconds since the epoch`);
   return value;
 }
 
@@ -30,13 +30,13 @@ export function nodeRoutes(kit: ApiKit, nodeHealth: (name: NodeName) => Promise<
 
   /** Read from the registry alone. */
   function nodeMetrics(name: NodeName, query: URLSearchParams): NodeMetrics {
-    if (registry.nodes.node(name) === undefined) throw new HttpError(404, `no node ${name}`);
+    if (registry.nodes.node(name) === undefined) throw new Refusal("missing", `no node ${name}`);
     const now = Date.now();
     const from = whole(query, "from");
-    if (from === null) throw new HttpError(400, "from must be a whole number of milliseconds since the epoch");
+    if (from === null) throw new Refusal("invalid", "from must be a whole number of milliseconds since the epoch");
     const to = whole(query, "to") ?? now;
-    if (from >= to) throw new HttpError(400, "from must be before to");
-    if (to - from > maxSpanMs) throw new HttpError(400, "the range must span at most 31 days, as long as the registry keeps a node's metrics");
+    if (from >= to) throw new Refusal("invalid", "from must be before to");
+    if (to - from > maxSpanMs) throw new Refusal("invalid", "the range must span at most 31 days, as long as the registry keeps a node's metrics");
     const stored = registry.nodeMetrics.nodeMetrics(name, from, to, now);
     const { series, otherPylons } = foldPylons(stored.series, stored.bucketMs);
     const label = (s: Series) => s.kind === "otherPylonsCpu" || s.kind === "otherPylonsResident" ? `${otherPylons.length} other pylons, summed` : seriesLabel(s, (t) => registry.threads.thread(t)?.title);
@@ -48,10 +48,10 @@ export function nodeRoutes(kit: ApiKit, nodeHealth: (name: NodeName) => Promise<
     // Includes the scheduler's host-memory sample, so it has the same access as health, not the public node summary.
     on(routes.placement, readHealth, ({ project: id }) => {
       const project = registry.projects.project(id as ProjectId);
-      if (project === undefined) throw new HttpError(404, `no project ${id}`);
-      if (project.removed !== undefined) throw new HttpError(409, `project ${id} is removed`);
+      if (project === undefined) throw new Refusal("missing", `no project ${id}`);
+      if (project.removed !== undefined) throw new Refusal("conflict", `project ${id} is removed`);
       const image = registry.images.currentImage();
-      if (image === null) throw new HttpError(409, "no image is current yet, so a pylon has nothing to boot");
+      if (image === null) throw new Refusal("conflict", "no image is current yet, so a pylon has nothing to boot");
       const need = placementNeed(project, {}, image, dotfiles, shared ? noReach : undefined);
       return ok({ project: id, defaultNode: project.defaultNode, resources: need.resources, ...placementReport(registry, need) });
     }),

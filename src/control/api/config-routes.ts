@@ -1,5 +1,5 @@
 import type { ProjectId } from "../../foundation/ids.ts";
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { harnesses, withBuiltIns, type HarnessDefinition, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 import type { BuildPins, ImagePins } from "../../protocol/images.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
@@ -27,7 +27,7 @@ export function configRoutes(kit: ApiKit, facts: ConfigFacts): readonly RouteEnt
     on(routes.show, anyAllowed, (_, r) => {
       const id = r.query.get("project");
       const project = id === null ? undefined : registry.projects.project(id as ProjectId);
-      if (id !== null && project === undefined) throw new HttpError(404, `no project ${id}`);
+      if (id !== null && project === undefined) throw new Refusal("missing", `no project ${id}`);
       const roles = defaultRoles(kit.shared);
       const layers = [registry.roles, project?.roles];
       const added = Object.fromEntries(Object.keys(facts.harnesses).map((id) => [id, { model: undefined }]));

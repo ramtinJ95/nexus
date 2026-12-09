@@ -1,4 +1,4 @@
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { eventCursor, eventKinds, eventMatches, type EventFilter } from "../events.ts";
 import { ok, on, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
@@ -10,8 +10,8 @@ export function streamRoutes(kit: ApiKit): readonly RouteEntry[] {
   return [
     on(routes.events, anyAllowed, (_, { query, caller }) => {
       const since = query.since === "latest" ? registry.threads.newestEvent() : query.since ?? "0";
-      try { eventCursor(since); } catch { throw new HttpError(400, "invalid event cursor"); }
-      if (query.kinds.some((k) => !(eventKinds as readonly string[]).includes(k))) throw new HttpError(400, "unknown event kind");
+      try { eventCursor(since); } catch { throw new Refusal("invalid", "invalid event cursor"); }
+      if (query.kinds.some((k) => !(eventKinds as readonly string[]).includes(k))) throw new Refusal("invalid", "unknown event kind");
       const filter: EventFilter = { kinds: query.kinds, ...(query.thread === undefined ? {} : { thread: query.thread }), ...(query.project === undefined ? {} : { project: query.project }) };
       const read = (from: string) => registry.threads.eventBatch(from, filter);
       const first = read(since);

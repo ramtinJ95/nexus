@@ -1,4 +1,4 @@
-import { HttpError } from "../http-error.ts";
+import { Refusal } from "../refusal.ts";
 import { itemView } from "../pipeline.ts";
 import { checkAgent, withBuilderSeat } from "../threads.ts";
 import type { HarnessDefinitions } from "../../protocol/harnesses.ts";
@@ -16,7 +16,7 @@ export function pipelineRoutes(kit: ApiKit, features: Features, known: HarnessDe
 
   function item(id: string) {
     const record = registry.pipeline.item(id as ItemId);
-    if (record === undefined) throw new HttpError(404, `no item ${id}`);
+    if (record === undefined) throw new Refusal("missing", `no item ${id}`);
     return itemView(registry, record, Date.now());
   }
 
