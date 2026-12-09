@@ -9,7 +9,7 @@ import { artifactDirectory, tarCodec } from "../../image/artifacts.ts";
 import { directory, instanceFiles } from "../../pylon-vm/instance-layout.ts";
 import { linksFail, tempDir } from "../../test-support/kit.ts";
 import type { Sandbox } from "./pylon-guest.ts";
-import type { ImageId, ProjectId, TemplateId } from "../../ids.ts";
+import type { ImageId, ProjectId, TemplateId } from "../../foundation/ids.ts";
 
 const template: TemplateId = "tpl-0123456789ab";
 const image: ImageId = "img-0123456789ab";

@@ -11,7 +11,7 @@
  * It imports only the probe client, because one runs per busy pylon and each costs a Node process.
  */
 import { once } from "node:events";
-import type { NodeName, PylonId, TailnetNodeId } from "../../ids.ts";
+import type { NodeName, PylonId, TailnetNodeId } from "../../foundation/ids.ts";
 import type { ByteStream } from "../../protocol/streams.ts";
 import { connectProbe } from "../../protocol/client.ts";
 import { localApiWhois } from "../../node-base/tailscaled.ts";

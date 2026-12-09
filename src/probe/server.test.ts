@@ -14,7 +14,7 @@ import { startProbe, type Probe, type ProbeOptions } from "./server.ts";
 import { nodeSecrets, parseProbeConfig, probeAuth } from "./config.ts";
 import { parseSecretsEnv } from "../node-base/secrets-env.ts";
 import { readControlPlane } from "../deploy/control-plane.ts";
-import type { ArtifactId, CheckpointId, ImageId, JobId, LiveHash, NodeName, PortableArtifactId, PylonId, TailnetNodeId, TemplateId } from "../ids.ts";
+import type { ArtifactId, CheckpointId, ImageId, JobId, LiveHash, NodeName, PortableArtifactId, PylonId, TailnetNodeId, TemplateId } from "../foundation/ids.ts";
 import { jobDeadlineMs, JobFailure, type Job, type JobEnvelope, type JobStatus } from "../protocol/jobs.ts";
 import { gitPollMs, type DeclaredOutput, type GitFacts, type NodeObservation, type ProbeEvent, type ServiceFact } from "../protocol/observations.ts";
 import { maxMessageChars, type PylonCommand } from "../protocol/commands.ts";
@@ -23,11 +23,11 @@ import { fetchArtifact } from "../protocol/artifacts.ts";
 import { connectProbe } from "../protocol/client.ts";
 import { probeRoutes, type CallerRole, type ProbeRoute } from "../protocol/routes.ts";
 import { envelope, ingest } from "../control/reconcile.ts";
-import { processStream } from "../process-stream.ts";
+import { processStream } from "../backends/process-stream.ts";
 import { type BackendPylon, type Guest, type VmBackend } from "../backends/backend.ts";
 import { fakeTailscale, nodeHost, viaGateway } from "./fake-tailscale.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
-import type { ProjectId } from "../ids.ts";
+import type { ProjectId } from "../foundation/ids.ts";
 import { Agent, fetch as undiciFetch } from "undici";
 
 /**

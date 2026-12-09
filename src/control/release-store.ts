@@ -1,6 +1,6 @@
 import { json, jsonOrNull, type Db, type Holding } from "./db.ts";
 import type { AppendEvent } from "./thread-store.ts";
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 import type { DesiredRelease, Drain, ReleaseReport } from "../protocol/deploy.ts";
 import type { ReleaseInventory } from "../deploy/release-cleanup.ts";
 

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Thread } from "./thread-store.ts";
 import { stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";
-import type { ImageId, NodeName, PylonId, TailnetNodeId } from "../ids.ts";
+import type { ImageId, NodeName, PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import type { ProjectPlacement } from "../contract/reports.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { node, laptop, phone, image, project, testApi, observeNode, withImage, deployment, admitStep } from "../test-support/api-kit.ts";

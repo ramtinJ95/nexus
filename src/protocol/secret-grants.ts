@@ -1,4 +1,6 @@
 /** The secrets a pylon can be granted, by name and the hosts each may reach. Nodes and the control plane both read them. */
+import { loginTable, signInFlows, tokenKinds, type PersonLoginKind, type SignInFlow, type TokenKind } from "../util/logins.ts";
+export { signInFlows, type SignInFlow };
 
 /**
  * A secret is a name plus the hosts it may be sent to. The value lives in each node's secret file, or with `owner` it is
@@ -25,10 +27,9 @@ export function secretValueFault(value: string): string | null {
 }
 
 /** What is wrong with a person's token of each kind. Neither repeats the value. */
-export const tokenChecks = {
-  claude: (value: string) => /^[\x21-\x7e]+$/.test(value) ? undefined : "a token is one line of printable characters with no spaces",
-  github: (value: string) => /^[A-Za-z0-9_]+$/.test(value) ? undefined : "a GitHub token is letters, digits and underscores",
-} as const;
+export const tokenChecks: { readonly [K in TokenKind]: NonNullable<(typeof loginTable)[K]["tokenCheck"]> } = Object.fromEntries(
+  tokenKinds.map((kind) => [kind, loginTable[kind].tokenCheck]),
+) as { readonly [K in TokenKind]: NonNullable<(typeof loginTable)[K]["tokenCheck"]> };
 
 /** The grant `gh`, and git through gh's credential helper, need to create GitHub repositories and push to them. */
 export const githubTokenGrant: SecretGrant = { name: "GH_TOKEN", hosts: ["api.github.com", "github.com"] };
@@ -49,12 +50,6 @@ export const antigravityTokenGrant: SecretGrant = {
 export const claudeGrantNames = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"] as const;
 export const claudeGrants: readonly SecretGrant[] = claudeGrantNames.map((name) => ({ name, hosts: [anthropicApiHost] }));
 /**
- * The sign-ins that are code, by the ID a harness's `signIn.login` names. Each is the person login of that name, which
- * `nexus login <flow>` runs. A harness that names none signs in with a key, which `nexus login <harness>` stores.
- */
-export const signInFlows = ["claude", "chatgpt", "antigravity"] as const;
-export type SignInFlow = (typeof signInFlows)[number];
-/**
  * What a pylon of a shared install is granted from its owner's logins, and what a project there can no longer grant.
  * ANTHROPIC_API_KEY is a Claude credential the node's secret file may hold, so a project cannot grant it either. Every
  * such pylon carries the chatgpt grant, so a sign-in after its start still reaches it.
@@ -63,5 +58,5 @@ export const ownerGrants = {
   claude: { ...claudeGrants[0]!, owner: true },
   github: { ...githubTokenGrant, owner: true },
   chatgpt: { ...chatgptTokenGrant, owner: true },
-} as const satisfies Record<string, SecretGrant>;
+} as const satisfies Record<PersonLoginKind, SecretGrant>;
 export const ownerOnlyNames: readonly string[] = [...Object.values(ownerGrants).map((grant) => grant.name), claudeGrants[1]!.name];

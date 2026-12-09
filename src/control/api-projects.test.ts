@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Thread } from "./thread-store.ts";
 import { githubTokenGrant } from "../protocol/secret-grants.ts";
-import type { ImageId, ProjectId } from "../ids.ts";
-import type { TailnetNodeId } from "../ids.ts";
+import type { ImageId, ProjectId } from "../foundation/ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 import { project, image, laptop, testApi, withThread } from "../test-support/api-kit.ts";
 import { testPr } from "../test-support/registry-kit.ts";
 

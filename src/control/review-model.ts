@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { ChangedFile, PullRequest } from "./github.ts";
 import type { Hold, HoldCode } from "./holds.ts";
 import { reservedCases } from "../contract/reserved.ts";
-import type { ProjectId, ThreadId } from "../ids.ts";
+import type { ProjectId, ThreadId } from "../foundation/ids.ts";
 import type { ThreadStatus } from "./reconcile.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import { compare } from "../util/compare.ts";

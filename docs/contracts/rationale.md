@@ -10,7 +10,7 @@ Nexus needs three contracts before any code. The first says how lifecycle work r
 
 | Module | Owns | Side |
 |---|---|---|
-| [`src/ids.ts`](../../src/ids.ts) | The shared IDs and their grammar: nodes, threads, pylons, jobs, projects, items, artifacts, live hashes and the request IDs Nexus mints, each with its minter and parser. Some callers outside src/control still build or check IDs by hand until they move to it. It imports Node builtins only | Both |
+| [`src/foundation/ids.ts`](../../src/foundation/ids.ts) | The shared IDs and their grammar: nodes, threads, pylons, jobs, projects, items, artifacts, live hashes and the request IDs Nexus mints, each with its minter and parser. Some callers outside src/control still build or check IDs by hand until they move to it. It imports Node builtins only | Both |
 | [`src/protocol/`](../../src/protocol) | One file per message family, each with its types and its wire codec: the ID schemas and shared fields (`fields.ts`), the `Job` union, deadlines, the retry table and `JobFailure` (`jobs.ts`), observations (`observations.ts`), synchronous commands (`commands.ts`), streams (`streams.ts`), probe errors (`http.ts`), artifact copies (`artifacts.ts`), the route table `probeRoutes` with `routeRole` (`routes.ts`) and `ProbeClient` (`client.ts`) | Both. Each family's wire encoding stays behind its own parse and encode functions, and the probe never loads `client.ts` |
 | [`src/control/reconcile.ts`](../../src/control/reconcile.ts) | The desired phase, the planner, the derived actual state, and record writes from observations | Control plane, pure |
 | [`src/probe/run.ts`](../../src/probe/run.ts) | `runJob`, `runCommand` and `commandPolicies` | Probe |
@@ -20,7 +20,7 @@ Nexus needs three contracts before any code. The first says how lifecycle work r
 | [`src/protocol/secret-grants.ts`](../../src/protocol/secret-grants.ts) | `SecretGrant`, its name and host patterns, and the GitHub and ChatGPT grants | Both |
 | [`images/pylon/nexus-contract.ts`](../../images/pylon/nexus-contract.ts) | The pylon guest as the image makes it: its user paths, the image's install paths, the in-pylon API's host, path, event kinds and limits, `PylonInfo`, and what the Claude hook and the control plane agree on | Both. It imports nothing, the image's helpers load it from beside them, and `src/image/nexus-contract.test.ts` holds the Dockerfile, gondolin.json and rootfs-init-extra.sh to it. A change to it is a new image |
 | [`src/guest-contract.ts`](../../src/guest-contract.ts) | How the probe drives the guest: the `services` actions and log limit, how a command finds, starts and attaches to Herdr Core, the terminal address pattern, `asUser` and `callTimeoutMs` | Both. It imports nothing |
-| [`src/shell.ts`](../../src/shell.ts) | `shellQuote` and `installFileCommand` | Both |
+| [`src/foundation/shell.ts`](../../src/foundation/shell.ts) | `shellQuote` and `installFileCommand` | Both |
 | [`src/control/project.ts`](../../src/control/project.ts) | `Project` and its effective allowlist | Control plane. No node code imports it |
 | [`src/control/overlay.ts`](../../src/control/overlay.ts) | The pylon overlay with its PYLON.md guide | Control plane. No node code imports it |
 | [`src/protocol/images.ts`](../../src/protocol/images.ts) | The image recipe and ID, template keys and build inputs, and the artifact manifests | Both |

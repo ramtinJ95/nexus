@@ -1,4 +1,4 @@
-import type { ThreadId } from "../../ids.ts";
+import type { ThreadId } from "../../foundation/ids.ts";
 import { periods, type Period } from "../usage.ts";
 import { breakdownLook, breakdowns, tokenColumns, tokenCount, type UsageBackfill, type UsageTotals } from "../../contract/usage.ts";
 import { Html, html, localAt, menu, type Part } from "./view.ts";

@@ -3,14 +3,13 @@
  * once, and the resume each boot from a disk runs. The pylon VM backend hands these commands to its instance's
  * controller (src/pylon-vm/runtime.ts), which runs each as root, and the Docker double runs them in its container.
  */
-import { shellQuote as q } from "../shell.ts";
+import { shellQuote as q } from "../foundation/shell.ts";
 import { asUser, coreStartMs, ensureCore, hookFailsBoot } from "../guest-contract.ts";
 import { JobFailure } from "../protocol/jobs.ts";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import { ownerBoot, type BootInputs, type CloneRepo, type OverlayFile, type RepoInit } from "../protocol/spawn.ts";
 import type { TemplateBuildInputs } from "../protocol/images.ts";
-import { harnesses, harnessIds, signInGranted } from "../protocol/harnesses.ts";
-import { launchers } from "../probe/guest/launchers.ts";
+import { harnesses, harnessIds, harnessLoginCommand, signInGranted } from "../protocol/harnesses.ts";
 import { ownerOnlyNames } from "../protocol/secret-grants.ts";
 import { bundleParts, needsOwnerSetupKeep, ownerSetupHook, ownerSetupKeep } from "./owner-setup.ts";
 import type { ArtifactDirectory } from "../image/artifacts.ts";
@@ -80,7 +79,7 @@ export function bootHooks(boot: Pick<BootInputs, "dotfiles" | "gitIdentity" | "n
     inOrder([
       ...owner === undefined ? [] : [{ what: "own setup", script: ownerSetupHook(owner, ownSecrets) }],
       ...harnessIds.flatMap((harness) => {
-        const login = launchers[harness]?.login;
+        const login = harnessLoginCommand(harness);
         return login !== undefined && signInGranted(harnesses[harness], boot.network.secrets) ? [{ what: `${harness} login`, script: login }] : [];
       }),
       ...boot.gitIdentity === undefined ? [] : [{ what: "git identity", script: `git config --global user.name ${q(boot.gitIdentity.name)} && git config --global user.email ${q(boot.gitIdentity.email)}` }],

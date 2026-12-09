@@ -1,10 +1,10 @@
 /**
  * The preview rules of the services supervisor (src/pylon-vm/services.ts), which both backends run. The pylon controller loads this file with type stripping, so it imports no values but services-file.ts's and protocol/ports.ts's.
  */
-import { linkedName } from "./services-file.ts";
-import { reservedPorts } from "./protocol/ports.ts";
-import type { ServiceName } from "./services-file.ts";
-import type { ServiceFact } from "./protocol/observations.ts";
+import { linkedName } from "../services-file.ts";
+import { reservedPorts } from "../protocol/ports.ts";
+import type { ServiceName } from "../services-file.ts";
+import type { ServiceFact } from "../protocol/observations.ts";
 
 /** A supervised service, as the preview rules see it. `previewed` is whether it publishes a preview. */
 export interface PreviewService {

@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import type { Thread } from "../thread-store.ts";
-import type { ThreadId } from "../../ids.ts";
+import type { ThreadId } from "../../foundation/ids.ts";
 import type { WorkerConversation } from "../claude-transcript.ts";
 import { agentView, type AgentView } from "../../contract/threads.ts";
 import { Html, html, ago } from "./view.ts";

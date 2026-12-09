@@ -1,7 +1,7 @@
 // The diff of one changed file as the dashboard shows it, highlighted by @pierre/diffs. client.js imports this
 // module only once a diff opens, so the library loads then, and each language's grammar once a file needs it.
 import { DiffHunksRenderer, parsePatchFiles, wrapCoreCSS, wrapThemeCSS } from "@pierre/diffs";
-import { isImage } from "../../image-types.ts";
+import { isImage } from "../../util/image-types.ts";
 import { callOf } from "../../contract/route.ts";
 import { pylonRoutes } from "../../contract/pylon.ts";
 import { themeValue } from "./theme.js";

@@ -3,7 +3,7 @@
  * A start holds the node from just before it puts its owner's bundle until its pylon row names it; a drop runs only
  * while no start holds or waits for the node.
  */
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 
 interface NodeBundleGate {
   dropping: { done: Promise<void> } | null;

@@ -4,7 +4,7 @@ import { chmod, mkdtemp, rm, stat } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 import type { HostBridgeAnswer } from "../host-bridge.ts";
 import { pylonVmHostBridge } from "../backends/pylon-vm/pylon-vm-backend.ts";
 import type { BootSpec } from "./contracts.ts";

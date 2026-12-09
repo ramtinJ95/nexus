@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
-import type { ImageId, JobId, NodeName, ProjectId, TailnetNodeId, TemplateId } from "../ids.ts";
+import type { ImageId, JobId, NodeName, ProjectId, TailnetNodeId, TemplateId } from "../foundation/ids.ts";
 import type { ImageManifest } from "../protocol/images.ts";
 import type { BuildingTemplate, TemplateRecord } from "./templates.ts";
 

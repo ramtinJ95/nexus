@@ -10,7 +10,7 @@ import { headHolds } from "./policy.ts";
 import { addThread, seedRegistry, testNode, testReview } from "../test-support/registry-kit.ts";
 import { openRegistry } from "./registry.ts";
 import { operator } from "./people.ts";
-import type { Person, ThreadId } from "../ids.ts";
+import type { Person, ThreadId } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { transcriptStart } from "./claude-transcript.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";

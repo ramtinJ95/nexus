@@ -14,11 +14,11 @@
 import { z } from "zod";
 import type { BootInputs, LiveSpec } from "./spawn.ts";
 import type { ImageRecipe, TemplateBuildInputs } from "./images.ts";
-import { asSent, named, nonEmpty, parseJson, unchecked } from "../parse.ts";
+import { asSent, named, nonEmpty, parseJson, unchecked } from "../foundation/parse.ts";
 import {
   isArtifactId, isCheckpointId, isPortableArtifactId, type ArtifactId, type CheckpointId, type ImageId, type JobId, type LiveHash, type NodeName,
   type PortableArtifactId, type PylonId, type TemplateId,
-} from "../ids.ts";
+} from "../foundation/ids.ts";
 import { imageId, nodeNameSchema, objectAs, pylonIdField, sha256, templateId } from "./fields.ts";
 import { claudeSessionId, harnessDefinitionsSchema, maxOpenPromptChars } from "./agent-kinds.ts";
 

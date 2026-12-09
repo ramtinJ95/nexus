@@ -1,6 +1,6 @@
 import type { PortRange, Preview, Thread } from "../thread-store.ts";
 import { HttpError } from "../http-error.ts";
-import { checkoutReader, contentType, maxFileBytes, type CheckoutReader } from "../../checkout-files.ts";
+import { checkoutLimiter, checkoutReader, contentType, maxFileBytes, type CheckoutReader } from "../../checkout-files.ts";
 import { linkedName } from "../../services-file.ts";
 import { readTranscriptImage } from "../claude-transcript.ts";
 import { partHash } from "../conversation-view.ts";
@@ -29,6 +29,8 @@ function imageType(bytes: Buffer): string | null {
 
 export function pylonRoutes(kit: ApiKit, { previewPorts, logins, nexusAgentOff }: { previewPorts: PortRange; logins: Pick<LoginStore, "kinds" | "broken">; nexusAgentOff?: string | undefined }): readonly RouteEntry[] {
   const { thread, guard, wakeThread, inPylon, whileRunning, asReader, owns, pylonCommand, registry, agents, shared } = kit;
+  /** Shared across every Files/Changes request on this server instance so abandoned pipes cannot accumulate unboundedly. */
+  const checkoutPipes = checkoutLimiter();
 
   /** What each source of a conversation's image reads it with. Null is an image that is gone. */
   const imageReaders: { [K in ImageSource["source"]]: (t: Thread, source: Extract<ImageSource, { source: K }>) => Promise<Buffer | null> } = {
@@ -61,7 +63,7 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins, nexusAgentOff }
   /** Reads the pylon's checkout for the Files and Changes views, over one raw pipe per read. */
   async function inCheckout<T>(t: Thread, read: (checkout: CheckoutReader) => Promise<T>, via: typeof whileRunning): Promise<T> {
     const turn = await agents[registry.threads.agent(t).kind].latestTurn(t);
-    return via(t, (probe, pylonId) => read(checkoutReader((argv) => probe.stream(pylonId, argv), checkoutDir, undefined, turn)));
+    return via(t, (probe, pylonId) => read(checkoutReader((argv) => probe.stream(pylonId, argv), checkoutDir, undefined, turn, checkoutPipes)));
   }
 
   async function checkoutFile(t: Thread, path: string, via: typeof whileRunning): Promise<Extract<Reply, { file: Buffer }>> {

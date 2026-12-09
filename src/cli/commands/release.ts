@@ -1,4 +1,4 @@
-import type { ImageId } from "../../ids.ts";
+import type { ImageId } from "../../foundation/ids.ts";
 import { fullCommit, releaseOutcome, type ReleaseView } from "../../protocol/deploy.ts";
 import { CliError, UsageError } from "../transport.ts";
 import { type Api, type Io, type Result, type Command, str, request, int, table, pollUntil, when, needsTerminal, typedYes, type Terminal } from "../kit.ts";

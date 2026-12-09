@@ -20,7 +20,7 @@ import { readTranscript, transcriptDeadlineMs, transcriptStart, type WorkerConve
 import { readWorkerLog } from "./worker-log.ts";
 import { workerDriver } from "./claude-launch.ts";
 import { pipeOutput, type OpenPipe } from "../pipe.ts";
-import type { NodeName, PylonId, ThreadId } from "../ids.ts";
+import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { githubRepo } from "./github.ts";
 import { runningProbe } from "./locator.ts";

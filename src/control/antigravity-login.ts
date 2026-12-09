@@ -13,7 +13,7 @@ import { open, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { antigravityRedirect, type AntigravityLogin, type AntigravitySignIn } from "../contract/logins.ts";
-import { serialQueue } from "../single-flight.ts";
+import { serialQueue } from "../util/single-flight.ts";
 import { HttpError } from "./http-error.ts";
 import { defaultAtomicIo, writeAtomic } from "./person-files.ts";
 import { Refusal } from "./refusal.ts";

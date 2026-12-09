@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { NodeName, TailnetNodeId } from "../ids.ts";
+import type { NodeName, TailnetNodeId } from "../foundation/ids.ts";
 import { ProbeHttpError } from "../protocol/http.ts";
 import { peerHandoff } from "./peers.ts";
 import type { Registry } from "./registry.ts";

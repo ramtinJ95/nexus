@@ -10,7 +10,13 @@ export type Role = "builder" | "reviewer" | "secondReviewer";
 /** "nexus" is the Nexus agent, a conversation in the control plane. Any other ID names a harness definition, whose worker runs in a pylon. */
 export type Agent = "nexus" | HarnessId;
 
-export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+/** `default` names the agent of the install's builder seat, which the API reads when it starts the thread. */
+export const defaultAgent = "default";
+/** Names reserved for the Nexus agent or the builder seat's default, so no harness may take either. */
+export const reservedAgentNames = ["nexus", defaultAgent] as const;
+
+export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof efforts)[number];
 
 export interface Seat {
   agent: Agent;

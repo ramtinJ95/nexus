@@ -16,7 +16,7 @@ import { bundleParts } from "./owner-setup.ts";
 import { artifactDirectory, tarCodec } from "../image/artifacts.ts";
 import { bakedDotfilesDir, home } from "../../images/pylon/nexus-contract.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 
 const run = promisify(execFile);
 const git = (cwd: string, ...args: string[]) => run("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-C", cwd, ...args]).then((r) => r.stdout.trim());

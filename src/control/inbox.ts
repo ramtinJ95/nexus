@@ -7,13 +7,13 @@
 import { type Sender, senders } from "./agent-protocol.ts";
 import type { HarnessHost } from "./harness/host.ts";
 import type { Log } from "./log-once.ts";
-import type { NodeName, ThreadId } from "../ids.ts";
+import type { NodeName, ThreadId } from "../foundation/ids.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { runningProbe } from "./locator.ts";
 import type { Registry } from "./registry.ts";
-import { keyedSerialQueue } from "../single-flight.ts";
+import { keyedSerialQueue } from "../util/single-flight.ts";
 import { textSha256, typedForm, type ClaudeSent } from "./claude-worker.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
 import { harnessField, workerDriver } from "./claude-launch.ts";

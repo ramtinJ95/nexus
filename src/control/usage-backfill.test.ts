@@ -8,7 +8,7 @@ import type { Thread } from "./thread-store.ts";
 import { addThread as addTestThread, observeNode, seedRegistry, testRegistry } from "../test-support/registry-kit.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskHoldMs, desiredPhase, diskKept, envelope } from "./reconcile.ts";
-import type { ImageId, JobId, LiveHash, NodeName, Person, PylonId, ThreadId } from "../ids.ts";
+import type { ImageId, JobId, LiveHash, NodeName, Person, PylonId, ThreadId } from "../foundation/ids.ts";
 import { peopleOf } from "./people.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { defaultBootedAt, runningPylon, stoppedPylon, tempDir, testCapacity } from "../test-support/kit.ts";

@@ -16,7 +16,7 @@ import type { ReviewLoop } from "../control/review.ts";
 import type { ImageManifest } from "../protocol/images.ts";
 import type { ImageOperation } from "../contract/release.ts";
 import { allCommands } from "./commands/index.ts";
-import type { ImageId, JobId, NodeName, ThreadId } from "../ids.ts";
+import type { ImageId, JobId, NodeName, ThreadId } from "../foundation/ids.ts";
 import type { ImageFetch } from "../control/image-store.ts";
 import { testCapacity, testObservation, until } from "../test-support/kit.ts";
 import { CliError } from "./transport.ts";

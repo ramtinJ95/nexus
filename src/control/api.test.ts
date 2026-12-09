@@ -10,10 +10,10 @@ import type { QueuedThread } from "../contract/threads.ts";
 import type { ReviewLoop } from "./review.ts";
 import { testReview } from "../test-support/registry-kit.ts";
 import { joinTokenTtlMs, mintJoinToken } from "./join.ts";
-import type { ProjectId } from "../ids.ts";
+import type { ProjectId } from "../foundation/ids.ts";
 import { tokenDigest } from "../protocol/deploy.ts";
 import { until } from "../test-support/kit.ts";
-import type { NodeName, TailnetNodeId } from "../ids.ts";
+import type { NodeName, TailnetNodeId } from "../foundation/ids.ts";
 import { node, laptop, phone, alice, bob, project, dir, testApi, withThread, attachTo, attached, attachPathOf, deployCommit, deployment, reporterHeaders, withQueue } from "../test-support/api-kit.ts";
 
 test("callers off the allowlist, or unknown to tailscaled, are refused", async (t) => {
@@ -246,7 +246,7 @@ test("a body over a mebibyte is refused with 413 and reaches no route", async (t
 
 
 test("direct TLS uses TCP whois, ignores forged headers, and renews without disturbing HTTP", async (t) => {
-  const { testCertificate } = await import("../test-certificate.ts");
+  const { testCertificate } = await import("../test-support/test-certificate.ts");
   const { request: tlsRequest } = await import("node:https");
   const { X509Certificate } = await import("node:crypto");
   const certDir = await mkdtemp(join(dir, "tls-"));
@@ -322,7 +322,7 @@ test("health reports how late the event loop ran in its last minute, read anew a
 });
 
 test("HTTP starts while certificate issuance is pending, survives failure, and HTTPS starts on retry", async (t) => {
-  const { testCertificate } = await import("../test-certificate.ts");
+  const { testCertificate } = await import("../test-support/test-certificate.ts");
   const { request: tlsRequest } = await import("node:https");
   const certificate = await testCertificate(await mkdtemp(join(dir, "startup-tls-")));
   const first = Promise.withResolvers<typeof certificate>();
@@ -355,7 +355,7 @@ test("HTTP starts while certificate issuance is pending, survives failure, and H
 });
 
 test("closing HTTP while issuance is pending prevents a late HTTPS listener", async (t) => {
-  const { testCertificate } = await import("../test-certificate.ts");
+  const { testCertificate } = await import("../test-support/test-certificate.ts");
   const certificate = await testCertificate(await mkdtemp(join(dir, "late-tls-")));
   const pending = Promise.withResolvers<typeof certificate>();
   const api = await testApi(t, { https: { port: 0, certificate: () => pending.promise } });

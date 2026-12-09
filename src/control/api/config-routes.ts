@@ -1,4 +1,4 @@
-import type { ProjectId } from "../../ids.ts";
+import type { ProjectId } from "../../foundation/ids.ts";
 import { HttpError } from "../http-error.ts";
 import { harnesses, withBuiltIns, type HarnessDefinition, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 import type { BuildPins, ImagePins } from "../../protocol/images.ts";

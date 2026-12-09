@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openPython, pipeOutput, type OpenPipe } from "./pipe.ts";
-import { processStream } from "./process-stream.ts";
+import { processStream } from "./backends/process-stream.ts";
 import type { ByteStream } from "./protocol/streams.ts";
 
 /** Runs argv on this machine, and refuses one the probe's request URL could not carry, as protocol/streams.ts's streamPath encodes it. */

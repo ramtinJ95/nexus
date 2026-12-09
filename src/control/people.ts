@@ -5,7 +5,7 @@
  * here, never on the config.
  */
 import { z } from "zod";
-import { operator, type Person } from "../ids.ts";
+import { operator, type Person } from "../foundation/ids.ts";
 import { personLoginPattern, personRoles, type PersonRole } from "../node-base/people-layout.ts";
 import type { TailnetIdentity } from "../node-base/tailscaled.ts";
 import { Refusal } from "./refusal.ts";
@@ -25,7 +25,7 @@ export const peopleSchema = z.record(z.string(), z.union([role, z.strictObject({
   if (!Object.values(people).some((p) => p === "admin" || (typeof p === "object" && p.role === "admin"))) ctx.addIssue({ code: "custom", message: "must name at least one admin, who deploys" });
 });
 
-export { operator } from "../ids.ts";
+export { operator } from "../foundation/ids.ts";
 
 export type People = { shared: false } | { shared: true; roles: ReadonlyMap<Person, PersonRole>; pylonCaps: ReadonlyMap<Person, number> };
 

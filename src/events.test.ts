@@ -61,7 +61,7 @@ test("the probe journal survives restart and preserves bounded ordered replay", 
   const path = join(dir, "events.sqlite");
   let journal = eventJournal(path);
   try {
-    const first = journal.append("pylon-t1" as import("./ids.ts").PylonId, { kind: "session.turn-started", session: "c1" });
+    const first = journal.append("pylon-t1" as import("./foundation/ids.ts").PylonId, { kind: "session.turn-started", session: "c1" });
     journal.close();
     journal = eventJournal(path);
     assert.deepEqual(journal.recent(), [first]);
@@ -75,12 +75,12 @@ test("a pylon reporting in a loop keeps only its own share, and leaves other pyl
   const { testObservation } = await import("./test-support/kit.ts");
   const journal = eventJournal(":memory:");
   const replayed = () => {
-    const parsed = parseProbeEvent(JSON.stringify({ type: "snapshot", contract: probeContract, observation: testObservation("node-a" as import("./ids.ts").NodeName, { events: journal.recent() }) }));
+    const parsed = parseProbeEvent(JSON.stringify({ type: "snapshot", contract: probeContract, observation: testObservation("node-a" as import("./foundation/ids.ts").NodeName, { events: journal.recent() }) }));
     assert.equal(parsed.type, "snapshot");
     return parsed.observation.events;
   };
   try {
-    const pylon = (n: number) => `pylon-t${n}` as import("./ids.ts").PylonId;
+    const pylon = (n: number) => `pylon-t${n}` as import("./foundation/ids.ts").PylonId;
     const quiet = journal.append(pylon(2), { kind: "session.turn-ended", session: "c2" });
     for (let i = 0; i < 10 * maxSnapshotEvents; i++) journal.append(pylon(1), { kind: "session.turn-ended", session: "c1" });
     assert.deepEqual(replayed().filter((r) => r.pylon === pylon(2)), [quiet]);
@@ -95,7 +95,7 @@ test("a session's newest heartbeat replaces its older ones, so an hour of heartb
   const { eventJournal } = await import("./probe/event-journal.ts");
   const journal = eventJournal(":memory:");
   try {
-    const pylon = "pylon-t1" as import("./ids.ts").PylonId;
+    const pylon = "pylon-t1" as import("./foundation/ids.ts").PylonId;
     const ended = journal.append(pylon, { kind: "session.turn-ended", session: "c1", at: 1 });
     const other = journal.append(pylon, { kind: "session.heartbeat", session: "c2", at: 2 });
     for (let at = 3; at < 3 + 12 * 4; at++) journal.append(pylon, { kind: "session.heartbeat", session: "c1", at });

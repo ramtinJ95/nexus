@@ -3,8 +3,8 @@
  * control plane's cleanup pass names, unless the node was asked to hold one again after the request arrived.
  */
 import type { VmBackend } from "../backends/backend.ts";
-import { boundedMap } from "../bounded-map.ts";
-import { isImageId, type PortableArtifactId } from "../ids.ts";
+import { boundedMap } from "../util/bounded-map.ts";
+import { isImageId, type PortableArtifactId } from "../foundation/ids.ts";
 import type { ArtifactUsage, DeleteOutcome } from "../protocol/cleanup.ts";
 
 /** How many artifacts one drop request deletes at once. Each delete is mostly a rename and a recursive remove. */

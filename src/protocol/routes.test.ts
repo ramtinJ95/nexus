@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import type { JobId, NodeName, PortableArtifactId, PylonId, TailnetNodeId } from "../ids.ts";
+import type { JobId, NodeName, PortableArtifactId, PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import { connectProbe } from "./client.ts";
 import { fetchArtifact } from "./artifacts.ts";
 import { probeRoutes, routeRole } from "./routes.ts";

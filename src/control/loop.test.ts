@@ -17,7 +17,7 @@ import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskHoldMs, desiredPhase, envelope, ingest as realIngest } from "./reconcile.ts";
 import { verifyCaller } from "./agent-protocol.ts";
-import type { CheckpointId, ImageId, JobId, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { CheckpointId, ImageId, JobId, NodeName, Person, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { peopleOf } from "./people.ts";
 import type { Job, JobEnvelope, JobErrorCode, JobStatus, SubmitReply } from "../protocol/jobs.ts";
 import type {
@@ -28,7 +28,7 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { chatgptTokenGrant } from "../protocol/secret-grants.ts";
 import { holdShownAfterMs } from "./attention.ts";
 import { liveHashOf, type LiveSpec } from "../protocol/spawn.ts";
-import type { ProjectId } from "../ids.ts";
+import type { ProjectId } from "../foundation/ids.ts";
 import type { ReportedEvent } from "../protocol/observations.ts";
 import { transcriptStart } from "./claude-transcript.ts";
 import { runningPylon, stoppedPylon, tempDir, testCapacity, testObservation, until, watch } from "../test-support/kit.ts";

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Thread } from "../control/thread-store.ts";
 import type { NodeHealth } from "../protocol/client.ts";
-import { processStream } from "../process-stream.ts";
+import { processStream } from "../backends/process-stream.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 import { listening, tempDir, testCapacity, testObservation } from "../test-support/kit.ts";
 import { node, image, setup, bare, inProcessBytes, withHealth } from "../test-support/cli-kit.ts";

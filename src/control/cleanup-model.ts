@@ -3,7 +3,7 @@
  * cleanup pass and its check before each batch read one rule. Releases are the deployer's, which releaseKeeps decides,
  * and bundles nothing names go by bundleDrops.
  */
-import { isBundleId, isImageId, isTemplateId, type ArtifactId, type BundleId, type ImageId, type NodeName, type PylonId, type TemplateId } from "../ids.ts";
+import { isBundleId, isImageId, isTemplateId, type ArtifactId, type BundleId, type ImageId, type NodeName, type PylonId, type TemplateId } from "../foundation/ids.ts";
 import { garbage, templateMaxAgeMs, type TemplateRecord } from "./templates.ts";
 
 /** What the registry knows of a node when the pass looks at it. */

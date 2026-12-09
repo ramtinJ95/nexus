@@ -8,7 +8,7 @@ import type { PipelineItem } from "./pipeline.ts";
 import { planningPrefix } from "./agent-protocol.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Thread } from "./thread-store.ts";
-import type { ImageId, PylonId, TailnetNodeId } from "../ids.ts";
+import type { ImageId, PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import { node, laptop, phone, project, image, testApi, withImage, deployment, withQueue, seedApi } from "../test-support/api-kit.ts";
 import type { ProposalQuestion } from "./questions.ts";
 

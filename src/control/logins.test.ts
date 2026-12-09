@@ -8,7 +8,7 @@ import { ModelsError } from "@earendil-works/pi-ai/models";
 import type { Credential } from "@earendil-works/pi-ai";
 import { loginStore, ownCaps } from "./logins.ts";
 import { Refusal } from "./refusal.ts";
-import type { Person } from "../ids.ts";
+import type { Person } from "../foundation/ids.ts";
 
 const alice = "alice@example.com" as Person;
 const bob = "bob@example.com" as Person;

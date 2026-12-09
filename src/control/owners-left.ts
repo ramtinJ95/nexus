@@ -6,7 +6,7 @@
  */
 import { ownerLeft, ownerLeftBackfillReason, ownerLeftText, type People } from "./people.ts";
 import { openStatuses } from "./reconcile.ts";
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { Registry } from "./registry.ts";
 import type { Log } from "./log-once.ts";

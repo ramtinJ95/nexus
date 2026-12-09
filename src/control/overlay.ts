@@ -2,12 +2,12 @@
  * The control plane renders everything the agent sees about its pylon (the overlay) from records and ships it in the
  * spawn job. The probe writes those files without reading them.
  */
-import type { NodeName, ProjectId, PylonId } from "../ids.ts";
+import type { NodeName, ProjectId, PylonId } from "../foundation/ids.ts";
 import type { ServiceName } from "../services-file.ts";
-import { shellQuote } from "../shell.ts";
+import { shellQuote } from "../foundation/shell.ts";
 import { chatgptTokenGrant, githubTokenGrant, type SecretGrant } from "../protocol/secret-grants.ts";
 import type { GitIdentity, OverlayFile, OwnerSetup, RepoInit } from "../protocol/spawn.ts";
-import type { LoginKind } from "./project.ts";
+import type { HarnessLogin } from "../protocol/harnesses.ts";
 import { block, noChangeAnswer } from "./prompts.ts";
 import { checkoutDir, nexusApi, ownSetupDir, pylonGuideFile, pylonInfoFile, type PylonInfo } from "../../images/pylon/nexus-contract.ts";
 
@@ -19,7 +19,7 @@ export interface PylonOverlay {
   node: NodeName;
   allowedHosts: readonly string[];
   previews: readonly { service: ServiceName; url: string }[]; // https://<node>.<tailnet>.ts.net:<port>/
-  logins: readonly LoginKind[];
+  logins: readonly HarnessLogin[];
   /** The common dotfiles layer. Every boot pulls it before relaunching sessions. The image bakes a fallback copy, which a pylon without one keeps. */
   dotfiles?: { repo: string; ref: string } | undefined;
   /** The pylon's frozen BootInputs.repo, so the guide describes this checkout. */

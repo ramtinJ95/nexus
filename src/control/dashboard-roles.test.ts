@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import type { Thread } from "./thread-store.ts";
 import type { Review, Round } from "./review-model.ts";
-import type { ImageId, NodeName, TailnetNodeId } from "../ids.ts";
+import type { ImageId, NodeName, TailnetNodeId } from "../foundation/ids.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
 import { runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 import { testReview } from "../test-support/registry-kit.ts";

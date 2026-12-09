@@ -3,7 +3,7 @@ import { itemView } from "../pipeline.ts";
 import { checkAgent, withBuilderSeat } from "../threads.ts";
 import type { HarnessDefinitions } from "../../protocol/harnesses.ts";
 import { feature, type Features } from "../features.ts";
-import type { ItemId } from "../../ids.ts";
+import type { ItemId } from "../../foundation/ids.ts";
 import { ok, created, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
 import { itemRoutes as routes } from "../../contract/projects.ts";

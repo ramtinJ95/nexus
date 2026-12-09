@@ -1,5 +1,5 @@
 /** What a start asks for, and the key it is stored under, which the thread starter, the queue and the pipeline share. */
-import type { NodeName, Person, ThreadId } from "../ids.ts";
+import type { NodeName, Person, ThreadId } from "../foundation/ids.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { Role } from "./agent-protocol.ts";
 import type { Effort } from "../protocol/roles.ts";

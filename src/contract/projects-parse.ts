@@ -1,6 +1,6 @@
 /** These schemas need zod, so they stay out of projects.ts, which a browser can bundle. */
 import { z } from "zod";
-import type { NodeName, ProjectId } from "../ids.ts";
+import type { NodeName, ProjectId } from "../foundation/ids.ts";
 import { antigravityTokenGrant, chatgptTokenGrant, secretHostPattern, secretNamePattern } from "../protocol/secret-grants.ts";
 import { gitIdentitySchema } from "../protocol/spawn.ts";
 import { harnessLogins } from "../protocol/harnesses.ts";
@@ -8,7 +8,7 @@ import { harnessIdSchema } from "../protocol/agent-kinds.ts";
 import { defaultProjectResources, gitUrl } from "../control/project.ts";
 import { standingRulesLimit } from "../control/standing-rules.ts";
 import { agentField, briefSchema, itemRules, resourcesSchema, startFields, withAgent } from "./threads-parse.ts";
-import type { RolesLayer } from "../protocol/roles.ts";
+import { efforts, reservedAgentNames, type RolesLayer } from "../protocol/roles.ts";
 
 const name = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 const host = z.string().min(1);
@@ -19,11 +19,11 @@ export const templateInputsLimit = 16;
 const workerSeat = <A extends z.ZodType<string>>(agent: A) => z.strictObject({
   agent,
   model: z.string().trim().min(1).max(200).exactOptional(),
-  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).exactOptional(),
+  effort: z.enum(efforts).exactOptional(),
 });
 const claudeSeat = workerSeat(z.literal("claude-code"));
 /** Any harness's worker, which the start or the review checks against the definitions it knows. */
-const anyWorkerSeat = workerSeat(harnessIdSchema.refine((id) => id !== "nexus" && id !== "default", "the Nexus agent's seat names no model or effort"));
+const anyWorkerSeat = workerSeat(harnessIdSchema.refine((id) => !(reservedAgentNames as readonly string[]).includes(id), "the Nexus agent's seat names no model or effort"));
 const nexusSeat = z.strictObject({ agent: z.literal("nexus") });
 /** The builder seat, which only control.json sets, as the start that names an agent wins over it. */
 export const builderSeatSchema = z.union([nexusSeat, anyWorkerSeat]);

@@ -14,7 +14,7 @@ import { harnessInstallFile, harnessInstallScript, loadImageRecipe, pylonRecipeD
 import { harnesses } from "../protocol/harnesses.ts";
 import { imageIdOf, type BuildPins, type ImageRecipe } from "../protocol/images.ts";
 import { agentSetupManifest, installedLayout, parseAgentSetup } from "../../images/pylon/agent-setup/manifest.ts";
-import type { NodeName } from "../ids.ts";
+import type { NodeName } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
 
 const pins: BuildPins = {

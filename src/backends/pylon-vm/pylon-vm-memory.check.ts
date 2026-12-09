@@ -13,9 +13,9 @@
 import assert from "node:assert/strict";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { output } from "../../exec.ts";
+import { output } from "../../foundation/exec.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
-import { checkpointId, pylonIdOf, threadOfPylon, type ThreadId } from "../../ids.ts";
+import { checkpointId, pylonIdOf, threadOfPylon, type ThreadId } from "../../foundation/ids.ts";
 import { parseMeminfo } from "../../probe/host.ts";
 import { checkBackend, checkBoot, emptyLive } from "./pylon-vm-check-kit.ts";
 

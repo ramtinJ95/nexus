@@ -1,5 +1,5 @@
 import { feature, type Features } from "../features.ts";
-import type { TailnetNodeId } from "../../ids.ts";
+import type { TailnetNodeId } from "../../foundation/ids.ts";
 import { HttpError } from "../http-error.ts";
 import { answerDelivered, answerExits, claudeHook } from "../../../images/pylon/nexus-contract.ts";
 import { askAnswer, choicesSchema, choicesSummary, type AnswerRefusal, type Choice, type ClaudeQuestion, type Question, type QuestionKind, type QuestionOf } from "../questions.ts";

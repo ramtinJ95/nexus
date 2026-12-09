@@ -4,7 +4,7 @@ import { aliceLogin as alice, attachPathOf, attachTo, bobLogin as bob, callerOfA
 import { tailnet } from "../test-support/people.ts";
 import { addThread, observeNode } from "../test-support/registry-kit.ts";
 import { operator } from "./people.ts";
-import type { Person, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { Person, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 
 /** The control plane's own node, rj-firebat, registered in the registry, as whois would name it were it owned by alice. */
 const nodeAsAlice = answer({ ...tailnet.alice, Node: { ...tailnet.alice.Node, StableID: "nFIREBAT" as TailnetNodeId } });

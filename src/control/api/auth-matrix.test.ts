@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { tokenDigest } from "../../protocol/deploy.ts";
-import type { NodeName, TailnetNodeId } from "../../ids.ts";
+import type { NodeName, TailnetNodeId } from "../../foundation/ids.ts";
 import { callerOfAnswer, laptop, phone, testApi, attachTo, sharedProject, twoPeople, seedApi } from "../../test-support/api-kit.ts";
 import { tailnet } from "../../test-support/people.ts";
 

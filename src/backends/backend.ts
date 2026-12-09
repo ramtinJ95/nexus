@@ -13,7 +13,7 @@
  * The backend speaks its own types. Wire types from src/protocol/ stop at src/probe/run.ts's runJob and runCommand.
  */
 import type { Readable } from "node:stream";
-import type { CheckpointId, ImageId, NodeName, PortableArtifactId, PylonId, TemplateId } from "../ids.ts";
+import type { CheckpointId, ImageId, NodeName, PortableArtifactId, PylonId, TemplateId } from "../foundation/ids.ts";
 import type { BrokenCause, GuestNotAnswering, PausedSession, ServiceFact } from "../protocol/observations.ts";
 import type { ByteStream } from "../protocol/streams.ts";
 import type { BootInputs, LiveSpec, OverlayFile } from "../protocol/spawn.ts";
@@ -22,6 +22,7 @@ import type { ServiceDecl, ServiceName } from "../services-file.ts";
 import type { ArtifactManifest, HashedManifest, ImageRecipe, TemplateBuildInputs } from "../protocol/images.ts";
 import type { ImportOptions } from "../image/artifacts.ts";
 import type { HostBridge } from "../host-bridge.ts";
+export type { SecretSource } from "../node-base/secrets-env.ts";
 
 export interface VmBackend {
   /**
@@ -151,11 +152,3 @@ export interface ArtifactStore {
   /** The bytes its files take on disk, or null for one this backend holds none of or never drops. */
   bytes(id: PortableArtifactId): Promise<number | null>;
 }
-
-/**
- * Node-local secret values, from a root-owned file such as /etc/nexus/secrets.env.
- * `names` lists the secrets the node holds, which its probe reports. Values never leave the node.
- * `value` with a pylon gives that pylon's own value when it has one, and the node's otherwise. With `owned`, for a grant
- * whose value is the pylon owner's, it never gives the node's.
- */
-export interface SecretSource { value(name: string, pylonId?: PylonId | TemplateId, owned?: boolean): string | undefined; names(): readonly string[] }

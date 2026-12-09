@@ -18,7 +18,7 @@ import type { PylonRecord } from "./tick.ts";
 import { trackActivity } from "./harness/activity.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, DocumentObserver, LiveState, TaskId } from "@earendil-works/pi-durable";
-import type { JobId, LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../ids.ts";
+import type { JobId, LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import type { NodeObservation, ServiceFact } from "../protocol/observations.ts";
 import type { TemplateRecord } from "./templates.ts";
 import { parseRecord, transcriptStart, type WorkerEntry } from "./claude-transcript.ts";

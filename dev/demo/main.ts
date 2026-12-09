@@ -4,7 +4,7 @@
  * tests use, from outside: a fake harness, a whois that names the person for every caller, probes that answer from
  * memory, and no GitHub, deployer key or tailnet. A timer keeps the running threads working and a reply arriving.
  */
-import type { TailnetNodeId } from "../../src/ids.ts";
+import type { TailnetNodeId } from "../../src/foundation/ids.ts";
 import type { DoctorReport } from "../../src/control/doctor-model.ts";
 import { laptop, testApi } from "../../src/test-support/api-kit.ts";
 import { demoCheckout, demoClock, demoProbes, demoReviews, seedDemo } from "./fixtures.ts";

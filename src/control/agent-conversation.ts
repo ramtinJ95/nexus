@@ -12,7 +12,7 @@ import { busyOf } from "./conversation-view.ts";
 import { promptSenders, type PromptSenders } from "./inbox.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread, ThreadAgent } from "./thread-store.ts";
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 
 type AgentConversationRegistry = Pick<Registry, "threads" | "nodes">;
 

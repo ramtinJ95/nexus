@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { artifactKept, cleanupCandidates, type NodeFacts } from "./cleanup-model.ts";
 import { garbage, type TemplateRecord } from "./templates.ts";
-import type { ImageId, NodeName, ProjectId, PylonId, TemplateId } from "../ids.ts";
+import type { ImageId, NodeName, ProjectId, PylonId, TemplateId } from "../foundation/ids.ts";
 
 const now = 1_800_000_000_000;
 const hour = 3_600_000;

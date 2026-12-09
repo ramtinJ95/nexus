@@ -29,7 +29,7 @@ import { bundleGate } from "./bundle-gate.ts";
 import { owedReviews } from "./owed-review.ts";
 import { roleOf } from "./agent-protocol.ts";
 import type { Need } from "./attention.ts";
-import type { ProjectId, ThreadId } from "../ids.ts";
+import type { ProjectId, ThreadId } from "../foundation/ids.ts";
 import type { Project } from "./project.ts";
 import type { RolesLayer } from "../protocol/roles.ts";
 

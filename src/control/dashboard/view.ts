@@ -6,7 +6,7 @@ import type { ThreadRow } from "../wire.ts";
 import { needsPerson, type Attention } from "../attention.ts";
 import { agentIdle, attentionLabels } from "../plain-wording.ts";
 import type { Output, Thread } from "../thread-store.ts";
-import type { ThreadId } from "../../ids.ts";
+import type { ThreadId } from "../../foundation/ids.ts";
 import { limitText } from "../wording.ts";
 import { utc } from "../../contract/usage.ts";
 import { agoText, clock } from "./elapsed.ts";

@@ -13,7 +13,7 @@
  * have run something already. It is thrown away, and the check starts again in a fresh one.
  */
 import { checkCaller, verifyCaller } from "./agent-protocol.ts";
-import type { NodeName, ThreadId } from "../ids.ts";
+import type { NodeName, ThreadId } from "../foundation/ids.ts";
 import type { ByteStream } from "../protocol/streams.ts";
 import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";

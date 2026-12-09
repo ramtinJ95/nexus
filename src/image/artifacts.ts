@@ -18,8 +18,8 @@ import { promisify } from "node:util";
 import { JobFailure } from "../protocol/jobs.ts";
 import type { ArtifactManifest, BundleManifest, HashedManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
 import { readJson } from "../node-base/json-file.ts";
-import { keyedSerialQueue } from "../single-flight.ts";
-import { type BundleId, type ImageId, isBundleId, isImageId, isPortableArtifactId, isTemplateId, type PortableArtifactId } from "../ids.ts";
+import { keyedSerialQueue } from "../util/single-flight.ts";
+import { type BundleId, type ImageId, isBundleId, isImageId, isPortableArtifactId, isTemplateId, type PortableArtifactId } from "../foundation/ids.ts";
 import { parseArtifactManifest } from "../protocol/artifacts.ts";
 
 const execFileAsync = promisify(execFile);

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { aliceLogin as alice, bobLogin as bob, callerOfAnswer, dir, testApi, twoPeople } from "../../test-support/api-kit.ts";
 import { tailnet, type WhoisAnswer } from "../../test-support/people.ts";
 import { setupStore } from "../setups.ts";
-import type { TailnetNodeId } from "../../ids.ts";
+import type { TailnetNodeId } from "../../foundation/ids.ts";
 import { bundleIdOf } from "../../setup-bundle.ts";
 
 const line = "alice-wrote-this-0001";

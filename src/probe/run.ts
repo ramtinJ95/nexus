@@ -1,5 +1,5 @@
 /** The probe's job runner, with each job kind's hooks, and command runner: they turn protocol jobs and commands into VmBackend and session calls. */
-import { isPortableArtifactId, type NodeName, type PortableArtifactId, type PylonId } from "../ids.ts";
+import { isPortableArtifactId, type NodeName, type PortableArtifactId, type PylonId } from "../foundation/ids.ts";
 import { JobFailure, type InitialSession, type Job } from "../protocol/jobs.ts";
 import type { CommandResult, InterruptWorkerOutcome, PylonCommand } from "../protocol/commands.ts";
 import { isHarness, withBuiltIns, type HarnessId } from "../protocol/harnesses.ts";

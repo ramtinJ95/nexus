@@ -1,5 +1,5 @@
 /** The probe's job table: each job's status until jobRetentionMs after it finished, and the job running on each subject. */
-import type { JobId, NodeName } from "../ids.ts";
+import type { JobId, NodeName } from "../foundation/ids.ts";
 import {
   encodeSubmitReply, JobFailure, jobSubject, parseJobEnvelope, type Job, type JobEnvelope, type JobStatus, type Subject,
 } from "../protocol/jobs.ts";

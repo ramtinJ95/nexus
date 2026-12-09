@@ -1,7 +1,7 @@
 /** `GET /v1/nodes/<name>/metrics`: a node's recorded health over a range, which only a deployer reads. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { PylonId, TailnetNodeId } from "../ids.ts";
+import type { PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import type { NodeMetrics } from "./node-metrics.ts";
 import { sampleOf } from "./node-metrics.ts";

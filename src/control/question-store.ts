@@ -4,7 +4,7 @@
  * `reconcileAsks` when a Claude worker, its transcript or its thread's status changes.
  */
 import { json, jsonOrNull, type Db, type Holding } from "./db.ts";
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import { isOpenStatus, type ThreadStatus } from "./reconcile.ts";
 import { askQuestionId, askRecord, isOpen, type HoldsQuestion, type Question, type QuestionOf, type Unanswered, type WaitingAsk } from "./questions.ts";
 import type { Need } from "./attention.ts";

@@ -2,7 +2,7 @@
  * The work model: what a thread is to the work, where its pull request is, and what of it waits on the person. The
  * queue, the pipeline, the PR watch, the nudger, the resumer, the review loop, the inbox and the dashboard read it here.
  */
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import { roleOf, type Role } from "./agent-protocol.ts";
 import type { Attention, Need } from "./attention.ts";
 import { owedReviews, type Owed } from "./owed-review.ts";

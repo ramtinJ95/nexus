@@ -3,7 +3,7 @@
  * holds, gathered by src/control/doctor-run.ts. Each gives ok, warn or fail with one line that says what is wrong and
  * what to do.
  */
-import type { ImageId, NodeName, ProjectId, ThreadId } from "../ids.ts";
+import type { ImageId, NodeName, ProjectId, ThreadId } from "../foundation/ids.ts";
 import { diskText, keptFreeGiB, lowDisk } from "../disk-space.ts";
 import { diskHoldMs, keptPastHold, settleFailuresFail, settleOverdueMs, type ActivityFacts, type DiskFacts } from "./reconcile.ts";
 import type { ReleaseReport, ReleaseView } from "../protocol/deploy.ts";

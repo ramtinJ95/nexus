@@ -20,12 +20,12 @@ import {
   agentSetupManifest, asCommit, asDotfilesPath, asHttpsUrl, formatAgentSetup, parseAgentSetup,
   type AgentSetup, type Commit, type DotfilesPath, type Harness, type HttpsUrl, type PiPackage, type PluginId,
 } from "../../images/pylon/agent-setup/manifest.ts";
-import { output as execOutput } from "../exec.ts";
+import { output as execOutput } from "../foundation/exec.ts";
 import { loadImageRecipe, pylonRecipeDir } from "./recipe.ts";
 import { imageIdOf, type ImageRecipe } from "../protocol/images.ts";
-import { parseJson } from "../parse.ts";
+import { parseJson } from "../foundation/parse.ts";
 import { leaveOutKinds, pluginMarkers, type LeaveOut, type LeaveOutKind } from "../setup-rules.ts";
-import { configuredLeaveOuts } from "../cli/config.ts";
+import { configuredLeaveOuts } from "../setup-config.ts";
 
 /** Git blob IDs by POSIX path inside a plugin's directory, as `git ls-tree` prints them. */
 export type PluginFiles = ReadonlyMap<string, string>;

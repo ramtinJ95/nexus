@@ -17,7 +17,7 @@ import { planningPrefix } from "../control/agent-protocol.ts";
 import type { QueuedThread, ThreadRow } from "../contract/threads.ts";
 import type { Thread } from "../control/thread-store.ts";
 import { claudeWorkerAt, testPylon, testThread } from "../test-support/registry-kit.ts";
-import type { ProjectId } from "../ids.ts";
+import type { ProjectId } from "../foundation/ids.ts";
 import type { InterruptWorkerOutcome } from "../protocol/commands.ts";
 import { transcriptStart, type WorkerEntry } from "../control/claude-transcript.ts";
 import { stoppedPylon, tempDir, testCapacity, testObservation } from "../test-support/kit.ts";

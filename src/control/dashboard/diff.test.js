@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { diffOf, imageSides, maxDiffRows } from "./diff.js";
 import { bases, checkoutText } from "./checkout-text.js";
-import { imageTypes } from "../../image-types.ts";
+import { imageTypes } from "../../util/image-types.ts";
 
 const edit = `diff --git a/src/a.ts b/src/a.ts
 index 1111111..2222222 100644

@@ -3,7 +3,7 @@
  * card's place is read from what the registry already says, the pipeline's phase of an item or a thread, its review
  * and what waits on the person.
  */
-import type { ThreadId } from "../../ids.ts";
+import type { ThreadId } from "../../foundation/ids.ts";
 import { phaseStep, steps, type ItemPhase, type PipelineItem, type Step } from "../pipeline.ts";
 import { checkThread, landingAt, landingSteps, roundsSpent, type LandingAt, type LandingStep, type PhaseKind, type Review } from "../review-model.ts";
 import { html, type Html, type Tone } from "./view.ts";

@@ -1,5 +1,5 @@
 /** A node's probe for the tests that run the reconcile loop behind the API: it boots what the loop spawns. */
-import type { ImageId, JobId, NodeName, PylonId } from "../ids.ts";
+import type { ImageId, JobId, NodeName, PylonId } from "../foundation/ids.ts";
 import type { Job, JobStatus } from "../protocol/jobs.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import type { NodeObservation, ProbeEvent, PylonObservation } from "../protocol/observations.ts";

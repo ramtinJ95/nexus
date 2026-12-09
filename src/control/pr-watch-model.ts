@@ -2,7 +2,7 @@
  * What the PR watch's record and cadence say: how often it reads, when its comment cap stops it, which branches a
  * thread pushed, and where a thread's pull request is. For features that read them without running the watch.
  */
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 import type { Registry } from "./registry.ts";
 import type { PrWatchState, WatchedPr } from "./pr-watch-store.ts";
 import type { Review } from "./review-model.ts";

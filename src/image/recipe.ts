@@ -11,7 +11,7 @@ import { z } from "zod";
 import { buildPinsSchema, type BuildPins, type ImagePins, type ImageRecipe } from "../protocol/images.ts";
 import type { ClaudeModelPolicy } from "../protocol/models.ts";
 import { withBuiltIns, type HarnessDefinition, type HarnessDefinitions } from "../protocol/harnesses.ts";
-import { shellQuote } from "../shell.ts";
+import { shellQuote } from "../foundation/shell.ts";
 
 export const pylonRecipeDir = fileURLToPath(new URL("../../images/pylon/", import.meta.url));
 

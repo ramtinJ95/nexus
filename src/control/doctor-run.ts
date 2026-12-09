@@ -4,11 +4,11 @@
  * certificate the dashboard serves, GitHub's last answer about its token and tailscaled's status.
  */
 import { connect } from "node:tls";
-import type { ImageId, TailnetNodeId } from "../ids.ts";
+import type { ImageId, TailnetNodeId } from "../foundation/ids.ts";
 import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { LoginState } from "./harness/credentials.ts";
 import type { AntigravityLogin } from "../contract/logins.ts";
-import { singleFlight } from "../single-flight.ts";
+import { singleFlight } from "../util/single-flight.ts";
 import type { BackupStatusRead } from "./backup-status.ts";
 import { doctorReport, type CertificateFact, type DoctorFacts } from "./doctor.ts";
 import { checkKey, statuses, type Check, type DoctorReport, type HealthChange } from "./doctor-model.ts";

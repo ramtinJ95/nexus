@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { gateTurns, openHarnessHost, turnStarting, type ConversationId, type HarnessHost } from "./host.ts";
 import { DeployDraining, turnGate } from "../drain.ts";
 import { scriptedModel, scriptedModels, scriptedUsage, type ScriptedRequest } from "./test-fixture.ts";
-import type { PylonId } from "../../ids.ts";
+import type { PylonId } from "../../foundation/ids.ts";
 import { tempDir } from "../../test-support/kit.ts";
 
 test("the usage of a conversation's answers reads on from the last entry read, and stays readable after its thread is deleted", async (t) => {

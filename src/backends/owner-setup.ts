@@ -22,10 +22,10 @@
  * apply fails the boot, naming the file or the bundle and the owner, by exiting hookFailsBoot after one line that says
  * why. It is the one place a boot applies what an owner synced, so what else they sync later goes here too.
  */
-import { shellQuote as q } from "../shell.ts";
+import { shellQuote as q } from "../foundation/shell.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
-import { maxSetupFileBytes, skillFolders } from "../contract/setup.ts";
-import type { BundleId } from "../ids.ts";
+import { harnesses, maxSetupFileBytes, skillFolders } from "../protocol/harnesses.ts";
+import type { BundleId } from "../foundation/ids.ts";
 import { secretNamePattern, tokenAlphabet } from "../protocol/secret-grants.ts";
 import type { OverlayFile, OwnerSetup } from "../protocol/spawn.ts";
 import { home, ownSetupDir, pylonGuideFile } from "../../images/pylon/nexus-contract.ts";
@@ -36,7 +36,7 @@ export const guideImport = `@~${pylonGuideFile.slice(home.length)}`;
 /** Why the hook fails a boot that was handed none of the bundle's parts on a disk that holds no unpacked copy. A backend that skipped the parts reads it from the boot's log. */
 export const bundlePartsMissing = "this boot was handed none of its parts, and this disk holds no copy unpacked before";
 
-const keptFiles = [".claude/settings.json", ".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json"] as const;
+const keptFiles = harnesses["claude-code"].setup.keptFiles;
 
 export const needsOwnerSetupKeep = (owner: OwnerSetup): boolean =>
   owner.bundle !== undefined || owner.files.some((f) => f.path === ".claude/settings.json");

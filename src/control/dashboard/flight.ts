@@ -19,7 +19,7 @@ import { lifeTrack } from "./timeline.ts";
 import { lastActive, queuedLook } from "./shell.ts";
 import { isOpenStatus } from "../reconcile.ts";
 import { workerNames } from "../../protocol/harnesses.ts";
-import type { Person } from "../../ids.ts";
+import type { Person } from "../../foundation/ids.ts";
 
 /**
  * Whose a row is, on a shared install: its owner, and whether that is someone other than the caller, whose row the

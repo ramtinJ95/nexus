@@ -6,7 +6,7 @@ import { setup } from "../test-support/cli-kit.ts";
 import { loginStore, NoGithubIdentity } from "../control/logins.ts";
 import { githubLogins } from "../control/login-flows.ts";
 import { GithubRefreshRefused } from "../control/github-app.ts";
-import type { Person } from "../ids.ts";
+import type { Person } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { alice } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";

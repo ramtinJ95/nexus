@@ -4,7 +4,7 @@
  * max and count after, in tiers, so a range of any length is served from the tier that fits in at most `maxPoints`
  * points per series. Pure, so the store, the API and the node page share it.
  */
-import type { PylonId, ThreadId } from "../ids.ts";
+import type { PylonId, ThreadId } from "../foundation/ids.ts";
 import type { NodeHealth, ProbeClient } from "../protocol/client.ts";
 
 /** One series of a node's health. A pylon's are keyed by the pylon and the thread it ran for, null for an orphan. */

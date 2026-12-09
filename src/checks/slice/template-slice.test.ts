@@ -32,14 +32,14 @@ import { createPylonVmBackend } from "../../backends/pylon-vm/pylon-vm-backend.t
 import { run as pylonVm } from "../../pylon-vm/client.ts";
 import { nodeSecrets } from "../../probe/config.ts";
 import { startProbe, type Probe } from "../../probe/server.ts";
-import type { CheckpointId, ImageId, LiveHash, NodeName, PylonId, TailnetNodeId, TemplateId } from "../../ids.ts";
+import type { CheckpointId, ImageId, LiveHash, NodeName, PylonId, TailnetNodeId, TemplateId } from "../../foundation/ids.ts";
 import type { Job, JobStatus } from "../../protocol/jobs.ts";
 import { connectProbe, type ProbeClient } from "../../protocol/client.ts";
 import { envelope } from "../../control/reconcile.ts";
 import { templateIdOf } from "../../control/templates.ts";
 import type { TemplateBuildInputs, TemplateManifest } from "../../protocol/images.ts";
 import type { BootInputs, Checkout } from "../../protocol/spawn.ts";
-import type { ProjectId } from "../../ids.ts";
+import type { ProjectId } from "../../foundation/ids.ts";
 import type { Guest, VmBackend } from "../../backends/backend.ts";
 import { asUserIn } from "../../backends/pylon-boot.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";

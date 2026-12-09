@@ -1,4 +1,4 @@
-import type { ItemId, NodeName, Person, ProjectId, TailnetNodeId, ThreadId } from "../../ids.ts";
+import type { ItemId, NodeName, Person, ProjectId, TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 import type { ItemRecord } from "../pipeline-store.ts";
 import type { ServerDetail, ThreadRow } from "../wire.ts";
 import type { Thread, ThreadAgent } from "../thread-store.ts";

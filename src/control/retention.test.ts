@@ -9,7 +9,7 @@ import { withThread } from "../test-support/api-kit.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { retentionPass } from "./retention-pass.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
-import { requestIds, type ItemId, type JobId, type NodeName, type ProjectId, type ThreadId } from "../ids.ts";
+import { requestIds, type ItemId, type JobId, type NodeName, type ProjectId, type ThreadId } from "../foundation/ids.ts";
 import { itemView } from "./pipeline.ts";
 import type { Judgment } from "./judgment-store.ts";
 import type { Thread } from "./thread-store.ts";

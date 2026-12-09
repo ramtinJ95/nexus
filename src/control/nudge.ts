@@ -10,13 +10,13 @@
  */
 import { endingBlock, senders } from "./agent-protocol.ts";
 import { gitPollMs } from "../protocol/observations.ts";
-import { singleFlight } from "../single-flight.ts";
+import { singleFlight } from "../util/single-flight.ts";
 import { githubRepo, type GitHub } from "./github.ts";
 import type { Inbox } from "./inbox.ts";
 import { pushedBranches } from "./pr-watch-model.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
-import { requestIds, type ThreadId } from "../ids.ts";
+import { requestIds, type ThreadId } from "../foundation/ids.ts";
 import type { Nudge } from "./nudge-store.ts";
 import { deliverDurable } from "./durable-message.ts";
 import { prLocationOf, threadRole } from "./work-model.ts";

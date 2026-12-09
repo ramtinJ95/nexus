@@ -7,7 +7,7 @@ import type { Changes, Listing } from "../contract/pylon.ts";
 import { when, table, clip, type Tone } from "./kit.ts";
 import { needsPerson } from "../contract/attention.ts";
 import { gib } from "../util/gib.ts";
-import { operator } from "../ids.ts";
+import { operator } from "../foundation/ids.ts";
 import { workerNames } from "../protocol/harnesses.ts";
 
 const roomText = (r: Room) => `${gib(r.memoryGiB)} GiB memory, ${r.cpus} CPUs and ${gib(r.diskGiB)} GiB disk left`;

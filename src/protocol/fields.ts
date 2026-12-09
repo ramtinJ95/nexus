@@ -9,8 +9,9 @@
  *   from the top of the payload, and what is wrong with it: `command.timeoutMs: Too big: expected number to be <=60000`.
  */
 import { z } from "zod";
-import { named } from "../parse.ts";
-import { isBundleId, isImageId, isNodeName, isPylonId, isTemplateId, type BundleId, type ImageId, type NodeName, type PylonId, type TailnetNodeId, type TemplateId } from "../ids.ts";
+import { named } from "../foundation/parse.ts";
+import { isBundleId, isImageId, isNodeName, isPylonId, isTemplateId, type BundleId, type ImageId, type NodeName, type PylonId, type TailnetNodeId, type TemplateId } from "../foundation/ids.ts";
+import { digestPattern } from "./deploy.ts";
 
 export const nodeNameSchema = z.string().pipe(z.custom<NodeName>(isNodeName, {
   error: (issue) => issue.input === "auto"
@@ -27,7 +28,7 @@ export const imageId = z.string().pipe(z.custom<ImageId>(isImageId, "expected an
 export const templateId = z.string().pipe(z.custom<TemplateId>(isTemplateId, "expected a template ID"));
 export const bundleId = z.string().pipe(z.custom<BundleId>(isBundleId, "expected a bundle ID"));
 
-export const sha256 = z.string().regex(/^[0-9a-f]{64}$/, "expected a hex sha256");
+export const sha256 = z.string().regex(digestPattern, "expected a hex sha256");
 /** An object, whatever it holds, which the receiver hands on as `T`. */
 export const objectAs = <T>() => z.custom<T>((value) => typeof value === "object" && value !== null && !Array.isArray(value), "expected an object");
 

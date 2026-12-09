@@ -423,9 +423,8 @@ async function discard(path: string) {
   await rmdir(path).catch((err: NodeJS.ErrnoException) => ["ENOENT", "ENOTDIR", "ENOTEMPTY"].includes(err.code!) ? undefined : Promise.reject(err));
 }
 
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Where a folder is staged and set aside beside itself, named so a later restore finds what a crash left. */
-const leftOver = (name: string) => new RegExp(`^\\.${escapeRegex(name)}\\.(restore|old)-[0-9a-f-]{36}$`);
+const leftOver = (name: string) => new RegExp(`^\\.${RegExp.escape(name)}\\.(restore|old)-[0-9a-f-]{36}$`);
 
 async function writeStagedEntry(dir: string, destPath: string, entry: Entry, flags: number | string): Promise<void> {
   const file = await open(destPath, flags, 0o600);

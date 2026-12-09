@@ -1,7 +1,7 @@
 /** The background read of each online node's health, once a minute, through the clients that record it. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { NodeName, TailnetNodeId } from "../ids.ts";
+import type { NodeName, TailnetNodeId } from "../foundation/ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { testCapacity } from "../test-support/kit.ts";
 import { healthSampling } from "./health-sampling.ts";

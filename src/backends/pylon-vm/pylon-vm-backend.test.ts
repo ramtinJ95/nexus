@@ -30,7 +30,7 @@ import { rotateLog } from "../../pylon-vm/log-rotation.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
-import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../ids.ts";
+import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../foundation/ids.ts";
 import type { BrokenCause, ProbeEvent } from "../../protocol/observations.ts";
 import { connectProbe } from "../../protocol/client.ts";
 import { startProbe } from "../../probe/server.ts";

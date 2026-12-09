@@ -12,8 +12,8 @@
  */
 import { operator, solo, type People, type Starter } from "./people.ts";
 import { defaultClaudeModel, type ClaudeModelPolicy } from "../protocol/models.ts";
-import { newThreadId, requestIds, type ThreadId } from "../ids.ts";
-import { singleFlight } from "../single-flight.ts";
+import { newThreadId, requestIds, type ThreadId } from "../foundation/ids.ts";
+import { singleFlight } from "../util/single-flight.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";

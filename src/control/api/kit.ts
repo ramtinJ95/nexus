@@ -3,7 +3,7 @@
  */
 import type { ServerResponse } from "node:http";
 import { z } from "zod";
-import type { TailnetNodeId } from "../../ids.ts";
+import type { TailnetNodeId } from "../../foundation/ids.ts";
 import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
 import type { ClaudeConversations } from "../claude-conversation.ts";
 import type { TurnGate } from "../drain.ts";

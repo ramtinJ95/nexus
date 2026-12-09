@@ -9,7 +9,7 @@ import type { Socket } from "node:net";
 import { pipeline } from "node:stream";
 import type { PreviewOrigin } from "../backends/backend.ts";
 import type { ServiceName } from "../services-file.ts";
-import type { PylonId } from "../ids.ts";
+import type { PylonId } from "../foundation/ids.ts";
 
 export interface PreviewRoute { pylonId: PylonId; service: ServiceName }
 

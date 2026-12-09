@@ -6,7 +6,7 @@
  * copies.
  */
 import { z } from "zod";
-import type { TailnetNodeId } from "../ids.ts";
+import type { TailnetNodeId } from "../foundation/ids.ts";
 import { tailnetNodeIdSchema } from "./fields.ts";
 
 export const probePort = 7480;

@@ -5,7 +5,7 @@
  * verified, so a backup still holds it. A feature that still reads the thread keeps it, and says why
  * (`ThreadParticipant.keeps`). The pass (retention-pass.ts) applies this a few threads at a time.
  */
-import type { ThreadId } from "../ids.ts";
+import type { ThreadId } from "../foundation/ids.ts";
 
 const dayMs = 24 * 60 * 60_000;
 export const archivedRetentionMs = 7 * dayMs;
