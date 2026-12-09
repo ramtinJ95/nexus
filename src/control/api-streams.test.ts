@@ -1,12 +1,11 @@
 /** A thread's event stream and the event log's followers. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
 import { request } from "node:http";
 import { EventEmitter } from "node:events";
 import type { ServerResponse } from "node:http";
-import { eventStreams, maxStreams, maxStreamsPerCaller } from "./api/sse.ts";
-import { until } from "../test-support/kit.ts";
+import { eventStreams, maxStreams, maxStreamsPerCaller, type EventStreamTimers } from "./api/sse.ts";
+import { until, watch } from "../test-support/kit.ts";
 import { openRegistry } from "./registry.ts";
 import type { TailnetNodeId } from "../foundation/ids.ts";
 import { laptop, phone, streamsAs, testApi, withThread, deployCommit, deployment, reporterHeaders } from "../test-support/api-kit.ts";
@@ -255,7 +254,20 @@ test("an event follower that ends while its client is behind writes nothing when
 });
 
 test("an event follower open across a deploy drain gets every event in order, and the drain neither ends nor refuses it", async (t) => {
-  const s = await testApi(t, { deployment });
+  const pings: (() => void)[] = [];
+  const streamTimers: EventStreamTimers = {
+    setTimeout,
+    clearTimeout,
+    setInterval(fn) {
+      pings.push(fn);
+      return fn as unknown as NodeJS.Timeout;
+    },
+    clearInterval(id) {
+      const i = pings.indexOf(id as unknown as () => void);
+      if (i !== -1) pings.splice(i, 1);
+    },
+  };
+  const s = await testApi(t, { deployment, streamTimers });
   const stream = s.events("/v1/events?follow=true");
   t.after(() => stream.close());
   assert.equal((await s.call("PUT", "/v1/release", { commit: deployCommit })).status, 200);
@@ -278,11 +290,25 @@ test("an event follower open across a deploy drain gets every event in order, an
   };
   assert.deepEqual(await states(stream, 4), [null, "waiting-for-idle", "installing", "healthy"], "the release asked for, then each report, in order");
   assert.deepEqual(await states(during, 4), [null, "waiting-for-idle", "installing", "healthy"], "a follower opened during the drain is served from the start");
-  assert.equal(await Promise.race([stream.ended, new Promise((resolve) => setTimeout(resolve, 1_500, "open"))]), "open", "the follower stays open past the next ping");
+  const ended = watch(stream.ended);
+  for (const ping of [...pings]) ping();
+  assert.equal(await ended(), false, "the follower stays open past the next ping");
 });
 
 test("a slow event follower gets every event once and in order, and one that stops reading is dropped after the stall limit with its place", async (t) => {
-  const s = await testApi(t, { streamStallMs: 1000 });
+  const stalls: { fn: () => void; cleared: boolean }[] = [];
+  const armed = () => stalls.filter((entry) => !entry.cleared);
+  const streamTimers: EventStreamTimers = {
+    setTimeout(fn) {
+      const entry = { fn, cleared: false };
+      stalls.push(entry);
+      return entry as unknown as NodeJS.Timeout;
+    },
+    clearTimeout(id) {
+      if (id !== undefined) (id as unknown as { cleared: boolean }).cleared = true;
+    },
+  };
+  const s = await testApi(t, { streamStallMs: 1000, streamTimers });
   const slow = s.events("/v1/events?follow=true&kind=release.changed");
   t.after(() => slow.close());
   const firstId = s.registry.threads.appendEvent("release.changed", null, { n: 0 }).id;
@@ -291,12 +317,13 @@ test("a slow event follower gets every event once and in order, and one that sto
   // A megabyte each, so the paused client's socket fills in a few events and the follower stops partway through a batch.
   const ids = [firstId];
   for (let n = 1; n <= 12; n++) ids.push(s.registry.threads.appendEvent("release.changed", null, { n, pad: "x".repeat(1 << 20) }).id);
-  // Each commit is sent as it comes, so the client's socket is full now, and the pause stays under the stall limit.
-  await sleep(500);
+  // Each commit is sent as it comes, so wait until the server arms the stall timer, then resume before it fires.
+  await until("the slow follower stalled", () => armed().length === 1);
   slow.resume();
   const seen = [firstId];
   while (seen.length < ids.length) seen.push((await slow.next()).id);
   assert.deepEqual(seen, ids, "each event once, in order");
+  await until("draining cleared the stall timer", () => armed().length === 0);
 
   // From the latest event, so only the events below fill its socket and its stall starts once every place is taken.
   const stalled = s.events("/v1/events?follow=true&since=latest");
@@ -311,14 +338,18 @@ test("a slow event follower gets every event once and in order, and one that sto
   t.after(() => { for (const other of others) other.close(); });
   assert.equal((await s.events("/v1/events?follow=true&kind=release.changed").response).statusCode, 503, "every place is taken");
   for (let n = 0; n < 24; n++) s.registry.threads.appendEvent("thread.failed", null, { n, pad: "x".repeat(1 << 20) });
-  let freed = s.events("/v1/events?follow=true&kind=release.changed");
-  while ((await freed.response).statusCode === 503) {
-    await sleep(100);
-    freed = s.events("/v1/events?follow=true&kind=release.changed");
-  }
-  t.after(() => freed.close());
+  await until("the stalled follower armed its stall timer", () => armed().length === 1);
+  armed()[0]!.fn();
   stalled.resume();
   assert.equal(await stalled.ended, "dropped", "the follower that stopped reading was dropped, which gave its place to the next");
+  let freed!: ReturnType<typeof s.events>;
+  await until("a place opened for the next follower", async () => {
+    freed = s.events("/v1/events?follow=true&kind=release.changed");
+    if ((await freed.response).statusCode === 200) return true;
+    freed.close();
+    return false;
+  });
+  t.after(() => freed.close());
 });
 
 test("event followers share the streams' places with thread streams, past which each is refused with its own error, and a thread's delete leaves them open", async (t) => {

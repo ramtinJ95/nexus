@@ -191,7 +191,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
   const {
     registry: _r, people, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
-    host, port: _port, hostnames, https, streamStallMs, attachTiming, closeWaitMs, callerTtlMs,
+    host, port: _port, hostnames, https, streamStallMs, streamTimers, attachTiming, closeWaitMs, callerTtlMs,
     whois, allowed, joins, chatgpt, antigravity, githubLogins, githubIdentity,
     previewPorts, health: healthOverride, loop, woken: wokenOverride, harnessDefinitions,
     prWatchEnabled, config,
@@ -229,8 +229,10 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
       hostnames: hostnames ?? new Set(["127.0.0.1"]),
       ...https === undefined ? {} : { https },
       ...streamStallMs === undefined ? {} : { streamStallMs },
+      ...streamTimers === undefined ? {} : { streamTimers },
       ...attachTiming === undefined ? {} : { attachTiming },
       ...closeWaitMs === undefined ? {} : { closeWaitMs },
+      ...clock === undefined ? {} : { clock },
       // callAs switches who calls on a connection already open, which no real machine can, so whois is asked for every
       // request unless a test keeps its answers, and `requests` counts each.
       callerTtlMs: callerTtlMs ?? 0,

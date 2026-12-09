@@ -51,6 +51,10 @@ export interface AttachTiming {
   pollMs: number;
   /** How long a hung-up terminal has to end before its stream is dropped. */
   hangUpMs: number;
+  /** Optional clock override for tests. Defaults to Date.now. */
+  now?: () => number;
+  /** Optional sleep override for tests. Defaults to timers/promises setTimeout. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 export const attachTiming: AttachTiming = { pingMs: apiPingMs, waitMs: 120_000, pollMs: 1_000, hangUpMs: 10_000 };
 
@@ -94,6 +98,10 @@ export function inputQueue(ws: WebSocket, maxWrites = Infinity) {
  * is the one that left. `signal` aborts with an Ending.
  */
 export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: AttachRequest, signal: AbortSignal, timing = attachTiming): Promise<void> {
+  const now = () => (timing.now ?? Date.now)();
+  const wait = (ms: number, waitSignal?: AbortSignal) => timing.sleep !== undefined
+    ? timing.sleep(ms, waitSignal)
+    : sleep(ms, undefined, { ...(waitSignal === undefined ? {} : { signal: waitSignal }), ref: false });
   let request = opening;
   let terminal: Terminal | null = null;
   /** Writes to the terminal, one at a time. A write fails only once the relay is gone, which `done` reports. */
@@ -192,7 +200,7 @@ export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: Attac
   }
 
   async function waitForTerminal(): Promise<Waited> {
-    const deadline = Date.now() + timing.waitMs;
+    const deadline = now() + timing.waitMs;
     let shown: ActualState | null = null;
     let nextOpenAt = 0;
     let triedWhileRunning = false;
@@ -210,7 +218,7 @@ export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: Attac
       // Always try immediately on the first pass, when the pylon newly transitions to running, or once pollMs has
       // elapsed since the last open attempt. Holding a pollMs floor between repeated opens prevents concurrent
       // attaches (whose open() calls wake() and resolves every woken() waiter) from ping-ponging in a tight loop.
-      const shouldOpen = Date.now() >= nextOpenAt || (look.state === "running" && !triedWhileRunning);
+      const shouldOpen = now() >= nextOpenAt || (look.state === "running" && !triedWhileRunning);
       if (shouldOpen) {
         const asked = request;
         if (look.state === "running") triedWhileRunning = true;
@@ -226,27 +234,27 @@ export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: Attac
           if (code === "unreachable") return { kind: "refused", error: { kind: "unreachable", message } };
           if (code !== "not-running") return { kind: "refused", error: { kind: "failed", message } };
         }
-        nextOpenAt = Date.now() + timing.pollMs;
+        nextOpenAt = now() + timing.pollMs;
         const after = door.look();
         if (after.kind === "over" || (after.state === "running" && !triedWhileRunning)) continue;
       }
-      const left = deadline - Date.now();
+      const left = deadline - now();
       if (left <= 0) {
         const where = shown === null ? "Its node does not run it yet" : `It is ${shown}`;
         return { kind: "refused", error: { kind: "failed", message: `the pylon of ${door.thread} did not run within ${timing.waitMs / 1000} s. ${where}` } };
       }
-      const waitMs = Math.min(left, Math.max(0, nextOpenAt - Date.now()));
+      const waitMs = Math.min(left, Math.max(0, nextOpenAt - now()));
       if (door.woken !== undefined) {
         const timeout = new AbortController();
         const waitSignal = AbortSignal.any([ended, timeout.signal]);
         await Promise.race([
           door.woken(),
           aborted(ended),
-          sleep(waitMs, undefined, { signal: waitSignal, ref: false }).catch(() => undefined),
+          wait(waitMs, waitSignal).catch(() => undefined),
         ]);
         timeout.abort();
       } else {
-        await sleep(waitMs, undefined, { signal: ended, ref: false }).catch(() => undefined);
+        await wait(waitMs, ended).catch(() => undefined);
       }
     }
   }
@@ -258,7 +266,7 @@ export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: Attac
       await drained;
       return await t.done;
     })();
-    const end = await Promise.race([over, sleep(timing.hangUpMs, null, { ref: false })]);
+    const end = await Promise.race([over, wait(timing.hangUpMs).then(() => null)]);
     if (end !== null) return end;
     t.abort();
     await drained;

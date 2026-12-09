@@ -111,7 +111,8 @@ const gzip = promisify(gzipCallback);
 const gunzip = promisify(gunzipCallback);
 export const bundleNotHeld = (person: Person, id: BundleId) => new Refusal("conflict", `${person} holds no bundle ${id}, so the setup was not stored. Run nexus setup sync again`);
 
-export function setupStore(dir: string): SetupStore {
+export function setupStore(dir: string, options: { gzip?: (data: string) => Promise<Buffer> } = {}): SetupStore {
+  const compress = options.gzip ?? gzip;
   const bundlesOf = (person: Person) => join(dir, `${encodeURIComponent(person)}.bundles`);
   const archiveOf = (person: Person, id: BundleId) => join(bundlesOf(person), bundleFileName(id));
   const locks = keyedReadWriteLock<Person>();
@@ -161,7 +162,7 @@ export function setupStore(dir: string): SetupStore {
       // sync dropping the archive is never seen halfway, which would answer for an archive about to go.
       const known = await locks.read(person, () => archive(person, id));
       if (known !== null) return { bytes: known.length };
-      const gz = await gzip(JSON.stringify(canonicalBundle(bundle)));
+      const gz = await compress(JSON.stringify(canonicalBundle(bundle)));
       return locks.write(person, async () => {
         const held = await archive(person, id);
         if (held !== null) return { bytes: held.length };
