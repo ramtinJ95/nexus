@@ -1,23 +1,9 @@
-import { execFile } from "node:child_process";
 import { mkdir, readlink, rename, symlink, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import type { Command } from "../foundation/exec.ts";
 import { readJson, saveJson } from "../node-base/json-file.ts";
-import { deployJournal, roleLinks, rootPath } from "../node-base/node-layout.ts";
+import { deployJournal, roleLinks } from "../node-base/node-layout.ts";
 import { defaultReleaseBranch, fullCommit, releaseBranchPattern, type Role } from "../protocol/deploy.ts";
-
-const exec = promisify(execFile);
-
-/** No inherited credentials, git configuration or npm configuration crosses the process boundary. */
-export async function command(program: string, args: readonly string[], cwd: string, timeoutMs = 300_000): Promise<string> {
-  const { stdout } = await exec(program, [...args], {
-    cwd, timeout: timeoutMs, maxBuffer: 1024 * 1024,
-    env: { PATH: rootPath, HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
-  });
-  return stdout.trim();
-}
-
-export type Command = typeof command;
 
 /** The caller supplies a private, root-owned directory, never a person's checkout. */
 export async function checkoutMerged(directory: string, commit: string, run: Command, remote: string, branch = defaultReleaseBranch): Promise<void> {

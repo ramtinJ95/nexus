@@ -13,12 +13,12 @@ take_deployer_lock
 install -d -o root -g root -m 0700 "$prefix/deployer/roles"
 # Only a manual install refreshes the recovery implementation and supervisor.
 bootstrap=$prefix/deployer/bootstrap
-install -d -o root -g root -m 0700 "$bootstrap/src/deploy" "$bootstrap/src/node-base" "$bootstrap/src/protocol"
+install -d -o root -g root -m 0700 "$bootstrap/src/deploy" "$bootstrap/src/node-base" "$bootstrap/src/protocol" "$bootstrap/src/foundation"
 rm -f "$bootstrap"/src/deploy/*.test.ts "$bootstrap"/src/node-base/*.test.ts
 # The worker's runtime sources: src/deploy and src/node-base whole, and the deploy protocol it shares with the control
 # plane. src/contracts.test.ts checks that the worker loads nothing else.
 cd "$repo"
-for source in src/deploy/*.ts src/node-base/*.ts src/protocol/deploy.ts; do
+for source in src/deploy/*.ts src/node-base/*.ts src/protocol/deploy.ts src/foundation/exec.ts; do
   [[ "$source" = *.test.ts ]] || install -o root -g root -m 0600 "$source" "$bootstrap/$source"
 done
 printf '{"type":"module"}\n' > "$bootstrap/package.json"

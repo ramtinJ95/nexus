@@ -6,8 +6,9 @@
  */
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { rootPath } from "../foundation/exec.ts";
 import { fullCommit, releaseName } from "../protocol/deploy.ts";
-export { releaseName };
+export { releaseName, rootPath };
 
 export const prefix = "/opt/nexus";
 export const etc = "/etc/nexus";
@@ -32,8 +33,6 @@ export const configFiles = {
 
 /** The units' PATH, which must hold Node 26. */
 export const servicePath = "/usr/local/bin:/usr/bin";
-/** What a root child process of the installers and the deployer searches. */
-export const rootPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /** Every unit file in deploy/, by role. */
 export const unitNames = {

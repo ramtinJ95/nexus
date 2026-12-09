@@ -1,4 +1,21 @@
 import { execFile, type ExecFileOptions } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+/** What a root child process of the installers and the deployer searches. */
+export const rootPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/** No inherited credentials, git configuration or npm configuration crosses the process boundary. */
+export async function command(program: string, args: readonly string[], cwd: string, timeoutMs = 300_000): Promise<string> {
+  const { stdout } = await execFileAsync(program, [...args], {
+    cwd, timeout: timeoutMs, maxBuffer: 1024 * 1024,
+    env: { PATH: rootPath, HOME: "/nonexistent", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
+  });
+  return stdout.trim();
+}
+
+export type Command = typeof command;
 
 export interface Exit {
   /** Null when `options.timeout` killed the program. */
