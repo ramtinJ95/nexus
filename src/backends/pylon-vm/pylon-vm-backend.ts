@@ -652,7 +652,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       }
     },
 
-    async ensurePaused(pylonId, checkpoint, signal, retry = false, pause?: PauseSessions) {
+    async ensurePaused(pylonId, checkpoint, signal, retry, pause: PauseSessions) {
       const name = instanceName(pylonId);
       const forPause = async (): Promise<Pick<Inspection, "status"> | null> => {
         if (!retry) return settledInstance(pylonId, signal);
@@ -684,7 +684,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         // and so does a guest whose sessions never came back, which the core would record as none.
         const sessionSignal = retry ? AbortSignal.any([signal, retrySessions()]) : undefined;
         const sessionRun: Sandbox = sessionSignal === undefined ? sandbox : (action) => sandbox(action, sessionSignal);
-        const sessions = instance.status.state === "running" && pause !== undefined
+        const sessions = instance.status.state === "running"
           ? await pause.record(guestOf(pylonId, sessionRun), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, sidecar)) : sidecar.sessions;
         await writeSidecar(pylonId, { ...sidecar, pausing: checkpoint, ...keptSessions(sessions) });
         switch (instance.status.state) {

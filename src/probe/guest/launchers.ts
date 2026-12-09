@@ -5,12 +5,11 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Guest } from "../../backends/backend.ts";
-import { agyLogin, agyLoginScript, codexModel, harnesses, harnessIds, hookSessionId, isHarness, type HarnessDefinitions, type HarnessId, type HarnessSession, type SessionHarness } from "../../protocol/harnesses.ts";
+import { harnesses, harnessIds, hookSessionId, isHarness, type HarnessDefinitions, type HarnessId, type HarnessSession, type SessionHarness } from "../../protocol/harnesses.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
 import { callTimeoutMs, onClaudeTranscript } from "../../guest-contract.ts";
 import { checkoutDir, claudeManagedSettings, claudeProjects, piSessions, pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
 import { quickExec } from "./core.ts";
-export { agyLogin, agyLoginScript, codexModel };
 
 /** The behaviour of a harness whose sessions start in a terminal. */
 interface Slots {
@@ -24,8 +23,6 @@ interface Slots {
   hooks?(receipt?: string): readonly string[];
   /** Runs before a start. It is idempotent, so one run serves every start after it. */
   seed?(guest: Guest): Promise<void>;
-  /** A shell command that runs as user on every boot of a pylon granted one of its kind's sign-in grants, after the dotfiles pull. */
-  login?: string;
 }
 
 export type Launcher = HarnessSession & Slots;
@@ -61,16 +58,14 @@ const slots = {
   pi: {
     resume: async (_guest, sessionFile) => ({ args: ["--session", sessionFile], hasHistory: true }),
     fresh: () => ["--session", `${piSessions}/nexus-${randomUUID()}.jsonl`],
-    login: harnesses.pi.signIn.loginCommand,
   },
   // Codex names a session only as it takes its first prompt, through the SessionStart hook its login writes, so an
   // unprompted session comes back fresh.
   codex: {
     resume: async (_guest, id) => ({ args: ["resume", id], hasHistory: true }),
     fresh: () => [],
-    login: harnesses.codex.signIn.loginCommand,
   },
-  antigravity: { resume: async () => ({ args: [], hasHistory: false }), fresh: () => [], login: harnesses.antigravity.signIn.loginCommand },
+  antigravity: { resume: async () => ({ args: [], hasHistory: false }), fresh: () => [] },
   shell: null,
 } satisfies { [H in SessionHarness]: SlotsOf<H> };
 
