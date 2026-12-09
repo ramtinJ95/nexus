@@ -117,7 +117,7 @@ export type TestApiOptions = Partial<ApiListenOptions> & Omit<Partial<ApiAuthOpt
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
   const { deployment, roles, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, db = join(dir, `${randomUUID()}.db`), guide, harnesses, ...apiOptions } = options;
-  const registry = openRegistry(db, clock, undefined, controlRoles);
+  const registry = openRegistry(db, clock, undefined, controlRoles, harnesses);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });

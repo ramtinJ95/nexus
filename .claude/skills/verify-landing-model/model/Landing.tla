@@ -95,7 +95,7 @@ Approve(r) ==
   /\ To(r, "merging") /\ Drop(r)
   /\ UNCHANGED <<round, requested, previous, merged, prVars, relVars, unitVars, deploysLeft>>
 
-\* review.ts `merge` lines 769-773: without the turn, the step only records why it waits.
+\* review-merge.ts `merge`: without the turn, the step only records why it waits.
 Wait(r) ==
   /\ phase[r] = "merging" /\ ~auth[r] /\ Ahead(r)
   /\ waiting' = [waiting EXCEPT ![r] = TRUE]
@@ -104,7 +104,7 @@ Wait(r) ==
 \* A merging step gets past the turn check when it holds the turn or nothing is ahead of it.
 PastTurn(r) == phase[r] = "merging" /\ (auth[r] \/ ~Ahead(r))
 
-\* review.ts `merge` line 796: the pull request merged at a head no round approved.
+\* review-merge.ts `merge`: the pull request merged at a head no round approved.
 MergedAtOtherHead(r) ==
   /\ PastTurn(r) /\ prMergedHead[r] \notin {0, round[r]}
   /\ To(r, "person") /\ Drop(r) /\ Forget(r)
@@ -121,27 +121,27 @@ MergedEffects(r, target) ==
        ELSE /\ To(r, "landed")
             /\ UNCHANGED <<previous, requested>>
 
-\* review.ts `merge` lines 795-805 with `authorized` at the head: after a crash, a merge at the authorized head is the review's own.
+\* review-merge.ts `merge` with `authorized` at the head: after a crash, a merge at the authorized head is the review's own.
 OwnMergeSeen(r) ==
   /\ phase[r] = "merging" /\ auth[r] /\ prMergedHead[r] = round[r]
   /\ MergedEffects(r, previous[r])
   /\ UNCHANGED <<round, prVars, relVars, unitVars, deploysLeft>>
 
-\* review.ts `merge` lines 800-804: someone else merged the approved head, and the policy would have let the review merge it.
+\* review-merge.ts `merge`: someone else merged the approved head, and the policy would have let the review merge it.
 \* landing.ts `rollbackTarget` is read in the tick in which `ahead` found the desired release healthy.
 OthersMergeSeen(r) ==
   /\ phase[r] = "merging" /\ ~auth[r] /\ ~Ahead(r) /\ prMergedHead[r] = round[r]
   /\ MergedEffects(r, desired)
   /\ UNCHANGED <<round, prVars, relVars, unitVars, deploysLeft>>
 
-\* review.ts `merge` lines 808-809 and `newHead`: a head pushed after the approval gets a round of its own.
+\* review-merge.ts `merge` and `newHead`: a head pushed after the approval gets a round of its own.
 NewRound(r) ==
   /\ PastTurn(r) /\ prOpen[r] /\ prHead[r] # round[r]
   /\ To(r, "review") /\ Drop(r) /\ Forget(r)
   /\ round' = [round EXCEPT ![r] = prHead[r]]
   /\ UNCHANGED <<requested, merged, prVars, relVars, unitVars, deploysLeft>>
 
-\* review.ts `merge` lines 802, 826, 828, 847: a hold the waiver does not cover, or GitHub's refusal, goes to the person.
+\* review-merge.ts `merge`: a hold the waiver does not cover, or GitHub's refusal, goes to the person.
 Held(r) ==
   /\ PastTurn(r)
   /\ \/ prOpen[r] /\ prHead[r] = round[r]
@@ -149,19 +149,19 @@ Held(r) ==
   /\ To(r, "person") /\ Drop(r) /\ Forget(r)
   /\ UNCHANGED <<round, requested, merged, prVars, relVars, unitVars, deploysLeft>>
 
-\* review.ts `merge` lines 833-837: the base moved since the head's check, so nothing stays authorized.
+\* review-merge.ts `merge`: the base moved since the head's check, so nothing stays authorized.
 BaseMoved(r) ==
   /\ phase[r] = "merging" /\ auth[r] /\ prOpen[r] /\ prHead[r] = round[r]
   /\ auth' = [auth EXCEPT ![r] = FALSE] /\ Forget(r)
   /\ UNCHANGED <<phase, waiting, round, requested, merged, prVars, relVars, unitVars, deploysLeft>>
 
-\* review.ts `merge`, before the merge call: a release requested since the turn was taken has not run yet, so the turn goes back.
+\* review-merge.ts `merge`, before the merge call: a release requested since the turn was taken has not run yet, so the turn goes back.
 GiveTurnBack(r) ==
   /\ phase[r] = "merging" /\ auth[r] /\ prOpen[r] /\ prHead[r] = round[r] /\ TurnLost(r)
   /\ auth' = [auth EXCEPT ![r] = FALSE] /\ Forget(r)
   /\ UNCHANGED <<phase, waiting, round, requested, merged, prVars, relVars, unitVars, deploysLeft>>
 
-\* review.ts `merge`: the review takes the turn, saved before the merge call with the release the turn was taken at.
+\* review-merge.ts `merge`: the review takes the turn, saved before the merge call with the release the turn was taken at.
 \* landing.ts `rollbackTarget` is read in the tick in which `ahead` found that release healthy.
 Authorize(r) ==
   /\ phase[r] = "merging" /\ ~auth[r] /\ ~Ahead(r) /\ prOpen[r] /\ prHead[r] = round[r]
@@ -170,7 +170,7 @@ Authorize(r) ==
   /\ previous' = [previous EXCEPT ![r] = IF Deploys(r) THEN desired ELSE None]
   /\ UNCHANGED <<phase, round, requested, merged, prVars, relVars, unitVars, deploysLeft>>
 
-\* review.ts `merge`, the merge call and after: GitHub merges the authorized head, which it compares with the pull request's own.
+\* review-merge.ts `merge`, the merge call and after: GitHub merges the authorized head, which it compares with the pull request's own.
 \* The step does not need `~TurnLost(r)`: the code checks `turnLost` and then waits for GitHub, and a release may be requested meanwhile.
 Merge(r) ==
   /\ phase[r] = "merging" /\ auth[r] /\ prOpen[r] /\ prHead[r] = round[r]
@@ -232,7 +232,7 @@ RollbackFails(r) ==
   /\ To(r, "person")
   /\ UNCHANGED <<auth, waiting, round, requested, previous, merged, prVars, relVars, unitVars, deploysLeft>>
 
-\* review.ts `pushedAfter`: a head pushed while the review waits on the person, unmerged, gets a round.
+\* review-merge.ts `pushedAfter`: a head pushed while the review waits on the person, unmerged, gets a round.
 HeldNewHead(r) ==
   /\ phase[r] = "person" /\ ~merged[r] /\ prOpen[r] /\ prHead[r] # round[r]
   /\ To(r, "review")
@@ -254,7 +254,7 @@ OutsideMerge(r) ==
   /\ prMergedHead' = [prMergedHead EXCEPT ![r] = prHead[r]]
   /\ UNCHANGED <<reviewVars, prHead, relVars, unitVars, deploysLeft>>
 
-\* review.ts `landableAt` and `pressWith`: the person presses Land on a held review that never merged, and its checks run again.
+\* review-holds.ts `landableAt` and `pressWith`: the person presses Land on a held review that never merged, and its checks run again.
 PersonLand(r) ==
   /\ phase[r] = "person" /\ ~merged[r] /\ prOpen[r] /\ prHead[r] = round[r]
   /\ To(r, "review")

@@ -478,7 +478,7 @@ export const edges: Edge[] = [
     to: "threads",
     label: "reviewer and check threads",
     transport: "in-process",
-    code: { path: "src/control/review.ts", symbol: "reviewerFor" }
+    code: { path: "src/control/review-seats.ts", symbol: "reviewerFor" }
   },
   {
     from: "review-loop",

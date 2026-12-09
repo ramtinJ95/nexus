@@ -1703,7 +1703,7 @@ thread, and whose review, if it has one, is not `needs-person`, which is the per
 A builder whose review has not finished gets no resume for a model error: the review
 loop sends its request again, or its next message, which resumes it too. Each turn that
 died gets one message, `[Nexus resume — automated, not a message from the person] Your
-turn stopped before it finished: its Claude session ended, or its model's API failed.
+turn stopped before it finished: its worker session ended, or its model's API failed.
 Continue where you stopped.`, typed into the session as the person's message would be,
 which starts Claude again in a session that ended and wakes a paused pylon. It goes 1,
 10 and 30 minutes after each death in a row, under the request ID

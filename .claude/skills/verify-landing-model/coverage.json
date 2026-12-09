@@ -2,6 +2,8 @@
   "syncCommit": "92146ab2a7fe8568e83bff448b03e9757f28e268",
   "covers": {
     "src/control/review.ts": "4c6c7e064154e0fa5732dffae2c649c723beb6acbaf2a7abc2100efe25a13707",
+    "src/control/review-holds.ts": "",
+    "src/control/review-merge.ts": "",
     "src/control/landing.ts": "fbc0ccc0cbdf22925538c0e230dd38e9d281716b694db12199d160c9b700b9f4",
     "src/control/review-model.ts": "6d454fbd609fdddf335e0ad66405a86bb7d25464714005ae257c460b0517bae9",
     "src/control/release-store.ts": "e98714acc4aca87e436b140bf05e5c86afe9b2d26b2a2186589ff0661dc2dbb0",
