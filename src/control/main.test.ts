@@ -57,12 +57,14 @@ test("a config's roles seat the install's reviewers, and a seat the review loop 
   assert.throws(() => parseConfig(JSON.stringify({ ...shared, roles: { secondReviewer: { agent: "claude-code" } } })), /a shared install runs one reviewer/);
 });
 
-test("a shared install's config refuses a reviewer seat other than a Claude worker", () => {
+test("a shared install's config accepts any worker reviewer seat and refuses nexus or other-family", () => {
   const { callers: _, deployers: __, ...shared } = { ...JSON.parse(example), people: { "alice@example.com": "admin" } };
-  const roles = { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" } };
-  assert.deepEqual(parseConfig(JSON.stringify({ ...shared, roles })).roles, roles);
+  for (const reviewer of [{ agent: "claude-code", model: "claude-sonnet-5-5" }, { agent: "pi", model: "openai/gpt-6.1-sol" }] as const) {
+    const roles = { reviewer };
+    assert.deepEqual(parseConfig(JSON.stringify({ ...shared, roles })).roles, roles);
+  }
   for (const reviewer of [{ agent: "nexus" }, { rule: "other-family" }]) {
-    assert.throws(() => parseConfig(JSON.stringify({ ...shared, roles: { reviewer } })), /a shared install's Nexus agent runs no person's work, so roles.reviewer must be a claude-code seat/, JSON.stringify(reviewer));
+    assert.throws(() => parseConfig(JSON.stringify({ ...shared, roles: { reviewer } })), /a shared install's Nexus agent runs no person's work, so roles.reviewer must be a worker seat/, JSON.stringify(reviewer));
   }
 });
 

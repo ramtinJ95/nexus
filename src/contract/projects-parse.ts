@@ -11,7 +11,7 @@ import { efforts, reservedAgentNames, type RolesLayer } from "../protocol/roles.
 
 /** What `nexus project add` and the dashboard's new-project dialog give a project unless told otherwise. */
 export const defaultProjectResources: Readonly<PylonResources> = { cpus: 2, memoryGiB: 3, diskGiB: 10 };
-/** The longest rules a project takes, so a brief with them still fits a Claude prompt. */
+/** The longest rules a project takes, so a brief with them still fits a worker prompt. */
 export const standingRulesLimit = 8_192;
 
 /** A repo or dotfiles URL as Nexus accepts it, so withHttpsHosts can read the host of any HTTPS one. */
@@ -42,7 +42,7 @@ export const rolesLayerSchema = z.strictObject({
 /** Why a shared install cannot run `roles`, or null: its Nexus agent runs no person's work, and its review runs one reviewer. */
 export function sharedSeatsWhy(roles: RolesLayer | undefined): string | null {
   if (roles?.secondReviewer != null) return "a shared install runs one reviewer, so roles.secondReviewer must be null or absent";
-  if (roles?.reviewer !== undefined && !("agent" in roles.reviewer && roles.reviewer.agent === "claude-code")) return "a shared install's Nexus agent runs no person's work, so roles.reviewer must be a claude-code seat or absent";
+  if (roles?.reviewer !== undefined && !("agent" in roles.reviewer && roles.reviewer.agent !== "nexus")) return "a shared install's Nexus agent runs no person's work, so roles.reviewer must be a worker seat or absent";
   return null;
 }
 export const projectSchema = z.strictObject({
@@ -64,7 +64,7 @@ export const projectSchema = z.strictObject({
     .refine((paths) => new Set(paths).size === paths.length, "a template input is listed twice").optional(),
   roles: rolesLayerSchema.optional(),
 });
-const rulesText = z.string().trim().min(1).max(standingRulesLimit).refine((text) => !text.includes("\0"), "standing rules cannot hold a NUL character, which no Claude prompt can");
+const rulesText = z.string().trim().min(1).max(standingRulesLimit).refine((text) => !text.includes("\0"), "standing rules cannot hold a NUL character, which no worker prompt can");
 /** A caller gives standing rules as their text, and Nexus counts their revisions. */
 export const projectAddSchema = projectSchema.omit({ roles: true }).extend({
   defaultBranch: projectSchema.shape.defaultBranch.default("main"),
