@@ -104,11 +104,12 @@ test("a start or item keeps agent default with its message for the builder seat,
   assert.throws(() => startSchema.parse({ project: "p", agent: "default", message: "fix it", planning: true }), /agent starts that agent's worker, and planning a Nexus agent thread/);
 });
 
-test("worker prompt errors and shared reviewer seat checks generalize beyond Claude Code while keeping secondReviewer Claude-only", () => {
+test("worker prompt errors generalize beyond Claude Code while shared reviewer seats stay Claude-only", () => {
   assert.throws(() => startSchema.parse({ project: "p", agent: "codex", message: "fix\0it" }), /a worker prompt cannot hold a NUL character/);
   assert.throws(() => projectAddSchema.parse({ id: "p", repoUrl: null, standingRules: "bad\0rule" }), /which no worker prompt can/);
-  assert.equal(sharedSeatsWhy({ reviewer: { agent: "codex" } }), null);
-  assert.match(sharedSeatsWhy({ reviewer: { agent: "nexus" } }) ?? "", /must be a worker seat or absent/);
-  assert.match(sharedSeatsWhy({ reviewer: { rule: "other-family" } }) ?? "", /must be a worker seat or absent/);
+  assert.equal(sharedSeatsWhy({ reviewer: { agent: "claude-code" } }), null);
+  assert.match(sharedSeatsWhy({ reviewer: { agent: "codex" } }) ?? "", /must be a claude-code seat or absent/);
+  assert.match(sharedSeatsWhy({ reviewer: { agent: "nexus" } }) ?? "", /must be a claude-code seat or absent/);
+  assert.match(sharedSeatsWhy({ reviewer: { rule: "other-family" } }) ?? "", /must be a claude-code seat or absent/);
   assert.match(sharedSeatsWhy({ secondReviewer: { agent: "claude-code" } }) ?? "", /secondReviewer must be null or absent/);
 });
