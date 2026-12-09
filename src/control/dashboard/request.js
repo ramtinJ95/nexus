@@ -41,11 +41,11 @@ export const request = requestOver(api);
 
 /**
  * Why the server refuses `url`, read from a plain GET of it, since a refused EventSource or WebSocket cannot read the
- * reply. Null when the server would take it now, as a stream answers 200 and the attach route 426.
+ * reply. Null when the server would take it now, as a stream answers 200 and the attach route `upgrade-required`.
  */
 export async function refusalAt(url, { fetch, AbortSignal } = globalThis) {
   const res = await fetch(url, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(apiIdleMs) });
-  if (res.ok || res.status === 426) {
+  if (res.ok) {
     await res.body?.cancel();
     return null;
   }
@@ -53,5 +53,5 @@ export async function refusalAt(url, { fetch, AbortSignal } = globalThis) {
   try {
     reply = JSON.parse(await res.text());
   } catch {}
-  return reply?.error ?? `the control plane answered ${res.status}`;
+  return reply?.code === "upgrade-required" ? null : reply?.error ?? `the control plane answered ${res.status}`;
 }

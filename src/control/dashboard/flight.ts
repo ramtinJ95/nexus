@@ -3,7 +3,7 @@
  * every item, queued thread and thread at it, and the preview of the one the person picked, which the page renders
  * from `?peek=` so a poll keeps it fresh and a link opens it without a script.
  */
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import type { QueuedThread } from "../../contract/threads.ts";
 import { pageUrls, peekHref } from "./contract.ts";
 import type { Project, PipelineItem } from "../../contract/projects.ts";

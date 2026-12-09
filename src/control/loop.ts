@@ -33,14 +33,15 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { pylonLive, seatOf } from "./live.ts";
 import { gitIdentityOf } from "./project.ts";
 import { observedIn } from "./node-store.ts";
-import { freeHeldRoom } from "./placement.ts";
+import { freeHeldRoom, probeSupports } from "./placement.ts";
 import { elsewhere, wakeShort } from "./fair-share.ts";
 import type { HeldFor } from "./placement-model.ts";
 import type { InstallPolicy } from "./install-policy.ts";
 import { claudeLaunch } from "./claude-launch.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import type { Registry } from "./registry.ts";
-import type { PortRange, StoredPylon, Thread } from "./thread-store.ts";
+import type { PortRange, StoredPylon } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { tickTemplateBuild } from "./template-builds.ts";
 
 type LoopRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "projects" | "placement" | "usage" | "now">;
@@ -274,7 +275,7 @@ export function startLoop(options: LoopOptions): Loop {
           // An ACP worker's first launch is the send that starts its bridge, which its launch step makes once the pylon runs.
           const driver = threadWorkerDriver(registry, current, worker.harness);
           if (!driver.supportsInitialSession) return undefined;
-          if (worker.prompt.length > inlinePromptChars && observation(node)?.longPrompts !== true) return undefined;
+          if (worker.prompt.length > inlinePromptChars && !probeSupports.longPrompts(observation(node))) return undefined;
           // A handoff's launch continues the transcript its seed wrote, which a spawn's own launch does not say, so it
           // goes as the open-session that follows.
           if (worker.handoff !== undefined) return undefined;

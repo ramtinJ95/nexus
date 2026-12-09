@@ -18,6 +18,8 @@ import type { StartRequest } from "./start-request.ts";
 import type { NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
 import { maxPromptChars } from "../protocol/commands.ts";
+import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
+import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import { operatorModels as models } from "../test-support/api-kit.ts";
 
 const node = "rj-firebat" as NodeName;
@@ -29,8 +31,8 @@ const image = testImage({ id: "img-000000000000", sha256: "0".repeat(64) });
 const dotfiles = { repo: "https://example.com/dotfiles.git", ref: "main" };
 const laptop = "nLAPTOP";
 
-function fixture(t: import("node:test").TestContext, path = ":memory:") {
-  const registry = openRegistry(path);
+function fixture(t: import("node:test").TestContext, path = ":memory:", harnesses?: HarnessDefinitions) {
+  const registry = openRegistry(path, undefined, undefined, undefined, harnesses);
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
   if (registry.projects.project(project.id) === undefined) {
@@ -449,4 +451,17 @@ test("a queued non-Claude worker with no model keeps no model, while a Claude wo
   assert.deepEqual([agyExplicitView.worker, agyExplicitView.harness, agyExplicitView.model], ["worker", "antigravity", "gemini-3"]);
   const claudeView = queuedView(f.registry, claude);
   assert.deepEqual([claudeView.worker, claudeView.harness, claudeView.model], ["worker", "claude-code", "claude-opus-5-5"]);
+});
+
+test("a queued start refusal for a worker defined only in control.json names it by its label", async (t) => {
+  const custom = harnessDefinitionsSchema.parse({
+    "custom-acp": { label: "Custom ACP", session: { command: "node" }, install: { kind: "none" }, worker: { driver: "acp", argv: ["node", "custom.mjs"] } },
+  });
+  const f = fixture(t, ":memory:", custom);
+  const q = f.queue();
+  const a = f.thread("th-a");
+  await assert.rejects(
+    () => q.add(f.request({ title: "Too long", agent: "custom-acp", claude: "x".repeat(maxPromptChars + 1) }), null, [a], { caller: laptop, owner: operator }),
+    (err: { kind?: string; code?: string | null; message: string }) => err.kind === "invalid" && err.code === "too-long" && err.message === `Custom ACP prompt exceeds ${maxPromptChars} characters`,
+  );
 });

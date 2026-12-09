@@ -25,7 +25,7 @@ import {
   answered, approves, blocks, descriptionDigest, ended, findingsOf, gateFailure, roundsSpent, seatsFor, seatsOf,
   verdictAt, verdictsFor, type Seat,
 } from "./review-model.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 
 /** How long a turn's end may run ahead of its transcript before a reply without the block counts as missing it. */
 const replyGraceMs = 60_000;

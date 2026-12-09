@@ -16,8 +16,8 @@ import { memoryShort, namedDiskShort, placeAuto, placeNear, probeSupports } from
 import type { Placement, Thread, ThreadSetup } from "../contract/threads.ts";
 import { pylonLive } from "./live.ts";
 import { deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
-import { layered, type Roles } from "../protocol/roles.ts";
-import { notWorker, withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
+import { layered } from "../protocol/roles.ts";
+import { isHarness, notWorker, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import { claudeTextProblem } from "../protocol/agent-kinds.ts";
 import { defaultAgent, promptProblem } from "../contract/threads-parse.ts";
 import type { Registry } from "./registry.ts";
@@ -30,7 +30,7 @@ import type { BundleDelivery, FrozenBundle, FrozenSetup, SetupStore } from "./se
 import type { PromptPrefixes } from "../contract/setup.ts";
 import { indefinite, resolveWorkerHarness, workerDriverFor } from "./worker-driver.ts";
 
-type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles" | "roles">;
+type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "now" | "projects" | "placement" | "bundles" | "roles" | "harnesses">;
 
 /** A start's request ID with a hash of what it asks for, so a repeat of the ID with another body is told apart. */
 export const startKey = (requestId: string, fields: unknown): StartKey => ({ requestId, body: createHash("sha256").update(JSON.stringify(fields)).digest("hex") });
@@ -102,16 +102,16 @@ function handedOff({ handoff, branch, claude }: StartRequest) {
  * or the prompt already starts with it. A handoff's prompt is the note that the session moved and then the person's
  * message, with no prefix, since it continues a conversation rather than starting one.
  */
-export function claudePromptOf({ request, role }: Pick<Start, "request" | "role">, prefix: string | null): string | undefined {
+export function claudePromptOf({ request, role }: Pick<Start, "request" | "role">, prefix: string | null, known: HarnessDefinitions): string | undefined {
   const moved = handedOff(request);
-  if (moved?.handoff.conversation !== undefined) return handoffPrompt(moved.handoff, moved.branch, moved.message);
+  if (moved?.handoff.conversation !== undefined) return handoffPrompt(moved.handoff, moved.branch, moved.message, known);
   if (request.claude === undefined || prefix === null || role === "reviewer") return request.claude;
   const escaped = RegExp.escape(prefix);
   return new RegExp(`^${escaped}(?:\\s|$)`).test(request.claude) ? request.claude : `${prefix} ${request.claude}`;
 }
 
 /** Checks that a worker's first prompt fits, with its optional prefix and the project's standing rules. */
-function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "role">, claudePrompt: string | undefined, prefix: string | null, rules: ReturnType<typeof standingRulesFor>, harnesses?: HarnessDefinitions) {
+function checkClaudePrompt(project: Project, start: Pick<Start, "request" | "role">, claudePrompt: string | undefined, prefix: string | null, rules: ReturnType<typeof standingRulesFor>, harnesses: HarnessDefinitions) {
   if (claudePrompt === undefined) return;
   const driver = workerDriverFor(start.request.agent, harnesses);
   // A reviewer's first request carries the pull request's description and the builder's brief, which Nexus does not
@@ -161,27 +161,28 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
  * model is denied. With `nexusAgentOff`, why the Nexus agent is off, a thread with a conversation must run a pylon agent
  * too, and a solo install's project must not grant the chatgpt login, whose token the pylon would wait for.
  */
-export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, policy: InstallPolicy, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string, harnesses?: HarnessDefinitions): Project {
+export function checkStart(registry: Pick<Registry, "nodes" | "projects" | "harnesses">, start: Pick<Start, "request" | "role">, policy: InstallPolicy, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string): Project {
   const { request } = start;
+  const known = registry.harnesses;
   if (request.claude === undefined && hasConversation(start.role)) {
-    if (policy.harnessJudgmentsOnly) throw pylonAgentsOnly(harnessStarts[start.role], policy, withBuiltIns(harnesses));
+    if (policy.harnessJudgmentsOnly) throw pylonAgentsOnly(harnessStarts[start.role], policy, known);
     if (nexusAgentOff !== undefined) throw new Refusal("conflict", `${harnessStarts[start.role]}. ${nexusAgentOff}`, "no-login");
   }
-  const driver = workerDriverFor(request.agent, harnesses);
+  const driver = workerDriverFor(request.agent, known);
   const model = request.claude === undefined || !driver.enforcesManagedModels ? undefined : driver.modelFor(request.model) ?? undefined;
   const denied = model === undefined || models === undefined ? undefined : deniedEntry(models.deniedModels, model);
   if (denied !== undefined) {
     const instead = request.model === undefined || driver.defaultModel === null || deniedEntry(models!.deniedModels, driver.defaultModel) !== undefined ? "Name a model it does not deny" : `Name another model, or leave out the model for ${driver.defaultModel}`;
     throw new Refusal("invalid", `model ${model} is denied by ${denied} in the deniedModels of ${models!.file}, so ${driver.displayName} in a pylon would run another model in its place. ${instead}`);
   }
-  const claudePrompt = claudePromptOf(start, prefix);
+  const claudePrompt = claudePromptOf(start, prefix, known);
   const project = registry.projects.project(request.project as ProjectId);
   if (project === undefined) throw new Refusal("missing", `no project ${request.project}`);
   if (project.removed !== undefined) throw new Refusal("conflict", `project ${project.id} is removed; its history is read-only`);
   if (!policy.personScopedLogins && nexusAgentOff !== undefined && project.logins.includes("chatgpt")) {
     throw new Refusal("conflict", `Project ${project.id} grants its pylons the chatgpt login, the control plane's ChatGPT token, so its pylons cannot boot. ${nexusAgentOff}`, "no-login");
   }
-  checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start), harnesses);
+  checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start), known);
   if (request.node !== undefined && request.node !== "auto" && registry.nodes.node(request.node as NodeName) === undefined) throw new Refusal("invalid", `no node ${request.node}`);
   if (!hasRemote(project) && request.handoff !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, which has no remote for a handoff's pylon to clone, so it takes no handoff yet`);
   if (!hasRemote(project) && request.commit !== undefined) throw new Refusal("invalid", `project ${project.id} is a scratch project, so it has no commit to check out`);
@@ -216,8 +217,11 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
  * `people`. A solo install boots with the project's grants, the node's values and the configured git identity, while
  * reading the operator's synced setup from `setups` and putting its bundle through `bundles`.
  */
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; policy: InstallPolicy; roles?: Roles | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; harnesses?: BootInputs["harnesses"]; nexusAgentOff?: string | undefined }) {
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake, policy, roles = policy.defaultRoles, models, owners, setups, bundles = owners, githubApp = false, guide, harnesses, nexusAgentOff } = options;
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; policy: InstallPolicy; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; nexusAgentOff?: string | undefined }) {
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, policy, models, owners, setups, bundles = owners, githubApp = false, guide, nexusAgentOff } = options;
+  const known = registry.harnesses;
+  const addedHarnesses = Object.fromEntries(Object.entries(known).filter(([id]) => !isHarness(id)));
+  const bootHarnesses = Object.keys(addedHarnesses).length === 0 ? {} : { harnesses: addedHarnesses };
   if (policy.personScopedLogins && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
   const auth = templateAuth(policy.defaultBranchTemplatesOnly, githubApp);
 
@@ -319,22 +323,22 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
   return async function startThread(start: Start): Promise<Thread> {
     const { request, caller, owner, role, queued, key } = start;
     // A builder runs at its seat's effort only when its driver supports effort and the table seats that harness as the builder.
-    const driver = workerDriverFor(request.agent, harnesses);
-    const seat = layered(roles, [registry.roles, registry.projects.project(request.project as ProjectId)?.roles]).builder;
+    const driver = workerDriverFor(request.agent, known);
+    const seat = builderSeat(registry, policy, request.project);
     const effort = start.effort ?? (role === "builder" && request.claude !== undefined && driver.supportsEffort && seat.agent === driver.harness ? seat.effort : undefined);
-    checkAgent(request.agent, withBuiltIns(harnesses), policy);
-    checkHandoff(request, withBuiltIns(harnesses));
-    checkStart(registry, start, policy, models, null, nexusAgentOff, harnesses);
+    checkAgent(request.agent, known, policy);
+    checkHandoff(request, known);
+    checkStart(registry, start, policy, models, null, nexusAgentOff);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
     const ownerLogins = policy.personScopedLogins ? await owners!.forStart(owner) : null;
     const ownerSetup = ownerLogins?.setup ?? (setups === undefined ? null : await setups.frozen(owner));
     const prefix = prefixFor(ownerSetup?.promptPrefix, request);
     // Re-check synchronously after reading logins/setup so a project removal or edit during the await is observed before
     // placing the pylon and reserving the project.
-    const project = checkStart(registry, start, policy, models, prefix, nexusAgentOff, harnesses);
+    const project = checkStart(registry, start, policy, models, prefix, nexusAgentOff);
     // Decided once from the project as read now, so the thread records the rules its first message carries.
     const rules = standingRulesFor(project, start);
-    const prompt = claudePromptOf(start, prefix);
+    const prompt = claudePromptOf(start, prefix, known);
     const claudePrompt = prompt === undefined ? undefined : withStandingRules(prompt, rules);
     const named = request.node !== undefined && request.node !== "auto";
     const image = registry.images.currentImage();
@@ -344,7 +348,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     // The repository as a fresh boot makes it. setUp pins a template boot's commit, and the pylon's boot freezes either.
     const need = placementNeed(project, request, image, dotfiles, ownerLogins?.reach, bootOwnerSetup.ownerSetup);
     const { repo: freshRepo, network, resources } = need;
-    if (request.handoff !== undefined) checkSeedSignIn(request.handoff, project.id, withBuiltIns(harnesses), network.secrets);
+    if (request.handoff !== undefined) checkSeedSignIn(request.handoff, project.id, known, network.secrets);
     const id = queued ?? start.id ?? newThreadId();
     const pylonId = pylonIdOf(id);
     // On a shared install a start no node has room for now waits in its node's line, a review's beside its builder too.
@@ -421,7 +425,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
       const conversationId = request.claude === undefined && hasConversation(role) ? await harness.startThread({ threadId: id, pylonId }) : null;
       const now = registry.now();
       const { setup, firstBoot, repo } = setUp(project, read, freshRepo, image, branch, node, now);
-      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: ownerLogins?.identity ?? gitIdentityOf(project, gitIdentity), network, ...ownerLogins === null ? {} : { ownerHosts: ownerLogins.reach.hosts }, ...bootOwnerSetup, repo, dotfiles, ...harnesses === undefined ? {} : { harnesses } };
+      const boot: Omit<BootInputs, "source"> = { pylonId, image, resources, gitIdentity: ownerLogins?.identity ?? gitIdentityOf(project, gitIdentity), network, ...ownerLogins === null ? {} : { ownerHosts: ownerLogins.reach.hosts }, ...bootOwnerSetup, repo, dotfiles, ...bootHarnesses };
       const t: Thread = {
         id, title: request.title, project: project.id, pylonId, status: "active", conversationId: conversationId === null ? null : String(conversationId), startedBy: caller, owner, createdAt: now,
         // Starting a thread is human activity, so its pylon is wanted at once.
@@ -438,7 +442,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         live,
         liveHash: liveHashOf(live),
       });
-      const continued = request.handoff === undefined ? {} : { handoff: { ...request.handoff, session: handoffSession(request.handoff), seeded: null } };
+      const continued = request.handoff === undefined ? {} : { handoff: { ...request.handoff, session: handoffSession(request.handoff, known), seeded: null } };
       registry.threads.createThread({ ...t, ...rules === null ? {} : { standingRules: rules } }, pylon, { ...claudePrompt === undefined ? {} : { claude: { prompt: claudePrompt, model: request.model, harness: request.agent, ...continued } }, queued: queued !== undefined, key });
       saved = true;
       wake(node);

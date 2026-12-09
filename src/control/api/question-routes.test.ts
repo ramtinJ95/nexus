@@ -37,7 +37,7 @@ test("a person answers a question, a deployer question needs a deployer, and no 
   assert.equal((await detail()).attention, "decision", "the deployer question is still open");
   s.callAs(laptop);
   assert.deepEqual(await answer("qn-person", "Not now"), { status: 200, body: first }, "a retried answer gets the first one's record");
-  assert.deepEqual(await answer("qn-person", "Rebuild"), { status: 409, body: { error: `question qn-person was answered "Not now" by ${phone}`, code: null, retryable: false } });
+  assert.deepEqual(await answer("qn-person", "Rebuild"), { status: 409, body: { error: `question qn-person was answered "Not now" by ${phone}`, code: "question-closed", retryable: false } });
   assert.equal((await answer("qn-deployer", "Rebuild")).status, 200);
   const after = await detail();
   assert.notEqual(after.attention, "decision");
@@ -113,7 +113,7 @@ test("a person answers a Claude worker's AskUserQuestion with a choice per quest
 
   s.callAs(phone);
   assert.deepEqual(await s.answer({ choices }), { status: 200, body: first }, "a retried answer gets the first one's record");
-  assert.deepEqual(await s.answer({ choices: [{ picked: ["Coffee"] }, { picked: ["Sugar"] }] }), { status: 409, body: { error: `question ask-toolu_1 was answered "Drink: Tea; Extras: Milk, Oat cream" by ${laptop}`, code: null, retryable: false } });
+  assert.deepEqual(await s.answer({ choices: [{ picked: ["Coffee"] }, { picked: ["Sugar"] }] }), { status: 409, body: { error: `question ask-toolu_1 was answered "Drink: Tea; Extras: Milk, Oat cream" by ${laptop}`, code: "question-closed", retryable: false } });
   assert.equal(s.delivered().length, 1, "an answered ask is not handed to Claude again");
   s.registry.questions.askQuestion({ kind: "judgment", id: "qn-plain", thread: s.thread.id, text: "Go?", options: ["Yes", "No"], reserved: null, answerer: "person", askedAt: 1, failure: 0 });
   assert.deepEqual(await s.call("POST", "/v1/questions/qn-plain/answer", { choices }), { status: 400, body: { error: `question qn-plain is answered with {"option": "<one of its options>"}`, code: null, retryable: false } });
@@ -129,7 +129,7 @@ test("an answer to an AskUserQuestion nobody waits for any more withdraws it, an
   s.exec(0, "");
   assert.deepEqual(await s.answer({ choices }), { status: 409, body: { error: old, code: null, retryable: false } }, "a hook from before asks exits 0 for a kind it does not know");
   s.exec(21, "");
-  assert.deepEqual(await s.answer({ choices }), { status: 409, body: { error: "another answer to question ask-toolu_1 reached Claude first", code: null, retryable: false } });
+  assert.deepEqual(await s.answer({ choices }), { status: 409, body: { error: "another answer to question ask-toolu_1 reached Claude first", code: "question-closed", retryable: false } });
   s.exec(null, "");
   assert.equal((await s.answer({ choices })).status, 502);
   assert.deepEqual(await open(), [["ask-toolu_1", null]], "an answer Claude did not get is not recorded");
@@ -138,7 +138,7 @@ test("an answer to an AskUserQuestion nobody waits for any more withdraws it, an
   await s.read();
   s.pylon.asks = [];
   s.exec(20, "");
-  assert.deepEqual(await s.answer({ choices }), { status: 409, body: { error: "Claude no longer waits for this answer: it was answered in the terminal, its turn ended, or its pylon paused since. Send it to Claude as a message instead", code: null, retryable: false } });
+  assert.deepEqual(await s.answer({ choices }), { status: 409, body: { error: "Claude no longer waits for this answer: it was answered in the terminal, its turn ended, or its pylon paused since. Send it to Claude as a message instead", code: "question-closed", retryable: false } });
   assert.deepEqual(await open(), []);
   assert.notEqual((await s.detail()).attention, "decision");
   await s.read();

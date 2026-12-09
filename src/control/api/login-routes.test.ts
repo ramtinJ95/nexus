@@ -165,7 +165,7 @@ const definitions = {
 const replKey = "repl-made-up-key-0000";
 
 test("a harness that signs in with a key is a login: a person stores and removes their key, which their pylons get as their own secret, and no answer repeats it", async (t) => {
-  const s = await shared(t, { harnessDefinitions: definitions });
+  const s = await shared(t, { harnesses: definitions });
   assert.deepEqual((await s.call("GET", "/v1/logins")).body.set, { ...none, repl: false }, "a harness with a sign-in flow or none, one a shared install does not run, or one whose key names a login's grant or goes to GitHub, is no key login");
   assert.deepEqual((await s.call("PUT", "/v1/logins/repl", { token: ` ${replKey}\n` })).body, { person: alice, set: { ...none, repl: true }, broken: {} });
   assert.deepEqual((await s.call("GET", "/v1/own")).body.secrets, [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], "the key is alice's own secret of the grant's name and hosts");
@@ -192,7 +192,7 @@ test("a harness that signs in with a key is a login: a person stores and removes
 
 test("a key login takes the place of no secret of its name but its own, and its logout removes only its own", async (t) => {
   const other: HarnessDefinition = { ...repl, signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.other.example"] }], held: false } };
-  const s = await shared(t, { harnessDefinitions: { ...harnesses, repl, other } });
+  const s = await shared(t, { harnesses: { repl, other } });
   await s.call("PUT", "/v1/own/secrets/REPL_API_KEY", { value: "alice-own-made-up", hosts: ["mcp.alice.example"] });
   const refused = await s.call("PUT", "/v1/logins/repl", { token: replKey });
   assert.equal(refused.status, 409);
@@ -207,7 +207,7 @@ test("a key login takes the place of no secret of its name but its own, and its 
 });
 
 test("a solo install has no key login, as each secret there is its node's", async (t) => {
-  const s = await testApi(t, { harnessDefinitions: definitions });
+  const s = await testApi(t, { harnesses: definitions });
   s.callAs(phone);
   assert.deepEqual((await s.call("GET", "/v1/logins")).body.set, none);
   assert.equal((await s.call("PUT", "/v1/logins/repl", { token: replKey })).status, 404);

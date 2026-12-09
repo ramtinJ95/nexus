@@ -13,7 +13,8 @@ import type { NodeObservation } from "../protocol/observations.ts";
 import type { WatchedPr } from "../contract/threads.ts";
 import type { QueuedRecord } from "../control/queue-store.ts";
 import { openRegistry, type Registry } from "../control/registry.ts";
-import type { StoredPylon, Thread } from "../control/thread-store.ts";
+import type { StoredPylon } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { Review } from "../contract/reviews.ts";
 import type { ClaudeConversations } from "../control/claude-conversation.ts";
 

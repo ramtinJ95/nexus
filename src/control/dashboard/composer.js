@@ -77,15 +77,16 @@ async function send(form, message) {
     showStatus(null);
     outgoing.inFlight = false;
     // A worker's send that failed partway may have typed the message, so the API refuses its request ID again.
-    // The reader checks the conversation, and sending again is a new message. A 503 may still be typed, and its
-    // reason says so: sending the same text again keeps the request ID, which answers what became of it.
-    if (err.status === 422) outgoing = null;
+    // The reader checks the conversation, and sending again is a new message. A probe-unreachable send may still be
+    // typed, and its reason says so: sending the same text again keeps the request ID, which answers what became of it.
+    const uncertain = err.code === "send-uncertain";
+    if (uncertain) outgoing = null;
     // A send that timed out may have reached the agent. Try again sends the same message under the same request ID,
     // whatever the draft holds now, so it goes at most once. A thread that takes no messages any more refuses it.
     if (err.timedOut) notify(new Error(`The message may not have been sent: ${err.message}.`), () => {
       if (!outgoing?.inFlight) void send(document.getElementById("prompt") ?? form, message);
     });
-    else notify(err.status === 422 || err.status === 503 ? err : new Error(`The message was not sent: ${err.message}`));
+    else notify(uncertain || err.code === "probe-unreachable" ? err : new Error(`The message was not sent: ${err.message}`));
   } finally {
     for (const button of document.querySelectorAll("#prompt button[type=submit]")) button.disabled = false;
   }
@@ -141,6 +142,6 @@ document.addEventListener("submit", async (event) => {
     notify(err);
     submit.disabled = false;
     // An ask nobody waits for any more is withdrawn, so the page drops its form.
-    if (err.status === 409) await refreshAfter();
+    if (err.code === "question-closed") await refreshAfter();
   }
 });

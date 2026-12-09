@@ -7,7 +7,7 @@ import { probeError } from "../../protocol/http.ts";
 import { tailnet } from "../../test-support/people.ts";
 import { desiredPhase } from "../reconcile.ts";
 import type { ThreadId } from "../../foundation/ids.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 
 
 /** A shared install where alice started a thread an hour ago that nobody has touched since, so its pylon is to be paused. */

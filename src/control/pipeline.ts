@@ -20,7 +20,7 @@ import { settled, trackStep } from "./review-model.ts";
 import type { Review } from "../contract/reviews.ts";
 import { checkBeside, heldNote, liveNote, phaseNote } from "./wording.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { attentionLabels } from "./plain-wording.ts";
 import { owedOf, personNeeds, prLocationOf, type PersonNeed } from "./work-model.ts";
 import { checkStart, prefixFor, startKey } from "./threads.ts";
@@ -154,7 +154,7 @@ export function itemPhase(registry: PipelineRegistry, item: ItemRecord, now: num
 export function itemView(registry: PipelineRegistry, item: ItemRecord, now: number): PipelineItem {
   const claude = item.request.claude !== undefined;
   const agent = claude ? resolveWorkerHarness(item.request.agent) : null;
-  const model = agent === null ? null : workerDriverFor(agent).modelFor(item.request.model);
+  const model = agent === null ? null : workerDriverFor(agent, registry.harnesses).modelFor(item.request.model);
   const thread = itemThread(registry, item.id);
   return {
     id: item.id, project: item.project, title: item.title, addedBy: item.addedBy, addedAt: item.addedAt, after: item.after,

@@ -11,7 +11,7 @@ import type { Hold } from "../contract/reserved.ts";
 import { landsOnItsOwn } from "./project.ts";
 import { releaseView } from "./releases.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { landingVerb } from "./review-model.ts";
 import type { HoldCause, Phase, Review, Round } from "../contract/reviews.ts";
 

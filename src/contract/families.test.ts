@@ -23,6 +23,7 @@ test("each query is the one the CLI and the dashboard built by hand", () => {
   assert.equal(callOf(questionRoutes.answer, { question: "q/1", body: { option: "Land" } }).path, "/v1/questions/q%2F1/answer");
   assert.equal(callOf(systemRoutes.health, {}).path, "/v1/health");
   assert.equal(callOf(systemRoutes.whoami, {}).path, "/v1/whoami");
+  assert.equal(callOf(systemRoutes.join, { body: { token: "t", deployKey: "0".repeat(64) } }).path, "/v1/join");
   assert.equal(execPath("th 1/x", "echo a&b=c"), "/v1/threads/th%201%2Fx/exec?line=echo%20a%26b%3Dc");
   assert.equal(execRoute.exec("/v1/threads/th-1/exec")?.[1], "th-1");
   assert.equal(execRoute.exec("/v1/threads/th-1/exec/extra"), null);

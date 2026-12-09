@@ -24,7 +24,7 @@ import { maxStreamsPerCaller } from "../control/api/sse.ts";
 import { fakeHarness } from "./fake-harness.ts";
 import { openRegistry, type Registry } from "../control/registry.ts";
 import type { JoinedNode } from "../control/node-store.ts";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { ImageRollout } from "../control/image-rollout.ts";
 import type { UsageBackfillJob } from "../control/usage-backfill.ts";
 import type { ProjectMirror } from "../control/templates.ts";
@@ -43,7 +43,7 @@ import type { NodeHealth } from "../protocol/client.ts";
 import type { BundleManifest } from "../protocol/images.ts";
 import { releasePins } from "../image/recipe.ts";
 import type { ClaudeModelPolicy } from "../protocol/models.ts";
-import type { Roles, RolesLayer } from "../protocol/roles.ts";
+import type { RolesLayer } from "../protocol/roles.ts";
 
 /** The denied models of an install whose claudeManagedSettingsFile denies Fable, as the operator's does. */
 export const operatorModels: ClaudeModelPolicy = { file: "/etc/nexus/claude-managed-settings.json", deniedModels: ["fable"] };
@@ -92,8 +92,6 @@ export const fixture = (await readFile(new URL("../fixtures/claude-transcript.js
 export type TestApiOptions = Partial<ApiListenOptions> & Omit<Partial<ApiAuthOptions>, "deployment"> & Omit<Partial<ApiServicesOptions>, "log" | "dotfiles"> & Partial<Pick<ApiFeatureOptions, "prWatchEnabled" | "config">> & Partial<Pick<Features, "reviews" | "cleanup" | "doctor">> & {
   /** null leaves deployments off. */
   deployment?: DeploymentOptions | null;
-  /** The seats a start reads, the install's default ones without it. */
-  roles?: Roles;
   /** control.json's roles, which the registry holds. */
   controlRoles?: RolesLayer;
   images?(registry: Registry): ImageRollout;
@@ -119,7 +117,7 @@ export type TestApiOptions = Partial<ApiListenOptions> & Omit<Partial<ApiAuthOpt
 };
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
-  const { deployment, roles, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, callerClock, db = join(dir, `${randomUUID()}.db`), guide, harnesses, ...apiOptions } = options;
+  const { deployment, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, callerClock, db = join(dir, `${randomUUID()}.db`), guide, harnesses, ...apiOptions } = options;
   const people = apiOptions.people ?? solo;
   const policy = installPolicy(people);
   const registry = openRegistry(db, clock, undefined, controlRoles, harnesses, policy);
@@ -198,7 +196,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     registry: _r, people: _p, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
     host, port: _port, hostnames, https, streamStallMs, streamTimers, attachTiming, closeWaitMs, callerTtlMs,
     whois, allowed, joins, chatgpt, antigravity, githubLogins, githubIdentity,
-    previewPorts, health: healthOverride, loop, woken: wokenOverride, harnessDefinitions,
+    previewPorts, health: healthOverride, loop, woken: wokenOverride,
     prWatchEnabled, config,
   } = apiOptions;
   const composed = await composeControlPlane({
@@ -217,9 +215,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     dotfiles: dots === null ? undefined : dots ?? (people.shared ? sharedDotfiles : dotfiles),
     gitIdentity,
     guide,
-    harnesses,
     models: operatorModels,
-    roles,
     nexusAgentOff,
     queue: queued === true || piped === true,
     planning: planned === true,
@@ -267,13 +263,12 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
       loop: loop ?? (() => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 })),
       previewPorts: previewPorts ?? { first: 10200, last: 10299 },
       ...wokenOverride === undefined ? {} : { woken: wokenOverride },
-      ...harnessDefinitions === undefined ? {} : { harnessDefinitions },
       ...apiProbes === undefined ? {} : { probes: apiProbes },
     },
     features: {
       reviews, cleanup, doctor, images: images ?? null, usageBackfill: backfill ?? null,
       ...prWatchEnabled === undefined ? {} : { prWatchEnabled },
-      config: config ?? { pins: { release: pins, overrides: {} }, harnessModel: "gpt-6-astra", harnesses: {} },
+      config: config ?? { pins: { release: pins, overrides: {} }, harnessModel: "gpt-6-astra" },
     },
   });
   let api = await composed.startApi(optionsAt(0));

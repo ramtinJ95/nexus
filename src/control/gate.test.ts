@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { checkCaller, verifyCaller } from "./agent-protocol.ts";
 import { checkRuns, imageEnv, verifyGate, type CheckRuns, type CheckState } from "./gate.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import { processStream } from "../backends/process-stream.ts";
 import type { LiveHash, NodeName, Person, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";

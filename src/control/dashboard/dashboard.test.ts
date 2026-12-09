@@ -537,7 +537,7 @@ test("an archived thread's withdrawn failure question and its attention read the
   assert.ok(!card.includes("<button"));
   const events = JSON.parse((await s.call("GET", `/v1/events?thread=${fix.id}&kind=attention.changed`)).text) as { payload: { attention: string | null } }[];
   assert.deepEqual(events.map((e) => e.payload.attention), ["failed", null]);
-  assert.deepEqual(JSON.parse((await s.call("POST", "/v1/questions/judgment:7/answer", { option: "Retry" })).text), { error: "question judgment:7 was withdrawn when its thread was archived", code: null, retryable: false });
+  assert.deepEqual(JSON.parse((await s.call("POST", "/v1/questions/judgment:7/answer", { option: "Retry" })).text), { error: "question judgment:7 was withdrawn when its thread was archived", code: "question-closed", retryable: false });
 });
 
 const drink = { question: "Which drink?", header: "Drink", multiSelect: false, options: [{ label: "Tea", description: "Hot", preview: "a cup of tea" }, { label: "Coffee", description: "Strong" }] };
@@ -2517,6 +2517,13 @@ test("an ACP worker's page names it by its definition's label, with its model, a
   assert.match(dock, new RegExp(`^Fake ACP is working 0s · 2 tools this turn Interrupt nexus attach ${thread.id} Copy gemini-4-neon-high Fake ACP takes it when this turn ends\\. Steer ⌘↵ Ctrl\\+↵$`));
   assert.match(html, new RegExp(`<button [^>]*data-action="abort" data-thread="${thread.id}">Interrupt</button>`), "Interrupt cancels the turn through the bridge, with no Esc to press");
   assert.doesNotMatch(`${conversationOf(html).text} ${dock}`, /Claude/, "nothing of its conversation or its box says Claude");
+
+  const failedRes = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fail launch" });
+  assert.equal(failedRes.status, 201, failedRes.text);
+  const failed = JSON.parse(failedRes.text) as Thread;
+  claudeWorkerAt(s.registry, failed.id, "failed", { message: "bridge exited" });
+  const homeHtml = (await s.call("GET", "/")).text;
+  assert.match(textOf(homeHtml), /The Fake ACP worker failed: bridge exited/, "a failed thread of a control.json worker names it by its label");
 });
 
 test("a Claude worker's folds say what their calls did by action, a changed file once, and count the tools past three actions", async (t) => {

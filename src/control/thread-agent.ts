@@ -136,7 +136,7 @@ export function threadAgents(options: {
           if (err.code !== "unreachable") throw err;
           throw Object.assign(new Error(`${err.message}. The message may still reach ${name}, as one queued in the pylon behind an earlier send does, and reaches it at most once. Send it again under request ID ${message.requestId} to learn what became of it`), { code: "unreachable" });
         }));
-        if (typed.kind === "uncertain") throw new Refusal("unprocessable", `an earlier send of request ${message.requestId} failed partway, or its pylon no longer knows how far it got, so ${name} may have some or all of it. Check the conversation before sending it again under a new request ID`);
+        if (typed.kind === "uncertain") throw new Refusal("unprocessable", `an earlier send of request ${message.requestId} failed partway, or its pylon no longer knows how far it got, so ${name} may have some or all of it. Check the conversation before sending it again under a new request ID`, "send-uncertain");
         if (typed.kind === "nothing") {
           const [refusal, code] = ({
             blocked: [`${name} waits at a prompt in its terminal, so nothing was typed. Attach to the pylon (\`nexus attach ${t.id}\`) and answer it, then send again`, "blocked"],

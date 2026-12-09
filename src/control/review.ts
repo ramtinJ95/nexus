@@ -22,7 +22,6 @@ import type { Behind, GateRun, HoldCause, Phase, PhaseKind, Refused, Review, Sec
 import { maxRounds } from "../contract/reviews-parse.ts";
 import type { PullRequest } from "../contract/threads.ts";
 import { newThreadId, type ThreadId } from "../foundation/ids.ts";
-import { withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { Agent, Effort } from "../protocol/roles.ts";
 import { scopedFlight } from "../util/single-flight.ts";
 import type { AgentState } from "./agent-conversation.ts";
@@ -54,11 +53,9 @@ import {
 } from "./review-seats.ts";
 import { outboxParty, resend, reviewTalk, send, throttle, toBuilder, withRound } from "./review-talk.ts";
 import type { Start, StartRequest } from "./start-request.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { owedOf, servesReview, threadRole } from "./work-model.ts";
 import { defaultWorkerHarness, resolveWorkerHarness } from "./worker-driver.ts";
-
-export { githubChecksMs, reviewerFor, secondReviewerFor };
 
 type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects" | "roles" | "harnesses" | "policy"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
@@ -89,8 +86,6 @@ export interface ReviewDeps {
   startThread(start: Start): Promise<Thread>;
   /** The model the harness runs every thread on. */
   harnessModel: string;
-  /** control.json's harness definitions, whose workers a reviewer seat can name. */
-  harnesses?: HarnessDefinitions | undefined;
   /** The control plane's own node, for the release view, the repository its releases come from, and the branch it releases from. */
   release: { self: string | undefined; repo: string; branch: string };
   /**
@@ -108,7 +103,7 @@ export interface ReviewDeps {
 
 export function reviewLoop(deps: ReviewDeps) {
   const { registry, github, inbox, agentState, release, lands, log, policy } = deps;
-  const definitions = deps.harnesses === undefined ? registry.harnesses : withBuiltIns(deps.harnesses);
+  const definitions = registry.harnesses;
   const now = deps.now ?? Date.now;
   const startedAt = now();
   // The failures each pass retries. Never log transport errors' text: a fetch implementation may put authorization headers in them.
@@ -553,7 +548,7 @@ export function reviewLoop(deps: ReviewDeps) {
       let owed: Owed[];
       try {
         const t = registry.threads.thread(id);
-        owed = t === undefined ? [] : owedOf({ ...registry, harnesses: definitions, policy }, t);
+        owed = t === undefined ? [] : owedOf({ ...registry, policy }, t);
       } catch (err) {
         retried.failed(`${id} owed`, `${id}: its owed reviews were not read and will be tried again (${(err as Error).name})`);
         continue;

@@ -1,6 +1,6 @@
 import type { ProjectId } from "../../foundation/ids.ts";
 import { Refusal } from "../refusal.ts";
-import { harnesses, withBuiltIns, type HarnessDefinition, type HarnessDefinitions } from "../../protocol/harnesses.ts";
+import { isHarness, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 import type { BuildPins, ImagePins } from "../../protocol/images.ts";
 import { familyIn, layered, resolveRoles, type ResolvedSeat, type Role, type Runnable } from "../../protocol/roles.ts";
 import { workerDriverFor } from "../worker-driver.ts";
@@ -8,27 +8,26 @@ import { configRoutes as routes, type ConfigPin, type ConfigSeat, type HarnessVi
 import { ok, on, type ApiKit, type RouteEntry } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
 
-/** What the view reads of control.json beyond the registry: the pins image builds merge, the Nexus agent's model, and the harnesses it adds. */
-export interface ConfigFacts { pins: { release: BuildPins; overrides: ImagePins }; harnessModel: string; harnesses: HarnessDefinitions }
+/** What the view reads of control.json beyond the registry: the pins image builds merge and the Nexus agent's model. */
+export interface ConfigFacts { pins: { release: BuildPins; overrides: ImagePins }; harnessModel: string }
 
-/** Every runnable agent for `GET /v1/config`'s role resolution: the Nexus agent and every worker harness in `facts`. */
-export function configRunnable(facts: Pick<ConfigFacts, "harnessModel" | "harnesses">): Runnable {
-  const known = withBuiltIns(facts.harnesses);
+/** Every runnable agent for `GET /v1/config`'s role resolution: the Nexus agent and every worker harness in `known`. */
+export function configRunnable(harnessModel: string, known: HarnessDefinitions): Runnable {
   const workers = Object.fromEntries(Object.entries(known).flatMap(([id, definition]) =>
     definition.worker === undefined ? [] : [[id, { model: workerDriverFor(id, known).defaultModel ?? undefined }] as const]));
-  return { ...workers, nexus: { model: facts.harnessModel } } as Runnable;
+  return { ...workers, nexus: { model: harnessModel } } as Runnable;
 }
 
 export function configRoutes(kit: Pick<ApiKit, "registry" | "policy">, facts: ConfigFacts): readonly RouteEntry[] {
   const { registry } = kit;
+  const known = registry.harnesses;
   const { release, overrides } = facts.pins;
   const pins: readonly ConfigPin[] = Object.entries({ ...release, ...overrides }).flatMap(([name, value]) =>
     value === undefined ? [] : [{ name, value, source: Object.hasOwn(overrides, name) ? "control.json" as const : "default" as const }]);
-  const harnessRows = [
-    ...Object.entries<HarnessDefinition>(harnesses).map(([id, { label, conversation }]) => ({ id, label, source: "default" as const, conversation: conversation ?? null })),
-    ...Object.entries(facts.harnesses).map(([id, { label, conversation }]) => ({ id, label, source: "control.json" as const, conversation: conversation ?? null })),
-  ];
-  const definitions: readonly HarnessView[] = Object.entries(withBuiltIns(facts.harnesses)).map(([id, definition]) => ({
+  const harnessRows = Object.entries(known).map(([id, { label, conversation }]) => ({
+    id, label, source: isHarness(id) ? "default" as const : "control.json" as const, conversation: conversation ?? null,
+  }));
+  const definitions: readonly HarnessView[] = Object.entries(known).map(([id, definition]) => ({
     id, label: definition.label, worker: definition.worker !== undefined, sessionEnv: definition.session?.sessionEnv ?? null, markEnv: definition.session?.markEnv ?? null, conversation: definition.conversation ?? null,
   }));
   return [
@@ -38,7 +37,7 @@ export function configRoutes(kit: Pick<ApiKit, "registry" | "policy">, facts: Co
       if (id !== null && project === undefined) throw new Refusal("missing", `no project ${id}`);
       const roles = kit.policy.defaultRoles;
       const layers = [registry.roles, project?.roles];
-      const resolved = resolveRoles(roles, configRunnable(facts), undefined, layers, familyIn(withBuiltIns(facts.harnesses)));
+      const resolved = resolveRoles(roles, configRunnable(facts.harnessModel, known), undefined, layers, familyIn(known));
       const table = layered(roles, layers);
       const rule = "rule" in table.reviewer ? "other-family" as const : null;
       const seat = (role: Role, resolvedSeat: ResolvedSeat | null): ConfigSeat => {

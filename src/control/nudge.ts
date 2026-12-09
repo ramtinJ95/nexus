@@ -16,7 +16,7 @@ import { deliverDurable, type Inbox } from "./inbox.ts";
 import { observedIn } from "./node-store.ts";
 import { pushedBranches } from "./pr-watch-model.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { requestIds, type ThreadId } from "../foundation/ids.ts";
 import type { Nudge } from "./nudge-store.ts";
 import { prLocationOf, threadRole } from "./work-model.ts";

@@ -2,7 +2,7 @@ import type { Starter } from "../people.ts";
 import type { z } from "zod";
 import { isPipelineRequestId, requestIds, type Person, type ProjectId, type ThreadId } from "../../foundation/ids.ts";
 import type { StartKey } from "../start-request.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { Refusal } from "../refusal.ts";
 import { observedPylon } from "../node-store.ts";
 import { queuedView } from "../queue.ts";
@@ -10,7 +10,6 @@ import { feature, type Features } from "../features.ts";
 import { isOpenStatus, openStatuses, retryRefusal } from "../reconcile.ts";
 import type { ThreadStatus } from "../../contract/threads.ts";
 import { checkAgent, startKey, withBuilderSeat } from "../threads.ts";
-import type { HarnessDefinitions } from "../../protocol/harnesses.ts";
 import { ok, created, noContent, parse, on, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed, type Caller, type OwnerPolicy } from "./access.ts";
 import { threadRoutes as routes, type QueuedThread, type RequestIdConflict, type RequestIdConflictStatus } from "../../contract/threads.ts";
@@ -25,7 +24,6 @@ const keptStatuses = Object.keys({ active: true, idle: true, archived: true } sa
 export function threadRoutes(
   kit: Pick<ApiKit, "lookup" | "thread" | "guard" | "wakeThread" | "rows" | "shown" | "registry" | "policy" | "harness" | "startThread" | "agents" | "agentOf" | "deleteThread" | "starter" | "personAs" | "actsOn" | "threadOwner">,
   features: Features,
-  known: HarnessDefinitions,
 ): readonly RouteEntry[] {
   const { lookup, thread, guard, wakeThread, rows, shown, registry, harness, startThread, agents, agentOf, deleteThread, starter, personAs, actsOn } = kit;
 
@@ -99,7 +97,7 @@ export function threadRoutes(
     const { agent, message, model, ...rest } = fields;
     const seated = { ...rest, ...withBuilderSeat(registry, kit.policy, fields.project, { agent, message, model }) };
     // A queued start runs its worker only once the threads it is after merge, so its agent is checked now.
-    checkAgent(seated.agent, known, kit.policy);
+    checkAgent(seated.agent, registry.harnesses, kit.policy);
     if (requestId === undefined) return startOnce(seated, by);
     // A start for the builder seat is keyed by the agent it resolved to, so a repeat after the seat changed is refused
     // rather than answered by a thread of another agent that never took its message.

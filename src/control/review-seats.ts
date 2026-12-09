@@ -15,7 +15,8 @@ import type { InstallPolicy } from "./install-policy.ts";
 import { secondReviewRule } from "./policy.ts";
 import { unknownModel } from "./review-model.ts";
 import type { Start, StartRequest } from "./start-request.ts";
-import type { Thread, ThreadAgent } from "./thread-store.ts";
+import type { ThreadAgent } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { defaultWorkerHarness, workerDriverFor } from "./worker-driver.ts";
 
 /**

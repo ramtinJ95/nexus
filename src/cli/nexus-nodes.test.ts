@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { PylonId } from "../foundation/ids.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../test-support/kit.ts";

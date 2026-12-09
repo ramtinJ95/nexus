@@ -29,7 +29,7 @@ import { Refusal } from "./refusal.ts";
 import { checkCaller, judgmentPrefix, planningPrefix, reviewerCaller, senders, verifyCaller } from "./agent-protocol.ts";
 import { nextRound, quoteRequest, reviewerRequest } from "./prompts.ts";
 import type { Start } from "./start-request.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { ImageId, Person, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { InitialSession, Job } from "../protocol/jobs.ts";
 import type { PylonCommand } from "../protocol/commands.ts";

@@ -3,6 +3,10 @@ import type { NodeName, ProjectId, ThreadId } from "../foundation/ids.ts";
 
 export interface Tokens { input: number; output: number; cacheWrite: number; cacheRead: number }
 
+/** The kinds of agent whose model calls usage counting records. */
+export const agentKinds = ["claude", "pi", "acp"] as const;
+export type AgentKind = (typeof agentKinds)[number];
+
 export interface UsageTotals extends Tokens { total: number; calls: number }
 /** `owner` sums by the person who owns each thread, and only a shared install offers it. */
 export const breakdowns = ["owner", "model", "project", "kind", "role", "day"] as const;

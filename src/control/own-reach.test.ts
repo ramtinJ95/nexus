@@ -77,7 +77,7 @@ test("the key alice stores with nexus login for a harness that signs in with one
     signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false }, session: null, setup: { files: [] }, shared: true,
     install: { kind: "none" },
   };
-  const s = await shared(t, { harnessDefinitions: { ...harnesses, repl } });
+  const s = await shared(t, { harnesses: { repl } });
   assert.equal((await s.call("PUT", "/v1/logins/repl", { token: "alice-repl-made-up" })).status, 200);
   const pylons = { alice: (await s.start(tailnet.alice)).pylonId, bob: (await s.start(tailnet.bob)).pylonId };
   const [a, b] = [vm(s, pylons.alice), vm(s, pylons.bob)];

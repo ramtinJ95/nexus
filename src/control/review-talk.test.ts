@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { PylonId, ThreadId } from "../foundation/ids.ts";
 import { wakeShort } from "./fair-share.ts";
 import { alice, image as apiImage, observeNode as observeApiNode, sharedProject, testApi } from "../test-support/api-kit.ts";

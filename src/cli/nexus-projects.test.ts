@@ -9,7 +9,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PipelineItem } from "../contract/projects.ts";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { Project } from "../contract/projects.ts";
 import { defaultProjectResources } from "../contract/projects-parse.ts";
 import type { ProjectId } from "../foundation/ids.ts";

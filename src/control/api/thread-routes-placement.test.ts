@@ -3,7 +3,7 @@ import { NoRoom, Refusal } from "../refusal.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import type { ImageId, ProjectId, NodeName, TailnetNodeId } from "../../foundation/ids.ts";
 import type { TemplateRecord } from "../templates.ts";
 import { stoppedPylon, testCapacity, testObservation } from "../../test-support/kit.ts";

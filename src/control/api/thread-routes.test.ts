@@ -8,7 +8,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { QueuedThread, ThreadDetail, ThreadRow } from "../../contract/threads.ts";
 import type { Judgment } from "../judgment-store.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { liveHashOf } from "../../protocol/spawn.ts";
 import { processStream } from "../../backends/process-stream.ts";
 import { runningPylon, stoppedPylon, testCapacity, testObservation } from "../../test-support/kit.ts";

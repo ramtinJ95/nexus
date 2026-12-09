@@ -3,7 +3,7 @@ import { reportSchema } from "../../contract/release-parse.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { turnGate } from "../drain.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { usageBackfill } from "../usage-backfill.ts";
 import { releaseOutcome, reportStates, type ReleaseReport } from "../../protocol/deploy.ts";
 import type { TailnetNodeId, ImageId, NodeName, PortableArtifactId } from "../../foundation/ids.ts";

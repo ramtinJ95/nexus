@@ -18,8 +18,7 @@ import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
 import type { WorkerHandoff } from "./claude-worker.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
-import { transcriptIn, workerDriverFor } from "./worker-driver.ts";
-export { transcriptIn };
+import { workerDriverFor } from "./worker-driver.ts";
 
 const cameFrom = ({ from }: Handoff) => `${from.host}:${from.path}`;
 
@@ -32,15 +31,15 @@ export const continuesFrom = (handoff: Handoff, label: string): string => handof
   ? `This thread continues work from ${cameFrom(handoff)} in a new ${label} session.`
   : `This thread continues the ${label} session from ${cameFrom(handoff)}. Its earlier turns are in the session's own history and are not shown or counted here.`;
 
-const rewriteOf = ({ conversation }: WorkerHandoff) =>
-  conversation === undefined ? "" : workerDriverFor(conversation.harness).handoff.rewriteScript;
+const rewriteOf = ({ conversation }: WorkerHandoff, known: HarnessDefinitions) =>
+  conversation === undefined ? "" : workerDriverFor(conversation.harness, known).handoff.rewriteScript;
 
 /**
  * The session a handoff's worker launches, picked at its start: a new one for a handoff of the checkout alone and for a
  * conversation its harness's function places, and the session's own ID for one whose files keep their names.
  */
-export const handoffSession = ({ conversation }: Handoff): string =>
-  conversation === undefined || workerDriverFor(conversation.harness).handoff.placeFiles !== undefined ? randomUUID() : conversation.session;
+export const handoffSession = ({ conversation }: Handoff, known: HarnessDefinitions): string =>
+  conversation === undefined || workerDriverFor(conversation.harness, known).handoff.placeFiles !== undefined ? randomUUID() : conversation.session;
 
 /**
  * Where each of a handoff's files lands in the pylon, in its order: an absolute path where its harness's function
@@ -191,7 +190,7 @@ export interface SeedFile { place: string; bytes: number }
 
 /** The argv that applies `handoff`'s seed in the pylon, with its `files` in the handoff's order, among the harnesses `known`. */
 export const applyArgv = (handoff: WorkerHandoff, branch: string, files: readonly SeedFile[], known: HarnessDefinitions): string[] => [
-  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes), handoff.from.path, rewriteOf(handoff), loginOf(handoff, known),
+  "sh", "-c", applyScript, "nexus-handoff", checkoutDir, branch, handoff.git.head, handoff.git.index, handoff.git.worktree, String(beforeBytes), handoff.from.path, rewriteOf(handoff, known), loginOf(handoff, known),
   ...files.flatMap(({ place, bytes }) => [place, String(bytes)]), ...recordedBy(handoff, known),
 ];
 
@@ -208,11 +207,11 @@ export function seededBy(first: number, output: string): TranscriptCursor | null
  * it, since an ACP worker's is its bridge's log. `label` is the worker's harness's. Throws when the output is not the
  * script's, or the worker no longer waits for a seed.
  */
-export function recordSeed(registry: Pick<Registry, "threads" | "now">, thread: ThreadId, handoff: WorkerHandoff, files: readonly number[], output: string, label: string): void {
+export function recordSeed(registry: Pick<Registry, "threads" | "now" | "harnesses">, thread: ThreadId, handoff: WorkerHandoff, files: readonly number[], output: string, label: string): void {
   const seeded = seededBy(files[0] ?? 0, output);
   if (seeded === null) throw new Error("the seed's script did not end with the line that says what it seeded");
   const { conversation } = handoff;
-  const transcript = conversation !== undefined && workerDriverFor(conversation.harness).handoff.seedsTranscript ? seeded : null;
+  const transcript = conversation !== undefined && workerDriverFor(conversation.harness, registry.harnesses).handoff.seedsTranscript ? seeded : null;
   const at = registry.now();
   if (!registry.threads.seedClaudeWorker(thread, conversation === undefined ? null : seeded, transcript, { kind: "notice", at, tone: "info", text: continuesFrom(handoff, label) }, at)) throw new Error(`the worker of ${thread} no longer waits for a seed`);
 }
@@ -266,10 +265,10 @@ export function seedPipe(stream: ByteStream, record: (output: string) => void, l
  * along and what did not, and that the `nexus handoff` call it may have been running went through, since the
  * transcript it resumes from was copied while that call still ran and so records no result. Then the person's message.
  */
-export const handoffPrompt = (handoff: Handoff, branch: string, message: string): string => [
+export const handoffPrompt = (handoff: Handoff, branch: string, message: string, known: HarnessDefinitions): string => [
   `This conversation was handed off to Nexus with \`nexus handoff\`. It began on ${handoff.from.host} in ${handoff.from.path}, and you now run in a Nexus pylon, a machine of this thread's own.`,
   `The repository is at ${checkoutDir} here. A path under ${handoff.from.path} earlier in this conversation still resolves here, and the checkout's own path is ${checkoutDir}.`,
-  ...handoff.conversation === undefined || workerDriverFor(handoff.conversation.harness).handoff.seedsTranscript ? [] : [
+  ...handoff.conversation === undefined || workerDriverFor(handoff.conversation.harness, known).handoff.seedsTranscript ? [] : [
     `You may resume in the folder this session started in on ${handoff.from.host}. When that folder is outside ${handoff.from.path}, the work is not in it here: it is in ${checkoutDir}.`,
   ],
   `What came along: branch ${branch} at the same commit with its unpushed commits, the staged and unstaged changes, and the untracked files that are not ignored.`,

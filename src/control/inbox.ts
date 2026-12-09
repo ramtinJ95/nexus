@@ -16,8 +16,9 @@ import type { Registry } from "./registry.ts";
 import { keyedSerialQueue } from "../util/single-flight.ts";
 import type { ClaudeSent } from "../contract/threads.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
-import { resolveWorkerHarness, textSha256, workerDriverFor } from "./worker-driver.ts";
-import type { Thread } from "./thread-store.ts";
+import { probeSupports } from "./placement.ts";
+import { bootWorkerDriver, resolveWorkerHarness, textSha256 } from "./worker-driver.ts";
+import type { Thread } from "../contract/threads.ts";
 
 type InboxRegistry = Pick<Registry, "threads" | "nodes">;
 
@@ -88,8 +89,8 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     const node = pylon === undefined ? undefined : registry.nodes.node(pylon.node);
     const worker = registry.threads.claudeWorker(thread);
     const harness = resolveWorkerHarness(worker?.harness);
-    const driver = workerDriverFor(harness, pylon?.boot.harnesses);
-    if (text.length > inlinePromptChars && node?.observation?.longPrompts !== true) {
+    const driver = bootWorkerDriver(harness, pylon?.boot.harnesses);
+    if (text.length > inlinePromptChars && !probeSupports.longPrompts(node?.observation)) {
       throw new Error(`${node?.name ?? "the thread's node"}'s probe cannot send ${driver.shortName} a message of ${text.length} characters, over the ${inlinePromptChars} it types, so it needs this release of Nexus on its probe`);
     }
     registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(driver.promptHashForm(session, text)) });

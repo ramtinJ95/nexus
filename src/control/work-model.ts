@@ -9,7 +9,7 @@ import { owedReviews, type Owed } from "./owed-review.ts";
 import { prLocation, watchedPrs, type PrLocation } from "./pr-watch-model.ts";
 import { diskHoldMs, isOpenStatus, settleStuck } from "./reconcile.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 
 /** `isReviewer` also names a reviewer that a later review of the same builder replaced. */
 export function threadRole(registry: Pick<Registry, "reviews" | "planning">, t: Pick<Thread, "id" | "startedBy">): Role {

@@ -22,13 +22,13 @@ import { trackActivity, type AgentFacts, type HarnessActivity } from "./activity
 import { pylonEnvs, type PylonLocator } from "./pylon-env.ts";
 import { latestTurn, turnSnapshots } from "./turn-snapshot.ts";
 import { writeThread } from "./thread-doc.ts";
-import type { Tokens } from "../../contract/usage.ts";
+import type { AgentKind, Tokens } from "../../contract/usage.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 
 export type { ConversationId };
 
 /** One model call recorded by the pi-durable harness itself. */
-export interface HarnessUsageCall extends Tokens { id: string; agent: "claude" | "pi" | "acp"; model: string; at: number }
+export interface HarnessUsageCall extends Tokens { id: string; agent: AgentKind; model: string; at: number }
 
 export interface HarnessHostOptions {
   /** For example /var/lib/nexus/harness.sqlite. Its own file, not the registry's. */

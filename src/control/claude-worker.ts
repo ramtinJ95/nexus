@@ -8,15 +8,14 @@ import { claudeLaunchesDir, claudeTurn } from "../../images/pylon/nexus-contract
 import type { ThreadId } from "../foundation/ids.ts";
 import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
 import type { Sender } from "./agent-protocol.ts";
-import { errorStop, storedEntry, transcriptStart, type WorkerEntry, type TranscriptCursor } from "./claude-transcript.ts";
+import { errorStop, interruptedNotice, storedEntry, transcriptStart, type WorkerEntry, type TranscriptCursor } from "./claude-transcript.ts";
 import { githubRepo } from "./github.ts";
 import { maxEntries } from "../contract/streams.ts";
 import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import type { EventKind } from "../contract/streams.ts";
 import type { Handoff } from "../contract/handoff.ts";
 import type { ClaudeResume, ClaudeSent, ClaudeStop, ClaudeWorkerState } from "../contract/threads.ts";
-import { textSha256, typedForm, workerDriverFor } from "./worker-driver.ts";
-export { textSha256, typedForm };
+import { bootWorkerDriver, textSha256 } from "./worker-driver.ts";
 
 /**
  * What a handoff's worker keeps of its start: where it came from, the git state its seed applies, the conversation if
@@ -180,10 +179,10 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       }
       // A turn that ends with a background task running reports a heartbeat for its end, so its session may end after a
       // turn whose end only the transcript shows, as a turn's duration or an interrupt.
-      const finished = turnAt !== null && (entries.get(id) ?? []).some((e) => e.at !== null && e.at >= turnAt && (e.kind === "turn" || (e.kind === "notice" && e.text === "Interrupted")));
+      const finished = turnAt !== null && (entries.get(id) ?? []).some((e) => e.at !== null && e.at >= turnAt && (e.kind === "turn" || (e.kind === "notice" && e.text === interruptedNotice)));
       const open = turnAt !== null && !finished && ((w.turn_ended_at as number | null) ?? -Infinity) < turnAt;
       const cut = open && turnAt < (cuts.get(id) ?? -Infinity);
-      const name = workerDriverFor(w.harness as HarnessId, bootHarnesses.get(id)).shortName;
+      const name = bootWorkerDriver(w.harness as HarnessId, bootHarnesses.get(id)).shortName;
       const reason = cut ? `its pylon stopped during the turn, which ended its ${name} session` : `its ${name} session ended during the turn`;
       const ended = typeof w.died_at === "number" && open && w.died_at >= turnAt! ? w.died_at : null;
       if (ended !== null && (current === null || ended >= current.at)) stops.set(id, { turnDied: { at: ended, cause: "session-ended", reason } });
@@ -343,7 +342,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
         // it. The newest stored entries, as the turn's start may be reported after the read that found its interrupt.
         const turnAt = sql(`SELECT turn_at FROM workers WHERE thread = ? AND turn_session = ? AND ${turnUnended}`).get(thread, read.session)?.turn_at as number | undefined;
         const newest = turnAt === undefined ? [] : sql("SELECT entry FROM worker_entries WHERE thread = ? ORDER BY seq DESC LIMIT 16").all(thread).map((r) => json<WorkerEntry>(r.entry));
-        const interrupted = newest.findLast((e) => e.kind === "notice" && e.text === "Interrupted" && e.at !== null && e.at >= turnAt!)?.at;
+        const interrupted = newest.findLast((e) => e.kind === "notice" && e.text === interruptedNotice && e.at !== null && e.at >= turnAt!)?.at;
         if (typeof interrupted === "number") {
           sql("UPDATE workers SET turn_ended_at = ? WHERE thread = ?").run(interrupted, thread);
           on.interruptTurn(thread, read.session, interrupted);

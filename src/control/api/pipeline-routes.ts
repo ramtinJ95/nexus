@@ -1,7 +1,6 @@
 import { Refusal } from "../refusal.ts";
 import { itemView } from "../pipeline.ts";
 import { checkAgent, withBuilderSeat } from "../threads.ts";
-import type { HarnessDefinitions } from "../../protocol/harnesses.ts";
 import { feature, type Features } from "../features.ts";
 import type { ItemId } from "../../foundation/ids.ts";
 import { ok, created, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";
@@ -9,7 +8,7 @@ import { anyAllowed } from "./access.ts";
 import { itemRoutes as routes } from "../../contract/projects.ts";
 import { itemSchema } from "../../contract/projects-parse.ts";
 
-export function pipelineRoutes(kit: Pick<ApiKit, "registry" | "policy" | "starter">, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
+export function pipelineRoutes(kit: Pick<ApiKit, "registry" | "policy" | "starter">, features: Features): readonly RouteEntry[] {
   const { registry } = kit;
 
   const pipelineOrRefuse = () => feature(features, "pipeline");
@@ -29,7 +28,7 @@ export function pipelineRoutes(kit: Pick<ApiKit, "registry" | "policy" | "starte
       const { after, agent, message, model, ...brief } = parse(itemSchema, await r.body());
       const { message: first, ...seated } = withBuilderSeat(registry, kit.policy, brief.project, { agent, message, model });
       // An item's thread starts later, so its agent is checked now, as the start will check it.
-      checkAgent(seated.agent, known, kit.policy);
+      checkAgent(seated.agent, registry.harnesses, kit.policy);
       const request = { ...brief, ...seated };
       const pipeline = pipelineOrRefuse();
       const added = await pipeline.add(request, first ?? null, after ?? [], kit.starter(r));

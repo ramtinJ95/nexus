@@ -32,6 +32,7 @@ import { awaitHealthy } from "./health.ts";
 import { registryVersion, releaseMigrations, schemaStep } from "./plan.ts";
 import { nodeRegistry } from "./worker.ts";
 import type { Whois } from "../protocol/http.ts";
+import { systemRoutes, type JoinedNodeReply, type JoinRequest } from "../contract/system.ts";
 import { defaultHarnessModel } from "../protocol/models.ts";
 
 const exec = promisify(execFile);
@@ -745,9 +746,10 @@ export class JoinRefusedError extends Error {}
  * the endpoint is that tailnet node. The control plane records this node as its own whois of the caller says.
  */
 export async function joinControlPlane(deployer: Pick<WorkerConfig, "controlUrl" | "controlNodeId" | "token">, token: string, whois: Whois, onProbeKey?: (key: string) => Promise<void> | void): Promise<string> {
-  let joined: { node: string; probeKey?: unknown };
+  let joined: JoinedNodeReply;
+  const body: JoinRequest = { token, deployKey: tokenDigest(deployer.token) };
   try {
-    joined = await jsonRequest(new URL("v1/join", deployer.controlUrl), "POST", { token, deployKey: tokenDigest(deployer.token) }, null, { id: deployer.controlNodeId, whois }) as { node: string; probeKey?: unknown };
+    joined = await jsonRequest(new URL(systemRoutes.join.path.replace(/^\//, ""), deployer.controlUrl), systemRoutes.join.method, body, null, { id: deployer.controlNodeId, whois }) as JoinedNodeReply;
   } catch (err) {
     throw new JoinRefusedError(`the control plane at ${deployer.controlUrl} did not take the join: ${refusal(err) ?? (err as Error).message}`);
   }

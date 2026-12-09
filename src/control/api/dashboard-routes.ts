@@ -24,7 +24,7 @@ import type { Features } from "../features.ts";
 import type { Review } from "../../contract/reviews.ts";
 import { ok } from "../dashboard/view.ts";
 import type { ClusterView, FoldContext, FoldView, HomeContext, Latest, LifeContext, NodeReading, Peek, ShellContext, ThreadContext, ThreadView } from "../dashboard/context.ts";
-import { harnesses, withBuiltIns, workerNames, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
+import { withBuiltIns, workerNames, type HarnessId } from "../../protocol/harnesses.ts";
 import { needsCount, needsOf } from "../work.ts";
 import { personNeeds, threadRole } from "../work-model.ts";
 import { isOpenStatus, openStatuses } from "../reconcile.ts";
@@ -72,7 +72,7 @@ const claudeStartDialogHarness = "claude-code";
 
 export function dashboardRoutes(
   kit: Pick<ApiKit, "registry" | "policy" | "detail" | "conversation" | "personAs" | "shared" | "answerRefusalOf" | "owns" | "viewsOf" | "rows" | "row" | "thread" | "agentOf" | "stream">,
-  options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "promptPrefixes">; harnessDefinitions?: HarnessDefinitions | undefined; log?: Log | undefined },
+  options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "promptPrefixes">; log?: Log | undefined },
   nodeHealth: (name: NodeName) => Promise<NodeHealth>,
 ): readonly RouteEntry[] {
   const { registry, detail } = kit;
@@ -183,6 +183,7 @@ export function dashboardRoutes(
     };
     const c: LifeContext = {
       ...base.shell(needsCount(base.work())),
+      harnesses: registry.harnesses,
       stage: base.stage,
       review: base.reads.reviews.review,
       needsFor,
@@ -200,7 +201,7 @@ export function dashboardRoutes(
       ...base.shell(needsCount(base.work())),
       caller: r.caller,
       viewer: kit.shared ? base.person : null,
-      harnesses: options.harnessDefinitions ?? harnesses,
+      harnesses: registry.harnesses,
       deploys,
       landRefusal: !kit.policy.landingEnabled ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(r.roles, landing) === null ? null : "not a deployer",
       answerRefusal: (question) => kit.answerRefusalOf(r, question),
@@ -228,7 +229,7 @@ export function dashboardRoutes(
       ...base.shell(needs.length),
       caller: r.caller,
       viewer: kit.shared ? base.person : null,
-      harnesses: options.harnessDefinitions ?? harnesses,
+      harnesses: registry.harnesses,
       deploys,
       landRefusal: !kit.policy.landingEnabled ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(r.roles, landing) === null ? null : "not a deployer",
       answerRefusal: (question) => kit.answerRefusalOf(r, question),

@@ -7,9 +7,7 @@
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import type { NodeName } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
-import { withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { ClaudeModelPolicy } from "../protocol/models.ts";
-import type { Roles } from "../protocol/roles.ts";
 import type { GitIdentity } from "../protocol/spawn.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { startApi, type Api, type ApiOptions } from "./api/server.ts";
@@ -41,7 +39,7 @@ export interface OwnerLoginWiring {
 export interface ComposedApiOptions {
   listen: ApiOptions["listen"];
   auth: Omit<ApiOptions["auth"], "people" | "logins" | "setups">;
-  services: Pick<ApiOptions["services"], "previewPorts" | "health" | "loop" | "woken" | "harnessDefinitions"> & {
+  services: Pick<ApiOptions["services"], "previewPorts" | "health" | "loop" | "woken"> & {
     /** Overrides the composed probe map for API routes when a test supplies a custom map. */
     probes?: ApiOptions["services"]["probes"];
   };
@@ -66,9 +64,7 @@ export interface ComposeBaseOptions {
   dotfiles?: PylonOverlay["dotfiles"] | undefined;
   gitIdentity?: GitIdentity | undefined;
   guide?: string | undefined;
-  harnesses?: HarnessDefinitions | undefined;
   models?: ClaudeModelPolicy | undefined;
-  roles?: Roles | undefined;
   nexusAgentOff?: string | undefined;
   githubApp?: boolean | undefined;
   /** Enables the queue and pipeline services. */
@@ -100,9 +96,7 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     dotfiles,
     gitIdentity,
     guide,
-    harnesses,
     models,
-    roles,
     nexusAgentOff,
     githubApp,
     queue = false,
@@ -141,22 +135,18 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     queue,
     planning: planning ? { replies: agents.replies } : null,
     policy,
-    roles,
     models,
     owners: owners ?? undefined,
     setups,
     bundles,
     githubApp,
     guide,
-    harnesses,
     nexusAgentOff,
   });
 
-  const harnessDefinitions = harnesses === undefined ? undefined : withBuiltIns(harnesses);
-
   const startComposedApi = (apiOptions: ComposedApiOptions): Promise<Api> => {
     const { listen, auth, services, features } = apiOptions;
-    const { probes: apiProbes, harnessDefinitions: overrideDefinitions, ...serviceRest } = services;
+    const { probes: apiProbes, ...serviceRest } = services;
     return startApi({
       listen,
       auth: {
@@ -177,9 +167,6 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
         gate,
         log,
         ...serviceRest,
-        ...overrideDefinitions !== undefined
-          ? { harnessDefinitions: overrideDefinitions }
-          : harnessDefinitions === undefined ? {} : { harnessDefinitions },
       },
       features: {
         ...noFeatures,

@@ -9,7 +9,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer as createHttpsServer } from "node:https";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { openTerminal } from "../guest-terminal.ts";
 import { terminalSize } from "../contract/attach.ts";
 import { processStream } from "../backends/process-stream.ts";

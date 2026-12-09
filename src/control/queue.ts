@@ -18,7 +18,7 @@ import { newThreadId, requestIds, type ThreadId } from "../foundation/ids.ts";
 import { singleFlight } from "../util/single-flight.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { checkStart, prefixFor, resourcesOf } from "./threads.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import type { SetupStore } from "./setups.ts";
@@ -31,7 +31,7 @@ import { isOpenStatus } from "./reconcile.ts";
 import { behindOf, gateAhead } from "./review-model.ts";
 import { behindGate } from "./wording.ts";
 
-type QueueRegistry = Pick<Registry, "threads" | "images" | "reviews" | "nodeMetrics" | "nodes" | "now" | "nudges" | "planning" | "prWatches" | "projects" | "queue" | "placement">;
+type QueueRegistry = Pick<Registry, "threads" | "images" | "reviews" | "nodeMetrics" | "nodes" | "now" | "nudges" | "planning" | "prWatches" | "projects" | "queue" | "placement" | "harnesses">;
 
 export interface ThreadQueue {
   /** Validates and records, with `key` if given; throws a Refusal. Does not start it; the caller calls poll() after. */
@@ -90,7 +90,7 @@ export function queuedView(registry: QueueRegistry, record: QueuedRecord): Queue
   const waits = ahead === null ? after : [...after, waiting(ahead.builder, behindGate(behindOf(ahead)))];
   const claude = request.claude !== undefined;
   const harness = claude ? resolveWorkerHarness(request.agent) : null;
-  const model = harness === null ? null : workerDriverFor(harness).modelFor(request.model);
+  const model = harness === null ? null : workerDriverFor(harness, registry.harnesses).modelFor(request.model);
   return {
     id: record.id, title: record.title, project: record.project, startedBy: record.startedBy, owner: record.owner ?? operator, createdAt: record.createdAt, status: record.status,
     after: record.after, waits, blocked: record.refused !== undefined || waits.some((w) => w.state === "blocked"), node: request.node ?? registry.projects.project(record.project)?.defaultNode ?? "auto",

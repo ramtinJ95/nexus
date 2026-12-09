@@ -8,7 +8,7 @@ import { pipeline } from "./pipeline.ts";
 import { planning } from "./planning.ts";
 import { threadQueue } from "./queue.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { SetupStore } from "./setups.ts";
 import { threadStarter } from "./threads.ts";
 

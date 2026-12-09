@@ -28,7 +28,7 @@ import { logOnce, type Log, type LogOnce } from "./log-once.ts";
 import { reportedAsks } from "./questions.ts";
 import type { WaitingAsk } from "../contract/reviews.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { Watch } from "./conversation-view.ts";
 
 type ClaudeConversationRegistry = Pick<Registry, "threads" | "nodes" | "questions" | "projects">;

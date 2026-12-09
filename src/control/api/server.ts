@@ -18,7 +18,6 @@ import { writeBody } from "../../foundation/http-encoding.ts";
 import type { NodeName, TailnetNodeId } from "../../foundation/ids.ts";
 import type { WhoisCaller, WhoisNode } from "../../node-base/tailscaled.ts";
 import type { NodeHealth, ProbeClient } from "../../protocol/client.ts";
-import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import { version } from "../../version.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
@@ -40,11 +39,12 @@ import type { Registry } from "../registry.ts";
 import type { SetupStore } from "../setups.ts";
 import type { Start } from "../start-request.ts";
 import { noConversation, threadAgents, type ThreadAgents, type ThreadHarness } from "../thread-agent.ts";
-import type { PortRange, Thread } from "../thread-store.ts";
+import type { PortRange } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { anyAllowed, apiAccess } from "./access.ts";
 import { apiAdmission, foreignSite, opensPage } from "./admission.ts";
 import type { ConfigFacts } from "./config-routes.ts";
-import { errorReply, listenHttp, makeHttpServer, pathOf, readJson, requireJson, send, sendFile } from "./http-server.ts";
+import { listenHttp, makeHttpServer, pathOf, readJson, requireJson, send, sendFile } from "./http-server.ts";
 import { ok, on, parse, type ApiKit, type RouteEntry } from "./kit.ts";
 import { pylonAccess } from "./pylon-access.ts";
 import type { DeploymentOptions } from "./release-routes.ts";
@@ -52,9 +52,7 @@ import { featureRoutes } from "./routes.ts";
 import { eventStreams, type EventStreamTimers } from "./sse.ts";
 import { threadViews } from "./thread-view.ts";
 import { startTlsRenewal, type HttpsOptions } from "./tls-renewal.ts";
-import { attachPolicy, maxExecs, maxExecsPerCaller, wsUpgrades } from "./ws-upgrades.ts";
-
-export { errorReply, featureRoutes, maxExecs, maxExecsPerCaller };
+import { attachPolicy, wsUpgrades } from "./ws-upgrades.ts";
 
 export interface ApiListenOptions {
   host: string;
@@ -114,8 +112,6 @@ export interface ApiServicesOptions {
   previewPorts: PortRange;
   /** The same common layer the thread starter uses, for read-only placement previews. */
   dotfiles?: PylonOverlay["dotfiles"];
-  /** The harness definitions whose keys a person stores with `nexus login <harness>`. The built-ins by default. */
-  harnessDefinitions?: Readonly<Record<string, HarnessDefinition>>;
   /** Why the Nexus agent is off (credentials.ts nexusAgentOff), which health reports and a pi or Codex session is refused by. */
   nexusAgentOff?: string | undefined;
   /** The health passes' latest, null before the first. */
@@ -153,7 +149,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const { listen, auth, services, features, policy } = options;
   const { host, port, hostnames, https, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000, callerTtlMs = 15_000, clock, streamTimers } = listen;
   const { whois, allowed, deployment, people, joins } = auth;
-  const { registry, gate, harness, claude, startThread, wake, woken, probes, harnessDefinitions, nexusAgentOff, loop, log } = services;
+  const { registry, gate, harness, claude, startThread, wake, woken, probes, nexusAgentOff, loop, log } = services;
 
   const access = apiAccess(registry, wake, { deployment, allowed, people, policy });
   const { guard, wakeThread } = access;
@@ -177,7 +173,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
 
   const sse = eventStreams(streamStallMs, streamTimers);
   const admission = apiAdmission({ whois, joinWhois: joins?.whois, hostnames, callerTtlMs, ...clock === undefined ? {} : { clock }, access, log });
-  const upgrades = wsUpgrades({ registry, access, pylon, views, sse, admission, wake, woken, timing, harnessDefinitions, log });
+  const upgrades = wsUpgrades({ registry, access, pylon, views, sse, admission, wake, woken, timing, log });
 
   /** Its status first, which its agent's delete relies on, then a wake of its node, the end of its streams and terminals, and its agent's delete. */
   async function deleteThread(t: Thread): Promise<Thread> {
@@ -193,11 +189,11 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, policy, harness, startThread, claude, agents, viewsOf, agentOf, deleteThread, draining, gate };
 
   function joinRoute(j: NonNullable<ApiAuthOptions["joins"]>): RouteEntry {
-    return ["POST", /^\/v1\/join$/, { role: "joiner", why: "a token only root on the control plane's machine mints admits the machine that sends it" }, async (_, r) => {
+    return on(systemRoutes.join, { role: "joiner", why: "a token only root on the control plane's machine mints admits the machine that sends it" }, async (_, r) => {
       const node = joinNode(registry, allowed, j.configured, { id: r.caller, host: r.host! }, parse(joinRequestSchema, await r.body()));
       j.joined(node);
       return ok({ node: node.name, tailnetNodeId: node.tailnetNodeId, ...(j.probeKey === undefined ? {} : { probeKey: j.probeKey }) });
-    }];
+    });
   }
 
   let tls!: ReturnType<typeof startTlsRenewal>;
@@ -213,7 +209,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     // does not upgrade. It answers what the upgrade would get, or 426 when the upgrade would be taken.
     ["GET", attachRoute, attachPolicy, (m, r) => {
       upgrades.attachable(m[1]!, r.query, r.caller);
-      return { status: 426, body: { error: "the attach route answers only a WebSocket upgrade", code: null, retryable: false } };
+      return { status: 426, body: { error: "the attach route answers only a WebSocket upgrade", code: "upgrade-required", retryable: false } };
     }],
     ...featureRoutes(kit, options, nodeHealth),
   ];

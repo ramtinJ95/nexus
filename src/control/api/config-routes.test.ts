@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { releasePins } from "../../image/recipe.ts";
-import { harnessIds } from "../../protocol/harnesses.ts";
+import { harnessIds, withBuiltIns } from "../../protocol/harnesses.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
 import { defaultRoles, resolveRoles } from "../../protocol/roles.ts";
 import { seedApi, testApi } from "../../test-support/api-kit.ts";
@@ -29,7 +29,8 @@ test("with nothing set, config shows the solo defaults, this release's pins and 
 test("a seat, pin or harness set in control.json shows control.json as its source, with --project and without, until the project names its own", async (t) => {
   const s = await testApi(t, {
     controlRoles: { reviewer: { agent: "claude-code", model: "claude-sonnet-5-5" }, secondReviewer: null },
-    config: { pins: { release, overrides: { claudeCode: "9.9.9" } }, harnessModel: "gpt-6-astra", harnesses: { "node-repl": nodeRepl } },
+    harnesses: { "node-repl": nodeRepl },
+    config: { pins: { release, overrides: { claudeCode: "9.9.9" } }, harnessModel: "gpt-6-astra" },
   });
   await seedApi(s);
   const reviewer = { role: "reviewer", agent: "claude-code", model: "claude-sonnet-5-5", effort: null, rule: null, source: "control.json" };
@@ -59,7 +60,7 @@ test("config for a project that does not exist is a 404 that names it", async (t
 test("GET /v1/harnesses answers every definition, built-in and control.json's, with its worker, its session variable, its mark and its conversation", async (t) => {
   const conversation = { store: { path: ".acme" }, files: [{ path: "sessions/{id}.jsonl", snapshot: "lines" }] } as const;
   const acme = { ...nodeRepl, label: "Acme", session: { ...nodeRepl.session, command: "acme", sessionEnv: "ACME_SESSION_ID", markEnv: "ACME_AGENT" }, worker: { driver: "acp", argv: ["acme", "acp"] }, conversation } as const;
-  const s = await testApi(t, { config: { pins: { release, overrides: {} }, harnessModel: "gpt-6-astra", harnesses: { acme, "node-repl": nodeRepl } } });
+  const s = await testApi(t, { harnesses: { acme, "node-repl": nodeRepl }, config: { pins: { release, overrides: {} }, harnessModel: "gpt-6-astra" } });
   const shown = await s.call("GET", "/v1/harnesses");
   assert.equal(shown.status, 200, JSON.stringify(shown.body));
   assert.deepEqual(shown.body.map((h: { id: string }) => h.id), [...harnessIds, "acme", "node-repl"]);
@@ -77,7 +78,7 @@ test("GET /v1/harnesses answers every definition, built-in and control.json's, w
 
 test("configRunnable derives every built-in and custom worker from HarnessDefinitions and WorkerDriver", () => {
   const acme = { ...nodeRepl, label: "Acme", worker: { driver: "acp", argv: ["acme", "acp"] } } as const;
-  const runnable = configRunnable({ harnessModel: "gpt-6-astra", harnesses: { acme, "node-repl": nodeRepl } });
+  const runnable = configRunnable("gpt-6-astra", withBuiltIns({ acme, "node-repl": nodeRepl }));
   const resolved = resolveRoles(defaultRoles(false), runnable, undefined, [{
     builder: { agent: "codex", model: "gpt-6-astra" },
     reviewer: { agent: "antigravity", model: "gemini-3" },

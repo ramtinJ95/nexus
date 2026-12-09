@@ -6,7 +6,8 @@
  */
 import type { ThreadId } from "../../foundation/ids.ts";
 import type { Registry } from "../registry.ts";
-import { agentOf, type Thread } from "../thread-store.ts";
+import { agentOf } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 
 /** Reads by key, each key once. `known` are values the caller read already. */
 function once<K, R>(read: (key: K) => R, known: Iterable<readonly [K, R]> = []): (key: K) => R {

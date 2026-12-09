@@ -1,7 +1,7 @@
 import { operator } from "../people.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import type { Review, Round } from "../../contract/reviews.ts";
 import type { ImageId, NodeName, TailnetNodeId } from "../../foundation/ids.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "../agent-protocol.ts";

@@ -6,7 +6,6 @@
 import { readFile } from "node:fs/promises";
 import type { NodeName, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { connectProbe, type ProbeClient } from "../protocol/client.ts";
-import { withBuiltIns } from "../protocol/harnesses.ts";
 import { wakesDeployers } from "./releases.ts";
 import { isDeployer, threadWaker } from "./access.ts";
 import { peopleOf } from "./people.ts";
@@ -176,7 +175,6 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     dotfiles: config.dotfiles,
     gitIdentity: config.gitIdentity,
     guide,
-    harnesses: config.harnesses,
     models: claudeManaged.policy,
     nexusAgentOff: off,
     githubApp: appInstallation !== null,
@@ -226,7 +224,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
         },
         log,
       }));
-      const sharedHarness = policy.harnessJudgmentsOnly ? judgmentsOnly(rawHarness, policy, withBuiltIns(config.harnesses)) : rawHarness;
+      const sharedHarness = policy.harnessJudgmentsOnly ? judgmentsOnly(rawHarness, policy, registry.harnesses) : rawHarness;
       return { harness: gateTurns(off === undefined ? sharedHarness : agentOff(sharedHarness, off), gate), wake };
     },
   });
@@ -255,7 +253,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const deployment = { self: config.self.tailnetNodeId, deployers: new Set(config.deployers ?? []), keys: config.deployKeys ?? {} };
   const checkRunDeps = { registry, probes: probeMap, startThread, wake: wakeThread };
   const reviews = services.start(github === null ? null : { everyMs: passMs, ...reviewLoop({
-    registry, github, inbox, harnessModel: config.harness.model.modelId, harnesses: config.harnesses, startThread,
+    registry, github, inbox, harnessModel: config.harness.model.modelId, startThread,
     agentState: agents.state,
     brief: agents.brief,
     personWrote: agents.personWrote,
@@ -346,7 +344,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
       images,
       usageBackfill: backfill,
       doctor,
-      config: { pins, harnessModel: config.harness.model.modelId, harnesses: config.harnesses ?? {} },
+      config: { pins, harnessModel: config.harness.model.modelId },
     },
   }));
   // After the API, whose delete it shares, so it closes first.

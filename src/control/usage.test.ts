@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openRegistry, type Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { addThread as addTestThread, observeNode, seedRegistry, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import { usageCounter } from "./usage-counter.ts";
 import { recordSeed } from "./handoff.ts";

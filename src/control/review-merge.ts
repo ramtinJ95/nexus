@@ -18,7 +18,7 @@ import {
 } from "./review-model.ts";
 import { changeAt } from "./review-holds.ts";
 import { checkedAt, throttle, toBuilder, withRound } from "./review-talk.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 
 /** How long GitHub may take to push the update of a branch it accepted before the loop asks for it again. */
 const updateGraceMs = 60_000;

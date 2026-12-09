@@ -59,12 +59,14 @@ test("a refused stream's reason is the error its plain request answers, and a st
     "/threads/th-full/stream": new Response(JSON.stringify({ error: "16 streams are open, the most this control plane serves at once", code: null, retryable: false }), { status: 503 }),
     "/threads/th-gone/stream": new Response("not json", { status: 502 }),
     "/threads/th-free/stream": { ok: true, status: 200, body: { cancel: async () => cancelled.push("stream") } },
-    "/v1/threads/th-free/attach": { ok: false, status: 426, body: { cancel: async () => cancelled.push("attach") } },
+    "/v1/threads/th-free/attach": new Response(JSON.stringify({ error: "the attach route answers only a WebSocket upgrade", code: "upgrade-required", retryable: false }), { status: 426 }),
+    "/v1/threads/th-other-426/attach": new Response(JSON.stringify({ error: "other upgrade refusal", code: null, retryable: false }), { status: 426 }),
   };
   const globals = { fetch: async (url) => replies[url], AbortSignal };
   assert.equal(await refusalAt("/threads/th-full/stream", globals), "16 streams are open, the most this control plane serves at once");
   assert.equal(await refusalAt("/threads/th-gone/stream", globals), "the control plane answered 502");
   assert.equal(await refusalAt("/threads/th-free/stream", globals), null);
   assert.equal(await refusalAt("/v1/threads/th-free/attach", globals), null);
-  assert.deepEqual(cancelled, ["stream", "attach"], "a stream it would take is let go at once");
+  assert.equal(await refusalAt("/v1/threads/th-other-426/attach", globals), "other upgrade refusal");
+  assert.deepEqual(cancelled, ["stream"], "a stream it would take is let go at once");
 });
