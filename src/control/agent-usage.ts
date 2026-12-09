@@ -8,9 +8,7 @@ import { z } from "zod";
 import { parseJson } from "../foundation/parse.ts";
 import { openPython, pipeOutput, type OpenPipe } from "../pipe.ts";
 import { claudeProjects, piSessions, workersDir } from "../../images/pylon/nexus-contract.ts";
-import type { Tokens } from "../contract/usage.ts";
-
-export type AgentKind = "claude" | "pi" | "acp";
+import { agentKinds, type AgentKind, type Tokens } from "../contract/usage.ts";
 
 /**
  * One model call as an agent recorded it. `id` names the call wherever it is read from: `claude:<message ID>` for
@@ -35,7 +33,7 @@ const usageReadDeadlineMs = 60_000;
  */
 const tokens = z.int().nonnegative().max(1e9);
 const callSchema = z.strictObject({
-  id: z.string().max(1000), agent: z.enum(["claude", "pi", "acp"]), model: z.string().min(1).max(200), at: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  id: z.string().max(1000), agent: z.enum(agentKinds), model: z.string().min(1).max(200), at: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   input: tokens, output: tokens, cacheWrite: tokens, cacheRead: tokens,
 }).refine((c) => c.id.startsWith(`${c.agent}:`) && c.id.length > c.agent.length + 1, "a call's ID must name its agent");
 /** Where a read of a file stopped, and the SHA-256 of the up to 4 KiB before it, which a replaced file does not match. */

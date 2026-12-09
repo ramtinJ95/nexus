@@ -327,6 +327,9 @@ const blocks = table<Block>({
   tool_use: (block, at) => [{ kind: "tool", at, id: cut(str(block.id, "id"), textLimits.summary), name: cut(str(block.name, "name"), textLimits.summary), input: cutStrings(fields(block.input, "input")) as Record<string, unknown> }],
 });
 
+/** The text of the notice entry written when a Claude Code turn is interrupted by the person, matched by claude-worker.ts. */
+export const interruptedNotice = "Interrupted";
+
 const interruptions = new Set(["[Request interrupted by user]", "[Request interrupted by user for tool use]"]);
 
 function userRecord(r: Fields, at: number, where: Where): WorkerEntry[] {
@@ -360,7 +363,7 @@ function userRecord(r: Fields, at: number, where: Where): WorkerEntry[] {
     if (type === "tool_result") {
       const output = background ? "Started in the background" : cut(typeof part.content === "string" ? part.content : partsText(list(part.content ?? [], "content").filter((p) => !isFields(p) || p.type !== "image")), textLimits.output);
       entries.push({ kind: "result", at, toolUseId: cut(str(part.tool_use_id, "tool_use_id"), textLimits.summary), output, isError: part.is_error === true, ...withImages(imagesOf(i)) });
-    } else if (type === "text" && interruptions.has(str(part.text, "text"))) entries.push(notice(at, "info", "Interrupted"));
+    } else if (type === "text" && interruptions.has(str(part.text, "text"))) entries.push(notice(at, "info", interruptedNotice));
     else if (type === "text") words.push(unpasted(str(part.text, "text")));
     else if (type === "image") pasted.push(...imagesOf(i));
     else entries.push(record(`user/${type}`, part, at));
