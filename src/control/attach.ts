@@ -36,6 +36,8 @@ export interface PylonDoor {
   look(): Look;
   /** Records human activity, wakes the node and opens the terminal. Rejects with ProbeError, `not-running` until the pylon runs. */
   open(request: AttachRequest): Promise<Terminal>;
+  /** Resolves at the loop's next wake (such as `loop.woken()`), so waiting attaches retry on wakes rather than sleeping `pollMs`. */
+  woken?: () => Promise<void>;
 }
 
 /** Why the control plane ends an attach itself, as the reason of serveAttach's signal. */
@@ -217,7 +219,19 @@ export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: Attac
         const where = shown === null ? "Its node does not run it yet" : `It is ${shown}`;
         return { kind: "refused", error: { kind: "failed", message: `the pylon of ${door.thread} did not run within ${timing.waitMs / 1000} s. ${where}` } };
       }
-      await sleep(timing.pollMs, undefined, { signal: ended }).catch(() => undefined);
+      const left = deadline - Date.now();
+      if (door.woken !== undefined) {
+        const timeout = new AbortController();
+        const waitSignal = AbortSignal.any([ended, timeout.signal]);
+        await Promise.race([
+          door.woken(),
+          aborted(ended),
+          sleep(left, undefined, { signal: waitSignal, ref: false }).catch(() => undefined),
+        ]);
+        timeout.abort();
+      } else {
+        await sleep(Math.min(timing.pollMs, left), undefined, { signal: ended, ref: false }).catch(() => undefined);
+      }
     }
   }
 

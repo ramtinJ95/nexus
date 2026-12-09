@@ -331,3 +331,41 @@ test("a message that is not an attach message closes the link with 1008 and hang
   await a.served;
   assert.deepEqual(program.calls, [["hangUp"]]);
 });
+
+test("an attach with door.woken retries on wake signals without sleeping pollMs", async () => {
+  const program = fakeTerminal();
+  const wakes = new Set<() => void>();
+  let waitCount = 0;
+  const waited = new Set<() => void>();
+  const woken = () => {
+    waitCount++;
+    for (const resolve of waited) resolve();
+    waited.clear();
+    return new Promise<void>((resolve) => wakes.add(resolve));
+  };
+  const wake = () => { for (const resolve of wakes) resolve(); wakes.clear(); };
+  const waitsReached = async (n: number) => {
+    while (waitCount < n) await new Promise<void>((resolve) => waited.add(resolve));
+  };
+  const { door, asked, state } = fakeDoor(["not-running", "not-running", program], { kind: "pylon", state: "paused" });
+  const signalledDoor: PylonDoor = { ...door, woken };
+  const a = await attach(signalledDoor, { timing: { pingMs: 60_000, waitMs: 60_000, pollMs: 60_000, hangUpMs: 5_000 } });
+  assert.deepEqual(await a.messages(1), [{ type: "waiting", pylon: "paused" }]);
+  await waitsReached(1);
+  assert.equal(asked.length, 1);
+
+  state.look = { kind: "pylon", state: "spawning" };
+  wake();
+  assert.deepEqual(await a.messages(2), [{ type: "waiting", pylon: "paused" }, { type: "waiting", pylon: "spawning" }]);
+  await waitsReached(2);
+  assert.equal(asked.length, 2);
+
+  state.look = { kind: "pylon", state: "running" };
+  wake();
+  assert.deepEqual(await a.messages(3), [{ type: "waiting", pylon: "paused" }, { type: "waiting", pylon: "spawning" }, { type: "attached" }]);
+  assert.equal(asked.length, 3);
+
+  program.exit(0);
+  assert.equal(await a.closed, 1000);
+  await a.served;
+});

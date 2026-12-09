@@ -343,7 +343,7 @@ export function startLoop(options: LoopOptions): Loop {
 
   function linkDown(node: NodeName, link: Link) {
     link.up = false;
-    link.offline ??= setTimeout(() => { link.offline = null; registry.nodes.markOffline(node); }, offlineAfterMs);
+    link.offline ??= setTimeout(() => { link.offline = null; registry.nodes.markOffline(node); }, offlineAfterMs).unref();
   }
 
   function linkUp(link: Link) {
@@ -356,11 +356,11 @@ export function startLoop(options: LoopOptions): Loop {
     const listed = new Set<PylonId>();
     while (!shutdown.signal.aborted) {
       const connection = new AbortController();
-      let silence = setTimeout(() => connection.abort(), silenceMs);
+      let silence = setTimeout(() => connection.abort(), silenceMs).unref();
       try {
         for await (const event of link.probe.observe(AbortSignal.any([shutdown.signal, connection.signal]))) {
           clearTimeout(silence);
-          silence = setTimeout(() => connection.abort(), silenceMs);
+          silence = setTimeout(() => connection.abort(), silenceMs).unref();
           // The last one ingested, including the one from before a reconnect or a restart.
           const last = link.last;
           const current = merge(last, event);
@@ -396,7 +396,7 @@ export function startLoop(options: LoopOptions): Loop {
       }
       if (shutdown.signal.aborted) return;
       linkDown(node, link);
-      await delay(reconnectMs, undefined, { signal: shutdown.signal }).catch(() => undefined);
+      await delay(reconnectMs, undefined, { signal: shutdown.signal, ref: false }).catch(() => undefined);
     }
   }
 

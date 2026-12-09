@@ -87,7 +87,7 @@ export function chatgptLogins(options: { logins: Pick<LoginStore, "chatgptDevice
     const deviceId = await logins.chatgptDevice(person);
     if (closed) throw new Refusal("unavailable", "the control plane is shutting down");
     const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), chatgptSignInMs);
+    const timer = setTimeout(() => stop.abort(), chatgptSignInMs).unref();
     let paste!: (url: string) => void;
     const pasted = new Promise<string>((resolve) => { paste = resolve; });
     let shown!: (url: string) => void;

@@ -470,7 +470,7 @@ test("a pylon's read is refused whole when a call claims another agent's ID or a
   const thread = addThread(registry);
   registry.usage.recordUsage(thread.id, [{ id: "harness:7/1", agent: "pi", model: "gpt-6-astra", at: 0, input: 1, output: 1, cacheWrite: 0, cacheRead: 0 }]);
   const call = (id: string, input: number) => JSON.stringify({ id, agent: "pi", model: "gpt-6-astra", at: 1, input, output: 0, cacheWrite: 0, cacheRead: 0 });
-  // The counter's sweep at start takes the first reply, and the sweep after it the second.
+  // The first two sweeps take the two bad replies, and the third takes the clean one.
   const lines = [[call("pi:ok", 5), call("harness:7/1", 1_000_000)], [call("pi:ok", 5), call("pi:huge", 2e9)], [call("pi:ok", 5)]];
   const probe = {
     stream: async () => {
@@ -481,6 +481,7 @@ test("a pylon's read is refused whole when a call claims another agent's ID or a
   const logged: string[] = [];
   const counter = usageCounter({ registry, probes: new Map([[node, probe]]), harness: noHarness, sweepMs: 3_600_000, log: (m) => logged.push(m) });
   t.after(() => counter.close());
+  await counter.sweep();
   await counter.sweep();
   assert.equal(totals(registry).calls, 1, "neither read recorded anything");
   assert.equal(logged.length, 2);

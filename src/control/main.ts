@@ -332,6 +332,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     health: health.latest,
     config: { pins, harnessModel: config.harness.model.modelId, harnesses: config.harnesses ?? {} },
     loop: loopDelay.latest,
+    woken: loop.woken,
   }));
   // After the API, whose delete it shares, so it closes first.
   services.start({ everyMs: retentionPassMs, ...retentionPass({ registry, deleteThread: api.deleteThread, log }) });
