@@ -266,26 +266,30 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
    * its boot while it runs, as the boot is stamped by its host's clock and its turns by the pylon's, and Infinity while
    * it is stopped. A pylon booting, stopping, broken or not observed says nothing.
    */
-  function turnCuts(threads: readonly ThreadId[]): Map<ThreadId, number> {
+  function turnCuts(threads: readonly ThreadId[]): { cuts: Map<ThreadId, number>; harnesses: Map<ThreadId, HarnessDefinitions> } {
     const cuts = new Map<ThreadId, number>();
+    const harnesses = new Map<ThreadId, HarnessDefinitions>();
     const observed = new Map<NodeName, NodeObservation | null>();
-    for (const r of sql("SELECT id, thread, node FROM pylons WHERE thread IN (SELECT value FROM json_each(?))").all(JSON.stringify(threads))) {
+    for (const r of sql("SELECT id, thread, node, json_extract(boot, '$.harnesses') AS harnesses FROM pylons WHERE thread IN (SELECT value FROM json_each(?))").all(JSON.stringify(threads))) {
       const on = r.node as NodeName;
       if (!observed.has(on)) observed.set(on, node(on)?.observation ?? null);
       const facts = observed.get(on)?.pylons.find((p) => p.pylonId === r.id);
       if (facts?.phase === "running") cuts.set(r.thread as ThreadId, Date.parse(facts.bootedAt) - clockSkewMs);
       else if (facts?.phase === "stopped") cuts.set(r.thread as ThreadId, Infinity);
+      const extra = jsonOrNull<HarnessDefinitions>(r.harnesses as string | null);
+      if (extra !== null) harnesses.set(r.thread as ThreadId, extra);
     }
-    return cuts;
+    return { cuts, harnesses };
   }
-  const claudeStops = (ids: readonly ThreadId[], cuts = turnCuts(ids)) => stopsCut(ids, cuts);
+  const claudeStops = (ids: readonly ThreadId[], state = turnCuts(ids)) => stopsCut(ids, state.cuts, state.harnesses);
 
   /** The threads of `rows` with what their sessions and the participants say, read in a few queries however many rows there are. */
   function withSessions(rows: readonly Row[]): Thread[] {
     if (rows.length === 0) return [];
     const threadIds = rows.map((r) => r.id as ThreadId);
     const ids = JSON.stringify(threadIds);
-    const cuts = turnCuts(threadIds);
+    const cutState = turnCuts(threadIds);
+    const { cuts } = cutState;
     // A turn its pylon stopped under no longer runs, though no report of its end came.
     const live = new Map(sql(`SELECT a.thread, max(a.updated_at) AS at, min(a.started_at) AS since, max(o.at) AS heard FROM session_activity a
       LEFT JOIN session_order o ON o.thread = a.thread AND o.session = a.session
@@ -303,7 +307,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     const archived = new Map(sql("SELECT * FROM thread_archives WHERE thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => [r.thread as ThreadId, r]));
     const unbooted = new Set(sql("SELECT thread FROM pylons WHERE booted_at IS NULL AND thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => r.thread as ThreadId));
     const backedUp = backedUpAt();
-    const stops = claudeStops(threadIds.filter((id) => !live.has(id)), cuts);
+    const stops = claudeStops(threadIds.filter((id) => !live.has(id)), cutState);
     const holds = [...participants.flatMap((p) => [...p.awaited?.(threadIds) ?? []]), ...claude.resumeHolds(threadIds)];
     const now = clock();
     const threads = rows.map((row): Thread => {

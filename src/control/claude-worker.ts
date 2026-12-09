@@ -157,12 +157,10 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
    * Infinity for a stopped one. A turn that started before its cut and never ended died with its session, which a pause
    * or a reboot ends without the hook that reports a session's end.
    */
-  function claudeStops(ids: readonly ThreadId[], cuts: ReadonlyMap<ThreadId, number>): Map<ThreadId, ClaudeStop> {
+  function claudeStops(ids: readonly ThreadId[], cuts: ReadonlyMap<ThreadId, number>, bootHarnesses: ReadonlyMap<ThreadId, HarnessDefinitions> = new Map()): Map<ThreadId, ClaudeStop> {
     const stops = new Map<ThreadId, ClaudeStop>();
     if (ids.length === 0) return stops;
-    const workers = sql(`SELECT w.thread, w.harness, w.turn_at, w.died_at, w.turn_ended_at, w.turn_beat_at,
-      json_extract(p.boot, '$.harnesses') AS harnesses, t.thread IS NOT NULL AS read
-      FROM workers w LEFT JOIN pylons p ON p.thread = w.thread LEFT JOIN worker_transcripts t ON t.thread = w.thread AND t.session = w.session
+    const workers = sql(`SELECT w.thread, w.harness, w.turn_at, w.died_at, w.turn_ended_at, w.turn_beat_at, t.thread IS NOT NULL AS read FROM workers w LEFT JOIN worker_transcripts t ON t.thread = w.thread AND t.session = w.session
       WHERE w.thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids));
     const entries = new Map<ThreadId, WorkerEntry[]>();
     // Each thread's newest 16 through the index, as a window over the threads' entries would rank every one it keeps.
@@ -186,7 +184,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       const finished = turnAt !== null && (entries.get(id) ?? []).some((e) => e.at !== null && e.at >= turnAt && (e.kind === "turn" || (e.kind === "notice" && e.text === "Interrupted")));
       const open = turnAt !== null && !finished && ((w.turn_ended_at as number | null) ?? -Infinity) < turnAt;
       const cut = open && turnAt < (cuts.get(id) ?? -Infinity);
-      const name = workerDriverFor(w.harness as HarnessId, jsonOrNull<HarnessDefinitions>(w.harnesses as string | null) ?? undefined).shortName;
+      const name = workerDriverFor(w.harness as HarnessId, bootHarnesses.get(id)).shortName;
       const reason = cut ? `its pylon stopped during the turn, which ended its ${name} session` : `its ${name} session ended during the turn`;
       const ended = typeof w.died_at === "number" && open && w.died_at >= turnAt! ? w.died_at : null;
       if (ended !== null && (current === null || ended >= current.at)) stops.set(id, { turnDied: { at: ended, cause: "session-ended", reason } });
