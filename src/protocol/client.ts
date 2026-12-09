@@ -131,7 +131,6 @@ export function connectProbe(node: NodeName, tailnetHost: string, expected: Tail
   /** whois of each connection's peer: the node at the other end of a connection never changes while it is open. */
   const peerOf = perSocket<TailnetNodeId | null>();
   const streamTimeoutMs = options.streamTimeoutMs ?? streamAnswerMs;
-  /** Explicit state of the probe contract observed by `observe()`, gating `command()`. */
   let contract: ProbeContractState = { status: "unobserved" };
 
   function sendAfterWhois(req: ReturnType<typeof request>, what: "connection" | "stream", body?: string | Buffer): void {

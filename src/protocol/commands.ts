@@ -107,10 +107,10 @@ export type CommandResult =
   /** `refused` says why the pylon left a port a service's preview owns, for a person to read. Null once the port is not linked. */
   | { kind: "unlink-port"; refused: string | null };
 
-/** The longest message a person sends a Claude session, or a prompt they start one with. */
+/** The longest message a person sends a worker session, or a prompt they start one with. */
 export const maxPromptChars = 16_384;
 /**
- * The longest message Nexus sends a Claude session. One longer than `inlinePromptChars` goes in a file the session is
+ * The longest message Nexus sends a worker session. One longer than `inlinePromptChars` goes in a file the session is
  * told to read (probe/guest/sessions.ts). The probe's request body takes 1,048,576 characters, counted as UTF-16 code
  * units, not bytes (node-base/request-body.ts), so a character of 3 or 4 UTF-8 bytes counts as 1 or 2, as it does here.
  * A message holds no control character but a newline (claudeTextProblem), so JSON escapes each to at most 2, and this fits.

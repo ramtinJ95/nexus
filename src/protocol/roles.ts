@@ -70,7 +70,6 @@ export const sharedRoles = {
   secondReviewer: null,
 } as const satisfies Roles;
 
-/** The default seats of a shared install, or else a solo one. */
 export const defaultRoles = (shared: boolean): Roles => shared ? sharedRoles : soloRoles;
 
 /** The Nexus agent's model family, as the harness runs OpenAI's models. */
