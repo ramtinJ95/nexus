@@ -1,5 +1,4 @@
-import type { People } from "./people.ts";
-import { installPolicyOf, type InstallPolicy } from "./install-policy.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import type { PullRequest } from "../contract/threads.ts";
 
 /** What the review loop needs of a PR beyond the watch's summary. `mergeCommit` is null until it is merged. */
@@ -288,9 +287,9 @@ export function githubClient(
  */
 export function controlGitHub(
   token: string | (() => Promise<string>),
-  policyOrPeople: InstallPolicy | People,
+  policy: InstallPolicy,
   tokenStatus?: () => Promise<TokenAnswer>,
 ): { github: GitHub & { token(): Promise<TokenAnswer> }; landing: GitHubLanding | null } {
   const { update, merge, ...github } = githubClient(token, fetch, Date.now, tokenStatus);
-  return { github, landing: installPolicyOf(policyOrPeople).landingEnabled ? { update, merge } : null };
+  return { github, landing: policy.landingEnabled ? { update, merge } : null };
 }

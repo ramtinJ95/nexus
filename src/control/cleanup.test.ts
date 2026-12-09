@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanupPass } from "./cleanup.ts";
+import { installPolicy, soloPolicy } from "./install-policy.ts";
 import { addThread, observeNode, seedRegistry, testNode, testRegistry } from "../test-support/registry-kit.ts";
 import { testImage } from "../test-support/kit.ts";
 import type { ReleaseInventory } from "../protocol/deploy.ts";
@@ -68,7 +69,7 @@ function setUp(t: import("node:test").TestContext) {
   const synced = new Map<Person, BundleId>();
   const people = { shared: true as const, roles: new Map([[alice, "engineer" as const], [bob, "engineer" as const]]), pylonCaps: new Map() };
   const setups = { stored: async (person: Person) => ({ bundle: synced.has(person) ? { id: synced.get(person)! } : null }) };
-  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), people, setups, log: (m) => logs.push(m), now: () => clock++ });
+  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), policy: installPolicy(people), setups, log: (m) => logs.push(m), now: () => clock++ });
   return {
     registry, pass, dropped, refuse, unsized, observe, logs, synced,
     onSize: (next: () => unknown) => { sizing = next; }, onDrop: (next: () => unknown) => { dropping = next; }, later: (ms: number) => { clock += ms; },
@@ -147,7 +148,7 @@ test("before any image is current, no image or template is deleted", async (t) =
     artifactUsage: async () => ({ artifacts: [older, oldTemplate.id].map((id) => ({ id, bytes: gib })) }),
     dropArtifacts: async (ids: readonly PortableArtifactId[]) => { dropped.push([...ids]); return { outcomes: {} }; },
   };
-  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), people: { shared: false }, setups: { stored: async () => ({ bundle: null }) }, log: () => undefined, now: () => now });
+  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), policy: soloPolicy, setups: { stored: async () => ({ bundle: null }) }, log: () => undefined, now: () => now });
   await pass.poll();
   assert.deepEqual(dropped, []);
 });
@@ -211,7 +212,7 @@ test("each node's cleanup runs beside the others', so a probe that does not answ
     },
   });
   const pass = cleanupPass({
-    registry, probes: new Map([testNode, "infra-testbench" as NodeName].map((n) => [n, probe(n)])), people: { shared: false, roles: new Map(), pylonCaps: new Map() } as never,
+    registry, probes: new Map([testNode, "infra-testbench" as NodeName].map((n) => [n, probe(n)])), policy: soloPolicy,
     setups: { stored: async () => ({ bundle: null }) }, log: () => undefined, now: () => now,
   });
   const running = pass.poll();
@@ -339,7 +340,7 @@ test("the people's setups are read once a pass, however many batches of bundles 
   const probe = { artifactUsage: async () => ({ artifacts: [] }), dropArtifacts: async (ids: readonly PortableArtifactId[]) => { dropped.push([...ids]); return { outcomes: {} }; } };
   const people = { shared: true as const, roles: new Map([[alice, "engineer" as const], [bob, "engineer" as const]]), pylonCaps: new Map() };
   const setups = { stored: async () => { reads++; return { bundle: null }; } };
-  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), people, setups, log: () => undefined, now: () => now });
+  const pass = cleanupPass({ registry, probes: new Map([[testNode, probe]]), policy: installPolicy(people), setups, log: () => undefined, now: () => now });
   await pass.poll();
   assert.deepEqual(bundlesDropped(dropped).map((ids) => ids.length), [1_000, 1_000, 1]);
   assert.equal(reads, 2, "each person's setup once, not once a batch");
@@ -355,7 +356,7 @@ test("on a solo install, cleanup drops unreferenced setup bundles while keeping 
   const dropped: PortableArtifactId[][] = [];
   const probe = { artifactUsage: async () => ({ artifacts: [] }), dropArtifacts: async (ids: readonly PortableArtifactId[]) => { dropped.push([...ids]); return { outcomes: Object.fromEntries(ids.map((id) => [id, { state: "deleted" as const, bytes: 0 }])) }; } };
   const pass = cleanupPass({
-    registry, probes: new Map([[testNode, probe]]), people: { shared: false },
+    registry, probes: new Map([[testNode, probe]]), policy: soloPolicy,
     setups: { stored: async (person: Person) => ({ bundle: person === "operator" ? { id: b2 } : null }) },
     log: () => undefined, now: () => now,
   });

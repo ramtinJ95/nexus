@@ -10,7 +10,8 @@
  * pass and read rather than stored, so a reopened or later-merged pull request unblocks it. None starts on its own while
  * a review's gate pylon waits for room (`gateAhead`), so the gate gets the room that frees first, and its record says so.
  */
-import { operator, solo, type People, type Starter } from "./people.ts";
+import { operator, type Starter } from "./people.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import type { ClaudeModelPolicy } from "../protocol/models.ts";
 import { resolveWorkerHarness, workerDriverFor } from "./worker-driver.ts";
 import { newThreadId, requestIds, type ThreadId } from "../foundation/ids.ts";
@@ -119,14 +120,14 @@ export function threadQueue(options: {
   /** The drain gate, which refuses a start while a deploy drains and counts one in flight as a turn starting. */
   gate: { run<T>(action: () => Promise<T>): Promise<T> };
   log?: (message: string) => void;
-  people?: People | undefined;
+  policy: InstallPolicy;
   /** The install's denied Claude models, which a start is refused by when it is queued. */
   models?: ClaudeModelPolicy | undefined;
   setups?: Pick<SetupStore, "stored"> | undefined;
   /** Why the Nexus agent is off, which a start on it is refused by when it is queued. */
   nexusAgentOff?: string | undefined;
 }): ThreadQueue {
-  const { registry, startThread, send, gate, log = () => {}, people = solo, models, setups, nexusAgentOff } = options;
+  const { registry, startThread, send, gate, log = () => {}, policy, models, setups, nexusAgentOff } = options;
   const starting = new Map<ThreadId, Promise<Thread>>();
 
   function queued(id: ThreadId): QueuedRecord {
@@ -196,7 +197,7 @@ export function threadQueue(options: {
   function addWithPrefix(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, prefix: string | null, key?: StartKey): QueuedRecord {
     const broken = brokenRule(startRules, briefOfRequest(request, message));
     if (broken !== undefined) throw new Refusal("invalid", broken);
-    const project = checkStart(registry, { request, role: "builder" }, people, models, prefix, nexusAgentOff);
+    const project = checkStart(registry, { request, role: "builder" }, policy, models, prefix, nexusAgentOff);
     const ids = [...new Set(after)] as ThreadId[];
     for (const id of ids) {
       const t = registry.threads.thread(id);

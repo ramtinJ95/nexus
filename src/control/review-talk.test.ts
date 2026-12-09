@@ -18,6 +18,7 @@ import { phaseNote } from "./wording.ts";
 import { ended } from "./review-model.ts";
 import type { Review } from "../contract/reviews.ts";
 import { reviewLoop, type ReviewDeps } from "./review.ts";
+import { installPolicy } from "./install-policy.ts";
 import { agentReader, heard } from "./agent-conversation.ts";
 import { agentInbox } from "./inbox.ts";
 import { claudeConversations } from "./claude-conversation.ts";
@@ -644,7 +645,7 @@ async function sharedReviewer(t: import("node:test").TestContext, committed: num
   let clock = Date.now();
   let hearing = () => {};
   const deps: ReviewDeps = {
-    registry: s.registry, harnessModel: "gpt-6-astra", people, lands: null, startThread: s.startThread, now: () => clock,
+    registry: s.registry, harnessModel: "gpt-6-astra", policy: installPolicy(people), lands: null, startThread: s.startThread, now: () => clock,
     github: { find: async () => [7], poll: async () => structuredClone(snapshot), files: async () => files, change: async () => files, behind: async () => false, has: async () => false, label: async () => ({ kind: "labelled" }) },
     inbox: async () => "delivered",
     agentState: async (target, since) => { hearing(); return { ...heard(target, s.registry.threads.claudeEntries(target.id), since), replies: [], failure: null }; },

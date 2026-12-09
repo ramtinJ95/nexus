@@ -13,8 +13,7 @@ import { releaseKeeps } from "../deploy/release-cleanup.ts";
 import type { ReleaseInventory } from "../protocol/deploy.ts";
 import { singleFlight } from "../util/single-flight.ts";
 import type { Registry } from "./registry.ts";
-import { solo, type People } from "./people.ts";
-import { installPolicy, type InstallPolicy } from "./install-policy.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import { artifactKept, bundleDrops, bytesText, cleanupCandidates, type NodeFacts } from "./cleanup-model.ts";
 import type { Deleted } from "./cleanup-store.ts";
 import { isOpenStatus } from "./reconcile.ts";
@@ -26,9 +25,9 @@ export const cleanupEveryMs = 60_000;
 const outcomeText = (outcome: DeleteOutcome | undefined) => outcome === undefined ? "unreported"
   : outcome.state === "deleted" ? `deleted, ${bytesText(outcome.bytes)}` : outcome.state === "gone" ? "gone" : `skipped: ${outcome.reason}`;
 
-export function cleanupPass({ registry, probes, people, policy = installPolicy(people ?? solo), setups, log, now = Date.now }: {
+export function cleanupPass({ registry, probes, policy, setups, log, now = Date.now }: {
   registry: CleanupRegistry; probes: ReadonlyMap<NodeName, Pick<ProbeClient, "artifactUsage" | "dropArtifacts">>;
-  people?: People; policy?: InstallPolicy; setups: { stored(person: Person): Promise<{ bundle: { id: BundleId } | null }> }; log: (message: string) => void; now?: () => number;
+  policy: InstallPolicy; setups: { stored(person: Person): Promise<{ bundle: { id: BundleId } | null }> }; log: (message: string) => void; now?: () => number;
 }) {
   const heldOn = (node: NodeName) => {
     const record = registry.nodes.node(node);

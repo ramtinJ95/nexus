@@ -1095,7 +1095,7 @@
         "message": "fix the checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "nexus agent, claude grant, shared, prefix, no second review": {
@@ -1106,7 +1106,7 @@
         "message": "fix the checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "nexus agent, claude grant, shared, no prefix, second review": {
@@ -1117,7 +1117,7 @@
         "message": "fix the checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "nexus agent, claude grant, shared, no prefix, no second review": {
@@ -1128,7 +1128,7 @@
         "message": "fix the checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "nexus agent, no claude grant, solo, prefix, second review": {
@@ -1823,7 +1823,7 @@
         "message": "fix the checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "nexus agent, no claude grant, shared, prefix, no second review": {
@@ -1834,7 +1834,7 @@
         "message": "fix the checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "nexus agent, no claude grant, shared, no prefix, second review": {
@@ -1845,7 +1845,7 @@
         "message": "fix the checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "nexus agent, no claude grant, shared, no prefix, no second review": {
@@ -1856,7 +1856,7 @@
         "message": "fix the checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "claude worker, claude grant, solo, prefix, second review": {
@@ -5362,7 +5362,7 @@
         "message": "fix the checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "--title alone, shared": {
@@ -5372,7 +5372,7 @@
         "title": "Fix checkout"
       },
       "status": 403,
-      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does"
+      "error": "A start must name a pylon agent, and a message brief is the Nexus agent's first message. On a shared install the control plane's own agent runs no person's work, since it would spend the install's one model login. A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does"
     }
   },
   "claude worker, claude grant, solo, guideFile": {

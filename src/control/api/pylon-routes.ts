@@ -8,9 +8,10 @@ import { ok, created, noContent, parse, on, type Reply, type RouteEntry, type Ap
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import { anyAllowed, type Caller } from "./access.ts";
 import { Refusal } from "../refusal.ts";
+import { allowedAgents } from "../people.ts";
 import type { LoginStore } from "../logins.ts";
 import { chatgptTokenGrant, ownerGrants } from "../../protocol/secret-grants.ts";
-import { unknownHarness, withBuiltIns, type HarnessDefinition, type HarnessId } from "../../protocol/harnesses.ts";
+import { unknownHarness, withBuiltIns, type HarnessDefinition, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
 import { pylonRoutes as routes, type ImageSource, type OpenedSession, type Preview } from "../../contract/pylon.ts";
 import { changesBaseSchema, checkoutPath, diffPaths, imageSourceSchema, previewSchema, sessionSchema } from "../../contract/pylon-parse.ts";
 
@@ -28,10 +29,10 @@ function imageType(bytes: Buffer): string | null {
 }
 
 export function pylonRoutes(
-  kit: Pick<ApiKit, "thread" | "guard" | "wakeThread" | "inPylon" | "whileRunning" | "asReader" | "owns" | "pylonCommand" | "registry" | "agents" | "shared">,
+  kit: Pick<ApiKit, "thread" | "guard" | "wakeThread" | "inPylon" | "whileRunning" | "asReader" | "owns" | "pylonCommand" | "registry" | "agents" | "policy">,
   { previewPorts, logins, nexusAgentOff }: { previewPorts: PortRange; logins: Pick<LoginStore, "kinds" | "broken">; nexusAgentOff?: string | undefined },
 ): readonly RouteEntry[] {
-  const { thread, guard, wakeThread, inPylon, whileRunning, asReader, owns, pylonCommand, registry, agents, shared } = kit;
+  const { thread, guard, wakeThread, inPylon, whileRunning, asReader, owns, pylonCommand, registry, agents, policy } = kit;
   /** Shared across every Files/Changes request on this server instance so abandoned pipes cannot accumulate unboundedly. */
   const checkoutPipes = checkoutLimiter();
 
@@ -108,14 +109,14 @@ export function pylonRoutes(
    * install lacks. pi is off on a shared install. A one-person install with no model login has no ChatGPT token to hand
    * pi or Codex. Only the owner opens a session, so the refusal speaks to them.
    */
-  async function refuseUnsigned(t: Thread, harness: HarnessId, definition: HarnessDefinition): Promise<void> {
-    if (shared && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${harness} session opens there. Open a Codex or Claude Code session instead`, "pylon-agents-only");
-    if (!shared && nexusAgentOff !== undefined && definition.signIn?.grants.some((grant) => grant.name === chatgptTokenGrant.name) === true) {
+  async function refuseUnsigned(t: Thread, harness: HarnessId, definition: HarnessDefinition, known: HarnessDefinitions): Promise<void> {
+    if (!policy.workerAllowed(definition)) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${harness} session opens there. Open a ${allowedAgents(policy, known).text} session instead`, "pylon-agents-only");
+    if (!policy.personScopedLogins && nexusAgentOff !== undefined && definition.signIn?.grants.some((grant) => grant.name === chatgptTokenGrant.name) === true) {
       throw new Refusal("conflict", `${definition.label} signs in with the control plane's ChatGPT token, so no ${harness} session opens. ${nexusAgentOff}`, "no-login");
     }
     if (definition.signIn?.login !== "chatgpt" || !definition.shared) return;
     const grant = registry.threads.pylon(t.pylonId)?.boot.network.secrets.find((s) => s.name === ownerGrants.chatgpt.name);
-    if (!shared) {
+    if (!policy.personScopedLogins) {
       if (grant === undefined) throw new Refusal("conflict", `a ${definition.label} session runs on the install's ChatGPT login, and thread ${t.id}'s pylon was not granted it, as project ${t.project} lacks the chatgpt login. Add the login to the project, then start a new thread`, "no-login");
       return;
     }
@@ -136,7 +137,7 @@ export function pylonRoutes(
     const known = withBuiltIns(registry.threads.pylon(t.pylonId)?.boot.harnesses);
     const definition = known[harness];
     if (definition === undefined) throw new Refusal("invalid", unknownHarness(harness, known));
-    await refuseUnsigned(t, harness, definition);
+    await refuseUnsigned(t, harness, definition, known);
     const { terminal } = await pylonCommand(t, { kind: "open-session", harness, title });
     return { terminal, harness, title };
   }

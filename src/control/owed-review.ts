@@ -10,7 +10,7 @@ import type { SecretGrant } from "../protocol/secret-grants.ts";
 import type { AutoReview } from "../contract/projects.ts";
 import { wasRead } from "./pr-watch-store.ts";
 import type { ThreadStatus, WatchedPr } from "../contract/threads.ts";
-import { soloPolicy } from "./install-policy.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import { settled, waitsOnPerson } from "./review-model.ts";
 import { reviewerFor } from "./review-seats.ts";
 import type { Review } from "../contract/reviews.ts";
@@ -25,6 +25,8 @@ export interface OwedFacts {
   roles: RolesLayer | undefined;
   /** Harness definitions for worker seat resolution (built-ins plus control.json's). */
   harnesses: HarnessDefinitions;
+  /** Solo-vs-shared install policy: installs that start no reviews on their own owe none. */
+  policy: InstallPolicy;
   project: { autoReview?: AutoReview | null | undefined; secrets: readonly SecretGrant[]; roles?: RolesLayer | undefined } | undefined;
   prs: readonly WatchedPr[];
   /** The builder's review, the latest one started, or null. */
@@ -47,7 +49,7 @@ export type Owed = { kind: "due"; pr: WatchedPr } | { kind: "waiting"; pr: Watch
  * once GitHub says it merges cleanly, so a builder whose earlier pull request landed rebases before the review.
  */
 export function owedReviews(f: OwedFacts): Owed[] {
-  if (f.project?.autoReview == null || f.serves) return [];
+  if (!f.policy.startsReviews || f.project?.autoReview == null || f.serves) return [];
   const prs = f.prs.filter((pr) => wasRead(pr) && pr.state === "open" && !f.reviewed(pr.repo, pr.number)).toSorted((a, b) => a.number - b.number);
   if (prs.length === 0) return [];
   const unmoved = (why: string): Owed[] => prs.map((pr) => ({ kind: "unmoved", pr, why }));
@@ -59,7 +61,7 @@ export function owedReviews(f: OwedFacts): Owed[] {
       : `no review of it can start: its builder runs ${f.agent}, and its project grants no Claude token for a reviewer on another model. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (\`nexus project edit\`)`,
     named: "no review of it can start: its reviewer seat names Claude Code, and its project grants no Claude token. Grant CLAUDE_CODE_OAUTH_TOKEN for api.anthropic.com to the project (`nexus project edit`)",
   };
-  const reviewer = reviewerFor({ agent: f.agent, model: "harness" }, f.project.secrets, "harness", soloPolicy, layers, f.harnesses, noClaude);
+  const reviewer = reviewerFor({ agent: f.agent, model: "harness" }, f.project.secrets, "harness", f.policy, layers, f.harnesses, noClaude);
   if ("why" in reviewer) return unmoved(reviewer.why);
   const r = f.review;
   if (r !== null && !settled(r)) {

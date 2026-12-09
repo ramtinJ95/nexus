@@ -20,8 +20,8 @@ import type { Log } from "./log-once.ts";
 import type { LoginStore } from "./logins.ts";
 import type { PylonOverlay } from "./overlay.ts";
 import { ownerLogins, type OwnerLogins } from "./owner-logins.ts";
-import { solo, type People } from "./people.ts";
-import { installPolicy, type InstallPolicy } from "./install-policy.ts";
+import type { People } from "./people.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import type { Registry } from "./registry.ts";
 import { bundleDelivery, type BundleDelivery, type SetupStore } from "./setups.ts";
 import type { ProjectMirror } from "./templates.ts";
@@ -54,8 +54,9 @@ export interface ComposeBaseOptions {
   probes: ReadonlyMap<NodeName, ControlPlaneProbe>;
   /** Defaults to `probes`; a test that replaces the API/transcript probe map passes it here. */
   claudeProbes?: ReadonlyMap<NodeName, Pick<ProbeClient, "stream">> | undefined;
-  people?: People | undefined;
-  policy?: InstallPolicy | undefined;
+  /** Who uses the install (forwarded to the HTTP API for access control and per-person routes). */
+  people: People;
+  policy: InstallPolicy;
   logins: LoginStore;
   setups: SetupStore;
   ownerLogins?: OwnerLoginWiring | undefined;
@@ -89,8 +90,8 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     registry,
     probes,
     claudeProbes = probes,
-    people = solo,
-    policy = installPolicy(people),
+    people,
+    policy,
     logins,
     setups,
     ownerLogins: ownerWiring,
@@ -139,7 +140,6 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     log,
     queue,
     planning: planning ? { replies: agents.replies } : null,
-    people,
     policy,
     roles,
     models,
@@ -188,6 +188,7 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
         pipeline: threads.api.pipeline,
         planning: threads.api.planning,
       },
+      policy,
     });
   };
 

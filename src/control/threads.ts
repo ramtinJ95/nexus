@@ -16,15 +16,15 @@ import { memoryShort, namedDiskShort, placeAuto, placeNear, probeSupports } from
 import type { Placement, Thread, ThreadSetup } from "../contract/threads.ts";
 import { pylonLive } from "./live.ts";
 import { deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
-import { defaultRoles, layered, type Roles } from "../protocol/roles.ts";
+import { layered, type Roles } from "../protocol/roles.ts";
 import { notWorker, withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import { claudeTextProblem } from "../protocol/agent-kinds.ts";
 import { defaultAgent, promptProblem } from "../contract/threads-parse.ts";
 import type { Registry } from "./registry.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
-import { pylonAgentsOnly, solo, type People } from "./people.ts";
-import { installPolicy, installPolicyOf, type InstallPolicy } from "./install-policy.ts";
+import { allowedAgents, pylonAgentsOnly } from "./people.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
 import type { BundleDelivery, FrozenBundle, FrozenSetup, SetupStore } from "./setups.ts";
 import type { PromptPrefixes } from "../contract/setup.ts";
@@ -36,8 +36,8 @@ type ThreadsRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "no
 export const startKey = (requestId: string, fields: unknown): StartKey => ({ requestId, body: createHash("sha256").update(JSON.stringify(fields)).digest("hex") });
 
 /** The builder seat of `project`: its mode's default, with control.json's seats and the project's over it. */
-const builderSeat = (registry: Pick<Registry, "roles" | "projects">, shared: boolean, project: string) =>
-  layered(defaultRoles(shared), [registry.roles, registry.projects.project(project as ProjectId)?.roles]).builder;
+const builderSeat = (registry: Pick<Registry, "roles" | "projects">, policy: Pick<InstallPolicy, "defaultRoles">, project: string) =>
+  layered(policy.defaultRoles, [registry.roles, registry.projects.project(project as ProjectId)?.roles]).builder;
 
 /** A brief's agent, message and model, as a start or an item gives them, and a named agent's first prompt. */
 interface Named { agent?: string | undefined; message?: string | undefined; model?: string | undefined; claude?: string | undefined }
@@ -47,9 +47,9 @@ interface Named { agent?: string | undefined; message?: string | undefined; mode
  * agent thread with the message as its first, or the seat's worker with the message as its first prompt, on the seat's
  * model unless the start names one. Any other brief is as it was given.
  */
-export function withBuilderSeat(registry: Pick<Registry, "roles" | "projects">, shared: boolean, project: string, { agent, message, model }: Omit<Named, "claude">): Named {
+export function withBuilderSeat(registry: Pick<Registry, "roles" | "projects">, policy: Pick<InstallPolicy, "defaultRoles">, project: string, { agent, message, model }: Omit<Named, "claude">): Named {
   if (agent !== defaultAgent) return { agent, message, model };
-  const seat = builderSeat(registry, shared, project);
+  const seat = builderSeat(registry, policy, project);
   if (seat.agent === "nexus") {
     if (model !== undefined) throw new Refusal("invalid", "model names a worker's model, and the builder seat is the Nexus agent, which runs the harness's model. Name an agent, or leave out the model");
     return { message };
@@ -60,14 +60,13 @@ export function withBuilderSeat(registry: Pick<Registry, "roles" | "projects">, 
 }
 
 /** Refuses a start's or an item's `agent` that no definition names as a worker, or that the install policy has off. */
-export function checkAgent(agent: string | undefined, known: HarnessDefinitions, policyOrShared: Pick<InstallPolicy, "workerAllowed"> | boolean): void {
+export function checkAgent(agent: string | undefined, known: HarnessDefinitions, policy: Pick<InstallPolicy, "workerAllowed">): void {
   if (agent === undefined) return;
   const refused = notWorker(agent, known);
   if (refused !== null) throw new Refusal("invalid", `agent: ${refused}`);
   // As a session of it opens on a shared install only when its definition says so (pylon-routes.ts).
   const definition = known[agent]!;
-  const allowed = typeof policyOrShared === "boolean" ? !policyOrShared || definition.shared : policyOrShared.workerAllowed(definition);
-  if (!allowed) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
+  if (!policy.workerAllowed(definition)) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${agent} worker starts there. Start a ${allowedAgents(policy, known).text} worker instead`, "pylon-agents-only");
 }
 
 /** The owner's first-prompt prefix for the harness of a start's worker, or null when the start has no worker prompt or the owner set none for it. */
@@ -162,11 +161,10 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
  * model is denied. With `nexusAgentOff`, why the Nexus agent is off, a thread with a conversation must run a pylon agent
  * too, and a solo install's project must not grant the chatgpt login, whose token the pylon would wait for.
  */
-export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, policyOrPeople: InstallPolicy | People, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string, harnesses?: HarnessDefinitions): Project {
-  const policy = installPolicyOf(policyOrPeople);
+export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, policy: InstallPolicy, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string, harnesses?: HarnessDefinitions): Project {
   const { request } = start;
   if (request.claude === undefined && hasConversation(start.role)) {
-    if (policy.harnessJudgmentsOnly) throw pylonAgentsOnly(harnessStarts[start.role]);
+    if (policy.harnessJudgmentsOnly) throw pylonAgentsOnly(harnessStarts[start.role], policy, withBuiltIns(harnesses));
     if (nexusAgentOff !== undefined) throw new Refusal("conflict", `${harnessStarts[start.role]}. ${nexusAgentOff}`, "no-login");
   }
   const driver = workerDriverFor(request.agent, harnesses);
@@ -218,9 +216,8 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
  * `people`. A solo install boots with the project's grants, the node's values and the configured git identity, while
  * reading the operator's synced setup from `setups` and putting its bundle through `bundles`.
  */
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; policy?: InstallPolicy | undefined; roles?: Roles | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; harnesses?: BootInputs["harnesses"]; nexusAgentOff?: string | undefined }) {
-  const policy = options.policy ?? installPolicy(options.people ?? solo);
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake, roles = policy.defaultRoles, models, owners, setups, bundles = owners, githubApp = false, guide, harnesses, nexusAgentOff } = options;
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; policy: InstallPolicy; roles?: Roles | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; harnesses?: BootInputs["harnesses"]; nexusAgentOff?: string | undefined }) {
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, policy, roles = policy.defaultRoles, models, owners, setups, bundles = owners, githubApp = false, guide, harnesses, nexusAgentOff } = options;
   if (policy.personScopedLogins && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
   const auth = templateAuth(policy.defaultBranchTemplatesOnly, githubApp);
 

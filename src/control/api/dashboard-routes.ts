@@ -71,7 +71,7 @@ function latestOf(d: ThreadDetail, items: readonly Item[]): Latest {
 const claudeStartDialogHarness = "claude-code";
 
 export function dashboardRoutes(
-  kit: Pick<ApiKit, "registry" | "detail" | "conversation" | "personAs" | "shared" | "answerRefusalOf" | "owns" | "viewsOf" | "rows" | "row" | "thread" | "agentOf" | "stream">,
+  kit: Pick<ApiKit, "registry" | "policy" | "detail" | "conversation" | "personAs" | "shared" | "answerRefusalOf" | "owns" | "viewsOf" | "rows" | "row" | "thread" | "agentOf" | "stream">,
   options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "promptPrefixes">; harnessDefinitions?: HarnessDefinitions | undefined; log?: Log | undefined },
   nodeHealth: (name: NodeName) => Promise<NodeHealth>,
 ): readonly RouteEntry[] {
@@ -202,7 +202,7 @@ export function dashboardRoutes(
       viewer: kit.shared ? base.person : null,
       harnesses: options.harnessDefinitions ?? harnesses,
       deploys,
-      landRefusal: kit.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(r.roles, landing) === null ? null : "not a deployer",
+      landRefusal: !kit.policy.landingEnabled ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(r.roles, landing) === null ? null : "not a deployer",
       answerRefusal: (question) => kit.answerRefusalOf(r, question),
       owns: (id) => kit.owns(id, r),
       reviews: () => reviews ??= registry.reviews.reviews(),
@@ -230,7 +230,7 @@ export function dashboardRoutes(
       viewer: kit.shared ? base.person : null,
       harnesses: options.harnessDefinitions ?? harnesses,
       deploys,
-      landRefusal: kit.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(r.roles, landing) === null ? null : "not a deployer",
+      landRefusal: !kit.policy.landingEnabled ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(r.roles, landing) === null ? null : "not a deployer",
       answerRefusal: (question) => kit.answerRefusalOf(r, question),
       owns: (id) => kit.owns(id, r),
       threads: base.threads,

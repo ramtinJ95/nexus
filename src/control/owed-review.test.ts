@@ -5,9 +5,9 @@ import type { NodeName, ProjectId, TailnetNodeId, ThreadId } from "../foundation
 import { harnesses, withBuiltIns, type HarnessDefinition, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { Agent, RolesLayer } from "../protocol/roles.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
-import { installPolicy, soloPolicy } from "./install-policy.ts";
+import { installPolicy, soloPolicy, type InstallPolicy } from "./install-policy.ts";
 import { owedReviews, type OwedFacts } from "./owed-review.ts";
-import { solo } from "./people.ts";
+import { peopleOf, solo } from "./people.ts";
 import { threadStage } from "./pipeline.ts";
 import { openRegistry } from "./registry.ts";
 import { reviewLoop } from "./review.ts";
@@ -30,8 +30,8 @@ const customWorker: HarnessDefinition = {
 };
 
 /** An active harness builder's one open pull request, in a project that reviews on its own and grants no secrets. */
-const facts = (over: { roles?: RolesLayer | undefined; projectRoles?: RolesLayer | undefined; agent?: Agent | undefined; secrets?: SecretGrant[] | undefined; definitions?: HarnessDefinitions | undefined } = {}): OwedFacts => ({
-  status: "active", serves: false, agent: over.agent ?? "nexus", roles: over.roles, harnesses: over.definitions ?? harnesses,
+const facts = (over: { roles?: RolesLayer | undefined; projectRoles?: RolesLayer | undefined; agent?: Agent | undefined; secrets?: SecretGrant[] | undefined; definitions?: HarnessDefinitions | undefined; policy?: InstallPolicy | undefined } = {}): OwedFacts => ({
+  status: "active", serves: false, agent: over.agent ?? "nexus", roles: over.roles, harnesses: over.definitions ?? harnesses, policy: over.policy ?? soloPolicy,
   project: { autoReview: { mode: "review", enabledBy: "nLAPTOP" }, secrets: over.secrets ?? [], roles: over.projectRoles },
   prs: [pr], review: null, reviewed: () => false,
 });
@@ -154,4 +154,31 @@ test("custom control.json harnesses agree across registry attention, pipeline st
   assert.equal(noModel.registry.threads.needs(noModel.thread)[0]?.kind, "unreviewed");
   assert.equal(threadStage(noModel.registry, noModel.thread.id, 1_000).phase.kind, "held");
   await assert.rejects(() => noModel.loop.start(noModel.thread.id, { land: null }), /knows no default model of mypi/);
+});
+
+test("on a shared install, a Codex or Claude builder with an open unreviewed PR in an autoReview project owes nothing and carries no unreviewed need", (t) => {
+  const sharedPolicy = installPolicy(peopleOf({ "alice@example.com": "admin" }));
+  assert.deepEqual(owedReviews(facts({ agent: "codex", policy: sharedPolicy })), [], "Codex builder owes nothing on a shared install");
+  assert.deepEqual(owedReviews(facts({ agent: "claude-code", policy: sharedPolicy })), [], "Claude builder owes nothing on a shared install");
+
+  const node = "node-1" as NodeName;
+  const self = "nSELF" as TailnetNodeId;
+  for (const harness of ["codex", "claude-code"] as const) {
+    const registry = openRegistry(":memory:", () => 1_000, undefined, undefined, undefined, sharedPolicy);
+    t.after(() => registry.close());
+    registry.nodes.upsertNode({ name: node, tailnetHost: "node.ts.net", tailnetNodeId: self });
+    registry.projects.createProject({
+      id: "acme" as ProjectId, repoUrl: "https://github.com/acme/repo.git", defaultBranch: "main", defaultNode: node,
+      resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: [], logins: [], preSetup: null,
+      autoReview: { mode: "review", enabledBy: "nLAPTOP" },
+    });
+    const thread = testThread({ id: `th-${harness}` as ThreadId, title: harness, project: "acme" as ProjectId, conversationId: null, createdAt: 1, lastHumanActivityAt: 1 });
+    const pylon = testPylon(thread, { node, boot: { repo: { kind: "clone", url: "https://github.com/acme/repo.git", checkout: { branch: "feature", commit: "origin/feature" } }, dotfiles: { repo: "https://github.com/acme/repo.git", ref: "main" } }, liveHash: "hash" });
+    registry.threads.createThread(thread, pylon, { claude: { prompt: "fix it", harness } });
+    const watched = testPr({ repo: "acme/repo", number: 7, title: `${harness} PR` });
+    registry.prWatches.savePrWatch(thread.id, { links: [{ pr: watched, seen: [], failed: false }], commentWakes: 0, pending: null, error: null });
+    const stored = registry.threads.thread(thread.id)!;
+    assert.deepEqual(owedOf(registry, stored), [], `${harness}: owedOf returns [] on a shared install`);
+    assert.deepEqual(registry.threads.needs(stored), [], `${harness}: registry carries no unreviewed need on a shared install`);
+  }
 });

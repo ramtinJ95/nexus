@@ -36,8 +36,7 @@ import { observedIn } from "./node-store.ts";
 import { freeHeldRoom } from "./placement.ts";
 import { elsewhere, wakeShort } from "./fair-share.ts";
 import type { HeldFor } from "./placement-model.ts";
-import { solo, type People } from "./people.ts";
-import { installPolicy, type InstallPolicy } from "./install-policy.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import { claudeLaunch } from "./claude-launch.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import type { Registry } from "./registry.ts";
@@ -62,9 +61,8 @@ export interface LoopOptions {
   /** One client per registry node. */
   probes: readonly ProbeClient[];
   ingest: Ingest;
-  /** Who uses the install, for the cap on how many pylons each person runs at once. Solo when absent, with no cap. */
-  people?: People;
-  policy?: InstallPolicy;
+  /** Solo-vs-shared install policy, for per-person wake caps and preview hit ownership. */
+  policy: InstallPolicy;
   /** Hears each snapshot a node sends, before it is ingested. */
   onSnapshot?: (node: NodeName, observation: NodeObservation) => void;
   /** The https ports each node's previews are allocated from. */
@@ -117,7 +115,7 @@ interface Link {
 }
 
 export function startLoop(options: LoopOptions): Loop {
-  const { registry, ingest, previewPorts, people = solo, policy = installPolicy(people) } = options;
+  const { registry, ingest, previewPorts, policy } = options;
   const counts = previewHitter(policy, (pylonId) => {
     const pylon = registry.threads.pylon(pylonId);
     return pylon === undefined ? undefined : registry.threads.thread(pylon.thread)?.owner;

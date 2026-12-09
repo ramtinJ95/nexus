@@ -7,6 +7,7 @@ import type { TailnetNodeId } from "../../foundation/ids.ts";
 import type { TailnetIdentity } from "../../node-base/tailscaled.ts";
 import type { ClaudeConversations } from "../claude-conversation.ts";
 import type { TurnGate } from "../drain.ts";
+import type { InstallPolicy } from "../install-policy.ts";
 import { Refusal } from "../refusal.ts";
 import type { Registry } from "../registry.ts";
 import type { Thread } from "../thread-store.ts";
@@ -79,6 +80,7 @@ export function isStrictObject(value: unknown, required: readonly string[], opti
 
 export interface ApiKit extends Access, PylonAccess, ThreadViews, EventStreams {
   registry: Registry;
+  policy: InstallPolicy;
   harness: ThreadHarness;
   startThread(start: Start): Promise<Thread>;
   claude: ClaudeConversations;

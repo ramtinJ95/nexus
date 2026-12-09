@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { startApi } from "../../../../src/control/api/server.ts";
+import { soloPolicy } from "../../../../src/control/install-policy.ts";
+import { solo } from "../../../../src/control/people.ts";
 import { claudeConversations } from "../../../../src/control/claude-conversation.ts";
 import { turnGate } from "../../../../src/control/drain.ts";
 import { noFeatures } from "../../../../src/control/features.ts";
@@ -38,6 +40,7 @@ const api = await startApi({
   auth: {
     whois: async () => ({ id: laptop, user: null, tags: [] }),
     allowed: new Set([laptop]),
+    people: solo,
     logins: loginStore(join(scratch, "logins")),
     setups: setupStore(join(scratch, "setups")),
   },
@@ -55,6 +58,7 @@ const api = await startApi({
     log: () => {},
   },
   features: noFeatures,
+  policy: soloPolicy,
 });
 const post = async (method: string, path: string, body: unknown) => {
   const res = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

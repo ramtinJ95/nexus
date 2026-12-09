@@ -12,11 +12,11 @@ import { openStatuses } from "../reconcile.ts";
 import { sshGitUrl } from "../../protocol/spawn.ts";
 import { notWorker, type HarnessDefinitions } from "../../protocol/harnesses.ts";
 
-export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared">, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
-  const { registry, lands, shared } = kit;
+export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared" | "policy">, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
+  const { registry, lands, shared, policy } = kit;
 
   function answered(project: Project): ProjectAnswer {
-    const notes = shared ? project.secrets.flatMap((grant) => ownerGrantNote(grant) ?? []) : [];
+    const notes = policy.personScopedLogins ? project.secrets.flatMap((grant) => ownerGrantNote(grant) ?? []) : [];
     return notes.length === 0 ? project : { ...project, ownerGrantNotes: notes };
   }
 
@@ -30,7 +30,7 @@ export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared">
     const project: Project = { ...fields, ...rules === undefined ? {} : { standingRules: rules } };
     refuseUnknownNode(project);
     // A project's repoUrl is fixed once added, so this is the one place an SSH one could enter a shared install.
-    if (shared && project.repoUrl !== null && sshGitUrl(project.repoUrl)) throw new Refusal("invalid", `${project.repoUrl} is SSH, and git on a shared install goes over HTTPS only, with each person's own GitHub token. Add the project with its https:// URL`);
+    if (policy.personScopedLogins && project.repoUrl !== null && sshGitUrl(project.repoUrl)) throw new Refusal("invalid", `${project.repoUrl} is SSH, and git on a shared install goes over HTTPS only, with each person's own GitHub token. Add the project with its https:// URL`);
     if (registry.projects.project(project.id) !== undefined) throw new Refusal("conflict", `project ${project.id} exists`);
     registry.projects.createProject(project);
     return project;

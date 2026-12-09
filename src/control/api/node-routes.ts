@@ -25,8 +25,8 @@ function whole(query: URLSearchParams, name: string): number | null {
   return value;
 }
 
-export function nodeRoutes(kit: Pick<ApiKit, "registry" | "shared">, nodeHealth: (name: NodeName) => Promise<NodeHealth>, dotfiles: PylonOverlay["dotfiles"]): readonly RouteEntry[] {
-  const { registry, shared } = kit;
+export function nodeRoutes(kit: Pick<ApiKit, "registry" | "policy">, nodeHealth: (name: NodeName) => Promise<NodeHealth>, dotfiles: PylonOverlay["dotfiles"]): readonly RouteEntry[] {
+  const { registry, policy } = kit;
 
   /** Read from the registry alone. */
   function nodeMetrics(name: NodeName, query: URLSearchParams): NodeMetrics {
@@ -52,7 +52,7 @@ export function nodeRoutes(kit: Pick<ApiKit, "registry" | "shared">, nodeHealth:
       if (project.removed !== undefined) throw new Refusal("conflict", `project ${id} is removed`);
       const image = registry.images.currentImage();
       if (image === null) throw new Refusal("conflict", "no image is current yet, so a pylon has nothing to boot");
-      const need = placementNeed(project, {}, image, dotfiles, shared ? noReach : undefined);
+      const need = placementNeed(project, {}, image, dotfiles, policy.personScopedLogins ? noReach : undefined);
       return ok({ project: id, defaultNode: project.defaultNode, resources: need.resources, ...placementReport(registry, need) });
     }),
     on(routes.health, readHealth, async ({ node }) => ok(await nodeHealth(node as NodeName))),

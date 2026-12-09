@@ -16,6 +16,7 @@ import { checkoutDir, claudeHook } from "../../images/pylon/nexus-contract.ts";
 import type { HarnessView } from "../contract/config.ts";
 import { claudeProjectSlug, seedPath } from "../contract/handoff.ts";
 import { startLoop } from "../control/loop.ts";
+import { soloPolicy } from "../control/install-policy.ts";
 import { ingest } from "../control/reconcile.ts";
 import { usageCounter } from "../control/usage-counter.ts";
 import type { PylonCommand } from "../protocol/commands.ts";
@@ -70,7 +71,7 @@ async function handoffSetup(t: TestContext, opens?: Parameters<typeof bootingPro
   });
   const probe = bootingProbe(node, image.id, [], opens);
   s.registry.threads.ingested(probe.observation(), []);
-  loop = polled(startLoop({ guide: undefined, registry: s.registry, probes: [probe.probe], ingest, previewPorts: { first: 10200, last: 10299 }, intervalMs: 20, log: () => {} }));
+  loop = polled(startLoop({ guide: undefined, registry: s.registry, probes: [probe.probe], ingest, policy: soloPolicy, previewPorts: { first: 10200, last: 10299 }, intervalMs: 20, log: () => {} }));
   return {
     s, laptop, pylon, seeds,
     /** `nexus handoff` in the laptop checkout, as the Bash tool of its Claude Code session runs it. */
