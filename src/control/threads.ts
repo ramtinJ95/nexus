@@ -12,7 +12,7 @@ import { liveHashOf, type BootInputs, type Checkout, type OwnerSetup, type RepoI
 import { newThreadId, pylonIdOf, type ImageId, type NodeName, type Person, type ProjectId, type TemplateId } from "../foundation/ids.ts";
 import { newPylonRecord, type PylonRecord } from "./tick.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
-import { memoryShort, namedDiskShort, placeAuto, placeNear } from "./placement.ts";
+import { memoryShort, namedDiskShort, placeAuto, placeNear, probeSupports } from "./placement.ts";
 import type { Placement, Thread, ThreadSetup } from "../contract/threads.ts";
 import { pylonLive } from "./live.ts";
 import { deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
@@ -24,6 +24,7 @@ import type { Registry } from "./registry.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import { standingRulesFor, withStandingRules } from "./standing-rules.ts";
 import { pylonAgentsOnly, solo, type People } from "./people.ts";
+import { installPolicy, installPolicyOf, type InstallPolicy } from "./install-policy.ts";
 import type { OwnerLogins } from "./owner-logins.ts";
 import type { BundleDelivery, FrozenBundle, FrozenSetup, SetupStore } from "./setups.ts";
 import type { PromptPrefixes } from "../contract/setup.ts";
@@ -58,14 +59,15 @@ export function withBuilderSeat(registry: Pick<Registry, "roles" | "projects">, 
   return { agent: seat.agent, claude: message!.trim(), model: model ?? seat.model };
 }
 
-/** Refuses a start's or an item's `agent` that no definition names as a worker, or that a shared install has off. */
-export function checkAgent(agent: string | undefined, known: HarnessDefinitions, shared: boolean): void {
+/** Refuses a start's or an item's `agent` that no definition names as a worker, or that the install policy has off. */
+export function checkAgent(agent: string | undefined, known: HarnessDefinitions, policyOrShared: Pick<InstallPolicy, "workerAllowed"> | boolean): void {
   if (agent === undefined) return;
   const refused = notWorker(agent, known);
   if (refused !== null) throw new Refusal("invalid", `agent: ${refused}`);
   // As a session of it opens on a shared install only when its definition says so (pylon-routes.ts).
   const definition = known[agent]!;
-  if (shared && !definition.shared) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
+  const allowed = typeof policyOrShared === "boolean" ? !policyOrShared || definition.shared : policyOrShared.workerAllowed(definition);
+  if (!allowed) throw new Refusal("forbidden", `${definition.label} is off on a shared install, so no ${agent} worker starts there. Start a Claude Code worker instead`, "pylon-agents-only");
 }
 
 /** The owner's first-prompt prefix for the harness of a start's worker, or null when the start has no worker prompt or the owner set none for it. */
@@ -160,10 +162,11 @@ export function placementNeed(project: Project, request: Pick<StartRequest, "bra
  * model is denied. With `nexusAgentOff`, why the Nexus agent is off, a thread with a conversation must run a pylon agent
  * too, and a solo install's project must not grant the chatgpt login, whose token the pylon would wait for.
  */
-export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, people: People, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string, harnesses?: HarnessDefinitions): Project {
+export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start: Pick<Start, "request" | "role">, policyOrPeople: InstallPolicy | People, models: ClaudeModelPolicy | undefined, prefix: string | null = null, nexusAgentOff?: string, harnesses?: HarnessDefinitions): Project {
+  const policy = installPolicyOf(policyOrPeople);
   const { request } = start;
   if (request.claude === undefined && hasConversation(start.role)) {
-    if (people.shared) throw pylonAgentsOnly(harnessStarts[start.role]);
+    if (policy.harnessJudgmentsOnly) throw pylonAgentsOnly(harnessStarts[start.role]);
     if (nexusAgentOff !== undefined) throw new Refusal("conflict", `${harnessStarts[start.role]}. ${nexusAgentOff}`, "no-login");
   }
   const driver = workerDriverFor(request.agent, harnesses);
@@ -177,7 +180,7 @@ export function checkStart(registry: Pick<Registry, "nodes" | "projects">, start
   const project = registry.projects.project(request.project as ProjectId);
   if (project === undefined) throw new Refusal("missing", `no project ${request.project}`);
   if (project.removed !== undefined) throw new Refusal("conflict", `project ${project.id} is removed; its history is read-only`);
-  if (!people.shared && nexusAgentOff !== undefined && project.logins.includes("chatgpt")) {
+  if (!policy.personScopedLogins && nexusAgentOff !== undefined && project.logins.includes("chatgpt")) {
     throw new Refusal("conflict", `Project ${project.id} grants its pylons the chatgpt login, the control plane's ChatGPT token, so its pylons cannot boot. ${nexusAgentOff}`, "no-login");
   }
   checkClaudePrompt(project, start, claudePrompt, prefix, standingRulesFor(project, start), harnesses);
@@ -215,10 +218,11 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
  * `people`. A solo install boots with the project's grants, the node's values and the configured git identity, while
  * reading the operator's synced setup from `setups` and putting its bundle through `bundles`.
  */
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; roles?: Roles | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; harnesses?: BootInputs["harnesses"]; nexusAgentOff?: string | undefined }) {
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake, people = solo, roles = defaultRoles(people.shared), models, owners, setups, bundles = owners, githubApp = false, guide, harnesses, nexusAgentOff } = options;
-  if (people.shared && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
-  const auth = templateAuth(people.shared, githubApp);
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; people?: People | undefined; policy?: InstallPolicy | undefined; roles?: Roles | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; harnesses?: BootInputs["harnesses"]; nexusAgentOff?: string | undefined }) {
+  const policy = options.policy ?? installPolicy(options.people ?? solo);
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, roles = policy.defaultRoles, models, owners, setups, bundles = owners, githubApp = false, guide, harnesses, nexusAgentOff } = options;
+  if (policy.personScopedLogins && owners === undefined) throw new Error("a shared install's thread starter needs the owners' logins");
+  const auth = templateAuth(policy.defaultBranchTemplatesOnly, githubApp);
 
   /** A branch the start names and the remote does not have refuses the start, since the pylon's checkout of it would fail. */
   async function readSetup(project: Project, request: StartRequest, branch: string): Promise<SetupRead> {
@@ -246,7 +250,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
    * Templates built before the install was shared are passed by, since their build may have run any branch.
    */
   async function sharedBuild(project: Project, read: SetupRead, request: StartRequest, branch: string, headRead: Promise<SetupInputs | null> | null): Promise<SetupRead> {
-    if (!people.shared || "fresh" in read) return read;
+    if (!policy.defaultBranchTemplatesOnly || "fresh" in read) return read;
     const { defaultBranch } = project;
     if (branch === defaultBranch && request.commit === undefined) return { ...read, build: { branch, commit: read.inputs.commit } };
     let head: SetupInputs | null;
@@ -273,7 +277,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     if ("fresh" in read) return fresh(read.fresh);
     const { project: remote, inputs } = read;
     const key = { project: remote.id, image, setupHash: setupHashOf(remote, inputs, auth) };
-    const templates = registry.images.templates(remote.id).filter((t) => !people.shared || t.state === "failed" || t.defaultHead === true);
+    const templates = registry.images.templates(remote.id).filter((t) => policy.templateReusable(t));
     const choice = chooseTemplate(remote, key, read.build ?? { branch, commit: inputs.commit }, templates, node, registry.nodes.node(node)?.observation?.artifacts ?? [], now, auth);
     switch (choice.kind) {
       case "reuse": return {
@@ -282,7 +286,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
         repo: { kind: "clone", url: remote.repoUrl, checkout: { branch, commit: inputs.commit } },
       };
       case "build":
-        registry.images.saveTemplate({ id: choice.template, key, state: "building", on: choice.on, inputs: choice.inputs, submitted: null, ...people.shared ? { defaultHead: true as const } : {}, ...choice.githubApp ? { githubApp: true as const } : {} });
+        registry.images.saveTemplate({ id: choice.template, key, state: "building", on: choice.on, inputs: choice.inputs, submitted: null, ...policy.defaultBranchTemplatesOnly ? { defaultHead: true as const } : {}, ...choice.githubApp ? { githubApp: true as const } : {} });
         return fresh(`no template of this setup is on ${node} yet`, choice.template);
       case "wait": return fresh(`template ${choice.template} of this setup is still building on ${node}`, choice.template);
       case "fresh": return fresh(choice.reason);
@@ -294,7 +298,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
    * the thread's own ref, or null when sharedBuild needs no such read. Settles even when no one awaits it.
    */
   function headReadFor(project: Project, request: StartRequest, branch: string): Promise<SetupInputs | null> | null {
-    if (!people.shared || !hasRemote(project) || (branch === project.defaultBranch && request.commit === undefined)) return null;
+    if (!policy.defaultBranchTemplatesOnly || !hasRemote(project) || (branch === project.defaultBranch && request.commit === undefined)) return null;
     if (request.commit !== undefined && !fullCommit.test(request.commit)) return null;
     const read = mirror.setupInputs(project, { branch: project.defaultBranch });
     read.catch(() => {});
@@ -321,16 +325,16 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const driver = workerDriverFor(request.agent, harnesses);
     const seat = layered(roles, [registry.roles, registry.projects.project(request.project as ProjectId)?.roles]).builder;
     const effort = start.effort ?? (role === "builder" && request.claude !== undefined && driver.supportsEffort && seat.agent === driver.harness ? seat.effort : undefined);
-    checkAgent(request.agent, withBuiltIns(harnesses), people.shared);
+    checkAgent(request.agent, withBuiltIns(harnesses), policy);
     checkHandoff(request, withBuiltIns(harnesses));
-    checkStart(registry, start, people, models, null, nexusAgentOff, harnesses);
+    checkStart(registry, start, policy, models, null, nexusAgentOff, harnesses);
     // The owner's logins are read once, at the start, and the project's and the install's git identity are not used.
-    const ownerLogins = people.shared ? await owners!.forStart(owner) : null;
+    const ownerLogins = policy.personScopedLogins ? await owners!.forStart(owner) : null;
     const ownerSetup = ownerLogins?.setup ?? (setups === undefined ? null : await setups.frozen(owner));
     const prefix = prefixFor(ownerSetup?.promptPrefix, request);
     // Re-check synchronously after reading logins/setup so a project removal or edit during the await is observed before
     // placing the pylon and reserving the project.
-    const project = checkStart(registry, start, people, models, prefix, nexusAgentOff, harnesses);
+    const project = checkStart(registry, start, policy, models, prefix, nexusAgentOff, harnesses);
     // Decided once from the project as read now, so the thread records the rules its first message carries.
     const rules = standingRulesFor(project, start);
     const prompt = claudePromptOf(start, prefix);
@@ -347,7 +351,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const id = queued ?? start.id ?? newThreadId();
     const pylonId = pylonIdOf(id);
     // On a shared install a start no node has room for now waits in its node's line, a review's beside its builder too.
-    const waits = people.shared;
+    const waits = policy.fairShare;
     const placement: Placement = named ? { how: "named", node: request.node as NodeName }
       : request.node === "auto" || (request.near === undefined && project.defaultNode === "auto") ? placeAuto(registry, need, waits)
       : request.near !== undefined ? placeNear(registry, need, request.near, request.ifRoom === true, waits)
@@ -356,28 +360,32 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     // An older probe refuses a first prompt past the command line's room, and its worker would stay failed, so the start
     // is refused at once, naming the node to upgrade.
     const observed = registry.nodes.node(node)?.observation;
-    if (claudePrompt !== undefined && claudePrompt.length > inlinePromptChars && observed?.longPrompts !== true) {
+    const requireProbe = (supported: boolean, unknown: string, unsupported: string) => {
+      if (supported) return;
       throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters is unknown`)
-        : new Refusal("conflict", `${node}'s probe cannot start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters, over the ${inlinePromptChars} its command line takes, so it needs this release of Nexus on its probe`, "probe-too-old");
+        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it ${unknown} is unknown`)
+        : new Refusal("conflict", `${node}'s probe ${unsupported}`, "probe-too-old");
+    };
+    if (claudePrompt !== undefined && claudePrompt.length > inlinePromptChars) {
+      requireProbe(probeSupports.longPrompts(observed),
+        `can start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters`,
+        `cannot start ${indefinite(driver.shortName)} ${driver.shortName} session with a first prompt of ${claudePrompt.length} characters, over the ${inlinePromptChars} its command line takes, so it needs this release of Nexus on its probe`);
     }
-    if (people.shared && observed?.ownerGrants !== true) {
-      throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it keeps an owner's logins from its secret file is unknown`)
-        : new Refusal("conflict", `${node}'s probe would boot an owner's logins from its secret file when it was not handed them, so on a shared install it needs this release of Nexus on its probe`, "probe-too-old");
+    if (policy.personScopedLogins) {
+      requireProbe(probeSupports.ownerGrants(observed),
+        "keeps an owner's logins from its secret file",
+        "would boot an owner's logins from its secret file when it was not handed them, so on a shared install it needs this release of Nexus on its probe");
     }
     // An older probe would take the seeded transcript for a first prompt already sent, and its worker would stay failed.
-    if (request.handoff?.conversation !== undefined && observed?.importedHistory !== true) {
-      throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can continue a handed-off session is unknown`)
-        : new Refusal("conflict", `${node}'s probe cannot continue a handed-off session from its files, so it needs this release of Nexus on its probe`, "probe-too-old");
+    if (request.handoff?.conversation !== undefined) {
+      requireProbe(probeSupports.importedHistory(observed),
+        "can continue a handed-off session",
+        "cannot continue a handed-off session from its files, so it needs this release of Nexus on its probe");
     }
-    // `ownerGrants` rules out pre-merge `main` probes, and `initialLaunch` reached `multiplayer` in #774 (after
-    // setup-file application landed in #736), so requiring both guarantees the probe applies synced setup files.
-    if ((bootOwnerSetup.ownerSetup?.files.length ?? 0) > 0 && (observed?.ownerGrants !== true || observed?.initialLaunch !== true)) {
-      throw observed == null
-        ? new Refusal("conflict", `${node}'s probe has not reported yet, so whether it can apply ${owner}'s synced setup files is unknown`)
-        : new Refusal("conflict", `${node}'s probe cannot apply ${owner}'s synced setup files, so it needs this release of Nexus on its probe`, "probe-too-old");
+    if ((bootOwnerSetup.ownerSetup?.files.length ?? 0) > 0) {
+      requireProbe(probeSupports.syncedSetupFiles(observed),
+        `can apply ${owner}'s synced setup files`,
+        `cannot apply ${owner}'s synced setup files, so it needs this release of Nexus on its probe`);
     }
     // `auto` passes such a node by, and a review's start beside its builder goes there all the same.
     const short = named || placement.how === "default" ? namedDiskShort(registry, node, resources) : null;

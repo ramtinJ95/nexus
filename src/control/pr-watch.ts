@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Inbox } from "./inbox.ts";
+import { deliverDurable, type Inbox } from "./inbox.ts";
 import { githubRepo, type GitHub, type PrSnapshot } from "./github.ts";
 import type { Registry } from "./registry.ts";
 import type { PullRequest, StoredThread, Thread, WatchedPr } from "../contract/threads.ts";
@@ -9,7 +9,6 @@ import { scopedFlight, serialQueue } from "../util/single-flight.ts";
 import { boundedMap } from "../util/bounded-map.ts";
 import { senders } from "./agent-protocol.ts";
 import { commentCap, pushedBranches, watchStopped } from "./pr-watch-model.ts";
-import { deliverDurable } from "./durable-message.ts";
 import { threadRole } from "./work-model.ts";
 import { isOpenStatus, openStatuses } from "./reconcile.ts";
 

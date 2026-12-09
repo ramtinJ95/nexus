@@ -36,6 +36,8 @@ export interface PylonDoor {
   look(): Look;
   /** Records human activity, wakes the node and opens the terminal. Rejects with ProbeError, `not-running` until the pylon runs. */
   open(request: AttachRequest): Promise<Terminal>;
+  /** Resolves at the loop's next wake (such as `loop.woken()`), so waiting attaches retry on wakes rather than sleeping `pollMs`. */
+  woken?: () => Promise<void>;
 }
 
 /** Why the control plane ends an attach itself, as the reason of serveAttach's signal. */
@@ -192,32 +194,60 @@ export async function serveAttach(ws: WebSocket, door: PylonDoor, opening: Attac
   async function waitForTerminal(): Promise<Waited> {
     const deadline = Date.now() + timing.waitMs;
     let shown: ActualState | null = null;
+    let nextOpenAt = 0;
+    let triedWhileRunning = false;
     for (;;) {
       if (ended.aborted) return { kind: "ended" };
       const look = door.look();
       if (look.kind === "over") return { kind: "refused", error: look.error };
-      if (look.state !== "running" && look.state !== shown) {
-        shown = look.state;
-        await send({ type: "waiting", pylon: look.state });
+      if (look.state !== "running") {
+        triedWhileRunning = false;
+        if (look.state !== shown) {
+          shown = look.state;
+          await send({ type: "waiting", pylon: look.state });
+        }
       }
-      const asked = request;
-      try {
-        const opened = await door.open(asked);
-        if (!ended.aborted) return { kind: "opened", terminal: opened, asked };
-        // The client left, or the thread was deleted, while it opened.
-        await letGo(opened, (async () => { for await (const _ of opened) { /* drained, so the relay can exit */ } })());
-        return { kind: "ended" };
-      } catch (err) {
-        const code = (err as Partial<ProbeError>).code;
-        const message = (err as Error).message;
-        if (code === "unreachable") return { kind: "refused", error: { kind: "unreachable", message } };
-        if (code !== "not-running") return { kind: "refused", error: { kind: "failed", message } };
+      // Always try immediately on the first pass, when the pylon newly transitions to running, or once pollMs has
+      // elapsed since the last open attempt. Holding a pollMs floor between repeated opens prevents concurrent
+      // attaches (whose open() calls wake() and resolves every woken() waiter) from ping-ponging in a tight loop.
+      const shouldOpen = Date.now() >= nextOpenAt || (look.state === "running" && !triedWhileRunning);
+      if (shouldOpen) {
+        const asked = request;
+        if (look.state === "running") triedWhileRunning = true;
+        try {
+          const opened = await door.open(asked);
+          if (!ended.aborted) return { kind: "opened", terminal: opened, asked };
+          // The client left, or the thread was deleted, while it opened.
+          await letGo(opened, (async () => { for await (const _ of opened) { /* drained, so the relay can exit */ } })());
+          return { kind: "ended" };
+        } catch (err) {
+          const code = (err as Partial<ProbeError>).code;
+          const message = (err as Error).message;
+          if (code === "unreachable") return { kind: "refused", error: { kind: "unreachable", message } };
+          if (code !== "not-running") return { kind: "refused", error: { kind: "failed", message } };
+        }
+        nextOpenAt = Date.now() + timing.pollMs;
+        const after = door.look();
+        if (after.kind === "over" || (after.state === "running" && !triedWhileRunning)) continue;
       }
-      if (Date.now() >= deadline) {
+      const left = deadline - Date.now();
+      if (left <= 0) {
         const where = shown === null ? "Its node does not run it yet" : `It is ${shown}`;
         return { kind: "refused", error: { kind: "failed", message: `the pylon of ${door.thread} did not run within ${timing.waitMs / 1000} s. ${where}` } };
       }
-      await sleep(timing.pollMs, undefined, { signal: ended }).catch(() => undefined);
+      const waitMs = Math.min(left, Math.max(0, nextOpenAt - Date.now()));
+      if (door.woken !== undefined) {
+        const timeout = new AbortController();
+        const waitSignal = AbortSignal.any([ended, timeout.signal]);
+        await Promise.race([
+          door.woken(),
+          aborted(ended),
+          sleep(waitMs, undefined, { signal: waitSignal, ref: false }).catch(() => undefined),
+        ]);
+        timeout.abort();
+      } else {
+        await sleep(waitMs, undefined, { signal: ended, ref: false }).catch(() => undefined);
+      }
     }
   }
 

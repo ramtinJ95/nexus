@@ -12,13 +12,13 @@ import { endingBlock, senders } from "./agent-protocol.ts";
 import { gitPollMs } from "../protocol/observations.ts";
 import { singleFlight } from "../util/single-flight.ts";
 import { githubRepo, type GitHub } from "./github.ts";
-import type { Inbox } from "./inbox.ts";
+import { deliverDurable, type Inbox } from "./inbox.ts";
+import { observedIn } from "./node-store.ts";
 import { pushedBranches } from "./pr-watch-model.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import { requestIds, type ThreadId } from "../foundation/ids.ts";
 import type { Nudge } from "./nudge-store.ts";
-import { deliverDurable } from "./durable-message.ts";
 import { prLocationOf, threadRole } from "./work-model.ts";
 import { isOpenStatus, openStatuses } from "./reconcile.ts";
 import { block, noChangeAnswer } from "./prompts.ts";
@@ -62,7 +62,7 @@ export function builderNudger(options: {
   function pushedKnown(t: Thread, turn: number): boolean {
     const pylon = registry.threads.pylon(t.pylonId);
     const observation = pylon === undefined ? null : registry.nodes.node(pylon.node)?.observation ?? null;
-    const facts = observation?.pylons.find((p) => p.pylonId === t.pylonId);
+    const facts = observedIn(observation, t.pylonId);
     return facts?.phase === "running" && facts.git !== null && Date.parse(observation!.observedAt) - gitPollMs >= turn;
   }
 

@@ -132,6 +132,8 @@ export interface ApiOptions {
   startThread(start: Start): Promise<Thread>;
   /** Asks the loop for a pass over the node's pylons. */
   wake(node: NodeName): void;
+  /** Resolves at the loop's next wake, so waiting attaches retry on loop wakes instead of polling. */
+  woken?: () => Promise<void>;
   /** One client per registry node, for the guest commands, checkout reads and node health a human asks for. */
   probes: ReadonlyMap<NodeName, Pick<ProbeClient, "command" | "stream" | "health">>;
   /** The https ports each node's previews are allocated from, the loop's range. */
@@ -364,6 +366,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
         if (runsSealed(registry, { node, pylonId })) return Promise.reject(probeError("not-running", `pylon ${pylonId} is pausing a boot that ran no work, and opens on the next`));
         return openTerminal((argv) => probe.stream(pylonId, argv), size, term, ["sh", "-c", attachScript, "attach", terminal ?? agentTerminal(t) ?? ""]);
       },
+      ...options.woken === undefined ? {} : { woken: options.woken },
     };
   }
 

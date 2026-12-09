@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import { archiveOwnersLeft, retryFailedOfOwnersLeft } from "./owners-left.ts";
-import { observedPylon } from "./observed.ts";
+import { observedPylon } from "./node-store.ts";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tokenHandoff } from "./chatgpt-token.ts";
 import { startLoop, type Ingest, type Loop, type LoopOptions } from "./loop.ts";
-import { nodePylons, roomLeft } from "./placement.ts";
+import { roomLeft } from "./placement.ts";
+import { nodePylons } from "./pylon-tallies.ts";
 import { openRegistry, type Registry } from "./registry.ts";
 import { upgradeAttempts } from "./record-upgrade.ts";
 import type { PortRange, Thread } from "./thread-store.ts";

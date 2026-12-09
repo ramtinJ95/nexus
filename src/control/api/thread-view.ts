@@ -16,7 +16,7 @@ import type { NodeRecord } from "../node-store.ts";
 import type { NodeName, PylonId } from "../../foundation/ids.ts";
 import { bootReach } from "../project.ts";
 import type { Project } from "../../contract/projects.ts";
-import { observedPylon } from "../observed.ts";
+import { observedPylon } from "../node-store.ts";
 import { watchStopped } from "../pr-watch-model.ts";
 import { noChangeOf } from "../work-model.ts";
 import { coreAttach } from "../../guest-contract.ts";

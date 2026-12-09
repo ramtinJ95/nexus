@@ -118,7 +118,7 @@ export interface PlanInput {
   /** The planner's verdict when it gave up on the pylon, until a human retry. */
   failed: string | null;
   /**
-   * Why the node has no memory to boot the pylon now (placement.ts wakeShort), or null. Asked only of a step that boots,
+   * Why the node has no memory to boot the pylon now (fair-share.ts wakeShort), or null. Asked only of a step that boots,
    * since it reads every pylon on the node, and asking it of each pylon of a pass made the pass grow with their square.
    */
   noRoom(): string | null;
@@ -361,8 +361,8 @@ export type SessionRow = { id: string; harness: HarnessId; harnessSessionId: str
 /** Whether a preview hit by `login` on a pylon counts as human activity on its thread. */
 export type PreviewHitter = (pylonId: PylonId, login: string | null) => boolean;
 /** A solo install's operator owns every thread, so every hit counts. A shared install counts its thread's owner's hits alone. */
-export const previewHitter = (people: { shared: boolean }, ownerOf: (pylonId: PylonId) => Person | undefined): PreviewHitter =>
-  people.shared ? (pylonId, login) => login !== null && login === ownerOf(pylonId) : () => true;
+export const previewHitter = (policy: { previewHitsOwnerOnly: boolean } | { shared: boolean }, ownerOf: (pylonId: PylonId) => Person | undefined): PreviewHitter =>
+  ("previewHitsOwnerOnly" in policy ? policy.previewHitsOwnerOnly : policy.shared) ? (pylonId, login) => login !== null && login === ownerOf(pylonId) : () => true;
 
 /**
  * `node` is the probe the event came from. `known` maps each registry pylon on that node the pass would tick to the

@@ -32,9 +32,12 @@ import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { pylonLive, seatOf } from "./live.ts";
 import { gitIdentityOf } from "./project.ts";
-import { elsewhere, freeHeldRoom, wakeShort } from "./placement.ts";
+import { observedIn } from "./node-store.ts";
+import { freeHeldRoom } from "./placement.ts";
+import { elsewhere, wakeShort } from "./fair-share.ts";
 import type { HeldFor } from "./placement-model.ts";
-import { pylonCapOf, solo, type People } from "./people.ts";
+import { solo, type People } from "./people.ts";
+import { installPolicy, type InstallPolicy } from "./install-policy.ts";
 import { claudeLaunch } from "./claude-launch.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import type { Registry } from "./registry.ts";
@@ -61,6 +64,7 @@ export interface LoopOptions {
   ingest: Ingest;
   /** Who uses the install, for the cap on how many pylons each person runs at once. Solo when absent, with no cap. */
   people?: People;
+  policy?: InstallPolicy;
   /** Hears each snapshot a node sends, before it is ingested. */
   onSnapshot?: (node: NodeName, observation: NodeObservation) => void;
   /** The https ports each node's previews are allocated from. */
@@ -113,8 +117,8 @@ interface Link {
 }
 
 export function startLoop(options: LoopOptions): Loop {
-  const { registry, ingest, previewPorts, people = solo } = options;
-  const counts = previewHitter(people, (pylonId) => {
+  const { registry, ingest, previewPorts, people = solo, policy = installPolicy(people) } = options;
+  const counts = previewHitter(policy, (pylonId) => {
     const pylon = registry.threads.pylon(pylonId);
     return pylon === undefined ? undefined : registry.threads.thread(pylon.thread)?.owner;
   });
@@ -184,7 +188,7 @@ export function startLoop(options: LoopOptions): Loop {
   /** The pylon with the LiveSpec its records give now, saved if that changed. */
   function withLive(stored: StoredPylon, thread: Thread, link: Link): StoredPylon {
     const nodeObservation = observation(stored.node);
-    const observed = nodeObservation?.pylons.find((p) => p.pylonId === stored.pylonId);
+    const observed = observedIn(nodeObservation, stored.pylonId);
     if (nodeObservation !== null && (observed === undefined || observed.phase === "stopped") && stored.submitted === null && !ownerBoot(stored.boot)) {
       const gitIdentity = gitIdentityOf(registry.projects.project(thread.project)!, options.gitIdentity);
       if (JSON.stringify(gitIdentity) !== JSON.stringify(stored.boot.gitIdentity)) {
@@ -222,7 +226,7 @@ export function startLoop(options: LoopOptions): Loop {
       const thread = registry.threads.thread(found.thread)!;
       let stored = withLive(found, thread, link);
       const nodeObservation = observation(node);
-      const seen = nodeObservation?.pylons.find((p) => p.pylonId === pylonId);
+      const seen = observedIn(nodeObservation, pylonId);
       const present = seen !== undefined;
       const deleteAt = registry.threads.diskDeleteRequestedAt(pylonId);
       if (nodeObservation !== null && deleteAt !== undefined) {
@@ -260,7 +264,7 @@ export function startLoop(options: LoopOptions): Loop {
             others.forget();
             othersAt = moves;
           }
-          const short = wakeShort(registry, stored, observation, pylon.desired === "reading" || !people.shared ? null : { cap: pylonCapOf(people, thread.owner) }, others);
+          const short = wakeShort(registry, stored, observation, pylon.desired === "reading" ? null : policy.wakeQueue(thread.owner), others);
           heldFor = short?.for ?? null;
           return short?.why ?? null;
         },
@@ -339,7 +343,7 @@ export function startLoop(options: LoopOptions): Loop {
 
   function linkDown(node: NodeName, link: Link) {
     link.up = false;
-    link.offline ??= setTimeout(() => { link.offline = null; registry.nodes.markOffline(node); }, offlineAfterMs);
+    link.offline ??= setTimeout(() => { link.offline = null; registry.nodes.markOffline(node); }, offlineAfterMs).unref();
   }
 
   function linkUp(link: Link) {
@@ -352,18 +356,18 @@ export function startLoop(options: LoopOptions): Loop {
     const listed = new Set<PylonId>();
     while (!shutdown.signal.aborted) {
       const connection = new AbortController();
-      let silence = setTimeout(() => connection.abort(), silenceMs);
+      let silence = setTimeout(() => connection.abort(), silenceMs).unref();
       try {
         for await (const event of link.probe.observe(AbortSignal.any([shutdown.signal, connection.signal]))) {
           clearTimeout(silence);
-          silence = setTimeout(() => connection.abort(), silenceMs);
+          silence = setTimeout(() => connection.abort(), silenceMs).unref();
           // The last one ingested, including the one from before a reconnect or a restart.
           const last = link.last;
           const current = merge(last, event);
           // A pylon the last observation lists stays present for this event, so ingest clears its sessions when its node drops it.
           const present = [...last?.pylons ?? [], ...current.pylons, ...current.previewRoutes, ...event.type === "preview-hit" ? [event] : []].map((p) => p.pylonId);
           const known = readsKnown[event.type]
-            ? new Map(registry.threads.pylonIdsToTick(node, present).map((id) => [id, last?.pylons.find((o) => o.pylonId === id) ?? "absent" as const]))
+            ? new Map(registry.threads.pylonIdsToTick(node, present).map((id) => [id, observedIn(last, id) ?? "absent" as const]))
             : new Map<PylonId, PylonObservation | "absent">();
           if (readsKnown[event.type]) for (const id of listed) if (!known.has(id)) listed.delete(id);
           if (event.type === "snapshot") {
@@ -392,7 +396,7 @@ export function startLoop(options: LoopOptions): Loop {
       }
       if (shutdown.signal.aborted) return;
       linkDown(node, link);
-      await delay(reconnectMs, undefined, { signal: shutdown.signal }).catch(() => undefined);
+      await delay(reconnectMs, undefined, { signal: shutdown.signal, ref: false }).catch(() => undefined);
     }
   }
 
@@ -442,7 +446,7 @@ function merge(last: NodeObservation | null, event: ProbeEvent): NodeObservation
  */
 function keepLastRead(last: NodeObservation | null, pylon: PylonObservation): PylonObservation {
   if (pylon.phase !== "running" || (pylon.sessions !== null && pylon.services !== null)) return pylon;
-  const previous = last?.pylons.find((p) => p.pylonId === pylon.pylonId);
+  const previous = observedIn(last, pylon.pylonId);
   const before = previous?.phase === "running" ? previous : null;
   return { ...pylon, sessions: pylon.sessions ?? before?.sessions ?? null, services: pylon.services ?? before?.services ?? null };
 }

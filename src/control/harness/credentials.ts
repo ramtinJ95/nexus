@@ -8,14 +8,14 @@
  * synced, renamed over the old one, and the directory synced, so a crash leaves either the old file or the new one.
  */
 import { randomUUID } from "node:crypto";
-import { open, readFile, rename } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import type { AuthInteraction, Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { createModels, ModelsError, type Models, type ModelsErrorCode, type MutableModels } from "@earendil-works/pi-ai/models";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import type { ModelRef } from "@earendil-works/pi-durable";
+import { writeAtomic } from "../../foundation/atomic-write.ts";
 import { keyedSerialQueue, serialQueue } from "../../util/single-flight.ts";
 
 const fileSchema = z.strictObject({
@@ -158,20 +158,6 @@ export async function openCredentials(path: string): Promise<HarnessCredentials>
 }
 
 async function write(path: string, state: CredentialFile): Promise<void> {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  const file = await open(temporary, "wx", 0o600);
-  try {
-    await file.writeFile(JSON.stringify(state, null, 2) + "\n");
-    await file.sync();
-  } finally {
-    await file.close();
-  }
-  await rename(temporary, path);
-  // Without this, a power loss can undo the rename and bring back a refresh token the provider already rotated.
-  const directory = await open(dirname(path), "r");
-  try {
-    await directory.sync();
-  } finally {
-    await directory.close();
-  }
+  // Without syncing the directory, a power loss can undo the rename and bring back a refresh token the provider already rotated.
+  await writeAtomic(path, `${JSON.stringify(state, null, 2)}\n`, { fsync: true, syncDir: true });
 }

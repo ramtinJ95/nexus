@@ -22,6 +22,8 @@ import { workerDriverFor } from "./worker-driver.ts";
 type UsageCounterRegistry = Pick<Registry, "threads" | "nodes" | "usage">;
 
 export interface UsageCounter {
+  readonly everyMs: number;
+  poll(): Promise<void>;
   /** Reads every thread but the deleted ones now. */
   sweep(): Promise<void>;
   /**
@@ -166,24 +168,22 @@ export function usageCounter(options: {
     }
   }
 
-  // From the newest event, as the sweep at start reads what came before.
+  // From the newest event, as services.start()'s initial poll reads what came before.
   const stopFollowing = registry.threads.followEvents([...pylonKinds, ...harnessKinds], (events) => {
     for (const e of events) {
       if (e.thread === null) continue;
       void (pylonKinds.includes(e.kind) ? readPylon : readHarness)(e.thread as ThreadId);
     }
   });
-  const timer = setInterval(() => void sweep(), sweepMs);
-  timer.unref();
-  void sweep();
 
   return {
+    everyMs: sweepMs,
+    poll: sweep,
     sweep,
     readWhole,
     async close() {
       closed = true;
       stopFollowing();
-      clearInterval(timer);
       await Promise.all([...reads.values()].map((r) => r.settled()));
     },
   };

@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { deletedWithThread, openDb, purged, type Holding } from "./db.ts";
 
 const foreignReads: Record<string, string[]> = {
-  // previews joins each preview's node, and harnessThreads leaves out the threads with a Claude worker.
-  "thread-store.ts": ["nodes", "workers"],
+  // harnessThreads, unpurgeable and ingested check workers.
+  "thread-store.ts": ["workers"],
+  // previews joins each preview's node; pylon queries filter by thread status or join thread metadata.
+  "pylon-store.ts": ["nodes", "threads"],
   // isReviewer reads the thread's record.
   "review-store.ts": ["threads"],
   // usageBackfillThreads joins the threads it backfills.

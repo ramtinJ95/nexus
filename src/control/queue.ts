@@ -23,7 +23,7 @@ import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import type { SetupStore } from "./setups.ts";
 import type { QueuedRecord } from "./queue-store.ts";
 import type { QueuedThread, Wait } from "../contract/threads.ts";
-import { deliverDurable } from "./durable-message.ts";
+import { deliverDurable } from "./inbox.ts";
 import { noChangeOf, prLocationOf, servesReview, threadRole } from "./work-model.ts";
 import { brokenRule, startRules, briefOfRequest } from "../contract/threads-parse.ts";
 import { isOpenStatus } from "./reconcile.ts";

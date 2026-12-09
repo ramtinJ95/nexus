@@ -60,6 +60,19 @@ function nodeRow(db: Db, r: Row): NodeRecord {
 
 export type NodeStore = ReturnType<typeof nodeStore>;
 
+/** The pylon as `observation` lists it, or undefined when `observation` is absent or leaves it out. */
+export const observedIn = (observation: NodeObservation | null | undefined, pylonId: PylonId): PylonObservation | undefined =>
+  observation?.pylons.find((p) => p.pylonId === pylonId);
+
+/**
+ * The pylon as its node's latest observation lists it, "absent" when that observation leaves it out, and null when
+ * the node has sent none. An offline node's last observation counts.
+ */
+export function observedPylon(registry: { nodes: Pick<NodeStore, "node"> }, pylon: { node: NodeName; pylonId: PylonId }): PylonObservation | "absent" | null {
+  const observation = registry.nodes.node(pylon.node)?.observation ?? null;
+  return observation === null ? null : observedIn(observation, pylon.pylonId) ?? "absent";
+}
+
 export const holding = { tables: { nodes: {}, join_tokens: {}, joined_nodes: {} } } as const satisfies Holding;
 
 export function nodeStore(db: Db) {

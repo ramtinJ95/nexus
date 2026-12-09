@@ -687,7 +687,7 @@ export const edges: Edge[] = [
     to: "people",
     label: "cap · the line",
     transport: "in-process",
-    code: { path: "src/control/placement.ts", symbol: "wakeShort" },
+    code: { path: "src/control/fair-share.ts", symbol: "wakeShort" },
     only: "multiplayer"
   },
   {

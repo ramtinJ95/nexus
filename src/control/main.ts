@@ -9,6 +9,7 @@ import { connectProbe, type ProbeClient } from "../protocol/client.ts";
 import { wakesDeployers } from "./releases.ts";
 import { isDeployer, threadWaker } from "./access.ts";
 import { peopleOf } from "./people.ts";
+import { installPolicy } from "./install-policy.ts";
 import { readConfig, type ControlPlaneConfig } from "./config.ts";
 import { githubIdentity as readGithubIdentity, loginStore } from "./logins.ts";
 import { assertPrivateKeyPem, githubDeviceFlow, installationTokenSource } from "./github-app.ts";
@@ -137,11 +138,12 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   for (const node of [...config.nodes, ...registry.nodes.joinedNodes()]) if (!probeMap.has(node.name)) connect(node);
   const services = startServices();
   const people = peopleOf(config.people);
+  const policy = installPolicy(people);
   archiveOwnersLeft(registry, people, log);
   const appToken = appInstallation === null ? undefined : () => appInstallation.token();
   // The harness's ChatGPT login is the install's one, so a shared install hands it to no probe.
-  const handoff = services.start(chatgptToken === undefined || people.shared ? null : { everyMs: 60_000, ...tokenHandoff({ grant: chatgptTokenGrant, probes: () => [...probeMap.values()], token: chatgptToken }) });
-  const antigravity = people.shared || config.antigravityClientFile === undefined ? undefined
+  const handoff = services.start(chatgptToken === undefined || policy.personScopedLogins ? null : { everyMs: 60_000, ...tokenHandoff({ grant: chatgptTokenGrant, probes: () => [...probeMap.values()], token: chatgptToken }) });
+  const antigravity = policy.personScopedLogins || config.antigravityClientFile === undefined ? undefined
     : antigravityLogins({ file: antigravityLoginFile(config.harness.credentials), clientFile: config.antigravityClientFile, log });
   const antigravityHandoff = services.start(antigravity === undefined ? null : { everyMs: 60_000, ...tokenHandoff({ grant: antigravityTokenGrant, probes: () => [...probeMap.values()], token: antigravity.token, log }) });
   const logins = loginStore(personStore(config.harness.credentials));
@@ -149,10 +151,10 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const { github, landing } = standIn !== undefined
     ? { github: standIn, landing: null }
     : appToken !== undefined
-      ? controlGitHub(appToken, people, () => appInstallation!.status())
+      ? controlGitHub(appToken, policy, () => appInstallation!.status())
       : token === null
         ? { github: null, landing: null }
-        : controlGitHub(token, people);
+        : controlGitHub(token, policy);
   const mirror = projectMirror({ githubToken: appToken ?? token });
   const peers = services.start(peerHandoff({ registry, probes: probeMap, log }));
   let loop!: ReturnType<typeof startLoop>;
@@ -161,6 +163,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     registry,
     probes: probeMap,
     people,
+    policy,
     logins,
     setups,
     ownerLogins: {
@@ -181,17 +184,17 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     async runtime({ gate, owners }) {
       services.start(owners);
       // Each person's ChatGPT and GitHub App tokens are refreshed with ten minutes left, so a pass a minute hands every pylon the new one well before the old expires.
-      if (people.shared) {
-        services.start({ everyMs: 60_000, poll: () => owners!.refreshAll([...people.roles.keys()]) });
+      if (policy.personScopedLogins) {
+        services.start({ everyMs: 60_000, poll: () => owners!.refreshAll(policy.loginOwners()) });
       }
       loop = services.start(startLoop({
-        registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people,
+        registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people, policy,
         githubAppToken: appToken, guide,
         onSnapshot(node, observation) {
           handoff?.observed(observation);
           antigravityHandoff?.observed(observation);
           owners?.observed(node, observation);
-          if (people.shared) retryFailedOfOwnersLeft(registry, node, observation, log);
+          if (policy.ownersCanLeave) retryFailedOfOwnersLeft(registry, node, observation, log);
           peers.observed(node, observation.probeBootId);
         },
       }));
@@ -213,7 +216,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
         onParked: (id, parked) => registry.threads.recordParked(id as ThreadId, parked),
         onReply: (id, at) => registry.threads.recordReply(id as ThreadId, at),
         // A shared install's harness runs failure judgments alone, on the install's one model login.
-        refuseUnfinishedThreadWork: people.shared,
+        refuseUnfinishedThreadWork: policy.harnessJudgmentsOnly,
         senderName: (sender) => senders[sender as Sender].name,
         onActivity(threadId, facts) {
           const t = registry.threads.thread(threadId as ThreadId)!;
@@ -222,7 +225,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
         },
         log,
       }));
-      const sharedHarness = people.shared ? judgmentsOnly(rawHarness) : rawHarness;
+      const sharedHarness = policy.harnessJudgmentsOnly ? judgmentsOnly(rawHarness) : rawHarness;
       return { harness: gateTurns(off === undefined ? sharedHarness : agentOff(sharedHarness, off), gate), wake };
     },
   });
@@ -278,7 +281,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   services.start({ everyMs: passMs, ...deadTurnResumer({ registry, inbox, personWroteTo: agents.personWrote }) });
   // Judgments need no GitHub, so they run without a token too.
   services.start({ everyMs: passMs, ...judgmentPass({ registry, harness, probes: probeMap, wake, owners: bundles, guide, nexusAgentOff: off }) });
-  const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, people, setups, log }) });
+  const cleanup = services.start({ everyMs: cleanupEveryMs, ...cleanupPass({ registry, probes: probeMap, policy, setups, log }) });
   const startedAt = Date.now();
   const pins = { release: await releasePins(), overrides: config.imagePins ?? {} };
   const loopDelay = services.start(loopWatch());
@@ -329,6 +332,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     health: health.latest,
     config: { pins, harnessModel: config.harness.model.modelId, harnesses: config.harnesses ?? {} },
     loop: loopDelay.latest,
+    woken: loop.woken,
   }));
   // After the API, whose delete it shares, so it closes first.
   services.start({ everyMs: retentionPassMs, ...retentionPass({ registry, deleteThread: api.deleteThread, log }) });

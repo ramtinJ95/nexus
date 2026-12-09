@@ -216,3 +216,15 @@ test("githubDeviceFlow handles start, poll (pending, slow_down, complete, denied
   assert.equal(noRefresh.kind, "failed");
   assert.match(noRefresh.why, /Enable expiring user tokens/);
 });
+
+test("githubDeviceFlow treats SyntaxError as non-JSON and surfaces stream read errors", async () => {
+  const nonJson = githubDeviceFlow("Iv23liTestClient", async () => new Response("<html>502</html>", { status: 200 }));
+  await assert.rejects(nonJson.poll("dc_1"), /returned non-JSON/);
+
+  const streamFailed = githubDeviceFlow("Iv23liTestClient", async () => ({
+    ok: true,
+    status: 200,
+    json: async () => { throw new TypeError("body stream aborted"); },
+  } as unknown as Response));
+  await assert.rejects(streamFailed.poll("dc_1"), { name: "TypeError", message: "body stream aborted" });
+});

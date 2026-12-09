@@ -52,7 +52,7 @@ import {
 import { landsOnItsOwn } from "./project.ts";
 import type { Project } from "../contract/projects.ts";
 import { landing } from "./landing.ts";
-import { deliverDurable } from "./durable-message.ts";
+import { deliverDurable } from "./inbox.ts";
 import type { Start, StartRequest } from "./start-request.ts";
 import { owedOf, servesReview, threadRole } from "./work-model.ts";
 import { builderFindings, builderNotes, fencedAnswers, nextRound, quoteRequest, reminder, reviewerRequest, type FencedAnswer } from "./prompts.ts";

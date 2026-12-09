@@ -10,6 +10,7 @@ import type { InitialSession, Job, JobEnvelope, JobStatus } from "../protocol/jo
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { ProbeError } from "../protocol/http.ts";
 import type { ProbeClient } from "../protocol/client.ts";
+import { observedIn } from "./node-store.ts";
 
 export interface PylonRecord {
   thread: string;
@@ -107,7 +108,7 @@ export async function tick(pylon: PylonRecord, ctx: TickContext): Promise<PlanSt
     live: pylon.live,
     liveHash: pylon.liveHash,
     nextCheckpoint: nextCheckpoint(pylon),
-    observed: observation?.pylons.find((p) => p.pylonId === pylon.pylonId) ?? "absent",
+    observed: observedIn(observation, pylon.pylonId) ?? "absent",
     previewsRouted: observation?.previewRoutes.some((r) => r.pylonId === pylon.pylonId) ?? false,
     nodeArtifacts: new Set(observation?.artifacts ?? []),
     nodeSecrets: new Set(observation?.grants.secrets ?? []),

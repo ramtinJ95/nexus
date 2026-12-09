@@ -21,6 +21,7 @@ import type { LoginStore } from "./logins.ts";
 import type { PylonOverlay } from "./overlay.ts";
 import { ownerLogins, type OwnerLogins } from "./owner-logins.ts";
 import { solo, type People } from "./people.ts";
+import { installPolicy, type InstallPolicy } from "./install-policy.ts";
 import type { Registry } from "./registry.ts";
 import { bundleDelivery, type BundleDelivery, type SetupStore } from "./setups.ts";
 import type { ProjectMirror } from "./templates.ts";
@@ -53,6 +54,7 @@ export interface ComposeBaseOptions {
   /** Defaults to `probes`; a test that replaces the API/transcript probe map passes it here. */
   claudeProbes?: ReadonlyMap<NodeName, Pick<ProbeClient, "stream">> | undefined;
   people?: People | undefined;
+  policy?: InstallPolicy | undefined;
   logins: LoginStore;
   setups: SetupStore;
   ownerLogins?: OwnerLoginWiring | undefined;
@@ -77,7 +79,7 @@ export type ComposeOptions<H extends ThreadHarness = ThreadHarness> = ComposeBas
   | { harness: H; wake: (node: NodeName) => void }
   | {
     /** Starts boundary services that depend on `gate`/`owners`/`bundles` (such as the loop and pi-durable harness). */
-    runtime(ctx: { gate: TurnGate; owners: OwnerLogins | null; bundles: BundleDelivery }): Promise<{ harness: H; wake: (node: NodeName) => void }>;
+    runtime(ctx: { gate: TurnGate; owners: OwnerLogins | null; bundles: BundleDelivery; policy: InstallPolicy }): Promise<{ harness: H; wake: (node: NodeName) => void }>;
   }
 );
 
@@ -87,6 +89,7 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     probes,
     claudeProbes = probes,
     people = solo,
+    policy = installPolicy(people),
     logins,
     setups,
     ownerLogins: ownerWiring,
@@ -105,7 +108,7 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
   } = options;
 
   const gate = options.gate ?? turnGate(() => isDraining(registry.releases.drain(), registry.now()));
-  const owners = people.shared
+  const owners = policy.personScopedLogins
     ? ownerLogins({
       registry,
       logins,
@@ -119,7 +122,7 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
   const bundles: BundleDelivery = owners ?? bundleDelivery({ setups, probes });
 
   const { harness, wake } = "runtime" in options
-    ? await options.runtime({ gate, owners, bundles })
+    ? await options.runtime({ gate, owners, bundles, policy })
     : { harness: options.harness, wake: options.wake };
 
   const claude = claudeConversations({ registry, probes: claudeProbes, log });
@@ -136,6 +139,7 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     queue,
     planning: planning ? { replies: agents.replies } : null,
     people,
+    policy,
     roles,
     models,
     owners: owners ?? undefined,
@@ -185,5 +189,5 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     await owners?.close();
   }
 
-  return { people, gate, owners, bundles, harness, wake, claude, agents, threads, startApi: startComposedApi, close };
+  return { people, policy, gate, owners, bundles, harness, wake, claude, agents, threads, startApi: startComposedApi, close };
 }

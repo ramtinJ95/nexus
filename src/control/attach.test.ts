@@ -331,3 +331,110 @@ test("a message that is not an attach message closes the link with 1008 and hang
   await a.served;
   assert.deepEqual(program.calls, [["hangUp"]]);
 });
+
+test("an attach with door.woken reacts to state changes and attaches on wake without sleeping pollMs", async () => {
+  const program = fakeTerminal();
+  const wakes = new Set<() => void>();
+  let waitCount = 0;
+  const waited = new Set<() => void>();
+  const woken = () => {
+    waitCount++;
+    for (const resolve of waited) resolve();
+    waited.clear();
+    return new Promise<void>((resolve) => wakes.add(resolve));
+  };
+  const wake = () => { for (const resolve of wakes) resolve(); wakes.clear(); };
+  const waitsReached = async (n: number) => {
+    while (waitCount < n) await new Promise<void>((resolve) => waited.add(resolve));
+  };
+  const { door, asked, state } = fakeDoor(["not-running", program], { kind: "pylon", state: "paused" });
+  const signalledDoor: PylonDoor = { ...door, woken };
+  const a = await attach(signalledDoor, { timing: { pingMs: 60_000, waitMs: 60_000, pollMs: 60_000, hangUpMs: 5_000 } });
+  assert.deepEqual(await a.messages(1), [{ type: "waiting", pylon: "paused" }]);
+  await waitsReached(1);
+  assert.equal(asked.length, 1);
+
+  state.look = { kind: "pylon", state: "spawning" };
+  wake();
+  assert.deepEqual(await a.messages(2), [{ type: "waiting", pylon: "paused" }, { type: "waiting", pylon: "spawning" }]);
+  await waitsReached(2);
+  assert.equal(asked.length, 1, "a state change to spawning does not re-open before pollMs");
+
+  state.look = { kind: "pylon", state: "running" };
+  wake();
+  assert.deepEqual(await a.messages(3), [{ type: "waiting", pylon: "paused" }, { type: "waiting", pylon: "spawning" }, { type: "attached" }]);
+  assert.equal(asked.length, 2, "transitioning to running opens immediately on wake");
+
+  program.exit(0);
+  assert.equal(await a.closed, 1000);
+  await a.served;
+});
+
+test("two concurrently waiting attaches whose open() calls loop wake() do not ping-pong or starve the event loop", async () => {
+  const wakes = new Set<() => void>();
+  const woken = () => new Promise<void>((resolve) => wakes.add(resolve));
+  const wake = () => { for (const resolve of wakes) resolve(); wakes.clear(); };
+
+  // Part 1: paused -> running with pollMs 60s (no real sleeps); each attach's open() calls wake().
+  const pausedState = { look: { kind: "pylon", state: "paused" } as Look, ready: false };
+  const pausedOpens = [0, 0];
+  const pausedPrograms = [fakeTerminal(), fakeTerminal()];
+  const pausedDoor = (i: number): PylonDoor => ({
+    thread: "th-0123456789ab",
+    look: () => pausedState.look,
+    woken,
+    open() {
+      pausedOpens[i]!++;
+      wake();
+      if (!pausedState.ready) return Promise.reject(Object.assign(new Error("rj-firebat: not-running"), { code: "not-running" }));
+      return Promise.resolve(pausedPrograms[i]!.terminal);
+    },
+  });
+  const longPoll: AttachTiming = { pingMs: 60_000, waitMs: 60_000, pollMs: 60_000, hangUpMs: 5_000 };
+  const [a1, a2] = await Promise.all([attach(pausedDoor(0), { timing: longPoll }), attach(pausedDoor(1), { timing: longPoll })]);
+  await Promise.all([a1.messages(1), a2.messages(1)]);
+  // Give any would-be microtask ping-pong turns to run.
+  for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(pausedOpens, [1, 1], "sibling open()->wake() does not trigger extra opens while paused");
+
+  pausedState.look = { kind: "pylon", state: "spawning" };
+  wake();
+  await Promise.all([a1.messages(2), a2.messages(2)]);
+  assert.deepEqual(pausedOpens, [1, 1]);
+
+  pausedState.ready = true;
+  pausedState.look = { kind: "pylon", state: "running" };
+  wake();
+  await Promise.all([a1.messages(3), a2.messages(3)]);
+  assert.deepEqual(pausedOpens, [2, 2], "both attaches open immediately when the pylon transitions to running");
+  pausedPrograms[0]!.exit(0);
+  pausedPrograms[1]!.exit(0);
+  await Promise.all([a1.served, a2.served]);
+
+  // Part 2: sealed boot where look() stays running and open() synchronously calls wake() and rejects not-running.
+  let sealed = true;
+  const sealedOpens = [0, 0];
+  const sealedPrograms = [fakeTerminal(), fakeTerminal()];
+  const sealedDoor = (i: number): PylonDoor => ({
+    thread: "th-0123456789ab",
+    look: () => ({ kind: "pylon", state: "running" }),
+    woken,
+    open() {
+      sealedOpens[i]!++;
+      wake();
+      if (sealed) return Promise.reject(Object.assign(new Error("sealed boot"), { code: "not-running" }));
+      return Promise.resolve(sealedPrograms[i]!.terminal);
+    },
+  });
+  const boundedPoll: AttachTiming = { pingMs: 60_000, waitMs: 5_000, pollMs: 50, hangUpMs: 5_000 };
+  const [s1, s2] = await Promise.all([attach(sealedDoor(0), { timing: boundedPoll }), attach(sealedDoor(1), { timing: boundedPoll })]);
+  // A 120 ms timer must fire (no event-loop starvation) and opens must stay bounded by pollMs.
+  await sleep(120);
+  assert.ok(sealedOpens[0]! >= 1 && sealedOpens[0]! <= 5, `expected bounded opens for first attach, got ${sealedOpens[0]}`);
+  assert.ok(sealedOpens[1]! >= 1 && sealedOpens[1]! <= 5, `expected bounded opens for second attach, got ${sealedOpens[1]}`);
+  sealed = false;
+  await Promise.all([s1.messages(1), s2.messages(1)]);
+  sealedPrograms[0]!.exit(0);
+  sealedPrograms[1]!.exit(0);
+  await Promise.all([s1.served, s2.served]);
+});

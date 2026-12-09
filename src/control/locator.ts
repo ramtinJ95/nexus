@@ -8,7 +8,7 @@ import type { NodeName, PylonId } from "../foundation/ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { probePort } from "../protocol/routes.ts";
 import type { PylonLocator } from "./harness/pylon-env.ts";
-import { observedPylon } from "./observed.ts";
+import { observedPylon } from "./node-store.ts";
 import type { NodeRecord } from "./node-store.ts";
 import type { Registry } from "./registry.ts";
 import type { StoredPylon } from "./thread-store.ts";

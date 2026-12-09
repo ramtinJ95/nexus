@@ -30,7 +30,8 @@ import { promptFile, promptPointer } from "../protocol/commands.ts";
 import { claudeLaunchesDir } from "../../images/pylon/nexus-contract.ts";
 import { hookReport, holdTurnEnd, backgroundShellCapMs, backgroundStillRunning } from "../../images/pylon/nexus-heartbeat.ts";
 import { sessionActivityTtlMs, maxActiveSessions } from "./events.ts";
-import { nodePylons, roomLeft } from "./placement.ts";
+import { roomLeft } from "./placement.ts";
+import { nodePylons } from "./pylon-tallies.ts";
 import { isHarness } from "../protocol/harnesses.ts";
 
 const node = "rj-firebat" as NodeName;

@@ -18,7 +18,7 @@ import { duration } from "./wording.ts";
 import { ownerLeftBackfillReason } from "./people.ts";
 import type { PylonObservation } from "../protocol/observations.ts";
 import { singleFlight } from "../util/single-flight.ts";
-import { observedPylon } from "./observed.ts";
+import { observedIn, observedPylon } from "./node-store.ts";
 import { roomLeft, uncounted } from "./placement.ts";
 import { gib } from "../util/gib.ts";
 import type { Registry } from "./registry.ts";
@@ -111,7 +111,7 @@ export function usageBackfill(options: {
     if (room === undefined) pass.rooms.set(p.node, room = roomOn(p.node));
     if (room === null) return `${p.node} is offline`;
     if (room.busy) return `${p.node} is busy with a job`;
-    const observed = room.o.pylons.find((seen) => seen.pylonId === p.pylonId);
+    const observed = observedIn(room.o, p.pylonId);
     if (observed !== undefined && observed.phase !== "stopped" && observed.phase !== "running") return `its pylon is ${observed.phase}`;
     const largest = pass.largest();
     const leftGiB = room.leftGiB() - uncounted(p, observed).memoryGiB;

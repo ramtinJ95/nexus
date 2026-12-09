@@ -15,7 +15,8 @@ import { z } from "zod";
 import { antigravityRedirect, type AntigravityLogin, type AntigravitySignIn } from "../contract/logins.ts";
 import { serialQueue } from "../util/single-flight.ts";
 import { HttpError } from "./http-error.ts";
-import { defaultAtomicIo, writeAtomic } from "./person-files.ts";
+import { parseOAuthErrorCode, pendingOAuthSlot } from "./oauth-flow.ts";
+import { writeAtomic } from "./person-files.ts";
 import { Refusal } from "./refusal.ts";
 
 export const googleSignInUrl = "https://accounts.google.com/o/oauth2/auth";
@@ -70,11 +71,15 @@ async function readClient(path: string): Promise<Client> {
   } finally {
     await file.close();
   }
-  let parsed: ReturnType<typeof clientSchema.safeParse> | null = null;
+  let raw: unknown;
   try {
-    parsed = clientSchema.safeParse(JSON.parse(text));
-  } catch {}
-  if (parsed?.success !== true) throw new Error(`antigravityClientFile ${path} must hold {"clientId": string, "clientSecret": string} and nothing else`);
+    raw = JSON.parse(text);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    throw new Error(`antigravityClientFile ${path} must hold {"clientId": string, "clientSecret": string} and nothing else`);
+  }
+  const parsed = clientSchema.safeParse(raw);
+  if (!parsed.success) throw new Error(`antigravityClientFile ${path} must hold {"clientId": string, "clientSecret": string} and nothing else`);
   return parsed.data;
 }
 
@@ -90,10 +95,12 @@ async function callToken(endpoint: string, form: Record<string, string>): Promis
   } catch (err) {
     throw new Error((err as Error).name === "TimeoutError" ? `Google's token endpoint did not answer in ${tokenCallMs / 1000} s` : "Google's token endpoint could not be reached");
   }
-  const body: unknown = await response.json().catch(() => null);
+  const body: unknown = await response.json().catch((err: unknown) => {
+    if (err instanceof SyntaxError) return null;
+    throw err;
+  });
   if (!response.ok) {
-    const error = (body as { error?: unknown } | null)?.error;
-    throw new TokenRefused(response.status, typeof error === "string" && /^[a-z_]{1,64}$/.test(error) ? error : null);
+    throw new TokenRefused(response.status, parseOAuthErrorCode((body as { error?: unknown } | null)?.error));
   }
   const answer = answerSchema.safeParse(body);
   if (!answer.success) throw new Error(`Google answered ${response.status} without an access token and its lifetime`);
@@ -112,15 +119,12 @@ export interface AntigravityLogins {
   state(): Promise<AntigravityLogin>;
 }
 
-interface Pending { verifier: string; state: string; endsAt: number; taken: boolean }
-
 const noSignIn = () => new Refusal("conflict", `no Antigravity sign-in is pending. One ends ${antigravitySignInMs / 60_000} minutes after nexus login antigravity starts it, and once its code is taken. Run nexus login antigravity again`);
 
 export function antigravityLogins(options: { file: string; clientFile: string; tokenUrl?: string; now?: () => number; log?: (message: string) => void }): AntigravityLogins {
   const { file, clientFile, tokenUrl = googleTokenUrl, now = Date.now, log = (message: string) => console.error(message) } = options;
-  let pending: Pending | null = null;
-  /** A start waits for an exchange in flight, which would otherwise store its older login over the new one. */
-  let exchanging = false;
+  /** One pending sign-in at a time; a start waits for an exchange in flight so it cannot write over the new login. */
+  const slot = pendingOAuthSlot<{ verifier: string; state: string }>(now);
   /** Every read and write of the file, so a refresh never writes over a sign-in that finished meanwhile. */
   const turns = serialQueue();
 
@@ -132,17 +136,20 @@ export function antigravityLogins(options: { file: string; clientFile: string; t
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
     }
-    let parsed: ReturnType<typeof heldSchema.safeParse> | null = null;
+    let raw: unknown;
     try {
-      parsed = heldSchema.safeParse(JSON.parse(text));
-    } catch {}
-    if (parsed?.success !== true) throw new Error(`${file} is not an Antigravity login this release reads`);
+      raw = JSON.parse(text);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      throw new Error(`${file} is not an Antigravity login this release reads`);
+    }
+    const parsed = heldSchema.safeParse(raw);
+    if (!parsed.success) throw new Error(`${file} is not an Antigravity login this release reads`);
     return parsed.data;
   }
 
   async function write(held: Held): Promise<void> {
-    await writeAtomic(file, `${JSON.stringify(held, null, 2)}\n`, { fsync: true });
-    await defaultAtomicIo.sync(dirname(file));
+    await writeAtomic(file, `${JSON.stringify(held, null, 2)}\n`, { fsync: true, syncDir: true });
   }
 
   const expiresAt = (seconds: number) => new Date(now() + seconds * 1000).toISOString();
@@ -174,10 +181,9 @@ export function antigravityLogins(options: { file: string; clientFile: string; t
         throw new Refusal("unavailable", `the Antigravity sign-in could not start: ${(err as Error).message}`);
       }
       // After the read, so no exchange can begin between this check and the pending sign-in this start installs.
-      if (exchanging) throw new Refusal("conflict", "an Antigravity sign-in is exchanging its code with Google. Run nexus login antigravity again in a moment");
+      if (slot.isExchanging()) throw new Refusal("conflict", "an Antigravity sign-in is exchanging its code with Google. Run nexus login antigravity again in a moment");
       const verifier = base64url(randomBytes(32));
-      const p: Pending = { verifier, state: base64url(randomBytes(16)), endsAt: now() + antigravitySignInMs, taken: false };
-      pending = p;
+      const p = slot.install({ verifier, state: base64url(randomBytes(16)) }, now() + antigravitySignInMs);
       const url = new URL(googleSignInUrl);
       url.search = new URLSearchParams({
         access_type: "offline",
@@ -188,29 +194,26 @@ export function antigravityLogins(options: { file: string; clientFile: string; t
         redirect_uri: antigravityRedirect,
         response_type: "code",
         scope: scopes.join(" "),
-        state: p.state,
+        state: p.data.state,
       }).toString();
       return { url: url.href, endsAt: new Date(p.endsAt).toISOString() };
     },
 
     async finish(pasted) {
-      const p = pending;
-      if (p === null || p.taken || now() >= p.endsAt) throw noSignIn();
+      const p = slot.active();
+      if (p === null) throw noSignIn();
       let code = pasted.trim();
       if (code.startsWith(antigravityRedirect)) {
         const url = new URL(code);
-        if (url.searchParams.get("state") !== p.state) throw new HttpError(400, "that address belongs to another sign-in, as its state differs from this one's. Paste the code from the browser that opened the link nexus login antigravity printed last. This sign-in is still pending");
+        if (url.searchParams.get("state") !== p.data.state) throw new HttpError(400, "that address belongs to another sign-in, as its state differs from this one's. Paste the code from the browser that opened the link nexus login antigravity printed last. This sign-in is still pending");
         code = url.searchParams.get("code") ?? "";
       }
       if (!/^[\x21-\x7e]{1,2048}$/.test(code)) throw new HttpError(400, `paste the code the page at ${antigravityRedirect} shows once you sign in. This sign-in is still pending`);
-      p.taken = true;
-      pending = null;
-      exchanging = true;
-      try {
+      return await slot.claim(p, async () => {
         let answer: z.infer<typeof answerSchema>;
         try {
           const client = await readClient(clientFile);
-          answer = await callToken(tokenUrl, { client_id: client.clientId, client_secret: client.clientSecret, code, code_verifier: p.verifier, grant_type: "authorization_code", redirect_uri: antigravityRedirect });
+          answer = await callToken(tokenUrl, { client_id: client.clientId, client_secret: client.clientSecret, code, code_verifier: p.data.verifier, grant_type: "authorization_code", redirect_uri: antigravityRedirect });
         } catch (err) {
           throw new HttpError(502, `the Antigravity sign-in was not stored: ${(err as Error).message}. Run nexus login antigravity again`);
         }
@@ -218,9 +221,7 @@ export function antigravityLogins(options: { file: string; clientFile: string; t
         const held: Held = { state: "signed-in", refreshToken: answer.refresh_token, accessToken: answer.access_token, expiresAt: expiresAt(answer.expires_in) };
         await turns.run(() => write(held));
         return stateOf(held);
-      } finally {
-        exchanging = false;
-      }
+      }, { clearOnClaim: true });
     },
 
     token: () => turns.run(async () => {
