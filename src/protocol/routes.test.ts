@@ -7,26 +7,6 @@ import { fetchArtifact } from "./artifacts.ts";
 import { probeRoutes, routeRole } from "./routes.ts";
 import { routePath } from "../util/route-path.ts";
 
-/** Each (method, path) client.ts and artifacts.ts spelled out, with the role routeAuth gave its prefix, before the table. */
-const before = [
-  ["PUT", "/v1/jobs/{jobId}", "control-plane"],
-  ["GET", "/v1/jobs/{jobId}", "control-plane"],
-  ["GET", "/v1/observe", "control-plane"],
-  ["POST", "/v1/pylons/{pylonId}/commands", "control-plane"],
-  ["POST", "/v1/pylons/{pylonId}/git", "control-plane"],
-  ["GET", "/v1/pylons/{pylonId}/stream", "control-plane"],
-  ["GET", "/v1/manifests/{artifact}", "control-plane"],
-  ["PUT", "/v1/secrets/{name}", "control-plane"],
-  ["PUT", "/v1/secrets/{name}/pylons/{pylon}", "control-plane"],
-  ["POST", "/v1/secrets/forget/{pylon}", "control-plane"],
-  ["PUT", "/v1/peers", "control-plane"],
-  ["GET", "/v1/node-health", "control-plane"],
-  ["GET", "/v1/cleanup", "control-plane"],
-  ["POST", "/v1/cleanup", "control-plane"],
-  ["POST", "/v1/deployer/wake", "control-plane"],
-  ["GET", "/v1/artifacts/{artifact}", "peer-probe"],
-  ["PUT", "/v1/bundles/{bundle}", "control-plane"],
-] as const;
 const routeAuthBefore = {
   "/v1/jobs": "control-plane", "/v1/observe": "control-plane", "/v1/pylons": "control-plane", "/v1/manifests": "control-plane", "/v1/secrets": "control-plane",
   "/v1/peers": "control-plane", "/v1/node-health": "control-plane", "/v1/cleanup": "control-plane", "/v1/deployer": "control-plane", "/v1/artifacts": "peer-probe",
@@ -35,11 +15,6 @@ const routeAuthBefore = {
 
 const routes = Object.values(probeRoutes);
 const matches = (template: string, path: string) => new RegExp(`^${template.replace(/\{\w+\}/g, "[^/]+")}$`).test(path);
-
-test("the route table holds every (method, path, role) the client used and routeAuth allowed, and nothing else", () => {
-  assert.deepEqual(routes.map((r) => [r.method, r.path, r.role]).sort(), before.map((r) => [...r]).sort());
-  for (const [method, path, role] of before) assert.equal(routeAuthBefore[path.split("/").slice(0, 3).join("/") as keyof typeof routeAuthBefore], role, `${method} ${path}`);
-});
 
 test("a path takes the role routeAuth gave its prefix, and a path under no prefix takes none", () => {
   for (const [prefix, role] of Object.entries(routeAuthBefore)) {

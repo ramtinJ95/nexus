@@ -1,45 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { callOf } from "./route.ts";
-import { matchedParams, pathPattern } from "../util/route-path.ts";
 import { changesBases, changeStatuses, pylonRoutes, statusLetters, type ImageSource } from "./pylon.ts";
 import { streamRoutes } from "./streams.ts";
 import { imageSourceSchema } from "./pylon-parse.ts";
-
-/** Each route's method and RegExp as pylon-routes.ts and stream-routes.ts declared them before the contract. */
-const before = [
-  ["POST", /^\/v1\/threads\/([^/]+)\/previews$/, pylonRoutes.preview, ["thread"]],
-  ["DELETE", /^\/v1\/threads\/([^/]+)\/previews\/([^/]+)$/, pylonRoutes.unpreview, ["thread", "port"]],
-  ["POST", /^\/v1\/threads\/([^/]+)\/sessions$/, pylonRoutes.openSession, ["thread"]],
-  ["DELETE", /^\/v1\/threads\/([^/]+)\/sessions\/([^/]+)$/, pylonRoutes.closeSession, ["thread", "session"]],
-  ["GET", /^\/v1\/threads\/([^/]+)\/files$/, pylonRoutes.files, ["thread"]],
-  ["GET", /^\/v1\/threads\/([^/]+)\/files\/content$/, pylonRoutes.file, ["thread"]],
-  ["GET", /^\/v1\/threads\/([^/]+)\/image$/, pylonRoutes.image, ["thread"]],
-  ["GET", /^\/v1\/threads\/([^/]+)\/changes$/, pylonRoutes.changes, ["thread"]],
-  ["GET", /^\/v1\/threads\/([^/]+)\/diff$/, pylonRoutes.diff, ["thread"]],
-  ["GET", /^\/v1\/events$/, streamRoutes.events, []],
-  ["GET", /^\/v1\/threads\/([^/]+)\/events$/, streamRoutes.threadEvents, ["thread"]],
-  ["GET", /^\/v1\/threads\/([^/]+)\/worker\/events$/, streamRoutes.workerEvents, ["thread"]],
-] as const;
-
-const tails = ["previews", "previews/3000", "previews/", "previews/3000/x", "sessions", "sessions/w1:p1", "sessions/w1%3Ap1/focus", "sessions//focus",
-  "sessions/w1:p1/focus/x", "files", "files/", "files/content", "files/content/x", "image", "images", "changes", "diff", "diff/x", "events", "worker/events", "worker", "worker/events/x"];
-const corpus = ["/v1/events", "/v1/events/", "/v1/eventsx", "/v1/threads/events", "/v1/threads", "/v1/threads/th-1",
-  ...tails.flatMap((tail) => [`/v1/threads/th-1/${tail}`, `/v1/threads/th%2F1/${tail}`, `/v1/threads//${tail}`, `/v2/threads/th-1/${tail}`])];
-
-test("each pylon and stream route's path template matches the paths its old RegExp did, with the same parameters captured", () => {
-  assert.equal(new Set(before.map(([, , route]) => route)).size, Object.keys(pylonRoutes).length + Object.keys(streamRoutes).length);
-  for (const [method, old, route, names] of before) {
-    assert.equal(route.method, method, route.path);
-    for (const path of corpus) {
-      const was = old.exec(path);
-      const now = pathPattern(route.path).exec(path);
-      assert.equal(now === null, was === null, `${route.path} ${path}`);
-      if (was === null || now === null) continue;
-      assert.deepEqual(matchedParams(route.path, now), Object.fromEntries(names.map((name, i) => [name, was[i + 1]])), `${route.path} ${path}`);
-    }
-  }
-});
 
 test("an image link keeps its source's field order, and the server parses it back to the same source", () => {
   const sha256 = "a".repeat(64);

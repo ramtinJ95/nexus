@@ -54,6 +54,7 @@ test("every table whose rows name a thread or its pylon says what a thread's pur
 
 test("no two stores hold one settings key", () => {
   const keys = [...holdings.values()].flatMap((h) => h.settings ?? []);
+  assert.equal(new Set(keys).size, keys.length);
   assert.deepEqual(keys.sort(), ["backed-up-at", "current", "deploy-drain", "image-fetches", "image-operation", "previous-image", "release", "releases:", "retention-since"]);
 });
 
