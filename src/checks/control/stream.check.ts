@@ -27,6 +27,8 @@ import { call as httpCall, follow } from "../../cli/http.ts";
 import { apiIdleMs } from "../../contract/route.ts";
 import { threadRoutes } from "../../contract/threads.ts";
 import { composeControlPlane } from "../../control/compose.ts";
+import { installPolicy } from "../../control/install-policy.ts";
+import { solo } from "../../control/people.ts";
 import { scriptedModel, scriptedModels } from "../../control/harness/test-fixture.ts";
 import { loginStore } from "../../control/logins.ts";
 import { openRegistry } from "../../control/registry.ts";
@@ -101,6 +103,8 @@ registry.images.setCurrentImage(image);
 const composed = await composeControlPlane({
   registry,
   probes: new Map(),
+  people: solo,
+  policy: installPolicy(solo),
   logins: loginStore(join(dir, "people")),
   setups: setupStore(join(dir, "setups")),
   harness: threads,
@@ -126,14 +130,21 @@ const url = `http://127.0.0.1:${api.port}`;
 const endpoint: Endpoint = { url: new URL(url), socks: null, idleMs: apiIdleMs };
 const client: Api = (method, path, body, idleMs, as) => httpCall(endpoint, method, path, body, idleMs, as);
 
+/** Frame shape served on `/threads/:id/stream` (matches `LiveFrame` in `src/control/dashboard/live-frames.ts`). */
+type PageStreamFrame =
+  | { convo: string; shows: string }
+  | { splice: [drop: number, last: string]; shows: string }
+  | { grow: [index: number, inside: string][]; shows: string }
+  | { shows: string };
+
 /** Follows a dashboard SSE stream over the CLI HTTP transport and queues parsed frames for sequential reads. */
 function openPageStream(path: string) {
   const controller = new AbortController();
-  const frames: any[] = [];
+  const frames: PageStreamFrame[] = [];
   let failure: unknown = null;
-  const done = follow(endpoint, path, (frame) => { frames.push(frame); }, controller.signal).catch((err: unknown) => { failure = err; });
+  const done = follow(endpoint, path, (frame) => { frames.push(frame as PageStreamFrame); }, controller.signal).catch((err: unknown) => { failure = err; });
   return {
-    async next(): Promise<any> {
+    async next(): Promise<PageStreamFrame> {
       const frame = await pollUntil(() => {
         if (failure !== null) throw failure;
         return frames.length > 0 ? frames.shift() : undefined;
@@ -161,15 +172,15 @@ try {
     stderr: "inherit",
     beforeSend: async () => {
       page = openPageStream(`/threads/${thread.id}/stream`);
-      assert.ok((await page.next()).convo !== undefined);
+      assert.ok("convo" in (await page.next()));
     },
   });
 
   let grows = 0;
   for (;;) {
     const frame = await page!.next();
-    if (frame.grow !== undefined) grows++;
-    else if (!frame.convo.includes("data-grow") && frame.convo.includes(`word${stats.words - 1}`)) break;
+    if ("grow" in frame) grows++;
+    else if ("convo" in frame && !frame.convo.includes("data-grow") && frame.convo.includes(`word${stats.words - 1}`)) break;
   }
   await page!.close();
   page = undefined;

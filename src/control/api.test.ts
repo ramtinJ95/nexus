@@ -5,6 +5,8 @@ import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
 import { featureRoutes, type ApiOptions } from "./api/server.ts";
 import type { ApiKit } from "./api/kit.ts";
+import { soloPolicy } from "./install-policy.ts";
+import { solo } from "./people.ts";
 import { version } from "../version.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { ReviewLoop } from "./review.ts";
@@ -635,7 +637,7 @@ test("only a person acts on a thread, its pylon or a project, never the control 
 });
 
 test("each route path matches one route of its method, so their order is free except for /threads/new, /threads/closed and /threads/quiet before the thread page", () => {
-  const table = featureRoutes({} as ApiKit, { auth: {}, services: {}, features: {} } as ApiOptions, async () => { throw new Error("unused"); });
+  const table = featureRoutes({ policy: soloPolicy } as ApiKit, { auth: { people: solo }, services: {}, features: {}, policy: soloPolicy } as ApiOptions, async () => { throw new Error("unused"); });
   const routes = [["GET", /^\/v1\/health$/] as const, ...table];
   for (const [method, regex] of routes) {
     const path = regex.source.slice(1, -1).replaceAll("\\/", "/").replaceAll("([^/]+)", "x").replaceAll("([\\w.-]+)", "x");

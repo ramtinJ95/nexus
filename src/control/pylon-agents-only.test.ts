@@ -13,7 +13,10 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { judgmentsOnly } from "./harness-policy.ts";
 import { openHarnessHost, type HarnessHost, type HarnessHostOptions } from "./harness/host.ts";
 import { harnessModels } from "./harness/credentials.ts";
-import { peopleOf, type People } from "./people.ts";
+import { peopleOf, pylonAgentsOnly, type People } from "./people.ts";
+import { installPolicy } from "./install-policy.ts";
+import { harnesses } from "../protocol/harnesses.ts";
+import { checkAgent } from "./threads.ts";
 import { aliceLogin as alice, bobLogin as bob, callerOfAnswer as answer, project, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";
 import type { TailnetCaller } from "../node-base/tailscaled.ts";
@@ -92,7 +95,7 @@ async function recordedHarness(t: Parameters<typeof testApi>[0] & { after(fn: ()
 /** The API as main.ts wires it for `people`, over `host`, with project acme and a current image. */
 async function install(t: Parameters<typeof testApi>[0], host: HarnessHost, people: People) {
   let caller = answer(tailnet.alice);
-  const s = await testApi(t, { ...people.shared ? { people, allowed: new Set(), whois: async () => caller } : {}, harness: people.shared ? judgmentsOnly(host) : host, queue: true, pipeline: true });
+  const s = await testApi(t, { ...people.shared ? { people, allowed: new Set(), whois: async () => caller } : {}, harness: people.shared ? judgmentsOnly(host, installPolicy(people)) : host, queue: true, pipeline: true });
   await seedApi(s, people.shared ? sharedProject : project);
   return { ...s, as(c: TailnetCaller) { caller = c; } };
 }
@@ -131,7 +134,7 @@ test("on a shared install two people's thread starts make no model request from 
     assert.equal(r.status, 403, `${r.who}'s ${r.what}: ${r.message}`);
     assert.equal(r.code, "pylon-agents-only", `${r.who}'s ${r.what} names its reason`);
   }
-  assert.match(refusals.find((r) => r.what === "no agent named")!.message, /The one agent a thread can run there is Claude Code, in its pylon on its owner's own login: name it with claude, as nexus start --claude does/);
+  assert.match(refusals.find((r) => r.what === "no agent named")!.message, /A thread can run Claude Code or Codex there, in its pylon on its owner's own login: name it with agent or claude, as nexus start --agent or nexus start --claude does/);
   assert.match(refusals.find((r) => r.what === "a planning thread")!.message, /^A planning thread runs on the Nexus agent, so it cannot start\./);
   assert.deepEqual(s.registry.threads.storedThreads().map((th) => [th.owner, th.conversationId]), [[alice, null], [bob, null]], "only the two Claude workers started");
   assert.deepEqual(s.registry.queue.queuedThreads(), [], "no Nexus agent thread was queued");
@@ -143,7 +146,7 @@ test("on a shared install two people's thread starts make no model request from 
 
 test("a shared install's harness refuses each turn of a thread's conversation and still runs a failure judgment", async (t) => {
   const { host, arrived } = await recordedHarness(t);
-  const harness = judgmentsOnly(host);
+  const harness = judgmentsOnly(host, installPolicy(shared));
   for (const [what, turn] of [
     ["startThread", () => harness.startThread({ threadId: "th-alice", pylonId: "pylon-th-alice" as PylonId })],
     ["send", () => harness.send("th-alice", "alice-says-hello", "m-alice", "followUp")],
@@ -223,7 +226,7 @@ test("a review alice starts on a shared install runs one reviewer thread she own
   const delivered: ThreadId[] = [];
   const noRun: CheckRuns = { start: async () => ({ refused: "no check in this test", room: false }), step: () => ({ kind: "void" }), result: () => null, discard: () => {} };
   const loop = reviewLoop({
-    registry: s.registry, harnessModel: "gpt-6-astra", people: shared, lands: null, startThread: s.startThread,
+    registry: s.registry, harnessModel: "gpt-6-astra", policy: installPolicy(shared), lands: null, startThread: s.startThread,
     github: { find: async () => [7], poll: async () => structuredClone(snapshot), files: async () => files, change: async () => files, behind: async () => false, has: async () => false, label: async () => ({ kind: "labelled" }) },
     inbox: async (target) => { delivered.push(target.id); return "delivered"; },
     agentState: async (target, since) => ({ ...heard(target, s.registry.threads.claudeEntries(target.id), since), replies: [], failure: null }),
@@ -242,4 +245,19 @@ test("a review alice starts on a shared install runs one reviewer thread she own
   await flush(host);
   await host.close();
   assert.deepEqual(arrived.filter((who) => who !== "flush"), [], "no model request left the control plane");
+});
+
+test("shared-install refusal advice derives its agent list from policy.workerAllowed over harness definitions", () => {
+  const sharedPolicy = installPolicy(shared);
+  assert.match(pylonAgentsOnly("Cannot start", sharedPolicy).message, /A thread can run Claude Code or Codex there/);
+  assert.throws(() => checkAgent("pi", harnesses, sharedPolicy), /Start a Claude Code or Codex worker instead/);
+
+  const claudeOnly = { ...harnesses, codex: { ...harnesses.codex, shared: false } };
+  assert.match(pylonAgentsOnly("Cannot start", sharedPolicy, claudeOnly).message, /The one agent a thread can run there is Claude Code/);
+  assert.throws(() => checkAgent("pi", claudeOnly, sharedPolicy), /Start a Claude Code worker instead/);
+  assert.throws(() => checkAgent("codex", claudeOnly, sharedPolicy), /Start a Claude Code worker instead/);
+
+  const withPi = { ...harnesses, pi: { ...harnesses.pi, shared: true } };
+  assert.match(pylonAgentsOnly("Cannot start", sharedPolicy, withPi).message, /A thread can run Claude Code, pi or Codex there/);
+  assert.throws(() => checkAgent("antigravity", withPi, sharedPolicy), /Start a Claude Code, pi or Codex worker instead/);
 });

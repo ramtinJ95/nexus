@@ -169,7 +169,7 @@ test("on a shared install a start names only an agent whose definition is shared
   const refused = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fix it" });
   assert.equal(refused.status, 403, JSON.stringify(refused.body));
   assert.equal(refused.body.code, "pylon-agents-only");
-  assert.match(refused.body.error, /^Fake ACP is off on a shared install, so no fake-acp worker starts there/);
+  assert.match(refused.body.error, /^Fake ACP is off on a shared install, so no fake-acp worker starts there\. Start a Claude Code, Codex or Shared ACP worker instead$/);
   const started = await s.call("POST", "/v1/threads", { project: "acme", agent: "shared-acp", message: "fix it" });
   assert.equal(started.status, 201, JSON.stringify(started.body));
   assert.equal(s.registry.threads.claudeWorker(started.body.id)!.harness, "shared-acp");

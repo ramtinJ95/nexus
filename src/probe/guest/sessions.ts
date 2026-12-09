@@ -24,7 +24,7 @@ import { pollUntil } from "../../util/poll-until.ts";
 import { launcherIn, type Launcher } from "./launchers.ts";
 import { harnessIdSchema } from "../../protocol/agent-kinds.ts";
 import { withBuiltIns, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
-import { callTimeoutMs, coreStartMs, coreViewer, ensureCore } from "../../guest-contract.ts";
+import { callTimeoutMs, coreStartMs, coreViewer, ensureCore, harnessLabel } from "../../guest-contract.ts";
 import { core, CoreError, noCore, quickExec, type Terminal } from "./core.ts";
 import { home, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
 import { claudeEnvUnset, claudeReadyMs, claudeReadyPollMs, createClaudeTerminalDriver, LaunchStalled, sendTimeoutMs, type LiveTerminal, type Start } from "./claude-terminal-driver.ts";
@@ -76,7 +76,6 @@ export type RelaunchOutcome =
   | { record: SessionRecord; result: "dropped"; terminal: string | null };
 
 const titleLabel = "nexus.title";
-const harnessLabel = "nexus.harness";
 const labelsOf = (harness: HarnessId, title: string) => ({ [titleLabel]: title, [harnessLabel]: harness });
 
 /** The harnesses the pylon runs: the built-ins, and those control.json added, which its boot carried. */

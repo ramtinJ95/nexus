@@ -11,6 +11,7 @@ import type { Thread } from "./thread-store.ts";
 import { storedTranscripts } from "../test-support/registry-kit.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { threadServices } from "./thread-services.ts";
+import { soloPolicy } from "./install-policy.ts";
 import type { NodeName, ProjectId, TailnetNodeId } from "../foundation/ids.ts";
 import { tempDir, testImage } from "../test-support/kit.ts";
 import type { ProposalQuestion } from "../contract/reviews.ts";
@@ -58,7 +59,7 @@ async function fixture(t: import("node:test").TestContext, path = ":memory:", fa
     registry.images.saveImage(image, null);
     registry.images.setCurrentImage(image.id);
   }
-  const services = threadServices({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), queue: true, planning: null });
+  const services = threadServices({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), policy: soloPolicy, queue: true, planning: null });
   const start = services.api.startThread;
   const queue = services.api.queue!;
   const items = services.api.pipeline!;

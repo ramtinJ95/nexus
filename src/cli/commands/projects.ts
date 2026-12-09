@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { secretHostPattern, secretNamePattern } from "../../protocol/secret-grants.ts";
-import { harnessLogins, workerNames } from "../../protocol/harnesses.ts";
+import { harnessIdPattern, harnessLogins, workerNames } from "../../protocol/harnesses.ts";
 import { defaultClaudeModel } from "../../protocol/models.ts";
 import { CliError, UsageError } from "../errors.ts";
 import { request } from "../client.ts";
@@ -65,10 +65,11 @@ function secondReviewOf(flag: string): SecondReview | null {
 
 const reviewerSeats = { nexus: { agent: "nexus" }, "other-family": { rule: "other-family" }, default: "default" } as const;
 const secondSeats = { none: null, default: "default" } as const;
+const seatPattern = new RegExp(`^(${harnessIdPattern.source.replace(/^\^|\$$/g, "")})(?::(.+))?$`);
 /** The seat a flag names, or `default` to drop the project's, so the install's applies. The API checks a model's length. */
 function seatOf(flag: string, value: string, named: Readonly<Record<string, ReviewerSeat | null | "default">>, agent: "AGENT" | "claude-code"): ReviewerSeat | null | "default" {
   if (Object.hasOwn(named, value)) return named[value]!;
-  const worker = /^([a-z][a-z0-9-]{0,39})(?::(.+))?$/.exec(value);
+  const worker = seatPattern.exec(value);
   if (worker === null || (agent === "claude-code" && worker[1] !== "claude-code")) throw new UsageError(`--${flag} takes ${[...Object.keys(named).filter((name) => name !== "default"), `${agent}[:MODEL]`].join(", ")} or default`);
   return { agent: worker[1]!, ...worker[2] === undefined ? {} : { model: worker[2] } };
 }

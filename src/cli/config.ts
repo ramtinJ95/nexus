@@ -40,9 +40,9 @@ export async function settings(v: Values, env: Io["env"]): Promise<Endpoint> {
   return { url: controlUrl(url), socks: socksOf(v, config, env), idleMs: idleMsOf(v, config, env) };
 }
 
-const versionParts = (v: unknown) => typeof v === "string" ? /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number) ?? null : null;
+export const versionParts = (v: unknown) => typeof v === "string" ? /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number) ?? null : null;
 
-function atLeast(parts: readonly number[], min: readonly number[]): boolean {
+export function atLeast(parts: readonly number[], min: readonly number[]): boolean {
   const i = parts.findIndex((n, j) => n !== min[j]);
   return i === -1 || parts[i]! > min[i]!;
 }

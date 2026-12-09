@@ -6,7 +6,8 @@ import { aliceLogin as alice, bobLogin as bob, callerOfAnswer, dir, testApi, see
 import { tailnet, type WhoisAnswer } from "../test-support/people.ts";
 import { loginStore } from "./logins.ts";
 import { forgetLogins } from "../deploy/setup.ts";
-import { operator, ownerLeft, peopleOf, solo, type People } from "./people.ts";
+import { operator, ownerLeft, peopleOf, type People } from "./people.ts";
+import { installPolicy, soloPolicy } from "./install-policy.ts";
 import { archiveOwnersLeft } from "./owners-left.ts";
 import { desiredPhase } from "./reconcile.ts";
 import { reviewerCaller } from "./agent-protocol.ts";
@@ -42,7 +43,7 @@ async function controlPlane(t: Parameters<typeof testApi>[0], people: People, fr
   if (from === undefined) {
     await seedApi(s, mono);
   }
-  const archived = archiveOwnersLeft(s.registry, people, (line) => { s.logged.push(line); });
+  const archived = archiveOwnersLeft(s.registry, installPolicy(people), (line) => { s.logged.push(line); });
   /** Hands the node's snapshot to owner logins with each pylon in `phase`, and waits for what it does with it. */
   const observe = async (probeBootId: string, pylons: Record<PylonId, "running" | "stopped">) => {
     s.pylonSecrets.length = 0;
@@ -176,7 +177,7 @@ test("an install without people archives nothing, and the operator's threads nev
   const s = await testApi(t);
   await seedApi(s, mono);
   const started = (await s.call("POST", "/v1/threads", { project: "mono", claude: "the operator's work" })).body;
-  assert.deepEqual(archiveOwnersLeft(s.registry, solo, () => assert.fail("nothing is logged")), []);
+  assert.deepEqual(archiveOwnersLeft(s.registry, soloPolicy, () => assert.fail("nothing is logged")), []);
   assert.equal(s.registry.threads.thread(started.id)!.status, "active");
   assert.equal(s.registry.threads.thread(started.id)!.ownerLeft, undefined);
   assert.equal(ownerLeft(aliceAlone, operator), false, "a shared install keeps the operator's threads from before people");

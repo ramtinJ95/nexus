@@ -1,8 +1,9 @@
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import type { ConversationView, EntryRecord, InboxState, LiveState } from "@earendil-works/pi-durable";
-import { usageLimitText, type WorkerConversation, type WorkerEntry, type PromptSource } from "../contract/threads.ts";
+import { usageLimitText } from "../contract/threads.ts";
+import type { PromptSource, WorkerConversation, WorkerEntry } from "../contract/worker-entry.ts";
 import { queuedOf } from "../contract/streams.ts";
-import { workerNames } from "../protocol/harnesses.ts";
+import { workerHarness, workerNames } from "../protocol/harnesses.ts";
 import { clip } from "./format.ts";
 
 const contentText = (content: string | readonly (TextContent | ImageContent)[]) => typeof content === "string" ? content
@@ -48,7 +49,7 @@ const promptLabel = (from: PromptSource, label: string): string =>
  * a queue operation, token counts, and a pull request `shown` already holds, which this adds to it. A call says how it
  * ended when `how` is given.
  */
-export function claudeEntryText(e: WorkerEntry, shown: Set<string>, how?: string, label = workerNames("claude-code").label): string {
+export function claudeEntryText(e: WorkerEntry, shown: Set<string>, how?: string, label = workerNames(workerHarness()).label): string {
   switch (e.kind) {
     case "prompt": return `> ${promptLabel(e.from, label)}${[...e.text === "" ? [] : [e.text], ...(e.images ?? []).map(() => "[image]")].join("\n").split("\n").join("\n> ")}`;
     case "reply": return e.text;
@@ -68,7 +69,7 @@ export function claudeEntryText(e: WorkerEntry, shown: Set<string>, how?: string
 
 /** A worker's transcript, naming the worker from its harness definition (`name` overrides the short label when given). */
 export function claudeText(c: WorkerConversation, name?: string): string {
-  const names = workerNames(c.harness ?? "claude-code");
+  const names = workerNames(workerHarness(c.harness));
   const short = name ?? names.short;
   const results = new Map(c.entries.flatMap((e) => e.kind === "result" ? [[e.toolUseId, e] as const] : []));
   const lastTurn = c.entries.findLastIndex((e) => e.kind === "turn");

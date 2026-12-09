@@ -1,5 +1,6 @@
 /** Shared fixture and helpers for the review loop tests. */
-import { peopleOf, type People } from "./people.ts";
+import { peopleOf, solo, type People } from "./people.ts";
+import { installPolicy } from "./install-policy.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -54,7 +55,8 @@ export const previous = "p".repeat(40);
 
 /** `agentState` replaces the fake that reads replies and model failures from the fixture's maps. */
 export function fixture(t: import("node:test").TestContext, options: { path?: string; repo?: string; releaseBranch?: string; shared?: boolean; people?: People; secrets?: SecretGrant[]; claudeBuilder?: boolean; autoReview?: AutoReview; secondReview?: SecondReview; roles?: RolesLayer; projectRoles?: RolesLayer; harnesses?: HarnessDefinitions; builderHarness?: HarnessId; builderModel?: string | null; agentState?: (registry: Registry) => ReviewDeps["agentState"]; personWrote?: (registry: Registry) => ReviewDeps["personWrote"]; gate?: true } = {}) {
-  const registry = openRegistry(options.path ?? ":memory:", undefined, undefined, options.roles);
+  const policy = installPolicy(options.people ?? solo);
+  const registry = openRegistry(options.path ?? ":memory:", undefined, undefined, options.roles, options.harnesses, policy);
   t.after(() => { try { registry.close(); } catch { /* closed by a restart */ } });
   const repo = options.repo ?? "ramtinJ95/nexus";
   const project = { id: "nexus" as ProjectId, repoUrl: `https://github.com/${repo}.git`, defaultBranch: "main", defaultNode: node, resources: { cpus: 2, memoryGiB: 4, diskGiB: 10 }, allowedHosts: [], secrets: options.secrets ?? [], logins: [], preSetup: null, autoReview: options.autoReview ?? null, ...options.secondReview && { secondReview: options.secondReview }, ...options.projectRoles && { roles: options.projectRoles } };
@@ -142,7 +144,7 @@ export function fixture(t: import("node:test").TestContext, options: { path?: st
   const woken: ThreadId[] = [];
   const logged: string[] = [];
   const loop = () => reviewLoop({
-    registry, harnessModel: "gpt-6-astra", people: options.people, harnesses: options.harnesses,
+    registry, harnessModel: "gpt-6-astra", policy, harnesses: options.harnesses,
     github: {
       find: async () => [7],
       async poll(_, n) { polls++; onPoll(); if (heldPoll !== null && heldPoll.skip-- <= 0) { heldPoll.entered(); await heldPoll.released; } return structuredClone(read(n)); },

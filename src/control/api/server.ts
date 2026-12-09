@@ -34,6 +34,7 @@ import type { LoginStore } from "../logins.ts";
 import type { JoinedNode } from "../node-store.ts";
 import type { PylonOverlay } from "../overlay.ts";
 import type { People } from "../people.ts";
+import type { InstallPolicy } from "../install-policy.ts";
 import { Refusal } from "../refusal.ts";
 import type { Registry } from "../registry.ts";
 import type { SetupStore } from "../setups.ts";
@@ -79,7 +80,7 @@ export interface ApiListenOptions {
 export interface ApiAuthOptions {
   whois: WhoisCaller;
   allowed: ReadonlySet<TailnetNodeId>;
-  people?: People;
+  people: People;
   deployment?: DeploymentOptions;
   /** `POST /v1/join`, the one route a machine that is no node or caller yet may call. Omitted: no machine can join. */
   joins?: { whois: WhoisNode; configured: ReadonlySet<TailnetNodeId>; probeKey?: string | undefined; joined(node: JoinedNode): void };
@@ -135,6 +136,7 @@ export interface ApiOptions {
   auth: ApiAuthOptions;
   services: ApiServicesOptions;
   features: ApiFeatureOptions;
+  policy: InstallPolicy;
 }
 
 export interface Api {
@@ -148,12 +150,12 @@ export interface Api {
 export async function startApi(options: ApiOptions): Promise<Api> {
   // The control plane does not start without the dashboard's client, which importing the routes does not read.
   asset(entry);
-  const { listen, auth, services, features } = options;
+  const { listen, auth, services, features, policy } = options;
   const { host, port, hostnames, https, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000, callerTtlMs = 15_000, clock, streamTimers } = listen;
   const { whois, allowed, deployment, people, joins } = auth;
   const { registry, gate, harness, claude, startThread, wake, woken, probes, harnessDefinitions, nexusAgentOff, loop, log } = services;
 
-  const access = apiAccess(registry, wake, { deployment, allowed, people });
+  const access = apiAccess(registry, wake, { deployment, allowed, people, policy });
   const { guard, wakeThread } = access;
   const pylon = pylonAccess({ registry, probes, wake, guard, current: access.current });
   const agents: ThreadAgents = threadAgents({ registry, harness, claude, inPylon: pylon.inPylon, whileRunning: pylon.whileRunning, wake: wakeThread, planning: features.planning });
@@ -188,7 +190,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   }
 
   const draining = () => isDraining(registry.releases.drain(), registry.now());
-  const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, harness, startThread, claude, agents, viewsOf, agentOf, deleteThread, draining, gate };
+  const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, policy, harness, startThread, claude, agents, viewsOf, agentOf, deleteThread, draining, gate };
 
   function joinRoute(j: NonNullable<ApiAuthOptions["joins"]>): RouteEntry {
     return ["POST", /^\/v1\/join$/, { role: "joiner", why: "a token only root on the control plane's machine mints admits the machine that sends it" }, async (_, r) => {

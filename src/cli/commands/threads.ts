@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { threadRoutes as routes, type Preview } from "../../contract/threads.ts";
+import { threadRoutes as routes } from "../../contract/threads.ts";
 import { systemRoutes, type Whoami } from "../../contract/system.ts";
 import { operator, type Person } from "../../foundation/ids.ts";
-import { pylonRoutes, type ChangesBase } from "../../contract/pylon.ts";
+import { pylonRoutes, type ChangesBase, type Preview } from "../../contract/pylon.ts";
 import { threadOf, threadsOf } from "../refs.ts";
 import { execLine } from "../exec.ts";
 import { CliError, UsageError } from "../errors.ts";
@@ -14,7 +14,7 @@ import { waitMs, waitPollMs, pollUntil, whenRunning } from "../wait.ts";
 import { thenWatch, watchOf, watchOptions } from "./watch.ts";
 import { detailText, portsText, listingText, changesText, queuedTable, queuedText, threadsText } from "../thread-text.ts";
 import { needsPerson } from "../../contract/attention.ts";
-import { harnessIds, workerNames, type HarnessId } from "../../protocol/harnesses.ts";
+import { harnessIds, workerHarness, workerNames, type HarnessId } from "../../protocol/harnesses.ts";
 import type { ReplyOf } from "../../contract/route.ts";
 
 function portArg(given: string): number {
@@ -102,9 +102,9 @@ async function eachThread(api: Api, given: readonly string[], one: (thread: stri
   return { json: outcomes, text: lines.join("\n"), ...failed === undefined ? {} : { exit: failed.kind } };
 }
 
-function sentText(reply: ReplyOf<typeof routes.message>, id: string, steer: boolean, harness: HarnessId = "claude-code"): string {
+function sentText(reply: ReplyOf<typeof routes.message>, id: string, steer: boolean, harness?: HarnessId): string {
   const resumed = "worker" in reply && reply.worker.resumed ? " Its session was resumed to take it." : "";
-  const worker = workerNames(harness).short;
+  const worker = workerNames(workerHarness(harness)).short;
   return "worker" in reply ? reply.worker.outcome === "queued" ? `Queued for ${worker} in ${id}, which takes it at its next step.${resumed}` : `Sent to ${worker} in ${id}.${resumed}`
     : steer ? `Sent to ${id}, to join the current run after its tool round.` : `Sent to ${id}.`;
 }

@@ -30,21 +30,7 @@ import { existsError } from "./storage.ts";
 import { instanceFiles } from "./instance-layout.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { checkoutDir, nexusKvm, servicesFile as contractServicesFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
-import { hookFailsBoot, secretsProfile, type GuestStep } from "../guest-contract.ts";
-
-/**
- * Logs a resume's output and then one `resume:` line with its outcome, however long it runs. A failed resume
- * does not fail the boot, so that an agent can still fix the script. Waits at most `waitMs`, and true means
- * the resume is still running and is followed to its end in the background.
- */
-export async function reportResume(
-	processes: Pick<GuestProcesses, "status">,
-	pid: string,
-	waitMs: number,
-	log: (line: string) => void,
-): Promise<boolean> {
-	return (await runResumeSteps({ launch: async () => pid, status: (p, ms) => processes.status(p, ms) }, ["resume"], "/", waitMs, log)) !== undefined;
-}
+import { bootPolicyLimits, hookFailsBoot, secretsProfile, type GuestStep } from "../guest-contract.ts";
 
 /**
  * Runs one or more resume steps in order, preserving each structured step's `user` and `cwd`. Stops on the first
@@ -104,11 +90,7 @@ export async function runResumeSteps(
  * How long past its guest deadline the controller waits for a command's end. The guest's worker kills the command at
  * the deadline and writes its end, so only a worker that never writes it, or a guest that stops answering, outlasts it.
  */
-export const commandEndGraceMs = 30_000;
-/** The guest kills a boot hook after this. */
-const hookSeconds = 120;
-/** And setup after this. */
-const setupSeconds = 1200;
+export const commandEndGraceMs = bootPolicyLimits.vmCommandEndGraceMs;
 
 /**
  * Launches the command, logs its output to its end and returns its exit code and the last line it printed. `what` fails
@@ -154,11 +136,11 @@ async function runToEnd(
  * Each boot hook in `hooks` in order, from / (or its own cwd). One that exits hookFailsBoot fails the boot with its
  * last line. Any other non-zero exit is logged and does not.
  */
-export async function runHooks(processes: GuestProcesses, hooks: readonly GuestStep[], limitMs = hookSeconds * 1000 + commandEndGraceMs, offset = 0, total = offset + hooks.length): Promise<void> {
+export async function runHooks(processes: GuestProcesses, hooks: readonly GuestStep[], limitMs = bootPolicyLimits.hookMs + commandEndGraceMs, offset = 0, total = offset + hooks.length): Promise<void> {
 	for (let i = 0; i < hooks.length; i++) {
 		const hook = hooks[i]!;
 		const number = offset + i + 1;
-		const { exitCode, lastLine } = await runToEnd(processes, () => processes.launch(hook, "/", true, hookSeconds), limitMs, `Boot hook ${number} of ${total}`);
+		const { exitCode, lastLine } = await runToEnd(processes, () => processes.launch(hook, "/", true, bootPolicyLimits.hookMs / 1000), limitMs, `Boot hook ${number} of ${total}`);
 		if (exitCode === hookFailsBoot) throw new Error(lastLine || `Boot hook ${number} of ${total} failed the boot`);
 		if (exitCode !== 0) console.error(`Boot hook exited ${exitCode}`);
 	}
@@ -629,14 +611,14 @@ export class SandboxRuntime {
 		const setup = done === null ? (this.spec.setup ?? config.setup) : [];
 		const runSetup = async () => {
 			if (!setup.length) return;
-			const deadline = Date.now() + setupSeconds * 1000;
+			const deadline = Date.now() + bootPolicyLimits.setupMs;
 			let exitCode: number | undefined = 0;
 			if (setup.every((step): step is string => typeof step === "string") && setup.length > 1) {
-				exitCode = (await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup")).exitCode;
+				exitCode = (await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, bootPolicyLimits.setupMs / 1000), bootPolicyLimits.setupMs + commandEndGraceMs, "Setup")).exitCode;
 			} else {
 				for (const step of setup) {
 					const leftMs = deadline - Date.now();
-					const fullBudgetMs = setupSeconds * 1000 + commandEndGraceMs;
+					const fullBudgetMs = bootPolicyLimits.setupMs + commandEndGraceMs;
 					if (leftMs <= 0) throw new Error(`Setup did not finish within ${fullBudgetMs / 1000} s, so the boot failed. Its output so far is above`);
 					const leftSeconds = Math.max(1, Math.ceil(leftMs / 1000));
 					const stepResult = await runToEnd(processes, () => processes.launch(step, config.workspace, true, leftSeconds), leftMs + commandEndGraceMs, "Setup", fullBudgetMs);
@@ -666,7 +648,7 @@ export class SandboxRuntime {
 		if (resumeSteps.length && !(await holdsResume(vm, config.workspace, this.stopping.signal))) {
 			console.log("resume: none, as the repo has no .nexus/resume");
 		} else if (resumeSteps.length) {
-			const pid = await runResumeSteps(this.processes!, resumeSteps, config.workspace, 10000, console.log, (activePid) => {
+			const pid = await runResumeSteps(this.processes!, resumeSteps, config.workspace, bootPolicyLimits.resumeWaitMs, console.log, (activePid) => {
 				this.resumePid = activePid;
 			});
 			if (pid !== undefined) this.resumePid = pid;
@@ -876,18 +858,8 @@ export class SandboxRuntime {
 					action: _action,
 					name: _name,
 					service,
-					title,
-					description,
 					...definition
 				} = action;
-				if (definition.preview && (title || description))
-					definition.preview = {
-						...(typeof definition.preview === "boolean"
-							? { url: "/" }
-							: definition.preview),
-						...(title ? { title } : {}),
-						...(description ? { description } : {}),
-					};
 				return this.persisting(this.managed!.adHoc(service, definition));
 			}
 			case "preview":

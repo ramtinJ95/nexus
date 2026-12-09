@@ -15,9 +15,9 @@ import { threadRoutes as routes } from "../../contract/threads.ts";
 import { configRoutes } from "../../contract/config.ts";
 import { badSeed, notCarried, refusedSeed, seedPath, type Handoff } from "../../contract/handoff.ts";
 import { projectOf } from "../refs.ts";
-import { CliError, UsageError } from "../errors.ts";
+import { CliError, NoMatchingProjectError, UsageError } from "../errors.ts";
 import { request } from "../client.ts";
-import { str, textFrom, type Command } from "../command.ts";
+import { fileFlagOf, str, textFileOptions, textFrom, type Command } from "../command.ts";
 import { noteTo } from "../format.ts";
 import { pollUntil, waitPollMs, whenRunning } from "../wait.ts";
 import { pipe } from "../exec.ts";
@@ -67,14 +67,14 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
     ],
     args: [0, 0],
     options: {
-      project: { type: "string" }, harness: { type: "string" }, session: { type: "string" }, agent: { type: "string" }, message: { type: "string" }, "message-file": { type: "string" },
+      project: { type: "string" }, harness: { type: "string" }, session: { type: "string" }, agent: { type: "string" }, ...textFileOptions("message"),
       title: { type: "string" }, model: { type: "string" }, node: { type: "string" }, new: { type: "boolean" },
     },
     async run(api, _, v, _follow, { io, connect }) {
-      if (v.message !== undefined && v["message-file"] !== undefined) throw new UsageError("--message and --message-file cannot be used together");
+      const messageFile = fileFlagOf(v, "message");
       const agent = str(v, "agent");
       if (agent !== undefined && (v.harness !== undefined || v.session !== undefined)) throw new UsageError("--agent moves this checkout alone to a new worker and leaves the conversation behind, so it takes neither --harness nor --session");
-      if (agent !== undefined && v.message === undefined && v["message-file"] === undefined) throw new UsageError(`--agent ${agent} starts a new worker with no conversation to continue, so it needs --message M or --message-file PATH, what the worker is asked first`);
+      if (agent !== undefined && v.message === undefined && messageFile === undefined) throw new UsageError(`--agent ${agent} starts a new worker with no conversation to continue, so it needs --message M or --message-file PATH, what the worker is asked first`);
       const note = noteTo(io.stderr);
       const cwd = (io.cwd ?? process.cwd)();
       // Every refusal this machine can make comes before the thread is started, and reads nothing from stdin.
@@ -87,10 +87,10 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
       const { label } = worker;
       const what = session === null ? "the checkout" : "the checkout and the conversation";
       const project = await projectOf(api, v, "handoff", io).catch((err: unknown) => {
-        if (!(err instanceof UsageError) || !err.message.includes("no project has")) throw err;
+        if (!(err instanceof NoMatchingProjectError)) throw err;
         throw new UsageError(`${err.message}. A handoff goes to a project of this repository: \`nexus project add <id> <repo-url>\` adds one, and \`nexus projects\` lists them`);
       });
-      const message = v["message-file"] !== undefined ? await textFrom(str(v, "message-file")!, "--message-file", io.stdin) : str(v, "message") ?? continueMessage;
+      const message = messageFile !== undefined ? await textFrom(messageFile, "--message-file", io.stdin) : str(v, "message") ?? continueMessage;
       const scratch = await mkdtemp(join(tmpdir(), "nexus-handoff-"));
       try {
         const { state, pack } = await snapshot(checkout, scratch);
@@ -116,7 +116,7 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
               ? `this checkout and conversation were handed off before, to ${was}, with another --message, --title, --model or --node. Give those as before to find that thread, or --new to hand off to another`
               : `this checkout and conversation were handed off before, to ${was}, so nothing was started. --new hands them off to another thread`, err.status, err.code);
           }
-          // Fallback for an older control plane that sends text only without structured conflict metadata.
+          // Fallback for control planes older than 0.108.0 that send text only without structured conflict metadata.
           if (!err.message.includes(requestId)) throw err;
           // The control plane's words name the request ID, which this command made and the person never saw.
           const earlier = /thread (th-[0-9a-f]+)(?:, which is ([a-z ]+),)?/.exec(err.message);

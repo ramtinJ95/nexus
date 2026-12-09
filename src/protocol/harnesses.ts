@@ -482,6 +482,13 @@ export function notWorker(id: HarnessId, known: HarnessDefinitions): string | nu
 }
 
 /**
+ * The worker harness a wire reply means when an older control plane omits the field: before multi-harness workers,
+ * every worker ran Claude Code.
+ */
+export const defaultWorkerHarness: SessionHarness = "claude-code";
+export const workerHarness = (id?: HarnessId | null): HarnessId => id ?? defaultWorkerHarness;
+
+/**
  * What the dashboard and the CLI call a worker of `id`: its definition's label, and its short label in a sentence. A
  * worker whose definition `known` lacks, as a control.json agent's in the CLI, is called by its ID.
  */

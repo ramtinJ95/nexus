@@ -18,12 +18,11 @@ import { z } from "zod";
 import type { BackendPylon } from "../backend.ts";
 import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, templateGithub, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
 import { mutableNetworkOptions, networkOptions } from "../../pylon-vm/network.ts";
-import { SandboxRuntime } from "../../pylon-vm/runtime.ts";
+import { NotRunning, SandboxRuntime } from "../../pylon-vm/runtime.ts";
 import { fakeVm, fileNotFound } from "../../test-support/fake-vm.ts";
 import type { VM } from "@earendil-works/gondolin";
 import { asUserIn, bootHooks, commitMissing } from "../pylon-boot.ts";
 import { bundlePartsMissing } from "../owner-setup.ts";
-import { launchers } from "../../probe/guest/launchers.ts";
 import { configSchema, settled, setupExited, type BootSpec, type Inspection, type SandboxConfig, type SandboxRecord } from "../../pylon-vm/contracts.ts";
 import { checkoutDir, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
 import { groupMembers, identityOf } from "../../pylon-vm/identity.ts";
@@ -33,7 +32,7 @@ import { retryStopDeadlines, scratchSweepAgeMs } from "../../pylon-vm/client.ts"
 import { stateFiles } from "../../pylon-vm/instance-layout.ts";
 import { rotateLog } from "../../pylon-vm/log-rotation.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
-import type { HarnessDefinition } from "../../protocol/harnesses.ts";
+import { harnessLoginCommand, type HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../foundation/ids.ts";
 import type { BrokenCause, ProbeEvent } from "../../protocol/observations.ts";
@@ -43,6 +42,7 @@ import { nodeSecrets } from "../../probe/config.ts";
 import { probePauseSessions, runJob, type ProbeDeps } from "../../probe/run.ts";
 import { createClaudeSessionLocks } from "../../probe/guest/session-wake.ts";
 import { coreOk } from "../../test-support/fake-guest.ts";
+import { noInitialLaunches, noPauseSessions } from "../../test-support/session-hooks.ts";
 import { coreCall, noCoreExit } from "../../probe/guest/core.ts";
 import type { TemplateBuildInputs, TemplateManifest } from "../../protocol/images.ts";
 
@@ -284,21 +284,21 @@ test("a boot granted the ChatGPT token signs pi and then Codex in after the dotf
   const order = (hooks: readonly string[], parts: readonly string[]) => parts.map((part) => after(hooks).indexOf(part));
   assert.equal(granted.length, 2);
   assert.match(granted[0]!, /dotfiles: pulled/);
-  const [signIn, codex, git, core] = order(granted, [launchers.pi!.login!, launchers.codex!.login!, "git config --global user.name", "herdr-core serve"]);
+  const [signIn, codex, git, core] = order(granted, [harnessLoginCommand("pi")!, harnessLoginCommand("codex")!, "git config --global user.name", "herdr-core serve"]);
   assert.ok(signIn! > -1, "pi signs in after the pull, whose install may replace ~/.pi/agent files");
   assert.ok(codex! > signIn!, "then Codex, whose ~/.codex/config.toml the pull may replace too");
   assert.ok(git! > codex! && core! > git!, "the core starts last");
   const ungranted = bootHooks(bootOf("pylon-pi", { gitIdentity }));
   assert.equal(ungranted.length, 2, "a boot without the grant runs the hooks it always ran");
   assert.match(ungranted[0]!, /dotfiles: pulled/);
-  assert.deepEqual(order(ungranted, [launchers.pi!.login!, launchers.codex!.login!]), [-1, -1]);
+  assert.deepEqual(order(ungranted, [harnessLoginCommand("pi")!, harnessLoginCommand("codex")!]), [-1, -1]);
   assert.ok(order(ungranted, ["herdr-core serve"])[0]! > order(ungranted, ["git config --global user.name"])[0]!);
 });
 
 test("pi's ChatGPT sign-in merges the placeholder into auth.json, keeping every other provider, and leaves a file it cannot read alone", async () => {
   const home = await mkdtemp(join(scratch, "home-"));
   const file = join(home, ".pi", "agent", "auth.json");
-  const signIn = (env: Record<string, string>) => spawnSync("sh", ["-c", launchers.pi!.login!], { env: { PATH: process.env.PATH!, HOME: home, ...env }, encoding: "utf8" });
+  const signIn = (env: Record<string, string>) => spawnSync("sh", ["-c", harnessLoginCommand("pi")!], { env: { PATH: process.env.PATH!, HOME: home, ...env }, encoding: "utf8" });
   const openai = { type: "oauth", access: "GONDOLIN_SECRET_placeholder", refresh: "", expires: 4102444800000 };
 
   let run = signIn({ NEXUS_CHATGPT_TOKEN: "GONDOLIN_SECRET_placeholder" });
@@ -358,7 +358,7 @@ test("pausing a pylon whose controller died settles it on its last disk without 
   const { backend, instances } = await backendWith();
   await leftInstance(instances, "pylon-dead", "running");
   assert.deepEqual((await backend.list()).map((p) => [p.pylonId, p.vm, field(p, "cause")]), [["pylon-dead", "broken", "controller"]]);
-  await backend.ensurePaused("pylon-dead" as PylonId, "ckpt-dead-1", signal());
+  await backend.ensurePaused("pylon-dead" as PylonId, "ckpt-dead-1", signal(), false, noPauseSessions);
   const [pylon] = await backend.list();
   assert.equal(pylon?.vm, "stopped");
   assert.equal(pylon.checkpoint, "ckpt-dead-1");
@@ -918,6 +918,7 @@ test("a spawn of a running pylon applies the preview URLs, and finishes a relaun
     node: "n" as NodeName, backend, secrets: { value: () => undefined, names: () => [] },
     serve: { converge: async () => undefined, withdraw: async () => undefined },
     ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
+    initialLaunches: noInitialLaunches,
     sessionLocks: createClaudeSessionLocks(),
     fetchPeer: () => assert.fail("unused"),
     hold: () => assert.fail("unused"),
@@ -957,6 +958,7 @@ test("a spawn for reading leaves the relaunch a wake left pending, with the paus
     node: "n" as NodeName, backend, secrets: { value: () => undefined, names: () => [] },
     serve: { converge: async () => undefined, withdraw: async () => undefined },
     ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
+    initialLaunches: noInitialLaunches,
     sessionLocks: createClaudeSessionLocks(),
     fetchPeer: () => assert.fail("unused"),
     hold: () => assert.fail("unused"),
@@ -1484,7 +1486,7 @@ test("pausing a VM whose setup failed before its first checkpoint removes it, so
   const { backend, instances } = await backendWith();
   const dir = await leftInstance(instances, "pylon-pausefresh", "running");
   const actions = await failedController(t, dir, [checkoutFailed], false);
-  await backend.ensurePaused("pylon-pausefresh" as PylonId, "ckpt-pausefresh-1", signal());
+  await backend.ensurePaused("pylon-pausefresh" as PylonId, "ckpt-pausefresh-1", signal(), false, noPauseSessions);
   assert.deepEqual(actions.map((a) => a.action), ["destroy"], "the guest records no sessions and the disk is not saved");
   assert.equal(existsSync(dir), false);
   assert.deepEqual(await backend.list(), [], "the pylon reads absent, and the planner spawns it fresh");
@@ -1497,7 +1499,7 @@ test("a VM whose setup failed on a disk that has a checkpoint is not paused, so 
   await writeFile(join(dir, "nexus-checkpoint.json"), JSON.stringify({ checkpoint: "ckpt-pausesaved-1" }));
   const actions = await failedController(t, dir, [checkoutFailed], true);
   assert.deepEqual((await backend.list()).map((p) => [p.vm, field(p, "cause")]), [["broken", "saved-setup"]], "the planner refuses it, and never asks for this pause");
-  await assert.rejects(backend.ensurePaused("pylon-pausesaved" as PylonId, "ckpt-pausesaved-2", signal()), { code: "setup-failed", message: /A pause would save the failed setup onto its disk, so it is not paused\. Start again from the project/ });
+  await assert.rejects(backend.ensurePaused("pylon-pausesaved" as PylonId, "ckpt-pausesaved-2", signal(), false, noPauseSessions), { code: "setup-failed", message: /A pause would save the failed setup onto its disk, so it is not paused\. Start again from the project/ });
   assert.deepEqual(actions, [], "nothing was stopped, recorded or removed");
   assert.equal(await readFile(join(dir, "disk.qcow2"), "utf8"), "the last completed disk");
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-pausesaved-1" });
@@ -1523,7 +1525,7 @@ test("a VM whose controller predates startupFailures is broken for an unknown re
   await new Promise<void>((resolve) => server.listen(join(dir, "control.sock"), resolve));
   t.after(() => server.close());
   assert.deepEqual((await backend.list()).map((p) => [p.vm, field(p, "cause")]), [["broken", "unknown"]], "the planner refuses it, and never asks for this pause");
-  await assert.rejects(backend.ensurePaused("pylon-legacy" as PylonId, "ckpt-legacy-1", signal()), { code: "setup-failed", message: /does not say whether setup failed.*so it is not paused\. Start again from the project/ });
+  await assert.rejects(backend.ensurePaused("pylon-legacy" as PylonId, "ckpt-legacy-1", signal(), false, noPauseSessions), { code: "setup-failed", message: /does not say whether setup failed.*so it is not paused\. Start again from the project/ });
   assert.deepEqual(actions, [], "nothing was stopped, recorded or removed");
   assert.equal(existsSync(join(dir, "disk.qcow2")), false);
   assert.equal(existsSync(join(dir, "nexus-checkpoint.json")), false);
@@ -1671,7 +1673,7 @@ for (const stop of ["silent", "error"] as const) test(`retry kills the controlle
   const controller = await stuckController(t, dir, id, stop);
   const qemu = Number(await readFile(join(dir, "qemu.pid"), "utf8"));
   assert.deepEqual((await groupMembers(controller.pid)).sort((a, b) => a - b), [controller.pid, qemu].sort((a, b) => a - b));
-  await backend.ensurePaused(id, "ckpt-forced-1", AbortSignal.timeout(60_000), true);
+  await backend.ensurePaused(id, "ckpt-forced-1", AbortSignal.timeout(60_000), true, noPauseSessions);
   if (stop === "silent") {
     assert.equal(stopsAsked, 1, "the retry's stop waited on the deadline the backend was given");
     assert.ok(existsSync(join(dir, "stop-seen")), "the stop reached the controller, which never answered it");
@@ -1682,7 +1684,7 @@ for (const stop of ["silent", "error"] as const) test(`retry kills the controlle
   assert.equal(existsSync(join(dir, "retry-stop.json")), false);
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), new RegExp(`stopped old controller ${controller.pid} .* and its process group`));
   if (stop === "error") assert.match(await readFile(join(dir, "controller.log"), "utf8"), /stop failed or timed out for controller \d+: checkpoint is blocked/, "the controller's error arrived before any deadline");
-  await backend.ensurePaused(id, "ckpt-forced-1", signal(), true);
+  await backend.ensurePaused(id, "ckpt-forced-1", signal(), true, noPauseSessions);
   assert.equal(await backend.state(id), "stopped");
   await assert.rejects(backend.ensureRunning(bootOf(id), live, signal()), /Sandbox (controller exited|start failed)/);
   const log = await readFile(join(dir, "controller.log"), "utf8");
@@ -1697,7 +1699,7 @@ test("a retry whose controller answers no inspect pauses on what the instance's 
   const dir = await leftInstance(instances, id, "running");
   const controller = await stuckController(t, dir, id, "silent", "hang");
   assert.equal(await backend.state(id), "booting", "a live controller that does not answer reads as unavailable");
-  await backend.ensurePaused(id, "ckpt-hung-1", AbortSignal.timeout(60_000), true);
+  await backend.ensurePaused(id, "ckpt-hung-1", AbortSignal.timeout(60_000), true, noPauseSessions);
   await controller.exited;
   assert.deepEqual(await groupMembers(controller.pid), []);
   assert.equal(existsSync(join(dir, "retry-stop.json")), false);
@@ -1767,7 +1769,7 @@ test("a retry refuses to pause a controller that answers no inspect when its rec
   await writeFile(join(dir, "disk.qcow2"), "last completed disk");
   const controller = await stuckController(t, dir, id, "silent", "hang");
   await writeFile(join(dir, "status.json"), JSON.stringify({ name: id, state: "running", startupError: "Setup exited 1", startupFailures: [{ kind: "setup", message: "Setup exited 1" }] }));
-  await assert.rejects(backend.ensurePaused(id, "ckpt-hungsetup-1", signal(), true), (err: Error & { code?: string }) => err.code === "setup-failed");
+  await assert.rejects(backend.ensurePaused(id, "ckpt-hungsetup-1", signal(), true, noPauseSessions), (err: Error & { code?: string }) => err.code === "setup-failed");
   assert.equal((await groupMembers(controller.pid)).length, 2, "the controller was not stopped");
   assert.equal(existsSync(join(dir, "stop-seen")), false);
 });
@@ -1779,7 +1781,7 @@ test("a retry stops a controller that answers no inspect and recorded stopping, 
   await writeFile(join(dir, "disk.qcow2"), "last completed disk");
   const controller = await stuckController(t, dir, id, "error", "hang");
   await writeFile(join(dir, "status.json"), JSON.stringify({ name: id, state: "stopping", startupError: "Setup exited 1", startupFailures: [{ kind: "setup", message: "Setup exited 1" }] }));
-  await backend.ensurePaused(id, "ckpt-hungstop-1", AbortSignal.timeout(60_000), true);
+  await backend.ensurePaused(id, "ckpt-hungstop-1", AbortSignal.timeout(60_000), true, noPauseSessions);
   await controller.exited;
   assert.deepEqual(await groupMembers(controller.pid), []);
   assert.equal(await readFile(join(dir, "disk.qcow2"), "utf8"), "last completed disk");
@@ -1807,7 +1809,7 @@ test("a retry pause fails when the journal a crash left cannot be finished, and 
   await once(other, "spawn");
   const stale = { ...(await identityOf(other.pid!))!, start: "another-start" };
   await writeFile(join(dir, "retry-stop.json"), JSON.stringify({ controller: stale, members: [stale] }));
-  await assert.rejects(backend.ensurePaused(id, "ckpt-unfinished-1", signal(), true), /Cannot verify controller \d+'s remaining process group/);
+  await assert.rejects(backend.ensurePaused(id, "ckpt-unfinished-1", signal(), true, noPauseSessions), /Cannot verify controller \d+'s remaining process group/);
   assert.equal(existsSync(join(dir, "retry-stop.json")), true);
   assert.equal(other.exitCode, null, "the process that took the journaled controller's group was not signalled");
   assert.equal(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8").catch(() => "null")), null, "no checkpoint was recorded");
@@ -1823,7 +1825,7 @@ test("a cancelled retry pause leaves the journal a crash left", async () => {
   gone.kill("SIGKILL");
   await once(gone, "exit");
   await writeFile(join(dir, "retry-stop.json"), JSON.stringify({ controller: identity, members: [identity] }));
-  await assert.rejects(backend.ensurePaused(id, "ckpt-cancelled-1", AbortSignal.abort(new Error("the job was cancelled")), true), /the job was cancelled/);
+  await assert.rejects(backend.ensurePaused(id, "ckpt-cancelled-1", AbortSignal.abort(new Error("the job was cancelled")), true, noPauseSessions), /the job was cancelled/);
   assert.equal(existsSync(join(dir, "retry-stop.json")), true);
 });
 
@@ -1837,7 +1839,7 @@ test("a replayed retry pause finishes the journal a crash left after its instanc
   gone.kill("SIGKILL");
   await once(gone, "exit");
   await writeFile(join(dir, "retry-stop.json"), JSON.stringify({ controller: identity, members: [identity] }));
-  await backend.ensurePaused(id, "ckpt-journaled-1", signal(), true);
+  await backend.ensurePaused(id, "ckpt-journaled-1", signal(), true, noPauseSessions);
   assert.equal(existsSync(join(dir, "retry-stop.json")), false);
   assert.deepEqual((await backend.list()).map((p) => [p.vm, p.checkpoint]), [["stopped", "ckpt-journaled-1"]]);
 });
@@ -1850,7 +1852,7 @@ for (const controllerDied of [false, true]) test(`a retry whose probe died while
   const probe = spawn(process.execPath, ["--input-type=module", "-e", `
     import { createPylonVmBackend } from ${JSON.stringify(new URL("./pylon-vm-backend.ts", import.meta.url).href)};
     const backend = createPylonVmBackend({ stateRoot: ${JSON.stringify(stateRoot)}, artifacts: ${JSON.stringify(artifacts)}, secrets: { value: () => undefined, names: () => [] } });
-    await backend.ensurePaused(${JSON.stringify(id)}, "ckpt-stopcrash-1", AbortSignal.timeout(60_000), true);
+    await backend.ensurePaused(${JSON.stringify(id)}, "ckpt-stopcrash-1", AbortSignal.timeout(60_000), true, { record: async () => null, fromStoppedFile: () => [] });
   `], { stdio: "ignore" });
   const exited = once(probe, "exit");
   t.after(async () => { probe.kill("SIGKILL"); await exited; });
@@ -1877,7 +1879,7 @@ test("retry refuses a live process group whose controller identity does not matc
   const dir = await leftInstance(instances, id, "running");
   const controller = await stuckController(t, dir, id, "silent");
   await writeFile(join(dir, "controller.pid"), JSON.stringify({ ...(await identityOf(controller.pid))!, start: "wrong-start" }));
-  await assert.rejects(backend.ensurePaused(id, "ckpt-wrongpid-1", signal(), true), /Cannot verify the retry controller's process group/);
+  await assert.rejects(backend.ensurePaused(id, "ckpt-wrongpid-1", signal(), true, noPauseSessions), /Cannot verify the retry controller's process group/);
   assert.equal((await groupMembers(controller.pid)).length, 2);
   assert.equal(existsSync(join(dir, "stop-seen")), false, "no request or signal reached an unverified controller");
 });
@@ -1948,4 +1950,41 @@ test("directExec falls back transparently to exec when talking to an older contr
   assert.deepEqual(first, { exitCode: 0, output: "legacy-ok\n", truncated: false });
   assert.deepEqual(second, { exitCode: 0, output: "legacy-ok\n", truncated: false });
   assert.deepEqual(seen, ["direct-exec", "exec", "exec"], "remembers unsupported direct-exec after first fallback");
+});
+
+test("directExec does not disable itself on NotRunning errors and still falls back on Zod discriminator refusal", async () => {
+  const seen: string[] = [];
+  let running = false;
+  const run: Sandbox = (async (action: Record<string, unknown>) => {
+    seen.push(String(action.action));
+    if (action.action === "direct-exec") {
+      if (!running) throw new NotRunning("stopped", "direct-exec");
+      return { exitCode: 0, output: "direct-ok\n", truncated: false };
+    }
+    if (action.action === "exec") return { pid: "p1", running: false, output: "exec-ok\n", exitCode: 0, truncated: false };
+    return assert.fail(`unexpected action ${String(action.action)}`);
+  }) as Sandbox;
+
+  const guest = pylonGuest("pylon-paused-direct" as PylonId, scratch, run, new Map(), new Map());
+  await assert.rejects(
+    guest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 }),
+    { message: "Sandbox is stopped, so direct-exec waits until it runs again" },
+  );
+  assert.deepEqual(seen, ["direct-exec"], "NotRunning does not fall back to exec");
+
+  running = true;
+  assert.deepEqual(await guest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 }), { exitCode: 0, output: "direct-ok\n", truncated: false });
+  assert.deepEqual(seen, ["direct-exec", "direct-exec"], "direct-exec stays enabled after NotRunning");
+
+  const legacySeen: string[] = [];
+  const legacyRun: Sandbox = (async (action: Record<string, unknown>) => {
+    legacySeen.push(String(action.action));
+    if (action.action === "direct-exec") throw new Error("action.action: Invalid discriminator value. Expected 'exec' | 'stop'");
+    if (action.action === "exec") return { pid: "p1", running: false, output: "legacy-ok\n", exitCode: 0, truncated: false };
+    return assert.fail(`unexpected action ${String(action.action)}`);
+  }) as Sandbox;
+  const legacyGuest = pylonGuest("pylon-disc-direct" as PylonId, scratch, legacyRun, new Map(), new Map());
+  assert.deepEqual(await legacyGuest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 }), { exitCode: 0, output: "legacy-ok\n", truncated: false });
+  assert.deepEqual(await legacyGuest.directExec!(["cat", "/proc/net/tcp"], { timeoutMs: 2000 }), { exitCode: 0, output: "legacy-ok\n", truncated: false });
+  assert.deepEqual(legacySeen, ["direct-exec", "exec", "exec"], "Zod discriminated-union refusal triggers and remembers the fallback");
 });

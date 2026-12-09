@@ -4,7 +4,7 @@
 import { Agent, request, type IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import type { WebSocket } from "ws";
-import type { RefusalCode, RequestIdConflict, RequestIdConflictStatus } from "../contract/threads.ts";
+import { parseErrorBody } from "../contract/threads.ts";
 import { apiIdleMs, apiKeepAliveMs } from "../contract/route.ts";
 import { CliError, type ErrorKind } from "./errors.ts";
 import { lost, open, setIdleTimeout, type Endpoint } from "./dial.ts";
@@ -44,13 +44,6 @@ function pool(endpoint: Endpoint): Agent {
   return agent;
 }
 
-function parseConflict(raw: unknown): RequestIdConflict | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  const { threadId, status, mismatch } = raw as { threadId?: unknown; status?: unknown; mismatch?: unknown };
-  if ((threadId !== null && typeof threadId !== "string") || typeof status !== "string" || typeof mismatch !== "boolean") return null;
-  return { threadId: threadId as RequestIdConflict["threadId"], status: status as RequestIdConflictStatus, mismatch };
-}
-
 function decodeReply(method: string, path: string, status: number, text: string): unknown {
   let parsed: unknown = null;
   try {
@@ -59,15 +52,15 @@ function decodeReply(method: string, path: string, status: number, text: string)
     throw new CliError("failed", `${method} ${path} answered ${status} with a body that is not JSON`, status);
   }
   if (status >= 200 && status < 300) return parsed;
-  const { error: message, code, retryable, conflict } = (parsed ?? {}) as { error?: unknown; code?: unknown; retryable?: unknown; conflict?: unknown };
+  const body = parseErrorBody(parsed, `${method} ${path} failed with ${status}`);
   throw new CliError(
     statusKinds[status] ?? "failed",
-    typeof message === "string" ? message : `${method} ${path} failed with ${status}`,
+    body.error,
     status,
-    typeof code === "string" ? code as RefusalCode : null,
-    retryable === true,
+    body.code,
+    body.retryable,
     false,
-    parseConflict(conflict),
+    body.conflict ?? null,
   );
 }
 

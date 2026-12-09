@@ -7,7 +7,7 @@ import { createServer, STATUS_CODES, type IncomingMessage, type ServerResponse }
 import { createServer as createHttpsServer } from "node:https";
 import type { Duplex } from "node:stream";
 import { apiKeepAliveMs } from "../../contract/route.ts";
-import type { RefusalCode, RequestIdConflict } from "../../contract/threads.ts";
+import type { ErrorBody, RefusalCode } from "../../contract/threads.ts";
 import { writeBody } from "../../foundation/http-encoding.ts";
 import { BodyTooLarge, readBody } from "../../node-base/request-body.ts";
 import type { Certificate } from "../../node-base/tailscaled.ts";
@@ -71,7 +71,7 @@ export function refusalOf(err: unknown): Refusal | null {
   return new Refusal(kind, message, refusalCode);
 }
 
-export type ErrorReply = { status: number; body: { error: string; code: RefusalCode | null; retryable: boolean; conflict?: RequestIdConflict } };
+export type ErrorReply = { status: number; body: ErrorBody };
 
 /** The one place an error becomes an HTTP status. */
 export function errorReply(err: unknown): ErrorReply {

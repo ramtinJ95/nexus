@@ -14,7 +14,7 @@
  * relayLog.
  */
 import { z } from "zod";
-import { checkedIn, type ServiceGuest } from "./guest.ts";
+import { checkedIn, commandMark, type ServiceGuest } from "./guest.ts";
 import { shellQuote as q } from "../foundation/shell.ts";
 
 export const relayMap = "/var/lib/pi-sandbox/relays.json";
@@ -95,7 +95,7 @@ export async function startRelay(guest: ServiceGuest): Promise<void> {
 	// Brace-group the backgrounded setsid so `&` backgrounds only the relay loop, not the preceding `&&` chain.
 	await checkedIn(
 		guest,
-		`rm -f ${q(relayLog)} ${q(relayStatus)} && mkdir -p ${q("/var/lib/pi-sandbox")} && printf '%s' ${q(empty)} > ${q(`${relayMap}.new`)} && mv ${q(`${relayMap}.new`)} ${q(relayMap)} && { setsid env -u NEXUS_GUEST_COMMAND /bin/sh -c ${q(loop)} ${q(relayScript)} ${q(relayMap)} ${q(relayStatus)} ${q(relayLog)} </dev/null >/dev/null 2>&1 & }`,
+		`rm -f ${q(relayLog)} ${q(relayStatus)} && mkdir -p ${q("/var/lib/pi-sandbox")} && printf '%s' ${q(empty)} > ${q(`${relayMap}.new`)} && mv ${q(`${relayMap}.new`)} ${q(relayMap)} && { setsid env -u ${commandMark} /bin/sh -c ${q(loop)} ${q(relayScript)} ${q(relayMap)} ${q(relayStatus)} ${q(relayLog)} </dev/null >/dev/null 2>&1 & }`,
 	);
 }
 

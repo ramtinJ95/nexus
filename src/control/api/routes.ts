@@ -12,7 +12,7 @@ import type { Features } from "../features.ts";
 import type { ChatgptLogins, GithubLogins } from "../login-flows.ts";
 import { githubIdentity, type LoginStore } from "../logins.ts";
 import type { PylonOverlay } from "../overlay.ts";
-import { solo, type People } from "../people.ts";
+import type { People } from "../people.ts";
 import type { SetupStore } from "../setups.ts";
 import type { PortRange } from "../thread-store.ts";
 import { configRoutes, type ConfigFacts } from "./config-routes.ts";
@@ -36,7 +36,7 @@ import { usageRoutes } from "./usage-routes.ts";
 
 export interface FeatureRoutesOptions {
   auth: {
-    people?: People;
+    people: People;
     deployment?: DeploymentOptions;
     logins: LoginStore;
     setups: SetupStore;
@@ -59,7 +59,7 @@ export interface FeatureRoutesOptions {
 export function featureRoutes(kit: ApiKit, options: FeatureRoutesOptions, nodeHealth: (name: NodeName) => Promise<NodeHealth>): readonly RouteEntry[] {
   const { auth, services, features } = options;
   const known = services.harnessDefinitions ?? harnesses;
-  const people = auth.people ?? solo;
+  const { people } = auth;
   return [
     ...dashboardRoutes(kit, { features, health: services.health, setups: auth.setups, harnessDefinitions: services.harnessDefinitions }, nodeHealth),
     ...releaseRoutes(kit, { deployment: auth.deployment, features }),

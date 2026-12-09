@@ -12,7 +12,7 @@ import { tokenHandoff } from "./chatgpt-token.ts";
 import { parseConfig } from "./config.ts";
 import { antigravityRedirect } from "../contract/logins.ts";
 import { antigravityTokenGrant } from "../protocol/secret-grants.ts";
-import { agyLogin, agyLoginScript } from "../probe/guest/launchers.ts";
+import { agyLogin, agyLoginScript } from "../protocol/harnesses.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 import type { NodeName } from "../foundation/ids.ts";
 

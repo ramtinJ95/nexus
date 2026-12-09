@@ -6,6 +6,7 @@
 import { readFile } from "node:fs/promises";
 import type { NodeName, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { connectProbe, type ProbeClient } from "../protocol/client.ts";
+import { withBuiltIns } from "../protocol/harnesses.ts";
 import { wakesDeployers } from "./releases.ts";
 import { isDeployer, threadWaker } from "./access.ts";
 import { peopleOf } from "./people.ts";
@@ -121,7 +122,9 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   if (guide !== undefined && guide.trim() === "") throw new Error("guideFile must hold Markdown");
   const tailscaled = config.tailscaledSocket ?? linuxTailscaledSocket;
   const whois = localApiWhois(tailscaled);
-  const registry = openRegistry(config.db, undefined, undefined, config.roles, config.harnesses);
+  const people = peopleOf(config.people);
+  const policy = installPolicy(people);
+  const registry = openRegistry(config.db, undefined, undefined, config.roles, config.harnesses, policy);
   for (const node of config.nodes) {
     registry.nodes.upsertNode({ name: node.name, tailnetHost: node.tailnetHost, tailnetNodeId: node.tailnetNodeId });
   }
@@ -137,9 +140,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   };
   for (const node of [...config.nodes, ...registry.nodes.joinedNodes()]) if (!probeMap.has(node.name)) connect(node);
   const services = startServices();
-  const people = peopleOf(config.people);
-  const policy = installPolicy(people);
-  archiveOwnersLeft(registry, people, log);
+  archiveOwnersLeft(registry, policy, log);
   const appToken = appInstallation === null ? undefined : () => appInstallation.token();
   // The harness's ChatGPT login is the install's one, so a shared install hands it to no probe.
   const handoff = services.start(chatgptToken === undefined || policy.personScopedLogins ? null : { everyMs: 60_000, ...tokenHandoff({ grant: chatgptTokenGrant, probes: () => [...probeMap.values()], token: chatgptToken }) });
@@ -188,7 +189,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
         services.start({ everyMs: 60_000, poll: () => owners!.refreshAll(policy.loginOwners()) });
       }
       loop = services.start(startLoop({
-        registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people, policy,
+        registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, policy,
         githubAppToken: appToken, guide,
         onSnapshot(node, observation) {
           handoff?.observed(observation);
@@ -225,7 +226,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
         },
         log,
       }));
-      const sharedHarness = policy.harnessJudgmentsOnly ? judgmentsOnly(rawHarness) : rawHarness;
+      const sharedHarness = policy.harnessJudgmentsOnly ? judgmentsOnly(rawHarness, policy, withBuiltIns(config.harnesses)) : rawHarness;
       return { harness: gateTurns(off === undefined ? sharedHarness : agentOff(sharedHarness, off), gate), wake };
     },
   });
@@ -261,7 +262,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     runs: (ended) => ({ checks: checkRuns({ ...checkRunDeps, ended }), live: checkRuns({ ...checkRunDeps, gate: verifyGate, ended }) }),
     release: { self: config.self.tailnetNodeId, repo: githubRepo(config.releaseRepository)!, branch: config.releaseBranch },
     lands: landing && { github: landing, mayLand: (caller) => isDeployer(registry, deployment, caller as TailnetNodeId) },
-    people,
+    policy,
     wake: wakeThread,
     log,
   }) });

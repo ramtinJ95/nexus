@@ -361,8 +361,8 @@ export type SessionRow = { id: string; harness: HarnessId; harnessSessionId: str
 /** Whether a preview hit by `login` on a pylon counts as human activity on its thread. */
 export type PreviewHitter = (pylonId: PylonId, login: string | null) => boolean;
 /** A solo install's operator owns every thread, so every hit counts. A shared install counts its thread's owner's hits alone. */
-export const previewHitter = (policy: { previewHitsOwnerOnly: boolean } | { shared: boolean }, ownerOf: (pylonId: PylonId) => Person | undefined): PreviewHitter =>
-  ("previewHitsOwnerOnly" in policy ? policy.previewHitsOwnerOnly : policy.shared) ? (pylonId, login) => login !== null && login === ownerOf(pylonId) : () => true;
+export const previewHitter = (policy: { previewHitsOwnerOnly: boolean }, ownerOf: (pylonId: PylonId) => Person | undefined): PreviewHitter =>
+  policy.previewHitsOwnerOnly ? (pylonId, login) => login !== null && login === ownerOf(pylonId) : () => true;
 
 /**
  * `node` is the probe the event came from. `known` maps each registry pylon on that node the pass would tick to the

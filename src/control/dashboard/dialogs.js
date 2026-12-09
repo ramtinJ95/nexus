@@ -7,6 +7,7 @@ import { onSwap, refreshAfter, showError } from "./page.js";
 import { setOpen } from "./nav.js";
 import { matchesShortcut, shortcutsById } from "./keybindings.js";
 import { startForm } from "./start-form.js";
+import { pageUrls } from "./contract.ts";
 
 export const dialog = document.getElementById("start-dialog");
 export const projectDialog = document.getElementById("project-dialog");
@@ -33,15 +34,21 @@ function updateStartHint() {
  * first line.
  */
 function syncWorker(form) {
-  const named = form.elements.worker.value === "agent", claude = named || form.elements.worker.value === "claude";
+  const worker = form.elements.worker.value;
+  const named = worker === "agent", claude = named || worker === "claude";
   const agent = form.querySelector("#start-agent-fields");
   if (agent !== null) agent.hidden = agent.disabled = !named;
   form.querySelector("#start-claude-fields").hidden = !claude;
+  for (const hint of form.querySelectorAll("[data-worker-hint]")) hint.hidden = hint.dataset.workerHint !== worker;
+  const model = form.elements.model;
+  model.dataset.claudePlaceholder ??= model.placeholder;
+  model.placeholder = named ? "The agent's default" : model.dataset.claudePlaceholder;
+  form.elements.claude.placeholder = named ? "What should the agent do?" : "What should Claude do?";
   // A shared install offers Claude Code alone, so its form has no Nexus agent fields.
   const harness = form.querySelector("#start-harness-fields");
   if (harness !== null) harness.hidden = claude;
   form.elements.claude.disabled = !claude;
-  form.elements.model.disabled = !claude;
+  model.disabled = !claude;
   if (form.elements.planning !== undefined) form.elements.planning.disabled = claude;
   form.elements.title.required = !claude;
   form.elements.title.placeholder = claude ? "The prompt's first line" : "What should this thread do?";
@@ -80,7 +87,7 @@ document.addEventListener("click", (event) => {
   void openStart(link.dataset.start, link.dataset.title);
 });
 dialog?.addEventListener("close", () => {
-  if (location.pathname === "/threads/new") history.replaceState(null, "", "/");
+  if (pageUrls.newThread.pattern.test(location.pathname)) history.replaceState(null, "", pageUrls.home.href());
 });
 document.addEventListener("input", (event) => {
   if (event.target instanceof Element && event.target.closest("#start") !== null) updateStartHint();
@@ -109,7 +116,7 @@ document.addEventListener("submit", async (event) => {
   form.querySelector("button[type=submit]").disabled = true;
   try {
     const thread = await request(threadRoutes.start, { body });
-    location.assign(`/threads/${thread.id}`);
+    location.assign(pageUrls.thread.href(thread.id));
   } catch (err) {
     starting = false;
     showError("start-error", err);
@@ -134,7 +141,7 @@ document.addEventListener("click", (event) => {
   openProject();
 });
 projectDialog?.addEventListener("close", () => {
-  if (location.pathname === "/projects/new") history.replaceState(null, "", "/");
+  if (pageUrls.newProject.pattern.test(location.pathname)) history.replaceState(null, "", pageUrls.home.href());
 });
 
 /** A scratch project has no URL to ask for, and its branch is the empty repository's first. */

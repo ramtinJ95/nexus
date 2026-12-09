@@ -10,6 +10,7 @@ import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskHoldMs, desiredPhase, diskKept, envelope } from "./reconcile.ts";
 import type { ImageId, JobId, LiveHash, NodeName, Person, PylonId, ThreadId } from "../foundation/ids.ts";
 import { peopleOf } from "./people.ts";
+import { installPolicy } from "./install-policy.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { defaultBootedAt, runningPylon, stoppedPylon, tempDir, testCapacity } from "../test-support/kit.ts";
 import { polled } from "../test-support/service-kit.ts";
@@ -65,7 +66,7 @@ function fakeCounter(registry: Registry) {
   return counter;
 }
 
-function backfill(t: TestContext, registry: Registry, counter = fakeCounter(registry), over: { bootMs?: number; pauseMs?: number; settleRetryMs?: number } = {}) {
+function backfill(t: TestContext, registry: Registry, counter = fakeCounter(registry), over: { bootMs?: number; pauseMs?: number; settleRetryMs?: number; clock?: () => number } = {}) {
   const woken: NodeName[] = [];
   const job = polled(usageBackfill({ registry, counter, wake: (node) => woken.push(node), intervalMs: 5, log: () => {}, ...over }));
   t.after(() => job.close());
@@ -140,7 +141,8 @@ test("a run wakes one archived thread's pylon at a time, across nodes, reads it 
   addThread(registry, n1, "active", "idle");
   observe(registry, n1, [[a.pylonId, "stopped"]]);
   observe(registry, n2, [[b.pylonId, "stopped"]]);
-  const { job, woken, counter } = backfill(t, registry);
+  let now = Date.now();
+  const { job, woken, counter } = backfill(t, registry, undefined, { clock: () => now });
   assert.deepEqual(job.start(), { state: "running", startedAt: (registry.usage.usageBackfill() as { startedAt: number }).startedAt, finishedAt: null, current: null, waiting: null, read: 0, of: 2, recovered: nothing, skipped: [] }, "only archived threads are read");
 
   await held(registry, a, "reading");
@@ -150,7 +152,8 @@ test("a run wakes one archived thread's pylon at a time, across nodes, reads it 
   await held(registry, a, "pausing");
   assert.deepEqual(row(registry, a)!.state, "done");
   assert.deepEqual([desired(registry, a), desired(registry, b)], ["paused", "paused"]);
-  await delay(50);
+  now += 599_999;
+  await job.poll();
   assert.deepEqual(current(registry)?.thread, a.id, "the next pylon waits for this one's pause, though it is on another node");
 
   observe(registry, n1, [[a.pylonId, "stopped"]]);
@@ -283,7 +286,7 @@ test("a read that fails skips the thread with its error, and one a stop cut shor
   assert.deepEqual(woken, [n1], "the stop wakes the node, so the pylon it let go of pauses");
   assert.equal(desired(registry, b), "paused");
   reading.reject(new Error("the pylon paused"));
-  await delay(50);
+  await job.poll();
   assert.equal(row(registry, b)!.state, "pending");
   assert.deepEqual(job.plan().map((p) => [p.title, p.reason]), [["broken transcript", "reading it failed: the pipe to the pylon was lost"], ["stopped mid-read", null]]);
 });
@@ -360,8 +363,10 @@ test("an archive whose last read was missed is woken for reading once its pylon 
   const a = addThread(registry, n1, "missed", "archived", false);
   now = Date.now();
   observe(registry, n1, [[a.pylonId, "since archive"]]);
-  const { woken, counter } = backfill(t, registry);
-  await delay(50);
+  const { job, woken, counter } = backfill(t, registry, undefined, { clock: () => now });
+  await job.poll();
+  now += 600_000;
+  await job.poll();
   assert.deepEqual([registry.usage.settleHold(), woken, counter.reads], [null, [], []], "a pylon still running from before its archive's pause is not read, as a turn may still come");
   assert.equal(desired(registry, a), "paused");
 
@@ -383,7 +388,8 @@ test("an archive whose last read was missed is woken for reading once its pylon 
   assert.equal(desired(registry, a), "paused", "a backup that began as the read ended may not hold it");
   registry.threads.recordBackedUp(settled.usageSettledAt + 1);
   assert.equal(desired(registry, a), "deleted");
-  await delay(50);
+  now += 600_000;
+  await job.poll();
   assert.deepEqual(counter.reads, [a.id], "a settled archive is not read again");
 });
 
@@ -424,12 +430,13 @@ test("a settle wakes no pylon whose node has no disk for it, which is settled as
   registry.threads.savePylon({ ...registry.threads.pylon(failed.pylonId)!, failed: "gave up after 5 failed attempts, the last with backend: boom\nthe log's last line" });
   observe(registry, n1, [[failed.pylonId, "stopped"]], { artifacts: [] });
   observe(registry, n2, [[imageless.pylonId, "stopped"]], { artifacts: [] });
-  const { woken } = backfill(t, registry);
+  const { job, woken } = backfill(t, registry, undefined, { clock: () => now });
   await until("each is settled or unread", () => [gone, failed, imageless].map((x) => registry.threads.thread(x.id)!), (ts) => ts.every((x) => x.usageSettledAt !== undefined || x.usageUnread !== undefined));
   assert.ok(registry.threads.thread(gone.id)!.usageSettledAt !== undefined, "a pylon its online node does not have has no disk to lose");
   assert.deepEqual([failed, imageless].map((x) => registry.threads.thread(x.id)!.usageUnread), ["its pylon failed: gave up after 5 failed attempts, the last with backend: boom", `no online node holds its image ${image}`]);
   assert.deepEqual([failed, imageless].map((x) => [registry.threads.thread(x.id)!.settleFailure, desired(registry, x)]), [[undefined, "deleted"], [undefined, "deleted"]], "no settle failed, and no backup is waited for");
-  await delay(50);
+  now += 600_000;
+  await job.poll();
   assert.deepEqual([woken, registry.usage.settleHold()], [[], null]);
 
   observe(registry, n2, [[imageless.pylonId, "stopped"]]);
@@ -445,10 +452,12 @@ test("one pylon is up at a time across the run and the settles, a settle goes fi
   const late = addThread(registry, n2, "archived later", "archived", false);
   observe(registry, n1, [[read.pylonId, "stopped"]]);
   observe(registry, n2, [[early.pylonId, "since archive"], [late.pylonId, "stopped"]]);
-  const { job, counter } = backfill(t, registry);
+  let now = Date.now();
+  const { job, counter } = backfill(t, registry, undefined, { clock: () => now });
   await settling(registry, late, "reading");
   job.start();
-  await delay(50);
+  now += 599_999;
+  await job.poll();
   assert.equal(current(registry), null, "the run waits while a settle holds a pylon");
   observe(registry, n2, [[early.pylonId, "since archive"], [late.pylonId, "running"]]);
   await settling(registry, late, "pausing");
@@ -457,7 +466,8 @@ test("one pylon is up at a time across the run and the settles, a settle goes fi
   assert.equal(registry.usage.settleHold(), null);
   observe(registry, n1, [[read.pylonId, "running"]]);
   await held(registry, read, "pausing");
-  await delay(50);
+  now += 599_999;
+  await job.poll();
   assert.equal(registry.usage.settleHold(), null, "a settle waits while the run holds a pylon");
   observe(registry, n1, [[read.pylonId, "stopped"]]);
   await held(registry, early, "reading");
@@ -482,8 +492,11 @@ test("a control plane restarted while a settle holds a pylon lets it pause, and 
   const registry = opened(t, path);
   observe(registry, n1, [[a.pylonId, "running"]]);
   assert.deepEqual([registry.usage.settleHold(), desired(registry, a)], [null, "paused"], "the pylon the lost hold woke pauses");
-  const { counter } = backfill(t, registry);
-  await delay(50);
+  let now = Date.now();
+  const { job, counter } = backfill(t, registry, undefined, { clock: () => now });
+  await job.poll();
+  now += 599_999;
+  await job.poll();
   assert.deepEqual(counter.reads, [], "a pylon running from a wake no settle holds is not read");
   observe(registry, n1, [[a.pylonId, "stopped"]]);
   await settling(registry, a, "reading");
@@ -535,8 +548,11 @@ test("after a restart lost a settle's hold, no other pylon is woken until the on
   const b = addThread(registry, n2, "next", "archived", false);
   observe(registry, n1, [[a.pylonId, "running"]]);
   observe(registry, n2, [[b.pylonId, "stopped"]]);
-  const { woken } = backfill(t, registry);
-  await delay(50);
+  let now = Date.now();
+  const { job, woken } = backfill(t, registry, undefined, { clock: () => now });
+  await job.poll();
+  now += 599_999;
+  await job.poll();
   assert.deepEqual([registry.usage.settleHold(), woken], [null, []], "the pylon the lost hold woke is still up");
   observe(registry, n1, [[a.pylonId, "stopped"]]);
   await settling(registry, a, "reading");
@@ -583,9 +599,12 @@ test("a run wakes nothing while a pylon a restart's lost settle woke is still up
   const c = addThread(registry, n2, "the run's");
   observe(registry, n1, [[a.pylonId, "running"]]);
   observe(registry, n2, [[c.pylonId, "stopped"]]);
-  const { job, woken } = backfill(t, registry);
+  let now = Date.now();
+  const { job, woken } = backfill(t, registry, undefined, { clock: () => now });
   job.start();
-  await delay(50);
+  await job.poll();
+  now += 599_999;
+  await job.poll();
   assert.deepEqual([current(registry), woken], [null, []], "the run waits for the pylon up for reading");
   assert.equal(registry.threads.thread(a.id)!.settleWaiting, undefined, "the archive whose pylon is up is the one it waits for");
   observe(registry, n1, [[a.pylonId, "stopped"]]);
@@ -602,14 +621,19 @@ test("a pylon stuck up for reading holds the settles back only for the pause's t
   const next = addThread(registry, n2, "next", "archived", false);
   observe(registry, n1, [[stuck.pylonId, "running"]]);
   observe(registry, n2, [[next.pylonId, "stopped"]]);
+  let now = 1_000;
   const logs: string[] = [];
-  const job = polled(usageBackfill({ registry, counter: fakeCounter(registry), wake: () => {}, intervalMs: 5, pauseMs: 200, log: (m) => logs.push(m) }));
+  const job = usageBackfill({ registry, counter: fakeCounter(registry), wake: () => {}, clock: () => now, intervalMs: 60_000, pauseMs: 200, log: (m) => logs.push(m) });
   t.after(() => job.close());
-  await delay(50);
+  await job.poll();
+  now += 199;
+  await job.poll();
   assert.equal(registry.usage.settleHold(), null);
   assert.match(registry.threads.thread(next.id)!.settleWaiting!, new RegExp(`${stuck.pylonId} on rj-firebat is up for reading`));
   assert.match(diskKept(registry.threads.thread(next.id)!)!, /Its next read waits, as .* is up for reading, and one pylon is woken at a time/);
-  await settling(registry, next, "reading");
+  now += 1;
+  await job.poll();
+  assert.deepEqual(registry.usage.settleHold(), { thread: next.id, phase: "reading", since: now });
   assert.ok(logs.some((m) => m.includes(`${stuck.pylonId} has been up for reading`)), "the pylon it stopped waiting for is logged");
 });
 
@@ -674,7 +698,7 @@ test("an archive whose owner left people is never woken for reading, by a settle
   await settling(registry, bobs, "reading");
   assert.equal(desired(registry, bobs), "reading", "while bob is in people, his archive is woken for reading");
 
-  registry.threads.admitOwners(peopleOf({ [alice]: "admin" }));
+  registry.threads.admitOwners(installPolicy(peopleOf({ [alice]: "admin" })));
   await released(registry);
   assert.notEqual(desired(registry, bobs), "reading", "a read held for him when he left lets his pylon go");
   await until("bob's usage is recorded unread", () => registry.threads.thread(bobs.id)!.usageUnread, (u) => u !== undefined);

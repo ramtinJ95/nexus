@@ -18,6 +18,7 @@ import { tokenDigest } from "../../protocol/deploy.ts";
 import type { ApiRoute } from "../../contract/route.ts";
 import { pathPattern } from "../../util/route-path.ts";
 import { pageUrls } from "../dashboard/contract.ts";
+import { solo } from "../people.ts";
 import { featureRoutes } from "./routes.ts";
 import { pathOf } from "./http-server.ts";
 import type { ApiKit, RouteEntry } from "./kit.ts";
@@ -142,7 +143,7 @@ function registeredFeatureRoutes(): readonly RouteEntry[] {
   return featureRoutes(
     stubKit,
     {
-      auth: { logins: {} as never, setups: {} as never },
+      auth: { people: solo, logins: {} as never, setups: {} as never },
       services: { previewPorts: { first: 10200, last: 10299 }, health: () => null },
       features: {
         reviews: null, cleanup: null, doctor: null, images: null, usageBackfill: null, queue: null, pipeline: null, planning: null,

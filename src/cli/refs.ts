@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { threadRoutes } from "../contract/threads.ts";
 import { projectRoutes } from "../contract/projects.ts";
-import { CliError, UsageError } from "./errors.ts";
+import { CliError, NoMatchingProjectError, UsageError } from "./errors.ts";
 import { request, type Api } from "./client.ts";
 import { str, type Io, type Values } from "./command.ts";
 
@@ -101,8 +101,11 @@ export async function projectOf(api: Api, v: Values, verb: string, io: Pick<Io, 
   const key = remote === null ? null : repoKey(remote);
   if (key === null) throw new UsageError(`${verb} needs --project`);
   const matching = (await request(api, projectRoutes.list, {})).filter((p) => p.repoUrl !== null && repoKey(p.repoUrl) === key).map((p) => p.id);
-  if (matching.length !== 1) {
-    throw new UsageError(`${verb} needs --project, since ${matching.length === 0 ? "no project has" : `projects ${matching.join(", ")} all have`} this checkout's origin, ${remote}`);
+  if (matching.length === 0) {
+    throw new NoMatchingProjectError(`${verb} needs --project, since no project has this checkout's origin, ${remote}`);
+  }
+  if (matching.length > 1) {
+    throw new UsageError(`${verb} needs --project, since projects ${matching.join(", ")} all have this checkout's origin, ${remote}`);
   }
   io.stderr.write(`nexus: project ${matching[0]}, from this checkout's origin\n`);
   return matching[0]!;

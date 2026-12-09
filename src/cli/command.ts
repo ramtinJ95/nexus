@@ -120,3 +120,14 @@ export async function textFrom(path: string, flag: string, stdin: Readable): Pro
 }
 
 export const resourceOptions = { cpus: { type: "string" }, memory: { type: "string" }, disk: { type: "string" } } as const;
+
+/** Pair of flags `--<field>` and `--<field>-file` for text given inline, from a file, or from stdin. */
+export const textFileOptions = <F extends string>(field: F) =>
+  ({ [field]: { type: "string" }, [`${field}-file`]: { type: "string" } }) as Record<F | `${F}-file`, { readonly type: "string" }>;
+
+/** Returns `--<field>-file` when set, refusing when `--<field>` is also given. */
+export function fileFlagOf(v: Values, field: string): string | undefined {
+  const path = str(v, `${field}-file`);
+  if (path !== undefined && v[field] !== undefined) throw new UsageError(`--${field} and --${field}-file cannot be used together`);
+  return path;
+}

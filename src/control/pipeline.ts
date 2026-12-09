@@ -8,7 +8,8 @@
  * phase is derived on every read from the records that thread has: the queued record, the thread, its pull request
  * links, its review, its attention and what of it waits on the person.
  */
-import { operator, solo, type People, type Starter } from "./people.ts";
+import { operator, type Starter } from "./people.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import type { ClaudeModelPolicy } from "../protocol/models.ts";
 import { resolveWorkerHarness, workerDriverFor } from "./worker-driver.ts";
 import { singleFlight } from "../util/single-flight.ts";
@@ -31,7 +32,7 @@ import type { ItemPhase, PipelineItem } from "../contract/projects.ts";
 import { brokenRule, itemRules, briefOfRequest } from "../contract/threads-parse.ts";
 import { isOpenStatus } from "./reconcile.ts";
 
-type PipelineRegistry = Pick<Registry, "threads" | "images" | "reviews" | "pipeline" | "nodeMetrics" | "nodes" | "now" | "nudges" | "planning" | "prWatches" | "projects" | "queue" | "placement" | "roles" | "harnesses">;
+type PipelineRegistry = Pick<Registry, "threads" | "images" | "reviews" | "pipeline" | "nodeMetrics" | "nodes" | "now" | "nudges" | "planning" | "prWatches" | "projects" | "queue" | "placement" | "roles" | "harnesses" | "policy">;
 
 /** The steps every piece of work takes, in order. Held is not a step: work is held for the person at one of them. */
 export const steps = ["planned", "queued", "building", "review", "landing", "deployed"] as const;
@@ -168,8 +169,8 @@ export type Pipeline = ReturnType<typeof pipeline>;
 const starterOf = ({ approved, addedBy, owner }: ItemRecord): Starter =>
   approved === null ? { caller: addedBy, owner: owner ?? operator } : { caller: approved.by, owner: approved.owner ?? owner ?? operator };
 
-export function pipeline(options: { registry: PipelineRegistry; queue: Pick<ThreadQueue, "addWithPrefix" | "poll">; log?: (message: string) => void; people?: People | undefined; models?: ClaudeModelPolicy | undefined; setups?: Pick<SetupStore, "stored"> | undefined; nexusAgentOff?: string | undefined }) {
-  const { registry, queue, log = () => {}, people = solo, models, setups, nexusAgentOff } = options;
+export function pipeline(options: { registry: PipelineRegistry; queue: Pick<ThreadQueue, "addWithPrefix" | "poll">; log?: (message: string) => void; policy: InstallPolicy; models?: ClaudeModelPolicy | undefined; setups?: Pick<SetupStore, "stored"> | undefined; nexusAgentOff?: string | undefined }) {
+  const { registry, queue, log = () => {}, policy, models, setups, nexusAgentOff } = options;
 
   function find(id: string): ItemRecord {
     const item = registry.pipeline.item(id as ItemId);
@@ -233,7 +234,7 @@ export function pipeline(options: { registry: PipelineRegistry; queue: Pick<Thre
   function recordItem(request: StartRequest, message: string | null, after: readonly string[], { caller, owner }: Starter, id: ItemId, prefix: string | null): ItemRecord {
     const broken = brokenRule(itemRules, briefOfRequest(request, message));
     if (broken !== undefined) throw new Refusal("invalid", broken);
-    const project = checkStart(registry, { request, role: "builder" }, people, models, prefix, nexusAgentOff);
+    const project = checkStart(registry, { request, role: "builder" }, policy, models, prefix, nexusAgentOff);
     if (project.pipeline == null) throw new Refusal("conflict", `the pipeline does not run for project ${project.id}. nexus project edit ${project.id} --pipeline start turns it on`);
     const ids = [...new Set(after)] as ItemId[];
     for (const aheadId of ids) {

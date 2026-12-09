@@ -9,12 +9,11 @@ import { followWithReconnect, pollUntil } from "./wait.ts";
 import { CliError, OutdatedControl } from "./errors.ts";
 import { call } from "./http.ts";
 import { claudeEntryText, claudeText } from "./conversation-text.ts";
-import { createServer as createTcpServer } from "node:net";
+import { createServer as createTcpServer, type Socket } from "node:net";
 import { deadPort, listening } from "../test-support/kit.ts";
 import { allCommands } from "./commands/index.ts";
-import type { Preview } from "../contract/threads.ts";
 import { apiIdleMs, apiPingMs, pylonWaitMs } from "../contract/route.ts";
-import { pylonRoutes } from "../contract/pylon.ts";
+import { pylonRoutes, type Preview } from "../contract/pylon.ts";
 import { threadRoutes } from "../contract/threads.ts";
 
 const commands = await allCommands();
@@ -179,12 +178,25 @@ test("conversation-text names non-Claude workers from their harness definition a
   assert.equal(emptyCodex, "Codex's transcript has not been read yet. It is read while the pylon runs.");
 });
 
-test("formatError attaches troubleshooting hints outside the socket layer", () => {
-  const err = new CliError("unreachable", "the control plane at host:7470 sent nothing for 1s after POST /v1/threads went out, so the request may have gone through", null, null, false, false, null, ["post-write", "control-busy"]);
+test("formatError attaches troubleshooting hints outside the socket layer", async (t) => {
+  const sockets = new Set<Socket>();
+  const server = createServer((req) => { sockets.add(req.socket); });
+  const port = await listening(t, server);
+  t.after(() => { for (const socket of sockets) socket.destroy(); });
+
+  let err: unknown;
+  try {
+    await call({ url: new URL(`http://127.0.0.1:${port}`), socks: null, idleMs: 50 }, "POST", "/v1/threads", { project: "acme" });
+  } catch (caught) {
+    err = caught;
+  }
+  assert.ok(err instanceof CliError);
+  assert.equal(err.kind, "unreachable");
+  assert.deepEqual(err.hints, ["post-write", "control-busy"]);
   assert.doesNotMatch(err.message, /NEXUS_TIMEOUT|nexus show/);
   assert.equal(
     formatError(err),
-    "the control plane at host:7470 sent nothing for 1s after POST /v1/threads went out, so the request may have gone through. Check with nexus show <thread>, or nexus threads for a start, before you try again. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer",
+    `the control plane at 127.0.0.1:${port} sent nothing for 0.05s after POST /v1/threads went out, so the request may have gone through. Check with nexus show <thread>, or nexus threads for a start, before you try again. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer`,
   );
 });
 

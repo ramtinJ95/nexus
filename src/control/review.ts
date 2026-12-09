@@ -30,10 +30,10 @@ import { checkCaller, mint, reviewerCaller, verifyCaller } from "./agent-protoco
 import type { CheckRuns } from "./gate.ts";
 import type { GitHub, GitHubLanding, PrSnapshot } from "./github.ts";
 import type { Inbox } from "./inbox.ts";
-import { installPolicy, type InstallPolicy } from "./install-policy.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import { logOnce, type Log } from "./log-once.ts";
 import type { Owed } from "./owed-review.ts";
-import { landingOff, solo, type People } from "./people.ts";
+import { landingOff } from "./people.ts";
 import { unstated } from "./policy.ts";
 import { prWatchMs } from "./pr-watch-model.ts";
 import { landsOnItsOwn } from "./project.ts";
@@ -60,7 +60,7 @@ import { defaultWorkerHarness, resolveWorkerHarness } from "./worker-driver.ts";
 
 export { githubChecksMs, reviewerFor, secondReviewerFor };
 
-type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects" | "roles" | "harnesses"> & { placement: Pick<Registry["placement"], "heldFor"> };
+type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects" | "roles" | "harnesses" | "policy"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
 const checkMs = 60 * 60_000;
 /** How long a second reviewer's start is tried, once a minute, before the review goes on without it. */
@@ -98,10 +98,8 @@ export interface ReviewDeps {
    * is asked again before every merge. A shared install has none, so no review it runs can merge.
    */
   lands: { github: GitHubLanding; mayLand(caller: string): boolean } | null;
-  /** A shared install's review runs one reviewer on the asker's login, and the install starts none on its own. */
-  people?: People | undefined;
-  /** Solo-vs-shared install policy; derived from `people` when omitted. */
-  policy?: InstallPolicy | undefined;
+  /** Solo-vs-shared install policy. */
+  policy: InstallPolicy;
   /** Tells the planner a thread's status changed, so an archived thread's pylon pauses at once. */
   wake(t: Thread): void;
   log: Log;
@@ -109,8 +107,7 @@ export interface ReviewDeps {
 }
 
 export function reviewLoop(deps: ReviewDeps) {
-  const { registry, github, inbox, agentState, release, lands, log, people = solo } = deps;
-  const policy = deps.policy ?? installPolicy(people);
+  const { registry, github, inbox, agentState, release, lands, log, policy } = deps;
   const definitions = deps.harnesses === undefined ? registry.harnesses : withBuiltIns(deps.harnesses);
   const now = deps.now ?? Date.now;
   const startedAt = now();
@@ -194,7 +191,7 @@ export function reviewLoop(deps: ReviewDeps) {
   const secondRule = (project: Project, repo: string, number: number) =>
     secondRuleFor(project, policy, registry.roles, () => github.files(repo, number), ofReleaseRepo({ pr: { repo } }));
   const secondFor = (rule: string, models: Review["models"], project: Project): SecondReviewer =>
-    secondSeatFor(rule, models, project, registry.roles, definitions, now());
+    secondSeatFor(rule, models, project, policy, registry.roles, definitions, now());
   /** A second reviewer the round's start may need: the project's rule's first at the round's head, or the review's again. */
   const joinSecond = async (r: Review): Promise<Review> => {
     const { second } = r;
@@ -543,7 +540,7 @@ export function reviewLoop(deps: ReviewDeps) {
    * has told the builder of the conflict.
    */
   async function startOwed() {
-    if (policy.shared) return;
+    if (!policy.startsReviews) return;
     let threads: ThreadId[];
     try {
       threads = registry.threads.storedThreads({ status: ["active"] }).map((t) => t.id);
@@ -556,7 +553,7 @@ export function reviewLoop(deps: ReviewDeps) {
       let owed: Owed[];
       try {
         const t = registry.threads.thread(id);
-        owed = t === undefined ? [] : owedOf(deps.harnesses === undefined ? registry : { ...registry, harnesses: definitions }, t);
+        owed = t === undefined ? [] : owedOf({ ...registry, harnesses: definitions, policy }, t);
       } catch (err) {
         retried.failed(`${id} owed`, `${id}: its owed reviews were not read and will be tried again (${(err as Error).name})`);
         continue;
@@ -798,7 +795,7 @@ export function reviewLoop(deps: ReviewDeps) {
      */
     async auto(t: Thread, pr: Pick<PullRequest, "repo" | "number">): Promise<void> {
       const setting = registry.projects.project(t.project)?.autoReview;
-      if (setting == null || policy.shared || servesReview(threadRole(registry, t))) return;
+      if (setting == null || !policy.startsReviews || servesReview(threadRole(registry, t))) return;
       // Another thread on the same branch links the same PR, which has had its review, even one its builder's next replaced.
       if (registry.reviews.prReviewed(pr.repo, pr.number)) return;
       const current = registry.reviews.review(t.id);

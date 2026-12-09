@@ -9,6 +9,7 @@ import { releaseOutcome, reportStates, type ReleaseReport } from "../../protocol
 import type { TailnetNodeId, ImageId, NodeName, PortableArtifactId } from "../../foundation/ids.ts";
 import { node, laptop, testApi, withThread, deployCommit, deployment, reporterHeaders, seedApi } from "../../test-support/api-kit.ts";
 import { cleanupPass, type CleanupPass } from "../cleanup.ts";
+import { soloPolicy } from "../install-policy.ts";
 import { observeNode } from "../../test-support/registry-kit.ts";
 import { testImage } from "../../test-support/kit.ts";
 import type { DeleteOutcome } from "../../protocol/cleanup.ts";
@@ -204,7 +205,7 @@ test("the cleanup deletes through the node's probe and its deployer with no card
   const s = await testApi(t, { deployment, cleanup });
   const dropped: PortableArtifactId[][] = [];
   pass = cleanupPass({
-    registry: s.registry, log: () => {}, people: solo, setups: { stored: async () => ({ bundle: null }) },
+    registry: s.registry, log: () => {}, policy: soloPolicy, setups: { stored: async () => ({ bundle: null }) },
     probes: new Map([[node, {
       artifactUsage: async () => ({ artifacts: [{ id: older, bytes: 2 * gib }, { id: current, bytes: 2 * gib }] }),
       dropArtifacts: async (ids: readonly PortableArtifactId[]) => {

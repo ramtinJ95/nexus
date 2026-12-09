@@ -299,6 +299,7 @@
     "src/checks/pylon-vm/pylon-guest.check.ts",
     "src/checks/pylon-vm/pylon-vm-stop-race.check.ts",
     "src/probe/redact.ts",
-    "src/test-support/fake-runtime.ts"
+    "src/test-support/fake-runtime.ts",
+    "src/test-support/fake-vm.ts"
   ]
 }

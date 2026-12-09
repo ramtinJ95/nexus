@@ -13,6 +13,7 @@ import type { QueuedRecord } from "./queue-store.ts";
 import { personPhase } from "./review-model.ts";
 import type { Phase } from "../contract/reviews.ts";
 import { threadStarter } from "./threads.ts";
+import { soloPolicy } from "./install-policy.ts";
 import type { StartRequest } from "./start-request.ts";
 import type { NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { tempDir, testCapacity, testImage, testObservation } from "../test-support/kit.ts";
@@ -45,12 +46,12 @@ function fixture(t: import("node:test").TestContext, path = ":memory:") {
     frozen: async () => ({ files: [], bundle: null, promptPrefix: promptPrefix === null ? null : { "claude-code": promptPrefix } }),
   };
   const gate = turnGate(() => draining);
-  const start = threadStarter({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles, wake: () => {}, setups });
+  const start = threadStarter({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles, wake: () => {}, policy: soloPolicy, setups });
   let held: Promise<void> | null = null;
   const starts: ThreadId[] = [];
   const sent: [ThreadId, string, string][] = [];
   const queue = () => threadQueue({
-    registry, gate, log: () => {}, setups, models,
+    registry, gate, log: () => {}, policy: soloPolicy, setups, models,
     async startThread(s) {
       starts.push(s.queued!);
       await held;

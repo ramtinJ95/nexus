@@ -17,6 +17,7 @@ import { prWatcher, summaryOf } from "./pr-watch.ts";
 import { commentCap } from "./pr-watch-model.ts";
 import { senders } from "./agent-protocol.ts";
 import { threadQueue, waitOf } from "./queue.ts";
+import { soloPolicy } from "./install-policy.ts";
 import { agentInbox } from "./inbox.ts";
 import type { HarnessHost } from "./harness/host.ts";
 import { runningPylon, tempDir, testCapacity, testObservation } from "../test-support/kit.ts";
@@ -982,7 +983,7 @@ test("a branch a thread checks out links no PR, so a thread queued after it wait
   };
   const watcher = prWatcher({ registry: f.registry, github, inbox: f.inbox() });
   const starts: ThreadId[] = [];
-  const queue = threadQueue({ registry: f.registry, gate: { run: (action) => action() }, send: async () => {}, async startThread({ queued }) { starts.push(queued!); throw new Error("not started in this test"); } });
+  const queue = threadQueue({ registry: f.registry, policy: soloPolicy, gate: { run: (action) => action() }, send: async () => {}, async startThread({ queued }) { starts.push(queued!); throw new Error("not started in this test"); } });
   f.registry.queue.saveQueued(testQueued({ id: "th-after" as ThreadId, title: "after", project: "project" as ProjectId, after: [builder] }));
   pr(180, "feat/pipeline-items", "merged");
 

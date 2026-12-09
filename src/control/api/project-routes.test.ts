@@ -6,6 +6,7 @@ import { operator } from "../people.ts";
 import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import { type ImageId, type ProjectId, type TailnetNodeId, pylonIdOf, type ThreadId } from "../../foundation/ids.ts";
 import { testPr, seedRegistry, testPylon, testRegistry, testThread } from "../../test-support/registry-kit.ts";
+import { until, watch } from "../../test-support/kit.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "../agent-protocol.ts";
 import { checkGate, verifyGate } from "../gate.ts";
 import type { PipelineItem } from "../../contract/projects.ts";
@@ -581,20 +582,26 @@ test("two messages sent at once before either carried the rules: the first the h
   t.after(() => { s.fake.harness.send = send; });
   const held = Promise.withResolvers<void>();
   const entered = Promise.withResolvers<void>();
-  const reached: string[] = [];
+  const events: string[] = [];
   s.fake.harness.send = async (...args) => {
-    reached.push(args[2]);
+    events.push(`enter:${args[2]}`);
     if (args[2] === "msg:1") { entered.resolve(); await held.promise; }
-    return send(...args);
+    const res = await send(...args);
+    events.push(`done:${args[2]}`);
+    return res;
   };
   const first = s.call("POST", `/v1/threads/${started.id}/messages`, { text: "Fix the cart.", requestId: "msg:1" });
   await entered.promise;
+  const wokenBefore = s.woken.length;
   const second = s.call("POST", `/v1/threads/${started.id}/messages`, { text: "And the tests.", requestId: "msg:2" });
-  assert.equal(await Promise.race([second.then(() => "sent"), new Promise((resolve) => setTimeout(resolve, 200, "waiting"))]), "waiting");
-  assert.deepEqual(reached, ["msg:1"], "the second waits for the first");
+  const secondSettled = watch(second);
+  await until("the second message reached send", () => s.woken.length > wokenBefore);
+  assert.equal(await secondSettled(), false, "the second waits for the first");
+  assert.deepEqual(events, ["enter:msg:1"], "the second has not reached the harness yet");
   held.resolve();
   assert.equal((await first).status, 202);
   assert.equal((await second).status, 202);
+  assert.deepEqual(events, ["enter:msg:1", "done:msg:1", "enter:msg:2", "done:msg:2"], "the second reaches the harness only after the first is released");
   for (const requestId of ["msg:1", "msg:2"]) {
     assert.equal((await s.call("POST", `/v1/threads/${started.id}/messages`, { text: requestId === "msg:1" ? "Fix the cart." : "And the tests.", requestId })).status, 202);
   }

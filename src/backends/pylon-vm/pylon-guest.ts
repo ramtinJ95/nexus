@@ -113,7 +113,7 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 				return await run({ action: "direct-exec", name, argv: [...argv], timeoutMs: Math.min(60_000, Math.max(0, timeoutMs)) });
 			} catch (err) {
 				// Rolling-upgrade fallback: an older running controller does not recognize the `direct-exec` action.
-				if (err instanceof Error && /Invalid (?:option|input|union)|unrecognized|direct-exec/i.test(err.message)) {
+				if (err instanceof Error && /Invalid (?:option|input|union|discriminator)|unrecognized/i.test(err.message)) {
 					directSupported = false;
 					return execAsUser(argv, { cwd: "/", timeoutMs });
 				}
