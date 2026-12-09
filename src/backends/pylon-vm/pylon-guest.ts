@@ -11,7 +11,7 @@ import { processStream } from "../process-stream.ts";
 import type { PylonId } from "../../foundation/ids.ts";
 import { logTailBounds } from "../../protocol/observations.ts";
 import { type ActionInput, type Reply, statusSchema } from "../../pylon-vm/contracts.ts";
-import { settled } from "../../pylon-vm/services.ts";
+import { guestServiceOps } from "../guest-services.ts";
 import { stamped } from "../../pylon-vm/controller-log.ts";
 import { shellQuote as q } from "../../foundation/shell.ts";
 import { existsError, readLogTail } from "../../pylon-vm/storage.ts";
@@ -65,7 +65,6 @@ export type ShellFlights = Map<PylonId, Promise<Reply<"shell">>>;
 /** `dir` is the instance directory. */
 export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses: StatusCache, shells: ShellFlights = new Map()): Guest {
 	const name = pylonId;
-	const ready = (facts: Reply<"services">) => settled(facts, () => run({ action: "services", name, op: "status" }));
 	const execAsUser = async (argv: readonly string[], { cwd, timeoutMs }: { cwd: string; timeoutMs: number }) => {
 		const deadline = Date.now() + timeoutMs;
 		// The fork waits at most 60 s per call, and a wait never kills the command.
@@ -134,20 +133,11 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 			await run({ action: "write-files", name, files });
 		},
 
-		async services(op, service, lines) {
-			if (op !== "logs") {
-				const forkOp = op === "list" ? "status" : op;
-				const facts = await run({ action: "services", name, op: forkOp, ...(service === undefined ? {} : { service }) });
-				return { services: op === "ensure" || op === "restart" ? await ready(facts) : facts };
-			}
-			if (service === undefined) throw new Error("service logs needs the service's name");
-			const { output } = await run({ action: "logs", name, service, ...(lines === undefined ? {} : { lines }) });
-			return { services: await run({ action: "services", name, op: "status", service }), logs: output };
-		},
-
-		async startService(service, decl) {
-			return ready(await run({ action: "service-start", name, service, ...decl }));
-		},
+		...guestServiceOps({
+			operate: (op, service) => run({ action: "services", name, op, ...(service === undefined ? {} : { service }) }),
+			logs: (service, lines) => run({ action: "logs", name, service, ...(lines === undefined ? {} : { lines }) }),
+			start: (service, decl) => run({ action: "service-start", name, service, ...decl }),
+		}),
 
 		async linkPort(port, title) {
 			return (await run({ action: "preview", name, port, ...(title === undefined ? {} : { title }) })).service;

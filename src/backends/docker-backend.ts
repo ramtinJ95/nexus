@@ -18,22 +18,18 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { artifactDirectory, fileCodec, type ArtifactDirectory } from "../image/artifacts.ts";
-import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type PauseSessions, type PreviewOrigin, type PylonLog, type RelaunchMark, type VmBackend } from "./backend.ts";
+import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type PauseSessions, type PylonLog, type RelaunchMark, type VmBackend } from "./backend.ts";
 import { JobFailure } from "../protocol/jobs.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
 import { dockerBridgeRunArgs, dockerHostBridge } from "./docker-host-bridge.ts";
 import { docker, dockerExec, label, labelFilters } from "./docker-cli.ts";
 import { dockerServiceGuest } from "./docker-service-guest.ts";
-import { GuestServices, settled } from "../pylon-vm/services.ts";
-import { checkedIn, serviceRoot } from "../pylon-vm/guest.ts";
-import { startRelay } from "../pylon-vm/relay.ts";
-import { configSchema } from "../pylon-vm/contracts.ts";
-import { parse, parseJson } from "../foundation/parse.ts";
-import { serialQueue } from "../util/single-flight.ts";
+import { bootPolicyLimits, createServiceSupervisors, requireTemplateManifest } from "./guest-services.ts";
+import { parseJson } from "../foundation/parse.ts";
 import { processStream } from "./process-stream.ts";
 import { installFileCommand, shellQuote as q } from "../foundation/shell.ts";
 import type { BootInputs, LiveSpec, OverlayFile } from "../protocol/spawn.ts";
@@ -42,7 +38,7 @@ import { pausedSessionsSchema, type PausedSession } from "../protocol/observatio
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { publicUrls } from "./public-urls.ts";
 import { diskBytes } from "../node-base/disk-bytes.ts";
-import { checkoutDir, servicesFile, sessionsFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
+import { sessionsFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 import { bootHooks, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "./pylon-boot.ts";
 
 const encoded = (sessions: readonly PausedSession[] | null) => sessions === null ? "" : Buffer.from(JSON.stringify(sessions)).toString("base64url");
@@ -53,9 +49,9 @@ const decoded = (labels: Record<string, string>): readonly PausedSession[] | nul
 /** The harness definitions of control.json that the pylon's boot carried, which its container and every checkpoint of it keep. */
 const harnessesLabel = "nexus.harnesses";
 const savedImage = "image.tar";
-const setupLimitMs = 20 * 60_000;
+const setupLimitMs = bootPolicyLimits.setupMs;
 /** A pylon's controller gives each boot hook as long. */
-const hookLimitMs = 120_000;
+const hookLimitMs = bootPolicyLimits.hookMs;
 const nexusApiProfile = "/etc/profile.d/nexus-api.sh";
 
 /** Runs each resume command in turn, and prints its outcome as a pylon's controller logs it. */
@@ -156,61 +152,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     return (await docker(["images", "-q", "--filter", `reference=${ref}`], { signal })) !== "";
   }
 
-  /** Each running container's supervisor, and the guest it runs on, from the first spawn that reached it since the probe started. */
-  const supervisors = new Map<PylonId, { services: GuestServices; guest: ReturnType<typeof dockerServiceGuest> }>();
-  const servicesState = (pylonId: PylonId) => join(tmpdir(), "nexus-docker-services", pylonId);
-  const unsupervised = (pylonId: PylonId) => `${pylonId} is not running, or no spawn has reached it since the probe started`;
-
-  /** One supervisor call at a time per container, as the pylon VM controller's lifecycle queue runs them. */
-  const queues = new Map<PylonId, ReturnType<typeof serialQueue>>();
-  function serially<T>(pylonId: PylonId, work: () => Promise<T>): Promise<T> {
-    let queue = queues.get(pylonId);
-    if (queue === undefined) queues.set(pylonId, queue = serialQueue());
-    return queue.run(work);
-  }
-  const supervised = <T>(pylonId: PylonId, work: (services: GuestServices) => Promise<T>): Promise<T> => serially(pylonId, async () => {
-    const found = supervisors.get(pylonId);
-    if (found === undefined) throw new Error(unsupervised(pylonId));
-    return work(found.services);
-  });
-
-  async function close(pylonId: PylonId): Promise<void> {
-    const found = supervisors.get(pylonId);
-    supervisors.delete(pylonId);
-    await found?.services.close();
-    await found?.guest.close();
-  }
-  const forget = (pylonId: PylonId) => serially(pylonId, () => close(pylonId));
-
-  /**
-   * After every spawn. A boot, or the first spawn since the probe started, makes the container's supervisor, as a
-   * pylon's boot does. A boot clears the pid files its disk carried, starts the relay and ensures every service. The
-   * first spawn since the probe started restarts every service instead, because the probe forgot which were stopped on
-   * purpose and the env each started with. A later spawn gives the supervisor the new URLs, which restart each service
-   * whose env they change. A supervisor that fails to come up is dropped, so the next spawn tries again.
-   */
-  function supervise(pylonId: PylonId, urls: Record<string, string>, booted: boolean): Promise<void> {
-    return serially(pylonId, async () => {
-      const current = supervisors.get(pylonId);
-      if (current !== undefined && !booted) return current.services.setPublicUrls(urls);
-      await close(pylonId);
-      const guest = dockerServiceGuest(pylonId);
-      const services = new GuestServices(guest, servicesState(pylonId), servicesFile, checkoutDir, "user", urls);
-      supervisors.set(pylonId, { services, guest });
-      try {
-        if (booted) {
-          await checkedIn(guest, `rm -f ${serviceRoot}/*.pid`);
-          await startRelay(guest);
-        }
-        await mkdir(servicesState(pylonId), { recursive: true });
-        await services.initialize();
-        await services.operate(booted ? "ensure" : "restart");
-      } catch (err) {
-        await close(pylonId);
-        throw err;
-      }
-    });
-  }
+  const services = createServiceSupervisors("nexus-docker-services", dockerServiceGuest);
   const checkpointRef = (pylonId: PylonId, checkpoint: CheckpointId) => `nexus-checkpoint/${pylonId}:${checkpoint}`;
 
   /** The container's own log, `docker logs`, by way of the init process's stdout. Through stdin, so a setup's output fits. */
@@ -283,7 +225,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     if (booted === "disk" || booted === "created" && source.kind === "template") {
       await dockerExec(pylonId, ["sh", "-c", startResume, resumeScript, ...resumeCommands], { cwd: workspaceDir, timeoutMs: 30_000 });
     }
-    await supervise(pylonId, publicUrls(pylonId, live.previews, options.previewHost), booted !== "running");
+    await services.supervise(pylonId, publicUrls(pylonId, live.previews, options.previewHost), booted !== "running");
   }
 
   function guest(pylonId: PylonId): Guest {
@@ -309,33 +251,12 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
           await docker(["exec", "--interactive", pylonId, "sh", "-c", `cat > ${q(staged)} && ${installFileCommand(file.path, file.owner, file.mode, staged)} && rm -f ${q(staged)}`], { input: file.content });
         }
       },
-      async services(op, name, lines) {
-        const status = () => supervised(pylonId, (services) => services.operate("status"));
-        if (op === "logs") {
-          if (name === undefined) throw new Error("service logs needs the service's name");
-          const { output } = await supervised(pylonId, (services) => services.logs(name, lines ?? 100));
-          return { services: await supervised(pylonId, (services) => services.operate("status", name)), logs: output };
-        }
-        const facts = await supervised(pylonId, (services) => services.operate(op === "list" ? "status" : op, name));
-        return { services: op === "ensure" || op === "restart" ? await settled(facts, status) : facts };
-      },
-      async startService(name, decl) {
-        const service = parse(configSchema.shape.services, { [name]: decl }, "service-start")[name]!;
-        return settled(await supervised(pylonId, (services) => services.adHoc(name, service)), () => supervised(pylonId, (services) => services.operate("status")));
-      },
       async harnesses() {
         const found = await container(pylonId);
         const kept = found === null ? undefined : labelsOf(found)[harnessesLabel];
         return kept === undefined ? {} : parseJson(harnessDefinitionsSchema, Buffer.from(kept, "base64url").toString("utf8"), `label ${harnessesLabel}`);
       },
-      linkPort: (port) => supervised(pylonId, (services) => services.attach(port)),
-      unlinkPort: (port) => supervised(pylonId, (services) => services.detach(port)),
-      previewOrigin(service) {
-        const services = supervisors.get(pylonId)?.services;
-        if (services === undefined) return { unavailable: unsupervised(pylonId) };
-        const origin = services.urls()[service];
-        return origin === undefined ? { unavailable: `${pylonId} has no preview of ${service}` } : origin as PreviewOrigin;
-      },
+      ...services.guestOps(pylonId),
     };
   }
 
@@ -362,9 +283,7 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
 
   /** A template that arrived as an archive is loaded on its first boot. */
   async function templateImage(template: TemplateId, image: ImageId, signal: AbortSignal): Promise<string> {
-    const manifest = await artifactsStore().manifest(template);
-    if (manifest === null) throw new JobFailure("artifact-missing", `template ${template} is not on this node`);
-    if (manifest.key.image !== image) throw new JobFailure("invalid", `template ${template} was built on ${manifest.key.image}, and the pylon boots ${image}`);
+    await requireTemplateManifest(artifactsStore(), template, image, "was built on");
     const ref = templateRef(template);
     if (!await imagePresent(ref, signal)) await docker(["load", "--input", join(artifactsStore().path(template), savedImage)], { signal });
     return ref;
@@ -477,13 +396,11 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       ], { signal });
       await docker(["rm", existing.Id], { signal });
       // Only now, because snapshots read the services of a container for as long as it runs.
-      await forget(pylonId);
+      await services.forget(pylonId);
     },
 
     async ensureDeleted(pylonId, signal) {
-      await forget(pylonId);
-      queues.delete(pylonId);
-      await rm(servicesState(pylonId), { recursive: true, force: true });
+      await services.delete(pylonId);
       const existing = await container(pylonId, signal);
       if (existing !== null) await docker(["rm", "--force", existing.Id], { signal });
       // Newest first, one at a time, because removing a checkpoint can also remove the untagged parent it was committed on.

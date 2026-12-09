@@ -978,8 +978,10 @@ test("a template boot copies the template's disk in and sets up only the pylon's
   assert.equal(record.config.image, assets);
   assert.equal(record.config.setup.length, 1);
   assert.equal(record.config.retrySetup, true, "a failed checkout is not kept on the disk");
-  assert.match(record.config.setup[0], /git -C .*repo.* remote set-url origin .*Hello-World\.git.* && \{ test ".*" = .*7fd1a60b.* \|\| \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\}; \} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
-  assert.doesNotMatch(record.config.setup[0], / git update-ref/, "update-ref is git's own subcommand");
+  assert.equal(record.config.setup[0].user, "user");
+  assert.equal(record.config.setup[0].cwd, checkoutDir);
+  assert.match(record.config.setup[0].script, /git -C .*repo.* remote set-url origin .*Hello-World\.git.* && \{ test ".*" = .*7fd1a60b.* \|\| \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\}; \} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
+  assert.doesNotMatch(record.config.setup[0].script, / git update-ref/, "update-ref is git's own subcommand");
   assert.deepEqual(JSON.parse(await readFile(join(dir, "intent.json"), "utf8")), { prepare: false });
 });
 
@@ -988,7 +990,7 @@ test("a fresh boot clones the pylon's commit and records it as the base its chan
   // The assets are a bare manifest, so the controller fails once it reaches Gondolin.
   await assert.rejects(backend.ensureRunning(bootOf("pylon-fresh"), live, AbortSignal.timeout(60_000)));
   const record = JSON.parse(await readFile(join(instances, "pylon-fresh", "record.json"), "utf8"));
-  const clone = (record.config.setup as string[]).find((command) => command.includes("git init"));
+  const clone = (record.config.setup as { script: string }[]).find((command) => command.script.includes("git init"))?.script;
   assert.match(clone!, /git init --quiet .*repo.* && git -C .*repo.* remote add origin .*Hello-World\.git.* && \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
   assert.doesNotMatch(clone!, / git update-ref/, "update-ref is git's own subcommand");
 });
@@ -1000,11 +1002,11 @@ test("a scratch pylon's setup initializes an empty repository on its branch and 
   await assert.rejects(backend.ensureRunning(boot, live, AbortSignal.timeout(60_000)));
   const { config } = JSON.parse(await readFile(join(instances, "pylon-scratch", "record.json"), "utf8"));
   assert.equal(config.setup.length, 4);
-  assert.match(config.setup[0], /^chown user:user /);
-  assert.match(config.setup[1], /git init --quiet --initial-branch=.*trunk.* .*\/home\/user\/workspace\/repo/);
-  assert.match(config.setup[2], /echo pre-setup/);
-  assert.match(config.setup[3], /\.nexus\/setup/);
-  assert.ok(config.setup.every((command: string) => !/clone|fetch/.test(command)), "nothing is fetched");
+  assert.match(config.setup[0].script, /^chown user:user /);
+  assert.match(config.setup[1].script, /git init --quiet --initial-branch=.*trunk.* .*\/home\/user\/workspace\/repo/);
+  assert.match(config.setup[2].script, /echo pre-setup/);
+  assert.match(config.setup[3].script, /\.nexus\/setup/);
+  assert.ok(config.setup.every((command: { script: string }) => !/clone|fetch/.test(command.script)), "nothing is fetched");
 });
 
 test("a scratch pylon's only SSH remote is its dotfiles repository", async () => {
