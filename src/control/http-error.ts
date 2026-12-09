@@ -5,4 +5,3 @@ export const refusalStatus = {
   invalid: 400, forbidden: 403, missing: 404, method: 405, conflict: 409, "too-large": 413, unsupported: 415,
   unprocessable: 422, upstream: 502, unavailable: 503, timeout: 504,
 } as const satisfies Record<RefusalKind, number>;
-export type RefusalStatus = (typeof refusalStatus)[RefusalKind];

@@ -16,7 +16,7 @@ import { memoryShort, namedDiskShort, placeAuto, placeNear, probeSupports } from
 import type { Placement, Thread, ThreadSetup } from "../contract/threads.ts";
 import { pylonLive } from "./live.ts";
 import { deniedEntry, type ClaudeModelPolicy } from "../protocol/models.ts";
-import { layered, type Roles } from "../protocol/roles.ts";
+import { layered } from "../protocol/roles.ts";
 import { isHarness, notWorker, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import { claudeTextProblem } from "../protocol/agent-kinds.ts";
 import { defaultAgent, promptProblem } from "../contract/threads-parse.ts";
@@ -217,8 +217,8 @@ type SetupRead = { project: RemoteProject; inputs: SetupInputs; build?: Checkout
  * `people`. A solo install boots with the project's grants, the node's values and the configured git identity, while
  * reading the operator's synced setup from `setups` and putting its bundle through `bundles`.
  */
-export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; policy: InstallPolicy; roles?: Roles | undefined; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; nexusAgentOff?: string | undefined }) {
-  const { registry, harness, mirror, dotfiles, gitIdentity, wake, policy, roles = policy.defaultRoles, models, owners, setups, bundles = owners, githubApp = false, guide, nexusAgentOff } = options;
+export function threadStarter(options: { registry: ThreadsRegistry; harness: Pick<HarnessHost, "startThread">; mirror: ProjectMirror; dotfiles: PylonOverlay["dotfiles"]; gitIdentity?: BootInputs["gitIdentity"]; wake(node: NodeName): void; policy: InstallPolicy; models?: ClaudeModelPolicy | undefined; owners?: OwnerLogins | undefined; setups?: Pick<SetupStore, "frozen"> | undefined; bundles?: BundleDelivery | undefined; githubApp?: boolean | undefined; guide: string | undefined; nexusAgentOff?: string | undefined }) {
+  const { registry, harness, mirror, dotfiles, gitIdentity, wake, policy, models, owners, setups, bundles = owners, githubApp = false, guide, nexusAgentOff } = options;
   const known = registry.harnesses;
   const addedHarnesses = Object.fromEntries(Object.entries(known).filter(([id]) => !isHarness(id)));
   const bootHarnesses = Object.keys(addedHarnesses).length === 0 ? {} : { harnesses: addedHarnesses };
@@ -324,7 +324,7 @@ export function threadStarter(options: { registry: ThreadsRegistry; harness: Pic
     const { request, caller, owner, role, queued, key } = start;
     // A builder runs at its seat's effort only when its driver supports effort and the table seats that harness as the builder.
     const driver = workerDriverFor(request.agent, known);
-    const seat = layered(roles, [registry.roles, registry.projects.project(request.project as ProjectId)?.roles]).builder;
+    const seat = builderSeat(registry, policy, request.project);
     const effort = start.effort ?? (role === "builder" && request.claude !== undefined && driver.supportsEffort && seat.agent === driver.harness ? seat.effort : undefined);
     checkAgent(request.agent, known, policy);
     checkHandoff(request, known);

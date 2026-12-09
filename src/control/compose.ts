@@ -8,7 +8,6 @@ import type { CredentialStore } from "@earendil-works/pi-ai";
 import type { NodeName } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import type { ClaudeModelPolicy } from "../protocol/models.ts";
-import type { Roles } from "../protocol/roles.ts";
 import type { GitIdentity } from "../protocol/spawn.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { startApi, type Api, type ApiOptions } from "./api/server.ts";
@@ -66,7 +65,6 @@ export interface ComposeBaseOptions {
   gitIdentity?: GitIdentity | undefined;
   guide?: string | undefined;
   models?: ClaudeModelPolicy | undefined;
-  roles?: Roles | undefined;
   nexusAgentOff?: string | undefined;
   githubApp?: boolean | undefined;
   /** Enables the queue and pipeline services. */
@@ -99,7 +97,6 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     gitIdentity,
     guide,
     models,
-    roles,
     nexusAgentOff,
     githubApp,
     queue = false,
@@ -138,7 +135,6 @@ export async function composeControlPlane<H extends ThreadHarness = ThreadHarnes
     queue,
     planning: planning ? { replies: agents.replies } : null,
     policy,
-    roles,
     models,
     owners: owners ?? undefined,
     setups,

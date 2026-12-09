@@ -20,7 +20,6 @@ import { mkdir } from "node:fs/promises";
 import { tempDir } from "../../test-support/kit.ts";
 import { pylonInfoFile } from "../../../images/pylon/nexus-contract.ts";
 import { seedClaudeState } from "../../probe/guest/launchers.ts";
-import { soloRoles } from "../../protocol/roles.ts";
 
 const usageLimitRecord = (await readFile(new URL("../../fixtures/claude-api-errors.jsonl", import.meta.url), "utf8")).split("\n")[0]! + "\n";
 
@@ -29,7 +28,7 @@ test("a Claude builder starts at the effort the table's Claude Code builder seat
   await mkdir(join(home, "repo"));
   await mkdir(join(home, ".claude"));
   for (const [builder, synced, effort] of [[{ agent: "claude-code", effort: "xhigh" }, "low", "xhigh"], [{ agent: "claude-code" }, "low", "low"], [{ agent: "nexus", effort: "xhigh" }, "low", "low"]] as const) {
-    const s = await testApi(t, { roles: { ...soloRoles, builder } });
+    const s = await testApi(t, { controlRoles: { builder } });
     await seedApi(s, project);
     const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Claude worker", claude: "fix the bug" });
     assert.equal(started.status, 201);
