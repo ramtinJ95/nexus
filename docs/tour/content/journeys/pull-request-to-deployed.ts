@@ -261,7 +261,7 @@ export const pullRequestToDeployed: Journey = {
       ],
       code: [
         { path: "src/control/landing.ts", symbol: "landing" },
-        { path: "src/control/review-model.ts", symbol: "Phase" }
+        { path: "src/contract/reviews.ts", symbol: "Phase" }
       ]
     },
     {
