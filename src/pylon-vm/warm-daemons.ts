@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { BootSpec } from "./contracts.ts";
+import { existsError } from "./storage.ts";
 
 /** Payload written to a standby daemon's stdin when it is adopted for an instance launch. */
 export interface AdoptPayload {
@@ -103,11 +104,19 @@ export function createWarmDaemonPool(options: WarmDaemonPoolOptions): WarmDaemon
 	const terminateUnused = (child: ChildProcess) => {
 		try {
 			child.stdin?.end();
-		} catch {}
+		} catch (err) {
+			if (!existsError(err, "EPIPE") && !existsError(err, "ERR_STREAM_DESTROYED")) {
+				console.error("warm daemon stdin end failed:", err);
+			}
+		}
 		if (child.exitCode === null && child.signalCode === null) {
 			try {
 				child.kill("SIGTERM");
-			} catch {}
+			} catch (err) {
+				if (!existsError(err, "ESRCH")) {
+					console.error("warm daemon SIGTERM failed:", err);
+				}
+			}
 		}
 	};
 

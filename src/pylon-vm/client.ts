@@ -267,7 +267,8 @@ export async function sweepScratch(root: string, now = Date.now()): Promise<stri
 		try {
 			const record = await readRecord(dir);
 			return record.scratch ? join(stateFiles(root).scratch, record.scratch) : null;
-		} catch {
+		} catch (error) {
+			if (!existsError(error, "ENOENT")) console.error(`scratch sweep could not read record of ${dir}:`, error);
 			return null;
 		}
 	});
@@ -299,7 +300,10 @@ export async function sweepScratch(root: string, now = Date.now()): Promise<stri
 			const reserved = new Set([basename(release)]);
 			for (const name of names)
 				if (/^launch\.lock\.recovery\d+$/.test(name))
-					reserved.add(await readFile(join(owner, name, "release"), "utf8").catch(() => ""));
+					reserved.add(await readFile(join(owner, name, "release"), "utf8").catch((error: unknown) => {
+						if (existsError(error, "ENOENT")) return "";
+						throw error;
+					}));
 			// Only a take stalled as long could still be using one. Moved away before it is removed, because a removal in
 			// place empties it first, and a stalled take could rename the empty one onto a lock and hold it without an owner.
 			for (const leaked of names)
@@ -579,7 +583,14 @@ async function dispatch(root: string, action: Action, signal: AbortSignal | unde
 								{ action: "inspect", name },
 								AbortSignal.timeout(1500),
 							);
-						} catch {}
+						} catch (error) {
+							const expected = existsError(error, "ENOENT")
+								|| existsError(error, "ECONNREFUSED")
+								|| existsError(error, "ECONNRESET")
+								|| existsError(error, "EPIPE")
+								|| (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
+							if (!expected) console.error(`inspect ${name} failed, falling back to recorded status:`, error);
+						}
 					}
 					try {
 						return await offline(dir);
