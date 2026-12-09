@@ -217,7 +217,6 @@ export function createClaudeTerminalDriver(ops: ClaudeSessionOps) {
     return ops.openSession(guest, session);
   }
 
-  /** The live terminal that runs the Claude Code session `session`. */
   async function claudeTerminal(guest: Guest, session: string): Promise<LiveTerminal | null> {
     return (await ops.liveTerminals(guest).catch(noCore([]))).find((p) => ops.runsSession(p, "claude-code", session)) ?? null;
   }

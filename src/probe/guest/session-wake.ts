@@ -13,7 +13,7 @@ import { harnessNamed } from "../../protocol/harnesses.ts";
 
 export type { PylonLog, RelaunchMark };
 
-/** Per-pylon Claude session lock table, owned by one probe instance rather than the process. */
+/** Per-pylon worker session lock table, owned by one probe instance rather than the process. */
 export type ClaudeSessionLocks = (pylonId: PylonId) => ClaudeSessionLock;
 
 /**

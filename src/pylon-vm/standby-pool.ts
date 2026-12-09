@@ -65,7 +65,6 @@ export interface StandbyPool {
 	evictForArtifact(artifactId: string): Promise<void>;
 	/** Evicts all standby VMs cleanly (called on probe shutdown/close). */
 	close(): Promise<void>;
-	/** Current count of ready and booting standby VM slots. */
 	stats(): { ready: number; warming: number };
 }
 
@@ -100,7 +99,6 @@ function defaultAvailableMemoryBytes(): number | null {
 	}
 }
 
-/** Air-gapped boot spec for a standby VM: zero allowedHosts, zero secrets, zero hostBridge, zero user files/hooks. */
 function airgappedBootSpec(key: StandbyKey): BootSpec {
 	return {
 		resources: { cpus: key.cpus, memoryGiB: key.memoryGiB },
@@ -217,7 +215,6 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 		const done = (async () => {
 			await ensureSwept();
 			if (closed || abort.signal.aborted) return;
-			// Evict oldest ready slot if we are already at the node slot cap.
 			while (ready.length + warming.size > maxSlots && ready.length > 0) {
 				await evictSlot(ready[0]!);
 			}
@@ -367,7 +364,6 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 		]);
 	};
 
-	// Sweep any stale standby directories from a previous probe run on startup.
 	if (maxSlots > 0) void ensureSwept();
 
 	return {
