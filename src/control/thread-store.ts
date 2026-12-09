@@ -13,7 +13,7 @@ import { desiredPhase, isOpenStatus, maxAttempts, type FailedAttempt, type Regis
 import { pylonIdOf, type NodeName, type Person, type ProjectId, type PylonId, type ThreadId } from "../foundation/ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
-import { resolveWorkerHarness, workerDriverFor } from "./worker-driver.ts";
+import { bootWorkerDriver, resolveWorkerHarness } from "./worker-driver.ts";
 import type { PylonRecord } from "./tick.ts";
 import { claudeWorkerStore, turnUnended, type ClaudeWorker, type WorkerHandoff } from "./claude-worker.ts";
 import type { NodeStore } from "./node-store.ts";
@@ -478,7 +478,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         // Another agent's worker without a model runs its agent's default.
         if (claude !== undefined) {
           const harness = resolveWorkerHarness(claude.harness);
-          addWorker(thread.id, claude.prompt, harness, workerDriverFor(harness, pylon.boot.harnesses).modelFor(claude.model), claude.handoff);
+          addWorker(thread.id, claude.prompt, harness, bootWorkerDriver(harness, pylon.boot.harnesses).modelFor(claude.model), claude.handoff);
         }
         if (key !== undefined) saveStartKey(key, thread.id);
       });

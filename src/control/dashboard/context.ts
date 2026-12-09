@@ -62,6 +62,8 @@ export interface FoldContext extends ShellContext {
 
 /** What a page that renders a thread's lifecycle track needs beyond the shell. */
 export interface LifeContext extends ShellContext {
+  /** Known harness definitions (built-ins plus control.json's), for naming workers in wording and lifecycle lines. */
+  harnesses: HarnessDefinitions;
   /** Where a started or queued thread is in the pipeline. */
   stage(id: ThreadId): { phase: ItemPhase; at: Step };
   /** The review of the builder thread `id`. */
@@ -75,8 +77,6 @@ export interface ThreadContext extends LifeContext {
   caller: TailnetNodeId;
   landRefusal: LandRefusal | null;
   viewer: Person | null;
-  /** Known harness definitions (built-ins plus control.json's), for naming queued and pipeline workers. */
-  harnesses: HarnessDefinitions;
   /** Whether the viewer owns the thread, so their visit and reads keep its pylon awake. */
   owns(thread: ThreadId): boolean;
   deploys(review: Review): boolean;

@@ -24,7 +24,7 @@ import type { ItemRecord } from "./pipeline-store.ts";
 import type { Proposal, ProposalQuestion, Unanswered } from "../contract/reviews.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
-import { indefinite, workerDriverFor } from "./worker-driver.ts";
+import { bootWorkerDriver, indefinite } from "./worker-driver.ts";
 import { isItemId, itemIdFrom, type ItemId, type ThreadId } from "../foundation/ids.ts";
 import { notConfigured } from "./not-configured.ts";
 import { isOpenStatus } from "./reconcile.ts";
@@ -144,7 +144,7 @@ export function planning(options: { registry: PlanningRegistry; pipeline: Pick<P
     begin(t: Thread): void {
       const agent = registry.threads.agent(t);
       if (agent.kind !== "harness") {
-        const name = agent.kind === "claude" ? workerDriverFor(agent.worker.harness, registry.threads.pylon(t.pylonId)?.boot.harnesses).shortName : null;
+        const name = agent.kind === "claude" ? bootWorkerDriver(agent.worker.harness, registry.threads.pylon(t.pylonId)?.boot.harnesses).shortName : null;
         throw new Refusal("invalid", `a planning thread is a Nexus agent thread, not ${name === null ? "a bare thread" : `${indefinite(name)} ${name} worker`}`);
       }
       if (registry.planning.planning(t.id) === null) registry.planning.savePlanning({ thread: t.id, token: mint(t.id), read: 0, sent: [] });

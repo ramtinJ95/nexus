@@ -206,7 +206,7 @@ ${fold(needId(n), html`<div class="need-head"><span class="need-what">${what}</s
   const t = n.d.thread;
   const [what, body] = needCard(c, n);
   const life = lifeOfThread(c, t.id);
-  const why = needWording(n, c.now).why || life.why;
+  const why = needWording(n, c.now, c.harnesses).why || life.why;
   return html`<article class="need need-${n.kind}${mark(n)}" id="${needId(n)}" data-thread="${t.id}" data-attention="${(n.kind === "thread" ? n.attention : "decision") satisfies NoticeAttention}" tabindex="-1" aria-label="${what}: ${t.title}">
 ${fold(needId(n), html`<div class="need-head"><span class="need-what">${what}</span><a class="need-thread" href="${pageUrls.thread.href(t.id)}" data-peek="${t.id}"><span class="dim">${t.project} /</span> ${t.title}</a><span class="need-at">${ago(n.since, c.now)}</span></div>`, html`${leads.has(n) ? whereNow(c, n.d, life, replyOf(t.id)) : n.kind === "review" && html`<p class="need-facts">${prFact(n.d.review!.pr, n.d.review)}</p>`}${body}`, why, mark(n))}
 </article>`;
@@ -236,7 +236,7 @@ const prFact = (pr: { url: string; title: string; number: number }, r: Review | 
 function needCard(c: HomeContext, n: ThreadNeed): [what: string, body: Html] {
   const { d } = n;
   const t = d.thread;
-  const { label, fix } = needWording(n, c.now);
+  const { label, fix } = needWording(n, c.now, c.harnesses);
   if (fix !== null) return [label, html`<p class="land-note">${fix.body}</p><div class="need-act">${needAction(t, fix.action)}</div>`];
   const lands = landsOnItsOwn(c.projects.find((p) => p.id === t.project)?.autoReview);
   switch (n.kind) {

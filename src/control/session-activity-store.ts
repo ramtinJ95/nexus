@@ -7,7 +7,7 @@ import { isOpenStatus } from "./reconcile.ts";
 import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import { pylonEventSchema, type ReportedEvent } from "../protocol/observations.ts";
 import type { HarnessDefinitions } from "../protocol/harnesses.ts";
-import { workerDriverFor } from "./worker-driver.ts";
+import { bootWorkerDriver } from "./worker-driver.ts";
 import type { ClaudeWorker } from "./claude-worker.ts";
 import type { AppendEvent } from "./event-log.ts";
 import type { StoredPylon } from "./pylon-store.ts";
@@ -145,7 +145,7 @@ export function sessionActivityStore(db: Db, clock: () => number, deps: SessionA
           // so its turns count for nobody. An ACP worker has no terminal: its bridge takes prompts from Nexus's sends alone.
           const worker = deps.claudeWorker(thread);
           const bootHarnesses = worker === undefined ? undefined : deps.bootHarnesses(thread);
-          const nonTerminal = worker !== undefined && worker.session === event.session && !workerDriverFor(worker.harness, bootHarnesses).hasTerminalInput;
+          const nonTerminal = worker !== undefined && worker.session === event.session && !bootWorkerDriver(worker.harness, bootHarnesses).hasTerminalInput;
           if (event.promptSha256 !== undefined && !nonTerminal && !deps.typedByNexus(thread, event.promptSha256)) deps.humanActivity(Math.min(at, clock()), thread);
         }
         // Only reports at the cursor's own stamp can still be resent and pass the stamp checks, so only their IDs are kept.

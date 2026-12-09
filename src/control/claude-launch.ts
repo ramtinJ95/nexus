@@ -18,7 +18,7 @@ import { listsRunning } from "./locator.ts";
 import type { Registry } from "./registry.ts";
 import { clockSkewMs, type ClaudeWorker } from "./claude-worker.ts";
 import type { Thread } from "./thread-store.ts";
-import { threadWorkerDriver, workerDriverFor } from "./worker-driver.ts";
+import { bootWorkerDriver, threadWorkerDriver } from "./worker-driver.ts";
 
 type ClaudeLaunchRegistry = Pick<Registry, "threads">;
 
@@ -50,7 +50,7 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
     // A launch this process did not finish, as one a control plane restart cut off, goes again under the session it
     // recorded. It fails without one, and for a deleted thread, whose pylon does not run again.
     if (worker?.state === "starting" && nodeObservation !== null && (worker.session === null || thread.status === "deleted")) {
-      const name = workerDriverFor(worker.harness, registry.threads.pylon(pylonId)?.boot.harnesses).shortName;
+      const name = bootWorkerDriver(worker.harness, registry.threads.pylon(pylonId)?.boot.harnesses).shortName;
       registry.threads.moveClaudeWorker(thread.id, { to: "failed", message: `${name} launch was interrupted; attach to check before starting another session` });
     } else if ((worker?.state === "pending" || worker?.state === "starting") && thread.status === "active" && listed) {
       // A handoff's seed wrote its transcript under the session picked at its start, which is the one to resume.
@@ -66,7 +66,7 @@ export function claudeLaunch(options: { registry: ClaudeLaunchRegistry; log: (me
   }
 
   async function send(thread: Thread, worker: ClaudeWorker, session: string, pylonId: PylonId, link: LaunchLink): Promise<void> {
-    const name = workerDriverFor(worker.harness, registry.threads.pylon(pylonId)?.boot.harnesses).shortName;
+    const name = bootWorkerDriver(worker.harness, registry.threads.pylon(pylonId)?.boot.harnesses).shortName;
     // A launch a shutdown cut off has not failed.
     const unfinished = (to: "stalled" | "failed", why: string) =>
       !shutdown.aborted && registry.threads.moveClaudeWorker(thread.id, { to, message: `${name} launch did not complete; attach to check before starting another session: ${why}` });

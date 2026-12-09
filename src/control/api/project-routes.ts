@@ -10,9 +10,9 @@ import { projectRoutes as routes, type ProjectAnswer } from "../../contract/proj
 import { projectAddSchema, projectEditSchema, projectSchema, sharedSeatsWhy } from "../../contract/projects-parse.ts";
 import { openStatuses } from "../reconcile.ts";
 import { sshGitUrl } from "../../protocol/spawn.ts";
-import { notWorker, type HarnessDefinitions } from "../../protocol/harnesses.ts";
+import { notWorker } from "../../protocol/harnesses.ts";
 
-export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared" | "policy">, features: Features, known: HarnessDefinitions): readonly RouteEntry[] {
+export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared" | "policy">, features: Features): readonly RouteEntry[] {
   const { registry, lands, shared, policy } = kit;
 
   function answered(project: Project): ProjectAnswer {
@@ -45,7 +45,7 @@ export function projectRoutes(kit: Pick<ApiKit, "registry" | "lands" | "shared" 
       const seats = shared ? sharedSeatsWhy(patch.roles) : null;
       if (seats !== null) throw new Refusal("invalid", seats);
       const reviewer = patch.roles?.reviewer;
-      const refused = reviewer === undefined || !("agent" in reviewer) || reviewer.agent === "nexus" ? null : notWorker(reviewer.agent, known);
+      const refused = reviewer === undefined || !("agent" in reviewer) || reviewer.agent === "nexus" ? null : notWorker(reviewer.agent, registry.harnesses);
       if (refused !== null) throw new Refusal("invalid", `the reviewer seat cannot run: ${refused}`);
       const project = registry.projects.editProject(id as ProjectId, ({ autoReview: kept, pipeline: running, standingRules: standing, secondReview: second, ...previous }) => {
         if (previous.removed !== undefined) throw new Refusal("conflict", `project ${id} is removed; its history is read-only`);

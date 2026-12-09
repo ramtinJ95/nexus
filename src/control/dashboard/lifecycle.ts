@@ -97,16 +97,16 @@ export function roleLine(c: Pick<ThreadContext, "reviews" | "thread">, id: Threa
 }
 
 /** A started or queued thread's life, from its pipeline phase and what of it waits on the person. */
-export function lifeOfThread(c: Pick<LifeContext, "stage" | "review" | "needsFor" | "now">, id: ThreadId): Life {
+export function lifeOfThread(c: Pick<LifeContext, "stage" | "review" | "needsFor" | "now" | "harnesses">, id: ThreadId): Life {
   const { phase, at } = c.stage(id);
   const needs = c.needsFor(id);
   const review = c.review(id);
-  const said = (needs.length === 0 ? null : needWording(needs[0]!, c.now).why || null) ?? (review === null ? null : reviewNext(review));
+  const said = (needs.length === 0 ? null : needWording(needs[0]!, c.now, c.harnesses).why || null) ?? (review === null ? null : reviewNext(review));
   return { stage: stageOf(phase.kind), at, why: said ?? phase.why, needs };
 }
 
 /** An item's life: its thread's once it has one, and before then its own phase on the first step. */
-export function lifeOfItem(c: Pick<LifeContext, "stage" | "review" | "needsFor" | "now">, item: PipelineItem): Life {
+export function lifeOfItem(c: Pick<LifeContext, "stage" | "review" | "needsFor" | "now" | "harnesses">, item: PipelineItem): Life {
   if (item.thread !== null) return lifeOfThread(c, item.thread);
   return { stage: stageOf(item.phase.kind), at: "planned", why: item.phase.why, needs: [] };
 }

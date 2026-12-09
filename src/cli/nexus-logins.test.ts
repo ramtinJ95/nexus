@@ -122,7 +122,7 @@ test("nexus login stores a key for a harness the control plane defines, nexus lo
     signIn: { grants: [{ name: "REPL_API_KEY", hosts: ["api.repl.example"] }], held: false }, session: null, setup: { files: [] }, shared: true,
     install: { kind: "none" },
   };
-  const s = await setup(t, { people, harnessDefinitions: { ...harnesses, repl } });
+  const s = await setup(t, { people, harnesses: { repl } });
   s.callAs(alice);
   const key = "repl-made-up-key-0000";
   const stored = await s.nexus(["login", "repl"], undefined, `${key}\n`);

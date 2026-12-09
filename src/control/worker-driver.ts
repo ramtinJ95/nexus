@@ -281,15 +281,22 @@ function makeDriver(kind: WorkerDriverKind, harness: HarnessId, known: HarnessDe
 }
 
 /**
- * The worker driver for `harness` given optional extra harness definitions (`control.json` / pylon boot). Falls back to
- * `terminal` for `claude-code` and `acp` for any other harness (protocol/agent-kinds.ts forces every `control.json`
+ * The worker driver for `harness` among `known` (built-ins plus control.json's, e.g. `registry.harnesses`). Falls back
+ * to `terminal` for `claude-code` and `acp` for any other harness (protocol/agent-kinds.ts forces every `control.json`
  * worker to the `acp` driver).
  */
-export function workerDriverFor(harness: HarnessId | undefined, extra?: HarnessDefinitions): WorkerDriver {
+export function workerDriverFor(harness: HarnessId | undefined, known: HarnessDefinitions): WorkerDriver {
   const id = resolveWorkerHarness(harness);
-  const known = withBuiltIns(extra);
   const kind = (Object.hasOwn(known, id) ? known[id]!.worker?.driver : undefined) ?? (id === defaultWorkerHarness ? "terminal" : "acp");
   return makeDriver(kind, id, known);
+}
+
+/**
+ * The worker driver for `harness` from a pylon's own `boot.harnesses` (which carries only the custom definitions beside
+ * the built-ins). Falls back as `workerDriverFor` does when the pylon's boot lacks a definition for `harness`.
+ */
+export function bootWorkerDriver(harness: HarnessId | undefined, bootHarnesses: HarnessDefinitions | undefined): WorkerDriver {
+  return workerDriverFor(harness, withBuiltIns(bootHarnesses));
 }
 
 /**

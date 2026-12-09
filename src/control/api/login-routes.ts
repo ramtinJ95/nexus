@@ -78,15 +78,14 @@ function githubSignIns(github: GithubLogins | undefined): GithubLogins {
 }
 
 export function loginRoutes(
-  kit: Pick<ApiKit, "requirePerson" | "policy">,
+  kit: Pick<ApiKit, "requirePerson" | "policy" | "registry">,
   store: LoginStore,
   githubIdentity: (token: string) => Promise<GitIdentity>,
-  definitions: Readonly<Record<string, HarnessDefinition>>,
   chatgpt?: ChatgptLogins,
   github?: GithubLogins,
   antigravity?: AntigravityLogins,
 ): readonly RouteEntry[] {
-  const keys = keyLogins(kit.policy, definitions);
+  const keys = keyLogins(kit.policy, kit.registry.harnesses);
   const heldOf = async (person: Person, grant: SecretGrant) => (await store.own(person)).secrets.find((secret) => secret.name === grant.name);
   const keysSet = async (person: Person) => {
     if (keys.size === 0) return {};

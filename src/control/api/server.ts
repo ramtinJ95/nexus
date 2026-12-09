@@ -18,7 +18,6 @@ import { writeBody } from "../../foundation/http-encoding.ts";
 import type { NodeName, TailnetNodeId } from "../../foundation/ids.ts";
 import type { WhoisCaller, WhoisNode } from "../../node-base/tailscaled.ts";
 import type { NodeHealth, ProbeClient } from "../../protocol/client.ts";
-import type { HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import { version } from "../../version.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
@@ -114,8 +113,6 @@ export interface ApiServicesOptions {
   previewPorts: PortRange;
   /** The same common layer the thread starter uses, for read-only placement previews. */
   dotfiles?: PylonOverlay["dotfiles"];
-  /** The harness definitions whose keys a person stores with `nexus login <harness>`. The built-ins by default. */
-  harnessDefinitions?: Readonly<Record<string, HarnessDefinition>>;
   /** Why the Nexus agent is off (credentials.ts nexusAgentOff), which health reports and a pi or Codex session is refused by. */
   nexusAgentOff?: string | undefined;
   /** The health passes' latest, null before the first. */
@@ -153,7 +150,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const { listen, auth, services, features, policy } = options;
   const { host, port, hostnames, https, streamStallMs = 30_000, attachTiming: timing = attachTiming, closeWaitMs = 5_000, callerTtlMs = 15_000, clock, streamTimers } = listen;
   const { whois, allowed, deployment, people, joins } = auth;
-  const { registry, gate, harness, claude, startThread, wake, woken, probes, harnessDefinitions, nexusAgentOff, loop, log } = services;
+  const { registry, gate, harness, claude, startThread, wake, woken, probes, nexusAgentOff, loop, log } = services;
 
   const access = apiAccess(registry, wake, { deployment, allowed, people, policy });
   const { guard, wakeThread } = access;
@@ -177,7 +174,7 @@ export async function startApi(options: ApiOptions): Promise<Api> {
 
   const sse = eventStreams(streamStallMs, streamTimers);
   const admission = apiAdmission({ whois, joinWhois: joins?.whois, hostnames, callerTtlMs, ...clock === undefined ? {} : { clock }, access, log });
-  const upgrades = wsUpgrades({ registry, access, pylon, views, sse, admission, wake, woken, timing, harnessDefinitions, log });
+  const upgrades = wsUpgrades({ registry, access, pylon, views, sse, admission, wake, woken, timing, log });
 
   /** Its status first, which its agent's delete relies on, then a wake of its node, the end of its streams and terminals, and its agent's delete. */
   async function deleteThread(t: Thread): Promise<Thread> {

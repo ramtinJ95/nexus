@@ -34,7 +34,7 @@ import type { Registry } from "./registry.ts";
 import type { Judgment } from "./judgment-store.ts";
 import { answers, type JudgmentView, type Outcome, type Phase, type Verdict } from "../contract/judgment.ts";
 import type { ThreadSetup, Weighed } from "../contract/threads.ts";
-import { indefinite, workerDriverFor } from "./worker-driver.ts";
+import { bootWorkerDriver, indefinite } from "./worker-driver.ts";
 
 type JudgmentRegistry = Pick<Registry, "threads" | "questions" | "judgments" | "nodeMetrics" | "nodes" | "now" | "projects" | "usage" | "placement">;
 
@@ -246,7 +246,7 @@ export function judgmentPass(options: {
 
   async function facts(t: Thread, pylon: StoredPylon, failure: number, token: string): Promise<Facts> {
     const agent = registry.threads.agent(t);
-    const workerName = agent.kind === "claude" ? workerDriverFor(agent.worker.harness, pylon.boot.harnesses).shortName : null;
+    const workerName = agent.kind === "claude" ? bootWorkerDriver(agent.worker.harness, pylon.boot.harnesses).shortName : null;
     return {
       token, thread: t, agent: agent.kind === "harness" ? "a Nexus agent" : workerName !== null ? `${indefinite(workerName)} ${workerName} worker` : "none", pylon,
       listed: observedPylon(registry, pylon), online: registry.nodes.node(pylon.node)?.state === "online", health: await health(pylon.node),

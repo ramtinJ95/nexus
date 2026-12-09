@@ -13,7 +13,7 @@ import type { NodeName, TailnetNodeId, ThreadId } from "../../foundation/ids.ts"
 import { attachScript } from "../../guest-contract.ts";
 import { openTerminal } from "../../guest-terminal.ts";
 import type { ProbeClient } from "../../protocol/client.ts";
-import { harnesses, workerNames, type HarnessDefinitions } from "../../protocol/harnesses.ts";
+import { workerNames } from "../../protocol/harnesses.ts";
 import { probeError, type ProbeError } from "../../protocol/http.ts";
 import type { ByteStream } from "../../protocol/streams.ts";
 import { serveAttach, type AttachTiming, type Ending, type PylonDoor } from "../attach.ts";
@@ -56,7 +56,6 @@ export interface WsUpgradesOptions {
   wake(node: NodeName): void;
   woken?: (() => Promise<void>) | undefined;
   timing: AttachTiming;
-  harnessDefinitions?: HarnessDefinitions | undefined;
   log: Log;
 }
 
@@ -71,7 +70,6 @@ export function wsUpgrades(options: WsUpgradesOptions) {
     wake,
     woken,
     timing,
-    harnessDefinitions,
     log,
   } = options;
 
@@ -236,7 +234,7 @@ export function wsUpgrades(options: WsUpgradesOptions) {
     if (worker === undefined || handoff === undefined) throw new Refusal("conflict", `thread ${t.id} was not started by a handoff, so it takes no seed`);
     if (worker.state !== "seeding") throw new Refusal("conflict", `thread ${t.id} has its handoff's seed already, and a second would overwrite what its session did since`);
     if (seeding.has(t.id)) throw new Refusal("conflict", `another seed of thread ${t.id} runs in its pylon now. Hand off again once it has ended`);
-    const known = harnessDefinitions ?? harnesses;
+    const known = registry.harnesses;
     const places = placesOf(handoff, known);
     if (files.length !== places.length) throw new Refusal("invalid", `${sizes}, and thread ${t.id}'s handoff has ${places.length}`);
     const { pylon, probe } = probeOf(t);

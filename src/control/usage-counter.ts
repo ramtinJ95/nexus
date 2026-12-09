@@ -16,10 +16,11 @@ import { singleFlight, type SingleFlight } from "../util/single-flight.ts";
 import type { EventKind } from "../contract/streams.ts";
 import { runningProbe } from "./locator.ts";
 import { logOnce } from "./log-once.ts";
+import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { Registry } from "./registry.ts";
 import { workerDriverFor } from "./worker-driver.ts";
 
-type UsageCounterRegistry = Pick<Registry, "threads" | "nodes" | "usage">;
+type UsageCounterRegistry = Pick<Registry, "threads" | "nodes" | "usage" | "harnesses">;
 
 export interface UsageCounter {
   readonly everyMs: number;
@@ -51,8 +52,8 @@ const maxWholeReads = 1_000;
  * handoff.ts placed it, and Pi's session file at its path under Pi's store, whose `agent/sessions` folder is `logs.pi`.
  * Undefined for a harness whose files no read counts.
  */
-function importedFile(handoff: WorkerHandoff, logs: typeof agentLogs): string | undefined {
-  return handoff.conversation === undefined ? undefined : workerDriverFor(handoff.conversation.harness).importedUsageFile(handoff, logs);
+function importedFile(handoff: WorkerHandoff, logs: typeof agentLogs, known: HarnessDefinitions): string | undefined {
+  return handoff.conversation === undefined ? undefined : workerDriverFor(handoff.conversation.harness, known).importedUsageFile(handoff, logs);
 }
 
 export function usageCounter(options: {
@@ -112,7 +113,7 @@ export function usageCounter(options: {
   function imported(id: ThreadId): [string, FileCursor][] {
     const handoff = registry.threads.claudeWorker(id)?.handoff;
     if (handoff === undefined || handoff.seeded === null) return [];
-    const file = importedFile(handoff, logs);
+    const file = importedFile(handoff, logs, registry.harnesses);
     return file === undefined ? [] : [[file, [handoff.seeded.offset, handoff.seeded.before]]];
   }
   const recorded = (id: ThreadId) => (pylon: PylonId) => new Map([...imported(id), ...[...registry.usage.usageCursors(pylon)].map(([path, c]): [string, FileCursor] => [path, [c.position, c.before]])]);

@@ -14,6 +14,7 @@ import { commentCap, reviewedPr } from "./pr-watch-model.ts";
 import { changesKeptMs, checkEveryMs, settleMs } from "./doctor-run.ts";
 import { blocks, cannotLand, ended, gateRun, humanLabel, prRounds, reviewerApproved } from "./review-model.ts";
 import type { Behind, ModelFailure, Review, Verdict } from "../contract/reviews.ts";
+import type { HarnessDefinitions } from "../protocol/harnesses.ts";
 import { workerDriverFor } from "./worker-driver.ts";
 
 const spelled = (n: number) => ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][n] ?? String(n);
@@ -36,8 +37,8 @@ export const parkedText = (tasks: number) => `${counted(tasks, "task")} hit the 
 export const dialogWaits = (t: Pick<Thread, "sessionWaitingMessage">) => `${t.sessionWaitingMessage ?? "A dialog waits for input"}, in the pylon's terminal`;
 export const plannerGaveUp = (failed: string) => `The planner gave up on its pylon: ${firstLine(failed)}`;
 /** Why a failed thread failed: the planner gave up on its pylon, or its worker failed. */
-export const failedText = (d: Pick<ThreadDetail, "pylon" | "worker">) => d.pylon.failed !== null ? plannerGaveUp(d.pylon.failed)
-  : `The ${workerDriverFor(d.worker?.harness).shortName} worker failed${d.worker?.message === undefined ? "" : `: ${firstLine(d.worker.message)}`}`;
+export const failedText = (d: Pick<ThreadDetail, "pylon" | "worker">, known: HarnessDefinitions) => d.pylon.failed !== null ? plannerGaveUp(d.pylon.failed)
+  : `The ${workerDriverFor(d.worker?.harness, known).shortName} worker failed${d.worker?.message === undefined ? "" : `: ${firstLine(d.worker.message)}`}`;
 
 /** Why the planner holds a pylon's boot or wake, as `nexus show`, `nexus wake`, `nexus send` and the inbox say it. */
 export const bootHeldText = (held: BootHold) => `The planner holds its pylon's boot, as ${held.why}`;
@@ -192,8 +193,8 @@ export interface NeedFix { body: string; action: NeedAction }
 interface NeedRow<K extends NeedKind> {
   label: string;
   /** In a line, which the card the need opens to says in full. Empty where that card says it. */
-  why(n: NeedOf<K>, now: number): string;
-  fix?(n: NeedOf<K>, now: number): NeedFix | null;
+  why(n: NeedOf<K>, now: number, known: HarnessDefinitions): string;
+  fix?(n: NeedOf<K>, now: number, known: HarnessDefinitions): NeedFix | null;
 }
 
 const asked = ({ question: q }: NeedOf<"question">) => firstLine(q.kind === "ask" ? q.ask.questions[0]!.question : q.kind === "proposal" ? q.proposal.title : q.text);
@@ -240,9 +241,9 @@ const needRows: { [K in NeedKind]: K extends StoppedKind ? Required<NeedRow<K>> 
   parked: { label: "Stuck on the restart limit", why: (n) => parkedText(n.d.agent?.parkedTasks ?? 0), fix: (n) => ({ body: `${parkedText(n.d.agent?.parkedTasks ?? 0)}.`, action: button("retry", "Retry") }) },
   failed: {
     label: "Failed",
-    why: (n) => failedText(n.d),
-    fix: ({ d }) => d.pylon.failed !== null && d.pylon.retryRefused === null ? { body: failedText(d), action: button("retry-pylon", "Retry") }
-      : { body: d.pylon.retryRefused === null ? failedText(d) : `${failedText(d)} ${d.pylon.retryRefused}.`, action: button("archive", "Archive") },
+    why: (n, _now, known) => failedText(n.d, known),
+    fix: ({ d }, _now, known) => d.pylon.failed !== null && d.pylon.retryRefused === null ? { body: failedText(d, known), action: button("retry-pylon", "Retry") }
+      : { body: d.pylon.retryRefused === null ? failedText(d, known) : `${failedText(d, known)} ${d.pylon.retryRefused}.`, action: button("archive", "Archive") },
   },
 };
 
@@ -268,8 +269,8 @@ export function needKind(n: ThreadNeed): NeedKind {
 export const needLabels = Object.fromEntries(Object.entries(needRows).map(([kind, row]) => [kind, row.label])) as Record<NeedKind, string>;
 
 /** A need's kind and its row's words for it. `fix` is the card of a stop no other card acts on. */
-export function needWording(n: ThreadNeed, now: number): { kind: NeedKind; label: string; why: string; fix: NeedFix | null } {
+export function needWording(n: ThreadNeed, now: number, known: HarnessDefinitions): { kind: NeedKind; label: string; why: string; fix: NeedFix | null } {
   const kind = needKind(n);
   const row = needRows[kind] as NeedRow<NeedKind>;
-  return { kind, label: row.label, why: row.why(n as never, now), fix: row.fix?.(n as never, now) ?? null };
+  return { kind, label: row.label, why: row.why(n as never, now, known), fix: row.fix?.(n as never, now, known) ?? null };
 }

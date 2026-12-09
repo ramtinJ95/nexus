@@ -5,7 +5,6 @@
 import type { DoctorReport } from "../../contract/reports.ts";
 import type { NodeName } from "../../foundation/ids.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
-import { harnesses, type HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import type { AntigravityLogins } from "../antigravity-login.ts";
 import type { Features } from "../features.ts";
@@ -47,7 +46,6 @@ export interface FeatureRoutesOptions {
   };
   services: {
     dotfiles?: PylonOverlay["dotfiles"];
-    harnessDefinitions?: Readonly<Record<string, HarnessDefinition>>;
     nexusAgentOff?: string | undefined;
     previewPorts: PortRange;
     health(): DoctorReport | null;
@@ -58,24 +56,23 @@ export interface FeatureRoutesOptions {
 /** Every route but those of the server's own state and the callers it knows. */
 export function featureRoutes(kit: ApiKit, options: FeatureRoutesOptions, nodeHealth: (name: NodeName) => Promise<NodeHealth>): readonly RouteEntry[] {
   const { auth, services, features } = options;
-  const known = services.harnessDefinitions ?? harnesses;
   const { people } = auth;
   return [
-    ...dashboardRoutes(kit, { features, health: services.health, setups: auth.setups, harnessDefinitions: services.harnessDefinitions }, nodeHealth),
+    ...dashboardRoutes(kit, { features, health: services.health, setups: auth.setups }, nodeHealth),
     ...releaseRoutes(kit, { deployment: auth.deployment, features }),
     ...streamRoutes(kit),
-    ...projectRoutes(kit, features, known),
+    ...projectRoutes(kit, features),
     ...usageRoutes(kit, features),
     ...nodeRoutes(kit, nodeHealth, services.dotfiles),
-    ...threadRoutes(kit, features, known),
-    ...pipelineRoutes(kit, features, known),
+    ...threadRoutes(kit, features),
+    ...pipelineRoutes(kit, features),
     ...reviewRoutes(kit, features),
     ...questionRoutes(kit, features),
     ...pylonRoutes(kit, { previewPorts: services.previewPorts, logins: auth.logins, nexusAgentOff: services.nexusAgentOff }),
     ...imageRoutes(kit, features),
     ...doctorRoutes(kit, { features, health: services.health }),
     ...features.config === undefined ? [] : configRoutes(kit, features.config),
-    ...loginRoutes(kit, auth.logins, auth.githubIdentity ?? githubIdentity, known, auth.chatgpt, auth.githubLogins, auth.antigravity),
+    ...loginRoutes(kit, auth.logins, auth.githubIdentity ?? githubIdentity, auth.chatgpt, auth.githubLogins, auth.antigravity),
     ...ownRoutes(kit, people, auth.logins),
     ...setupRoutes(kit, people, auth.setups),
   ];

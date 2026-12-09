@@ -2517,6 +2517,13 @@ test("an ACP worker's page names it by its definition's label, with its model, a
   assert.match(dock, new RegExp(`^Fake ACP is working 0s · 2 tools this turn Interrupt nexus attach ${thread.id} Copy gemini-4-neon-high Fake ACP takes it when this turn ends\\. Steer ⌘↵ Ctrl\\+↵$`));
   assert.match(html, new RegExp(`<button [^>]*data-action="abort" data-thread="${thread.id}">Interrupt</button>`), "Interrupt cancels the turn through the bridge, with no Esc to press");
   assert.doesNotMatch(`${conversationOf(html).text} ${dock}`, /Claude/, "nothing of its conversation or its box says Claude");
+
+  const failedRes = await s.call("POST", "/v1/threads", { project: "acme", agent: "fake-acp", message: "fail launch" });
+  assert.equal(failedRes.status, 201, failedRes.text);
+  const failed = JSON.parse(failedRes.text) as Thread;
+  claudeWorkerAt(s.registry, failed.id, "failed", { message: "bridge exited" });
+  const homeHtml = (await s.call("GET", "/")).text;
+  assert.match(textOf(homeHtml), /The Fake ACP worker failed: bridge exited/, "a failed thread of a control.json worker names it by its label");
 });
 
 test("a Claude worker's folds say what their calls did by action, a changed file once, and count the tools past three actions", async (t) => {

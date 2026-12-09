@@ -154,7 +154,7 @@ export function itemPhase(registry: PipelineRegistry, item: ItemRecord, now: num
 export function itemView(registry: PipelineRegistry, item: ItemRecord, now: number): PipelineItem {
   const claude = item.request.claude !== undefined;
   const agent = claude ? resolveWorkerHarness(item.request.agent) : null;
-  const model = agent === null ? null : workerDriverFor(agent).modelFor(item.request.model);
+  const model = agent === null ? null : workerDriverFor(agent, registry.harnesses).modelFor(item.request.model);
   const thread = itemThread(registry, item.id);
   return {
     id: item.id, project: item.project, title: item.title, addedBy: item.addedBy, addedAt: item.addedAt, after: item.after,

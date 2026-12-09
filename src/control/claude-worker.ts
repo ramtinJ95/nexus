@@ -15,7 +15,7 @@ import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import type { EventKind } from "../contract/streams.ts";
 import type { Handoff } from "../contract/handoff.ts";
 import type { ClaudeResume, ClaudeSent, ClaudeStop, ClaudeWorkerState } from "../contract/threads.ts";
-import { textSha256, typedForm, workerDriverFor } from "./worker-driver.ts";
+import { bootWorkerDriver, textSha256, typedForm } from "./worker-driver.ts";
 export { textSha256, typedForm };
 
 /**
@@ -183,7 +183,7 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       const finished = turnAt !== null && (entries.get(id) ?? []).some((e) => e.at !== null && e.at >= turnAt && (e.kind === "turn" || (e.kind === "notice" && e.text === "Interrupted")));
       const open = turnAt !== null && !finished && ((w.turn_ended_at as number | null) ?? -Infinity) < turnAt;
       const cut = open && turnAt < (cuts.get(id) ?? -Infinity);
-      const name = workerDriverFor(w.harness as HarnessId, bootHarnesses.get(id)).shortName;
+      const name = bootWorkerDriver(w.harness as HarnessId, bootHarnesses.get(id)).shortName;
       const reason = cut ? `its pylon stopped during the turn, which ended its ${name} session` : `its ${name} session ended during the turn`;
       const ended = typeof w.died_at === "number" && open && w.died_at >= turnAt! ? w.died_at : null;
       if (ended !== null && (current === null || ended >= current.at)) stops.set(id, { turnDied: { at: ended, cause: "session-ended", reason } });
