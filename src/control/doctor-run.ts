@@ -16,7 +16,7 @@ import { statuses, type Check, type DoctorReport, type HealthChange } from "../c
 import { observedPylon } from "./observed.ts";
 import { bootSecrets } from "./project.ts";
 import { chatgptTokenGrant } from "../protocol/secret-grants.ts";
-import { nodeSummary } from "./placement.ts";
+import { nodeSummary } from "./pylon-tallies.ts";
 import { releaseView } from "./releases.ts";
 import type { Registry } from "./registry.ts";
 import type { NewHealthChange } from "./health-store.ts";

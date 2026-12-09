@@ -7,7 +7,7 @@ import type { NodeName } from "../../foundation/ids.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
 import type { NodeRecord } from "../node-store.ts";
 import { diskText, lowDisk } from "../../disk-space.ts";
-import { overcommitted } from "../placement.ts";
+import { overcommitted } from "../pylon-tallies.ts";
 import { gib } from "../../util/gib.ts";
 import { seriesKey, seriesLabel, seriesOf } from "../node-metrics.ts";
 import type { MetricSeries, Series } from "../../contract/reports.ts";

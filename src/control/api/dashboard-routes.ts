@@ -35,7 +35,7 @@ import { home, foldPage } from "../dashboard/home.ts";
 import { usagePage } from "../dashboard/usage-page.ts";
 import { clusterPage, freedSpanMs, liveReading, recentMs, recordedReading } from "../dashboard/cluster-page.ts";
 import { releaseView } from "../releases.ts";
-import { nodePylons } from "../placement.ts";
+import { nodePylons } from "../pylon-tallies.ts";
 import { itemThreads, itemView, threadStage } from "../pipeline.ts";
 import { promptSenders } from "../inbox.ts";
 import { claudeItems, conversationItems, type Item, type ShownWorker } from "../dashboard/items.ts";

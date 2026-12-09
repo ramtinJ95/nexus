@@ -143,7 +143,7 @@ export const anEngineersThread: Journey = {
         text: "A held start can boot much later. The thread shows why it waits, and who holds the room."
       },
       code: [
-        { path: "src/control/placement.ts", symbol: "wakeShort" },
+        { path: "src/control/fair-share.ts", symbol: "wakeShort" },
         { path: "src/control/placement.ts", symbol: "placeAuto" }
       ]
     },
