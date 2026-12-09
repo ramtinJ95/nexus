@@ -11,6 +11,13 @@ const guestPath = z
 	.startsWith("/")
 	.refine((s) => !s.includes("\0"));
 const cwd = z.string().refine((s) => !s.includes("\0"));
+const userName = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
+export const guestCommandSchema = z.strictObject({
+	user: userName.optional(),
+	script: z.string().min(1),
+	cwd: cwd.optional(),
+});
+export const guestStepSchema = z.union([z.string().min(1), guestCommandSchema]);
 const serviceSchema = serviceDecl.extend({
 	cwd: serviceDecl.shape.cwd.default("."),
 	env: serviceDecl.shape.env.default({}),
@@ -24,10 +31,10 @@ export const configSchema = z
 		diskGiB: z.number().int().min(2).default(60),
 		image: z.string().min(1).optional(),
 		workspace: guestPath.default("/workspace"),
-		setup: z.array(z.string().min(1)).default([]),
+		setup: z.array(guestStepSchema).default([]),
 		/** A failed setup is not recorded on the disk, so every boot of it runs setup again until one succeeds. For a setup that is safe to rerun. */
 		retrySetup: z.boolean().default(false),
-		resume: z.array(z.string().min(1)).default([]),
+		resume: z.array(guestStepSchema).default([]),
 		services: z.record(serviceName, serviceSchema).default({}),
 	})
 	.refine(
@@ -43,7 +50,6 @@ const text1MiB = z
 	.string()
 	.max(1048576)
 	.refine((s) => Buffer.byteLength(s) <= 1048576, "Text exceeds 1 MiB");
-const userName = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
 export const guestFileSchema = z.strictObject({
 	path: guestPath,
 	owner: userName,
@@ -89,8 +95,10 @@ export const bootSchema = z.strictObject({
 		.nullable(),
 	/** Written before the hooks, on every boot. */
 	files: z.array(guestFileSchema),
-	/** Run on every boot, before setup or resume. Each waits to completion. A failure is logged, not fatal. */
-	hooks: z.array(z.string().min(1)),
+	/** Run on every boot, before setup or resume starts. Each waits to completion. A failure is logged, not fatal. */
+	beforeSetupHooks: z.array(guestStepSchema),
+	/** Run on every boot: beside a retryable setup (template checkout), or after beforeSetupHooks otherwise. */
+	besideSetupHooks: z.array(guestStepSchema),
 	/** Each service's PUBLIC_URL, the https address the probe publishes it at. A service without one has no PUBLIC_URL. */
 	publicUrls: z.record(serviceName, z.url({ protocol: /^https$/ })),
 	/** The probe's socket, which the guest's requests to http://nexus.pylon are forwarded to (host-bridge.ts). Null for a template build, which no pylon owns. */
@@ -153,6 +161,7 @@ export const actionSchema = z.discriminatedUnion("action", [
 		action: z.literal("exec"),
 		...identity,
 		cmd: z.string().min(1),
+		user: userName.optional(),
 		cwd: cwd.optional(),
 		timeoutMs: waitMs,
 	}),

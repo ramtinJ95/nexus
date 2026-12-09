@@ -3,8 +3,8 @@ import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
 import type { VM } from "@earendil-works/gondolin";
 import { z } from "zod";
-import { execOutputMaxBytes } from "../guest-contract.ts";
-import { direct, directChecked, parseRunuserLogin, readGuestFile, userOfScript } from "./guest.ts";
+import { execOutputMaxBytes, type GuestStep } from "../guest-contract.ts";
+import { direct, directChecked, readGuestFile } from "./guest.ts";
 
 /** Every boot makes it empty and private (runtime.ts), so a handle's directory and the worker never outlive the boot. */
 export const commandsRoot = "/var/lib/pi-sandbox/commands";
@@ -17,19 +17,21 @@ const outcome = z.strictObject({
 });
 const worker = [
 	"import os,pwd,select,signal,sys,time",
-	"cmd,cwd,path,cleanup,deadline=sys.argv[1:]",
+	"cmd,cwd,path,cleanup,deadline,user_name=sys.argv[1:]",
 	"cleanup=cleanup=='true'",
 	"deadline=float(deadline)",
 	"if cleanup:",
 	" import ctypes; ctypes.CDLL(None).prctl(36,1,0,0,0)",
-	...parseRunuserLogin,
 	"def finish(code,trunc):",
 	" with open(path+'/done.tmp','w') as f: f.write('{\"exitCode\":%d,\"truncated\":%s}'%(code,'true' if trunc else 'false'))",
 	" os.rename(path+'/done.tmp',path+'/done')",
 	"if not os.path.isdir(cwd):",
 	` with open(path+'/output','wb') as f: f.write(('No such directory: '+cwd).encode()[:${execOutputMaxBytes}])`,
 	" finish(127,False); sys.exit(0)",
-	...userOfScript,
+	"user_pw=None",
+	"if user_name and os.geteuid()==0:",
+	" try: user_pw=pwd.getpwnam(user_name)",
+	" except KeyError: user_pw=None",
 	"rfd,wfd=os.pipe()",
 	"pid=os.fork()",
 	"if pid==0:",
@@ -42,9 +44,9 @@ const worker = [
 	"   sh=user_pw.pw_shell or '/bin/sh'",
 	"   os.initgroups(user_pw.pw_name,user_pw.pw_gid)",
 	"   os.setgid(user_pw.pw_gid); os.setuid(user_pw.pw_uid)",
-	"   os.chdir(user_pw.pw_dir if os.path.isdir(user_pw.pw_dir) else cwd)",
+	"   os.chdir(cwd)",
 	"   env={'HOME':user_pw.pw_dir,'USER':user_pw.pw_name,'LOGNAME':user_pw.pw_name,'SHELL':sh,'TERM':os.environ.get('TERM') or 'linux','PATH':'/usr/local/bin:/usr/bin:/bin'}",
-	"   os.execve(sh,[sh,'-lc',user_script],env)",
+	"   os.execve(sh,[sh,'-lc',cmd],env)",
 	"  os.chdir(cwd)",
 	"  os.execv('/bin/sh',['/bin/sh','-lc',cmd])",
 	" except BaseException as e:",
@@ -183,15 +185,18 @@ export class GuestProcesses {
 		return this.installWorker();
 	}
 	async launch(
-		cmd: string,
+		cmd: GuestStep,
 		cwd: string,
 		cleanup = false,
 		deadlineSeconds = 0,
 	): Promise<string> {
+		const script = typeof cmd === "string" ? cmd : cmd.script;
+		const execCwd = typeof cmd === "string" ? cwd : cmd.cwd ?? cwd;
+		const user = typeof cmd === "string" ? "" : cmd.user ?? "";
 		const handle = randomUUID();
 		const path = `${commandsRoot}/${handle}`;
 		await this.installWorker();
-		const started = await directChecked(this.vm, ["/bin/sh", "-c", launcher, "launcher", path, workerPath, cmd, cwd, path, String(cleanup), String(deadlineSeconds)], 30000);
+		const started = await directChecked(this.vm, ["/bin/sh", "-c", launcher, "launcher", path, workerPath, script, execCwd, path, String(cleanup), String(deadlineSeconds), user], 30000);
 		const deadline = Date.now() + 5000;
 		let pid: Buffer | null;
 		const pollSchedule = [5, 5, 10, 10, 15, 25, 50];

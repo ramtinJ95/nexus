@@ -40,7 +40,7 @@ import { diskBytes } from "../../node-base/disk-bytes.ts";
 import { alive, readIdentity } from "../../pylon-vm/identity.ts";
 import { existsError, privateDirectory, readRecord } from "../../pylon-vm/storage.ts";
 import { bridgeRequestPath, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
-import { bootHooks, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
+import { bootHookSpecs, diskSetupSpecs, ownerBundleParts, resumeCommandSpecs, setupRemoved, templateSetupSpecs } from "../pylon-boot.ts";
 import { bundlePartsMissing } from "../owner-setup.ts";
 
 export interface PylonVmBackendOptions {
@@ -367,7 +367,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       secrets,
       ssh,
       files: [...live.overlay, ...unpacked ? [] : await ownerBundleParts(boot, store, first, `this node's artifact store ${options.artifacts}`)],
-      hooks: bootHooks(boot),
+      ...bootHookSpecs(boot),
       publicUrls: publicUrls(boot.pylonId, live.previews, options.previewHost),
       hostBridge: stateFiles(options.stateRoot).hostBridge,
       ...githubGuardOf(boot),
@@ -378,7 +378,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     return holding(requiredArtifacts(boot), async () => {
       const { source } = boot;
       if (source.kind === "resume") throw new JobFailure("artifact-missing", `checkpoint ${source.checkpoint} of ${boot.pylonId} is not on this node`);
-      const setup = diskSetup({ ...boot, source });
+      const setup = diskSetupSpecs({ ...boot, source });
       const disk = source.kind === "template" ? await templates.templateDisk(store, source.template, boot.image) : undefined;
       const config: SandboxConfig = {
         version: 1,
@@ -387,7 +387,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         workspace: workspaceDir,
         setup: setup.commands,
         retrySetup: setup.retry,
-        resume: [...resumeCommands],
+        resume: [...resumeCommandSpecs],
         services: {},
       };
       const spec = await bootSpec(boot, live, true);
@@ -725,9 +725,9 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       const remote = sshRemoteOf(repo.url);
       const github = templateGithub(template, inputs, options.secrets);
       await holding([key.image], async () => templates.buildTemplate(stateRoot, sandbox, store, {
-        config: { version: 1, diskGiB: resources.diskGiB, image: assetsOf(key.image), workspace: workspaceDir, setup: templateSetup(inputs), retrySetup: false, resume: [], services: {} },
+        config: { version: 1, diskGiB: resources.diskGiB, image: assetsOf(key.image), workspace: workspaceDir, setup: templateSetupSpecs(inputs), retrySetup: false, resume: [], services: {} },
         // No overlay during setup, and no secret but a shared install's GH_TOKEN, whose value the host swaps in, so a template holds neither. No pylon owns the build, so nexus.pylon is blocked like any unlisted host.
-        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], hooks: [], publicUrls: {}, hostBridge: null, ...github },
+        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null, ...github },
         manifest: { id: template, key, commit: repo.commit },
       }, signal));
       // So the first start from the template claims a booted standby, as later ones do, instead of booting cold. A template

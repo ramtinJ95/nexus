@@ -31,7 +31,7 @@ import { existsError } from "./storage.ts";
 import { instanceFiles } from "./instance-layout.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { checkoutDir, nexusKvm, servicesFile as contractServicesFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
-import { hookFailsBoot, secretsProfile } from "../guest-contract.ts";
+import { hookFailsBoot, secretsProfile, type GuestStep } from "../guest-contract.ts";
 
 /**
  * Logs a resume's output and then one `resume:` line with its outcome, however long it runs. A failed resume
@@ -108,32 +108,42 @@ async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () =>
 }
 
 /**
- * Each boot hook from `from` up to `to` in order, as root from /. One that exits hookFailsBoot fails the boot with its
+ * Each boot hook in `hooks` in order, from / (or its own cwd). One that exits hookFailsBoot fails the boot with its
  * last line. Any other non-zero exit is logged and does not.
  */
-export async function runHooks(processes: GuestProcesses, hooks: readonly string[], limitMs = hookSeconds * 1000 + commandEndGraceMs, from = 0, to = hooks.length): Promise<void> {
-	for (let i = from; i < to; i++) {
+export async function runHooks(processes: GuestProcesses, hooks: readonly GuestStep[], limitMs = hookSeconds * 1000 + commandEndGraceMs, offset = 0, total = offset + hooks.length): Promise<void> {
+	for (let i = 0; i < hooks.length; i++) {
 		const hook = hooks[i]!;
-		const { exitCode, lastLine } = await runToEnd(processes, () => processes.launch(hook, "/", true, hookSeconds), limitMs, `Boot hook ${i + 1} of ${hooks.length}`);
-		if (exitCode === hookFailsBoot) throw new Error(lastLine || `Boot hook ${i + 1} of ${hooks.length} failed the boot`);
+		const number = offset + i + 1;
+		const { exitCode, lastLine } = await runToEnd(processes, () => processes.launch(hook, "/", true, hookSeconds), limitMs, `Boot hook ${number} of ${total}`);
+		if (exitCode === hookFailsBoot) throw new Error(lastLine || `Boot hook ${number} of ${total} failed the boot`);
 		if (exitCode !== 0) console.error(`Boot hook exited ${exitCode}`);
 	}
 }
 
 /**
- * The boot hooks, then `setup`. With `beside`, setup starts once every hook but the last has ended, and runs beside the
- * last. A hook that fails the boot rejects at once, without waiting for setup, whose follow the boot's stop ends.
+ * Runs `beforeSetupHooks`, then `besideSetupHooks` and `setup`. With `beside`, `setup` starts once `beforeSetupHooks`
+ * finishes and runs concurrently with `besideSetupHooks`. Otherwise every hook finishes before `setup` begins.
+ * A hook that fails the boot rejects at once, without waiting for `setup`, whose follow the boot's stop ends.
  */
-export async function hooksThenSetup(processes: GuestProcesses, hooks: readonly string[], setup: () => Promise<void>, beside: boolean, limitMs?: number): Promise<void> {
-	if (!beside || hooks.length === 0) {
-		await runHooks(processes, hooks, limitMs);
+export async function hooksThenSetup(
+	processes: GuestProcesses,
+	beforeSetupHooks: readonly GuestStep[],
+	besideSetupHooks: readonly GuestStep[],
+	setup: () => Promise<void>,
+	beside: boolean,
+	limitMs?: number,
+): Promise<void> {
+	const total = beforeSetupHooks.length + besideSetupHooks.length;
+	await runHooks(processes, beforeSetupHooks, limitMs, 0, total);
+	if (!beside || besideSetupHooks.length === 0) {
+		await runHooks(processes, besideSetupHooks, limitMs, beforeSetupHooks.length, total);
 		await setup();
 		return;
 	}
-	await runHooks(processes, hooks, limitMs, 0, hooks.length - 1);
 	const running = setup();
 	running.catch(() => {});
-	await runHooks(processes, hooks, limitMs, hooks.length - 1);
+	await runHooks(processes, besideSetupHooks, limitMs, beforeSetupHooks.length, total);
 	await running;
 }
 
@@ -581,16 +591,29 @@ export class SandboxRuntime {
 		const setup = done === null ? config.setup : [];
 		const runSetup = async () => {
 			if (!setup.length) return;
-			const { exitCode } = await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup");
+			const deadline = Date.now() + setupSeconds * 1000;
+			let exitCode: number | undefined = 0;
+			if (setup.every((step): step is string => typeof step === "string") && setup.length > 1) {
+				exitCode = (await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup")).exitCode;
+			} else {
+				for (const step of setup) {
+					const leftMs = deadline - Date.now();
+					if (leftMs <= 0) throw new Error(`Setup did not finish within ${(setupSeconds * 1000 + commandEndGraceMs) / 1000} s, so the boot failed. Its output so far is above`);
+					const leftSeconds = Math.max(1, Math.ceil(leftMs / 1000));
+					const stepResult = await runToEnd(processes, () => processes.launch(step, config.workspace, true, leftSeconds), leftMs + commandEndGraceMs, "Setup");
+					exitCode = stepResult.exitCode;
+					if (exitCode !== 0) break;
+				}
+			}
 			if (exitCode !== 0) {
 				this.failures.push({ kind: "setup", message: setupExited(exitCode) });
 				if (prepare) throw new Error(this.setupError);
 			}
 		};
 		// A setup safe to rerun is a template boot's checkout, which fetches over the host's git proxy and reads nothing
-		// the last boot hook writes: the owner's setup, the agents' logins, the git identity and the core's start
+		// besideSetupHooks write: the owner's setup, the agents' logins, the git identity and the core's start
 		// (src/backends/pylon-boot.ts). Any other setup may read what every hook wrote.
-		await hooksThenSetup(processes, this.spec.hooks, runSetup, setup.length > 0 && config.retrySetup);
+		await hooksThenSetup(processes, this.spec.beforeSetupHooks, this.spec.besideSetupHooks, runSetup, setup.length > 0 && config.retrySetup);
 		if (done === null && (this.setupError === undefined || !config.retrySetup)) await this.recordSetup(vm);
 		if (prepare) {
 			await this.stop(true);
@@ -600,11 +623,14 @@ export class SandboxRuntime {
 		// the whole setup, which leaves its processes running as resume would start them, so it skips resume. A repo
 		// without .nexus/resume has nothing to resume, so no guest command starts for it. It is read after the hooks and
 		// setup, either of which may make it, as a dotfiles install that a symlinked resume points into.
-		const hooks = resume ? config.resume : [];
-		if (hooks.length && !(await holdsResume(vm, config.workspace, this.stopping.signal))) {
+		const resumeSteps = resume ? config.resume : [];
+		if (resumeSteps.length && !(await holdsResume(vm, config.workspace, this.stopping.signal))) {
 			console.log("resume: none, as the repo has no .nexus/resume");
-		} else if (hooks.length) {
-			const pid = await this.processes!.launch(chained(hooks), config.workspace);
+		} else if (resumeSteps.length) {
+			const step: GuestStep = resumeSteps.length === 1
+				? resumeSteps[0]!
+				: chained(resumeSteps.map((s) => (typeof s === "string" ? s : s.script)));
+			const pid = await this.processes!.launch(step, config.workspace);
 			if (await reportResume(this.processes!, pid, 10000, console.log))
 				this.resumePid = pid;
 		}
@@ -785,7 +811,9 @@ export class SandboxRuntime {
 			case "exec":
 				return this.processes!.status(
 					await this.processes!.launch(
-						action.cmd,
+						action.user === undefined
+							? action.cmd
+							: { user: action.user, script: action.cmd, cwd: posix.resolve(this.record.config.workspace, action.cwd ?? ".") },
 						posix.resolve(this.record.config.workspace, action.cwd ?? "."),
 					),
 					action.timeoutMs,

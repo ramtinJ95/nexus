@@ -187,7 +187,7 @@ test("a person's pylon on a shared install boots with no SSH key and no SSH remo
   const gitSsh = { privateKeyFile: keyFile, knownHostsFile: keyFile };
   const ownedSsh = await bootSsh(bootOf("pylon-alice-https", { network: owned }), gitSsh);
   assert.equal(ownedSsh, null, "an owner's HTTPS boot carries no key and no remote");
-  const spec: BootSpec = { resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: owned.allowedHosts, secrets: {}, ssh: ownedSsh, files: [], hooks: [], publicUrls: {}, hostBridge: null };
+  const spec: BootSpec = { resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: owned.allowedHosts, secrets: {}, ssh: ownedSsh, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null };
   assert.equal(networkOptions(spec, "pylon-alice-https").ssh, undefined, "so Gondolin opens no SSH egress for it");
   const solo = await bootSsh(bootOf("pylon-solo-ssh", { repo: sshRepo }), gitSsh);
   assert.deepEqual(solo, { privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nthe node's one key\n", knownHostsFile: keyFile, remotes: [{ host: "github.com", port: 22, username: "git", repo: "acme/mono.git" }] }, "a solo install's boot keeps the node's key");

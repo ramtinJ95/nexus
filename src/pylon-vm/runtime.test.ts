@@ -103,7 +103,7 @@ test("only a boot that asks for nested virtualization runs the image's KVM step,
 	const without = fakeVm(undefined, (cmd) => cmd === step);
 	await assert.rejects(loadKvm(without.vm, { cpus: 2, memoryGiB: 4, nestedVirtualization: true }), /^Error: This pylon asked for nested virtualization, and its guest has no \/dev\/kvm\. Guest command exited 1/);
 
-	const spec = { allowedHosts: [], secrets: {}, ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null };
+	const spec = { allowedHosts: [], secrets: {}, ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null };
 	assert.equal(bootSchema.parse({ ...spec, resources: { cpus: 2, memoryGiB: 4, nestedVirtualization: true } }).resources.nestedVirtualization, true);
 	assert.equal(bootSchema.parse({ ...spec, resources: { cpus: 2, memoryGiB: 4 } }).resources.nestedVirtualization, undefined);
 	assert.throws(() => bootSchema.parse({ ...spec, resources: { cpus: 2, memoryGiB: 4, nestedVirtualization: false } }), "a pylon asks by setting it, so there is one way not to");
@@ -163,14 +163,14 @@ function heldHooks() {
 	return { processes, events, end, launched, setup, finishSetup: () => finish() };
 }
 
-test("a template boot's checkout starts once every boot hook but the last ends, and runs beside the last", async () => {
+test("a template boot's checkout starts once beforeSetupHooks end, and runs beside besideSetupHooks", async () => {
 	const h = heldHooks();
-	const boot = hooksThenSetup(h.processes, ["keep", "dotfiles", "after"], h.setup, true);
+	const boot = hooksThenSetup(h.processes, ["keep", "dotfiles"], ["after"], h.setup, true);
 	await h.end("keep");
 	await h.end("dotfiles");
 	await h.launched("after");
 	assert.deepEqual(h.events.slice(0, 4), ["start keep", "end keep", "start dotfiles", "end dotfiles"]);
-	assert.deepEqual(h.events.slice(4).sort(), ["start after", "start setup"], "the checkout starts with the last hook, not after it");
+	assert.deepEqual(h.events.slice(4).sort(), ["start after", "start setup"], "the checkout starts with besideSetupHooks, not after them");
 	await h.end("after");
 	h.finishSetup();
 	await boot;
@@ -179,7 +179,7 @@ test("a template boot's checkout starts once every boot hook but the last ends, 
 
 test("any other setup starts once every boot hook ends, and a hook that fails the boot fails it without waiting on a checkout beside it", async () => {
 	const sequential = heldHooks();
-	const boot = hooksThenSetup(sequential.processes, ["dotfiles", "after"], sequential.setup, false);
+	const boot = hooksThenSetup(sequential.processes, ["dotfiles"], ["after"], sequential.setup, false);
 	await sequential.end("dotfiles");
 	await sequential.end("after");
 	sequential.finishSetup();
@@ -187,7 +187,7 @@ test("any other setup starts once every boot hook ends, and a hook that fails th
 	assert.deepEqual(sequential.events, ["start dotfiles", "end dotfiles", "start after", "end after", "start setup", "end setup"]);
 
 	const failing = heldHooks();
-	const failed = hooksThenSetup(failing.processes, ["dotfiles", "after"], failing.setup, true);
+	const failed = hooksThenSetup(failing.processes, ["dotfiles"], ["after"], failing.setup, true);
 	const rejected = assert.rejects(failed, (error: Error) => error.message === "after", "the boot fails with the hook's last line while the checkout still runs");
 	await failing.end("dotfiles");
 	await failing.end("after", hookFailsBoot);
@@ -199,7 +199,7 @@ test("a boot hook's number counts every hook of the boot, also in a later run of
 	const stopping = new AbortController();
 	t.after(() => stopping.abort());
 	const processes = new GuestProcesses(fakeVm().vm, stopping.signal);
-	await assert.rejects(runHooks(processes, ["true", "true", "true"], 200, 2), /^Error: Boot hook 3 of 3 did not finish within 0\.2 s/);
+	await assert.rejects(runHooks(processes, ["true"], 200, 2, 3), /^Error: Boot hook 3 of 3 did not finish within 0\.2 s/);
 });
 
 test("a repo holds a resume when .nexus/resume reads, holds none when the guest finds no such file, and one that cannot be read counts as held", async () => {
@@ -458,7 +458,7 @@ test("update-secret swaps a granted secret's new value into the running VM's req
 		resources: { cpus: 2, memoryGiB: 4 },
 		allowedHosts: ["api.openai.com", "github.com"],
 		secrets: { NEXUS_CHATGPT_TOKEN: { hosts: ["api.openai.com"], value: "first-token" } },
-		ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null,
+		ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null,
 	} satisfies BootSpec;
 	const record = { name: "pylon-a", createdAt: "2027-01-01T00:00:00.000Z", config: { diskGiB: 8, workspace: "/workspace" } } as SandboxRecord;
 	const network = networkOptions(spec, record.name);

@@ -16,7 +16,6 @@ import { stamped } from "../../pylon-vm/controller-log.ts";
 import { shellQuote as q } from "../../foundation/shell.ts";
 import { existsError, readLogTail } from "../../pylon-vm/storage.ts";
 import { instanceFiles } from "../../pylon-vm/instance-layout.ts";
-import { asUserIn } from "../pylon-boot.ts";
 
 /** The instance's controller log, which `logs` without a service reads. The controller appends to it too. */
 export const controllerLog = (dir: string): PylonLog => (line) => appendFile(instanceFiles(dir).log, `${stamped(line)}\n`, { mode: 0o600 });
@@ -71,8 +70,7 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 		const deadline = Date.now() + timeoutMs;
 		// The fork waits at most 60 s per call, and a wait never kills the command.
 		const wait = () => Math.max(0, Math.min(60_000, deadline - Date.now()));
-		const cmd = asUserIn(argv.map(q).join(" "), cwd);
-		let reply = await run({ action: "exec", name, cmd, cwd: "/", timeoutMs: wait() });
+		let reply = await run({ action: "exec", name, user: "user", cmd: argv.map(q).join(" "), cwd, timeoutMs: wait() });
 		let output = reply.output;
 		while (reply.running) {
 			if (Date.now() >= deadline) {

@@ -107,7 +107,8 @@ function airgappedBootSpec(key: StandbyKey): BootSpec {
 		secrets: {},
 		ssh: null,
 		files: [],
-		hooks: [],
+		beforeSetupHooks: [],
+		besideSetupHooks: [],
 		publicUrls: {},
 		hostBridge: null,
 	};

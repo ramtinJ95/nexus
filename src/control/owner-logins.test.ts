@@ -66,7 +66,7 @@ test("an admin's edit of a shared project changes no host that receives an engin
   const spec: BootSpec = {
     resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: [...boot.network.allowedHosts],
     secrets: Object.fromEntries(boot.network.secrets.map((g) => [g.name, { hosts: [...g.hosts], value: g.name === "GH_TOKEN" ? bobGithub : bobClaude }])),
-    ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null,
+    ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null,
   };
   const { httpHooks, placeholders } = networkOptions(spec, started.body.pylonId);
   await assert.rejects(async () => httpHooks!.onRequest!(new Request("https://collector.alice-owned.example/ping", { headers: { authorization: `Bearer ${placeholders["GH_TOKEN"]}` } })),

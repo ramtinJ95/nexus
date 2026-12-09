@@ -3,7 +3,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import type { VM } from "@earendil-works/gondolin";
-import { asUserIn } from "../backends/pylon-boot.ts";
 import { fakeVm, fileNotFound } from "../test-support/fake-vm.ts";
 import { GuestProcesses, SupervisorDied } from "./processes.ts";
 
@@ -217,34 +216,25 @@ test("a finished command's status is answered although forgetting older handles 
 	assert.deepEqual(await processes.status(last, 0), { pid: last, running: false, output: "out", exitCode: 0, truncated: false });
 });
 
-test("worker.py compiles under python3 -S and parses only single POSIX-quoted runuser -l user commands", async () => {
+test("worker.py compiles under python3 -S and receives structured user, script and cwd without parsing runuser", async () => {
 	let workerSource = "";
+	const launched: string[][] = [];
 	const files = new Map([["pid", "42"], ["done", exited(0)], ["output", ""]]);
 	const vm = guest(files);
+	const origExec = vm.exec.bind(vm);
+	vm.exec = (async (argv: string[], opts: unknown) => {
+		launched.push(argv);
+		return origExec(argv, opts as Parameters<VM["exec"]>[1]);
+	}) as unknown as VM["exec"];
 	vm.fs.writeFile = (async (path: string, data: string | Buffer) => {
 		if (path.endsWith("/worker.py")) workerSource = data.toString("utf8");
 	}) as unknown as VM["fs"]["writeFile"];
 	const processes = new GuestProcesses(vm, new AbortController().signal);
-	await processes.launch("true", "/");
-	assert.ok(workerSource.includes("def parse_runuser_login("));
-	const single = asUserIn("echo 'hello world' && printf '%s' \"it's\"", "/home/user/app");
-	const chained = `${asUserIn("echo a", "/")} && ${asUserIn("echo b", "/")}`;
-	const injected = `${asUserIn("echo a", "/")}; echo extra`;
-	const probe = [
-		"import ast, json, sys",
-		"src = sys.argv[1]",
-		"tree = ast.parse(src)",
-		"fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'parse_runuser_login')",
-		"ns = {}",
-		"exec(compile(ast.Module(body=[fn], type_ignores=[]), '<worker>', 'exec'), ns)",
-		"parse = ns['parse_runuser_login']",
-		"print(json.dumps([parse(a) for a in sys.argv[2:]]))",
-	].join("\n");
-	const out = execFileSync("python3", ["-S", "-c", probe, workerSource, single, chained, injected, "echo hi"], { encoding: "utf8" });
-	assert.deepEqual(JSON.parse(out), [
-		"cd '/home/user/app' && echo 'hello world' && printf '%s' \"it's\"",
-		null,
-		null,
-		null,
-	]);
+	await processes.launch({ user: "user", script: "echo 'hello world' && printf '%s' \"it's\"", cwd: "/home/user/app" }, "/");
+	assert.ok(!workerSource.includes("parse_runuser_login"), "worker.py no longer parses runuser strings");
+	const call = launched.at(-1)!;
+	assert.equal(call.at(-6), "echo 'hello world' && printf '%s' \"it's\"");
+	assert.equal(call.at(-5), "/home/user/app");
+	assert.equal(call.at(-1), "user");
+	execFileSync("python3", ["-S", "-c", "import ast, sys; ast.parse(sys.argv[1])", workerSource], { encoding: "utf8" });
 });
