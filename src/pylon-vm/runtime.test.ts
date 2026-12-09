@@ -583,5 +583,5 @@ test("direct-exec runs as user via timeout+setpriv with bounded 64 KiB output an
 	assert.equal(big.output.length, 65536);
 
 	mode = "timeout";
-	await assert.rejects(directAsUser(vm, ["sleep", "10"], 1000), /timed out after 1000 ms/);
+	assert.deepEqual(await directAsUser(vm, ["sleep", "10"], 1000), { exitCode: null, output: "", truncated: false });
 });

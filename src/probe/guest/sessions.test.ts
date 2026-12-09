@@ -1302,7 +1302,7 @@ test("prompted Claude launch and short Core calls use directExec when available,
     },
     async directExec(argv, options) {
       direct.push([...argv]);
-      if (failTimeout) throw new Error(`command timed out after ${options.timeoutMs} ms`);
+      if (failTimeout) return { exitCode: null, output: "", truncated: false };
       return base.exec(argv, { cwd: "/home/user", timeoutMs: options.timeoutMs });
     },
   };

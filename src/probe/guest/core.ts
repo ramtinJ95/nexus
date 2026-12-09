@@ -133,10 +133,7 @@ export async function core<M extends CoreMethod>(guest: Guest, method: M, params
   const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
   const argv = ["sh", "-c", coreCall, "core", request, slimReply];
   const { exitCode, output, truncated } = guest.directExec !== undefined && timeoutMs <= 60_000
-    ? await guest.directExec(argv, { timeoutMs }).catch((err: unknown) => {
-      if (err instanceof Error && /timed out after \d+ ms/.test(err.message)) return { exitCode: null, output: "", truncated: false };
-      throw err;
-    })
+    ? await guest.directExec(argv, { timeoutMs })
     : await guest.exec(argv, { cwd: home, timeoutMs });
   if (exitCode === null) throw new Error(`${method} did not finish within ${timeoutMs} ms`);
   if (exitCode === noCoreExit) throw new CoreError("no_core", `${method}: no Herdr Core runs`);

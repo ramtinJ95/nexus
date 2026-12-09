@@ -341,7 +341,7 @@ export const actions = {
 	shell: { reply: z.looseObject({ access: z.strictObject({ user: z.string(), port: z.number().int(), identityFile: z.string() }) }), beside: false },
 	destroy: { reply: ignored, beside: false },
 	exec: { reply: execReply, beside: true },
-	"direct-exec": { reply: z.object({ exitCode: z.number().int(), output: z.string(), truncated: z.boolean() }), beside: true },
+	"direct-exec": { reply: z.object({ exitCode: z.number().int().nullable(), output: z.string(), truncated: z.boolean() }), beside: true },
 	"exec-status": { reply: execReply, beside: true },
 	"exec-kill": { reply: ignored, beside: true },
 	"write-files": { reply: ignored, beside: true },

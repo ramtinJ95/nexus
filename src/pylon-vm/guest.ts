@@ -213,7 +213,7 @@ export async function directAsUser(
 	vm: VM,
 	argv: readonly string[],
 	timeoutMs = 3000,
-): Promise<{ exitCode: number; output: string; truncated: boolean }> {
+): Promise<{ exitCode: number | null; output: string; truncated: boolean }> {
 	const out = boundedOutput();
 	const secs = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
 	const wrapped = ["timeout", "-k", "1", secs, "setpriv", "--reuid=user", "--regid=user", "--init-groups", "--", ...argv];
@@ -225,10 +225,7 @@ export async function directAsUser(
 			stderr: out.sink(),
 		}),
 	);
-	if (result.exitCode === 124) {
-		throw new Error(`Guest command timed out after ${timeoutMs} ms`);
-	}
-	return { exitCode: result.exitCode, output: out.text(), truncated: out.truncated() };
+	return { exitCode: result.exitCode === 124 ? null : result.exitCode, output: out.text(), truncated: out.truncated() };
 }
 export async function execute(
 	vm: VM,
