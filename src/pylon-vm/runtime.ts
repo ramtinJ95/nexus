@@ -876,18 +876,8 @@ export class SandboxRuntime {
 					action: _action,
 					name: _name,
 					service,
-					title,
-					description,
 					...definition
 				} = action;
-				if (definition.preview && (title || description))
-					definition.preview = {
-						...(typeof definition.preview === "boolean"
-							? { url: "/" }
-							: definition.preview),
-						...(title ? { title } : {}),
-						...(description ? { description } : {}),
-					};
 				return this.persisting(this.managed!.adHoc(service, definition));
 			}
 			case "preview":
