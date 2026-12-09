@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { actions } from "./contract.ts";
+import { actions } from "../actions.ts";
 
 const none = () => null;
 const node = () => ({ append() {}, addEventListener() {}, setAttribute() {}, classList: { add() {}, remove() {} }, dataset: {}, style: {} });

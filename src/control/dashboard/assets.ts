@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import type { Metafile } from "esbuild";
-import { keptEncodings, type Encode } from "../api/encoding.ts";
+import { keptEncodings, type Encode } from "../../foundation/http-encoding.ts";
 
 /** Where src/control/dashboard/build.ts bundles the client, with the build's metafile as `metafile.json`. */
 export const bundle = new URL("../../../dist/dashboard/", import.meta.url);

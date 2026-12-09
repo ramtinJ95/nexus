@@ -17,7 +17,7 @@ import type { PylonAccess } from "./pylon-access.ts";
 import type { EventStreams } from "./sse.ts";
 import type { ThreadViews } from "./thread-view.ts";
 import type { ApiRoute, EventStream, FileBytes, RawQueryOf, ReplyOf } from "../../contract/route.ts";
-import type { Encode } from "./encoding.ts";
+import type { Encode } from "../../foundation/http-encoding.ts";
 import { matchedParams, pathPattern, type ParamsOf } from "../../util/route-path.ts";
 
 /** A file is served as its bytes, a page as its text under its own headers, everything else as JSON. */

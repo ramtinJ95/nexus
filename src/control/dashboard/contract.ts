@@ -7,14 +7,6 @@ import type { ActualState, ThreadStatus } from "../../contract/threads.ts";
 import type { Attention } from "../attention.ts";
 import type { EventKind } from "../../contract/streams.ts";
 
-/** The `data-action` of each button, which actions.js runs. */
-export const actions = [
-  "archive", "unarchive", "start-queued", "delete", "abort", "retry", "retry-pylon", "link-port", "unpublish",
-  "cancel-review", "land", "review-again", "approve-item", "cancel-item", "auto-review", "answer",
-  "open-session", "close-session", "show-session",
-] as const;
-export type Action = (typeof actions)[number];
-
 /**
  * What a thread page's `#facts` says, which changes-tree.js reads to decide when to read the checkout's changes. `open`
  * is false for an archived or deleted thread, whose pylon stays paused. `wakes` is whether the viewer's reads wake a

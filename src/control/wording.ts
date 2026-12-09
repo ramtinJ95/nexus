@@ -6,7 +6,7 @@
 import type { ServerDetail, ThreadNeed } from "./wire.ts";
 import { ownerLeftText } from "./people.ts";
 import type { BootHold } from "../contract/attention.ts";
-import type { Action } from "./dashboard/contract.ts";
+import type { Action } from "./actions.ts";
 import { usageLimitText, type Thread, type ThreadDetail, type ThreadSaid } from "../contract/threads.ts";
 import { diskHoldMs, keptPastHold } from "./reconcile.ts";
 import { maxNudges } from "./nudge.ts";

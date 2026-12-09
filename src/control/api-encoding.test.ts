@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { assetUrl, entry } from "./dashboard/assets.ts";
-import { negotiate } from "./api/encoding.ts";
+import { negotiate } from "../foundation/http-encoding.ts";
 import { testApi, withThread } from "../test-support/api-kit.ts";
 
 const decoders: Record<string, (body: Buffer) => Buffer> = { br: brotliDecompressSync, gzip: gunzipSync };

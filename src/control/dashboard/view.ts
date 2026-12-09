@@ -10,7 +10,8 @@ import { limitText } from "../wording.ts";
 import { utc } from "../../contract/usage.ts";
 import { agoText, clock } from "./elapsed.ts";
 import { storageKeys } from "./contract.ts";
-import { grow, type Action } from "./contract.ts";
+import { grow } from "./contract.ts";
+import type { Action } from "../actions.ts";
 
 interface Page { status: number; headers: Record<string, string>; body: string }
 

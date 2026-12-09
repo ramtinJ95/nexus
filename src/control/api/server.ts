@@ -90,7 +90,7 @@ import type { Features } from "../features.ts";
 import type { Log } from "../log-once.ts";
 import { attachScript } from "../../guest-contract.ts";
 import { asset, entry } from "../dashboard/assets.ts";
-import { writeBody } from "./encoding.ts";
+import { writeBody } from "../../foundation/http-encoding.ts";
 
 export interface ApiOptions {
   /** The same common layer the thread starter uses, for read-only placement previews. */
