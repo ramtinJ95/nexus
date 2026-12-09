@@ -16,7 +16,8 @@
  * at each read until the hook reports none, once it reported some. The working reads alone do not ask otherwise.
  */
 import { claudeHook, maxAsksBytes, sessionKinds } from "../../images/pylon/nexus-contract.ts";
-import { readTranscript, transcriptDeadlineMs, transcriptStart, type WorkerConversation, type WorkerEntry, type TranscriptRead } from "./claude-transcript.ts";
+import { readTranscript, transcriptDeadlineMs, transcriptStart, type TranscriptRead } from "./claude-transcript.ts";
+import type { WorkerConversation, WorkerEntry } from "../contract/worker-entry.ts";
 import { readWorkerLog } from "./worker-log.ts";
 import { workerDriver } from "./claude-launch.ts";
 import { pipeOutput, type OpenPipe } from "../pipe.ts";
@@ -25,7 +26,8 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { githubRepo } from "./github.ts";
 import { runningProbe } from "./locator.ts";
 import { logOnce, type Log, type LogOnce } from "./log-once.ts";
-import { reportedAsks, type WaitingAsk } from "./questions.ts";
+import { reportedAsks } from "./questions.ts";
+import type { WaitingAsk } from "../contract/reviews.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
 import type { Watch } from "./conversation-view.ts";

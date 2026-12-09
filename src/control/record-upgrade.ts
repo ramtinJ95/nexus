@@ -7,9 +7,11 @@
 import { senders } from "./agent-protocol.ts";
 import { noAttempts, type Attempts, type FailedAttempt } from "./reconcile.ts";
 import type { JobEnvelope } from "../protocol/jobs.ts";
-import { personOnly, type HoldCode } from "./holds.ts";
+import { personOnly } from "./holds.ts";
+import type { HoldCode } from "../contract/reserved.ts";
 import { reservedCases, reservedNames } from "../contract/reserved.ts";
-import { blocks, findingSchema, secondReads, type Change, type Review, type Verdict } from "./review-model.ts";
+import { blocks, findingSchema, secondReads } from "./review-model.ts";
+import type { Change, Review, Verdict } from "../contract/reviews.ts";
 import { maxRounds } from "../contract/reviews-parse.ts";
 
 /** What a waiver saved before Nexus recorded the change it waives reads as, so it holds at its own head alone. */

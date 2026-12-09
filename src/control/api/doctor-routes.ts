@@ -1,5 +1,6 @@
 import { feature, type Features } from "../features.ts";
-import { healthView, type DoctorReport } from "../doctor-model.ts";
+import { healthView } from "../doctor-model.ts";
+import type { DoctorReport } from "../../contract/reports.ts";
 import { noContent, ok, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";
 import { anyAllowed } from "./access.ts";
 import { doctorRoutes as routes } from "../../contract/reports.ts";

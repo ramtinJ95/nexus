@@ -5,7 +5,7 @@ import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { HealthSample } from "./node-metrics.ts";
 import type { NodeRecord } from "./node-store.ts";
 import type { StoredPylon, Thread } from "./thread-store.ts";
-import type { Room } from "./placement-model.ts";
+import type { Room } from "../contract/threads.ts";
 import { runningPylon, testCapacity, testObservation } from "../test-support/kit.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import { elsewhere, freeHeldRoom, placeAuto, placeNear, placementReport, wakeShort, weighNodes } from "./placement.ts";

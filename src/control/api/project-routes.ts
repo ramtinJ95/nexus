@@ -1,7 +1,8 @@
 import { requestIds, type ProjectId } from "../../foundation/ids.ts";
 import type { Features } from "../features.ts";
 import { HttpError } from "../http-error.ts";
-import { ownerGrantNote, type AutoReviewMode, type Project } from "../project.ts";
+import { ownerGrantNote } from "../project.ts";
+import type { AutoReviewMode, Project } from "../../contract/projects.ts";
 import { editedRules } from "../standing-rules.ts";
 import { ok, created, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";
 import { adminPolicy, anyAllowed } from "./access.ts";

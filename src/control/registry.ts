@@ -30,7 +30,7 @@ import { owedReviews } from "./owed-review.ts";
 import { roleOf } from "./agent-protocol.ts";
 import type { Need } from "./attention.ts";
 import type { ProjectId, ThreadId } from "../foundation/ids.ts";
-import type { Project } from "./project.ts";
+import type { Project } from "../contract/projects.ts";
 import type { RolesLayer } from "../protocol/roles.ts";
 
 export type Registry = ReturnType<typeof openRegistry>;

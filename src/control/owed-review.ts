@@ -8,10 +8,11 @@ import { harnesses } from "../protocol/harnesses.ts";
 import { defaultClaudeModel } from "../protocol/models.ts";
 import { layered, resolveRoles, soloRoles, type RolesLayer } from "../protocol/roles.ts";
 import type { SecretGrant } from "../protocol/secret-grants.ts";
-import type { AutoReview } from "./project.ts";
-import { wasRead, type WatchedPr } from "./pr-watch-store.ts";
-import type { ThreadStatus } from "./reconcile.ts";
-import { settled, waitsOnPerson, type Review } from "./review-model.ts";
+import type { AutoReview } from "../contract/projects.ts";
+import { wasRead } from "./pr-watch-store.ts";
+import type { ThreadStatus, WatchedPr } from "../contract/threads.ts";
+import { settled, waitsOnPerson } from "./review-model.ts";
+import type { Review } from "../contract/reviews.ts";
 
 // A Claude worker logs in from a granted token. Interactive /login needs a person, so it cannot serve a reviewer.
 export const grantsClaude = (secrets: readonly SecretGrant[]) =>

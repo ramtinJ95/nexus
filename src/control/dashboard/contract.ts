@@ -3,9 +3,9 @@
  * the typecheck, the client's build or the dashboard's tests. The client bundles this file, so it imports only
  * types.
  */
-import type { ActualState, ThreadStatus } from "../reconcile.ts";
+import type { ActualState, ThreadStatus } from "../../contract/threads.ts";
 import type { Attention } from "../attention.ts";
-import type { EventKind } from "../events.ts";
+import type { EventKind } from "../../contract/streams.ts";
 
 /** The `data-action` of each button, which actions.js runs. */
 export const actions = [

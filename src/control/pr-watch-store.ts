@@ -1,17 +1,9 @@
 /** A save tells the event log what changed, in its transaction. */
 import type { Db, Holding } from "./db.ts";
-import type { EventKind } from "./events.ts";
+import type { EventKind } from "../contract/streams.ts";
 import type { ThreadId } from "../foundation/ids.ts";
-import type { Output } from "./thread-store.ts";
-import type { PullRequest } from "./github.ts";
+import type { Output, WatchedPr } from "../contract/threads.ts";
 
-/** A PR as the PR watch last read it. `url` is empty until its first read. */
-export interface WatchedPr extends PullRequest {
-  /** The head commit at that read, which the review loop compares with the head it reviewed. */
-  head?: string;
-  /** The opening of the PR's description at that read, for the dashboard's card of a held review. */
-  summary?: string;
-}
 /** Whether the watch read the linked PR at least once. A link it has not read yet has an empty `url`. */
 export const wasRead = (pr: Pick<WatchedPr, "url">) => pr.url !== "";
 interface PrLink {

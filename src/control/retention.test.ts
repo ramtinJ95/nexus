@@ -12,8 +12,7 @@ import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { requestIds, type ItemId, type JobId, type NodeName, type ProjectId, type ThreadId } from "../foundation/ids.ts";
 import { itemView } from "./pipeline.ts";
 import type { Judgment } from "./judgment-store.ts";
-import type { Thread } from "./thread-store.ts";
-import type { ThreadDetail } from "./wire.ts";
+import type { Thread, ThreadDetail } from "../contract/threads.ts";
 
 const dir = await tempDir("nexus-retention-");
 const tempDb = () => join(dir, `${randomUUID()}.db`);

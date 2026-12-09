@@ -16,14 +16,12 @@
  * human's visit, so they are read when asked for rather than with every poll.
  */
 import type { ItemId, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
-import type { ThreadDetail, ThreadRow } from "../wire.ts";
-import type { Thread } from "../thread-store.ts";
-import type { AgentView, QueuedThread } from "../../contract/threads.ts";
+import type { AgentView, QueuedThread, Thread, ThreadDetail, ThreadRow } from "../../contract/threads.ts";
 import { queuedView } from "../queue.ts";
 import { offeredBreakdowns, periods, periodStart, type Period } from "../usage.ts";
 import type { NodeHealth } from "../../protocol/client.ts";
 import type { Features } from "../features.ts";
-import type { Review } from "../review-model.ts";
+import type { Review } from "../../contract/reviews.ts";
 import { ok } from "../dashboard/view.ts";
 import type { ClusterView, Context, FoldView, Latest, NodeReading, Peek, ThreadView } from "../dashboard/context.ts";
 import { withBuiltIns, workerNames, type HarnessId } from "../../protocol/harnesses.ts";
@@ -45,7 +43,7 @@ import { threadRole } from "../work-model.ts";
 import { readOnce } from "../read-once.ts";
 import { landsOnItsOwn } from "../project.ts";
 import { healthPage } from "../dashboard/health-page.ts";
-import type { DoctorReport } from "../doctor-model.ts";
+import type { DoctorReport } from "../../contract/reports.ts";
 import { threadPage, queuedPage } from "../dashboard/thread-page.ts";
 import { liveStreams, type ItemsOf } from "../dashboard/live-frames.ts";
 import type { SetupStore } from "../setups.ts";

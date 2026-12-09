@@ -1,8 +1,8 @@
 /** Renders a conversation's runs and blocks, the state bar, the composer and a Claude worker's questions. */
 import type { LiveState } from "@earendil-works/pi-durable";
-import type { ThreadDetail } from "../wire.ts";
-import type { Thread, ThreadAgent } from "../thread-store.ts";
-import type { WorkerConversation } from "../claude-transcript.ts";
+import type { Thread, ThreadDetail } from "../../contract/threads.ts";
+import type { ThreadAgent } from "../thread-store.ts";
+import type { WorkerConversation } from "../../contract/worker-entry.ts";
 import type { AgentView } from "../../contract/threads.ts";
 import { isOpen } from "../questions.ts";
 import { dialogWaits, freshVm, limitText, parkedText } from "../wording.ts";

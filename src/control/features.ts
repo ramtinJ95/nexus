@@ -3,7 +3,7 @@
  * a route that needs one refuses with its sentence in not-configured.ts while it is null.
  */
 import type { CleanupPass } from "./cleanup.ts";
-import type { DoctorReport } from "./doctor-model.ts";
+import type { DoctorReport } from "../contract/reports.ts";
 import { HttpError } from "./http-error.ts";
 import type { ImageRollout } from "./image-rollout.ts";
 import type { Pipeline } from "./pipeline.ts";

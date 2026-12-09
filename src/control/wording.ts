@@ -3,17 +3,17 @@
  * so a state reads one way wherever it shows. A sentence that names a limit or a period reads it from the constant
  * that enforces it.
  */
-import type { ServerDetail, ThreadDetail, ThreadNeed, ThreadSaid } from "./wire.ts";
+import type { ServerDetail, ThreadNeed } from "./wire.ts";
 import { ownerLeftText } from "./people.ts";
-import type { Thread } from "./thread-store.ts";
-import type { BootHold } from "./attention.ts";
+import type { BootHold } from "../contract/attention.ts";
 import type { Action } from "./dashboard/contract.ts";
-import { usageLimitText } from "../contract/threads.ts";
+import { usageLimitText, type Thread, type ThreadDetail, type ThreadSaid } from "../contract/threads.ts";
 import { diskHoldMs, keptPastHold } from "./reconcile.ts";
 import { maxNudges } from "./nudge.ts";
 import { commentCap, reviewedPr } from "./pr-watch-model.ts";
 import { changesKeptMs, checkEveryMs, settleMs } from "./doctor-run.ts";
-import { blocks, cannotLand, ended, gateRun, humanLabel, prRounds, reviewerApproved, type Behind, type ModelFailure, type Review, type Verdict } from "./review-model.ts";
+import { blocks, cannotLand, ended, gateRun, humanLabel, prRounds, reviewerApproved } from "./review-model.ts";
+import type { Behind, ModelFailure, Review, Verdict } from "../contract/reviews.ts";
 
 const spelled = (n: number) => ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][n] ?? String(n);
 const counted = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;

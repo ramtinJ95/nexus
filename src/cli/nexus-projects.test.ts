@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PipelineItem } from "../control/pipeline.ts";
+import type { PipelineItem } from "../contract/projects.ts";
 import type { Thread } from "../control/thread-store.ts";
 import type { Project } from "../contract/projects.ts";
 import { defaultProjectResources } from "../contract/projects-parse.ts";

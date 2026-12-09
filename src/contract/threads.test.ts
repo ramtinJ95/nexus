@@ -5,7 +5,7 @@ import { matchedParams, pathPattern } from "../util/route-path.ts";
 import { threadRoutes } from "./threads.ts";
 import { noContent, ok, on } from "../control/api/kit.ts";
 import { anyAllowed } from "../control/api/access.ts";
-import type { ShownThread, ThreadDetail } from "../control/wire.ts";
+import type { ShownThread, ThreadDetail } from "./threads.ts";
 import { startSchema } from "./threads-parse.ts";
 import { itemSchema } from "./projects-parse.ts";
 

@@ -2,15 +2,14 @@
 import { operator } from "./people.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ThreadDetail, ThreadRow } from "./wire.ts";
-import type { Question } from "./questions.ts";
-import type { PipelineItem } from "./pipeline.ts";
+import type { ThreadDetail, ThreadRow } from "../contract/threads.ts";
+import type { ProposalQuestion, Question } from "../contract/reviews.ts";
+import type { PipelineItem } from "../contract/projects.ts";
 import { planningPrefix } from "./agent-protocol.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Thread } from "./thread-store.ts";
 import type { ImageId, PylonId, TailnetNodeId } from "../foundation/ids.ts";
 import { node, laptop, phone, project, image, testApi, withImage, deployment, withQueue, seedApi } from "../test-support/api-kit.ts";
-import type { ProposalQuestion } from "./questions.ts";
 
 test("an item is added to a project the pipeline runs for, becomes a queued thread behind the items it is after, and only a person adds, approves or cancels one", async (t) => {
   const s = await testApi(t, { pipeline: true, deployment });

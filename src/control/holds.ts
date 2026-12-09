@@ -2,26 +2,12 @@
  * The merge policy's hold vocabulary: the hold codes, and each code's row: its rule, the name a waiver of it goes by,
  * and what the loop does about it alone. src/contract/reserved.ts holds the reserved cases.
  */
-import { reservedNames, type ReservedCase } from "../contract/reserved.ts";
+import { reservedNames, type Hold, type HoldCode, type HoldRule, type ReservedCase } from "../contract/reserved.ts";
 
 export const personOnly = "Always needs the person: ";
 
-/**
- * What a hold is, which decides its rule, and its text, which only the person reads. A reserved case the reviewer
- * named and one the paths hit are separate codes, so a waiver of the one the person saw never covers the other.
- * `loop` is a reason of the review loop's own, such as a deploy's failure, `stale-head` the line a held review
- * gains when its head moves, and `waiver-not-carried` the line saying why the person's Land at an earlier head did not
- * carry to this one.
- */
-export type HoldCode =
-  | "same-model" | "not-approved" | "open-findings" | "unanswered" | "check-failed" | "live-failed" | "github-checks"
-  | "not-approved-head" | "conflict" | "pr-not-open" | "not-checked-live" | "worker-approved" | "check-changed"
-  | "verify-changed" | "no-second-reviewer" | `reserved:${ReservedCase}` | `reserved-path:${ReservedCase}` | "stale-head" | "waiver-not-carried" | "loop";
-export interface Hold { code: HoldCode; text: string }
 const cases = Object.keys(reservedNames) as ReservedCase[];
 
-/** Whether a hold meets every landing of the same approved head again, and whether the person may waive it, and why. */
-export interface HoldRule { holdsAgain: boolean; waivable: boolean; why: string }
 /**
  * What the loop does itself for a landing that is held by one hold alone: `rebase` the branch onto its base, or ask the
  * reviewer to `quote` the description again, which a Land press asks for too.

@@ -5,7 +5,8 @@
  */
 import { isOpen } from "../questions.ts";
 import { isOpenStatus, keptPastHold } from "../reconcile.ts";
-import { blocks, findingsOf, reviewerApproved, type Review, type Round, type Verdict } from "../review-model.ts";
+import { blocks, findingsOf, reviewerApproved } from "../review-model.ts";
+import type { Review, Round, Verdict } from "../../contract/reviews.ts";
 import { diskGoes, keptPast, limitText, needKind, needLabels, plannerGaveUp, reviewersNote, reviewLine } from "../wording.ts";
 import { Html, html, ago, short, since, dot, icon, type Part, type Tone } from "./view.ts";
 import type { Context, ThreadView } from "./context.ts";

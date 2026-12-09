@@ -2,8 +2,9 @@ import type { Db, Holding, Row } from "./db.ts";
 import type { ProjectId, ThreadId } from "../foundation/ids.ts";
 import { roleOf } from "./agent-protocol.ts";
 import type { AgentCall } from "./agent-usage.ts";
-import type { ArchiveFacts, FailedAttempt } from "./reconcile.ts";
-import type { Thread, ThreadParticipant } from "./thread-store.ts";
+import type { FailedAttempt } from "./reconcile.ts";
+import type { ThreadParticipant } from "./thread-store.ts";
+import type { ArchiveFacts, Thread } from "../contract/threads.ts";
 import type { BackfillThread, Breakdown, UsageBackfill, UsageReport, UsageTotals } from "../contract/usage.ts";
 
 /**

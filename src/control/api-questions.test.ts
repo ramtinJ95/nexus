@@ -2,8 +2,8 @@
 import { operator } from "./people.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ThreadDetail } from "./wire.ts";
-import type { Question } from "./questions.ts";
+import type { ThreadDetail } from "../contract/threads.ts";
+import type { Question } from "../contract/reviews.ts";
 import type { ReviewLoop } from "./review.ts";
 import type { TailnetNodeId } from "../foundation/ids.ts";
 import { node, laptop, phone, claudeSession, testApi, withThread, deployment, withClaude, seedApi } from "../test-support/api-kit.ts";

@@ -30,23 +30,6 @@ export function errorStop(entries: readonly WorkerEntry[]): Extract<WorkerEntry,
 }
 const bookkeeping = new Set<WorkerEntry["kind"]>(["turn", "queue", "usage", "pull-request", "record"]);
 
-/** What `GET /v1/threads/<id>/conversation` answers for a Claude worker thread. */
-export interface WorkerConversation {
-  kind: "worker";
-  /** The worker's Claude Code session, null until its launch names one. */
-  session: string | null;
-  /** The newest entries, at most maxEntries. */
-  entries: readonly WorkerEntry[];
-  /** How many older entries were dropped to keep within maxEntries. */
-  dropped: number;
-  /** When the transcript was last read from the pylon, or null if never. A paused pylon shows what that read saw. */
-  readAt: number | null;
-  /** Whether a turn of the worker's session runs, from its session events. */
-  working: boolean;
-  /** The thread's usage-limit stop, as its `usageLimit` says. */
-  usageLimit: { stoppedAt: number; resetsAt: number | null } | null;
-}
-
 /**
  * Where a reader is in the file. `skipping` means a record longer than maxRecordBytes is being passed over. `before`
  * is the SHA-256 of the up to beforeBytes just before `offset`, which a file replaced by another does not match.

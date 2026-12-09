@@ -1,21 +1,301 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import type { z } from "zod";
-import type { ConversationView } from "@earendil-works/pi-durable";
-import type { Person, ProjectId, ThreadId } from "../foundation/ids.ts";
+import type { ConversationView, Submission } from "@earendil-works/pi-durable";
+import type { NodeName, Person, ProjectId, PylonId, TailnetNodeId, TemplateId, ThreadId } from "../foundation/ids.ts";
+import type { HarnessId } from "../protocol/harnesses.ts";
+import type { GuestNotAnswering, TerminalStatus } from "../protocol/observations.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
-import type { WorkerConversation } from "../control/claude-transcript.ts";
-import type { Thread } from "../control/thread-store.ts";
-import type { Sent, ShownThread, ThreadRow } from "../control/wire.ts";
+import type { Attention, BootHold } from "./attention.ts";
+import type { HandoffView } from "./handoff.ts";
+import type { JudgmentView } from "./judgment.ts";
+import type { Preview } from "./pylon.ts";
+import type { Question, ReviewView } from "./reviews.ts";
+import type { UsageTotals } from "./usage.ts";
+import type { WorkerConversation } from "./worker-entry.ts";
 import type { activitySchema, messageSchema, seenSchema, startSchema } from "./threads-parse.ts";
 import { pylonWaitMs, queryOf, route, type QueryCodec } from "./route.ts";
 
-export type { ListeningPort, Sent, ShownThread, ThreadDetail, ThreadRow, Whoami } from "../control/wire.ts";
-export type { RefusalCode } from "../control/refusal.ts";
-export type { Preview, Thread } from "../control/thread-store.ts";
-export type { Placement, Room } from "../control/placement-model.ts";
-export type { ThreadSetup } from "../control/templates.ts";
-export type { WorkerConversation } from "../control/claude-transcript.ts";
-export type { WorkerEntry, PromptSource } from "./worker-entry.ts";
+export type { Preview } from "./pylon.ts";
+export type { WorkerConversation, WorkerEntry, PromptSource } from "./worker-entry.ts";
+
+/**
+ * What a client may branch on in a refusal, beside its message, which is for a person to read, and whether the
+ * refusal ends by itself, so the same request asked again later can succeed. A Claude waiting at a prompt waits for
+ * a person, so `blocked` does not, and a queued thread starts only once the threads it waits on end, which can take
+ * hours, so `queued` does not either. `landing-off` is a landing a shared install refuses, which it never takes, and
+ * `pylon-agents-only` is a person's work it refuses, since the control plane's own agent would run it on the install's
+ * one model login. `solo-install` is a route only a shared install has.
+ */
+export type RefusalCode =
+  | "not-running" | "not-ready" | "moved" | "draining"
+  | "blocked" | "queued" | "landing-off" | "pylon-agents-only" | "no-route" | "no-branch" | "too-long"
+  | "probe-too-old" | "probe-unreachable" | "probe-forbidden" | "no-login" | "solo-install" | "no-github-app";
+
+export type ThreadStatus = "active" | "idle" | "archived" | "deleted";
+/** `reading` runs an archived thread's pylon for the usage backfill without bringing its sessions back. */
+export type DesiredPhase = "running" | "reading" | "paused" | "deleted";
+
+export interface ActivityFacts {
+  status: ThreadStatus;
+  sessionTurnRunning?: boolean;
+  sessionActiveUntil?: number;
+  /** A feature expects to message the thread's agent before this, such as a review whose reviewer is reading its pull request. */
+  awaitedUntil?: number;
+  agentTurnRunning: boolean; // the pi-durable turn for this thread, known locally
+  lastAgentActivityAt: number; // pi-durable turns, Claude hooks and other observed sessions in `working`
+  lastHumanActivityAt: number; // messages, attached terminals, preview hits, dashboard opens
+  /**
+   * Its pylon was made and has never booted, as a start that waits for room or for its owner's cap. Its thread wants it
+   * until it boots, however long that takes with no one active, and the idle rules apply once it has.
+   */
+  awaitingFirstBoot?: boolean;
+}
+
+/**
+ * An archived thread's disk, as its archive row, the newest backup and the usage module say: whether its usage is read
+ * now, and how far it was read, which the disk's delete waits on.
+ */
+export interface ArchiveFacts {
+  /** When the thread was archived, present only while it is. */
+  archivedAt?: number;
+  /** The usage backfill, or the settle of this archive, reads this archived thread's pylon now. */
+  readingUsage?: boolean;
+  /** When this archive's settle read every transcript on its pylon to the end, in a wake for reading after its pause. */
+  usageSettledAt?: number;
+  /** This archive's last settle that failed, why, and how many failed in a row. Present only while it is unsettled. */
+  settleFailure?: { reason: string; at: number; count: number };
+  /** When the newest backup the control plane has seen verify began, for an archived thread, whose disk waits on one. */
+  backedUpAt?: number;
+  /** Why this archive's next settle waits, such as no room on its node, while it is unsettled and waits. */
+  settleWaiting?: string;
+  /** Why this archive's usage cannot be read, as of a failed pylon, so its disk goes at the end of its hold with it unread. */
+  usageUnread?: string;
+}
+
+/**
+ * `absent` means only that the node does not have the pylon: not created yet, deleted, or lost. Nothing
+ * records a deletion, so the thread's status, not this state, says whether the pylon is gone for good.
+ */
+export type ActualState = "spawning" | "running" | "pausing" | "paused" | "deleting" | "absent" | "failed" | "unknown";
+
+export type ClaudeWorkerState = "seeding" | "pending" | "starting" | "started" | "stalled" | "failed";
+
+/** What stopped the worker's latest turn, when no turn of a session runs since. */
+export interface ClaudeStop {
+  /** Its session stopped on its usage limit. `resetsAt` is null when Claude Code did not say when the limit resets. */
+  usageLimit?: { stoppedAt: number; resetsAt: number | null };
+  /**
+   * Its session ended during it, or it ended on a model error that was not its usage limit. `at` is when, by the
+   * pylon's clock, and `reason` says which, with the error's text for a model error.
+   */
+  turnDied?: { at: number; cause: "session-ended" | "model-error"; reason: string };
+}
+
+/**
+ * Nexus resuming a Claude worker whose turn died (resume.ts). `turn` is the `turnDied.at` of the turn it answers, and
+ * `count` the resumes in a row that turn makes. `from` is when Nexus began to wait on that death, which its pylon's hold
+ * counts from. A resume `waiting` goes at `due`, one `sending` is saved before it is first sent at `since`, and one
+ * `resumed` went at `at`. A death the person wrote to the thread after is `answered`, as Nexus found at `at`, and gets
+ * no resume. `since` and `at` start again while the thread's node is offline. A death Nexus does not resume waits on the person, which makes
+ * the attention `died` while that death stands, and `why` says why in a line: the last resume in a row was used, the
+ * death is over an hour old, a resume or the person's message started no turn, or the session took no resume.
+ */
+export type ClaudeResume =
+  | { state: "waiting"; turn: number; count: number; from: number; due: number }
+  | { state: "sending"; turn: number; count: number; from: number; since: number }
+  | { state: "resumed" | "answered"; turn: number; count: number; from: number; at: number }
+  /** `review` marks a death left to the person only because the builder's review waits on them, which is judged again once the review moves on. */
+  | { state: "person"; turn: number; count: number; why: string; review?: true };
+
+export interface ClaudeSent { session: string; outcome: "sent" | "queued"; resumed: boolean }
+
+/**
+ * The node a thread's pylon boots on, and why. An `auto` placement keeps every node it weighed: the room a node that
+ * could run the pylon has left once it boots there, or why the node could not.
+ */
+export type Placement =
+  | { how: "default" | "named"; node: NodeName }
+  | { how: "auto"; node: NodeName; weighed: readonly Weighed[] };
+export type Weighed = { node: NodeName; left: Room } | { node: NodeName; refused: string };
+/** Uncommitted CPUs and memory, and free disk. CPUs may go below zero, because VMs share a node's CPUs. */
+export interface Room { cpus: number; memoryGiB: number; diskGiB: number }
+
+/** How a thread's pylon got its setup, decided once when the thread starts. */
+export type ThreadSetup =
+  | { how: "template"; template: TemplateId; builtAt: number; commit: string } // commit: the full ID the pylon checks out over the template
+  | { how: "fresh"; reason: string; building?: TemplateId }; // building: the build this start asked for or found running, for the next thread
+
+/** A thread's own row, without what its sessions and the usage backfill say. */
+export interface StoredThread extends Pick<ActivityFacts, "status" | "agentTurnRunning" | "lastAgentActivityAt" | "lastHumanActivityAt"> {
+  id: ThreadId;
+  title: string;
+  project: ProjectId;
+  pylonId: PylonId;
+  conversationId: string | null; // set once pi-durable runs the thread's agent
+  startedBy: string;
+  /** The person whose thread it is. A reviewer, check or verify thread is its builder's owner's. */
+  owner: Person;
+  createdAt: number;
+  seenAt: number | null;
+  lastReplyAt: number | null;
+  /** Absent from a thread started before placements were recorded. */
+  placement?: Placement;
+  /** Absent from a thread started before setups were recorded. */
+  setup?: ThreadSetup;
+  /** The revision of its project's standing rules its first message carried. Absent until a message carries them, or when it gets none. */
+  standingRulesRevision?: number;
+}
+
+export interface Thread extends StoredThread, ActivityFacts, ArchiveFacts, ClaudeStop {
+  ownerLeft?: true;
+  sessionWaiting?: boolean;
+  /** What the most recently waiting session's report said, when it said anything. */
+  sessionWaitingMessage?: string;
+  /** A harness turn or a session's turn runs, such as a Claude worker's. */
+  working: boolean;
+  /** The earliest known start of a running harness or session turn. Absent when none runs or no start is known. */
+  workingSince?: number;
+}
+
+/**
+ * A session of a pylon. `id` names it, and is what closes it: the address of its Herdr Core terminal, such as `t7`,
+ * or for a failed session in no terminal the address it was recorded at. A `paused` session comes back when its pylon
+ * wakes. A `failed` one did not come back from the last wake, `message` says why, and the next wake tries it again. A
+ * paused session's `terminal` is the terminal it had, and a failed one's the terminal it left behind, such as a
+ * Claude whose launch stalled. `harness` is `shell` for an agent Nexus does not launch, such as Codex run by hand. A
+ * failed session can name a harness this build has no definition of, which its pylon's wake did not start.
+ * `harnessSessionId` is the Claude Code session ID or the pi session file, which a wake resumes. `status` is Core's
+ * status of the terminal when last read running, `unknown` if never. `title` is its terminal's `nexus.title` label,
+ * or for a terminal opened by hand its name or its harness's label, and null for a session last observed from a probe
+ * that did not report titles.
+ */
+export type Session = { pylon: PylonId; id: string; harness: HarnessId; harnessSessionId: string | null; title: string | null; status: TerminalStatus } & (
+  | { state: "running"; terminal: string; message: null }
+  | { state: "paused"; terminal: string | null; message: null }
+  | { state: "failed"; terminal: string | null; message: string });
+
+export interface Output { thread: ThreadId; kind: "branch" | "diff" | "preview" | "file" | "pull-request"; ref: string }
+
+export interface PullRequest {
+  /** owner/repository. */
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  state: "open" | "merged" | "closed";
+  checks: "pending" | "passing" | "failed" | "none";
+  /** GitHub's review decision: currently none, approved or changes_requested. */
+  review: string;
+  /** Null until GitHub knows. */
+  conflict: boolean | null;
+}
+
+/** A PR as the PR watch last read it. `url` is empty until its first read. */
+export interface WatchedPr extends PullRequest {
+  /** The head commit at that read, which the review loop compares with the head it reviewed. */
+  head?: string;
+  /** The opening of the PR's description at that read, for the dashboard's card of a held review. */
+  summary?: string;
+}
+
+export interface ThreadDetail {
+  /**
+   * `session` is the Claude Code session ID Nexus started the worker with, which its session's `harnessSessionId` matches, or null before its launch.
+   * `handoff` is set for a thread a handoff started, whose worker's state is `seeding` until its seed is applied.
+   */
+  worker?: { harness: HarnessId; model: string | null; state: ClaudeWorkerState; session: string | null; message?: string; handoff?: HandoffView };
+  /** Nexus resuming the Claude worker after its turns died, or null. */
+  resume?: ClaudeResume | null;
+  /** Why the builder found that its task needs no change, as it declared instead of opening a pull request, or null. */
+  noChange: string | null;
+  attention: Attention;
+  seenAt: number | null;
+  lastReplyAt: number | null;
+  thread: Thread;
+  /** What the planner wants of the pylon now, from the thread's status and activity. */
+  desired: DesiredPhase;
+  pylon: {
+    grantsOutdated: boolean;
+    id: PylonId; node: NodeName; actualState: ActualState; failed: string | null; observedAt: string | null;
+    /** The size the pylon boots with, fixed when its thread started. */
+    resources: BootInputs["resources"];
+    /** Why a retry of the pylon, as its node last reported it, cannot help. Null when a retry can. */
+    retryRefused: string | null;
+    /** Set while its node reports the running pylon's guest gives no answer to its guest commands. */
+    notAnswering?: GuestNotAnswering;
+    /** Set while the planner holds the pylon's boot or wake, as its last pass over it said. */
+    held?: BootHold;
+  };
+  /** Every Herdr Core terminal in the pylon and every failed session, as its node last reported them, or what its wake brings back while it is paused. */
+  sessions: readonly Session[];
+  /** Every preview of the thread, served or not, listening or not. */
+  previews: readonly Preview[];
+  /**
+   * The TCP ports the pylon listens on that a preview can reach, as its node last reported them, in order. Empty
+   * while the pylon is not running, and null when its node could not read them.
+   */
+  ports: readonly ListeningPort[] | null;
+  outputs: readonly Output[];
+  prWatch: { enabled: boolean; stopped: boolean; error: string | null };
+  pullRequests: readonly WatchedPr[];
+  /** The thread's review, what the person's Land press does to it now and the holds it reads, or null without a review. */
+  reviewView: ReviewView | null;
+  /** Why the archived thread's disk is kept past its hold, which who started the thread sets, or null. */
+  keptPastHold: string | null;
+  /** Every question the thread asked, answered or not, in the order they were asked. */
+  questions: readonly Question[];
+  /** Every judgment of the thread's failed pylon, oldest failure first. */
+  judgments: readonly JudgmentView[];
+  /** A planning thread's proposals become questions, and the items the person accepts. */
+  planning: boolean;
+  /** The command that opens Herdr Core's picker of the pylon's terminals from a shell in the pylon. */
+  attach: string;
+  /** Null for a thread that has no conversation. A parked task holds the run until it is retried. */
+  agent: { parkedTasks: number } | null;
+  said: ThreadSaid;
+}
+
+/**
+ * What `GET /v1/threads/<thread>` serves: the detail, and the tokens the thread's calls used as the usage store has
+ * counted them so far, the totals the dashboard's thread page reads for its own.
+ */
+export type ShownThread = ThreadDetail & { usage: UsageTotals };
+
+/** The sentences `nexus show` prints of a thread's state, as control/wording.ts words them, null where the state is not. */
+export interface ThreadSaid {
+  /** Why the planner holds the pylon's boot or wake, while `pylon.held` is set. */
+  held: string | null;
+  /** What a guest that stopped answering fails and what gives it a fresh VM, which follows when it stopped. */
+  guest: string | null;
+  disk: string | null;
+  usage: string | null;
+  /** Why the thread stays archived while its owner is out of control.json's people. */
+  ownerLeft: string | null;
+  /** A paused session's state. */
+  paused: string;
+  prWatch: string;
+  review: readonly string[] | null;
+}
+
+/**
+ * A TCP port in the pylon that a preview can reach. `service` is the service the port belongs to: declared, ad hoc, or
+ * `port-<port>` once it is linked, and null for a process no service runs. `preview` is
+ * that service's preview, or null while it has none, which `POST /v1/threads/<id>/previews` gives it.
+ */
+export interface ListeningPort { port: number; service: string | null; preview: Preview | null }
+
+/** A thread as the list reports it, with what the planner wants of its pylon and what its node last reported. */
+/** `pullRequestNumbers` are the numbers of the pull requests linked to the thread, in the order they were linked. */
+export type ThreadRow = Thread & { attention: Attention; desired: DesiredPhase; pylon: Pick<ThreadDetail["pylon"], "node" | "actualState" | "failed">; pullRequestNumbers: number[] };
+
+/**
+ * What `GET /v1/whoami` tells a caller about itself: its tailnet node, and what this control plane lets it do. `login`
+ * is the person it is on a shared install, and null on a solo install or for a device that is no person.
+ */
+export interface Whoami { node: TailnetNodeId; allowed: boolean; person: boolean; deployer: boolean; login: Person | null }
+
+/** What a send answers: the harness's submission, or what typing into the Claude worker's session did. */
+export type Sent = { submission: Submission["id"] } | { worker: ClaudeSent };
 
 export type AgentView = { kind: "harness"; view: ConversationView } | { kind: "worker"; view: WorkerConversation };
 

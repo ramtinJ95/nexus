@@ -23,7 +23,7 @@ import type { Terminal } from "../guest-terminal.ts";
 import type { TerminalSize } from "../contract/attach.ts";
 import type { StreamEnd } from "../protocol/streams.ts";
 import type { ProbeError } from "../protocol/http.ts";
-import type { ActualState } from "./reconcile.ts";
+import type { ActualState } from "../contract/threads.ts";
 
 export interface AttachError { kind: AttachErrorKind; message: string }
 

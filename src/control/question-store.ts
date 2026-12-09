@@ -5,8 +5,10 @@
  */
 import { json, jsonOrNull, type Db, type Holding } from "./db.ts";
 import type { ThreadId } from "../foundation/ids.ts";
-import { isOpenStatus, type ThreadStatus } from "./reconcile.ts";
-import { askQuestionId, askRecord, isOpen, type HoldsQuestion, type Question, type QuestionOf, type Unanswered, type WaitingAsk } from "./questions.ts";
+import { isOpenStatus } from "./reconcile.ts";
+import type { ThreadStatus } from "../contract/threads.ts";
+import { askQuestionId, askRecord, isOpen } from "./questions.ts";
+import type { HoldsQuestion, Question, QuestionOf, Unanswered, WaitingAsk } from "../contract/reviews.ts";
 import type { Need } from "./attention.ts";
 
 export const holding = { tables: { questions: { record: "id", purge: "thread = $thread" }, waiting_asks: { purge: "thread = $thread" } } } as const satisfies Holding;

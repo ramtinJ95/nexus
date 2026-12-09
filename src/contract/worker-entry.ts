@@ -3,7 +3,8 @@
  * call and its result are two entries that a renderer pairs by the call's ID. The control plane parses a Claude Code
  * transcript into these entries in src/control/claude-transcript.ts. It imports nothing at run time.
  */
-import type { Tokens } from "../control/agent-usage.ts";
+import type { Tokens } from "./usage.ts";
+import type { HarnessId } from "../protocol/harnesses.ts";
 
 /**
  * Who a prompt came from: the person, a slash command, or something else, such as a plugin. A finished background
@@ -43,6 +44,23 @@ export interface TranscriptImage { offset: number; bytes: number; sha256: string
 
 /** `resetsAt` is in Unix milliseconds, null when Claude Code did not say. */
 interface UsageLimit { resetsAt: number | null }
+
+/** What `GET /v1/threads/<id>/conversation` answers for a Claude worker thread. */
+export interface WorkerConversation {
+  kind: "worker";
+  /** The worker's Claude Code session, null until its launch names one. */
+  session: string | null;
+  /** The newest entries, at most maxEntries. */
+  entries: readonly WorkerEntry[];
+  /** How many older entries were dropped to keep within maxEntries. */
+  dropped: number;
+  /** When the transcript was last read from the pylon, or null if never. A paused pylon shows what that read saw. */
+  readAt: number | null;
+  /** Whether a turn of the worker's session runs, from its session events. */
+  working: boolean;
+  /** The thread's usage-limit stop, as its `usageLimit` says. */
+  usageLimit: { stoppedAt: number; resetsAt: number | null } | null;
+}
 
 /**
  * The most one read takes from the file. A record longer than this is skipped, and a `record` entry says so. A Read of

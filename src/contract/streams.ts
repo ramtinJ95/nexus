@@ -1,10 +1,24 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
-import type { NexusEvent } from "../control/events.ts";
+import type { PylonEvent } from "../protocol/observations.ts";
 import type { WorkerEntry } from "./worker-entry.ts";
 import { queryOf, route, type EventStream, type QueryCodec } from "./route.ts";
 
-export type { NexusEvent } from "../control/events.ts";
+export const controlEventKinds = [
+  "thread.turn-ended", "thread.failed", "thread.parked", "attention.changed", "pull-request.feedback", "pull-request.linked",
+  "pull-request.error", "pull-request.error-cleared", "release.changed", "health.changed", "review.changed", "review.waived",
+  "review.approval-carried", "review.waiver-carried", "usage-limit.continued", "thread.resumed",
+] as const;
+export type EventKind = PylonEvent["kind"] | (typeof controlEventKinds)[number];
+
+export interface NexusEvent {
+  id: string;
+  time: number;
+  thread: string | null;
+  project: string | null;
+  kind: EventKind;
+  payload: Record<string, unknown>;
+}
 
 /** `since` is an event's ID, or "latest" for a follower that reads the state itself whenever it connects. */
 export interface EventsQuery { since?: string | undefined; thread?: string | undefined; project?: string | undefined; kinds?: readonly string[]; follow?: true }

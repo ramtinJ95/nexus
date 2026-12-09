@@ -4,12 +4,13 @@ import type { AssistantMessage, ImageContent, TextContent, UserMessage } from "@
 import type { ConversationView, InboxState, LiveState } from "@earendil-works/pi-durable";
 import { isImage } from "../../util/image-types.ts";
 import type { ThreadId } from "../../foundation/ids.ts";
-import type { WorkerConversation, WorkerEntry, PromptSource, TranscriptImage } from "../claude-transcript.ts";
+import type { WorkerConversation, WorkerEntry, PromptSource, TranscriptImage } from "../../contract/worker-entry.ts";
 import type { Sender } from "../agent-protocol.ts";
 import type { PromptSenders } from "../inbox.ts";
 import { partHash } from "../conversation-view.ts";
 import { queuedOf } from "../../contract/streams.ts";
-import { askedIn, askQuestionId, type AskedQuestion, type Question } from "../questions.ts";
+import { askedIn, askQuestionId } from "../questions.ts";
+import type { AskedQuestion, Question } from "../../contract/reviews.ts";
 import { clock } from "./elapsed.ts";
 import { keep, type Tone } from "./view.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";

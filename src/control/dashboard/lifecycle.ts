@@ -4,8 +4,10 @@
  * and what waits on the person.
  */
 import type { ThreadId } from "../../foundation/ids.ts";
-import { phaseStep, steps, type ItemPhase, type PipelineItem, type Step } from "../pipeline.ts";
-import { checkThread, landingAt, landingSteps, roundsSpent, type LandingAt, type LandingStep, type PhaseKind, type Review } from "../review-model.ts";
+import { phaseStep, steps, type Step } from "../pipeline.ts";
+import type { ItemPhase, PipelineItem } from "../../contract/projects.ts";
+import { checkThread, landingAt, landingSteps, roundsSpent, type LandingAt, type LandingStep } from "../review-model.ts";
+import type { PhaseKind, Review } from "../../contract/reviews.ts";
 import { html, type Html, type Tone } from "./view.ts";
 import { checkBeside, duration, heldNote, liveNote, needWording } from "../wording.ts";
 import type { Context } from "./context.ts";

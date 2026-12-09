@@ -5,7 +5,7 @@
  * and no extensions. After the 101, binary messages carry terminal bytes both ways, and text messages carry one JSON
  * object each, whose `type` says what it is. Either end ignores a type it does not know.
  */
-import type { ActualState } from "../control/reconcile.ts";
+import type { ActualState } from "./threads.ts";
 
 const maxSide = 9999;
 

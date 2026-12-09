@@ -1,6 +1,8 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
-import type { PersonRole } from "../node-base/people-layout.ts";
 import { route } from "./route.ts";
+
+export const personRoles = ["admin", "engineer"] as const;
+export type PersonRole = (typeof personRoles)[number];
 
 export const maxGrantHosts = 16;
 

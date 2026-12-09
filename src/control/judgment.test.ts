@@ -14,7 +14,7 @@ import { openRegistry, type Registry } from "./registry.ts";
 import { observeNode, testPylon, testThread } from "../test-support/registry-kit.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
-import type { JudgmentQuestion } from "./questions.ts";
+import type { JudgmentQuestion } from "../contract/reviews.ts";
 
 const nodeA = "node-a" as NodeName;
 const nodeB = "node-b" as NodeName;

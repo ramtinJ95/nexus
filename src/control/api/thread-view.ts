@@ -2,11 +2,10 @@
  * What the API and the dashboard show of a thread: its row, its detail, its pylon's state and its conversation.
  */
 import type { Registry } from "../registry.ts";
-import type { Preview, Thread } from "../thread-store.ts";
 import type { ThreadAgents } from "../thread-agent.ts";
-import type { ServerDetail, ShownThread, ThreadDetail, ThreadRow } from "../wire.ts";
+import type { ServerDetail } from "../wire.ts";
 import { actualState, desiredPhase, keptPastHold, retryRefusal } from "../reconcile.ts";
-import { agentView, type AgentView } from "../../contract/threads.ts";
+import { agentView, type AgentView, type Preview, type ShownThread, type Thread, type ThreadDetail, type ThreadRow } from "../../contract/threads.ts";
 import { bootNetwork } from "../threads.ts";
 import { judgmentView } from "../judgment.ts";
 import { reviewView } from "../review-view.ts";
@@ -15,7 +14,8 @@ import type { BootInputs } from "../../protocol/spawn.ts";
 import type { PylonObservation } from "../../protocol/observations.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { NodeName, PylonId } from "../../foundation/ids.ts";
-import { bootReach, type Project } from "../project.ts";
+import { bootReach } from "../project.ts";
+import type { Project } from "../../contract/projects.ts";
 import { observedPylon } from "../observed.ts";
 import { watchStopped } from "../pr-watch-model.ts";
 import { noChangeOf } from "../work-model.ts";

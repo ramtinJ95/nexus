@@ -1,4 +1,5 @@
-import { Refusal, type RefusalCode, type RefusalKind } from "./refusal.ts";
+import { Refusal, type RefusalKind } from "./refusal.ts";
+import type { RefusalCode } from "../contract/threads.ts";
 
 /** The HTTP status the API answers each kind of refusal with. */
 export const refusalStatus = {

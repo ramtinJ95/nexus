@@ -5,7 +5,7 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeHook, claudeProjects, workersDir } from "../../images/pylon/nexus-contract.ts";
-import type { WorkerConversation } from "./claude-transcript.ts";
+import type { WorkerConversation } from "../contract/worker-entry.ts";
 import type { Thread } from "./thread-store.ts";
 import type { WorkerEntry } from "../contract/worker-entry.ts";
 import type { CommandResult } from "../protocol/commands.ts";
@@ -17,7 +17,7 @@ import { callerOfAnswer, node, observeRunning, seedApi, sent, sharedProject, tes
 import { peopleOf } from "./people.ts";
 import { tailnet } from "../test-support/people.ts";
 import type { Person, ThreadId } from "../foundation/ids.ts";
-import type { PipelineItem } from "./pipeline.ts";
+import type { PipelineItem } from "../contract/projects.ts";
 
 const fakeAgent = fileURLToPath(new URL("../test-support/fake-acp-agent.mjs", import.meta.url));
 /** The fake agent as control.json defines it, parsed as the control plane parses control.json. */

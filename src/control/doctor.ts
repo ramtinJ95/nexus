@@ -5,7 +5,8 @@
  */
 import type { ImageId, NodeName, ProjectId, ThreadId } from "../foundation/ids.ts";
 import { diskText, keptFreeGiB, lowDisk } from "../disk-space.ts";
-import { diskHoldMs, keptPastHold, settleFailuresFail, settleOverdueMs, type ActivityFacts, type DiskFacts } from "./reconcile.ts";
+import { diskHoldMs, keptPastHold, settleFailuresFail, settleOverdueMs, type DiskFacts } from "./reconcile.ts";
+import type { ActivityFacts } from "../contract/threads.ts";
 import type { ReleaseReport, ReleaseView } from "../protocol/deploy.ts";
 import type { BuildPins, ImagePins } from "../protocol/images.ts";
 import type { HarnessDefinitions } from "../protocol/harnesses.ts";
@@ -13,12 +14,13 @@ import type { LoginState } from "./harness/credentials.ts";
 import type { AntigravityLogin } from "../contract/logins.ts";
 import { antigravityTokenGrant } from "../protocol/secret-grants.ts";
 import { backupEveryMs, type BackupStatusRead } from "./backup-status.ts";
-import type { NodeSummary } from "./wire.ts";
 import type { TokenAnswer } from "./github.ts";
 import type { TailnetDevice } from "../tailscale.ts";
-import { maxImageFetches, type ImageFetch } from "./image-store.ts";
+import { maxImageFetches } from "./image-store.ts";
+import type { ImageFetch } from "../contract/release.ts";
 import type { LoopLate } from "./loop-delay.ts";
-import { worst, type Check, type ControlCheckName, type DoctorReport, type NodeCheckName, type Verdict } from "./doctor-model.ts";
+import { worst } from "./doctor-model.ts";
+import type { Check, ControlCheckName, DoctorReport, NodeCheckName, NodeSummary, Verdict } from "../contract/reports.ts";
 
 /** The dashboard's certificate as a TLS client sees it on the dashboard's port, or `none` without control.json's https. */
 export type CertificateFact =

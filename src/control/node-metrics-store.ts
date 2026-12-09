@@ -4,7 +4,8 @@
 import { setImmediate } from "node:timers/promises";
 import { compare } from "../util/compare.ts";
 import type { Db, Holding } from "./db.ts";
-import { minSampleGapMs, seriesOf, servingOf, tiers, type HealthSample, type MetricSeries, type TierName } from "./node-metrics.ts";
+import { minSampleGapMs, seriesOf, servingOf, type HealthSample } from "./node-metrics.ts";
+import { tiers, type MetricSeries, type TierName } from "../contract/reports.ts";
 
 /** A node's series over a range, as the store serves them, before the API labels them. */
 interface StoredMetrics { tier: TierName; bucketMs: number; sampledAt: number | null; series: Omit<MetricSeries, "label">[] }

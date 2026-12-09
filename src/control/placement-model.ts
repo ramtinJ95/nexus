@@ -3,20 +3,10 @@
  * and the registry hold them without importing the rules.
  */
 import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
+import type { Room } from "../contract/threads.ts";
 
 /** Why the planner holds a pylon's boot on a shared install: its owner's cap, or its place in its node's line for memory. */
 export type HeldFor = "cap" | "memory";
-
-/**
- * The node a thread's pylon boots on, and why. An `auto` placement keeps every node it weighed: the room a node that
- * could run the pylon has left once it boots there, or why the node could not.
- */
-export type Placement =
-  | { how: "default" | "named"; node: NodeName }
-  | { how: "auto"; node: NodeName; weighed: readonly Weighed[] };
-export type Weighed = { node: NodeName; left: Room } | { node: NodeName; refused: string };
-/** Uncommitted CPUs and memory, and free disk. CPUs may go below zero, because VMs share a node's CPUs. */
-export interface Room { cpus: number; memoryGiB: number; diskGiB: number }
 
 /**
  * Placement's state that lives in this process only. A reservation is room a start placed a pylon in before its row

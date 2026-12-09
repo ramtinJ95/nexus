@@ -9,7 +9,8 @@
 import { isBundleId, isImageId, type BundleId, type ImageId, type NodeName, type Person, type TemplateId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
 import { maxDrops, type DeleteOutcome } from "../protocol/cleanup.ts";
-import { releaseKeeps, type ReleaseInventory } from "../deploy/release-cleanup.ts";
+import { releaseKeeps } from "../deploy/release-cleanup.ts";
+import type { ReleaseInventory } from "../protocol/deploy.ts";
 import { singleFlight } from "../util/single-flight.ts";
 import type { Registry } from "./registry.ts";
 import { operator, type People } from "./people.ts";

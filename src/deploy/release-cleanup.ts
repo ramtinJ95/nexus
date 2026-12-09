@@ -9,21 +9,9 @@ import { join } from "node:path";
 import { readJson, saveJson } from "../node-base/json-file.ts";
 import { diskBytes } from "../node-base/disk-bytes.ts";
 import type { DeleteOutcome } from "../protocol/cleanup.ts";
-import type { Role } from "../protocol/deploy.ts";
+import type { ReleaseFact, ReleaseInventory, Role } from "../protocol/deploy.ts";
 import { readJournal } from "./install.ts";
 import { deployerFiles, links, prefix as nodePrefix, readReleaseCommit, releaseName, releasesDir, roleLinks, type LinkName } from "../node-base/node-layout.ts";
-
-export interface ReleaseFact { name: string; commit: string | null; bytes: number; installedAt: number }
-
-export interface ReleaseInventory {
-  releases: readonly ReleaseFact[];
-  /** The release each link names, or null where the link is absent or names no release. */
-  links: Readonly<Record<LinkName, string | null>>;
-  /** The release each role's last install replaced, from its journal, while its link still names that install's target. */
-  replaced: Readonly<Record<Role, string | null>>;
-  /** Each release some process runs from, such as a pylon's controller, with the PID of one. */
-  running: Readonly<Record<string, number>>;
-}
 
 const nameOf = (target: string | null): string | null => {
   const name = target?.match(/^(?:.*\/)?releases\/([^/]+)\/?$/)?.[1] ?? null;

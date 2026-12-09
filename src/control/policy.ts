@@ -12,10 +12,11 @@
  * them. Every other condition is one no person can waive: it clears only when what failed changes.
  */
 import type { ChangedFile, PrSnapshot } from "./github.ts";
-import type { SecondReview } from "./project.ts";
-import { holdRule, personOnly, remedyOf, waivable, type Hold, type HoldCode } from "./holds.ts";
-import { reservedNames, type ReservedCase } from "../contract/reserved.ts";
-import { answered, blocks, changedPaths, descriptionDigest, findingsOf, isUnknownModel, seatsFor, unapprovedSeat, type Change, type Review, type Round } from "./review-model.ts";
+import type { SecondReview } from "../contract/projects.ts";
+import { holdRule, personOnly, remedyOf, waivable } from "./holds.ts";
+import { reservedNames, type Hold, type HoldCode, type ReservedCase } from "../contract/reserved.ts";
+import { answered, blocks, changedPaths, descriptionDigest, findingsOf, isUnknownModel, seatsFor, unapprovedSeat } from "./review-model.ts";
+import type { Change, LandPress, Review, Round } from "../contract/reviews.ts";
 
 /** What the approved head alone decides its holds from: the review's record and the PR's files at that head. */
 interface HeadFacts {
@@ -151,15 +152,6 @@ export const staleQuote = (round: Round, body: string) => quoteOf(round) !== nul
 /** Whether the round ran no live check and has no quote of what could not be checked live, which holds its landing. */
 export const unstated = (round: Round) => round.live?.kind === "absent" && quoteOf(round) === null;
 
-/**
- * What the person's Land press does now, the one rule the land route and the dashboard both follow. It is `stuck` on
- * the holds that meet every landing of the approved head again and that the person may not waive, which no press gets
- * past. Otherwise it lands past the holds it `waives`, and `quotes` first when no live check ran and the landing needs
- * the reviewer's quote of what could not be checked live, which only a description the reviewer reads again can give.
- * `early` is what the head alone decides, read from its change before the loop recorded it, so the person can answer
- * while the reviewer and the check run.
- */
-export type LandPress = { kind: "stuck"; holds: Hold[] } | { kind: "lands"; waives: Hold[]; quotes: boolean };
 export function landPress(review: Review, early: readonly Hold[] | null = null): LandPress {
   const holds = holdsAt(review, { early });
   const stuck = holds.filter((h) => holdRule(h.code).holdsAgain && !holdRule(h.code).waivable);

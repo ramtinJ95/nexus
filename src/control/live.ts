@@ -3,10 +3,12 @@
  * the agent about its pylon. The API renders it when a thread starts and the loop renders it again on every pass,
  * so a new preview port reaches the pylon, PUBLIC_URL and PYLON.md included, through the next spawn.
  */
-import { loginHosts, type Project } from "./project.ts";
+import { loginHosts } from "./project.ts";
+import type { Project } from "../contract/projects.ts";
 import { renderOverlay } from "./overlay.ts";
 import type { LiveSpec } from "../protocol/spawn.ts";
-import type { Preview, StoredPylon } from "./thread-store.ts";
+import type { StoredPylon } from "./thread-store.ts";
+import type { Preview } from "../contract/threads.ts";
 import { pylonInfoFile, type PylonInfo } from "../../images/pylon/nexus-contract.ts";
 
 /**

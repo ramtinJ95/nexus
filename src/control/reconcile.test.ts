@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   actualState, backoffMs, desiredPhase, diskKept, envelope, idlePolicy, ingest, keptPastHold, planPylon, settleStuck,
-  type ActivityFacts, type DesiredPhase, type DiskFacts, type PlanInput, type PlanStep, type RegistryWrite, type SessionRow,
+  type DiskFacts, type PlanInput, type PlanStep, type RegistryWrite, type SessionRow,
 } from "./reconcile.ts";
+import type { ActivityFacts, DesiredPhase } from "../contract/threads.ts";
 import { checkCaller, reviewerCaller, verifyCaller } from "./agent-protocol.ts";
 import type { ArtifactId, CheckpointId, ImageId, JobId, LiveHash, NodeName, PylonId, TemplateId } from "../foundation/ids.ts";
 import { encodeSubmitReply, jobSubject, parseJobEnvelope, parseSubmitReply, type Job, type JobErrorCode, type JobStatus } from "../protocol/jobs.ts";

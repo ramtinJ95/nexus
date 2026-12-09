@@ -3,7 +3,7 @@ import { ok, created, on, parse, type RouteEntry, type ApiKit } from "./kit.ts";
 import { landing } from "./access.ts";
 import { reviewRoutes as routes } from "../../contract/reviews.ts";
 import { landSchema, reviewSchema } from "../../contract/reviews-parse.ts";
-import type { Review } from "../review-model.ts";
+import type { Review } from "../../contract/reviews.ts";
 import { reviewSaid } from "../wording.ts";
 
 const said = (r: Review) => ({ ...r, said: reviewSaid(r) });

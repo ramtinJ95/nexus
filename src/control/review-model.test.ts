@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   builderAwaited, cancellable, ended, inLanding, kindsWhere, landingVerb, reviewerApproved, roundsSpent, settled, verdictSchema, waitsOnPerson,
-  type Finding, type Phase, type PhaseKind, type Review, type Round, type Verdict,
 } from "./review-model.ts";
+import type { Finding, Phase, PhaseKind, Review, Round, Verdict } from "../contract/reviews.ts";
 import type { PrSnapshot } from "./github.ts";
 import { holdsAt } from "./policy.ts";
 import { roundNote } from "./wording.ts";

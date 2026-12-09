@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { seriesOf, type MetricSeries, type NodeMetrics } from "../node-metrics.ts";
+import { seriesOf } from "../node-metrics.ts";
+import type { MetricSeries, NodeMetrics } from "../../contract/reports.ts";
 import { appended, bucketed, catchUpMs, charts, columns, gapMs, historyOf, missed, niceCeil, regroups, reading, slotter, yRange, type History } from "./graph-data.ts";
 
 const minute = 60_000;

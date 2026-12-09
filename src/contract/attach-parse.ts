@@ -1,7 +1,7 @@
 /** These parsers need zod, so they stay out of attach.ts, which the dashboard bundles. */
 import { z } from "zod";
 import { defaultTerm, terminalPattern, terminalSize, type AttachRequest, type ClientMessage, type ServerMessage } from "./attach.ts";
-import type { ActualState } from "../control/reconcile.ts";
+import type { ActualState } from "./threads.ts";
 
 const termPattern = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 

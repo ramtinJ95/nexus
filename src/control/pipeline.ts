@@ -14,7 +14,8 @@ import { singleFlight } from "../util/single-flight.ts";
 import { newItemId, requestIds, type ItemId, type Person, type ProjectId, type ThreadId } from "../foundation/ids.ts";
 import { Refusal } from "./refusal.ts";
 import { queuedView, refusedLately, startRefused, waitOf, type ThreadQueue } from "./queue.ts";
-import { settled, trackStep, type Review } from "./review-model.ts";
+import { settled, trackStep } from "./review-model.ts";
+import type { Review } from "../contract/reviews.ts";
 import { checkBeside, heldNote, liveNote, phaseNote } from "./wording.ts";
 import type { Registry } from "./registry.ts";
 import type { Thread } from "./thread-store.ts";
@@ -25,13 +26,11 @@ import type { StartRequest } from "./start-request.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import type { SetupStore } from "./setups.ts";
 import type { ItemRecord } from "./pipeline-store.ts";
+import type { ItemPhase, PipelineItem } from "../contract/projects.ts";
 import { brokenRule, itemRules, briefOfRequest } from "../contract/threads-parse.ts";
 import { isOpenStatus } from "./reconcile.ts";
 
 type PipelineRegistry = Pick<Registry, "threads" | "images" | "reviews" | "pipeline" | "nodeMetrics" | "nodes" | "now" | "nudges" | "planning" | "prWatches" | "projects" | "queue" | "placement" | "roles">;
-
-/** `held` waits on the person, for an approval, a blocked queue, a review that ended for them or a thread that needs them. */
-export interface ItemPhase { kind: "planned" | "queued" | "building" | "reviewing" | "landing" | "landed" | "held" | "archived" | "cancelled"; why: string }
 
 /** The steps every piece of work takes, in order. Held is not a step: work is held for the person at one of them. */
 export const steps = ["planned", "queued", "building", "review", "landing", "deployed"] as const;
@@ -40,31 +39,6 @@ export type Step = typeof steps[number];
 export const phaseStep: Record<ItemPhase["kind"], Step | null> = {
   planned: "planned", queued: "queued", building: "building", reviewing: "review", landing: "landing", landed: "deployed", held: null, archived: null, cancelled: null,
 };
-
-/** The API's view of an item, which `nexus items`, `nexus item show` and the dashboard's pipeline page show. */
-export interface PipelineItem {
-  /** `it-` and 12 hex. */
-  id: ItemId;
-  project: ProjectId;
-  title: string;
-  /** Who added it, and its thread's startedBy unless someone approved it. */
-  addedBy: string;
-  /** Unix milliseconds. */
-  addedAt: number;
-  /** Items of the same project whose threads must merge first. */
-  after: readonly ItemId[];
-  worker: "harness" | "worker";
-  /** The harness of its worker, null for a Nexus agent thread. An item added before items named theirs is a Claude worker's or none. */
-  agent: HarnessId | null;
-  /** Its worker's model, null for a Nexus agent thread or a worker on its agent's default. */
-  model: string | null;
-  /** The first message, or the Claude prompt without any configured first-prompt prefix. */
-  brief: string | null;
-  /** The thread it became, queued or started, or null before it is queued. */
-  thread: ThreadId | null;
-  phase: ItemPhase;
-  approved: { by: string; at: number } | null;
-}
 
 export const itemThread = (registry: PipelineRegistry, id: ItemId): ThreadId | null => registry.threads.startRequest(requestIds.pipeline(id))?.thread ?? null;
 /** A thread with no row that started, so it was deleted and purged since, and no record holds whether it merged. */
