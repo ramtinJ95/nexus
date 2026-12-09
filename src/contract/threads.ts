@@ -15,9 +15,6 @@ import type { WorkerConversation } from "./worker-entry.ts";
 import type { activitySchema, messageSchema, seenSchema, startSchema } from "./threads-parse.ts";
 import { pylonWaitMs, queryOf, route, type QueryCodec } from "./route.ts";
 
-export type { Preview } from "./pylon.ts";
-export type { WorkerConversation, WorkerEntry, PromptSource } from "./worker-entry.ts";
-
 /**
  * What a client may branch on in a refusal, beside its message, which is for a person to read, and whether the
  * refusal ends by itself, so the same request asked again later can succeed. A Claude waiting at a prompt waits for

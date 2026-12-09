@@ -12,9 +12,8 @@ import { claudeEntryText, claudeText } from "./conversation-text.ts";
 import { createServer as createTcpServer } from "node:net";
 import { deadPort, listening } from "../test-support/kit.ts";
 import { allCommands } from "./commands/index.ts";
-import type { Preview } from "../contract/threads.ts";
 import { apiIdleMs, apiPingMs, pylonWaitMs } from "../contract/route.ts";
-import { pylonRoutes } from "../contract/pylon.ts";
+import { pylonRoutes, type Preview } from "../contract/pylon.ts";
 import { threadRoutes } from "../contract/threads.ts";
 
 const commands = await allCommands();

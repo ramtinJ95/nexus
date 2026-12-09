@@ -12,7 +12,7 @@ import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import type { Person } from "../foundation/ids.ts";
 import { gitIdentitySchema, type GitIdentity } from "../protocol/spawn.ts";
-import { loginKinds, type BrokenLogin, type Logins, type PersonLoginKind, type TokenKind } from "../contract/logins.ts";
+import { personLoginKinds, type BrokenLogin, type Logins, type PersonLoginKind, type TokenKind } from "../contract/logins.ts";
 import type { Own, OwnSecret } from "../contract/own.ts";
 import { tokenChecks } from "../protocol/secret-grants.ts";
 import { keyedSerialQueue } from "../util/single-flight.ts";
@@ -192,7 +192,7 @@ export function loginStore(dir: string, writes: Partial<AtomicWriteIo> = {}): Lo
     }),
     async kinds(person) {
       const stored = await read(person);
-      return Object.fromEntries(loginKinds.map((kind) => [
+      return Object.fromEntries(personLoginKinds.map((kind) => [
         kind,
         kind === "chatgpt"
           ? stored.chatgpt?.credential !== undefined

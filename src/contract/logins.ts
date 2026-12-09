@@ -5,7 +5,7 @@ import {
   type PersonLoginKind, type TokenKind,
 } from "../util/logins.ts";
 
-export { isPersonLoginKind, isPersonLoginKind as isLoginKind, loginNames, personLoginKinds, personLoginKinds as loginKinds, tokenKinds };
+export { isPersonLoginKind, loginNames, personLoginKinds, tokenKinds };
 export type { PersonLoginKind, TokenKind };
 /** Loopback redirect URL prefix OpenAI's Sign in with ChatGPT flow lands on. */
 export const chatgptRedirect = "http://127.0.0.1:1455/auth/callback";

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { threadRoutes as routes, type Preview } from "../../contract/threads.ts";
+import { threadRoutes as routes } from "../../contract/threads.ts";
 import { systemRoutes, type Whoami } from "../../contract/system.ts";
 import { operator, type Person } from "../../foundation/ids.ts";
-import { pylonRoutes, type ChangesBase } from "../../contract/pylon.ts";
+import { pylonRoutes, type ChangesBase, type Preview } from "../../contract/pylon.ts";
 import { threadOf, threadsOf } from "../refs.ts";
 import { execLine } from "../exec.ts";
 import { CliError, UsageError } from "../errors.ts";

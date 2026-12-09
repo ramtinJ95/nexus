@@ -1,5 +1,5 @@
 import {
-  antigravityRedirect, chatgptRedirect, isLoginKind, loginKinds, loginNames, loginRoutes, tokenKinds,
+  antigravityRedirect, chatgptRedirect, isPersonLoginKind, personLoginKinds, loginNames, loginRoutes, tokenKinds,
   type GithubSignIn, type GithubSignInPoll, type Logins, type TokenKind,
 } from "../../contract/logins.ts";
 import { loginTable, type LoginEntryId } from "../../util/logins.ts";
@@ -19,13 +19,13 @@ const tokenFrom: Readonly<Record<TokenKind, string>> = {
  * its own. So any other name is asked of it, before a key is read.
  */
 async function loginOf(api: Api, arg: string): Promise<string> {
-  if (isLoginKind(arg)) return arg;
+  if (isPersonLoginKind(arg)) return arg;
   const { set } = await request(api, loginRoutes.list, {});
   if (Object.hasOwn(set, arg)) return arg;
   throw new UsageError(`no login ${arg}: the logins are ${Object.keys(set).join(", ")}`);
 }
 /** What a login holds: a kind's token, or a harness's key. */
-const heldBy = (login: string) => isLoginKind(login) ? `${loginNames[login]} token` : `${login} key`;
+const heldBy = (login: string) => isPersonLoginKind(login) ? `${loginNames[login]} token` : `${login} key`;
 
 const stateOf = (l: Logins, kind: string) => {
   const broken = l.broken[kind];
@@ -93,7 +93,7 @@ const providers: Readonly<Record<LoginEntryId, ProviderSpec>> = {
 const flows: { [K in LoginFlowKind]: (api: Api, kind: string, spec: Extract<ProviderSpec, { kind: K }>, io: Io) => Promise<Result> } = {
   async token(api, kind, _spec, io) {
     const { readPipedSecret } = await import("../prompt.ts");
-    const token = await readPipedSecret(io.stdin, `nexus login ${kind}`, isLoginKind(kind) ? "token" : "key");
+    const token = await readPipedSecret(io.stdin, `nexus login ${kind}`, isPersonLoginKind(kind) ? "token" : "key");
     const logins = await request(api, loginRoutes.set, { kind, body: { token } });
     return { json: logins, text: `Stored your ${heldBy(kind)}.\n${loginsText(logins)}` };
   },
@@ -168,7 +168,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
     },
   },
   logout: {
-    help: [`  nexus logout ${loginKinds.join("|")}|HARNESS`, "    remove your own token of that kind, or your key for that harness"],
+    help: [`  nexus logout ${personLoginKinds.join("|")}|HARNESS`, "    remove your own token of that kind, or your key for that harness"],
     args: [1, 1],
     async run(api, [arg]) {
       const kind = await loginOf(api, arg!);

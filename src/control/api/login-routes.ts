@@ -1,4 +1,4 @@
-import { isLoginKind, loginKinds, loginRoutes as routes, tokenKinds, type GithubSignInPoll, type PersonLoginKind, type TokenKind } from "../../contract/logins.ts";
+import { isPersonLoginKind, personLoginKinds, loginRoutes as routes, tokenKinds, type GithubSignInPoll, type PersonLoginKind, type TokenKind } from "../../contract/logins.ts";
 import type { Person } from "../../foundation/ids.ts";
 import type { GitIdentity } from "../../protocol/spawn.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
@@ -27,7 +27,7 @@ function singleStringField(body: unknown, key: string): string {
 function keyLogins(sharedInstall: boolean, definitions: Readonly<Record<string, HarnessDefinition>>): ReadonlyMap<string, SecretGrant> {
   if (!sharedInstall) return new Map();
   return new Map(Object.entries(definitions).flatMap(([id, { signIn, shared }]) =>
-    shared && signIn !== null && signIn.login === undefined && !isLoginKind(id) ? signIn.grants.slice(0, 1).filter(ownable).map((grant) => [id, grant] as const) : []));
+    shared && signIn !== null && signIn.login === undefined && !isPersonLoginKind(id) ? signIn.grants.slice(0, 1).filter(ownable).map((grant) => [id, grant] as const) : []));
 }
 
 function ownable({ name, hosts }: SecretGrant): boolean {
@@ -43,10 +43,10 @@ const isKey = (secret: { name: string; hosts: readonly string[] }, grant: Secret
   secret.name === grant.name && secret.hosts.length === grant.hosts.length && grant.hosts.every((host) => secret.hosts.includes(host));
 
 function loginNamed(name: string, keys: ReadonlyMap<string, SecretGrant>): { kind: PersonLoginKind } | { key: SecretGrant } {
-  if (isLoginKind(name)) return { kind: name };
+  if (isPersonLoginKind(name)) return { kind: name };
   const key = keys.get(name);
   if (key !== undefined) return { key };
-  throw new Refusal("missing", `no login ${name}: the logins are ${[...loginKinds, ...keys.keys()].join(", ")}`);
+  throw new Refusal("missing", `no login ${name}: the logins are ${[...personLoginKinds, ...keys.keys()].join(", ")}`);
 }
 
 /** A GitHub token is stored with the identity GitHub reads for it, so a token GitHub refuses or cannot be asked about is not stored. */

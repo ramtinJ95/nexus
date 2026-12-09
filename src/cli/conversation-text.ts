@@ -1,6 +1,7 @@
 import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import type { ConversationView, EntryRecord, InboxState, LiveState } from "@earendil-works/pi-durable";
-import { usageLimitText, type WorkerConversation, type WorkerEntry, type PromptSource } from "../contract/threads.ts";
+import { usageLimitText } from "../contract/threads.ts";
+import type { PromptSource, WorkerConversation, WorkerEntry } from "../contract/worker-entry.ts";
 import { queuedOf } from "../contract/streams.ts";
 import { workerHarness, workerNames } from "../protocol/harnesses.ts";
 import { clip } from "./format.ts";
