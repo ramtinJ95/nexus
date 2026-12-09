@@ -186,5 +186,7 @@ GET /v1/threads/{other}/attach                | deny:403 | deny:403
 WS /v1/threads/{other}/attach                 | deny:403 | deny:403
 WS /v1/threads/{other}/exec                   | deny:403 | deny:403
 WS /v1/threads/{other}/seed                   | deny:403 | deny:403
+PUT /v1/threads/{other} [wrong-method]        | 405      | 405
+POST /v1/own [wrong-method]                   | 405      | 405
 POST /v1/threads/{other}/archive              | deny:403 | allow
 DELETE /v1/threads/{other}                    | deny:403 | allow

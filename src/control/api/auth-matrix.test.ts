@@ -3,19 +3,20 @@
  * plus wrong methods, unknown paths, query variants, cross-site/host checks and WebSocket upgrades, recorded as
  * compact decisions (allow / deny:401 / deny:403 / deny:415 / 404 / 405) in auth-matrix.txt.
  *
- * The route inventory is derived from the route registries themselves so adding a route without an auth entry fails.
- * auth-matrix.txt is an independent human-reviewed record of who may call what; NEXUS_AUTH_MATRIX_UPDATE=1 rewrites it.
+ * The inventory test inspects the live featureRoutes() table and the actual registration arrays in server.ts and
+ * ws-upgrades.ts (failing closed on any unrecognized entry) plus all src/contract/*.ts route exports, so adding a
+ * route anywhere without exercising its authorization fails. auth-matrix.txt is an independent human-reviewed record
+ * of who may call what; NEXUS_AUTH_MATRIX_UPDATE=1 rewrites it.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { transformSync } from "esbuild";
 import { tokenDigest } from "../../protocol/deploy.ts";
 import type { ApiRoute } from "../../contract/route.ts";
-import { attachRoute } from "../../contract/attach-parse.ts";
-import { execRoute } from "../../contract/attach.ts";
-import { seedRoute } from "../../contract/handoff.ts";
+import { pathPattern } from "../../util/route-path.ts";
 import { pageUrls } from "../dashboard/contract.ts";
 import { featureRoutes } from "./routes.ts";
 import { pathOf } from "./http-server.ts";
@@ -27,6 +28,8 @@ import { tailnet } from "../../test-support/people.ts";
 const update = process.env.NEXUS_AUTH_MATRIX_UPDATE === "1";
 const matrixFile = new URL("./auth-matrix.txt", import.meta.url);
 const contractDir = new URL("../../contract", import.meta.url);
+const serverFile = new URL("./server.ts", import.meta.url);
+const wsUpgradesFile = new URL("./ws-upgrades.ts", import.meta.url);
 
 const firebat = "nFIREBAT" as TailnetNodeId;
 const bench = "nBENCH" as TailnetNodeId;
@@ -81,32 +84,41 @@ interface Probe {
   body?: unknown;
   headers?: Record<string, string>;
   local?: boolean;
-  /** Template path (e.g. /v1/threads/{thread}/messages) when derived from a registered route. */
+  /** Template path (e.g. /v1/threads/{thread}/messages) when derived from a registered route or shared variant. */
   template?: string;
 }
 
-/** Discovers every ApiRoute and upgrade RegExp exported from src/contract/*.ts. */
-async function discoverContractRoutes(): Promise<{ api: ApiRoute[]; upgrades: { name: string; pattern: RegExp }[] }> {
+interface ContractDiscovery {
+  api: ApiRoute[];
+  routeTables: Map<string, Record<string, ApiRoute>>;
+  regexExports: Map<string, RegExp>;
+}
+
+/** Discovers every ApiRoute table and *Route RegExp exported from src/contract/*.ts. */
+async function discoverContractRoutes(): Promise<ContractDiscovery> {
   const files = readdirSync(contractDir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).sort();
   const api: ApiRoute[] = [];
-  const upgrades: { name: string; pattern: RegExp }[] = [];
+  const routeTables = new Map<string, Record<string, ApiRoute>>();
+  const regexExports = new Map<string, RegExp>();
   for (const file of files) {
     const mod = await import(new URL(`./${file}`, `${contractDir.href}/`).href) as Record<string, unknown>;
     for (const [exp, val] of Object.entries(mod)) {
       if (val instanceof RegExp && /Route$/.test(exp)) {
-        upgrades.push({ name: exp, pattern: val });
+        regexExports.set(exp, val);
       } else if (val !== null && typeof val === "object" && !Array.isArray(val) && /Routes$/.test(exp)) {
-        for (const entry of Object.values(val)) {
+        const table: Record<string, ApiRoute> = {};
+        for (const [k, entry] of Object.entries(val)) {
           if (entry !== null && typeof entry === "object" && "method" in entry && "path" in entry) {
+            table[k] = entry as ApiRoute;
             api.push(entry as ApiRoute);
           }
         }
+        if (Object.keys(table).length > 0) routeTables.set(exp, table);
       }
     }
   }
   api.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
-  upgrades.sort((a, b) => a.name.localeCompare(b.name));
-  return { api, upgrades };
+  return { api, routeTables, regexExports };
 }
 
 /** Every dashboard page route derived directly from dashboard/contract.ts `pageUrls`. */
@@ -141,6 +153,348 @@ function registeredFeatureRoutes(): readonly RouteEntry[] {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Test-only fail-closed inspection of server.ts and ws-upgrades.ts
+// ---------------------------------------------------------------------------
+
+const regexPrefixKeywords = new Set(["return", "case", "throw", "in", "of", "typeof", "void", "delete", "await", "yield", "new", "else"]);
+
+/** Finds the matching closing bracket (`]`/`}`/`)`) for `openAt`, skipping JS strings, templates, comments and regex literals. */
+function findMatchingClose(code: string, openAt: number): number {
+  const open = code[openAt]!;
+  const close = open === "[" ? "]" : open === "{" ? "}" : ")";
+  let depth = 0;
+  let lastSig = "";
+  let lastWord = "";
+  for (let i = openAt; i < code.length; i++) {
+    const ch = code[i]!;
+    if (ch === "/" && code[i + 1] === "/") {
+      const nl = code.indexOf("\n", i + 2);
+      i = nl === -1 ? code.length : nl;
+      continue;
+    }
+    if (ch === "/" && code[i + 1] === "*") {
+      const end = code.indexOf("*/", i + 2);
+      if (end === -1) throw new Error("unterminated block comment");
+      i = end + 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      i++;
+      while (i < code.length && code[i] !== ch) i += code[i] === "\\" ? 2 : 1;
+      lastSig = ch;
+      lastWord = "";
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      while (i < code.length && code[i] !== "`") {
+        if (code[i] === "\\") i += 2;
+        else if (code[i] === "$" && code[i + 1] === "{") { i = findMatchingClose(code, i + 1) + 1; }
+        else i++;
+      }
+      lastSig = "`";
+      lastWord = "";
+      continue;
+    }
+    if (ch === "/" && (lastSig === "" || "([{,;:?= !&|^+-*%~<>".includes(lastSig) || regexPrefixKeywords.has(lastWord))) {
+      let inClass = false;
+      i++;
+      while (i < code.length) {
+        if (code[i] === "\\") { i += 2; continue; }
+        if (code[i] === "[") inClass = true;
+        else if (code[i] === "]") inClass = false;
+        else if (code[i] === "/" && !inClass) break;
+        i++;
+      }
+      while (i + 1 < code.length && /[a-z]/i.test(code[i + 1]!)) i++;
+      lastSig = "/";
+      lastWord = "";
+      continue;
+    }
+    if (ch === open) depth++;
+    else if (ch === close && --depth === 0) return i;
+    if (!/\s/.test(ch)) {
+      if (/[A-Za-z0-9_$]/.test(ch)) {
+        lastWord = /[A-Za-z0-9_$]/.test(lastSig) ? lastWord + ch : ch;
+      } else {
+        lastWord = "";
+      }
+      lastSig = ch;
+    }
+  }
+  throw new Error(`unmatched ${open} at offset ${openAt}`);
+}
+
+/** Splits the top-level comma-separated elements of a JS list (`[...]`, `(...)`, `{...}`), stripping line comments. */
+function splitTopLevel(inner: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let lastSig = "";
+  let lastWord = "";
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]!;
+    if (ch === "/" && inner[i + 1] === "/") {
+      const nl = inner.indexOf("\n", i + 2);
+      i = nl === -1 ? inner.length : nl;
+      continue;
+    }
+    if (ch === "/" && inner[i + 1] === "*") {
+      const end = inner.indexOf("*/", i + 2);
+      i = end === -1 ? inner.length : end + 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      i++;
+      while (i < inner.length && inner[i] !== ch) i += inner[i] === "\\" ? 2 : 1;
+      lastSig = ch;
+      lastWord = "";
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      while (i < inner.length && inner[i] !== "`") {
+        if (inner[i] === "\\") i += 2;
+        else if (inner[i] === "$" && inner[i + 1] === "{") i = findMatchingClose(inner, i + 1) + 1;
+        else i++;
+      }
+      lastSig = "`";
+      lastWord = "";
+      continue;
+    }
+    if (ch === "/" && (lastSig === "" || "([{,;:?= !&|^+-*%~<>".includes(lastSig) || regexPrefixKeywords.has(lastWord))) {
+      let inClass = false;
+      i++;
+      while (i < inner.length) {
+        if (inner[i] === "\\") { i += 2; continue; }
+        if (inner[i] === "[") inClass = true;
+        else if (inner[i] === "]") inClass = false;
+        else if (inner[i] === "/" && !inClass) break;
+        i++;
+      }
+      while (i + 1 < inner.length && /[a-z]/i.test(inner[i + 1]!)) i++;
+      lastSig = "/";
+      lastWord = "";
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") {
+      i = findMatchingClose(inner, i);
+      lastSig = inner[i]!;
+      lastWord = "";
+      continue;
+    }
+    if (ch === ",") {
+      const piece = stripJsComments(inner.slice(start, i)).trim();
+      if (piece !== "") parts.push(piece);
+      start = i + 1;
+      lastSig = ",";
+      lastWord = "";
+      continue;
+    }
+    if (!/\s/.test(ch)) {
+      if (/[A-Za-z0-9_$]/.test(ch)) lastWord = /[A-Za-z0-9_$]/.test(lastSig) ? lastWord + ch : ch;
+      else lastWord = "";
+      lastSig = ch;
+    }
+  }
+  const tail = stripJsComments(inner.slice(start)).trim();
+  if (tail !== "") parts.push(tail);
+  return parts;
+}
+
+function stripJsComments(code: string): string {
+  let out = "";
+  let lastSig = "";
+  let lastWord = "";
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i]!;
+    if (ch === "/" && code[i + 1] === "/") {
+      const nl = code.indexOf("\n", i + 2);
+      if (nl === -1) break;
+      out += "\n";
+      i = nl;
+      continue;
+    }
+    if (ch === "/" && code[i + 1] === "*") {
+      const end = code.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const s = i;
+      i++;
+      while (i < code.length && code[i] !== ch) i += code[i] === "\\" ? 2 : 1;
+      out += code.slice(s, i + 1);
+      lastSig = ch;
+      lastWord = "";
+      continue;
+    }
+    if (ch === "`") {
+      const s = i;
+      i++;
+      while (i < code.length && code[i] !== "`") {
+        if (code[i] === "\\") i += 2;
+        else if (code[i] === "$" && code[i + 1] === "{") i = findMatchingClose(code, i + 1) + 1;
+        else i++;
+      }
+      out += code.slice(s, i + 1);
+      lastSig = "`";
+      lastWord = "";
+      continue;
+    }
+    if (ch === "/" && (lastSig === "" || "([{,;:?= !&|^+-*%~<>".includes(lastSig) || regexPrefixKeywords.has(lastWord))) {
+      const s = i;
+      let inClass = false;
+      i++;
+      while (i < code.length) {
+        if (code[i] === "\\") { i += 2; continue; }
+        if (code[i] === "[") inClass = true;
+        else if (code[i] === "]") inClass = false;
+        else if (code[i] === "/" && !inClass) break;
+        i++;
+      }
+      while (i + 1 < code.length && /[a-z]/i.test(code[i + 1]!)) i++;
+      out += code.slice(s, i + 1);
+      lastSig = "/";
+      lastWord = "";
+      continue;
+    }
+    out += ch;
+    if (!/\s/.test(ch)) {
+      if (/[A-Za-z0-9_$]/.test(ch)) lastWord = /[A-Za-z0-9_$]/.test(lastSig) ? lastWord + ch : ch;
+      else lastWord = "";
+      lastSig = ch;
+    }
+  }
+  return out;
+}
+
+/** Resolves a JS RegExp literal or an imported contract `*Route` identifier to a live RegExp, failing closed otherwise. */
+function resolveRegexExpr(expr: string, regexExports: ReadonlyMap<string, RegExp>, where: string): RegExp {
+  const trimmed = expr.trim();
+  const lit = /^\/((?:\\.|\[(?:\\.|[^\]])*\]|[^\\/])+)\/([a-z]*)$/.exec(trimmed);
+  if (lit !== null) return new RegExp(lit[1]!, lit[2]!);
+  const imported = regexExports.get(trimmed);
+  if (imported !== undefined) return imported;
+  assert.fail(`unrecognized route pattern ${JSON.stringify(trimmed)} in ${where}; update auth-matrix.test.ts to cover it`);
+}
+
+/** Parses a RouteEntry tuple expression `["METHOD", pattern, ...]` into `[method, RegExp]`. */
+function parseRouteTuple(expr: string, regexExports: ReadonlyMap<string, RegExp>, where: string): readonly [string, RegExp] {
+  const trimmed = expr.trim();
+  assert.ok(trimmed.startsWith("[") && trimmed.endsWith("]"), `expected RouteEntry tuple in ${where}, got: ${trimmed}`);
+  const items = splitTopLevel(trimmed.slice(1, -1));
+  assert.ok(items.length >= 2, `incomplete RouteEntry tuple in ${where}: ${trimmed}`);
+  const methodMatch = /^["'](GET|POST|PUT|PATCH|DELETE)["']$/.exec(items[0]!);
+  assert.ok(methodMatch !== null, `unrecognized HTTP method ${JSON.stringify(items[0])} in ${where}`);
+  return [methodMatch[1]!, resolveRegexExpr(items[1]!, regexExports, where)];
+}
+
+/**
+ * Inspects the actual `const routes = [...]` registration table in `src/control/api/server.ts` (after stripping TS
+ * types via esbuild) and expands `...featureRoutes(...)` via the live `featureRoutes()` call. Fails closed on any
+ * unrecognized element so no directly registered HTTP route can slip past without an auth-matrix probe.
+ */
+function inspectServerRoutes(discovery: ContractDiscovery): readonly (readonly [string, RegExp])[] {
+  const js = transformSync(readFileSync(serverFile, "utf8"), { loader: "ts" }).code;
+  const routesDecl = /\bconst routes\s*=\s*\[/.exec(js);
+  assert.ok(routesDecl !== null, "could not locate `const routes = [...]` in src/control/api/server.ts");
+  const open = routesDecl.index + routesDecl[0].length - 1;
+  const close = findMatchingClose(js, open);
+  const elements = splitTopLevel(js.slice(open + 1, close));
+  assert.ok(elements.length > 0, "server.ts routes table is empty");
+
+  const resolved: (readonly [string, RegExp])[] = [];
+  let sawFeatureRoutes = false;
+
+  for (const el of elements) {
+    if (/^\.\.\.featureRoutes\s*\(/.test(el)) {
+      sawFeatureRoutes = true;
+      for (const [method, regex] of registeredFeatureRoutes()) resolved.push([method, regex]);
+      continue;
+    }
+    const onCall = /^on\s*\(/.exec(el);
+    if (onCall !== null) {
+      const argOpen = onCall[0].length - 1;
+      const argClose = findMatchingClose(el, argOpen);
+      const firstArg = splitTopLevel(el.slice(argOpen + 1, argClose))[0] ?? "";
+      const prop = /^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)$/.exec(firstArg);
+      assert.ok(prop !== null, `unrecognized on(...) route target ${JSON.stringify(firstArg)} in server.ts`);
+      const route = discovery.routeTables.get(prop[1]!)?.[prop[2]!];
+      assert.ok(route !== undefined, `unknown contract route ${firstArg} in server.ts`);
+      resolved.push([route.method, pathPattern(route.path)]);
+      continue;
+    }
+    if (el.startsWith("[")) {
+      resolved.push(parseRouteTuple(el, discovery.regexExports, "server.ts routes"));
+      continue;
+    }
+    // Conditional single-helper spread such as `...joins === void 0 ? [] : [joinRoute(joins)]`.
+    const condHelper = /^\.\.\.[\s\S]+\?\s*\[\s*\]\s*:\s*\[\s*([A-Za-z_$][\w$]*)\s*\(/.exec(el);
+    if (condHelper !== null) {
+      const fnName = condHelper[1]!;
+      const fnDecl = new RegExp(`\\bfunction ${fnName}\\s*\\(`).exec(js);
+      assert.ok(fnDecl !== null, `could not locate helper ${fnName}() referenced in server.ts routes`);
+      const bodyOpen = js.indexOf("{", fnDecl.index);
+      const bodyClose = findMatchingClose(js, bodyOpen);
+      const body = js.slice(bodyOpen + 1, bodyClose);
+      const ret = /\breturn\s*\[/.exec(body);
+      assert.ok(ret !== null, `helper ${fnName}() in server.ts does not return a literal RouteEntry tuple`);
+      const tupleOpen = ret.index + ret[0].length - 1;
+      const tupleClose = findMatchingClose(body, tupleOpen);
+      resolved.push(parseRouteTuple(body.slice(tupleOpen, tupleClose + 1), discovery.regexExports, `server.ts ${fnName}()`));
+      continue;
+    }
+    assert.fail(`unrecognized registration in server.ts routes (fail closed): ${el}`);
+  }
+  assert.ok(sawFeatureRoutes, "server.ts routes must include ...featureRoutes(...)");
+  return resolved;
+}
+
+/**
+ * Inspects the actual `const specs = [...]` registration table in `src/control/api/ws-upgrades.ts` (and confirms
+ * `shouldUpgrade` dispatches exclusively through `specs`). Fails closed on any unrecognized spec or pattern so an
+ * inline WebSocket upgrade route without a contract export cannot bypass the auth matrix.
+ */
+function inspectWsUpgrades(discovery: ContractDiscovery): readonly { name: string; route: RegExp }[] {
+  const js = transformSync(readFileSync(wsUpgradesFile, "utf8"), { loader: "ts" }).code;
+  assert.match(js, /shouldUpgrade\s*=\s*\(req\)\s*=>[\s\S]*?specs\.some\(\(s\)\s*=>\s*s\.route\.test\(/, "ws-upgrades.ts shouldUpgrade must dispatch through specs");
+  const specsDecl = /\bconst specs\s*=\s*\[/.exec(js);
+  assert.ok(specsDecl !== null, "could not locate `const specs = [...]` in src/control/api/ws-upgrades.ts");
+  const open = specsDecl.index + specsDecl[0].length - 1;
+  const close = findMatchingClose(js, open);
+  const elements = splitTopLevel(js.slice(open + 1, close));
+  assert.ok(elements.length > 0, "ws-upgrades.ts specs table is empty");
+
+  const extractRouteFromObject = (objText: string, label: string): { name: string; route: RegExp } => {
+    assert.ok(objText.startsWith("{") && objText.endsWith("}"), `expected UpgradeSpec object for ${label}, got: ${objText}`);
+    const props = splitTopLevel(objText.slice(1, -1));
+    let name: string | undefined;
+    let routeExpr: string | undefined;
+    for (const p of props) {
+      const m = /^(name|route)\s*:\s*([\s\S]+)$/.exec(p);
+      if (m === null) continue;
+      if (m[1] === "name") name = m[2]!.trim().replace(/^["']|["']$/g, "");
+      else routeExpr = m[2]!.trim();
+    }
+    assert.ok(routeExpr !== undefined, `UpgradeSpec ${label} in ws-upgrades.ts has no literal route property`);
+    return { name: name ?? label, route: resolveRegexExpr(routeExpr, discovery.regexExports, `ws-upgrades.ts ${label}`) };
+  };
+
+  return elements.map((el) => {
+    if (el.startsWith("{")) return extractRouteFromObject(el, "inline spec");
+    if (/^[A-Za-z_$][\w$]*$/.test(el)) {
+      const specDecl = new RegExp(`\\bconst ${el}\\s*=\\s*\\{`).exec(js);
+      assert.ok(specDecl !== null, `could not locate UpgradeSpec ${el} in src/control/api/ws-upgrades.ts`);
+      const objOpen = specDecl.index + specDecl[0].length - 1;
+      const objClose = findMatchingClose(js, objOpen);
+      return extractRouteFromObject(js.slice(objOpen, objClose + 1), el);
+    }
+    return assert.fail(`unrecognized upgrade spec in ws-upgrades.ts specs (fail closed): ${el}`);
+  });
+}
+
 const upgradeProbeFor = (name: string): Probe => {
   switch (name) {
     case "attachRoute": return { label: "WS /v1/threads/{thread}/attach", kind: "ws", method: "WS", path: `/v1/threads/${t0}/attach?cols=100&rows=30`, template: "/v1/threads/{thread}/attach" };
@@ -151,11 +505,11 @@ const upgradeProbeFor = (name: string): Probe => {
 };
 
 /** Builds the complete solo probe list from the route registries plus edge/security/wrong-method/cross-site variants. */
-async function buildProbes(): Promise<{ probes: Probe[]; contractApi: ApiRoute[]; contractUpgrades: { name: string; pattern: RegExp }[] }> {
-  const { api: contractApi, upgrades: contractUpgrades } = await discoverContractRoutes();
+async function buildProbes(): Promise<{ probes: Probe[]; discovery: ContractDiscovery }> {
+  const discovery = await discoverContractRoutes();
 
   // 1. Every route declared in src/contract/*.ts.
-  const apiProbes: Probe[] = contractApi.map((r) => ({
+  const apiProbes: Probe[] = discovery.api.map((r) => ({
     label: `${r.method} ${r.path}`,
     kind: "http",
     method: r.method,
@@ -164,7 +518,7 @@ async function buildProbes(): Promise<{ probes: Probe[]; contractApi: ApiRoute[]
     template: r.path,
   }));
 
-  // 2. Non-contract routes registered directly in server.ts.
+  // 2. Non-contract HTTP routes registered directly in server.ts (verified against live server.ts inspection below).
   const serverProbes: Probe[] = [
     { label: "POST /v1/join", kind: "http", method: "POST", path: "/v1/join", body: { bogus: 1 }, template: "/v1/join" },
     { label: "GET /v1/threads/{thread}/attach", kind: "http", method: "GET", path: `/v1/threads/${t0}/attach?cols=100&rows=30`, template: "/v1/threads/{thread}/attach" },
@@ -173,8 +527,8 @@ async function buildProbes(): Promise<{ probes: Probe[]; contractApi: ApiRoute[]
   // 3. Dashboard page routes from dashboard/contract.ts.
   const pages = dashboardProbes();
 
-  // 4. WebSocket upgrades from src/contract/*.ts (*Route RegExps).
-  const wsProbes = contractUpgrades.map(({ name }) => upgradeProbeFor(name));
+  // 4. WebSocket upgrades from src/contract/*.ts (*Route RegExps, verified against live ws-upgrades.ts inspection below).
+  const wsProbes = [...discovery.regexExports.keys()].sort().map((name) => upgradeProbeFor(name));
 
   // 5. Query variants, wrong methods, unknown/malformed paths, local bypass, DNS rebinding, CSRF and cross-site cases.
   const variantProbes: Probe[] = [
@@ -191,14 +545,14 @@ async function buildProbes(): Promise<{ probes: Probe[]; contractApi: ApiRoute[]
     { label: "POST /v1/deployer/release [wrong-method]", kind: "http", method: "POST", path: "/v1/deployer/release", body: {} },
     { label: "GET /v1/deployer/report [wrong-method]", kind: "http", method: "GET", path: "/v1/deployer/report" },
     { label: "DELETE /v1/release [wrong-method]", kind: "http", method: "DELETE", path: "/v1/release", body: {} },
-    { label: "PUT /v1/threads/{thread} [wrong-method]", kind: "http", method: "PUT", path: `/v1/threads/${t0}`, body: {} },
+    { label: "PUT /v1/threads/{thread} [wrong-method]", kind: "http", method: "PUT", path: `/v1/threads/${t0}`, body: {}, template: "/v1/threads/{thread}" },
     { label: "GET /v1/threads/{thread}/archive [wrong-method]", kind: "http", method: "GET", path: `/v1/threads/${t0}/archive` },
     { label: "POST /v1/placement/{project} [wrong-method]", kind: "http", method: "POST", path: "/v1/placement/nosuch", body: {} },
     { label: "POST /v1/logins/{kind} [wrong-method]", kind: "http", method: "POST", path: "/v1/logins/claude", body: {} },
     { label: "GET /v1/logins/chatgpt/sign-in [wrong-method]", kind: "http", method: "GET", path: "/v1/logins/chatgpt/sign-in" },
     { label: "GET /v1/logins/antigravity/sign-in [wrong-method]", kind: "http", method: "GET", path: "/v1/logins/antigravity/sign-in" },
     { label: "GET /v1/logins/github/sign-in [wrong-method]", kind: "http", method: "GET", path: "/v1/logins/github/sign-in" },
-    { label: "POST /v1/own [wrong-method]", kind: "http", method: "POST", path: "/v1/own", body: {} },
+    { label: "POST /v1/own [wrong-method]", kind: "http", method: "POST", path: "/v1/own", body: {}, template: "/v1/own" },
     // Unknown and malformed paths
     { label: "GET /v1/nosuch", kind: "http", method: "GET", path: "/v1/nosuch" },
     { label: "POST /v1/nosuch", kind: "http", method: "POST", path: "/v1/nosuch", body: {} },
@@ -224,7 +578,7 @@ async function buildProbes(): Promise<{ probes: Probe[]; contractApi: ApiRoute[]
     { label: "POST /v1/threads [no-json]", kind: "http", method: "POST", path: "/v1/threads" },
   ];
 
-  return { probes: [...apiProbes, ...serverProbes, ...pages, ...wsProbes, ...variantProbes], contractApi, contractUpgrades };
+  return { probes: [...apiProbes, ...serverProbes, ...pages, ...wsProbes, ...variantProbes], discovery };
 }
 
 /** Sends one HTTP request from 127.0.0.2 (another machine) or 127.0.0.1 (local) and returns its status + refusal code. */
@@ -274,40 +628,36 @@ function formatTable(header: string, cols: readonly string[], rows: readonly { l
 }
 
 test("every route in featureRoutes, src/contract/, server.ts and ws-upgrades.ts is exercised by the auth matrix", async () => {
-  const { probes, contractApi, contractUpgrades } = await buildProbes();
+  const { probes, discovery } = await buildProbes();
   const httpProbes = probes.filter((p) => p.kind === "http");
   const wsProbes = probes.filter((p) => p.kind === "ws");
 
-  // 1. 100% of registered featureRoutes() entries must be matched by at least one exercised HTTP request.
-  const registered = registeredFeatureRoutes();
-  const unexercised = registered.filter(([method, regex]) =>
+  // 1. 100% of HTTP routes registered in server.ts (including expanded featureRoutes()) must be exercised.
+  const allServerRoutes = inspectServerRoutes(discovery);
+  const unexercisedHttp = allServerRoutes.filter(([method, regex]) =>
     !httpProbes.some((p) => p.method === method && pathOf(p.path) !== null && regex.test(pathOf(p.path)!)));
   assert.deepEqual(
-    unexercised.map(([method, regex]) => `${method} ${regex}`),
+    unexercisedHttp.map(([method, regex]) => `${method} ${regex}`),
     [],
-    "every registered feature route must be exercised by the auth matrix",
+    "every registered HTTP route in server.ts and featureRoutes() must be exercised by the auth matrix",
   );
 
-  // 2. Every contract ApiRoute is backed by a registered route (featureRoutes or server.ts health/whoami).
-  const serverPatterns: readonly (readonly [string, RegExp])[] = [
-    ["GET", /^\/v1\/health$/],
-    ["GET", /^\/v1\/whoami$/],
-    ["POST", /^\/v1\/join$/],
-    ["GET", attachRoute],
-  ];
-  const allServerRoutes: readonly (readonly [string, RegExp])[] = [...registered.map(([m, r]) => [m, r] as const), ...serverPatterns];
-  const orphanContract = contractApi.filter((r) => {
+  // 2. Every contract ApiRoute is backed by an actual registered route in server.ts / featureRoutes().
+  const orphanContract = discovery.api.filter((r) => {
     const filled = pathOf(fillPath(r.path))!;
     return !allServerRoutes.some(([m, regex]) => m === r.method && regex.test(filled));
   });
   assert.deepEqual(orphanContract, [], "every src/contract/ ApiRoute must match a registered server route");
 
-  // 3. Every upgrade route (attach, exec, seed) is exercised as a WebSocket upgrade.
-  const expectedUpgrades = [attachRoute, execRoute, seedRoute];
-  assert.equal(contractUpgrades.length, expectedUpgrades.length, "contract upgrade routes match ws-upgrades.ts");
-  for (const regex of expectedUpgrades) {
-    assert.ok(wsProbes.some((p) => regex.test(pathOf(p.path)!)), `WebSocket upgrade ${regex} must be exercised`);
-  }
+  // 3. 100% of WebSocket upgrade specs registered in ws-upgrades.ts must be exercised.
+  const actualUpgrades = inspectWsUpgrades(discovery);
+  const unexercisedWs = actualUpgrades.filter(({ route }) =>
+    !wsProbes.some((p) => pathOf(p.path) !== null && route.test(pathOf(p.path)!)));
+  assert.deepEqual(
+    unexercisedWs.map(({ name, route }) => `${name} ${route}`),
+    [],
+    "every WebSocket upgrade registered in ws-upgrades.ts must be exercised by the auth matrix",
+  );
 });
 
 test("each caller gets the allow, deny or 404 decision auth-matrix.txt records for every route", async (t) => {
