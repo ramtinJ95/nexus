@@ -465,19 +465,62 @@ if (import.meta.main) {
       }, `${name}: builder repo`);
 
       // Rule-carrying PYLON.md invariants that replace full-text golden pinning.
-      assert.match(plan["PYLON.md"], /Only these hosts are reachable\. Every other host is blocked, so an HTTP request to it gets `403 blocked by policy`\./, `${name}: network block rule`);
-      assert.match(plan["PYLON.md"], /never write one into a file, a git config or a remote URL\./, `${name}: secret placeholder rule`);
-      assert.match(plan["PYLON.md"], /only files on disk survive it\./, `${name}: sleep persistence rule`);
+      const guide = plan["PYLON.md"];
+      assert.ok(guide.includes("You run as `user`, who has passwordless sudo."), `${name}: user sudo rule`);
+      assert.ok(guide.includes("`nexus info --json` prints these facts, and /home/user/.nexus/pylon.json holds them."), `${name}: pylon info pointer`);
+      assert.ok(
+        guide.includes("Only these hosts are reachable. Every other host is blocked, so an HTTP request to it gets `403 blocked by policy`. Ask the human to add a host to the project if you need one."),
+        `${name}: network block and ask-human-for-host rule`,
+      );
+      for (const host of plan.boot.network.allowedHosts) {
+        assert.ok(guide.includes(`- ${host}\n`), `${name}: allowed host ${host} listed in PYLON.md`);
+      }
+      assert.ok(
+        guide.includes("Login shells have these variables. Each holds a placeholder that is swapped for the real value only in requests to the hosts listed, and the placeholder changes on every boot, so never write one into a file, a git config or a remote URL."),
+        `${name}: secret placeholder rule`,
+      );
+      for (const grant of plan.boot.network.secrets) {
+        assert.ok(guide.includes(`- ${grant.name}: ${grant.hosts.join(", ")}\n`), `${name}: secret ${grant.name} listed in PYLON.md`);
+      }
+      assert.ok(
+        guide.includes("A browser reaches a preview over HTTPS, but the app gets plain HTTP, with the public address in `Host` and `X-Forwarded-Proto: https`."),
+        `${name}: preview HTTPS termination rule`,
+      );
+      assert.ok(
+        guide.includes("so a preview cannot link to a plain-HTTP port there. A dev server that checks `Host` refuses the address until you allow it, as Vite's `server.allowedHosts: [\".ts.net\"]` does."),
+        `${name}: preview plain-HTTP and Host check rule`,
+      );
+      assert.ok(
+        guide.includes("A pause saves the disk and stops the VM, so only files on disk survive it. Processes, services and anything held in memory stop. On wake, Nexus runs .nexus/resume, starts the services again and relaunches the open sessions."),
+        `${name}: sleep persistence and on-wake resume/relaunch rule`,
+      );
+      assert.ok(
+        guide.includes("Nexus records pushed branches, an uncommitted working tree and ready previews as outputs on its own."),
+        `${name}: automatic outputs rule`,
+      );
+      assert.ok(
+        guide.includes("Nexus starts each service .nexus/services.yaml declares, one you add within seconds and one with a preview once its URL is assigned. A running service keeps its command and env until `nexus service restart`."),
+        `${name}: services lifecycle and restart rule`,
+      );
       if (row.shared) {
-        assert.match(plan["PYLON.md"], /Nexus sets git's global identity for user to alice@example\.com <alice@example\.com> on every boot\./, `${name}: shared git identity rule`);
-        assert.match(plan["PYLON.md"], /never store the token: no `gh auth login`, no credential store\./, `${name}: GH_TOKEN safety rule`);
+        assert.ok(
+          guide.includes("Nexus sets git's global identity for user to alice@example.com <alice@example.com> on every boot. Commit as this person; there is no separate agent account."),
+          `${name}: shared git identity and no-separate-agent-account rule`,
+        );
+        assert.ok(
+          guide.includes("`gh` reads GH_TOKEN, and git over HTTPS asks `gh` for it on each push, so never store the token: no `gh auth login`, no credential store. Use HTTPS remotes, because git over SSH reaches only the remotes this pylon booted with."),
+          `${name}: GH_TOKEN and HTTPS remote safety rule`,
+        );
       } else {
-        assert.match(plan["PYLON.md"], /do not invent an identity or infer one from a token\./, `${name}: solo no-identity rule`);
+        assert.ok(
+          guide.includes("Nexus has no git identity configured. Git is left unchanged. If a commit needs an identity, ask the human; do not invent an identity or infer one from a token."),
+          `${name}: solo no-identity rule`,
+        );
       }
       if (row.guide !== undefined) {
-        assert.ok(plan["PYLON.md"].includes(row.guide.trimEnd()), `${name}: guideFile text included verbatim in PYLON.md`);
+        assert.ok(guide.includes(row.guide.trimEnd()), `${name}: guideFile text included verbatim in PYLON.md`);
       } else {
-        assert.ok(!plan["PYLON.md"].includes("Have the operator's reviewer check your diff"), `${name}: no guideFile text when unset`);
+        assert.ok(!guide.includes("Have the operator's reviewer check your diff"), `${name}: no guideFile text when unset`);
       }
 
       if (plan.reviewer !== undefined && !("refused" in plan.reviewer)) {
