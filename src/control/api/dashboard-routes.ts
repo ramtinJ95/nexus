@@ -85,16 +85,17 @@ export function dashboardRoutes(
   }
 
   /**
-   * Shared shell data read once per render: projects, nodes, open threads (plus recent archives only for Home),
-   * closed counts, queued threads, and the unstarted pipeline items. Heavy per-thread details are never read here;
-   * each page's loader reads only what that page renders.
+   * Shared shell data read once per render: projects, nodes, open threads plus recent/unsettled archives (needed for
+   * both Home's Deployed column and the sidebar's kept-disk Needs-you count), closed counts, queued threads, and the
+   * unstarted pipeline items. Heavy per-thread details are never read here; each page's loader reads only what that
+   * page renders.
    */
-  async function loadShell({ roles, identity }: RequestCaller, now = Date.now(), includeDeployed = false) {
+  async function loadShell({ roles, identity }: RequestCaller, now = Date.now()) {
     const person = kit.personAs({ roles, identity });
     const promptPrefix = person === null ? null : (await options.setups.stored(person)).promptPrefix?.[claudeStartDialogHarness] ?? null;
     let prs: ReadonlyMap<ThreadId, number[]> | undefined;
     // The closed threads a page shows are few, so a render reads the rest of them only as counts.
-    const threads = registry.threads.threads(includeDeployed ? { status: openStatuses, archivedSince: now - deployedForMs } : { status: openStatuses });
+    const threads = registry.threads.threads({ status: openStatuses, archivedSince: now - deployedForMs });
     const reads = readOnce(registry, threads);
     // The sidebar and the home table show the same threads, so their rows are read together once one is asked for.
     let listed: ReadonlyMap<ThreadId, ThreadRow> | undefined;
@@ -201,7 +202,7 @@ export function dashboardRoutes(
 
   /** Home page: full inbox (with card details), pipeline items, and open + recently-archived threads. */
   const homeContext = async (r: RequestCaller, now = Date.now()): Promise<HomeContext> => {
-    const base = await loadShell(r, now, true);
+    const base = await loadShell(r, now);
     let reviews: readonly Review[] | undefined;
     const needs = needsOf(base.work(), kit.viewsOf(base.reads).detail);
     const pipeline = new Map(base.records.map((record) => [record.id, { record, thread: base.started.get(record.id)! }]));

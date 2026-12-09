@@ -3505,3 +3505,17 @@ test("/usage performs none of the heavy per-thread detail reads that Home needs 
   assert.equal(homeRes.status, 200);
   assert.ok(heavy[0][1].mock.callCount() > 0 && heavy[3][1].mock.callCount() > 0, "Home loads thread details for its Needs you cards");
 });
+
+test("the sidebar Needs-you badge counts a kept-disk archive consistently on every page", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const s = await seeded(t);
+  const old = await s.start("acme", "Old spike");
+  assert.equal((await s.call("POST", `/v1/threads/${old.id}/archive`, {})).status, 200);
+  t.mock.timers.setTime(Date.now() + 25 * 60 * 60_000);
+  for (let i = 0; i < 3; i++) s.registry.usage.finishSettle(old.id, "its pylon did not boot within 10 minutes", Date.now());
+  for (const path of ["/", "/usage", "/health", "/cluster", "/threads/closed", `/threads/${old.id}`]) {
+    const res = await s.call("GET", path);
+    assert.equal(res.status, 200, path);
+    assert.equal(needsCount(res.text), "1", `${path} counts the kept-disk archive in Needs you`);
+  }
+});

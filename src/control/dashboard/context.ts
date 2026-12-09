@@ -104,8 +104,6 @@ export interface HomeContext extends ThreadContext {
   role(thread: Thread): Role;
 }
 
-export type Context = HomeContext;
-
 export interface HomeView { offline: ReadonlySet<NodeName> }
 
 /**
