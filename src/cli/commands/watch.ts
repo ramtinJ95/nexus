@@ -11,7 +11,7 @@ import { agentView, threadRoutes, type WorkerEntry, type ListeningPort, type Thr
 import { workerFrames, maxEntries, queuedOf, streamRoutes, type WorkerFrame, type ViewFrame } from "../../contract/streams.ts";
 import type { RenderedWorkerEntry, RenderedEntry, RunLiveEvent, ThreadStateEvent, WatchEvent } from "../../contract/watch.ts";
 import { entryText, type View, queuedTexts, busy, conversationText, claudeEntryText, claudeText } from "../conversation-text.ts";
-import { workerNames } from "../../protocol/harnesses.ts";
+import { workerHarness, workerNames } from "../../protocol/harnesses.ts";
 
 function stateOf(d: ThreadDetail, working: boolean, queued: number): ThreadStateEvent {
   const parkedTasks = d.agent?.parkedTasks ?? 0;
@@ -400,14 +400,14 @@ function lastOf<E>(entries: readonly E[], text: (e: E) => string, reply: (e: E) 
 }
 const repliedIn = (entry: EntryRecord) => (entry.model ?? []).some((m) => m.role === "assistant" && m.content.some((part) => part.type === "text" && part.text !== ""));
 
-/** The short and full labels of the thread's worker's definition, which a worker command naming no harness takes as Claude Code's. */
-const workerName = (d: Pick<ThreadDetail, "worker">) => workerNames(d.worker?.harness ?? "claude-code").short;
-const workerLabel = (d: Pick<ThreadDetail, "worker">) => workerNames(d.worker?.harness ?? "claude-code").label;
+/** The short and full labels of the thread's worker's definition, defaulting when an older control plane omits the harness. */
+const workerName = (d: Pick<ThreadDetail, "worker">) => workerNames(workerHarness(d.worker?.harness)).short;
+const workerLabel = (d: Pick<ThreadDetail, "worker">) => workerNames(workerHarness(d.worker?.harness)).label;
 
 export const watchCommands: Readonly<Record<string, Command>> = {
   conversation: {
     help: [
-      "  nexus conversation <thread> [--last [N]]     the agent's transcript, or the Claude worker's",
+      "  nexus conversation <thread> [--last [N]]     the agent's transcript, or the worker's",
       "    --last prints only the newest reply, and --last N the newest N entries",
     ],
     args: [1, 2],
@@ -420,11 +420,11 @@ export const watchCommands: Readonly<Record<string, Command>> = {
       const served = agentView((await request(api, threadRoutes.conversation, { thread: id! }))!);
       if (last === null) {
         if (served.kind !== "worker") return { json: served.view, text: conversationText(served.view) };
-        return { json: served.view, text: claudeText(served.view, workerNames(served.view.harness ?? "claude-code").short) };
+        return { json: served.view, text: claudeText(served.view, workerNames(workerHarness(served.view.harness)).short) };
       }
       if (served.kind === "worker") {
         const pullRequests = new Set<string>();
-        const label = workerNames(served.view.harness ?? "claude-code").label;
+        const label = workerNames(workerHarness(served.view.harness)).label;
         const picked = lastOf(served.view.entries, (e) => claudeEntryText(e, pullRequests, undefined, label), (e) => e.kind === "reply", last);
         return { json: { ...served.view, entries: picked.entries }, text: picked.text };
       }
@@ -434,7 +434,7 @@ export const watchCommands: Readonly<Record<string, Command>> = {
   },
   watch: {
     help: [
-      "  nexus watch <thread> [--interval MS] [--until-idle]   the conversation, or the Claude worker's transcript, as it grows",
+      "  nexus watch <thread> [--interval MS] [--until-idle]   the conversation, or the worker's transcript, as it grows",
       "    --until-idle ends once the run replies, with exit code 0, or 10 when it parks, 11 when it fails, 12 when it waits on you",
     ],
     args: [1, 1],
