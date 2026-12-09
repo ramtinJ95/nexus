@@ -16,7 +16,7 @@ import { createInitialLaunches, type ProbeDeps } from "../run.ts";
 import { createCommands } from "../commands-route.ts";
 import { createClaudeSessionLocks } from "./session-wake.ts";
 import { seedClaudeState } from "./launchers.ts";
-import { fakeCore, fakeGuest, type ExecReply } from "../../backends/fake-guest.ts";
+import { fakeCore, fakeGuest, type ExecReply } from "../../test-support/fake-guest.ts";
 import type { VmBackend } from "../../backends/backend.ts";
 import type { InitialSession } from "../../protocol/jobs.ts";
 import type { PylonCommand } from "../../protocol/commands.ts";

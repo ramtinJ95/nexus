@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeVm } from "./fake-vm.ts";
+import { fakeVm } from "../test-support/fake-vm.ts";
 import { direct } from "./guest.ts";
 
 const sleeping = (cmd: string) => cmd.startsWith("sleep");

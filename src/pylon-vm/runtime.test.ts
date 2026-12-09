@@ -4,7 +4,7 @@ import { bootSchema, type Action, type BootSpec, type SandboxRecord } from "./co
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
-import { fakeVm, type WritePhase } from "./fake-vm.ts";
+import { fakeVm, type WritePhase } from "../test-support/fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
 import { hookFailsBoot } from "../guest-contract.ts";

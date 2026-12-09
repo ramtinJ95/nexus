@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import type { VM } from "@earendil-works/gondolin";
 import { asUserIn } from "../backends/pylon-boot.ts";
-import { fakeVm, fileNotFound } from "./fake-vm.ts";
+import { fakeVm, fileNotFound } from "../test-support/fake-vm.ts";
 import { GuestProcesses, SupervisorDied } from "./processes.ts";
 
 /** The work's error, or "answered". The deadline only ends a hang: a loaded suite can take seconds over what takes milliseconds alone. */

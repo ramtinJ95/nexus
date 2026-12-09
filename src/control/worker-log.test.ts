@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { localPipes } from "../backends/fake-guest.ts";
+import { localPipes } from "../test-support/fake-guest.ts";
 import { tempDir, until } from "../test-support/kit.ts";
 import type { WorkerEntry } from "../contract/worker-entry.ts";
 import { textLimits, transcriptStart as start } from "./claude-transcript.ts";

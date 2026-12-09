@@ -13,7 +13,7 @@ import { claudeTextProblem } from "../../protocol/agent-kinds.ts";
 import { deniedEntry } from "../../protocol/models.ts";
 import type { Guest } from "../../backends/backend.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
-import { coreError, coreOk, fakeCore, fakeGuest, launchedProgram, sessionsFileReply, shellWords, slowStart, stillStarting, type ExecReply, type FakeCore, type FakeTerminal } from "../../backends/fake-guest.ts";
+import { coreError, coreOk, fakeCore, fakeGuest, launchedProgram, sessionsFileReply, shellWords, slowStart, stillStarting, type ExecReply, type FakeCore, type FakeTerminal } from "../../test-support/fake-guest.ts";
 import { shellQuote } from "../../foundation/shell.ts";
 import { coreViewer, ensureCore } from "../../guest-contract.ts";
 import { coreCall } from "./core.ts";

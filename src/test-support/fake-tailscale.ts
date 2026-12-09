@@ -3,7 +3,7 @@
  * `tailscale serve status --json` printed in S6. No real tailscaled is contacted.
  */
 import { request } from "node:http";
-import type { HttpsGet } from "./serve.ts";
+import type { HttpsGet } from "../probe/serve.ts";
 import type { TailscaleCli } from "../tailscale.ts";
 
 export const nodeHost = "infra-testbench.example.ts.net";

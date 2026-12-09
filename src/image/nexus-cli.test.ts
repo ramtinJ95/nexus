@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { Guest } from "../backends/backend.ts";
-import { fakeGuest } from "../backends/fake-guest.ts";
+import { fakeGuest } from "../test-support/fake-guest.ts";
 import { renderOverlay } from "../control/overlay.ts";
 import type { ProjectId } from "../foundation/ids.ts";
 import type { ServiceDecl } from "../services-file.ts";

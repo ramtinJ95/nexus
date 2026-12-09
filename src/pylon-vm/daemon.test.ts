@@ -35,7 +35,7 @@ async function launched(t: TestContext, instance = name, holdChmod = false) {
 	await writeFile(join(runnerTmp, "runner.txt"), "the runner's");
 	const child = spawn(
 		process.execPath,
-		["--import", fileURLToPath(new URL("./fake-runtime.ts", import.meta.url)), fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir],
+		["--import", fileURLToPath(new URL("../test-support/fake-runtime.ts", import.meta.url)), fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir],
 		{ stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, TMPDIR: runnerTmp, NEXUS_TEST_HOLD_CHMOD: holdChmod ? "1" : "" } },
 	);
 	t.after(() => child.kill("SIGKILL"));

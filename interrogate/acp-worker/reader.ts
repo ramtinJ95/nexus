@@ -1,5 +1,5 @@
 /** The existing reader on a log of WorkerEntry lines, as W4's bridge appends them: does the cursor follow, and what does it parse? */
-import { localPipes } from "../../src/backends/fake-guest.ts";
+import { localPipes } from "../../src/test-support/fake-guest.ts";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

@@ -25,7 +25,7 @@ import { probeRoutes, type CallerRole, type ProbeRoute } from "../protocol/route
 import { envelope, ingest } from "../control/reconcile.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { type BackendPylon, type Guest, type VmBackend } from "../backends/backend.ts";
-import { fakeTailscale, nodeHost, viaGateway } from "./fake-tailscale.ts";
+import { fakeTailscale, nodeHost, viaGateway } from "../test-support/fake-tailscale.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { ProjectId } from "../foundation/ids.ts";
 import { Agent, fetch as undiciFetch } from "undici";
@@ -37,7 +37,7 @@ import { Agent, fetch as undiciFetch } from "undici";
 const ownConnection = new Agent().compose((dispatch) => (options, handler) => dispatch({ ...options, reset: true }, handler));
 const fetch = (url: string, init: Parameters<typeof undiciFetch>[1] = {}) => undiciFetch(url, { ...init, dispatcher: ownConnection });
 import type { ArtifactManifest, BundleManifest, HashedManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
-import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, type FakeTerminal } from "../backends/fake-guest.ts";
+import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, type FakeTerminal } from "../test-support/fake-guest.ts";
 import { ensureCore } from "../guest-contract.ts";
 import { checkoutReader } from "../checkout-files.ts";
 import type { HostBridge, HostBridgeAnswer } from "../host-bridge.ts";

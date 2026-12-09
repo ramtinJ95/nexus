@@ -37,7 +37,7 @@ import { startProbe } from "../../probe/server.ts";
 import { nodeSecrets } from "../../probe/config.ts";
 import { probePauseSessions, runJob, type ProbeDeps } from "../../probe/run.ts";
 import { createClaudeSessionLocks } from "../../probe/guest/session-wake.ts";
-import { coreOk } from "../fake-guest.ts";
+import { coreOk } from "../../test-support/fake-guest.ts";
 import { coreCall, noCoreExit } from "../../probe/guest/core.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import type { TemplateBuildInputs, TemplateManifest } from "../../protocol/images.ts";

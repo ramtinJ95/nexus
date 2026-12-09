@@ -55,7 +55,7 @@ import { NoGithubIdentity } from "../../../../src/control/logins.ts";
 import type { ChatgptSignInFlow } from "../../../../src/control/login-flows.ts";
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import type { GitIdentity } from "../../../../src/protocol/spawn.ts";
-import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/probe/fake-tailscale.ts";
+import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/test-support/fake-tailscale.ts";
 import { startProbe } from "../../../../src/probe/server.ts";
 import { harnessDefinitionsSchema } from "../../../../src/protocol/agent-kinds.ts";
 import type { ImageId, NodeName, Person, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../../../src/foundation/ids.ts";

@@ -10,7 +10,7 @@ import { createServer as createTcpServer } from "node:net";
 import type { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { configSchema, type BootSpec, type SandboxRecord } from "./contracts.ts";
-import { fileNotFound, watched } from "./fake-vm.ts";
+import { fileNotFound, watched } from "../test-support/fake-vm.ts";
 import { lifecycleQueue, SandboxRuntime } from "./runtime.ts";
 import { vmGuest } from "./guest.ts";
 import { answersScript, GuestServices } from "./services.ts";

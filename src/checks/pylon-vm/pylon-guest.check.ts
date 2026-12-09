@@ -27,7 +27,7 @@ import type { ConversationId, DocumentReader } from "@earendil-works/pi-durable"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { createEnvConformance } from "@earendil-works/pi-durable/testing";
 import { pylonEnvs } from "../../control/harness/pylon-env.ts";
-import { fakeTailscale, nodeHost, viaGateway } from "../../probe/fake-tailscale.ts";
+import { fakeTailscale, nodeHost, viaGateway } from "../../test-support/fake-tailscale.ts";
 import { nodeSecrets } from "../../probe/config.ts";
 import { startProbe } from "../../probe/server.ts";
 import { checkpointId, pylonIdOf, threadOfPylon, type JobId, type NodeName, type TailnetNodeId, type ThreadId } from "../../foundation/ids.ts";

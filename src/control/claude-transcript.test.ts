@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { errorStop, parseRecord, readTranscript, readTranscriptImage, transcriptStart as start, type TranscriptCursor } from "./claude-transcript.ts";
 import { maxRecordBytes, type WorkerEntry } from "../contract/worker-entry.ts";
 import { usageLimitText } from "../contract/threads.ts";
-import { localPipes } from "../backends/fake-guest.ts";
+import { localPipes } from "../test-support/fake-guest.ts";
 import type { ByteStream } from "../protocol/streams.ts";
 import { tempDir } from "../test-support/kit.ts";
 
