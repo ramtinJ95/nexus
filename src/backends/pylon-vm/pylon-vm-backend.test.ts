@@ -23,7 +23,6 @@ import { fakeVm, fileNotFound } from "../../test-support/fake-vm.ts";
 import type { VM } from "@earendil-works/gondolin";
 import { asUserIn, bootHooks, commitMissing } from "../pylon-boot.ts";
 import { bundlePartsMissing } from "../owner-setup.ts";
-import { launchers } from "../../probe/guest/launchers.ts";
 import { configSchema, settled, setupExited, type BootSpec, type Inspection, type SandboxConfig, type SandboxRecord } from "../../pylon-vm/contracts.ts";
 import { checkoutDir, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
 import { groupMembers, identityOf } from "../../pylon-vm/identity.ts";
@@ -33,7 +32,7 @@ import { retryStopDeadlines, scratchSweepAgeMs } from "../../pylon-vm/client.ts"
 import { stateFiles } from "../../pylon-vm/instance-layout.ts";
 import { rotateLog } from "../../pylon-vm/log-rotation.ts";
 import { chatgptTokenGrant } from "../../protocol/secret-grants.ts";
-import type { HarnessDefinition } from "../../protocol/harnesses.ts";
+import { harnessLoginCommand, type HarnessDefinition } from "../../protocol/harnesses.ts";
 import type { BootInputs } from "../../protocol/spawn.ts";
 import type { ImageId, NodeName, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../foundation/ids.ts";
 import type { BrokenCause, ProbeEvent } from "../../protocol/observations.ts";
@@ -285,21 +284,21 @@ test("a boot granted the ChatGPT token signs pi and then Codex in after the dotf
   const order = (hooks: readonly string[], parts: readonly string[]) => parts.map((part) => after(hooks).indexOf(part));
   assert.equal(granted.length, 2);
   assert.match(granted[0]!, /dotfiles: pulled/);
-  const [signIn, codex, git, core] = order(granted, [launchers.pi!.login!, launchers.codex!.login!, "git config --global user.name", "herdr-core serve"]);
+  const [signIn, codex, git, core] = order(granted, [harnessLoginCommand("pi")!, harnessLoginCommand("codex")!, "git config --global user.name", "herdr-core serve"]);
   assert.ok(signIn! > -1, "pi signs in after the pull, whose install may replace ~/.pi/agent files");
   assert.ok(codex! > signIn!, "then Codex, whose ~/.codex/config.toml the pull may replace too");
   assert.ok(git! > codex! && core! > git!, "the core starts last");
   const ungranted = bootHooks(bootOf("pylon-pi", { gitIdentity }));
   assert.equal(ungranted.length, 2, "a boot without the grant runs the hooks it always ran");
   assert.match(ungranted[0]!, /dotfiles: pulled/);
-  assert.deepEqual(order(ungranted, [launchers.pi!.login!, launchers.codex!.login!]), [-1, -1]);
+  assert.deepEqual(order(ungranted, [harnessLoginCommand("pi")!, harnessLoginCommand("codex")!]), [-1, -1]);
   assert.ok(order(ungranted, ["herdr-core serve"])[0]! > order(ungranted, ["git config --global user.name"])[0]!);
 });
 
 test("pi's ChatGPT sign-in merges the placeholder into auth.json, keeping every other provider, and leaves a file it cannot read alone", async () => {
   const home = await mkdtemp(join(scratch, "home-"));
   const file = join(home, ".pi", "agent", "auth.json");
-  const signIn = (env: Record<string, string>) => spawnSync("sh", ["-c", launchers.pi!.login!], { env: { PATH: process.env.PATH!, HOME: home, ...env }, encoding: "utf8" });
+  const signIn = (env: Record<string, string>) => spawnSync("sh", ["-c", harnessLoginCommand("pi")!], { env: { PATH: process.env.PATH!, HOME: home, ...env }, encoding: "utf8" });
   const openai = { type: "oauth", access: "GONDOLIN_SECRET_placeholder", refresh: "", expires: 4102444800000 };
 
   let run = signIn({ NEXUS_CHATGPT_TOKEN: "GONDOLIN_SECRET_placeholder" });

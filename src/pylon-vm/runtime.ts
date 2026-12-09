@@ -33,20 +33,6 @@ import { checkoutDir, nexusKvm, servicesFile as contractServicesFile, workspaceD
 import { bootPolicyLimits, hookFailsBoot, secretsProfile, type GuestStep } from "../guest-contract.ts";
 
 /**
- * Logs a resume's output and then one `resume:` line with its outcome, however long it runs. A failed resume
- * does not fail the boot, so that an agent can still fix the script. Waits at most `waitMs`, and true means
- * the resume is still running and is followed to its end in the background.
- */
-export async function reportResume(
-	processes: Pick<GuestProcesses, "status">,
-	pid: string,
-	waitMs: number,
-	log: (line: string) => void,
-): Promise<boolean> {
-	return (await runResumeSteps({ launch: async () => pid, status: (p, ms) => processes.status(p, ms) }, ["resume"], "/", waitMs, log)) !== undefined;
-}
-
-/**
  * Runs one or more resume steps in order, preserving each structured step's `user` and `cwd`. Stops on the first
  * non-zero exit (matching `&&`), logs output and a final `resume: exited ...` line, and shares `waitMs` across
  * steps before letting the active step and any remaining steps continue in the background. Returns the running

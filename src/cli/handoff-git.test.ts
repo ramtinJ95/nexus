@@ -20,7 +20,6 @@ import type { WorkerHandoff } from "../control/claude-worker.ts";
 import { codexProvider, harnesses, withBuiltIns } from "../protocol/harnesses.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { claudeConversation, filesOf, gitIn, laptopCheckout, notesHarness, onThisMachine, pylonCheckout } from "../test-support/handoff-kit.ts";
-import { launchers } from "../probe/guest/launchers.ts";
 import { checkoutOf, snapshot } from "./handoff-git.ts";
 
 const run = promisify(execFile);
@@ -336,7 +335,7 @@ test("an agent that lists sessions only once signed in fails the seed with its r
   assert.ok(!existsSync(main));
 
   // What a boot granted NEXUS_ANTIGRAVITY_TOKEN runs as Antigravity's login, here with a placeholder for its value.
-  const login = await run("sh", ["-c", launchers.antigravity.login!], { env: { ...process.env, HOME: pylon.root, NEXUS_ANTIGRAVITY_TOKEN: "placeholder" } });
+  const login = await run("sh", ["-c", harnesses.antigravity.signIn.loginCommand], { env: { ...process.env, HOME: pylon.root, NEXUS_ANTIGRAVITY_TOKEN: "placeholder" } });
   assert.match(login.stdout, /agy: signed in to Google through NEXUS_ANTIGRAVITY_TOKEN/);
   const applied = await seed();
   assert.equal(applied.code, 0, applied.output);
