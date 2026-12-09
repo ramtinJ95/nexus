@@ -7,7 +7,7 @@
  * loop, so a bundle of several MiB never stalls the control plane.
  */
 import { createHash } from "node:crypto";
-import { access, mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip as gunzipCallback, gzip as gzipCallback } from "node:zlib";
@@ -52,6 +52,11 @@ export interface FrozenSetup { files: readonly SetupUpload[]; bundle: FrozenBund
 export interface SetupStore {
   /** Paths, sizes and times, and what the bundle holds, never a file's content. */
   stored(person: Person): Promise<Omit<SetupStored, "person">>;
+  /**
+   * The person's stored first-prompt prefixes alone, or null when none are set. Cached per file state (modification
+   * time, size, inode and mode) so an unchanged file is not read again.
+   */
+  promptPrefixes(person: Person): Promise<PromptPrefixes | null>;
   /** For a start alone, which freezes them into the pylon's boot. Files sorted by path. */
   frozen(person: Person): Promise<FrozenSetup>;
   /** The gzipped archive of the person's bundle `id`, or null once a sync has dropped it. */
@@ -115,6 +120,7 @@ export function setupStore(dir: string): SetupStore {
   const bundlesOf = (person: Person) => join(dir, `${encodeURIComponent(person)}.bundles`);
   const archiveOf = (person: Person, id: BundleId) => join(bundlesOf(person), bundleFileName(id));
   const locks = keyedReadWriteLock<Person>();
+  const prefixCache = new Map<Person, { stamp: string; ok: true; prefixes: PromptPrefixes | null } | { stamp: string; ok: false; error: Error }>();
 
   const read = async (person: Person) => storedNow(await readPersonJson<Stored | OldStored>(personJsonPath(dir, person), "the setup", person, () => ({ files: {}, leftOut: [] })));
   async function archive(person: Person, id: BundleId): Promise<Buffer | null> {
@@ -136,6 +142,40 @@ export function setupStore(dir: string): SetupStore {
         bundle: shown,
         ...promptPrefix == null ? {} : { promptPrefix },
       };
+    },
+    async promptPrefixes(person) {
+      const file = personJsonPath(dir, person);
+      let stamp: string;
+      try {
+        const info = await stat(file, { bigint: true });
+        stamp = `${info.ino}:${info.mtimeNs}:${info.size}:${info.mode}`;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") {
+          prefixCache.delete(person);
+          return null;
+        }
+        stamp = `stat:${code ?? "unknown"}`;
+        const cached = prefixCache.get(person);
+        if (cached !== undefined && !cached.ok && cached.stamp === stamp) throw cached.error;
+        const error = new Error(`the setup of ${person} cannot be read: ${code ?? "unknown"}`);
+        prefixCache.set(person, { stamp, ok: false, error });
+        throw error;
+      }
+      const cached = prefixCache.get(person);
+      if (cached !== undefined && cached.stamp === stamp) {
+        if (cached.ok) return cached.prefixes;
+        throw cached.error;
+      }
+      try {
+        const prefixes = (await read(person)).promptPrefix ?? null;
+        prefixCache.set(person, { stamp, ok: true, prefixes });
+        return prefixes;
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        prefixCache.set(person, { stamp, ok: false, error });
+        throw error;
+      }
     },
     frozen: (person) => locks.read(person, async () => {
       const { files, bundle, promptPrefix } = await read(person);
@@ -183,6 +223,7 @@ export function setupStore(dir: string): SetupStore {
         ...prefix === null ? {} : { promptPrefix: prefix },
       };
       await writePersonJson(dir, person, files.length === 0 && bundle === null && prefix === null ? null : `${JSON.stringify(stored)}\n`);
+      prefixCache.delete(person);
       const kept = bundle === null ? null : bundleFileName(bundle.id);
       const names = await readdir(bundlesOf(person)).catch((err: NodeJS.ErrnoException) => err.code === "ENOENT" ? [] : Promise.reject(err));
       await Promise.all(names.filter((name) => name !== kept).map((name) => rm(join(bundlesOf(person), name), { force: true })));

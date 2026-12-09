@@ -4,7 +4,7 @@ import { test, type TestContext } from "node:test";
 import { envelope } from "../reconcile.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { StatementSync } from "node:sqlite";
 import { itemThread } from "../pipeline.ts";
 import type { PipelineItem } from "../../contract/projects.ts";
@@ -26,7 +26,9 @@ import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
 import { parseRecord, transcriptStart } from "../claude-transcript.ts";
 import type { WorkerConversation, WorkerEntry } from "../../contract/worker-entry.ts";
-import { callText, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
+import { callText, runningPylon, stoppedPylon, tempDir, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
+import { personJsonPath } from "../person-files.ts";
+import { setupStore } from "../setups.ts";
 import { claudeItems, conversationItems, imagePaths, type ShownWorker } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
 import type { PromptSenders } from "../inbox.ts";
@@ -3636,4 +3638,45 @@ test("the sidebar Needs-you badge counts a kept-disk archive consistently on eve
     assert.equal(res.status, 200, path);
     assert.equal(needsCount(res.text), "1", `${path} counts the kept-disk archive in Needs you`);
   }
+});
+
+test("an unreadable setup file leaves dashboard pages answering 200 and logs once per file change while the setup route still errors", async (t) => {
+  const dir = await tempDir("nexus-dashboard-bad-setup-", t);
+  await mkdir(dir, { recursive: true });
+  const file = personJsonPath(dir, operator);
+  await writeFile(file, "{not json");
+  await utimes(file, 1_700_000_000, 1_700_000_000);
+
+  const logged: string[] = [];
+  t.mock.method(console, "error", (msg: unknown) => { logged.push(String(msg)); });
+  const s = await seeded(t, { setups: setupStore(dir) });
+
+  const first = await s.call("GET", "/");
+  assert.equal(first.status, 200, "home answers 200 even with a damaged setup file");
+  assert.match(first.text, /Sent directly to Claude Code as its first prompt/, "renders without a prefix hint");
+  assert.equal(logged.length, 1, "logs the setup read failure once");
+  assert.match(logged[0]!, /cannot be read: not JSON/);
+
+  const second = await s.call("GET", "/");
+  assert.equal(second.status, 200);
+  assert.equal(logged.length, 1, "does not log again while the damaged file is unchanged");
+
+  const setupRes = await s.call("GET", "/v1/own/setup?skills=by-harness");
+  assert.equal(setupRes.status, 500, "the setup route still reports the unreadable setup file");
+
+  // Changing the damaged file logs once more for the new file state.
+  await writeFile(file, "{still broken");
+  await utimes(file, 1_700_000_001, 1_700_000_001);
+  assert.equal((await s.call("GET", "/")).status, 200);
+  assert.equal(logged.length, 2, "logs once more when the damaged file changes");
+  assert.equal((await s.call("GET", "/")).status, 200);
+  assert.equal(logged.length, 2, "does not repeat for the same changed file");
+
+  // Fixing the file restores the prefix hint without errors.
+  await writeFile(file, JSON.stringify({ files: {}, leftOut: [], promptPrefix: { "claude-code": "/ship" } }));
+  await utimes(file, 1_700_000_002, 1_700_000_002);
+  const fixed = await s.call("GET", "/");
+  assert.equal(fixed.status, 200);
+  assert.match(fixed.text, /Runs <code>\/ship<\/code> with this prompt/);
+  assert.equal(logged.length, 2);
 });
