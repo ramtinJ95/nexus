@@ -15,7 +15,7 @@ The control plane writes every record. Probes send facts in observations, and th
 | Thread | `threads` | [`Thread`](../src/contract/threads.ts) | You, and the harness. [Retention](#retention) deletes an archived thread idle for 7 days and purges a deleted one 7 days later |
 | Queued thread | `queued_threads` | [`QueuedThread`](../src/contract/threads.ts) | `nexus start --after`, until the thread starts. [Queued thread records](#queued-thread-records) describes it |
 | Claude transcript | `worker_transcripts` and `worker_entries` |  | Reads of the Claude worker's transcript in the pylon |
-| Pylon | `pylons` | [`StoredPylon`](../src/control/thread-store.ts) | Thread start |
+| Pylon | `pylons` | [`StoredPylon`](../src/control/pylon-store.ts) | Thread start |
 | Session | `sessions` | [`Session`](../src/contract/threads.ts) | Observations. Terminals opened by hand, such as in herdr-app, are adopted. A paused pylon's sessions keep their records |
 | Preview | `previews` | [`Preview`](../src/contract/pylon.ts) | The control plane allocates the port, never one its node's probe still routes. Observations list it once its node has published it and warmed its URL |
 | Output | `outputs` | [`Output`](../src/contract/threads.ts) | Observations, including outputs the agent declares with `nexus output add` |
