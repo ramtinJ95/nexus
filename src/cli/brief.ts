@@ -9,7 +9,7 @@ import type { z } from "zod";
 import { brokenRule, defaultAgent, startFields } from "../contract/threads-parse.ts";
 import type { itemSchema } from "../contract/projects-parse.ts";
 import { UsageError } from "./errors.ts";
-import { resourceOptions, resourcesOf, str, textFrom, type Values } from "./command.ts";
+import { fileFlagOf, resourceOptions, resourcesOf, str, textFileOptions, textFrom, type Values } from "./command.ts";
 
 /**
  * The fields left out have flags of their own: --cpus, --memory and --disk give `resources`, --after a list, and
@@ -19,7 +19,7 @@ const textFields = Object.keys(startFields.shape).filter((field) => !["resources
 /** A brief's message or Claude prompt may come from a file or stdin, as --message-file and --claude-file. */
 const fileFields = ["message", "claude"] as const;
 export const briefOptions = {
-  ...Object.fromEntries(textFields.map((field) => [field, { type: "string" }])), ...Object.fromEntries(fileFields.map((field) => [`${field}-file`, { type: "string" }])),
+  ...Object.fromEntries(textFields.map((field) => [field, { type: "string" }])), ...Object.assign({}, ...fileFields.map(textFileOptions)),
   ...resourceOptions, after: { type: "string" }, agent: { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
 const flagOf = (field: string) => `--${field === "planning" ? "plan" : field}`;
@@ -30,8 +30,7 @@ const flagOf = (field: string) => `--${field === "planning" ? "plan" : field}`;
  */
 export async function briefOf(v: Values, project: string, rules: Parameters<typeof brokenRule>[0], stdin: Readable, seated: boolean): Promise<z.input<typeof itemSchema> & { requestId?: string; planning?: true }> {
   const files = fileFields.flatMap((field) => {
-    const path = str(v, `${field}-file`);
-    if (path !== undefined && v[field] !== undefined) throw new UsageError(`--${field} and --${field}-file cannot be used together`);
+    const path = fileFlagOf(v, field);
     return path === undefined ? [] : [{ field, path }];
   });
   // The rules see a file's text as given before any is read, so a refused brief never waits on stdin.
