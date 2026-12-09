@@ -100,12 +100,15 @@ export const coreAttach = "hc";
  */
 export const coreViewer = "([^ ]*/)?(herdr-core|hc)( attach( .*)?)?";
 
+/** Herdr Core terminal label naming the harness Nexus opened in a terminal. */
+export const harnessLabel = "nexus.harness";
+
 /**
  * Prints the terminal of this machine to attach to, from a `terminal.list` reply, which lists live ones: `$1` when
  * listed, else the first a Nexus session runs in, else the first. It prints nothing when none is listed, and fails
  * when the reply cannot be read.
  */
-const attachTarget = `jq -rn --arg t "$1" 'input|[.result.terminals[]|select(.address|test("/")|not)]|(map(select(.address==$t))+map(select(.parent==null and .labels."nexus.harness"))+.)[0].address//empty'`;
+const attachTarget = `jq -rn --arg t "$1" 'input|[.result.terminals[]|select(.address|test("/")|not)]|(map(select(.address==$t))+map(select(.parent==null and .labels."${harnessLabel}"))+.)[0].address//empty'`;
 /**
  * The shell command a human's terminal runs in the pylon to attach to its core, which it starts first as a boot does
  * when none runs, and fails without. Its first argument, when not empty, is the terminal it attaches to, such as a

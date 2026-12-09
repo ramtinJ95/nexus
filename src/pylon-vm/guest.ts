@@ -17,7 +17,7 @@ import { installFileCommand, shellQuote as q } from "../foundation/shell.ts";
  */
 const gondolinSlots = 64;
 const runningSlots = 48;
-const commandMark = "NEXUS_GUEST_COMMAND";
+export const commandMark = "NEXUS_GUEST_COMMAND";
 /** Guest commands in a row that got no answer, past which the guest counts as not answering until it answers one. */
 const unansweredLimit = 3;
 type Slots = {

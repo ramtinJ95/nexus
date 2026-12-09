@@ -24,6 +24,7 @@ test("each name and limit equals the literal it replaced", () => {
     callTimeoutMs: 10_000,
     coreAttach: "hc",
     coreViewer: "([^ ]*/)?(herdr-core|hc)( attach( .*)?)?",
+    harnessLabel: "nexus.harness",
     coreStartMs: 5_000,
     secretsProfile: "/etc/profile.d/nexus-secrets.sh",
   });
