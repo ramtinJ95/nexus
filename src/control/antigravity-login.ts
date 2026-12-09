@@ -71,11 +71,15 @@ async function readClient(path: string): Promise<Client> {
   } finally {
     await file.close();
   }
-  let parsed: ReturnType<typeof clientSchema.safeParse> | null = null;
+  let raw: unknown;
   try {
-    parsed = clientSchema.safeParse(JSON.parse(text));
-  } catch {}
-  if (parsed?.success !== true) throw new Error(`antigravityClientFile ${path} must hold {"clientId": string, "clientSecret": string} and nothing else`);
+    raw = JSON.parse(text);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    throw new Error(`antigravityClientFile ${path} must hold {"clientId": string, "clientSecret": string} and nothing else`);
+  }
+  const parsed = clientSchema.safeParse(raw);
+  if (!parsed.success) throw new Error(`antigravityClientFile ${path} must hold {"clientId": string, "clientSecret": string} and nothing else`);
   return parsed.data;
 }
 
@@ -91,7 +95,10 @@ async function callToken(endpoint: string, form: Record<string, string>): Promis
   } catch (err) {
     throw new Error((err as Error).name === "TimeoutError" ? `Google's token endpoint did not answer in ${tokenCallMs / 1000} s` : "Google's token endpoint could not be reached");
   }
-  const body: unknown = await response.json().catch(() => null);
+  const body: unknown = await response.json().catch((err: unknown) => {
+    if (err instanceof SyntaxError) return null;
+    throw err;
+  });
   if (!response.ok) {
     throw new TokenRefused(response.status, parseOAuthErrorCode((body as { error?: unknown } | null)?.error));
   }
@@ -129,11 +136,15 @@ export function antigravityLogins(options: { file: string; clientFile: string; t
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
     }
-    let parsed: ReturnType<typeof heldSchema.safeParse> | null = null;
+    let raw: unknown;
     try {
-      parsed = heldSchema.safeParse(JSON.parse(text));
-    } catch {}
-    if (parsed?.success !== true) throw new Error(`${file} is not an Antigravity login this release reads`);
+      raw = JSON.parse(text);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      throw new Error(`${file} is not an Antigravity login this release reads`);
+    }
+    const parsed = heldSchema.safeParse(raw);
+    if (!parsed.success) throw new Error(`${file} is not an Antigravity login this release reads`);
     return parsed.data;
   }
 

@@ -108,6 +108,10 @@ export function assertPrivateKeyPem(pem: string): void {
 }
 
 const b64url = (value: string | Buffer) => Buffer.from(value).toString("base64url");
+const responseJsonOrNull = (res: Response): Promise<unknown> => res.json().catch((err: unknown) => {
+  if (err instanceof SyntaxError) return null;
+  throw err;
+});
 
 /** Signs a 9-minute RS256 App JWT (`iat` backdated 60s for clock skew, under GitHub's 10-minute cap). */
 export function signAppJwt(appId: string, privateKeyPem: string, nowMs: number = Date.now()): string {
@@ -166,7 +170,7 @@ export function installationTokenSource(
         redirect: "error",
       });
       if (res.ok) {
-        const body = await res.json().catch(() => null) as { permissions?: Record<string, string> } | null;
+        const body = await responseJsonOrNull(res) as { permissions?: Record<string, string> } | null;
         if (body?.permissions && typeof body.permissions === "object") {
           scopedPermissions = scopeInstallationPermissions(body.permissions);
           return scopedPermissions;
@@ -195,7 +199,7 @@ export function installationTokenSource(
       await res.body?.cancel();
       throw Object.assign(new Error(`GitHub App installation token request failed: HTTP ${res.status}`), { code: `HTTP-${res.status}`, status: res.status });
     }
-    const body = await res.json().catch(() => null) as { token?: unknown; expires_at?: unknown } | null;
+    const body = await responseJsonOrNull(res) as { token?: unknown; expires_at?: unknown } | null;
     if (typeof body?.token !== "string" || body.token === "") {
       throw new Error("GitHub App installation token answer held no token");
     }
@@ -309,7 +313,7 @@ export function githubDeviceFlow(
         await res.body?.cancel();
         throw new Error(`GitHub refused the device sign-in start with HTTP ${res.status}`);
       }
-      const data = await res.json().catch(() => null) as Record<string, unknown> | null;
+      const data = await responseJsonOrNull(res) as Record<string, unknown> | null;
       if (
         typeof data?.device_code !== "string" || data.device_code === ""
         || typeof data.user_code !== "string" || data.user_code === ""
@@ -338,7 +342,7 @@ export function githubDeviceFlow(
         await res.body?.cancel();
         throw new Error(`GitHub answered the device sign-in poll with HTTP ${res.status}`);
       }
-      const data = await res.json().catch(() => null) as Record<string, unknown> | null;
+      const data = await responseJsonOrNull(res) as Record<string, unknown> | null;
       if (data === null) throw new Error("GitHub's device sign-in poll returned non-JSON");
       const error = typeof data.error === "string" ? data.error : null;
       if (error === "authorization_pending") return { kind: "pending" };
@@ -381,7 +385,7 @@ export function githubDeviceFlow(
         await res.body?.cancel();
         throw new Error(`GitHub token refresh failed: HTTP ${res.status}`);
       }
-      const data = await res.json().catch(() => null) as Record<string, unknown> | null;
+      const data = await responseJsonOrNull(res) as Record<string, unknown> | null;
       if (data === null) throw new Error("GitHub token refresh returned non-JSON");
       const error = typeof data.error === "string" ? data.error : null;
       if (error !== null) {
