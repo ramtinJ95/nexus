@@ -23,8 +23,8 @@ export interface OwedFacts {
   agent: Agent;
   /** The install's reviewer seats from control.json, under the project's. */
   roles: RolesLayer | undefined;
-  /** Harness definitions for worker seat resolution (defaults to the built-in harnesses). */
-  harnesses?: HarnessDefinitions | undefined;
+  /** Harness definitions for worker seat resolution (built-ins plus control.json's). */
+  harnesses: HarnessDefinitions;
   project: { autoReview?: AutoReview | null | undefined; secrets: readonly SecretGrant[]; roles?: RolesLayer | undefined } | undefined;
   prs: readonly WatchedPr[];
   /** The builder's review, the latest one started, or null. */

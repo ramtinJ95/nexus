@@ -55,7 +55,7 @@ import { defaultWorkerHarness, resolveWorkerHarness } from "./worker-driver.ts";
 
 export { githubChecksMs, reviewerFor, secondReviewerFor };
 
-type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects" | "roles"> & { placement: Pick<Registry["placement"], "heldFor"> };
+type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects" | "roles" | "harnesses"> & { placement: Pick<Registry["placement"], "heldFor"> };
 
 const checkMs = 60 * 60_000;
 /** How long a second reviewer's start is tried, once a minute, before the review goes on without it. */
@@ -106,7 +106,7 @@ export interface ReviewDeps {
 export function reviewLoop(deps: ReviewDeps) {
   const { registry, github, inbox, agentState, release, lands, log, people = solo } = deps;
   const policy = deps.policy ?? installPolicy(people);
-  const definitions = withBuiltIns(deps.harnesses);
+  const definitions = deps.harnesses === undefined ? registry.harnesses : withBuiltIns(deps.harnesses);
   const now = deps.now ?? Date.now;
   const startedAt = now();
   // The failures each pass retries. Never log transport errors' text: a fetch implementation may put authorization headers in them.
@@ -469,7 +469,7 @@ export function reviewLoop(deps: ReviewDeps) {
       let owed: Owed[];
       try {
         const t = registry.threads.thread(id);
-        owed = t === undefined ? [] : owedOf(registry, t, definitions);
+        owed = t === undefined ? [] : owedOf(deps.harnesses === undefined ? registry : { ...registry, harnesses: definitions }, t);
       } catch (err) {
         retried.failed(`${id} owed`, `${id}: its owed reviews were not read and will be tried again (${(err as Error).name})`);
         continue;

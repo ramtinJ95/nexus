@@ -31,11 +31,19 @@ import { roleOf, servesReview } from "./agent-protocol.ts";
 import type { Need } from "./attention.ts";
 import type { ProjectId, ThreadId } from "../foundation/ids.ts";
 import type { Project } from "../contract/projects.ts";
+import { withBuiltIns, type HarnessDefinitions } from "../protocol/harnesses.ts";
 import type { RolesLayer } from "../protocol/roles.ts";
 
 export type Registry = ReturnType<typeof openRegistry>;
 
-export function openRegistry(path: string, clock = Date.now, log = (message: string) => console.error(message), roles?: RolesLayer) {
+export function openRegistry(
+  path: string,
+  clock = Date.now,
+  log = (message: string) => console.error(message),
+  roles?: RolesLayer,
+  harnesses?: HarnessDefinitions,
+) {
+  const definitions = withBuiltIns(harnesses);
   const kernel = openDb(path);
   const { saveObservation, saveNodeState, ...nodes } = nodeStore(kernel);
   const { holdReleased, ...placement } = placementMemory(clock);
@@ -65,7 +73,7 @@ export function openRegistry(path: string, clock = Date.now, log = (message: str
         const role = roleOf(t.startedBy);
         if (!project.has(t.project)) project.set(t.project, projects.project(t.project));
         const owed = owedReviews({
-          status: t.status, serves: servesReview(role) || reviewers.has(id), agent: workers.get(id)?.harness ?? "nexus", roles,
+          status: t.status, serves: servesReview(role) || reviewers.has(id), agent: workers.get(id)?.harness ?? "nexus", roles, harnesses: definitions,
           project: project.get(t.project)!, prs: watches.get(id)!.links.map((l) => l.pr), review: reviewOf.get(id) ?? null, reviewed: reviews.prReviewed,
         });
         const since = t.archivedAt ?? Math.max(t.createdAt, t.lastAgentActivityAt);
@@ -84,6 +92,8 @@ export function openRegistry(path: string, clock = Date.now, log = (message: str
     now: clock,
     /** The install's reviewer seats from control.json, over its mode's defaults and under each project's. */
     roles,
+    /** The install's harness definitions (built-ins plus control.json's), used by owed-review and reviewer seat resolution. */
+    harnesses: definitions,
     threads,
     reviews,
     questions,
