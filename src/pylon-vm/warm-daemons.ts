@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { BootSpec } from "./contracts.ts";
 import { existsError } from "./storage.ts";
 
-/** Payload written to a standby daemon's stdin when it is adopted for an instance launch. */
+/** Payload written to a warm daemon's stdin when it is adopted for an instance launch. */
 export interface AdoptPayload {
 	dir: string;
 	spec: BootSpec;
@@ -34,27 +34,27 @@ export function baseDaemonEnv(source: NodeJS.ProcessEnv = process.env): Record<s
 }
 
 export interface WarmDaemonPoolOptions {
-	/** Number of idle standby daemons to keep warm (default 1). */
+	/** Number of idle warm daemons to keep ready (default 1). */
 	size: number;
 	/** Path to daemon entrypoint (defaults to sibling ./daemon.ts). */
 	daemonPath?: string;
-	/** Max time to wait for a standby daemon to print READY (default 15_000 ms). */
+	/** Max time to wait for a warm daemon to print READY (default 15_000 ms). */
 	readyTimeoutMs?: number;
-	/** Idle self-exit timeout passed to standby daemons via env (default 15 min). */
+	/** Idle self-exit timeout passed to warm daemons via env (default 15 min). */
 	idleMs?: number;
 }
 
 export interface WarmDaemonPool {
 	/**
-	 * Pops a ready standby daemon, hands it the adoption payload on stdin, triggers async replenishment, and
-	 * returns the ChildProcess (which the caller owns from now on). Returns null when no standby daemon is ready.
+	 * Pops a ready warm daemon, hands it the adoption payload on stdin, triggers async replenishment, and
+	 * returns the ChildProcess (which the caller owns from now on). Returns null when no warm daemon is ready.
 	 */
 	take(payload: AdoptPayload): ChildProcess | null;
-	/** Ensures standby daemons are warming up toward the configured pool size. */
+	/** Ensures warm daemons are starting up toward the configured pool size. */
 	warm(): void;
-	/** Closes all un-adopted standby daemons and stops replenishing. */
+	/** Closes all un-adopted warm daemons and stops replenishing. */
 	close(): void;
-	/** Current count of ready and starting standby daemons. */
+	/** Current count of ready and starting warm daemons. */
 	stats(): { ready: number; starting: number };
 }
 
@@ -69,9 +69,10 @@ interface ReadySlot {
 }
 
 /**
- * Maintains pre-warmed detached `daemon.ts --standby` Node processes with `@earendil-works/gondolin` already
- * imported, cutting ~220-450 ms of per-pylon controller startup to ~0 ms while keeping 1-process-per-pylon
- * isolation. Any un-adopted standby daemon exits immediately on stdin EOF when the parent exits or closes the pool.
+ * Maintains pre-warmed detached `daemon.ts` Node processes (started with `--standby` before any VM boots) with
+ * `@earendil-works/gondolin` already imported, cutting ~220-450 ms of per-pylon controller startup to ~0 ms while
+ * keeping 1-process-per-pylon isolation. Any un-adopted warm daemon exits immediately on stdin EOF when the parent
+ * exits or closes the pool. (Distinct from `standby-pool.ts`, which holds pre-booted air-gapped QEMU standby VMs.)
  */
 export function createWarmDaemonPool(options: WarmDaemonPoolOptions): WarmDaemonPool {
 	const targetSize = Math.max(0, Math.floor(options.size));
@@ -120,7 +121,7 @@ export function createWarmDaemonPool(options: WarmDaemonPoolOptions): WarmDaemon
 		}
 	};
 
-	const spawnStandby = () => {
+	const spawnWarmDaemon = () => {
 		if (closed || !existsSync(daemonPath)) return;
 		const env: Record<string, string> = {
 			...baseDaemonEnv(),
@@ -218,7 +219,7 @@ export function createWarmDaemonPool(options: WarmDaemonPoolOptions): WarmDaemon
 	const warm = () => {
 		if (closed || targetSize === 0) return;
 		while (ready.length + starting.size < targetSize) {
-			spawnStandby();
+			spawnWarmDaemon();
 			if (!existsSync(daemonPath)) break;
 		}
 	};

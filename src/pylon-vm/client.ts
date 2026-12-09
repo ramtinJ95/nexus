@@ -413,7 +413,7 @@ async function launch(
 		const tmpdir = scratchDirectory(root, dir);
 		if (!preserveScratch) await rm(tmpdir, { recursive: true, force: true });
 		await privateDirectory(tmpdir);
-		// Prefer a pre-warmed standby daemon (Node + Gondolin already imported); fall back cleanly to cold spawn.
+		// Prefer a pre-warmed controller daemon (Node + Gondolin already imported); fall back cleanly to cold spawn.
 		let child = warmDaemons?.take({ dir, spec, env: baseEnv }) ?? null;
 		let failure: Error | undefined;
 		if (child === null) {

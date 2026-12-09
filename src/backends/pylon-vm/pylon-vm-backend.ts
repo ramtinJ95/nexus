@@ -75,7 +75,7 @@ export interface PylonVmBackendOptions {
   retryStop?: RetryStopDeadlines;
   /** What ends a retry's read of a stuck guest's sessions, 3 s unless a test sets it. */
   retrySessions?: () => AbortSignal;
-  /** Number of pre-warmed standby controller daemons to keep ready (0 disables; probe defaults to 1). */
+  /** Number of pre-warmed idle controller daemons to keep ready (0 disables; probe defaults to 1). */
   warmDaemons?: number;
   /** Maximum number of air-gapped pre-booted QEMU standby template VMs to keep ready (0 disables; probe defaults to 2). */
   standbyVms?: number;

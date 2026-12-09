@@ -37,7 +37,7 @@ export interface StandbyPoolOptions {
 	idleTtlMs?: number;
 	/** Minimum MemAvailable (bytes) required before warming a new standby VM (default 2 GiB). */
 	minAvailableMemoryBytes?: number;
-	/** Optional pre-warmed daemon.ts pool to speed up standby VM creation too. */
+	/** Optional pool of pre-warmed controller processes (warm-daemons.ts) to speed up standby VM creation too. */
 	warmDaemons?: WarmDaemonPool;
 	/** Workspace path inside the guest (e.g. /home/user/workspace). */
 	workspace: string;
@@ -50,7 +50,7 @@ export interface StandbyPoolOptions {
 export interface StandbyPool {
 	/**
 	 * Attempts to atomically claim a ready air-gapped standby VM matching `key` and specialize it for `target`.
-	 * Returns the running `Inspection` on hit, or `null` on miss (triggering background warmup for `key`).
+	 * Returns the running `Inspection` on hit, or `null` on miss (triggering background boot of a standby VM for `key`).
 	 */
 	claim(
 		key: StandbyKey,
@@ -59,13 +59,13 @@ export interface StandbyPool {
 		target: StandbyTarget,
 		signal?: AbortSignal,
 	): Promise<Inspection | null>;
-	/** Asynchronously warms 1 standby VM for `key` if under budget and not already warming/ready. */
+	/** Asynchronously boots 1 standby VM for `key` if under budget and not already booting/ready. */
 	warm(key: StandbyKey, diskPath: string, imageAssets: string): void;
 	/** Evicts any standby VMs referencing `artifactId` (either template or image). */
 	evictForArtifact(artifactId: string): Promise<void>;
 	/** Evicts all standby VMs cleanly (called on probe shutdown/close). */
 	close(): Promise<void>;
-	/** Current count of ready and warming standby slots. */
+	/** Current count of ready and booting standby VM slots. */
 	stats(): { ready: number; warming: number };
 }
 
@@ -116,8 +116,9 @@ function airgappedBootSpec(key: StandbyKey): BootSpec {
 }
 
 /**
- * Manages a bounded LRU pool of pre-booted, air-gapped QEMU microVMs from recently used templates so matching
+ * Manages a bounded LRU pool of pre-booted, air-gapped QEMU standby VMs from recently used templates so matching
  * template thread starts skip QEMU/kernel/init/relay boot completely and specialize in ~280-450 ms bare-metal.
+ * (Distinct from `warm-daemons.ts`, which keeps pre-warmed idle `daemon.ts` Node processes before any VM boots.)
  */
 export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 	const {
