@@ -30,7 +30,7 @@ import { serialQueue } from "../util/single-flight.ts";
 import { existsError } from "./storage.ts";
 import { instanceFiles } from "./instance-layout.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
-import { nexusKvm } from "../../images/pylon/nexus-contract.ts";
+import { checkoutDir, nexusKvm, servicesFile as contractServicesFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 import { hookFailsBoot, secretsProfile } from "../guest-contract.ts";
 
 /**
@@ -326,12 +326,14 @@ export const lifecycleQueue = serialQueue;
 
 /** The guest user that services and streams run as. */
 const guestUser = "user";
+const repoSubdir = posix.relative(workspaceDir, checkoutDir);
+const servicesSubpath = posix.relative(checkoutDir, contractServicesFile);
 /**
  * Nexus clones the repo into `repo` under the workspace (pylon-vm-backend.ts), and the repo declares its
  * services in .nexus/services.yaml, whose `cwd` values are relative to the repo root.
  */
-const repoRoot = (workspace: string) => posix.join(workspace, "repo");
-const servicesFile = (workspace: string) => posix.join(repoRoot(workspace), ".nexus/services.yaml");
+const repoRoot = (workspace: string) => workspace === workspaceDir ? checkoutDir : posix.join(workspace, repoSubdir);
+const servicesFile = (workspace: string) => workspace === workspaceDir ? contractServicesFile : posix.join(repoRoot(workspace), servicesSubpath);
 /**
  * Whether the repo holds .nexus/resume, which is all a boot's resume commands run (src/backends/pylon-boot.ts), over
  * the file RPC, which starts no guest process. One that cannot be read counts as there, so its resume runs and reports.

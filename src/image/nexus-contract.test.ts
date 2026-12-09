@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import * as contract from "../../images/pylon/nexus-contract.ts";
+import { claudeHooks } from "../../images/pylon/agent-setup/install.ts";
 import { harnessLogins, type HarnessLogin } from "../protocol/harnesses.ts";
 import { efforts, type Effort } from "../protocol/roles.ts";
 
@@ -96,6 +97,8 @@ test("the guest PATH reaches the helpers, and the agent setup runs with the flag
   assert.deepEqual(pairs.map(([name]) => name).sort(), ["CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL", "DISABLE_AUTOUPDATER"]);
   for (const [name, value] of pairs) assert.equal(env[name], value, `gondolin.json sets ${name} as install.ts does`);
   assert.ok(installer.includes(`command: \`${contract.claudeHook} \${kind}\``), "install.ts registers the hook the contract names");
+  const installedKinds = [...new Set(claudeHooks.map(([, kind]) => kind).filter((kind) => kind !== "ask"))];
+  assert.deepEqual(installedKinds, [...contract.sessionKinds], "install.ts registers every session kind declared in nexus-contract.ts");
 });
 
 test("the Claude hook snapshots turns of the checkout the contract names", () => {
