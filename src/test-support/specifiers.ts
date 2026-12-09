@@ -2,16 +2,47 @@
  * Extracts static and dynamic module specifiers from TypeScript/JavaScript source for layer and contract guard tests.
  */
 
-/** Type-only imports and re-exports are erased when Node strips types, so they load nothing at run time. */
-const typeOnly = /\b(?:import|export)\s+type\s+(?:\*(?:\s+as\s+[\w$]+)?|[\w$]+(?:\s*,\s*\{[^}]*\})?|\{[^}]*\})\s+from\s+["'][^"']+["']/g;
-/** Every static `from` (import or re-export), bare `import`, or dynamic `import(`. */
-const withDynamic = /(?:\bfrom\s+|\bimport\s+|\bimport\s*\(\s*)["']([^"']+)["']/g;
-/** Static `from` (import or re-export) and bare `import` only (excludes dynamic `import(`). */
-const staticOnly = /(?:\bfrom\s+|\bimport\s+)["']([^"']+)["']/g;
+/**
+ * Single-pass lexical matcher: skips comments and single-line string literals so prose or property lookups such as
+ * `Handoff["from"]` cannot spoof a specifier, then captures type-only imports/re-exports, static runtime
+ * imports/re-exports (with optional whitespace before the quoted specifier), bare side-effect imports, and dynamic
+ * `import(...)` calls.
+ */
+const token = new RegExp([
+  String.raw`\/\/[^\n]*`,
+  String.raw`\/\*[\s\S]*?\*\/`,
+  String.raw`"(?:\\.|[^"\\\n])*"`,
+  String.raw`'(?:\\.|[^'\\\n])*'`,
+  // Capture group 1: type-only static import or re-export
+  String.raw`\b(?:import|export)\s+type(?:\s*\*(?:\s+as\s+[\w$]+)?|\s+[\w$]+(?:\s*,\s*\{[^}]*\})?|\s*\{[^}]*\})\s*from\s*["']([^"']+)["']`,
+  // Capture group 2: runtime static import or re-export with `from`
+  String.raw`\b(?:import|export)(?:\s*\*(?:\s+as\s+[\w$]+)?|\s+[\w$]+(?:\s*,\s*(?:\*\s+as\s+[\w$]+|\{[^}]*\}))?|\s*\{[^}]*\})\s*from\s*["']([^"']+)["']`,
+  // Capture group 3: bare side-effect import
+  String.raw`\bimport\s*["']([^"']+)["']`,
+  // Capture group 4: dynamic import()
+  String.raw`\bimport\s*\(\s*["'\x60]([^"'\x60$\n]+)["'\x60]`,
+].join("|"), "g");
+
+interface ScannedSpecifier {
+  readonly specifier: string;
+  readonly typeOnly: boolean;
+  readonly dynamic: boolean;
+}
+
+function scanSpecifiers(source: string): ScannedSpecifier[] {
+  const found: ScannedSpecifier[] = [];
+  for (const match of source.matchAll(token)) {
+    if (match[1] !== undefined) found.push({ specifier: match[1], typeOnly: true, dynamic: false });
+    else if (match[2] !== undefined) found.push({ specifier: match[2], typeOnly: false, dynamic: false });
+    else if (match[3] !== undefined) found.push({ specifier: match[3], typeOnly: false, dynamic: false });
+    else if (match[4] !== undefined) found.push({ specifier: match[4], typeOnly: false, dynamic: true });
+  }
+  return found;
+}
 
 /** Every static or dynamic import/export specifier, `import type` and `export type` included. */
 export function allSpecifiers(source: string): string[] {
-  return [...source.matchAll(withDynamic)].map((match) => match[1]!);
+  return scanSpecifiers(source).map((item) => item.specifier);
 }
 
 /**
@@ -20,6 +51,7 @@ export function allSpecifiers(source: string): string[] {
  * dynamic `import("x")` are included.
  */
 export function runtimeSpecifiers(source: string, { dynamic = true }: { dynamic?: boolean } = {}): string[] {
-  const stripped = source.replace(typeOnly, "");
-  return [...stripped.matchAll(dynamic ? withDynamic : staticOnly)].map((match) => match[1]!);
+  return scanSpecifiers(source)
+    .filter((item) => !item.typeOnly && (dynamic || !item.dynamic))
+    .map((item) => item.specifier);
 }

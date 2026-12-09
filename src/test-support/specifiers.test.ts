@@ -16,10 +16,11 @@ test("allSpecifiers finds value imports, type imports, value and type re-exports
     `export type * from "./i.ts";`,
     `export type * as j from "./j.ts";`,
     `const k = await import("./k.ts");`,
+    "const l = await import(`./l.ts`);",
   ].join("\n");
   assert.deepEqual(allSpecifiers(source), [
     "./a.ts", "./b.ts", "./c.ts", "./d.ts", "./side-effect.ts",
-    "./e.ts", "./f.ts", "./g.ts", "./h.ts", "./i.ts", "./j.ts", "./k.ts",
+    "./e.ts", "./f.ts", "./g.ts", "./h.ts", "./i.ts", "./j.ts", "./k.ts", "./l.ts",
   ]);
 });
 
@@ -44,8 +45,37 @@ test("runtimeSpecifiers leaves out import type and export type, keeps value re-e
   ]);
 });
 
-test("specifier scanning ignores property lookups like Handoff[\"from\"]", () => {
-  const source = `type F = Handoff["from"]; const x = ["from", "to"];`;
+test("specifier scanning detects imports and re-exports with zero whitespace before the quoted specifier", () => {
+  const source = [
+    `import"node:fs";`,
+    `import{a}from"./a.ts";`,
+    `export { x } from"../control/review-view.ts";`,
+    `export{y}from"./y.ts";`,
+    `export*from"./star.ts";`,
+    `import type{T}from"./t.ts";`,
+    `export type{U}from"./u.ts";`,
+    `export type*from"./v.ts";`,
+    `const dyn = import("./dyn.ts");`,
+  ].join("\n");
+  assert.deepEqual(allSpecifiers(source), [
+    "node:fs", "./a.ts", "../control/review-view.ts", "./y.ts", "./star.ts", "./t.ts", "./u.ts", "./v.ts", "./dyn.ts",
+  ]);
+  assert.deepEqual(runtimeSpecifiers(source), [
+    "node:fs", "./a.ts", "../control/review-view.ts", "./y.ts", "./star.ts", "./dyn.ts",
+  ]);
+  assert.deepEqual(runtimeSpecifiers(source, { dynamic: false }), [
+    "node:fs", "./a.ts", "../control/review-view.ts", "./y.ts", "./star.ts",
+  ]);
+});
+
+test("specifier scanning ignores comments, prose strings, and property lookups like Handoff[\"from\"]", () => {
+  const source = [
+    `// export { x } from "./comment.ts";`,
+    `/* import "node:fs"; */`,
+    `type F = Handoff["from"];`,
+    `const x = ["from", "to"];`,
+    `const msg = "read from", next = "./not-an-import.ts";`,
+  ].join("\n");
   assert.deepEqual(allSpecifiers(source), []);
   assert.deepEqual(runtimeSpecifiers(source), []);
 });

@@ -19,7 +19,8 @@ const textFields = Object.keys(startFields.shape).filter((field) => !["resources
 /** A brief's message or Claude prompt may come from a file or stdin, as --message-file and --claude-file. */
 const fileFields = ["message", "claude"] as const;
 export const briefOptions = {
-  ...Object.fromEntries(textFields.map((field) => [field, { type: "string" }])), ...Object.assign({}, ...fileFields.map(textFileOptions)),
+  ...Object.fromEntries(textFields.map((field) => [field, { type: "string" }])),
+  ...textFileOptions("message"), ...textFileOptions("claude"),
   ...resourceOptions, after: { type: "string" }, agent: { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
 const flagOf = (field: string) => `--${field === "planning" ? "plan" : field}`;
