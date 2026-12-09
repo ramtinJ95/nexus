@@ -48,7 +48,6 @@ export function assertAttachTargetSafe(options: {
   }
 }
 
-/** Refuses any command or script that names an untouchable thread ID. */
 export function refuseUntouchable(untouchable: readonly string[], words: readonly string[]): void {
   const named = untouchable.filter((id) => words.some((word) => word.includes(id)));
   if (named.length > 0) throw new Error(`refusing to touch ${named.join(" and ")}, which people work in`);
