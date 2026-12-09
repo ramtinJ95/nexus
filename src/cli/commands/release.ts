@@ -1,7 +1,11 @@
 import type { ImageId } from "../../foundation/ids.ts";
 import { fullCommit, releaseOutcome, type ReleaseView } from "../../protocol/deploy.ts";
-import { CliError, UsageError } from "../transport.ts";
-import { type Api, type Io, type Result, type Command, str, request, int, table, pollUntil, when, needsTerminal, typedYes, type Terminal } from "../kit.ts";
+import { CliError, UsageError } from "../errors.ts";
+import { type Api, request } from "../client.ts";
+import { type Io, type Result, type Command, str, int } from "../command.ts";
+import { table, when } from "../format.ts";
+import { pollUntil } from "../wait.ts";
+import type { Terminal } from "../prompt.ts";
 import { threadRoutes } from "../../contract/threads.ts";
 import { deployWaitMs, imageRoutes, releaseRoutes, type ImageEntry, type ImageOperation, type ImagesView } from "../../contract/release.ts";
 import { landOption, questionRoutes, reviewRoutes, type ReviewView } from "../../contract/reviews.ts";
@@ -76,6 +80,7 @@ const waiveRefusal = "land --waive shows you the holds it waives and asks you to
 
 /** Asks on `terminal`, which pressOf has checked is one, and throws unless the person types yes. */
 async function confirmWaiver(terminal: Terminal, pr: number, head: string, holds: readonly string[]): Promise<void> {
+  const { typedYes } = await import("../prompt.ts");
   const yes = await typedYes(terminal, `Land pull request #${pr} at ${head}, waiving the holds the merge policy reserves for you:\n${holds.map((h) => `  ${h}\n`).join("")}Type yes to waive them and land: `);
   if (!yes) throw new CliError("failed", "nothing landed, as you did not confirm the holds it waives");
 }
@@ -87,6 +92,7 @@ async function confirmWaiver(terminal: Terminal, pr: number, head: string, holds
  * is still `running`, so the answer waives them for its landing later rather than starts it.
  */
 export async function pressOf(api: Api, id: string, terminal: Terminal): Promise<{ head?: string; waive?: string[]; question?: string; running?: boolean }> {
+  const { needsTerminal } = await import("../prompt.ts");
   needsTerminal(terminal, waiveRefusal);
   const { reviewView: view } = await request(api, threadRoutes.show, { thread: id });
   if (view === null) return {};

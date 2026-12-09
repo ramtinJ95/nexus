@@ -8,8 +8,8 @@ import type { ParseArgsOptionsConfig } from "node:util";
 import type { z } from "zod";
 import { brokenRule, defaultAgent, startFields } from "../contract/threads-parse.ts";
 import type { itemSchema } from "../contract/projects-parse.ts";
-import { UsageError } from "./transport.ts";
-import { resourceOptions, resourcesOf, str, textFrom, type Values } from "./kit.ts";
+import { UsageError } from "./errors.ts";
+import { resourceOptions, resourcesOf, str, textFrom, type Values } from "./command.ts";
 
 /**
  * The fields left out have flags of their own: --cpus, --memory and --disk give `resources`, --after a list, and

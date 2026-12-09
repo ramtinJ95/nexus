@@ -3,7 +3,7 @@
  * the shell completes. Thread and project IDs come from `nexus threads --json` and `nexus projects --json`, which a
  * Node child runs with a short timeout, and a control plane that does not answer in time completes nothing.
  */
-import { globalOptions, type Command } from "./kit.ts";
+import { globalOptions, type Command } from "./command.ts";
 
 export const shells = ["zsh", "bash", "fish"] as const;
 type Shell = (typeof shells)[number];

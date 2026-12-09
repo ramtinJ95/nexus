@@ -1,5 +1,6 @@
-import { CliError, UsageError } from "../transport.ts";
-import { type Api, type Command, request, needsTerminal, typedYes } from "../kit.ts";
+import { CliError, UsageError } from "../errors.ts";
+import { type Api, request } from "../client.ts";
+import type { Command } from "../command.ts";
 import { threadOf } from "../refs.ts";
 import { questionText } from "../thread-text.ts";
 import { threadRoutes } from "../../contract/threads.ts";
@@ -53,10 +54,14 @@ export const questionsCommands: Readonly<Record<string, Command>> = {
     args: [1, 2],
     async run(api, [given, option], _v, _follow, { io }) {
       const terminal = { input: io.stdin, output: io.stderr };
-      if (option !== undefined) needsTerminal(terminal, terminalRefusal);
+      if (option !== undefined) {
+        const { needsTerminal } = await import("../prompt.ts");
+        needsTerminal(terminal, terminalRefusal);
+      }
       const { questions, thread } = await questionsOf(api, given!);
       if (option === undefined) return { json: questions, text: listText(questions, thread) };
       const q = chosen(questions, thread, option);
+      const { typedYes } = await import("../prompt.ts");
       const asked = `Answer question ${q.id} of thread ${q.thread} with ${JSON.stringify(option)}:\n${q.text.split("\n").map((line) => `  ${line}\n`).join("")}Type yes to answer it: `;
       if (!await typedYes(terminal, asked)) throw new CliError("failed", `question ${q.id} is not answered, as you did not confirm`);
       const answered = await request(api, questionRoutes.answer, { question: q.id, body: { option } });

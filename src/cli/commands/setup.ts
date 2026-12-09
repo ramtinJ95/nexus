@@ -6,8 +6,10 @@ import { bundleSummary, largestFiles, skillHarnesses, skillLabel } from "../../s
 import { promptPrefixFault, scrubSetup } from "../../setup-scrub.ts";
 import { readBundle, readSetup } from "../setup-capture.ts";
 import { configuredLeaveOuts } from "../config.ts";
-import { CliError, UsageError } from "../transport.ts";
-import { request, strs, table, type Command } from "../kit.ts";
+import { CliError, UsageError } from "../errors.ts";
+import { request } from "../client.ts";
+import { strs, type Command } from "../command.ts";
+import { table } from "../format.ts";
 
 const listHelp = setupFiles.map((file) => `      ~/${file.path}${"folder" in file ? "/**/*.md" : ""}: ${file.what}`);
 

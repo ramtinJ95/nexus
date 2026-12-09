@@ -1,9 +1,9 @@
-import { call, CliError, type Endpoint, type HostPort } from "./transport.ts";
-import { type Io, type Note, type Values, type Versions, str } from "./kit.ts";
+import { CliError, OutdatedControl } from "./errors.ts";
+import type { Endpoint, HostPort } from "./dial.ts";
+import { type Io, type Values, type Versions, str } from "./command.ts";
 import { version } from "../version.ts";
 import { ports } from "../node-base/node-layout.ts";
 import { apiIdleMs } from "../contract/route.ts";
-import { systemRoutes } from "../contract/system.ts";
 import type { LeaveOut } from "../setup-rules.ts";
 import { configFile, configuredLeaveOuts as readConfiguredLeaveOuts, readCliConfig, type CliConfig as Config } from "../setup-config.ts";
 export { configFile };
@@ -13,9 +13,6 @@ export { configFile };
  * that reports its version, so one that reports none is older.
  */
 export const minControlVersion = "0.102.0";
-/** No retry fixes a control plane older than `minControlVersion`. */
-class OutdatedControl extends CliError {}
-export const transient = (err: CliError): err is CliError & { kind: "unreachable" | "failed" } => (err.kind === "unreachable" || err.kind === "failed") && !(err instanceof OutdatedControl);
 export const controlPorts = [`https://{host}:${ports.dashboard}`, `http://{host}:${ports.control}`];
 
 export async function readConfig(file: string): Promise<Config> {
@@ -73,16 +70,6 @@ export function skewNote(url: URL, v: Versions): string | undefined {
   if (parts !== null && !atLeast(versionParts(v.cli)!, parts)) return `nexus: the control plane runs Nexus ${v.control}, newer than this CLI's ${v.cli}. Run git pull in the nexus checkout, then deploy/mac/install`;
   const old = outdated(url, v);
   return old === null ? undefined : `nexus: ${old.message}. Until then, only deploy, release, doctor and connect run against it`;
-}
-
-/** The health read before a command's first request. A control plane too old fails it unless `anyVersion` is set. */
-export async function checked(endpoint: Endpoint, anyVersion: boolean, note: Note): Promise<{ endpoint: Endpoint; versions: Versions }> {
-  const versions = versionsOf(await call(endpoint, systemRoutes.health.method, systemRoutes.health.path));
-  const old = outdated(endpoint.url, versions);
-  if (old !== null && !anyVersion) throw old;
-  const line = skewNote(endpoint.url, versions);
-  if (line !== undefined) note(line);
-  return { endpoint, versions };
 }
 
 export function socksOf(v: Values, config: Config, env: Io["env"]): HostPort | null {

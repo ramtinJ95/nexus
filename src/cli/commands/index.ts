@@ -2,9 +2,8 @@
  * The CLI's commands by name, without loading them. A run loads only the module of the command it names, so a command
  * pays for no other's imports; help and completion, which show every command, load them all.
  */
-import type { Command } from "../kit.ts";
-
-export type Commands = Readonly<Record<string, Command>>;
+import type { Command, Commands } from "../command.ts";
+export type { Commands };
 
 /** Each module of commands, and the names of the commands it exports, which a test holds to its exports. */
 export const commandModules = {

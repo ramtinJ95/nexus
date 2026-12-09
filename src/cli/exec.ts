@@ -6,7 +6,7 @@
 import type { Readable, Writable } from "node:stream";
 import type { WebSocket } from "ws";
 import { execPath } from "../contract/attach.ts";
-import { CliError } from "./transport.ts";
+import { CliError } from "./errors.ts";
 
 const maxSendingBytes = 1 << 20;
 

@@ -1,7 +1,7 @@
 import { version } from "../version.ts";
 import { configFile } from "./config.ts";
 import { commandNames, sections, type Commands } from "./commands/index.ts";
-import type { Io } from "./kit.ts";
+import type { Io } from "./command.ts";
 
 /** The help of the commands named, which `commands` holds loaded. */
 const entries = (commands: Commands, names: readonly string[]) => [...new Set(names.map((name) => commands[name]!.help))].flat().join("\n");

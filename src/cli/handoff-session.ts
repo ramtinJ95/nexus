@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import type { HarnessView } from "../contract/config.ts";
 import { maxFileBytes, patternSegments, sessionIdPattern } from "../contract/handoff.ts";
-import { UsageError } from "./transport.ts";
-import type { Io } from "./kit.ts";
+import { UsageError } from "./errors.ts";
+import type { Io } from "./command.ts";
 
 /** A file of a session's conversation: its `path` under the store, which the handoff names, and `file`, where it is here. */
 type SessionFile = { path: string; file: string } & ({ snapshot: "lines"; bytes: number } | { snapshot: "sqlite" });

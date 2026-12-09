@@ -1,4 +1,6 @@
-import { type Command, request, table } from "../kit.ts";
+import type { Command } from "../command.ts";
+import { request } from "../client.ts";
+import { table } from "../format.ts";
 import { versionsText } from "../config.ts";
 import { doctorRoutes, type DoctorReport } from "../../contract/reports.ts";
 

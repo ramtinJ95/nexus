@@ -3,8 +3,10 @@ import { dirname } from "node:path";
 import { systemRoutes, type Whoami } from "../../contract/system.ts";
 import { saveJson } from "../../node-base/json-file.ts";
 import { version } from "../../version.ts";
-import { call, CliError, UsageError } from "../transport.ts";
-import { type Command, type Io, type Versions, noteTo, str } from "../kit.ts";
+import { CliError, UsageError } from "../errors.ts";
+import { call } from "../http.ts";
+import { type Command, type Io, type Versions, str } from "../command.ts";
+import { formatError, noteTo } from "../format.ts";
 import { controlPorts, configFile, readConfig, socksOf, idleMsOf, controlUrl, skewNote, versionsOf, versionsText } from "../config.ts";
 
 function candidatesOf(host: string): URL[] {
@@ -54,7 +56,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
           // A control plane refuses health to a caller it does not allow, which whoami then names. The first command it
           // admits reads its version.
           if (err.status !== 403) {
-            tried.push(`${url.origin}: ${(err as Error).message}`);
+            tried.push(`${url.origin}: ${formatError(err)}`);
             continue;
           }
         }

@@ -1,10 +1,10 @@
 import { once } from "node:events";
-import { setTimeout as sleep } from "node:timers/promises";
-import { CliError } from "../transport.ts";
-import { type Command, reconnectMs, request, str, strs, untilConsumerGone, when } from "../kit.ts";
-import { callOf } from "../../contract/route.ts";
+import { CliError, transient } from "../errors.ts";
+import { followRoute, request } from "../client.ts";
+import { type Command, str, strs } from "../command.ts";
+import { formatError, when } from "../format.ts";
+import { followWithReconnect, untilConsumerGone } from "../wait.ts";
 import { streamRoutes, type EventsQuery, type NexusEvent } from "../../contract/streams.ts";
-import { transient } from "../config.ts";
 
 export const eventsCommands: Readonly<Record<string, Command>> = {
   events: {
@@ -26,15 +26,16 @@ export const eventsCommands: Readonly<Record<string, Command>> = {
       const stop = new AbortController();
       const dispose = untilConsumerGone(() => { stop.abort(); process.exit(0); });
       try {
-        for (let failed = 0; !stop.signal.aborted; failed++) {
-          const read = (data: unknown) => { failed = 0; return print(data as NexusEvent, stop.signal); };
-          try { await follow(callOf(streamRoutes.events, { query }).path, read, stop.signal, (id) => { query.since = id; }); }
-          catch (err) {
+        await followWithReconnect({
+          signal: stop.signal,
+          onError(err) {
             if (err instanceof CliError && !transient(err)) throw err;
-            if (!stop.signal.aborted) io.stderr.write(`nexus: ${(err as Error).message}; reconnecting\n`);
-          }
-          await sleep(reconnectMs(failed), undefined, { signal: stop.signal }).catch(() => undefined);
-        }
+            if (!stop.signal.aborted) io.stderr.write(`nexus: ${err instanceof CliError ? formatError(err) : (err as Error).message}; reconnecting\n`);
+          },
+        }, (reset) => followRoute(follow, streamRoutes.events, { query }, (event) => {
+          reset();
+          return print(event, stop.signal);
+        }, stop.signal, (id) => { query.since = id; }));
       } finally {
         dispose();
       }

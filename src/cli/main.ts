@@ -4,9 +4,13 @@
  * exit codes and the watch stream. --json prints the API's reply as it is, except where docs/cli.md says otherwise.
  */
 import { parseArgs } from "node:util";
-import { call, CliError, exitCodes, follow, upgrade, UsageError, type Endpoint } from "./transport.ts";
+import { CliError, exitCodes, UsageError } from "./errors.ts";
+import type { Endpoint } from "./dial.ts";
+import { call, follow, upgrade } from "./http.ts";
 import { version } from "../version.ts";
-import { globalOptions, noteTo, request, ridingRestarts, type Api, type Io, type Values, type Versions } from "./kit.ts";
+import { request, ridingRestarts, type Api } from "./client.ts";
+import { formatError, noteTo } from "./format.ts";
+import { globalOptions, type Io, type Values, type Versions } from "./command.ts";
 import { systemRoutes } from "../contract/system.ts";
 import { threadOf } from "./refs.ts";
 import { outdated, settings, skewNote, versionsOf } from "./config.ts";
@@ -157,9 +161,10 @@ export async function main(argv: readonly string[], io: Io = process): Promise<n
     return await run(invocation, io, json);
   } catch (err) {
     if (!(err instanceof CliError)) throw err;
+    const message = formatError(err);
     const of = invocation.to === "command" ? `${invocation.name} ` : invocation.to === "unknown" && invocation.group !== null ? `${invocation.group} ` : "";
-    const pointer = err instanceof UsageError ? `${/[.?]$/.test(err.message) ? "" : "."} Run nexus ${of}--help for usage` : "";
-    io.stderr.write(json ? `${JSON.stringify({ error: err.message, kind: err.kind, status: err.status, code: err.code })}\n` : `nexus: ${err.message}${pointer}\n`);
+    const pointer = err instanceof UsageError ? `${/[.?]$/.test(message) ? "" : "."} Run nexus ${of}--help for usage` : "";
+    io.stderr.write(json ? `${JSON.stringify({ error: message, kind: err.kind, status: err.status, code: err.code })}\n` : `nexus: ${message}${pointer}\n`);
     return exitCodes[err.kind];
   }
 }

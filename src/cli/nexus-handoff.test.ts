@@ -32,7 +32,7 @@ import { handoffCommands } from "./commands/handoff.ts";
 import { checkoutOf } from "./handoff-git.ts";
 import { carried, sessionOf } from "./handoff-session.ts";
 import { main } from "./main.ts";
-import { CliError, UsageError } from "./transport.ts";
+import { CliError, UsageError } from "./errors.ts";
 
 const laptopSession = "0b0e6f0a-58c1-4c6e-9f0e-2f7d4b9a1c11";
 /** The conversation the laptop's session had: the first thirty lines of a real Claude Code transcript. */

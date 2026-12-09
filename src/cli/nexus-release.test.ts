@@ -18,12 +18,13 @@ import { allCommands } from "./commands/index.ts";
 import type { ImageId, JobId, NodeName, ThreadId } from "../foundation/ids.ts";
 import type { ImageFetch } from "../contract/release.ts";
 import { testCapacity, testObservation, until } from "../test-support/kit.ts";
-import { CliError } from "./transport.ts";
-import type { Api, Result } from "./kit.ts";
+import { CliError } from "./errors.ts";
+import type { Api } from "./client.ts";
+import type { Result } from "./command.ts";
 import { answeredText, pressOf } from "./commands/release.ts";
 import { version } from "../version.ts";
 import { branchTips, forkTips, releaseTags, node, laptop, image, setup, timeless } from "../test-support/cli-kit.ts";
-import { localTime } from "./kit.ts";
+import { localTime } from "./format.ts";
 
 const commands = await allCommands();
 

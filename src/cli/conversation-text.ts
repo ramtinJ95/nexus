@@ -2,7 +2,7 @@ import type { ImageContent, Message, TextContent } from "@earendil-works/pi-ai";
 import type { ConversationView, EntryRecord, InboxState, LiveState } from "@earendil-works/pi-durable";
 import { usageLimitText, type WorkerConversation, type WorkerEntry, type PromptSource } from "../contract/threads.ts";
 import { queuedOf } from "../contract/streams.ts";
-import { clip } from "./kit.ts";
+import { clip } from "./format.ts";
 
 const contentText = (content: string | readonly (TextContent | ImageContent)[]) => typeof content === "string" ? content
   : content.map((part) => part.type === "text" ? part.text : `[${part.mimeType} image]`).join("");

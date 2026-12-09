@@ -1,6 +1,9 @@
 import { antigravityRedirect, chatgptRedirect, isLoginKind, loginKinds, loginNames, loginRoutes, tokenKinds, type Logins, type TokenKind } from "../../contract/logins.ts";
-import { CliError, UsageError } from "../transport.ts";
-import { pollUntil, readLine, readPipedSecret, request, table, type Api, type Command } from "../kit.ts";
+import { CliError, UsageError } from "../errors.ts";
+import { request, type Api } from "../client.ts";
+import type { Command } from "../command.ts";
+import { table } from "../format.ts";
+import { pollUntil } from "../wait.ts";
 
 const tokenFrom: Readonly<Record<TokenKind, string>> = {
   claude: "claude setup-token prints one",
@@ -43,6 +46,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
     args: [1, 1],
     async run(api, [arg], _, __, { io }) {
       if (arg === "antigravity") {
+        const { readLine } = await import("../prompt.ts");
         const { url, endsAt } = await request(api, loginRoutes.startAntigravity, {});
         const code = await readLine({ input: io.stdin, output: io.stderr }, `Open this link in a browser and sign in with Google:\n\n  ${url}\n\nThe browser then lands on ${antigravityRedirect}, which shows a code. Paste it here before ${endsAt}:\n`);
         if (code === null || code.trim() === "") throw new UsageError(`nexus login antigravity read no code. The sign-in stays pending until ${endsAt}, and nexus login antigravity starts it again`);
@@ -51,6 +55,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
       }
       const kind = await loginOf(api, arg!);
       if (kind === "chatgpt") {
+        const { readLine } = await import("../prompt.ts");
         const { url, endsAt } = await request(api, loginRoutes.startChatgpt, {});
         const pasted = await readLine({ input: io.stdin, output: io.stderr }, `Open this URL in a browser and approve:\n\n  ${url}\n\nThe browser then lands on an address that starts with ${chatgptRedirect}, which fails to load. Copy that whole address and paste it here before ${endsAt}:\n`);
         if (pasted === null || pasted.trim() === "") throw new UsageError(`nexus login chatgpt read no address. The sign-in stays pending until ${endsAt}, and nexus login chatgpt starts it again`);
@@ -63,6 +68,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
           started = await request(api, loginRoutes.startGithub, {});
         } catch (err) {
           if (err instanceof CliError && (err.code === "no-github-app" || err.status === 404)) {
+            const { readPipedSecret } = await import("../prompt.ts");
             await readPipedSecret(io.stdin, `nexus login ${kind}`, "token");
           }
           throw err;
@@ -91,6 +97,7 @@ export const loginsCommands: Readonly<Record<string, Command>> = {
         });
         return { json: logins, text: `Signed in to GitHub. Your pylons run on this login, and the control plane keeps it fresh.\n${loginsText(logins)}` };
       }
+      const { readPipedSecret } = await import("../prompt.ts");
       const token = await readPipedSecret(io.stdin, `nexus login ${kind}`, isLoginKind(kind) ? "token" : "key");
       const logins = await request(api, loginRoutes.set, { kind, body: { token } });
       return { json: logins, text: `Stored your ${heldBy(kind)}.\n${loginsText(logins)}` };

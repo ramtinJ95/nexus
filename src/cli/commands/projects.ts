@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { buffer } from "node:stream/consumers";
 import { secretHostPattern, secretNamePattern } from "../../protocol/secret-grants.ts";
-import { CliError, UsageError } from "../transport.ts";
-import { type Command, type Io, listText, str, strs, request, resourcesOf, resourceOptions, table } from "../kit.ts";
+import { CliError, UsageError } from "../errors.ts";
+import { request } from "../client.ts";
+import { type Command, type Io, str, strs, resourcesOf, resourceOptions } from "../command.ts";
+import { listText, table } from "../format.ts";
 import { defaultSecondReview, projectRoutes, type HarnessLogin, type Project, type ProjectAnswer, type SecondReview } from "../../contract/projects.ts";
 import type { ReviewerSeat } from "../../protocol/roles.ts";
 
@@ -76,7 +77,7 @@ const seatsText = (p: Project) => seatsOf(p).length === 0 ? "the install's revie
 /** The API trims it and refuses one that is empty or too long. */
 async function rulesFileOf(path: string, stdin: Io["stdin"]): Promise<string> {
   try {
-    return (path === "-" ? await buffer(stdin) : await readFile(path)).toString("utf8");
+    return (path === "-" ? await (await import("node:stream/consumers")).buffer(stdin) : await readFile(path)).toString("utf8");
   } catch (err) {
     throw new CliError("invalid", `--rules-file could not read ${path === "-" ? "stdin" : path}: ${(err as Error).message}`);
   }

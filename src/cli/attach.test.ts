@@ -6,7 +6,7 @@ import { WebSocket, WebSocketServer, type ClientOptions } from "ws";
 import { encodeMessage, type ServerMessage } from "../contract/attach.ts";
 import { parseClientMessage } from "../contract/attach-parse.ts";
 import { attachTerminal, type Tty } from "./attach.ts";
-import { CliError } from "./transport.ts";
+import { CliError } from "./errors.ts";
 
 /** What the fake terminal's exit throws, as process.exit would not return. */
 class Exited extends Error {

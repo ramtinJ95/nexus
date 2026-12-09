@@ -2,12 +2,13 @@
 import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { EntryRecord, LiveState } from "@earendil-works/pi-durable";
-import { CliError, UsageError } from "../transport.ts";
-import { type Api, type Follow, type Command, type Io, type Result, type Values, str, request, int, clip, reconnectMs, untilConsumerGone, when } from "../kit.ts";
-import { transient } from "../config.ts";
+import { CliError, transient, UsageError } from "../errors.ts";
+import { type Api, type Follow, followRoute, request } from "../client.ts";
+import { type Command, type Io, type Result, type Values, str, int } from "../command.ts";
+import { clip, formatError, when } from "../format.ts";
+import { followWithReconnect, reconnectMs, untilConsumerGone } from "../wait.ts";
 import { agentView, threadRoutes, type WorkerEntry, type ListeningPort, type ThreadDetail } from "../../contract/threads.ts";
 import { workerFrames, maxEntries, queuedOf, streamRoutes, type WorkerFrame, type ViewFrame } from "../../contract/streams.ts";
-import { callOf } from "../../contract/route.ts";
 import type { RenderedWorkerEntry, RenderedEntry, RunLiveEvent, ThreadStateEvent, WatchEvent } from "../../contract/watch.ts";
 import { entryText, type View, queuedTexts, busy, conversationText, claudeEntryText, claudeText } from "../conversation-text.ts";
 import { workerNames } from "../../protocol/harnesses.ts";
@@ -149,8 +150,9 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   let recovered = false;
   const failed = (source: "poll" | "stream", err: unknown) => {
     if (!(err instanceof CliError) || !transient(err)) throw err;
-    if (![...failing.values()].includes(err.message)) emit({ type: "error", thread: id, kind: err.kind, message: err.message }, `-- ${err.message}. Retrying`);
-    failing.set(source, err.message);
+    const message = formatError(err);
+    if (![...failing.values()].includes(message)) emit({ type: "error", thread: id, kind: err.kind, message }, `-- ${message}. Retrying`);
+    failing.set(source, message);
   };
   const succeeded = (source: "poll" | "stream") => {
     if (failing.delete(source) && failing.size === 0) recovered = true;
@@ -293,15 +295,14 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   }
 
   /** Each connection's first frame is the whole view, and each later one replaces what changed. */
-  const onView = (data: unknown, first: boolean) => {
-    const frame = data as ViewFrame;
+  const onView = (frame: ViewFrame, first: boolean) => {
     const docs = { ...first ? {} : streamed!.docs, ...frame.docs };
     for (const [kind, doc] of Object.entries(docs)) if (doc === null) delete docs[kind];
     streamed = { entries: frame.entries ?? streamed!.entries, docs: docs as View["docs"] };
   };
   /** Each connection's first frame is the whole transcript, and each later one adds entries. */
-  const onTranscript = (data: unknown) => {
-    const { reset, ...frame } = data as WorkerFrame;
+  const onTranscript = (data: WorkerFrame) => {
+    const { reset, ...frame } = data;
     const entries = reset || transcript === null || transcript === "none" ? frame.entries : [...transcript.entries, ...frame.entries];
     // The server keeps the same newest maxEntries, and its `dropped` counts every entry before them.
     transcript = { ...frame, entries: entries.slice(-maxEntries) };
@@ -311,27 +312,30 @@ async function watch(api: Api, follow: Follow, id: string, intervalMs: number, j
   /** A thread without a conversation, or a deleted one, refuses the stream, and never streams again. */
   async function stream() {
     const claude = (await firstDetail.promise).worker !== undefined;
-    for (let attempt = 0; !stop.signal.aborted; attempt++) {
-      let first = true;
-      try {
-        await follow(callOf(claude ? streamRoutes.workerEvents : streamRoutes.threadEvents, { thread: id }).path, (data) => {
-          if (claude) onTranscript(data);
-          else onView(data, first);
-          first = false;
-          attempt = 0;
-          succeeded("stream");
-          print();
-        }, stop.signal);
-      } catch (err) {
+    await followWithReconnect({
+      signal: stop.signal,
+      delayMs: (attempt) => reconnectMs(attempt, intervalMs),
+      onError(err) {
         if (err instanceof CliError && err.kind === "conflict") {
           // A deleted thread's transcript is gone, and its poll still prints its state.
           if (claude) transcript = "none";
-          return;
+          return "stop";
         }
         failed("stream", err);
-      }
-      await sleep(reconnectMs(attempt, intervalMs), undefined, { signal: stop.signal }).catch(() => {});
-    }
+      },
+    }, (reset) => {
+      let first = true;
+      const onFrame = (apply: () => void) => {
+        apply();
+        first = false;
+        reset();
+        succeeded("stream");
+        print();
+      };
+      return claude
+        ? followRoute(follow, streamRoutes.workerEvents, { thread: id }, (frame) => onFrame(() => onTranscript(frame)), stop.signal)
+        : followRoute(follow, streamRoutes.threadEvents, { thread: id }, (frame) => onFrame(() => onView(frame, first)), stop.signal);
+    });
   }
   async function poll() {
     while (!stop.signal.aborted) {
