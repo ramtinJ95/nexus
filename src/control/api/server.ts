@@ -341,11 +341,11 @@ export async function startApi(options: ApiOptions): Promise<Api> {
     else await send(req, res, reply.status, reply.body);
   }
 
-  /** The Core terminal an attach to the thread shows: its Claude worker's, while the node reports it running. */
+  /** The Core terminal an attach to the thread shows: its worker's, while the node reports it running. */
   function agentTerminal(t: Thread): string | null {
-    const session = registry.threads.claudeWorker(t.id)?.session ?? null;
-    if (session === null) return null;
-    return registry.threads.sessions(t.pylonId).find((s) => s.state === "running" && s.harness === "claude-code" && s.harnessSessionId === session)?.terminal ?? null;
+    const worker = registry.threads.claudeWorker(t.id);
+    if (worker === undefined || worker.session === null) return null;
+    return registry.threads.sessions(t.pylonId).find((s) => s.state === "running" && s.harness === worker.harness && s.harnessSessionId === worker.session)?.terminal ?? null;
   }
 
   function door(t: Thread, { pylonId, node }: StoredPylon, probe: Pick<ProbeClient, "stream">): PylonDoor {

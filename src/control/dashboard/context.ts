@@ -18,6 +18,7 @@ import type { NodeHealth } from "../../protocol/client.ts";
 import type { ReleaseView } from "../../protocol/deploy.ts";
 import type { HealthSample } from "../node-metrics.ts";
 import type { Period } from "../usage.ts";
+import type { HarnessDefinitions } from "../../protocol/harnesses.ts";
 
 export type LandRefusal = "no review loop" | "not a deployer" | "landing off";
 
@@ -33,6 +34,8 @@ export interface Context {
   viewer: Person | null;
   /** The caller's configured Claude Code first-prompt prefix, or null when none is set. */
   promptPrefix: string | null;
+  /** Known harness definitions (built-ins plus control.json's), for naming queued and pipeline workers. */
+  harnesses: HarnessDefinitions;
   /** Whether the viewer owns the thread, so their visit and reads keep its pylon awake. */
   owns(thread: ThreadId): boolean;
   deploys(review: Review): boolean;

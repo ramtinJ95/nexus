@@ -251,3 +251,28 @@ test("a terminal takes a place among the streams and among its caller's share of
   await until("a closed stream frees its place", async () => (await s.call("GET", attachPathOf(s.thread.id))).status === 426);
   assert.equal((await s.call("GET", `/v1/threads/${s.thread.id}/attach?cols=0&rows=30`)).status, 400, "a bad query is refused as the upgrade refuses it");
 });
+
+test("a non-Claude worker's attach lands in the terminal of its own harness session", async (t) => {
+  const s = await withThread(t, { attachTiming: fastAttach });
+  const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Codex worker", agent: "codex", message: "fix it" });
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  const codex = { ...s, thread: started.body as Thread };
+  const codexSession = "codex-session-1";
+  claudeWorkerAt(s.registry, codex.thread.id, "started", { session: codexSession });
+  observeRunning(codex, {});
+  s.registry.threads.apply({
+    record: "sessions",
+    pylonId: codex.thread.pylonId,
+    sessions: [
+      { id: "t1", state: "running", terminal: "t1", harness: "claude-code", harnessSessionId: codexSession, status: "idle", title: "wrong harness", message: null },
+      { id: "t4", state: "running", terminal: "t4", harness: "codex", harnessSessionId: codexSession, status: "idle", title: "codex", message: null },
+    ],
+  });
+  s.probePipes(async (argv) => argv[0] === "python3" ? fakePipe().stream : processStream("true", [], () => {}));
+  const a = await attachTo(s.port, attachPathOf(codex.thread.id));
+  assert.ok("ws" in a);
+  await until("attached", () => a.received.length === 1);
+  a.ws.close();
+  await a.closed;
+  assert.deepEqual(s.streams.findLast(([, argv]) => argv[0] === "python3")![1].slice(8), ["sh", "-c", attachScript, "attach", "t4"]);
+});

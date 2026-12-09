@@ -24,7 +24,7 @@ import type { Features } from "../features.ts";
 import type { Review } from "../../contract/reviews.ts";
 import { ok } from "../dashboard/view.ts";
 import type { ClusterView, Context, FoldView, Latest, NodeReading, Peek, ThreadView } from "../dashboard/context.ts";
-import { withBuiltIns, workerNames, type HarnessId } from "../../protocol/harnesses.ts";
+import { harnesses, withBuiltIns, workerNames, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
 import { needsOf } from "../work.ts";
 import { isOpenStatus, openStatuses } from "../reconcile.ts";
 import { deployedForMs } from "../dashboard/lifecycle.ts";
@@ -65,7 +65,10 @@ function latestOf(d: ThreadDetail, items: readonly Item[]): Latest {
   };
 }
 
-export function dashboardRoutes(kit: ApiKit, options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "stored"> }, nodeHealth: (name: NodeName) => Promise<NodeHealth>): readonly RouteEntry[] {
+/** The start dialog's Claude Code section shows the caller's Claude Code first-prompt prefix, which is Claude-only. */
+const claudeStartDialogHarness = "claude-code";
+
+export function dashboardRoutes(kit: ApiKit, options: { features: Features; health(): DoctorReport | null; setups: Pick<SetupStore, "stored">; harnessDefinitions?: HarnessDefinitions | undefined }, nodeHealth: (name: NodeName) => Promise<NodeHealth>): readonly RouteEntry[] {
   const { registry, detail } = kit;
   const deploys = (r: Review) => options.features.reviews?.deploys(r) ?? false;
   const live = liveStreams();
@@ -82,7 +85,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
    */
   const context = async ({ caller, roles, identity }: RequestCaller, now = Date.now()): Promise<Context> => {
     const person = kit.personAs({ roles, identity });
-    const promptPrefix = person === null ? null : (await options.setups.stored(person)).promptPrefix?.["claude-code"] ?? null;
+    const promptPrefix = person === null ? null : (await options.setups.stored(person)).promptPrefix?.[claudeStartDialogHarness] ?? null;
     let reviews: readonly Review[] | undefined;
     let prs: ReadonlyMap<ThreadId, number[]> | undefined;
     // The closed threads a page shows are few, so a render reads the rest of them only as counts.
@@ -104,7 +107,7 @@ export function dashboardRoutes(kit: ApiKit, options: { features: Features; heal
     const queuedIn = (project: string) => queued.get(project) ?? [];
     const shown = new Set(threads.map((t) => t.id));
     return {
-      now, caller, shared: kit.shared, viewer: kit.shared ? person : null, promptPrefix, deploys, landRefusal: kit.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(roles, landing) === null ? null : "not a deployer",
+      now, caller, shared: kit.shared, viewer: kit.shared ? person : null, promptPrefix, harnesses: options.harnessDefinitions ?? harnesses, deploys, landRefusal: kit.shared ? "landing off" : options.features.reviews === null ? "no review loop" : refusal(roles, landing) === null ? null : "not a deployer",
       answerRefusal: (question) => kit.answerRefusalOf({ roles, identity }, question),
       owns: (id) => kit.owns(id, { roles, identity }),
       projects: registry.projects.projects(), nodes: registry.nodes.nodes(), image: registry.images.currentImage(),

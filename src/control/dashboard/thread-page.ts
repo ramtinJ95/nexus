@@ -5,6 +5,7 @@
 import { desiredPhase, isOpenStatus } from "../reconcile.ts";
 import { linkedPort } from "../../services-file.ts";
 import { harnesses, harnessIds, harnessNamed, workerNames } from "../../protocol/harnesses.ts";
+import { resolveWorkerHarness } from "../worker-driver.ts";
 import type { ServerDetail } from "../wire.ts";
 import type { NodeRecord } from "../node-store.ts";
 import type { Preview, Thread, ThreadDetail } from "../../contract/threads.ts";
@@ -167,7 +168,7 @@ ${q.startNow !== null && html`<p class="dim">Start now was asked ${ago(q.startNo
 <section aria-labelledby="start-h"><h2 id="start-h">What it starts with</h2>
 <dl class="kv">
 <dt>${q.worker === "worker" ? "Prompt" : "Message"}</dt><dd>${q.prompt === null ? html`<span class="dim">none</span>` : prose(q.prompt)}</dd>
-<dt>Worker</dt><dd>${q.worker === "worker" ? `${workerNames("claude-code").label} · ${q.model ?? "unknown"}` : "Nexus agent"}</dd>
+<dt>Worker</dt><dd>${q.worker === "worker" ? `${workerNames(resolveWorkerHarness(q.harness ?? undefined), c.harnesses).label} · ${q.model ?? "unknown"}` : "Nexus agent"}</dd>
 <dt>Node</dt><dd>${q.node}</dd>
 <dt>Size</dt><dd>${cpus} CPUs, ${memoryGiB} GiB memory, ${diskGiB} GiB disk</dd>
 ${q.branch !== null && html`<dt>Branch</dt><dd><code>${q.branch}</code></dd>`}
@@ -291,7 +292,7 @@ ${d.sessions.length === 0 ? html`<p class="empty">No sessions.</p>` : html`<ul c
   : state("failed", "bad")}${s.terminal !== null && html`<code class="dim addr">${s.terminal}</code>`}
 ${s.harnessSessionId !== null && html`<code class="dim sid" title="${s.harnessSessionId}">session ${s.harnessSessionId}</code>`}
 ${s.state === "failed" && html`<p class="error s-why">It did not come back from the last wake, which the next tries again: ${s.message}</p>`}
-${t.status === "active" && sessionActions(t.id, s, s.harness === "claude-code" && d.worker?.session != null && s.harnessSessionId === d.worker.session)}
+${t.status === "active" && sessionActions(t.id, s, d.worker?.session != null && s.harness === d.worker.harness && s.harnessSessionId === d.worker.session)}
 </li>`)}</ul>`}
 ${t.status === "active" && html`<div class="s-new">${newSessions.filter((harness) => !c.shared || harnesses[harness].shared).map((harness) => html`<button type="button" class="btn btn-xs"${act("open-session")} data-thread="${t.id}" data-harness="${harness}">${harnesses[harness].menu.text}</button>`)}</div>
 <p class="dim small">Show in terminal attaches the terminal tab to that session alone. herdr-app shows them all.</p>`}

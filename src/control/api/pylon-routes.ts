@@ -110,16 +110,16 @@ export function pylonRoutes(kit: ApiKit, { previewPorts, logins, nexusAgentOff }
     if (!shared && nexusAgentOff !== undefined && definition.signIn?.grants.some((grant) => grant.name === chatgptTokenGrant.name) === true) {
       throw new Refusal("conflict", `${definition.label} signs in with the control plane's ChatGPT token, so no ${harness} session opens. ${nexusAgentOff}`, "no-login");
     }
-    if (harness !== "codex") return;
+    if (definition.signIn?.login !== "chatgpt" || !definition.shared) return;
     const grant = registry.threads.pylon(t.pylonId)?.boot.network.secrets.find((s) => s.name === ownerGrants.chatgpt.name);
     if (!shared) {
-      if (grant === undefined) throw new Refusal("conflict", `a Codex session runs on the install's ChatGPT login, and thread ${t.id}'s pylon was not granted it, as project ${t.project} lacks the chatgpt login. Add the login to the project, then start a new thread`, "no-login");
+      if (grant === undefined) throw new Refusal("conflict", `a ${definition.label} session runs on the install's ChatGPT login, and thread ${t.id}'s pylon was not granted it, as project ${t.project} lacks the chatgpt login. Add the login to the project, then start a new thread`, "no-login");
       return;
     }
-    if (grant?.owner !== true) throw new Refusal("conflict", `thread ${t.id}'s pylon started before Codex came to this install, so it was granted no ChatGPT login. Start a new thread for Codex`, "no-login");
+    if (grant?.owner !== true) throw new Refusal("conflict", `thread ${t.id}'s pylon started before ${definition.label} came to this install, so it was granted no ChatGPT login. Start a new thread for ${definition.label}`, "no-login");
     const [set, broken] = await Promise.all([logins.kinds(t.owner), logins.broken(t.owner)]);
-    if (!set.chatgpt) throw new Refusal("conflict", "a Codex session runs on your own ChatGPT login, and you have none. Run nexus login chatgpt first", "no-login");
-    if (broken.chatgpt !== undefined) throw new Refusal("conflict", `a Codex session runs on your own ChatGPT login, which broke at ${broken.chatgpt.at}, as ${broken.chatgpt.why}. Run nexus login chatgpt to sign in again`, "no-login");
+    if (!set.chatgpt) throw new Refusal("conflict", `a ${definition.label} session runs on your own ChatGPT login, and you have none. Run nexus login chatgpt first`, "no-login");
+    if (broken.chatgpt !== undefined) throw new Refusal("conflict", `a ${definition.label} session runs on your own ChatGPT login, which broke at ${broken.chatgpt.at}, as ${broken.chatgpt.why}. Run nexus login chatgpt to sign in again`, "no-login");
   }
 
   /**

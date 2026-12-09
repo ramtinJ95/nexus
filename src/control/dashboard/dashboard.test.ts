@@ -3434,3 +3434,43 @@ test("a holds question asked at the review's head on another base is another cha
   assert.ok(card.includes("data-action=\"land\""), "the card's own Land press");
   assert.doesNotMatch(textOf(card), /Answer the question about its holds/);
 });
+
+test("a non-Claude queued thread, pipeline item peek, and thread session row use the worker's own harness", async (t) => {
+  const s = await seeded(t, { queue: true });
+  const pred = await s.start("acme", "Predecessor");
+
+  const queued = await s.call("POST", "/v1/threads", { project: "acme", title: "Queued Codex", agent: "codex", message: "ship it", model: "gpt-6-astra", after: [pred.id] });
+  assert.equal(queued.status, 201, queued.text);
+  const queuedId = (JSON.parse(queued.text) as { id: string }).id;
+  const queuedHtml = (await s.call("GET", `/threads/${queuedId}`)).text;
+  assert.match(queuedHtml, /<dt>Worker<\/dt><dd>Codex · gpt-6-astra<\/dd>/);
+
+  const itemEnable = await s.call("PATCH", "/v1/projects/acme", { pipeline: { autoStart: false } });
+  assert.equal(itemEnable.status, 200, itemEnable.text);
+  const firstItem = await s.call("POST", "/v1/items", { project: "acme", title: "First item", agent: "codex", message: "first" });
+  assert.equal(firstItem.status, 201, firstItem.text);
+  const firstId = (JSON.parse(firstItem.text) as { id: string }).id;
+  const item = await s.call("POST", "/v1/items", { project: "acme", title: "Pipeline Codex", agent: "codex", message: "ship it", model: "gpt-6-astra", after: [firstId] });
+  assert.equal(item.status, 201, item.text);
+  const itemId = (JSON.parse(item.text) as { id: string }).id;
+  assert.equal((await s.call("POST", `/v1/items/${itemId}/approve`, {})).status, 200);
+  const peekHtml = (await s.call("GET", `/?peek=${itemId}`)).text;
+  assert.match(peekHtml, /for Codex, gpt-6-astra\./);
+
+  const started = await s.call("POST", "/v1/threads", { project: "acme", title: "Codex thread", agent: "codex", message: "fix it" });
+  assert.equal(started.status, 201, started.text);
+  const codexThread = JSON.parse(started.text) as Thread;
+  const codexSession = "codex-session-own";
+  claudeWorkerAt(s.registry, codexThread.id, "started", { session: codexSession });
+  s.registry.threads.apply({
+    record: "sessions",
+    pylonId: codexThread.pylonId,
+    sessions: [
+      { id: "t1", state: "running", terminal: "t1", harness: "codex", harnessSessionId: codexSession, status: "idle", title: "own", message: null },
+      { id: "t2", state: "running", terminal: "t2", harness: "codex", harnessSessionId: "other-session", status: "idle", title: "extra", message: null },
+    ],
+  });
+  const threadHtml = (await s.call("GET", `/threads/${codexThread.id}`)).text;
+  assert.doesNotMatch(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t1"/, "the non-Claude worker's own session has no Close button");
+  assert.match(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t2"/, "another session of the same harness still offers Close");
+});
