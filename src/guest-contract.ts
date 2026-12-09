@@ -21,6 +21,19 @@ export const secretsProfile = "/etc/profile.d/nexus-secrets.sh";
 /** What a boot hook exits with to fail the boot, after a last line that says why. Any other exit is logged and the boot goes on. */
 export const hookFailsBoot = 78;
 
+/**
+ * Boot policy timeouts shared by the pylon VM controller and the Docker backend.
+ * Setup, hook and resume waits match across backends; only the grace past each backend's guest watchdog differs
+ * (the VM waits 30 s for its guest command worker to write its outcome; Docker waits 10 s past `timeout`).
+ */
+export const bootPolicyLimits = {
+  setupMs: 20 * 60_000,
+  hookMs: 120_000,
+  resumeWaitMs: 10_000,
+  vmCommandEndGraceMs: 30_000,
+  dockerExecGraceMs: 10_000,
+} as const;
+
 /** How long one ordinary guest exec may take. */
 export const callTimeoutMs = 10_000;
 

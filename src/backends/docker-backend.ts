@@ -24,11 +24,11 @@ import { basename, join } from "node:path";
 import { artifactDirectory, fileCodec, type ArtifactDirectory } from "../image/artifacts.ts";
 import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type PauseSessions, type PylonLog, type RelaunchMark, type VmBackend } from "./backend.ts";
 import { JobFailure } from "../protocol/jobs.ts";
-import { hookFailsBoot } from "../guest-contract.ts";
+import { bootPolicyLimits, hookFailsBoot } from "../guest-contract.ts";
 import { dockerBridgeRunArgs, dockerHostBridge } from "./docker-host-bridge.ts";
 import { docker, dockerExec, label, labelFilters } from "./docker-cli.ts";
 import { dockerServiceGuest } from "./docker-service-guest.ts";
-import { bootPolicyLimits, createServiceSupervisors, requireTemplateManifest } from "./guest-services.ts";
+import { createServiceSupervisors, requireTemplateManifest } from "./guest-services.ts";
 import { parseJson } from "../foundation/parse.ts";
 import { processStream } from "./process-stream.ts";
 import { installFileCommand, shellQuote as q } from "../foundation/shell.ts";
@@ -49,35 +49,30 @@ const decoded = (labels: Record<string, string>): readonly PausedSession[] | nul
 /** The harness definitions of control.json that the pylon's boot carried, which its container and every checkpoint of it keep. */
 const harnessesLabel = "nexus.harnesses";
 const savedImage = "image.tar";
-const setupLimitMs = bootPolicyLimits.setupMs;
-/** A pylon's controller gives each boot hook as long. */
-const hookLimitMs = bootPolicyLimits.hookMs;
 const nexusApiProfile = "/etc/profile.d/nexus-api.sh";
 
 /** Runs each resume command in turn, and prints its outcome as a pylon's controller logs it. */
 const resumeScript = 'for c in "$@"; do sh -lc "$c" || { echo "resume: exited $?"; exit; }; done; echo "resume: exited 0"';
 /**
- * Starts resumeScript ($0, with its commands) in the background, its output in the container log, and waits up to 10 s
- * for it, as a pylon's controller does before the services start. A resume that runs longer goes on.
+ * Starts resumeScript ($0, with its commands) in the background, its output in the container log, and waits up to
+ * bootPolicyLimits.resumeWaitMs for it, as a pylon's controller does before the services start. A resume that runs longer goes on.
  */
-const startResume = `sh -c "$0" sh "$@" >/proc/1/fd/1 2>&1 & pid=$!; i=0; while [ $i -lt 100 ] && kill -0 $pid 2>/dev/null && [ "$(cut -d ' ' -f 3 /proc/$pid/stat 2>/dev/null)" != Z ]; do sleep 0.1; i=$((i + 1)); done`;
+const startResume = `sh -c "$0" sh "$@" >/proc/1/fd/1 2>&1 & pid=$!; i=0; while [ $i -lt ${Math.ceil(bootPolicyLimits.resumeWaitMs / 100)} ] && kill -0 $pid 2>/dev/null && [ "$(cut -d ' ' -f 3 /proc/$pid/stat 2>/dev/null)" != Z ]; do sleep 0.1; i=$((i + 1)); done`;
 
 /**
  * `command` in a login shell as root, as a pylon's controller runs it. Past `limitMs` the container's `timeout` stops its
  * process group, as the controller's watchdog does, since killing the docker CLI would leave it running.
  */
 const asRoot = (command: string, limitMs: number) => ["timeout", "-k", "2", String(Math.max(1, Math.ceil(limitMs / 1000))), "sh", "-lc", command];
-/** How long past a command's own limit its docker exec is given up on, should `timeout` not stop it. */
-const execGraceMs = 10_000;
 
 /** Runs each command as the pylon's controller does, from the workspace, until one fails. */
 async function runSetup(container: string, commands: readonly string[]): Promise<{ exitCode: number | null; output: string }> {
-  const deadline = Date.now() + setupLimitMs;
+  const deadline = Date.now() + bootPolicyLimits.setupMs;
   let output = "";
   for (const command of commands) {
     const left = deadline - Date.now();
     if (left <= 0) return { exitCode: null, output };
-    const step = await dockerExec(container, asRoot(command, left), { cwd: workspaceDir, timeoutMs: left + execGraceMs });
+    const step = await dockerExec(container, asRoot(command, left), { cwd: workspaceDir, timeoutMs: left + bootPolicyLimits.dockerExecGraceMs });
     output += step.output;
     if (step.exitCode !== 0) return { exitCode: step.exitCode, output };
   }
@@ -209,9 +204,9 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       if (options.hostBridgePort !== undefined) await dockerExec(pylonId, ["sh", "-c", `printf 'export NEXUS_API=%s\\n' "$NEXUS_API" > ${nexusApiProfile}`]);
       await guest(pylonId).writeFiles(parts);
       const hooks = bootHooks(boot);
-      const hookTimeoutMs = options.hookTimeoutMs ?? hookLimitMs + execGraceMs;
+      const hookTimeoutMs = options.hookTimeoutMs ?? bootPolicyLimits.hookMs + bootPolicyLimits.dockerExecGraceMs;
       for (let i = 0; i < hooks.length; i++) {
-        const { exitCode, output } = await dockerExec(pylonId, asRoot(hooks[i]!, hookLimitMs), { cwd: "/", timeoutMs: hookTimeoutMs });
+        const { exitCode, output } = await dockerExec(pylonId, asRoot(hooks[i]!, bootPolicyLimits.hookMs), { cwd: "/", timeoutMs: hookTimeoutMs });
         if (output !== "") await log(output.trimEnd());
         if (exitCode === null) throw new JobFailure("backend", `Boot hook ${i + 1} of ${hooks.length} did not finish within ${hookTimeoutMs / 1000} s, so the boot failed`);
         if (exitCode === hookFailsBoot) throw new JobFailure("backend", output.trimEnd().split("\n").at(-1) || "a boot hook failed the boot");

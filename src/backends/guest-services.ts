@@ -20,12 +20,6 @@ import { startRelay } from "../pylon-vm/relay.ts";
 import { configSchema } from "../pylon-vm/contracts.ts";
 import { checkoutDir, servicesFile } from "../../images/pylon/nexus-contract.ts";
 
-export const bootPolicyLimits = {
-  setupMs: 20 * 60_000,
-  hookMs: 120_000,
-  resumeWaitMs: 10_000,
-} as const;
-
 export async function requireTemplateManifest(
   store: Pick<ArtifactDirectory, "manifest">,
   template: TemplateId,

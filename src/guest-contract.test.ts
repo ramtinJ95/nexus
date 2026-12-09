@@ -14,6 +14,13 @@ test("each name and limit equals the literal it replaced", () => {
     maxServiceLogLines: 500,
     execOutputMaxBytes: 65_536,
     hookFailsBoot: 78,
+    bootPolicyLimits: {
+      setupMs: 1_200_000,
+      hookMs: 120_000,
+      resumeWaitMs: 10_000,
+      vmCommandEndGraceMs: 30_000,
+      dockerExecGraceMs: 10_000,
+    },
     callTimeoutMs: 10_000,
     coreAttach: "hc",
     coreViewer: "([^ ]*/)?(herdr-core|hc)( attach( .*)?)?",
