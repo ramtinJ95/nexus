@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import type { NodeName, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import { connectProbe, type ProbeClient } from "../protocol/client.ts";
 import { wakesDeployers } from "./releases.ts";
-import { isDeployer, threadWaker } from "./api/access.ts";
+import { isDeployer, threadWaker } from "./access.ts";
 import { peopleOf } from "./people.ts";
 import { readConfig, type ControlPlaneConfig } from "./config.ts";
 import { githubIdentity as readGithubIdentity, loginStore } from "./logins.ts";

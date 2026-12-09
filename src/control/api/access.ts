@@ -42,26 +42,10 @@ export const ownPolicy = (action: string) => ({ role: "person", action }) satisf
 export const adminPolicy = (action: string): AdminPolicy => ({ role: "admin", action, solo: { role: "person", action } });
 export const anyAllowed = { role: "allowed" } satisfies Policy;
 
-type AccessRegistry = Pick<Registry, "nodes">;
+import { isPersonAs, threadWaker, type Deployment, type NodeOf } from "../access.ts";
+export type { Deployment };
 export interface Caller { identity: TailnetIdentity; roles: ReadonlySet<Role> }
 
-/** Whom the control plane trusts beyond its allowlist: the control node, the deployers, and control.json's deploy keys. */
-export interface Deployment {
-  self: TailnetNodeId;
-  deployers: ReadonlySet<TailnetNodeId>;
-  /** A node that joined keeps its key in the registry. */
-  keys: Readonly<Record<string, string>>;
-}
-
-/** The registry's node the caller is, if any, which a check that runs for every request reads once. */
-type NodeOf = ReturnType<AccessRegistry["nodes"]["nodeByTailnetId"]>;
-
-/** Whether the caller is a person's device: neither the control node nor a node, whose pylons call as their node. */
-const isPersonAs = (deployment: Deployment, caller: TailnetNodeId, node: NodeOf): boolean => caller !== deployment.self && node === undefined;
-/** A person among the deployers, whatever the allowlist says, so a landing the review loop runs later can ask it. */
-export function isDeployer(registry: AccessRegistry, deployment: Deployment, caller: TailnetNodeId): boolean {
-  return deployment.deployers.has(caller) && isPersonAs(deployment, caller, registry.nodes.nodeByTailnetId(caller));
-}
 function isReporter(deployment: Deployment, caller: TailnetNodeId, node: NodeOf, authorization: string | undefined): boolean {
   if (authorization === undefined || authorization.length > 256 || node === undefined) return false;
   const key = deployment.keys[caller] ?? node.deployKey;
@@ -115,8 +99,6 @@ const statusNeeds: Readonly<Record<"kept" | "open" | "pylon" | "active", { refus
   active: { refuses: ["idle", "archived", "deleted"], paused: true },
 };
 interface Need { status?: keyof typeof statusNeeds; agent?: "harness" | "claude" }
-
-export const threadWaker = (registry: Pick<Registry, "threads">, wake: (node: NodeName) => void) => (t: Pick<Thread, "pylonId">) => wake(registry.threads.pylon(t.pylonId)!.node);
 
 export function apiAccess(registry: Registry, wake: (node: NodeName) => void, options: { deployment?: Deployment | undefined; allowed: ReadonlySet<TailnetNodeId>; people?: People | undefined }) {
   const { people = solo } = options;
