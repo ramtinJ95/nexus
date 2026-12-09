@@ -358,7 +358,6 @@ export async function sweepScratch(root: string, now = Date.now()): Promise<stri
 	});
 	return scratchNames.filter((name) => removed.has(name));
 }
-/** How many instances a sweep works on at once. */
 const sweepConcurrency = 8;
 /**
  * An instance whose controller already runs keeps the spec it booted with. Returns the controller's inspection once it

@@ -54,7 +54,6 @@ export interface WarmDaemonPool {
 	warm(): void;
 	/** Closes all un-adopted warm daemons and stops replenishing. */
 	close(): void;
-	/** Current count of ready and starting warm daemons. */
 	stats(): { ready: number; starting: number };
 }
 
