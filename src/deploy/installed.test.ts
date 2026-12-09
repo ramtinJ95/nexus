@@ -99,11 +99,11 @@ test("a release without the parser a config needs says so, and a machine with no
   const old = join(prefix, "releases", releaseB);
   await rm(join(old, "src"));
   await mkdir(join(old, "src/control"), { recursive: true });
-  await writeFile(join(old, "src/control/main.ts"), "export const version = 1;\n");
+  await writeFile(join(old, "src/control/config.ts"), "export const version = 1;\n");
   await rm(join(prefix, "deployer/roles/probe"));
   await rm(join(prefix, "control-current"));
   await symlink(`releases/${releaseB}`, join(prefix, "control-current"));
-  assert.deepEqual(await lines(prefix, etc, wants(null)), [`${join(etc, "control.json")}: release bbbbbbbbbbbb has no readConfig in src/control/main.ts to check it with.`]);
+  assert.deepEqual(await lines(prefix, etc, wants(null)), [`${join(etc, "control.json")}: release bbbbbbbbbbbb has no readConfig in src/control/config.ts to check it with.`]);
   await rm(join(prefix, "deployer/roles/control"));
   assert.deepEqual(await lines(prefix, etc, wants(commitB)), []);
 });

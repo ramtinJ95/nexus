@@ -23,7 +23,7 @@ export type ReadDesired = (config: WorkerConfig) => Promise<string | null>;
 
 /** Each config file a release parses, the role whose release reads it, and the module and export that read it. */
 const releaseParsers = [
-  { file: "control", role: "control", module: "src/control/main.ts", read: "readConfig" },
+  { file: "control", role: "control", module: "src/control/config.ts", read: "readConfig" },
   { file: "probe", role: "probe", module: "src/probe/config.ts", read: "readProbeConfig" },
   { file: "secrets", role: "probe", module: "src/probe/config.ts", read: "readSecretsFile" },
 ] as const satisfies readonly { file: keyof typeof configFiles; role: Role; module: string; read: string }[];

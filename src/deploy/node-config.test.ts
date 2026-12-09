@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { controlFields, listenAddress, probeFields } from "./node-config.ts";
-import { parseConfig } from "../control/main.ts";
+import { parseConfig } from "../control/config.ts";
 import { parseProbeConfig } from "../probe/config.ts";
 
 const example = (name: string) => JSON.parse(readFileSync(new URL(`../../deploy/${name}.example.json`, import.meta.url), "utf8")) as Record<string, unknown>;

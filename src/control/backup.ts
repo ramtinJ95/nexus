@@ -15,7 +15,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { readConfig, type ControlPlaneConfig } from "./main.ts";
+import { readConfig, type ControlPlaneConfig } from "./config.ts";
 import { backupEveryMs, writeBackupStatus, type BackupStatus } from "./backup-status.ts";
 import { backupStatusFile, configFiles, etc, unitNames } from "../node-base/node-layout.ts";
 import { personFolders, personSetups, personStore } from "../node-base/people-layout.ts";

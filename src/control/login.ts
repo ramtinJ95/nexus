@@ -7,7 +7,7 @@
  */
 import { createInterface } from "node:readline/promises";
 import { harnessModels, loginChatGpt, openCredentials } from "./harness/credentials.ts";
-import { readConfig } from "./main.ts";
+import { readConfig } from "./config.ts";
 
 const configPath = process.argv[2];
 if (configPath === undefined) {

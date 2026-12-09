@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { arcMigrations, migrations } from "../control/schema.ts";
 import { tempDir } from "../test-support/kit.ts";
-import { parseConfig } from "../control/main.ts";
+import { parseConfig } from "../control/config.ts";
 import { loginStore } from "../control/logins.ts";
 import { peopleOf } from "../control/people.ts";
 import type { Person } from "../foundation/ids.ts";
