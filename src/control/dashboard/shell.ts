@@ -127,7 +127,7 @@ function sidebar(c: ShellContext, active: ThreadId | undefined, nav: Shell["nav"
   return html`<aside class="side" aria-label="Threads">
 <div class="side-head"><a class="brand" href="${pageUrls.home.href()}"><span class="brand-mark" aria-hidden="true">◆</span>nexus</a><a class="btn btn-new" href="${pageUrls.newThread.href()}" data-start>New thread<kbd>N</kbd></a></div>
 <form id="filter-form" action="${pageUrls.foldClosed.href()}" role="search"><label class="filter"><span aria-hidden="true">⌕</span><input id="filter" name="q" type="search" placeholder="Filter threads" aria-label="Filter threads" aria-keyshortcuts="/" autocomplete="off"><kbd>/</kbd></label></form>
-<nav class="side-nav" aria-label="Pages"><a class="side-link" href="/#needs-you">${icon("inbox")}Needs you<span class="side-count" id="needs-count" data-live>${c.needsCount || ""}</span></a>${([["cluster", pageUrls.cluster.href(), "Cluster", "server"], ["usage", pageUrls.usage.href(), "Usage", "chart"]] as const).map(([to, href, label, glyph]) => html`<a class="side-link${nav === to && " active"}" href="${href}"${nav === to && html` aria-current="page"`}>${icon(glyph)}${label}</a>`)}<div id="side-health" data-live>${healthLink(c, nav === "health")}</div></nav>
+<nav class="side-nav" aria-label="Pages"><a class="side-link" href="${pageUrls.home.needsYou()}">${icon("inbox")}Needs you<span class="side-count" id="needs-count" data-live>${c.needsCount || ""}</span></a>${([["cluster", pageUrls.cluster.href(), "Cluster", "server"], ["usage", pageUrls.usage.href(), "Usage", "chart"]] as const).map(([to, href, label, glyph]) => html`<a class="side-link${nav === to && " active"}" href="${href}"${nav === to && html` aria-current="page"`}>${icon(glyph)}${label}</a>`)}<div id="side-health" data-live>${healthLink(c, nav === "health")}</div></nav>
 <nav class="groups" id="side-threads" data-live aria-label="Threads by project">
 ${projects.length === 0 ? html`<p class="empty side-empty">No projects yet.</p>` : projects.map((p) => {
   const { recent, quiet, closed } = threadsOf(c, p.id);
@@ -182,11 +182,13 @@ ${c.shared ? html`<input type="hidden" name="worker" value="claude">` : html`<fi
 <label for="start-claude">Prompt</label>
 <textarea id="start-claude" name="claude" required placeholder="What should Claude do?" autofocus></textarea>
 ${c.promptPrefix !== null
-  ? html`<p class="hint">Runs <code>${c.promptPrefix}</code> with this prompt, as <code>nexus start --claude</code> does.</p>`
-  : html`<p class="hint">Sent directly to Claude Code as its first prompt, as <code>nexus start --claude</code> does.</p>`}
+  ? html`<p class="hint" data-worker-hint="claude">Runs <code>${c.promptPrefix}</code> with this prompt, as <code>nexus start --claude</code> does.</p>`
+  : html`<p class="hint" data-worker-hint="claude">Sent directly to Claude Code as its first prompt, as <code>nexus start --claude</code> does.</p>`}
+${!c.shared && html`<p class="hint" data-worker-hint="agent" hidden>Sent as the agent's first prompt, with any first-prompt prefix you set for that agent.</p>`}
 <label for="start-model">Model (optional)</label>
 <input id="start-model" name="model" autocomplete="off" placeholder="${defaultClaudeModel}">
-<p class="hint"><code>${defaultClaudeModel}</code> unless you name another.</p>
+<p class="hint" data-worker-hint="claude"><code>${defaultClaudeModel}</code> unless you name another.</p>
+${!c.shared && html`<p class="hint" data-worker-hint="agent" hidden>That agent's own default unless you name another.</p>`}
 </div>
 ${!c.shared && html`<div id="start-harness-fields" hidden>
 <label class="check"><input type="checkbox" id="start-planning" name="planning" value="true" disabled> Planning thread</label>

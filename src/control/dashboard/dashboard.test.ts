@@ -4,7 +4,7 @@ import { test, type TestContext } from "node:test";
 import { envelope } from "../reconcile.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { StatementSync } from "node:sqlite";
 import { itemThread } from "../pipeline.ts";
 import type { PipelineItem } from "../../contract/projects.ts";
@@ -26,7 +26,9 @@ import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import type { AssistantMessage, Message, ToolCall } from "@earendil-works/pi-ai";
 import { parseRecord, transcriptStart } from "../claude-transcript.ts";
 import type { WorkerConversation, WorkerEntry } from "../../contract/worker-entry.ts";
-import { callText, runningPylon, stoppedPylon, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
+import { callText, runningPylon, stoppedPylon, tempDir, testCapacity, testImage, testObservation } from "../../test-support/kit.ts";
+import { personJsonPath } from "../person-files.ts";
+import { setupStore } from "../setups.ts";
 import { claudeItems, conversationItems, imagePaths, type ShownWorker } from "./items.ts";
 import { liveFrames, liveStreams, type ItemsOf } from "./live-frames.ts";
 import type { PromptSenders } from "../inbox.ts";
@@ -2258,11 +2260,28 @@ test("the start dialog picks Claude Code for a prompt unless the reader picks th
   assert.match(field("claude")!, /^<textarea [^>]*required/, "Claude Code's prompt is required");
   assert.equal(/placeholder="([^"]*)"/.exec(field("model")!)?.[1], defaultClaudeModel, "the model the loop runs unless named");
   assert.doesNotMatch(field("title")!, /required/, "a Claude worker's title defaults to its prompt's first line");
-  const claudeFields = textOf(dialog.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!);
-  assert.equal(claudeFields, "Prompt Sent directly to Claude Code as its first prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
+  const hintsOf = (markup: string, worker: string) => [...markup.matchAll(new RegExp(`<p class="hint" data-worker-hint="${worker}"([^>]*)>([\\s\\S]*?)</p>`, "g"))]
+    .map(([, attrs, body]) => ({ hidden: attrs!.includes(" hidden"), text: textOf(body!) }));
+  const claudeSection = dialog.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!;
+  assert.deepEqual(hintsOf(claudeSection, "claude"), [
+    { hidden: false, text: "Sent directly to Claude Code as its first prompt, as nexus start --claude does." },
+    { hidden: false, text: `${defaultClaudeModel} unless you name another.` },
+  ]);
+  assert.deepEqual(hintsOf(claudeSection, "agent"), [
+    { hidden: true, text: "Sent as the agent's first prompt, with any first-prompt prefix you set for that agent." },
+    { hidden: true, text: "That agent's own default unless you name another." },
+  ]);
   assert.equal((await s.call("PUT", "/v1/own/setup", { files: [], leftOut: [], bundle: null, promptPrefix: { "claude-code": "/work-mode" } })).status, 200);
   const withPrefix = (await s.call("GET", "/threads/new")).text.split('<dialog id="start-dialog"')[1]!.split("</dialog>")[0]!;
-  assert.equal(textOf(withPrefix.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!), "Prompt Runs /work-mode with this prompt, as nexus start --claude does. Model (optional) claude-opus-5-5 unless you name another.");
+  const withPrefixSection = withPrefix.split('<div id="start-claude-fields">')[1]!.split("</div>")[0]!;
+  assert.deepEqual(hintsOf(withPrefixSection, "claude"), [
+    { hidden: false, text: "Runs /work-mode with this prompt, as nexus start --claude does." },
+    { hidden: false, text: `${defaultClaudeModel} unless you name another.` },
+  ]);
+  assert.deepEqual(hintsOf(withPrefixSection, "agent"), [
+    { hidden: true, text: "Sent as the agent's first prompt, with any first-prompt prefix you set for that agent." },
+    { hidden: true, text: "That agent's own default unless you name another." },
+  ]);
   const harnessFields = dialog.split('<div id="start-harness-fields" hidden>')[1]!.split("</div>")[0]!;
   assert.match(harnessFields, /<input type="checkbox" id="start-planning" name="planning" value="true" disabled> Planning thread/, "the Nexus agent's planning box, sent only once that worker is picked");
 });
@@ -2398,7 +2417,7 @@ test("a Claude worker's transcript reads as its conversation: prompts by who sen
   assert.deepEqual(open, [["steps-t1", true], ["tool-t1", true], ["tool-t2", true], ["tool-t3", false]], "a fold with a failure starts open, as do the failure and the write's diff");
   assert.ok(html.includes("and then &lt;deploy&gt;"), "transcript text is escaped");
   assert.match(textOf(html.split('<p class="convo-meta">')[1]!.split("</p>")[0]!), new RegExp(`^${thread.id} · started just now · Claude Code · claude-opus-5-5$`));
-  assert.match(html, /<form id="prompt" class="composer composer-send" data-thread="[^"]+" data-claude>/);
+  assert.match(html, /<form id="prompt" class="composer composer-send" data-thread="[^"]+" data-worker="Claude" data-terminal-slash>/);
   assert.match(html, /placeholder="Message Claude…"/);
   assert.equal(dock, `Idle nexus attach ${thread.id} Copy The pylon is not running, so the transcript is as of its last read, just now . Sending a message wakes it and resumes Claude. claude-opus-5-5 Send ⌘↵ Ctrl+↵`);
   assert.match(html, new RegExp(`data-stream="/threads/${thread.id}/stream"`));
@@ -2902,7 +2921,7 @@ test("a harness, a Claude worker and a bare thread each show the conversation, s
   });
   assert.deepEqual(await agentParts(claude), {
     stream: "/threads/<id>/stream", convo: "<id> · started just now · Claude Code · claude-opus-5-5 Done.", run: "Idle nexus attach <id> Copy",
-    composer: `<form id="prompt" class="composer composer-send" data-thread="${claude.id}" data-claude>`,
+    composer: `<form id="prompt" class="composer composer-send" data-thread="${claude.id}" data-worker="Claude" data-terminal-slash>`,
   });
   assert.deepEqual(await agentParts(bare), { stream: null, convo: "<id> · started just now This thread has no agent conversation.", run: "Idle nexus attach <id> Copy", composer: null }, "a bare thread has no agent to message, but a terminal");
 
@@ -3573,6 +3592,7 @@ test("a non-Claude queued thread, pipeline item peek, and thread session row use
   const threadHtml = (await s.call("GET", `/threads/${codexThread.id}`)).text;
   assert.doesNotMatch(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t1"/, "the non-Claude worker's own session has no Close button");
   assert.match(threadHtml, /data-action="close-session" data-thread="[^"]+" data-session="t2"/, "another session of the same harness still offers Close");
+  assert.match(threadHtml, new RegExp(`<form id="prompt" class="composer composer-send" data-thread="${codexThread.id}" data-worker="Codex">`), "an ACP worker marks its composer with its worker name and without Claude's terminal slash guard");
 });
 
 test("/usage performs none of the heavy per-thread detail reads that Home needs for its inbox cards", async (t) => {
@@ -3618,4 +3638,48 @@ test("the sidebar Needs-you badge counts a kept-disk archive consistently on eve
     assert.equal(res.status, 200, path);
     assert.equal(needsCount(res.text), "1", `${path} counts the kept-disk archive in Needs you`);
   }
+});
+
+test("an unreadable setup file leaves dashboard pages answering 200 and logs once per file change while the setup route still errors", async (t) => {
+  const dir = await tempDir("nexus-dashboard-bad-setup-", t);
+  await mkdir(dir, { recursive: true });
+  const file = personJsonPath(dir, operator);
+  await writeFile(file, "{not json");
+  await utimes(file, 1_700_000_000, 1_700_000_000);
+
+  const logged: string[] = [];
+  t.mock.method(console, "error", (msg: unknown) => { logged.push(String(msg)); });
+  const s = await seeded(t, { setups: setupStore(dir) });
+
+  // Concurrent initial renders against the same damaged setup file all answer 200 and log the failure once.
+  const burst = await Promise.all(Array.from({ length: 6 }, () => s.call("GET", "/")));
+  for (const res of burst) {
+    assert.equal(res.status, 200, "home answers 200 even with a damaged setup file");
+    assert.match(res.text, /Sent directly to Claude Code as its first prompt/, "renders without a prefix hint");
+  }
+  assert.equal(logged.length, 1, "logs the setup read failure once across concurrent renders");
+  assert.match(logged[0]!, /cannot be read: not JSON/);
+
+  const second = await s.call("GET", "/");
+  assert.equal(second.status, 200);
+  assert.equal(logged.length, 1, "does not log again while the damaged file is unchanged");
+
+  const setupRes = await s.call("GET", "/v1/own/setup?skills=by-harness");
+  assert.equal(setupRes.status, 500, "the setup route still reports the unreadable setup file");
+
+  // Changing the damaged file logs once more for the new file state.
+  await writeFile(file, "{still broken");
+  await utimes(file, 1_700_000_001, 1_700_000_001);
+  assert.equal((await s.call("GET", "/")).status, 200);
+  assert.equal(logged.length, 2, "logs once more when the damaged file changes");
+  assert.equal((await s.call("GET", "/")).status, 200);
+  assert.equal(logged.length, 2, "does not repeat for the same changed file");
+
+  // Fixing the file restores the prefix hint without errors.
+  await writeFile(file, JSON.stringify({ files: {}, leftOut: [], promptPrefix: { "claude-code": "/ship" } }));
+  await utimes(file, 1_700_000_002, 1_700_000_002);
+  const fixed = await s.call("GET", "/");
+  assert.equal(fixed.status, 200);
+  assert.match(fixed.text, /Runs <code>\/ship<\/code> with this prompt/);
+  assert.equal(logged.length, 2);
 });
