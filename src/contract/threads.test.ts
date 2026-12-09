@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { callOf } from "./route.ts";
-import { threadRoutes } from "./threads.ts";
+import { parseErrorBody, threadRoutes } from "./threads.ts";
 import { startSchema } from "./threads-parse.ts";
 import { itemSchema, projectAddSchema, sharedSeatsWhy } from "./projects-parse.ts";
 
@@ -64,4 +64,23 @@ test("worker prompt errors generalize beyond Claude Code while shared reviewer s
   assert.match(sharedSeatsWhy({ reviewer: { agent: "nexus" } }) ?? "", /must be a claude-code seat or absent/);
   assert.match(sharedSeatsWhy({ reviewer: { rule: "other-family" } }) ?? "", /must be a claude-code seat or absent/);
   assert.match(sharedSeatsWhy({ secondReviewer: { agent: "claude-code" } }) ?? "", /secondReviewer must be null or absent/);
+});
+
+test("parseErrorBody decodes wire error bodies, defaults missing fields, and drops malformed conflict metadata", () => {
+  assert.deepEqual(
+    parseErrorBody({ error: "duplicate", code: null, retryable: false, conflict: { threadId: "th-1", status: "active", mismatch: true } }, "fallback"),
+    { error: "duplicate", code: null, retryable: false, conflict: { threadId: "th-1", status: "active", mismatch: true } },
+  );
+  assert.deepEqual(
+    parseErrorBody({ error: "starting", code: "draining", retryable: true }, "fallback"),
+    { error: "starting", code: "draining", retryable: true },
+  );
+  assert.deepEqual(
+    parseErrorBody({ error: "old", conflict: { threadId: 42, status: "active", mismatch: false } }, "fallback"),
+    { error: "old", code: null, retryable: false },
+  );
+  assert.deepEqual(
+    parseErrorBody(null, "GET /v1/x failed with 500"),
+    { error: "GET /v1/x failed with 500", code: null, retryable: false },
+  );
 });

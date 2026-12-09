@@ -45,6 +45,36 @@ export interface RequestIdConflict {
   mismatch: boolean;
 }
 
+/** The JSON body of a non-2xx HTTP reply from the control plane. */
+export interface ErrorBody {
+  error: string;
+  code: RefusalCode | null;
+  retryable: boolean;
+  conflict?: RequestIdConflict;
+}
+
+function parseRequestIdConflict(raw: unknown): RequestIdConflict | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const { threadId, status, mismatch } = raw as Record<string, unknown>;
+  if ((threadId !== null && typeof threadId !== "string") || typeof status !== "string" || typeof mismatch !== "boolean") return undefined;
+  return { threadId: threadId as RequestIdConflict["threadId"], status: status as RequestIdConflictStatus, mismatch };
+}
+
+/**
+ * Decodes a parsed JSON error reply into `ErrorBody`, filling defaults for older or partial replies
+ * (`fallbackError`, `code: null`, `retryable: false`) and dropping malformed optional fields.
+ */
+export function parseErrorBody(raw: unknown, fallbackError: string): ErrorBody {
+  const record = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const conflict = parseRequestIdConflict(record.conflict);
+  return {
+    error: typeof record.error === "string" ? record.error : fallbackError,
+    code: typeof record.code === "string" ? record.code as RefusalCode : null,
+    retryable: record.retryable === true,
+    ...conflict === undefined ? {} : { conflict },
+  };
+}
+
 export type ThreadStatus = "active" | "idle" | "archived" | "deleted";
 /** `reading` runs an archived thread's pylon for the usage backfill without bringing its sessions back. */
 export type DesiredPhase = "running" | "reading" | "paused" | "deleted";
