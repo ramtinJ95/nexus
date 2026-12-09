@@ -232,7 +232,7 @@ test("the in-pylon API's serviceDecl and the controller's service-start accept e
   assert.deepEqual(disagreements, []);
 });
 
-test("a schema and an interface that differ by one field fail the typecheck's ParsesTo check", () => {
+test("a schema and an interface that differ by one field fail the typecheck's ParsesTo check (type-only: checked by tsc, not node --test)", () => {
   const link = z.strictObject({ url: z.string(), title: z.string(), description: z.string().optional() });
   true satisfies ParsesTo<typeof link, { url: string; title: string; description?: string }>;
   // @ts-expect-error the interface lacks the schema's optional description
