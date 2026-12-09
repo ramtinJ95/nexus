@@ -13,7 +13,7 @@ import { claudeTextProblem } from "../../protocol/agent-kinds.ts";
 import { deniedEntry } from "../../protocol/models.ts";
 import type { Guest } from "../../backends/backend.ts";
 import type { HarnessDefinition } from "../../protocol/harnesses.ts";
-import { coreError, coreOk, fakeCore, fakeGuest, launchedProgram, sessionsFileReply, shellWords, slowStart, stillStarting, type ExecReply, type FakeCore, type FakeTerminal } from "../../backends/fake-guest.ts";
+import { coreError, coreOk, fakeCore, fakeGuest, launchedProgram, sessionsFileReply, shellWords, slowStart, stillStarting, type ExecReply, type FakeCore, type FakeTerminal } from "../../test-support/fake-guest.ts";
 import { shellQuote } from "../../foundation/shell.ts";
 import { coreViewer, ensureCore } from "../../guest-contract.ts";
 import { coreCall } from "./core.ts";
@@ -1302,7 +1302,7 @@ test("prompted Claude launch and short Core calls use directExec when available,
     },
     async directExec(argv, options) {
       direct.push([...argv]);
-      if (failTimeout) throw new Error(`command timed out after ${options.timeoutMs} ms`);
+      if (failTimeout) return { exitCode: null, output: "", truncated: false };
       return base.exec(argv, { cwd: "/home/user", timeoutMs: options.timeoutMs });
     },
   };

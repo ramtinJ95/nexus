@@ -24,8 +24,18 @@ export const hookFailsBoot = 78;
 /** How long one ordinary guest exec may take. */
 export const callTimeoutMs = 10_000;
 
-/** The argv that runs `script` in a login shell as user. */
+/** The argv that runs `script` in a login shell as user (used by Docker and shell-quoted fallbacks). */
 export const asUser = (script: string): readonly string[] => ["runuser", "-l", "user", "-c", script];
+
+/** A structured guest command run with optional user privilege drop and working directory. */
+export interface GuestCommand {
+  user?: string | undefined;
+  script: string;
+  cwd?: string | undefined;
+}
+
+/** Either a legacy root shell string or a structured guest command. */
+export type GuestStep = string | GuestCommand;
 
 /**
  * Runs `body` on "$f", the Claude Code session $0's transcript under whichever project in $1 holds it, whatever slug

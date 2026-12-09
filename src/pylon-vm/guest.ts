@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 import type { VM } from "@earendil-works/gondolin";
 import { commandOutcomeSchema, type GuestFile, type Service } from "./contracts.ts";
-import { execOutputMaxBytes } from "../guest-contract.ts";
+import { execOutputMaxBytes, type GuestStep } from "../guest-contract.ts";
 import { installFileCommand, shellQuote as q } from "../foundation/shell.ts";
 
 /**
@@ -213,7 +213,7 @@ export async function directAsUser(
 	vm: VM,
 	argv: readonly string[],
 	timeoutMs = 3000,
-): Promise<{ exitCode: number; output: string; truncated: boolean }> {
+): Promise<{ exitCode: number | null; output: string; truncated: boolean }> {
 	const out = boundedOutput();
 	const secs = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
 	const wrapped = ["timeout", "-k", "1", secs, "setpriv", "--reuid=user", "--regid=user", "--init-groups", "--", ...argv];
@@ -225,58 +225,45 @@ export async function directAsUser(
 			stderr: out.sink(),
 		}),
 	);
-	if (result.exitCode === 124) {
-		throw new Error(`Guest command timed out after ${timeoutMs} ms`);
-	}
-	return { exitCode: result.exitCode, output: out.text(), truncated: out.truncated() };
+	return { exitCode: result.exitCode === 124 ? null : result.exitCode, output: out.text(), truncated: out.truncated() };
 }
-/** The Python that reads the script out of a command that is exactly `asUser`'s, shared with the worker in processes.ts. */
-export const parseRunuserLogin = [
-	"def parse_runuser_login(s):",
-	` prefix="'runuser' '-l' 'user' '-c' '"`,
-	` if not (s.startswith(prefix) and s.endswith("'")): return None`,
-	" body=s[len(prefix):-1]; out=[]; i=0; n=len(body)",
-	" while i<n:",
-	`  if body[i]=="'":`,
-	`   if body[i:i+4]!="'\\\\''": return None`,
-	`   out.append("'"); i+=4`,
-	"  else:",
-	"   out.append(body[i]); i+=1",
-	" return ''.join(out)",
-];
-/** The Python that names the script's user, for root running `cmd`, or leaves `user_pw` None. */
-export const userOfScript = [
-	"user_script=parse_runuser_login(cmd) if os.geteuid()==0 else None",
-	"user_pw=None",
-	"if user_script is not None:",
-	" try: user_pw=pwd.getpwnam('user')",
-	" except KeyError: user_pw=None",
-];
 export async function execute(
 	vm: VM,
-	cmd: string,
+	cmd: GuestStep,
 	cwd: string,
 	timeoutMs: number,
 ): Promise<{ exitCode: number; output: string; truncated: boolean }> {
+	const script = typeof cmd === "string" ? cmd : cmd.script;
+	const execCwd = typeof cmd === "string" ? cwd : cmd.cwd ?? cwd;
+	const user = typeof cmd === "string" ? "" : cmd.user ?? "";
 	const out = boundedOutput();
 	// The guest watchdog owns a separate process group and terminates it on timeout.
-	// Uses `python3 -S` (built-ins only) and bypasses `runuser` PAM for exact single-quoted `'runuser' '-l' 'user' '-c' '<script>'`
-	// boot hooks/setup commands, dropping privileges directly with initgroups/setgid/setuid + `bash -lc`.
+	// Uses `python3 -S` (built-ins only) and drops privileges directly with initgroups/setgid/setuid + login shell when `user` is given.
 	const watchdog = [
 		"import json,os,pwd,signal,subprocess,sys,time",
-		...parseRunuserLogin,
-		"cmd=sys.argv[1]",
-		...userOfScript,
+		"cmd,limit,user_name=sys.argv[1],float(sys.argv[2]),sys.argv[3]",
+		"user_pw=None",
+		"if user_name:",
+		" try: user_pw=pwd.getpwnam(user_name)",
+		" except KeyError:",
+		"  sys.stdout.write('Unknown user: '+user_name+'\\n')",
+		"  sys.stderr.write(json.dumps({'state':'exited','exitCode':127}))",
+		"  sys.exit(0)",
+		" if os.geteuid()!=0 and os.geteuid()!=user_pw.pw_uid:",
+		"  sys.stdout.write('Cannot switch to user: '+user_name+'\\n')",
+		"  sys.stderr.write(json.dumps({'state':'exited','exitCode':127}))",
+		"  sys.exit(0)",
 		"if user_pw is not None:",
 		" sh=user_pw.pw_shell or '/bin/sh'",
 		" env={'HOME':user_pw.pw_dir,'USER':user_pw.pw_name,'LOGNAME':user_pw.pw_name,'SHELL':sh,'TERM':os.environ.get('TERM') or 'linux','PATH':'/usr/local/bin:/usr/bin:/bin'}",
 		" def drop():",
-		"  os.initgroups(user_pw.pw_name,user_pw.pw_gid); os.setgid(user_pw.pw_gid); os.setuid(user_pw.pw_uid)",
-		" p=subprocess.Popen([sh,'-lc',user_script],cwd=user_pw.pw_dir if os.path.isdir(user_pw.pw_dir) else None,env=env,preexec_fn=drop,start_new_session=True,stderr=subprocess.STDOUT)",
+		"  if os.geteuid()==0:",
+		"   os.initgroups(user_pw.pw_name,user_pw.pw_gid); os.setgid(user_pw.pw_gid); os.setuid(user_pw.pw_uid)",
+		" p=subprocess.Popen([sh,'-lc',cmd],env=env,preexec_fn=drop,start_new_session=True,stderr=subprocess.STDOUT)",
 		"else:",
 		" p=subprocess.Popen(['/bin/sh','-lc',cmd],start_new_session=True,stderr=subprocess.STDOUT)",
 		"try:",
-		" code=p.wait(timeout=float(sys.argv[2]))",
+		" code=p.wait(timeout=limit)",
 		" result={'state':'exited','exitCode':code if code>=0 else 128-code}",
 		"except subprocess.TimeoutExpired:",
 		" try: os.killpg(p.pid,signal.SIGTERM)",
@@ -289,8 +276,8 @@ export async function execute(
 		"sys.stderr.write(json.dumps(result))",
 	].join("\n");
 	const result = await counted(vm, timeoutMs + 10000, async (env) =>
-		await vm.exec(["python3", "-S", "-c", watchdog, cmd, String(timeoutMs / 1000)], {
-			cwd,
+		await vm.exec(["python3", "-S", "-c", watchdog, script, String(timeoutMs / 1000), user], {
+			cwd: execCwd,
 			env,
 			stdout: out.sink(),
 			stderr: "buffer",

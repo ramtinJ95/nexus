@@ -14,8 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInitialLaunches, type ProbeDeps } from "../run.ts";
 import { createCommands } from "../commands-route.ts";
+import { createClaudeSessionLocks } from "./session-wake.ts";
 import { seedClaudeState } from "./launchers.ts";
-import { fakeCore, fakeGuest, type ExecReply } from "../../backends/fake-guest.ts";
+import { fakeCore, fakeGuest, type ExecReply } from "../../test-support/fake-guest.ts";
 import type { VmBackend } from "../../backends/backend.ts";
 import type { InitialSession } from "../../protocol/jobs.ts";
 import type { PylonCommand } from "../../protocol/commands.ts";
@@ -74,8 +75,9 @@ async function probeLaunch(launch: Launch) {
     return assert.fail(`unexpected exec ${argv.join(" ")}`);
   }
   const backend = { guest: () => guest } as Pick<VmBackend, "guest"> as VmBackend;
-  const initialLaunches = createInitialLaunches(backend, () => {});
-  const commands = createCommands({ backend, initialLaunches } as Pick<ProbeDeps, "backend" | "initialLaunches"> as ProbeDeps, () => {});
+  const sessionLocks = createClaudeSessionLocks();
+  const initialLaunches = createInitialLaunches(backend, () => {}, sessionLocks);
+  const commands = createCommands({ backend, initialLaunches, sessionLocks } as Pick<ProbeDeps, "backend" | "initialLaunches" | "sessionLocks"> as ProbeDeps, () => {});
   if (launch.initialSession != null) initialLaunches.start(anyPylonId, launch.initialSession);
   const answers = [];
   for (const command of launch["open-session"] ?? []) answers.push(await commands(anyPylonId, command));

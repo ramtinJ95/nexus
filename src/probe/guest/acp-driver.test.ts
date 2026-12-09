@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { Guest } from "../../backends/backend.ts";
-import { unusedGuest } from "../../backends/fake-guest.ts";
+import { unusedGuest } from "../../test-support/fake-guest.ts";
 import type { WorkerEntry } from "../../contract/worker-entry.ts";
 import { personWrote, type Conversation, type Message } from "../../control/agent-conversation.ts";
 import { tokenBlocks } from "../../control/agent-protocol.ts";

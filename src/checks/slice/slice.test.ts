@@ -35,7 +35,7 @@ import { createPylonVmBackend } from "../../backends/pylon-vm/pylon-vm-backend.t
 import { run as pylonVm } from "../../pylon-vm/client.ts";
 import { nodeSecrets, type NodeSecrets } from "../../probe/config.ts";
 import { startProbe, type Probe } from "../../probe/server.ts";
-import { fakeTailscale, nodeHost, viaGateway } from "../../probe/fake-tailscale.ts";
+import { fakeTailscale, nodeHost, viaGateway } from "../../test-support/fake-tailscale.ts";
 import type { CheckpointId, ImageId, LiveHash, NodeName, PylonId, TailnetNodeId } from "../../foundation/ids.ts";
 import type { DeclaredOutput, ServiceFact } from "../../protocol/observations.ts";
 import { connectProbe, type ProbeClient } from "../../protocol/client.ts";

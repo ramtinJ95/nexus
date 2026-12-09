@@ -5,7 +5,7 @@
 import { basename, dirname } from "node:path";
 import type { BootInputs, LiveSpec } from "../../protocol/spawn.ts";
 import type { ImageId, PylonId } from "../../foundation/ids.ts";
-import { createPylonVmBackend, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
+import { createPylonVmBackend, type PylonVmBackendOptions } from "../../backends/pylon-vm/pylon-vm-backend.ts";
 
 /** The backend over `imageDir`'s artifact store, holding no secrets, and the ID of the image in `imageDir`. */
 export function checkBackend(imageDir: string, stateRoot: string, options: Partial<PylonVmBackendOptions> = {}) {

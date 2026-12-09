@@ -37,7 +37,7 @@ export interface StandbyPoolOptions {
 	idleTtlMs?: number;
 	/** Minimum MemAvailable (bytes) required before warming a new standby VM (default 2 GiB). */
 	minAvailableMemoryBytes?: number;
-	/** Optional pre-warmed daemon.ts pool to speed up standby VM creation too. */
+	/** Optional pool of pre-warmed controller processes (warm-daemons.ts) to speed up standby VM creation too. */
 	warmDaemons?: WarmDaemonPool;
 	/** Workspace path inside the guest (e.g. /home/user/workspace). */
 	workspace: string;
@@ -50,7 +50,7 @@ export interface StandbyPoolOptions {
 export interface StandbyPool {
 	/**
 	 * Attempts to atomically claim a ready air-gapped standby VM matching `key` and specialize it for `target`.
-	 * Returns the running `Inspection` on hit, or `null` on miss (triggering background warmup for `key`).
+	 * Returns the running `Inspection` on hit, or `null` on miss (triggering background boot of a standby VM for `key`).
 	 */
 	claim(
 		key: StandbyKey,
@@ -59,13 +59,13 @@ export interface StandbyPool {
 		target: StandbyTarget,
 		signal?: AbortSignal,
 	): Promise<Inspection | null>;
-	/** Asynchronously warms 1 standby VM for `key` if under budget and not already warming/ready. */
+	/** Asynchronously boots 1 standby VM for `key` if under budget and not already booting/ready. */
 	warm(key: StandbyKey, diskPath: string, imageAssets: string): void;
 	/** Evicts any standby VMs referencing `artifactId` (either template or image). */
 	evictForArtifact(artifactId: string): Promise<void>;
 	/** Evicts all standby VMs cleanly (called on probe shutdown/close). */
 	close(): Promise<void>;
-	/** Current count of ready and warming standby slots. */
+	/** Current count of ready and booting standby VM slots. */
 	stats(): { ready: number; warming: number };
 }
 
@@ -94,7 +94,8 @@ function defaultAvailableMemoryBytes(): number | null {
 	try {
 		const kib = parseMeminfoKiB(readFileSync("/proc/meminfo", "utf8")).get("MemAvailable");
 		return kib !== undefined ? kib * 1024 : null;
-	} catch {
+	} catch (err) {
+		if (!existsError(err, "ENOENT")) console.error("standby meminfo read failed:", err);
 		return null;
 	}
 }
@@ -107,15 +108,17 @@ function airgappedBootSpec(key: StandbyKey): BootSpec {
 		secrets: {},
 		ssh: null,
 		files: [],
-		hooks: [],
+		beforeSetupHooks: [],
+		besideSetupHooks: [],
 		publicUrls: {},
 		hostBridge: null,
 	};
 }
 
 /**
- * Manages a bounded LRU pool of pre-booted, air-gapped QEMU microVMs from recently used templates so matching
+ * Manages a bounded LRU pool of pre-booted, air-gapped QEMU standby VMs from recently used templates so matching
  * template thread starts skip QEMU/kernel/init/relay boot completely and specialize in ~280-450 ms bare-metal.
+ * (Distinct from `warm-daemons.ts`, which keeps pre-warmed idle `daemon.ts` Node processes before any VM boots.)
  */
 export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 	const {
@@ -134,21 +137,41 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 	let closed = false;
 	let swept: Promise<void> | undefined;
 
+	const removeQuietly = async (path: string, label: string) => {
+		try {
+			await rm(path, { recursive: true, force: true });
+		} catch (err) {
+			if (!existsError(err, "ENOENT")) console.error(`standby rm ${label} (${path}) failed:`, err);
+		}
+	};
+
 	const stopAndRemoveDir = async (dir: string, name?: string) => {
 		try {
 			if (name !== undefined && existsSync(instanceFiles(dir).socket)) {
-				await sendToDir(dir, { action: "destroy", kind: "instances", name, confirm: name }, AbortSignal.timeout(5_000)).catch(() => {});
+				await sendToDir(dir, { action: "destroy", kind: "instances", name, confirm: name }, AbortSignal.timeout(5_000)).catch((err: unknown) => {
+					const expected = existsError(err, "ENOENT")
+						|| existsError(err, "ECONNREFUSED")
+						|| (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError"));
+					if (!expected) console.error(`standby destroy ${name} failed:`, err);
+				});
 			}
-			const identity = await readIdentity(instanceFiles(dir).pid).catch(() => null);
+			const identity = await readIdentity(instanceFiles(dir).pid).catch((err: unknown) => {
+				if (!existsError(err, "ENOENT")) console.error(`standby readIdentity ${dir} failed:`, err);
+				return null;
+			});
 			if (identity !== null && (await alive(identity))) {
 				try {
 					signalGroup(identity.pid, "SIGTERM");
-				} catch {}
+				} catch (err) {
+					if (!existsError(err, "ESRCH")) console.error(`standby signalGroup ${identity.pid} failed:`, err);
+				}
 			}
-		} catch {}
+		} catch (err) {
+			console.error(`standby cleanup ${dir} failed:`, err);
+		}
 		const scratch = scratchDirectory(stateRoot, dir);
-		await rm(dir, { recursive: true, force: true }).catch(() => {});
-		await rm(scratch, { recursive: true, force: true }).catch(() => {});
+		await removeQuietly(dir, name ?? "dir");
+		await removeQuietly(scratch, "scratch");
 	};
 
 	/** Removes any stale standby VM directories left behind by a previous probe crash or restart. */
@@ -274,10 +297,12 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 			// controller has rewritten record.json/status.json and atomically renamed it into instances/<pylonId>.
 			await rename(slot.dir, staging);
 			// Give the claimed instance its own link to the template disk in case it crashes before its first completed stop.
-			await shareDisk(join(slot.scratchDir, "base.qcow2"), instanceFiles(staging).disk, slot.key.diskGiB, slot.imageAssets).catch(() => {});
+			await shareDisk(join(slot.scratchDir, "base.qcow2"), instanceFiles(staging).disk, slot.key.diskGiB, slot.imageAssets).catch((err: unknown) => {
+				if (!existsError(err, "ENOENT")) console.error(`standby shareDisk ${slot.name} failed:`, err);
+			});
 		} catch (err) {
 			await stopAndRemoveDir(slot.dir, slot.name);
-			await rm(staging, { recursive: true, force: true }).catch(() => {});
+			await removeQuietly(staging, "staging");
 			if (existsError(err, "ENOENT") || existsError(err, "EEXIST") || existsError(err, "ENOTEMPTY")) return null;
 			throw err;
 		}
@@ -297,8 +322,8 @@ export function createStandbyPool(options: StandbyPoolOptions): StandbyPool {
 		);
 		if (inspection === null) {
 			// Standby controller died right before claim; remove staging dir and let caller fall back cleanly to cold create.
-			await rm(staging, { recursive: true, force: true }).catch(() => {});
-			await rm(slot.scratchDir, { recursive: true, force: true }).catch(() => {});
+			await removeQuietly(staging, "staging");
+			await removeQuietly(slot.scratchDir, "scratch");
 			return null;
 		}
 		return inspection;

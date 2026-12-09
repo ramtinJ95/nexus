@@ -14,22 +14,22 @@
  * as one `exec` line, so every viewer of the terminal keeps the session (resumeInPlace). A shell that is not plainly
  * that, idle at the session's cwd, is left: the agent resumes in a new terminal, and the wake removes the shell.
  */
-import { createHash, randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { Guest } from "../../backends/backend.ts";
 import type { TerminalStatus, PausedSession, SessionFact, SessionIdentity } from "../../protocol/observations.ts";
-import type { CommandResult, InterruptWorkerOutcome } from "../../protocol/commands.ts";
-import { inlinePromptChars, messageFile, messagePointer, promptFile, promptPointer } from "../../protocol/commands.ts";
 import { nonEmpty, parseJson } from "../../foundation/parse.ts";
 import { shellQuote } from "../../foundation/shell.ts";
 import { boundedMap } from "../../util/bounded-map.ts";
-import { claudeCode, launcherIn, type Launcher } from "./launchers.ts";
-import { claudeSessionId, harnessIdSchema } from "../../protocol/agent-kinds.ts";
-import { harnesses, withBuiltIns, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
+import { pollUntil } from "../../util/poll-until.ts";
+import { launcherIn, type Launcher } from "./launchers.ts";
+import { harnessIdSchema } from "../../protocol/agent-kinds.ts";
+import { withBuiltIns, type HarnessDefinitions, type HarnessId } from "../../protocol/harnesses.ts";
 import { callTimeoutMs, coreStartMs, coreViewer, ensureCore } from "../../guest-contract.ts";
 import { core, CoreError, noCore, quickExec, type Terminal } from "./core.ts";
-import { checkoutDir, claudeLaunchesDir, home, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
+import { home, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
+import { claudeEnvUnset, claudeReadyMs, claudeReadyPollMs, createClaudeTerminalDriver, LaunchStalled, sendTimeoutMs, type LiveTerminal, type Start } from "./claude-terminal-driver.ts";
+
+export { LaunchStalled };
 
 const agentStartTimeoutMs = 30_000;
 
@@ -94,12 +94,10 @@ function agentLabels(agent: Launcher, harness: HarnessId, title: string, args: r
 
 /**
  * The argv of an agent's terminal. A login shell gives it the environment a person's shell has, and execs the agent,
- * so the agent is the terminal's foreground process. A core started from inside a Claude would hand that Claude's
- * session to every terminal, whose Claude would then report into it (images/pylon/nexus-heartbeat.ts), so the
- * terminal drops it.
+ * so the agent is the terminal's foreground process, with Claude's parent-session vars cleared.
  */
 const launchArgv = (agent: Launcher, args: readonly string[]) =>
-  ["env", "-u", "CLAUDE_CODE_SESSION_ID", "-u", "CLAUDECODE", "bash", "-lc", 'exec "$0" "$@"', agent.command, ...args];
+  ["env", ...claudeEnvUnset, "bash", "-lc", 'exec "$0" "$@"', agent.command, ...args];
 
 /**
  * Whether `argv` is a launch of `agent`, or its login shell, which the launch's env execs. A launch's argv stays the
@@ -192,32 +190,36 @@ async function resumeInPlace(guest: Guest, address: string, session: InPlace & S
   const refused = await read();
   if (refused !== null) return { refused };
   const line = `exec ${launchArgv(agent, args).map(shellQuote).join(" ")}`;
-  for (const deadline = Date.now() + claudeReadyMs; ;) {
-    try {
-      await core(guest, "terminal.send", { terminal: address, text: line }, sendTimeoutMs);
-      break;
-    } catch (err) {
-      // Core refuses a shell it is still giving the terminal, or whose output has not settled, as `unavailable`, and types nothing.
-      if (!(err instanceof CoreError && err.kind === "unavailable") || Date.now() >= deadline) throw err;
-      await delay(claudeReadyPollMs);
-    }
-  }
+  let lastUnavailable: unknown;
+  const sent = await pollUntil(
+    async () => {
+      try {
+        await core(guest, "terminal.send", { terminal: address, text: line }, sendTimeoutMs);
+        return true;
+      } catch (err) {
+        // Core refuses a shell it is still giving the terminal, or whose output has not settled, as `unavailable`, and types nothing.
+        if (!(err instanceof CoreError && err.kind === "unavailable")) throw err;
+        lastUnavailable = err;
+        return null;
+      }
+    },
+    { timeoutMs: claudeReadyMs, intervalMs: claudeReadyPollMs },
+  );
+  if (sent === null) throw lastUnavailable;
   // Core answers once the line is typed, before the shell runs it, and its wait does not wait on a shell that is not
   // working, so the terminal is the agent's only once its foreground leaves the shell for the launch.
-  for (const deadline = Date.now() + agentStartTimeoutMs; ; await delay(25)) {
-    const t = await core(guest, "terminal.get", { terminal: address });
-    if (t.state !== "live" || liveTerminal(t, known) !== null) break;
-    if (Date.now() >= deadline) throw new Error(`the shell at ${address} did not run the ${labelOf(known, session.harness)} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
+  const leftShell = await pollUntil(
+    async () => {
+      const t = await core(guest, "terminal.get", { terminal: address });
+      return t.state !== "live" || liveTerminal(t, known) !== null ? true : null;
+    },
+    { timeoutMs: agentStartTimeoutMs, intervalMs: 25 },
+  );
+  if (leftShell === null) {
+    throw new Error(`the shell at ${address} did not run the ${labelOf(known, session.harness)} launch typed into it within ${agentStartTimeoutMs / 1000} seconds. The terminal showed:\n${await screen(guest, address)}`);
   }
   await awaitReady(guest, agent, session.harness, address, known);
   return { terminal: address };
-}
-
-/** How a start runs. `seeded` says the caller ran the agent's seed already, as a relaunch does once for all its starts. */
-interface Start {
-  resume?: string | undefined;
-  model?: string | undefined;
-  seeded?: boolean | undefined;
 }
 
 /** The agent's launch arguments, after its seed. `receipt` runs as the agent takes its first prompt. */
@@ -265,76 +267,12 @@ async function remove(guest: Guest, terminal: string): Promise<void> {
   await core(guest, "terminal.rm", { terminal });
 }
 
-/** The name a prompted launch claims its terminal by: Core's names are 1 to 32 of a-z 0-9 - _ . */
-const launchName = (session: string) => `claude-${session.toLowerCase().replaceAll("-", "").slice(0, 25)}`;
-
-/**
- * Starts Claude with `prompt` as its first prompt, the last argument of its command line, and waits for the
- * UserPromptSubmit receipt in its launch directory instead of its readiness. A launch whose terminal is live under its
- * name, an earlier launch of the session or one running beside it, waits for that one's receipt instead, as does one
- * whose session a live terminal runs under no name, such as a wake's relaunch of it. One that
- * fails after Core may have started Claude does the same if the name is live by then, and is otherwise as uncertain
- * as a stalled one.
- */
-async function promptedLaunch(guest: Guest, agent: Launcher, harness: HarnessId, session: Start & { title: string; cwd: string; prompt: string; history?: "imported" }, known: HarnessDefinitions): Promise<string> {
-  const id = session.resume ?? randomUUID();
-  if (!claudeSessionId.test(id)) throw new Error(`a prompted Claude launch needs a session ID of letters, digits and dashes, not ${JSON.stringify(id)}`);
-  const launchDir = `${claudeLaunchesDir}/${id}`;
-  const name = launchName(id);
-  // One terminal.list answers both named and session lookups when resuming; otherwise a single terminal.get suffices.
-  let earlier: string | null;
-  if (session.resume === undefined) {
-    earlier = await withCore(guest, () => liveNamed(guest, name));
-  } else {
-    const { terminals } = await withCore(guest, () => core(guest, "terminal.list", {}));
-    const local = terminals.filter((t) => !t.address.includes("/") && t.state === "live");
-    earlier = local.find((t) => t.name === name && liveTerminal(t, known) !== null)?.address
-      ?? local.flatMap((t) => liveTerminal(t, known) ?? []).find((p) => !p.child && runsSession(p, harness, id))?.terminal
-      ?? null;
-  }
-  if (earlier !== null) {
-    await awaitSubmission(guest, earlier, launchDir, " before the probe lost the launch");
-    return earlier;
-  }
-  const label = labelOf(known, harness);
-  const { args, hasHistory } = await launchArgs(guest, agent, { ...session, resume: id }, `mkdir -p ${launchDir} && touch ${launchDir}/submitted`);
-  const promptedBefore = "its first prompt went in before this launch, which started nothing. Attach to check before starting another session";
-  if (session.history === "imported") {
-    // The transcript is the conversation this launch continues, so only the launch's own receipt says its prompt went in.
-    if (!hasHistory) throw new Error(`${label} session ${id} has no transcript in this pylon to continue, and a launch without one would start a new conversation in its place, so nothing was started. \`nexus handoff --new\` where the session ran hands the work off to another thread`);
-    if (await exists(guest, `${launchDir}/submitted`)) throw new Error(`${label} session ${id} already took a launch's prompt, so ${promptedBefore}`);
-  } else if (hasHistory) {
-    throw new Error(`${label} session ${id} already has a transcript, so ${promptedBefore}`);
-  }
-  let address: string;
-  try {
-    address = (await core(guest, "terminal.run", { argv: launchArgv(agent, [...args, await inlinePrompt(guest, launchDir, session.prompt)]), cwd: session.cwd, name, labels: agentLabels(agent, harness, session.title, args), no_parent: true, keep: true })).address;
-  } catch (err) {
-    const claimed = await liveNamed(guest, name).catch(() => null);
-    if (claimed === null) throw err;
-    address = claimed;
-  }
-  await awaitSubmission(guest, address, launchDir, "");
-  return address;
-}
-
 /** Whether `path` exists in the guest. */
 async function exists(guest: Guest, path: string): Promise<boolean> {
   const argv = ["sh", "-c", 'test -e "$1"', "exists", path];
   const { exitCode, output } = await quickExec(guest, argv, callTimeoutMs);
   if (exitCode !== 0 && exitCode !== 1) throw new Error(`looking for ${path} failed with exit ${exitCode}: ${output}`);
   return exitCode === 0;
-}
-
-/**
- * `prompt` itself while it fits the command line, or else a short prompt that names the file it is written to, in the
- * launch's own directory, so the session gets it whole.
- */
-async function inlinePrompt(guest: Guest, launchDir: string, prompt: string): Promise<string> {
-  if (prompt.length <= inlinePromptChars) return prompt;
-  const path = promptFile(launchDir) as `/${string}`;
-  await guest.writeFiles([{ path, mode: 0o644, owner: "user", content: prompt }]);
-  return promptPointer(path, prompt.length);
 }
 
 /** The live terminal named `name` that still runs what Nexus started in it, or null. */
@@ -345,28 +283,6 @@ async function liveNamed(guest: Guest, name: string): Promise<string | null> {
   } catch (err) {
     if (err instanceof CoreError && err.kind === "not_found") return null;
     throw err;
-  }
-}
-
-/**
- * Waits up to 30 seconds for the launch's UserPromptSubmit receipt. A working Claude in the terminal also shows the
- * launch went in. Anything else leaves the terminal as it is for the person, since Claude may still be starting.
- */
-async function awaitSubmission(guest: Guest, terminal: string, launchDir: string, note: string): Promise<void> {
-  const argv = ["sh", "-c", 'i=0; until test -f "$1"; do i=$((i+1)); test "$i" -lt 1500 || exit 1; sleep 0.02; done', "claude-submitted", `${launchDir}/submitted`];
-  const submitted = await quickExec(guest, argv, 35_000).catch(() => ({ exitCode: null }));
-  if (submitted.exitCode === 0) return;
-  const live = await liveTerminalAt(guest, terminal).catch(() => null);
-  if (live?.harness === "claude-code" && live.status === "working") return;
-  throw new LaunchStalled(`Claude launch stalled: no UserPromptSubmit within 30 seconds${note}; attach before starting another session. The terminal showed:\n${await screen(guest, terminal)}`, terminal);
-}
-
-/** A launch whose terminal stays live because it may have started the agent, so it is not rolled back. */
-export class LaunchStalled extends Error {
-  readonly terminal: string;
-  constructor(message: string, terminal: string) {
-    super(message);
-    this.terminal = terminal;
   }
 }
 
@@ -402,131 +318,32 @@ export async function closeSession(guest: Guest, terminal: string, expected?: Se
   }
 }
 
-const claudeReadyMs = 15_000;
-const claudeReadyPollMs = 100;
-/** A send waits while a person has an unfinished draft in the terminal, up to Core's `draft_wait`, 60 seconds by default. */
-const sendTimeoutMs = 75_000;
-
-/**
- * Pastes `message.text` into the Claude Code session `message.session` as a prompt and submits it, as `hc send` does.
- * A session in no live terminal is resumed first, under `message.model` if given: in place, in the shell Core gave in
- * its Claude's place, when there is one to resume it in (resumeInPlace), and otherwise in a new terminal. The text
- * goes in exactly as written, so a leading `!` runs it as a shell command and a leading `/` as a slash command. Core waits for a person's
- * unfinished draft in an attached terminal before it pastes. Claude wraps a long paste in `<pasted_content>` tags,
- * which the conversation readers unwrap only from PR #651 (feat/activity-pasted-content) on, which this change needs.
- *
- * Claude taking nothing is an outcome: `blocked` when Claude waits at a dialog in its terminal, which the text would
- * answer, `starting` when Claude has said nothing yet after `readyWithinMs`, or Core still refuses the text as
- * starting by then, and `moved` when the terminal no longer runs the session by the time it is ready. The caller runs
- * one send per session at a time.
- *
- * The core starts if none runs: a session in no terminal is resumed in one, and a core that crashed left its Claude
- * running for this one to take back, so the send finds it rather than resuming it beside itself.
- */
-export async function sendToClaude(guest: Guest, message: { session: string; text: string; model?: string }, readyWithinMs = claudeReadyMs): Promise<Omit<Extract<CommandResult, { kind: "send-worker" }>, "kind">> {
-  const terminals = await withCore(guest, () => liveTerminals(guest));
-  const found = terminals.find((p) => runsSession(p, "claude-code", message.session)) ?? null;
-  const resumed = found === null;
-  const terminal = found?.terminal ?? await resumeClaude(guest, await resumeOf(guest, message.session, message.model));
-  const closed = () => new Error(`Claude's terminal ${terminal} closed before it could take the message, so nothing was sent`);
-  const deadline = Date.now() + readyWithinMs;
-  let live = await liveTerminalAt(guest, terminal, closed);
-  while (live.status === "unknown" && Date.now() < deadline) {
-    await delay(claudeReadyPollMs);
-    live = await liveTerminalAt(guest, terminal, closed);
-  }
-  if (live.status === "unknown") return { outcome: await atDialog(guest, terminal) ? "blocked" : "starting", terminal, resumed };
-  if (live.status === "blocked") return { outcome: "blocked", terminal, resumed };
-  if (!runsSession(live, "claude-code", message.session)) return { outcome: "moved", terminal, resumed };
-  const text = await typedText(guest, message.session, message.text);
-  for (;;) {
-    try {
-      const sent = await core(guest, "terminal.send", { terminal, text }, sendTimeoutMs);
-      return { outcome: sent.status === "working" ? "queued" : "sent", terminal, resumed };
-    } catch (err) {
-      // Core refuses before it pastes anything a blocked program, and as `unavailable` one whose output has not
-      // settled, saying nothing was typed (spikes/herdr-core/README.md, send-starting), so that send can be tried again.
-      if (err instanceof CoreError && err.kind === "blocked") return { outcome: "blocked", terminal, resumed };
-      if (!(err instanceof CoreError && err.kind === "unavailable")) {
-        throw new Error(`sending to Claude's terminal ${terminal} failed, so whether the message went in is unknown: ${(err as Error).message}`, { cause: err });
-      }
-      if (Date.now() >= deadline) return { outcome: "starting", terminal, resumed };
-      await delay(claudeReadyPollMs);
-    }
-  }
-}
-
-/**
- * `text` itself while it is short enough to type, or else a short message that names the file it is written to, in the
- * session's launch directory, so the session gets it whole.
- */
-async function typedText(guest: Guest, session: string, text: string): Promise<string> {
-  if (text.length <= inlinePromptChars) return text;
-  const path = messageFile(`${claudeLaunchesDir}/${session}`, createHash("sha256").update(text).digest("hex")) as `/${string}`;
-  await guest.writeFiles([{ path, mode: 0o644, owner: "user", content: text }]);
-  return messagePointer(path, text.length);
-}
-
-/**
- * How a send resumes a Claude session in no live terminal: as the sessions file records it, with its title, cwd and
- * model, as when a message reaches a wake's session before the relaunch does. A session the file does not hold opens
- * in the checkout.
- */
-async function resumeOf(guest: Guest, session: string, model: string | undefined) {
-  const file = await readSessionsFile(guest);
-  const r = [...file?.sessions ?? [], ...file?.failed.map((f) => f.record) ?? []].find((r) => r.harness === "claude-code" && r.harnessSessionId === session);
-  const kept = model ?? r?.model;
-  return { harness: "claude-code" as const, title: r?.title ?? harnesses["claude-code"].label, cwd: r?.cwd ?? checkoutDir, resume: session, ...(kept === undefined ? {} : { model: kept }) };
-}
-
-/**
- * Resumes a Claude session in no live terminal, in place in the first shell Core gave in its Claude's place that takes
- * it, waiting up to 15 seconds for Core to give one, and otherwise in a new terminal.
- */
-async function resumeClaude(guest: Guest, session: Awaited<ReturnType<typeof resumeOf>>): Promise<string> {
-  const terminals = await restored(guest, (t) => t.labels[harnessLabel] === "claude-code" && t.labels[claudeCode.sessionLabel!] === session.resume, claudeReadyMs);
-  const inPlace = { ...session, harnessSessionId: session.resume };
-  for (const t of terminals) {
-    if (t.address.includes("/") || notInPlace(t, inPlace, harnesses) !== null) continue;
-    const resumed = await resumeInPlace(guest, t.address, inPlace);
-    if ("terminal" in resumed) return resumed.terminal;
-  }
-  return openSession(guest, session);
-}
-
-/**
- * Claude's own words on the screens it says nothing at, which a starting Claude does not show. A pattern missed only
- * reports the session starting rather than blocked, since neither sends anything.
- */
-const dialogs = [/Yes, I trust this folder/, /Do you trust the files in this folder/, /Select login method/, /Choose the text style/, /Press Enter to continue/];
-
-async function atDialog(guest: Guest, terminal: string): Promise<boolean> {
-  const text = await core(guest, "terminal.read", { terminal }).then((r) => r.text, () => "");
-  return dialogs.some((d) => d.test(text));
-}
-
-/**
- * Presses Esc in the terminal that runs `session` while Claude works, which interrupts its turn as it does at the
- * terminal. Esc is the only key it ever presses. It presses nothing while Claude waits at a dialog, which Esc would
- * cancel, and nothing while Claude is idle. A session in no live terminal is not resumed, since it runs no turn.
- */
-export async function interruptClaude(guest: Guest, session: string): Promise<InterruptWorkerOutcome> {
-  const found = await claudeTerminal(guest, session);
-  if (found === null) return "not-running";
-  if (found.status !== "working") return found.status === "blocked" || found.status === "unknown" ? found.status : "idle";
-  try {
-    await core(guest, "terminal.keys", { terminal: found.terminal, keys: ["esc"] });
-  } catch (err) {
-    if (err instanceof CoreError && (err.kind === "not_found" || err.kind === "finished" || err.kind === "no_core")) return "not-running";
-    throw err;
-  }
-  return "interrupted";
-}
-
-/** The live terminal that runs the Claude Code session `session`. */
-async function claudeTerminal(guest: Guest, session: string): Promise<LiveTerminal | null> {
-  return (await liveTerminals(guest).catch(noCore([]))).find((p) => runsSession(p, "claude-code", session)) ?? null;
-}
+const claudeDriver = createClaudeTerminalDriver({
+  harnessLabel,
+  labelOf,
+  agentLabels,
+  launchArgv,
+  launchArgs,
+  withCore,
+  liveNamed,
+  liveTerminal,
+  liveTerminals,
+  liveTerminalAt,
+  runsSession,
+  screen,
+  exists,
+  restored,
+  notInPlace,
+  resumeInPlace,
+  openSession,
+  async recordedSessions(guest) {
+    const file = await readSessionsFile(guest);
+    return [...file?.sessions ?? [], ...file?.failed.map((f) => f.record) ?? []];
+  },
+});
+const { promptedLaunch } = claudeDriver;
+export const sendToClaude = claudeDriver.sendToClaude;
+export const interruptClaude = claudeDriver.interruptClaude;
 
 /** The live terminal of no other one that runs `session`, which a start of the session must not start it beside. */
 async function startedAlready(guest: Guest, harness: HarnessId, session: string): Promise<string | null> {
@@ -724,10 +541,16 @@ const relaunchConcurrency = 4;
  * and the lost program's argv, then with its shell and no foreground yet for half a second.
  */
 async function restored(guest: Guest, waitsFor: (t: Terminal) => boolean, withinMs: number): Promise<readonly Terminal[]> {
-  for (const deadline = Date.now() + withinMs; ; await delay(25)) {
-    const { terminals } = await core(guest, "terminal.list", {});
-    if (!terminals.some((t) => t.keep && t.foreground === null && waitsFor(t)) || Date.now() >= deadline) return terminals;
-  }
+  let last: readonly Terminal[] = [];
+  await pollUntil(
+    async () => {
+      const { terminals } = await core(guest, "terminal.list", {});
+      last = terminals;
+      return !terminals.some((t) => t.keep && t.foreground === null && waitsFor(t)) ? true : null;
+    },
+    { timeoutMs: withinMs, intervalMs: 25 },
+  );
+  return last;
 }
 
 /**
@@ -781,19 +604,6 @@ async function withCore<T>(guest: Guest, work: () => Promise<T>): Promise<T> {
     await ensureCoreRuns(guest);
     return work();
   }
-}
-
-interface LiveTerminal {
-  terminal: string;
-  harness: HarnessId;
-  title: string;
-  cwd: string;
-  harnessSessionId: string | null;
-  status: TerminalStatus;
-  /** The model its agent was started with, which a relaunch keeps. */
-  model?: string;
-  /** Another terminal started it, and it belongs to that one. */
-  child: boolean;
 }
 
 /** The harness a command line runs. An agent Nexus has no launcher for reads as a shell. An agent run by node, such as pi, shows its script as the second argument. */

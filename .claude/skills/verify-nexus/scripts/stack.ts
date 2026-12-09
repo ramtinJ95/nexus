@@ -11,7 +11,7 @@
  *   control plane.
  * - the model is the scripted one from src/control/harness/test-fixture.ts: `bash: <command>` runs one bash tool call, and
  *   `stream: <n>` streams an answer of n words.
- * - `tailscale serve` is src/probe/fake-tailscale.ts, so the Mac's work tailnet is never touched.
+ * - `tailscale serve` is src/test-support/fake-tailscale.ts, so the Mac's work tailnet is never touched.
  *
  * With NEXUS_VERIFY_THREADS=<n>, the registry starts with n archived threads of spoon, started in turn by alice and bob, so a
  * read of the thread list has rows to read and reconcile boots none of them.
@@ -55,7 +55,7 @@ import { NoGithubIdentity } from "../../../../src/control/logins.ts";
 import type { ChatgptSignInFlow } from "../../../../src/control/login-flows.ts";
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import type { GitIdentity } from "../../../../src/protocol/spawn.ts";
-import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/probe/fake-tailscale.ts";
+import { fakeTailscale, nodeHost, viaGateway } from "../../../../src/test-support/fake-tailscale.ts";
 import { startProbe } from "../../../../src/probe/server.ts";
 import { harnessDefinitionsSchema } from "../../../../src/protocol/agent-kinds.ts";
 import type { ImageId, NodeName, Person, ProjectId, PylonId, TailnetNodeId, TemplateId } from "../../../../src/foundation/ids.ts";

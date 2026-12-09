@@ -11,9 +11,9 @@ import http from "node:http";
 import { once } from "node:events";
 import fs from "node:fs/promises";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
-import type { Action, BootSpec, SandboxRecord } from "./contracts.ts";
+import type { Action, BootSpec, SandboxRecord } from "../pylon-vm/contracts.ts";
 
-export { lifecycleQueue, NotRunning, readIntent } from "./runtime.ts";
+export { NotRunning, readIntent } from "../pylon-vm/runtime.ts";
 
 export class SandboxRuntime {
 	retired = false;

@@ -38,7 +38,7 @@ function vm(s: Awaited<ReturnType<typeof shared>>, pylonId: PylonId) {
   const spec: BootSpec = {
     resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: [...boot.network.allowedHosts],
     secrets: Object.fromEntries(boot.network.secrets.map((grant) => [grant.name, { hosts: [...grant.hosts], value: handed.get(grant.name) ?? "the-node-file-value" }])),
-    ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null,
+    ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null,
   };
   const { httpHooks, placeholders } = networkOptions(spec, pylonId);
   return {

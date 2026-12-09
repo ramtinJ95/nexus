@@ -6,18 +6,17 @@
 import { readFileSync, statSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { z } from "zod";
-import type { Guest, PreviewOrigin } from "../backend.ts";
+import type { Guest, PreviewOrigin, PylonLog } from "../backend.ts";
 import { processStream } from "../process-stream.ts";
 import type { PylonId } from "../../foundation/ids.ts";
 import { logTailBounds } from "../../protocol/observations.ts";
-import type { PylonLog } from "../../probe/guest/session-wake.ts";
 import { type ActionInput, type Reply, statusSchema } from "../../pylon-vm/contracts.ts";
-import { settled } from "../../pylon-vm/services.ts";
+import { guestServiceOps } from "../guest-services.ts";
+import { asUserIn } from "../pylon-boot.ts";
 import { stamped } from "../../pylon-vm/controller-log.ts";
 import { shellQuote as q } from "../../foundation/shell.ts";
 import { existsError, readLogTail } from "../../pylon-vm/storage.ts";
 import { instanceFiles } from "../../pylon-vm/instance-layout.ts";
-import { asUserIn } from "../pylon-boot.ts";
 
 /** The instance's controller log, which `logs` without a service reads. The controller appends to it too. */
 export const controllerLog = (dir: string): PylonLog => (line) => appendFile(instanceFiles(dir).log, `${stamped(line)}\n`, { mode: 0o600 });
@@ -67,13 +66,29 @@ export type ShellFlights = Map<PylonId, Promise<Reply<"shell">>>;
 /** `dir` is the instance directory. */
 export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses: StatusCache, shells: ShellFlights = new Map()): Guest {
 	const name = pylonId;
-	const ready = (facts: Reply<"services">) => settled(facts, () => run({ action: "services", name, op: "status" }));
+	let execUserSupported = true;
 	const execAsUser = async (argv: readonly string[], { cwd, timeoutMs }: { cwd: string; timeoutMs: number }) => {
 		const deadline = Date.now() + timeoutMs;
 		// The fork waits at most 60 s per call, and a wait never kills the command.
 		const wait = () => Math.max(0, Math.min(60_000, deadline - Date.now()));
-		const cmd = asUserIn(argv.map(q).join(" "), cwd);
-		let reply = await run({ action: "exec", name, cmd, cwd: "/", timeoutMs: wait() });
+		const joined = argv.map(q).join(" ");
+		const legacy = () => run({ action: "exec", name, cmd: asUserIn(joined, cwd), cwd: "/", timeoutMs: wait() });
+		let reply: Reply<"exec">;
+		if (!execUserSupported) {
+			reply = await legacy();
+		} else {
+			try {
+				reply = await run({ action: "exec", name, user: "user", cmd: joined, cwd, timeoutMs: wait() });
+			} catch (err) {
+				// Rolling-upgrade fallback: a detached controller surviving from an earlier release uses a strict exec schema without `user`.
+				if (err instanceof Error && /unrecognized key/i.test(err.message)) {
+					execUserSupported = false;
+					reply = await legacy();
+				} else {
+					throw err;
+				}
+			}
+		}
 		let output = reply.output;
 		while (reply.running) {
 			if (Date.now() >= deadline) {
@@ -98,6 +113,10 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 				if (err instanceof Error && /Invalid (?:option|input|union)|unrecognized|direct-exec/i.test(err.message)) {
 					directSupported = false;
 					return execAsUser(argv, { cwd: "/", timeoutMs });
+				}
+				// Rolling-upgrade fallback: an older running controller throws on direct-exec timeout instead of returning exitCode: null.
+				if (err instanceof Error && /timed out after \d+ ms/.test(err.message)) {
+					return { exitCode: null, output: "", truncated: false };
 				}
 				throw err;
 			}
@@ -137,23 +156,14 @@ export function pylonGuest(pylonId: PylonId, dir: string, run: Sandbox, statuses
 			await run({ action: "write-files", name, files });
 		},
 
-		async services(op, service, lines) {
-			if (op !== "logs") {
-				const forkOp = op === "list" ? "status" : op;
-				const facts = await run({ action: "services", name, op: forkOp, ...(service === undefined ? {} : { service }) });
-				return { services: op === "ensure" || op === "restart" ? await ready(facts) : facts };
-			}
-			if (service === undefined) throw new Error("service logs needs the service's name");
-			const { output } = await run({ action: "logs", name, service, ...(lines === undefined ? {} : { lines }) });
-			return { services: await run({ action: "services", name, op: "status", service }), logs: output };
-		},
+		...guestServiceOps({
+			operate: (op, service) => run({ action: "services", name, op, ...(service === undefined ? {} : { service }) }),
+			logs: (service, lines) => run({ action: "logs", name, service, ...(lines === undefined ? {} : { lines }) }),
+			start: (service, decl) => run({ action: "service-start", name, service, ...decl }),
+		}),
 
-		async startService(service, decl) {
-			return ready(await run({ action: "service-start", name, service, ...decl }));
-		},
-
-		async linkPort(port, title) {
-			return (await run({ action: "preview", name, port, ...(title === undefined ? {} : { title }) })).service;
+		async linkPort(port) {
+			return (await run({ action: "preview", name, port })).service;
 		},
 
 		async unlinkPort(port) {

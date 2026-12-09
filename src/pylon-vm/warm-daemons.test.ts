@@ -42,7 +42,8 @@ test("warm daemon pool pre-warms daemon.ts, adopts in <50ms with stamped control
 		secrets: {},
 		ssh: null,
 		files: [],
-		hooks: [],
+		beforeSetupHooks: [],
+		besideSetupHooks: [],
 		publicUrls: {},
 		hostBridge: null,
 	};

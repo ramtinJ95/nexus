@@ -14,7 +14,7 @@ import { chmod, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { artifactDirectory, manifestFileOf, manifestFiles, tarCodec } from "../../image/artifacts.ts";
-import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type SecretSource, type VmBackend } from "../backend.ts";
+import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type PauseSessions, type RelaunchMark, type SecretSource, type VmBackend } from "../backend.ts";
 import { JobFailure } from "../../protocol/jobs.ts";
 import { buildImage as buildPylonImage } from "../../image/build.ts";
 import { ownerBoot, requiredArtifacts, sshRefusal, type BootInputs, type LiveSpec, type RepoInit } from "../../protocol/spawn.ts";
@@ -26,7 +26,6 @@ import { imageIdOf, type TemplateBuildInputs, type TemplateManifest } from "../.
 import { githubTokenGrant } from "../../protocol/secret-grants.ts";
 import * as templates from "./pylon-vm-templates.ts";
 import { publicUrls } from "../public-urls.ts";
-import { finishRelaunch, pauseSessions, type RelaunchMark } from "../../probe/guest/session-wake.ts";
 import { run, type RetryStopDeadlines, socketPathLimit, sweepScratch } from "../../pylon-vm/client.ts";
 import { createWarmDaemonPool } from "../../pylon-vm/warm-daemons.ts";
 import { createStandbyPool } from "../../pylon-vm/standby-pool.ts";
@@ -41,7 +40,7 @@ import { diskBytes } from "../../node-base/disk-bytes.ts";
 import { alive, readIdentity } from "../../pylon-vm/identity.ts";
 import { existsError, privateDirectory, readRecord } from "../../pylon-vm/storage.ts";
 import { bridgeRequestPath, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
-import { bootHooks, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "../pylon-boot.ts";
+import { bootHookSpecs, diskSetup, diskSetupSpecs, ownerBundleParts, resumeCommands, resumeCommandSpecs, setupRemoved, templateSetup, templateSetupSpecs } from "../pylon-boot.ts";
 import { bundlePartsMissing } from "../owner-setup.ts";
 
 export interface PylonVmBackendOptions {
@@ -76,10 +75,12 @@ export interface PylonVmBackendOptions {
   retryStop?: RetryStopDeadlines;
   /** What ends a retry's read of a stuck guest's sessions, 3 s unless a test sets it. */
   retrySessions?: () => AbortSignal;
-  /** Number of pre-warmed standby controller daemons to keep ready (0 disables; probe defaults to 1). */
+  /** Number of pre-warmed idle controller daemons to keep ready (0 disables; probe defaults to 1). */
   warmDaemons?: number;
   /** Maximum number of air-gapped pre-booted QEMU standby template VMs to keep ready (0 disables; probe defaults to 2). */
   standbyVms?: number;
+  /** Controller action runner override for tests. */
+  sandbox?: Sandbox;
 }
 
 /**
@@ -145,8 +146,8 @@ export function hostNestsKvm(read: (path: string) => string | null = (path) => {
 const checkpointId = z.custom<CheckpointId>(isCheckpointId);
 /**
  * `relaunch` is set before a boot from the instance's own disk and cleared once its sessions are relaunched.
- * `sessions` is what the last pause recorded, which list() reports while the instance is stopped. Every boot drops it,
- * except one that leaves the relaunch for a later spawn: its sessions never came back, so its pause keeps the list.
+ * `sessions` is what the last pause recorded, which list() reports while the instance is stopped. A boot keeps it
+ * alongside `relaunch` until the probe clears the relaunch mark, so a pause before relaunch keeps the last list.
  */
 const sidecarSchema = z.strictObject({
   checkpoint: checkpointId.nullable(), pausing: checkpointId.optional(), relaunch: z.literal(true).optional(), sessions: pausedSessionsSchema.optional(),
@@ -267,7 +268,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     (error: unknown) => console.error("scratch sweep failed:", error),
   );
   let prunedAt = -Infinity;
-  const sandbox: Sandbox = async (action, signal) => {
+  const sandbox: Sandbox = options.sandbox ?? (async (action, signal) => {
     await swept;
     // On the backend's first action and then at most hourly, so a probe that runs for weeks still drops expired logs.
     if (Date.now() - prunedAt >= keptLogsPruneMs) {
@@ -275,7 +276,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       void pruneKeptLogs(stateFiles(stateRoot).keptLogs, prunedAt).catch((error: unknown) => console.error("kept logs prune failed:", error));
     }
     return run(stateRoot, action, signal, options.retryStop, warmPool);
-  };
+  });
   const store = artifactDirectory(options.artifacts, tarCodec);
   const statuses: StatusCache = new Map();
   const shells: ShellFlights = new Map();
@@ -336,6 +337,11 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     clear: () => writeSidecar(pylonId, { checkpoint: sidecar.checkpoint }),
     lastRecorded: async () => sidecar.sessions ?? null,
   });
+  const liveSidecarMark = (pylonId: PylonId): RelaunchMark => ({
+    pending: async () => (await readSidecar(pylonId)).relaunch === true,
+    clear: async () => writeSidecar(pylonId, { checkpoint: (await readSidecar(pylonId)).checkpoint }),
+    lastRecorded: async () => (await readSidecar(pylonId)).sessions ?? null,
+  });
 
   /** A published image only. Gondolin checks the assets themselves when it boots them. */
   function assetsOf(image: ImageId): string {
@@ -363,7 +369,10 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       secrets,
       ssh,
       files: [...live.overlay, ...unpacked ? [] : await ownerBundleParts(boot, store, first, `this node's artifact store ${options.artifacts}`)],
-      hooks: bootHooks(boot),
+      ...bootHookSpecs(boot),
+      // Carry structured setup/resume into the live runtime via BootSpec while record.json keeps rollback-compatible strings.
+      ...boot.source.kind === "resume" ? {} : { setup: diskSetupSpecs({ ...boot, source: boot.source }).commands },
+      resume: [...resumeCommandSpecs],
       publicUrls: publicUrls(boot.pylonId, live.previews, options.previewHost),
       hostBridge: stateFiles(options.stateRoot).hostBridge,
       ...githubGuardOf(boot),
@@ -374,6 +383,8 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
     return holding(requiredArtifacts(boot), async () => {
       const { source } = boot;
       if (source.kind === "resume") throw new JobFailure("artifact-missing", `checkpoint ${source.checkpoint} of ${boot.pylonId} is not on this node`);
+      // Keep persisted record.json setup/resume as shell strings for one release so rollbacks to the previous
+      // string-only configSchema can still read every instance created under this release.
       const setup = diskSetup({ ...boot, source });
       const disk = source.kind === "template" ? await templates.templateDisk(store, source.template, boot.image) : undefined;
       const config: SandboxConfig = {
@@ -567,13 +578,17 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       return found.flat();
     },
 
-    async ensureRunning(bootInputs, live, signal, relaunch = true) {
+    sessionWake(pylonId) {
+      instanceName(pylonId);
+      return { log: controllerLog(instanceDir(pylonId)), mark: liveSidecarMark(pylonId) };
+    },
+
+    async ensureRunning(bootInputs, live, signal) {
       const { pylonId } = bootInputs;
       const name = instanceName(pylonId);
       await sandbox({ action: "finish-retry-stop", name }, signal);
       let booted: Inspection | null = null;
       let justBooted = false;
-      let justCreated = false;
       let partsSkipped = false;
       for (;;) {
         const instance = booted !== null && !["starting", "unavailable", "stopping"].includes(booted.status.state)
@@ -583,7 +598,6 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         if (instance === null) {
           booted = await create(bootInputs, live, signal);
           justBooted = true;
-          justCreated = true;
           continue;
         }
         switch (instance.status.state) {
@@ -596,14 +610,11 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
               await sandbox({ action: "write-files", name, files: live.overlay }, signal);
               await sandbox({ action: "public-urls", name, urls: publicUrls(pylonId, live.previews, options.previewHost) }, signal);
             }
-            if (!justCreated) {
-              await finishRelaunch(pylonId, guestOf(pylonId), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, await readSidecar(pylonId)), relaunch);
-            }
             return;
           }
           // The instance holds the pylon's newest disk whatever the boot source says, so it is started as it is.
-          // Its sessions file is on that disk, so the boot is marked for a relaunch, which a later spawn finishes
-          // if this probe dies first.
+          // Its sessions file is on that disk, so the boot is marked for a relaunch, which the probe finishes once
+          // the VM is up (or a later spawn finishes if this probe dies first).
           case "stopped": case "interrupted": case "failed": {
             await refuseFixedChanges(bootInputs, instance);
             // setupRecorded says the disk this instance last booted from held its own setup marker, which a boot writes
@@ -614,7 +625,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
             const unpacked = !partsSkipped && bootInputs.ownerSetup?.bundle !== undefined && instance.status.setupRecorded === true;
             const [spec, { pausing, ...sidecar }] = await Promise.all([bootSpec(bootInputs, live, false, unpacked), readSidecar(pylonId)]);
             const checkpoint = pausing !== undefined && instance.status.state === "stopped" ? pausing : sidecar.checkpoint;
-            await writeSidecar(pylonId, { checkpoint, relaunch: true, ...relaunch ? {} : keptSessions(sidecar.sessions) });
+            await writeSidecar(pylonId, { checkpoint, relaunch: true, ...keptSessions(sidecar.sessions) });
             // Only what this boot appended to the log says why it failed: the log keeps the lines of earlier boots.
             const log = instanceFiles(instanceDir(pylonId)).log;
             const logFrom = unpacked ? await logMark(log) : null;
@@ -637,7 +648,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       }
     },
 
-    async ensurePaused(pylonId, checkpoint, signal, retry = false) {
+    async ensurePaused(pylonId, checkpoint, signal, retry = false, pause?: PauseSessions) {
       const name = instanceName(pylonId);
       const forPause = async (): Promise<Pick<Inspection, "status"> | null> => {
         if (!retry) return settledInstance(pylonId, signal);
@@ -669,8 +680,8 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
         // and so does a guest whose sessions never came back, which the core would record as none.
         const sessionSignal = retry ? AbortSignal.any([signal, retrySessions()]) : undefined;
         const sessionRun: Sandbox = sessionSignal === undefined ? sandbox : (action) => sandbox(action, sessionSignal);
-        const sessions = instance.status.state === "running"
-          ? await pauseSessions(guestOf(pylonId, sessionRun), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, sidecar)) : sidecar.sessions;
+        const sessions = instance.status.state === "running" && pause !== undefined
+          ? await pause.record(guestOf(pylonId, sessionRun), controllerLog(instanceDir(pylonId)), sidecarMark(pylonId, sidecar)) : sidecar.sessions;
         await writeSidecar(pylonId, { ...sidecar, pausing: checkpoint, ...keptSessions(sessions) });
         switch (instance.status.state) {
           // A running VM checkpoints its disk. One whose controller died settles on its last completed checkpoint.
@@ -723,7 +734,7 @@ export function createPylonVmBackend(options: PylonVmBackendOptions): VmBackend 
       await holding([key.image], async () => templates.buildTemplate(stateRoot, sandbox, store, {
         config: { version: 1, diskGiB: resources.diskGiB, image: assetsOf(key.image), workspace: workspaceDir, setup: templateSetup(inputs), retrySetup: false, resume: [], services: {} },
         // No overlay during setup, and no secret but a shared install's GH_TOKEN, whose value the host swaps in, so a template holds neither. No pylon owns the build, so nexus.pylon is blocked like any unlisted host.
-        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], hooks: [], publicUrls: {}, hostBridge: null, ...github },
+        boot: { resources: { cpus: resources.cpus, memoryGiB: resources.memoryGiB }, allowedHosts: [...inputs.allowedHosts], ssh: await gitSshOf(template, remote === null ? [] : [remote], options.gitSsh), files: [], beforeSetupHooks: [], besideSetupHooks: [], setup: templateSetupSpecs(inputs), publicUrls: {}, hostBridge: null, ...github },
         manifest: { id: template, key, commit: repo.commit },
       }, signal));
       // So the first start from the template claims a booted standby, as later ones do, instead of booting cold. A template

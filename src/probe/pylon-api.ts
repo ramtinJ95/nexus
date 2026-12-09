@@ -199,7 +199,7 @@ export function createPylonApi(deps: PylonApiDeps): PylonApi {
         return { services: await views(pylonId, services, waitMs) };
       }
       case "preview": {
-        const service = await deps.ports.link(pylonId, request.port, request.title);
+        const service = await deps.ports.link(pylonId, request.port);
         deps.changed();
         const found = await urls(pylonId, [service], waitMs);
         return { service, port: request.port, url: found.get(service) ?? null };

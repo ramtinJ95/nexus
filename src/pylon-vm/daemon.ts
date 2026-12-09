@@ -6,7 +6,8 @@ import { text } from "node:stream/consumers";
 import { z } from "zod";
 import { instanceFiles, scratchDirectory, stateRootOf } from "./instance-layout.ts";
 import { type Action, actions, actionSchema, type BootSpec, bootSchema, type SandboxRecord } from "./contracts.ts";
-import { lifecycleQueue, NotRunning, readIntent, SandboxRuntime } from "./runtime.ts";
+import { NotRunning, readIntent, SandboxRuntime } from "./runtime.ts";
+import { serialQueue } from "../util/single-flight.ts";
 import { publishIdentity, readIdentity } from "./identity.ts";
 import { controllerLogLimit, rotateLog } from "./log-rotation.ts";
 import { stampLines } from "./controller-log.ts";
@@ -83,7 +84,7 @@ async function runInstance(initialDir: string, spec: BootSpec): Promise<void> {
 		await retire();
 		return;
 	}
-	const queue = lifecycleQueue();
+	const queue = serialQueue();
 	const closeServer = async () => {
 		server.close();
 		await rm(instanceFiles(currentDir).socket, { force: true });

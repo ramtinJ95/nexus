@@ -37,6 +37,7 @@ import {
 } from "./storage.ts";
 import { killGraceMs, reapGroup, signalGroup } from "../process-group.ts";
 import { boundedMap } from "../util/bounded-map.ts";
+import { pollUntil } from "../util/poll-until.ts";
 import { saveJson } from "../node-base/json-file.ts";
 import { baseDaemonEnv, type WarmDaemonPool } from "./warm-daemons.ts";
 
@@ -267,7 +268,8 @@ export async function sweepScratch(root: string, now = Date.now()): Promise<stri
 		try {
 			const record = await readRecord(dir);
 			return record.scratch ? join(stateFiles(root).scratch, record.scratch) : null;
-		} catch {
+		} catch (error) {
+			if (!existsError(error, "ENOENT")) console.error(`scratch sweep could not read record of ${dir}:`, error);
 			return null;
 		}
 	});
@@ -299,7 +301,10 @@ export async function sweepScratch(root: string, now = Date.now()): Promise<stri
 			const reserved = new Set([basename(release)]);
 			for (const name of names)
 				if (/^launch\.lock\.recovery\d+$/.test(name))
-					reserved.add(await readFile(join(owner, name, "release"), "utf8").catch(() => ""));
+					reserved.add(await readFile(join(owner, name, "release"), "utf8").catch((error: unknown) => {
+						if (existsError(error, "ENOENT")) return "";
+						throw error;
+					}));
 			// Only a take stalled as long could still be using one. Moved away before it is removed, because a removal in
 			// place empties it first, and a stalled take could rename the empty one onto a lock and hold it without an owner.
 			for (const leaked of names)
@@ -408,7 +413,7 @@ async function launch(
 		const tmpdir = scratchDirectory(root, dir);
 		if (!preserveScratch) await rm(tmpdir, { recursive: true, force: true });
 		await privateDirectory(tmpdir);
-		// Prefer a pre-warmed standby daemon (Node + Gondolin already imported); fall back cleanly to cold spawn.
+		// Prefer a pre-warmed controller daemon (Node + Gondolin already imported); fall back cleanly to cold spawn.
 		let child = warmDaemons?.take({ dir, spec, env: baseEnv }) ?? null;
 		let failure: Error | undefined;
 		if (child === null) {
@@ -439,37 +444,54 @@ async function launch(
 		});
 		child.unref();
 		const waitControllerExit = async () => {
-			const retireDeadline = Date.now() + 10_000;
-			while (Date.now() < retireDeadline && (await controllerAlive(dir))) {
-				await delay(25, undefined, { signal });
-			}
-		};
-		const launchDeadline = Date.now() + 1_500_000;
-		for (let pollMs = 10; Date.now() < launchDeadline; pollMs = Math.min(25, pollMs + 5)) {
-			await delay(pollMs, undefined, { signal });
-			if (failure) {
-				await waitControllerExit();
-				throw failure;
-			}
-			const status = statusSchema.parse(
-				JSON.parse(await readFile(instanceFiles(dir).status, "utf8")),
+			await pollUntil(
+				async () => ((await controllerAlive(dir)) ? null : true),
+				{ timeoutMs: 10_000, intervalMs: 25, ...(signal === undefined ? {} : { signal }) },
 			);
-			if (status.state === "prepared") {
-				await waitControllerExit();
-				return offline(dir);
-			}
-			if (status.state === "failed" || failure) {
-				await waitControllerExit();
-				throw (
-					failure ??
-					new Error(
-						"Sandbox start failed. Read controller logs before retrying start",
-					)
+		};
+		let pollMs = 10;
+		let first = true;
+		const launched = await pollUntil(
+			async () => {
+				if (first) {
+					first = false;
+					return null;
+				}
+				if (failure) {
+					await waitControllerExit();
+					throw failure;
+				}
+				const status = statusSchema.parse(
+					JSON.parse(await readFile(instanceFiles(dir).status, "utf8")),
 				);
-			}
-			const inspection = await liveness(dir, name, signal);
-			if (inspection !== absent) return inspection;
-		}
+				if (status.state === "prepared") {
+					await waitControllerExit();
+					return { value: await offline(dir) };
+				}
+				if (status.state === "failed" || failure) {
+					await waitControllerExit();
+					throw (
+						failure ??
+						new Error(
+							"Sandbox start failed. Read controller logs before retrying start",
+						)
+					);
+				}
+				const inspection = await liveness(dir, name, signal);
+				return inspection !== absent ? { value: inspection } : null;
+			},
+			{
+				timeoutMs: 1_500_000,
+				intervalMs: 25,
+				...(signal === undefined ? {} : { signal }),
+				sleep: (ms, sig) => {
+					const wait = Math.min(pollMs, ms);
+					pollMs = Math.min(25, pollMs + 5);
+					return delay(wait, undefined, { signal: sig });
+				},
+			},
+		);
+		if (launched !== null) return launched.value;
 		throw new Error(
 			"Sandbox start has not completed. Use inspect or logs before retrying",
 		);
@@ -579,7 +601,14 @@ async function dispatch(root: string, action: Action, signal: AbortSignal | unde
 								{ action: "inspect", name },
 								AbortSignal.timeout(1500),
 							);
-						} catch {}
+						} catch (error) {
+							const expected = existsError(error, "ENOENT")
+								|| existsError(error, "ECONNREFUSED")
+								|| existsError(error, "ECONNRESET")
+								|| existsError(error, "EPIPE")
+								|| (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
+							if (!expected) console.error(`inspect ${name} failed, falling back to recorded status:`, error);
+						}
 					}
 					try {
 						return await offline(dir);

@@ -5,14 +5,16 @@
  * sessions file keeps every session the relaunch did not bring back (`failed` in sessions.ts), so the next
  * pause records it again and the next wake retries it.
  */
-import type { Guest } from "../../backends/backend.ts";
+import type { Guest, PylonLog, RelaunchMark } from "../../backends/backend.ts";
 import type { PylonId } from "../../foundation/ids.ts";
 import type { PausedSession } from "../../protocol/observations.ts";
 import { recordSessions, relaunchSessions, toPaused, type ClaudeSessionLock, type RelaunchOutcome } from "./sessions.ts";
 import { harnessNamed } from "../../protocol/harnesses.ts";
 
-/** Appends one line to the pylon's log: the controller log of a pylon VM, the container log under Docker. */
-export type PylonLog = (line: string) => Promise<void>;
+export type { PylonLog, RelaunchMark };
+
+/** Per-pylon Claude session lock table, owned by one probe instance rather than the process. */
+export type ClaudeSessionLocks = (pylonId: PylonId) => ClaudeSessionLock;
 
 /**
  * Before the checkpoint, while the guest still runs. Returns what the wake brings back, for the backend to keep beside
@@ -31,16 +33,6 @@ export async function recordBeforePause(guest: Guest, log: PylonLog): Promise<re
 }
 
 /**
- * Where a backend keeps whether a disk's sessions are still to be relaunched, and what its last pause recorded. Each
- * backend sets the mark itself, when its storage needs it: before a boot from an existing disk at the latest.
- */
-export interface RelaunchMark {
-  pending(): Promise<boolean>;
-  clear(): Promise<void>;
-  lastRecorded(): Promise<readonly PausedSession[] | null>;
-}
-
-/**
  * What a pause of a running guest keeps for its wake. A guest whose relaunch is still pending keeps the last record,
  * because its sessions never came back and the core would record none. So does a guest whose sessions cannot be recorded.
  */
@@ -50,23 +42,20 @@ export async function pauseSessions(guest: Guest, log: PylonLog, mark: RelaunchM
 }
 
 /** After a spawn brings the guest up. `relaunch` false leaves a pending relaunch for a later spawn. */
-export async function finishRelaunch(pylonId: PylonId, guest: Guest, log: PylonLog, mark: RelaunchMark, relaunch: boolean): Promise<void> {
+export async function finishRelaunch(pylonId: PylonId, guest: Guest, log: PylonLog, mark: RelaunchMark, relaunch: boolean, lock: ClaudeSessionLock): Promise<void> {
   if (!relaunch || !await mark.pending()) return;
-  await relaunchAfterWake(pylonId, guest, log);
+  await relaunchAfterWake(pylonId, guest, log, lock);
   await mark.clear();
 }
 
 /**
- * Calls that start a Claude session or type into it run one at a time per pylon and session: a launch, a send, and a
- * wake's relaunch, which holds every Claude session it brings back. Each finds the terminal the call before it left the
- * session in, so none starts the session in a second terminal. Two sends never interleave in its prompt, and
- * a launch sent again while the first still runs, as when the control plane lost its answer, waits for it and then
- * finds the terminal it started.
+ * Creates a lock table for one probe instance. Calls that start a Claude session or type into it run one at a time per
+ * pylon and session: a launch, a send, and a wake's relaunch, which holds every Claude session it brings back. Each
+ * finds the terminal the call before it left the session in, so none starts the session in a second terminal. Two sends
+ * never interleave in its prompt, and a launch sent again while the first still runs, as when the control plane lost
+ * its answer, waits for it and then finds the terminal it started.
  */
-export const claudeSessionLock = claudeSessionLocks();
-
-/** One owner of every pylon's Claude calls, because the command route and both backends' wakes reach the same lock. */
-function claudeSessionLocks(): (pylonId: PylonId) => ClaudeSessionLock {
+export function createClaudeSessionLocks(): ClaudeSessionLocks {
   const calls = new Map<string, Promise<unknown>>();
   return (pylonId) => (sessions, work) => {
     const keys = [...new Set(sessions)].map((session) => `${pylonId}:${session}`);
@@ -82,10 +71,10 @@ function claudeSessionLocks(): (pylonId: PylonId) => ClaudeSessionLock {
  * After a boot from an existing disk. Returns the outcomes, also logged. A sessions file that cannot be read or
  * written is an empty list, and the file stays as it was.
  */
-export async function relaunchAfterWake(pylonId: PylonId, guest: Guest, log: PylonLog): Promise<readonly RelaunchOutcome[]> {
+export async function relaunchAfterWake(pylonId: PylonId, guest: Guest, log: PylonLog, lock: ClaudeSessionLock): Promise<readonly RelaunchOutcome[]> {
   let outcomes: readonly RelaunchOutcome[];
   try {
-    outcomes = await relaunchSessions(guest, claudeSessionLock(pylonId));
+    outcomes = await relaunchSessions(guest, lock);
   } catch (err) {
     await log(`sessions: the relaunch failed, and the sessions file keeps every session for the next wake: ${(err as Error).message}`);
     return [];

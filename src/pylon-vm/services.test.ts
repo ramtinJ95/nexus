@@ -10,8 +10,9 @@ import { createServer as createTcpServer } from "node:net";
 import type { Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { configSchema, type BootSpec, type SandboxRecord } from "./contracts.ts";
-import { fileNotFound, watched } from "./fake-vm.ts";
-import { lifecycleQueue, SandboxRuntime } from "./runtime.ts";
+import { fileNotFound, watched } from "../test-support/fake-vm.ts";
+import { SandboxRuntime } from "./runtime.ts";
+import { serialQueue } from "../util/single-flight.ts";
 import { vmGuest } from "./guest.ts";
 import { answersScript, GuestServices } from "./services.ts";
 import { tempDir } from "../test-support/kit.ts";
@@ -481,7 +482,7 @@ test("an unpreview sent to the controller during an ensure of a service that nev
 	const record = { name: "pylon-q", createdAt: "2027-01-01T00:00:00.000Z", labels: {}, config: { diskGiB: 8, workspace: "/workspace" } } as unknown as SandboxRecord;
 	const spec = { resources: { cpus: 1, memoryGiB: 1 } } as BootSpec;
 	const runtime = new SandboxRuntime(root, record, spec, { vm: guest.vm, settleMs: 0, services });
-	const queue = lifecycleQueue();
+	const queue = serialQueue();
 	// The clock moves only on a tick, so a call that waited for the service's timeout would never return.
 	t.mock.timers.enable({ apis: ["Date"] });
 	const ensure = queue.run(() => runtime.handle({ action: "services", name: "pylon-q", op: "ensure" }));

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { maxServiceLogLines } from "../guest-contract.ts";
 import type { ServiceFact } from "../protocol/observations.ts";
 import { previewText, serviceDecl, serviceName } from "../services-file.ts";
+import { pollUntil } from "../util/poll-until.ts";
 import { kinds } from "./instance-layout.ts";
 
 const nameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
@@ -11,6 +12,13 @@ const guestPath = z
 	.startsWith("/")
 	.refine((s) => !s.includes("\0"));
 const cwd = z.string().refine((s) => !s.includes("\0"));
+const userName = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
+export const guestCommandSchema = z.strictObject({
+	user: userName.optional(),
+	script: z.string().min(1),
+	cwd: cwd.optional(),
+});
+export const guestStepSchema = z.union([z.string().min(1), guestCommandSchema]);
 const serviceSchema = serviceDecl.extend({
 	cwd: serviceDecl.shape.cwd.default("."),
 	env: serviceDecl.shape.env.default({}),
@@ -24,10 +32,10 @@ export const configSchema = z
 		diskGiB: z.number().int().min(2).default(60),
 		image: z.string().min(1).optional(),
 		workspace: guestPath.default("/workspace"),
-		setup: z.array(z.string().min(1)).default([]),
+		setup: z.array(guestStepSchema).default([]),
 		/** A failed setup is not recorded on the disk, so every boot of it runs setup again until one succeeds. For a setup that is safe to rerun. */
 		retrySetup: z.boolean().default(false),
-		resume: z.array(z.string().min(1)).default([]),
+		resume: z.array(guestStepSchema).default([]),
 		services: z.record(serviceName, serviceSchema).default({}),
 	})
 	.refine(
@@ -43,7 +51,6 @@ const text1MiB = z
 	.string()
 	.max(1048576)
 	.refine((s) => Buffer.byteLength(s) <= 1048576, "Text exceeds 1 MiB");
-const userName = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
 export const guestFileSchema = z.strictObject({
 	path: guestPath,
 	owner: userName,
@@ -89,8 +96,14 @@ export const bootSchema = z.strictObject({
 		.nullable(),
 	/** Written before the hooks, on every boot. */
 	files: z.array(guestFileSchema),
-	/** Run on every boot, before setup or resume. Each waits to completion. A failure is logged, not fatal. */
-	hooks: z.array(z.string().min(1)),
+	/** Run on every boot, before setup or resume starts. Each waits to completion. A failure is logged, not fatal. */
+	beforeSetupHooks: z.array(guestStepSchema),
+	/** Run on every boot: beside a retryable setup (template checkout), or after beforeSetupHooks otherwise. */
+	besideSetupHooks: z.array(guestStepSchema),
+	/** Structured setup steps for this boot, overriding persisted string config.setup while keeping record.json rollback-compatible. */
+	setup: z.array(guestStepSchema).optional(),
+	/** Structured resume steps for this boot, overriding persisted string config.resume while keeping record.json rollback-compatible. */
+	resume: z.array(guestStepSchema).optional(),
 	/** Each service's PUBLIC_URL, the https address the probe publishes it at. A service without one has no PUBLIC_URL. */
 	publicUrls: z.record(serviceName, z.url({ protocol: /^https$/ })),
 	/** The probe's socket, which the guest's requests to http://nexus.pylon are forwarded to (host-bridge.ts). Null for a template build, which no pylon owns. */
@@ -153,6 +166,7 @@ export const actionSchema = z.discriminatedUnion("action", [
 		action: z.literal("exec"),
 		...identity,
 		cmd: z.string().min(1),
+		user: userName.optional(),
 		cwd: cwd.optional(),
 		timeoutMs: waitMs,
 	}),
@@ -332,7 +346,7 @@ export const actions = {
 	shell: { reply: z.looseObject({ access: z.strictObject({ user: z.string(), port: z.number().int(), identityFile: z.string() }) }), beside: false },
 	destroy: { reply: ignored, beside: false },
 	exec: { reply: execReply, beside: true },
-	"direct-exec": { reply: z.object({ exitCode: z.number().int(), output: z.string(), truncated: z.boolean() }), beside: true },
+	"direct-exec": { reply: z.object({ exitCode: z.number().int().nullable(), output: z.string(), truncated: z.boolean() }), beside: true },
 	"exec-status": { reply: execReply, beside: true },
 	"exec-kill": { reply: ignored, beside: true },
 	"write-files": { reply: ignored, beside: true },
@@ -371,10 +385,18 @@ export async function settled(
 	signal: AbortSignal,
 	sleep: (ms: number, signal: AbortSignal) => Promise<void> = (ms, signal) => delay(ms, undefined, { signal }),
 ): Promise<Inspection | null> {
-	for (let poll = 0; ; poll++) {
-		signal.throwIfAborted();
-		const found = await read();
-		if (found === null || !states.includes(found.status.state)) return found;
-		await sleep(settlePollMs[Math.min(poll, settlePollMs.length - 1)]!, signal);
-	}
+	let poll = 0;
+	const result = await pollUntil<{ found: Inspection | null }>(
+		async () => {
+			const found = await read();
+			return found === null || !states.includes(found.status.state) ? { found } : null;
+		},
+		{
+			timeoutMs: Number.POSITIVE_INFINITY,
+			intervalMs: settlePollMs.at(-1)!,
+			signal,
+			sleep: (_ms, sig) => sleep(settlePollMs[Math.min(poll++, settlePollMs.length - 1)]!, sig!),
+		},
+	);
+	return result?.found ?? null;
 }

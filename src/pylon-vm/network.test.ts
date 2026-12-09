@@ -20,7 +20,8 @@ const spec: BootSpec = {
 		],
 	},
 	files: [],
-	hooks: [],
+	beforeSetupHooks: [],
+	besideSetupHooks: [],
 	publicUrls: {},
 	hostBridge: "/var/lib/nexus/pylons/host-bridge.sock",
 };
