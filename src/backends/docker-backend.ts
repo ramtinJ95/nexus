@@ -210,10 +210,9 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       for (let i = 0; i < hooks.length; i++) {
         const { exitCode, output } = await dockerExec(pylonId, asRoot(hooks[i]!, hookLimitMs), { cwd: "/", timeoutMs: hookTimeoutMs });
         if (output !== "") await log(output.trimEnd());
-        if (exitCode === null || exitCode === 124 || exitCode === 137) {
-          const budgetMs = exitCode === null ? hookTimeoutMs : hookLimitMs;
-          throw new JobFailure("backend", `Boot hook ${i + 1} of ${hooks.length} did not finish within ${budgetMs / 1000} s, so the boot failed`);
-        }
+        // Match the VM's runHooks/runToEnd: fail the boot when the outer watchdog expires without a guest exit
+        // (exitCode === null), and log and continue on any other nonzero exit (including in-guest timeout's 124).
+        if (exitCode === null) throw new JobFailure("backend", `Boot hook ${i + 1} of ${hooks.length} did not finish within ${hookTimeoutMs / 1000} s, so the boot failed`);
         if (exitCode === hookFailsBoot) throw new JobFailure("backend", output.trimEnd().split("\n").at(-1) || "a boot hook failed the boot");
         if (exitCode !== 0) await log(`Boot hook exited ${exitCode}`);
       }
