@@ -6,7 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { coreHome, tempDir, unixSockets } from "../../test-support/kit.ts";
 import { core, coreCall, CoreError, noCore, screenChars } from "./core.ts";
-import { coreError, coreOk, fakeCore, fakeGuest } from "../../backends/fake-guest.ts";
+import { coreError, coreOk, fakeCore, fakeGuest } from "../../test-support/fake-guest.ts";
 
 const shell = { address: "t1", name: null, state: "live", labels: {}, argv: ["bash"], cwd: "/home/user", parent: null, keep: false, pid: 7, foreground: null, status: null };
 

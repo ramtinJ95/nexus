@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { createPylonStates } from "./pylon-facts.ts";
-import { fakeGuest } from "../backends/fake-guest.ts";
+import { fakeGuest } from "../test-support/fake-guest.ts";
 import type { BackendPylon, VmBackend } from "../backends/backend.ts";
 import type { ImageId, PylonId } from "../foundation/ids.ts";
 import type { PylonObservation, ServiceFact } from "../protocol/observations.ts";

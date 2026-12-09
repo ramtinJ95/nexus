@@ -3,9 +3,9 @@
  * script. fakeCore answers the probe's Herdr Core calls as a core holding terminals would, and the `core*` replies
  * are one call's answer as core.ts reads it.
  */
-import type { Guest } from "./backend.ts";
+import type { Guest } from "../backends/backend.ts";
 import type { OpenPipe } from "../pipe.ts";
-import { processStream } from "./process-stream.ts";
+import { processStream } from "../backends/process-stream.ts";
 import type { OverlayFile } from "../protocol/spawn.ts";
 import type { SessionRecord } from "../probe/guest/sessions.ts";
 import { coreCall, coreLostExit, noCoreExit } from "../probe/guest/core.ts";

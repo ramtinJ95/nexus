@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { coreCall } from "../probe/guest/core.ts";
+import { probePauseSessions } from "../probe/run.ts";
 import { deadPort, freePort, tempDir } from "../test-support/kit.ts";
 import { checkoutDir, home, servicesFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 import { bootHooks, diskSetup, resumeCommands } from "./pylon-boot.ts";
@@ -304,12 +305,12 @@ test("a boot runs the boot policy in the container: the hooks on every boot, a n
     let from = (await docker.calls()).length;
     const stopped = { stdout: JSON.stringify([{ Id: "c1", State: { Status: "exited", StartedAt: "2026-10-27T00:00:00Z", ExitCode: 0 }, Config: { Labels: { "nexus.pylon": pylon } } }]) };
     await docker.answer({ images: { stdout: "nexus-test\n" }, ps: { stdout: "c1\n" }, "container inspect c1": stopped });
-    await probe().ensureRunning(boot, live, AbortSignal.timeout(60_000), false);
+    await probe().ensureRunning(boot, live, AbortSignal.timeout(60_000));
     assert.deepEqual(await policy(from), [...bootHooks(boot).map((command) => [command]), ["resume", ...resumeCommands]], "a boot from the container's disk runs the hooks and the resume, and no setup");
 
     from = (await docker.calls()).length;
     await docker.answer({ images: { stdout: "nexus-test\n" }, ps: { stdout: "c1\n" }, "container inspect c1": running("c1", { "nexus.pylon": pylon }) });
-    await probe().ensureRunning(boot, live, AbortSignal.timeout(60_000), false);
+    await probe().ensureRunning(boot, live, AbortSignal.timeout(60_000));
     assert.deepEqual(await policy(from), [], "a running container runs no boot policy");
 
     from = (await docker.calls()).length;
@@ -369,10 +370,10 @@ test("a spawn for reading leaves a checkpoint's relaunch mark, and the pause aft
     pylonId: pylon, image: "img-test00000000" as const, source: { kind: "resume" as const, checkpoint: "ckpt-a-1" as const }, resources: { cpus: 1, memoryGiB: 1, diskGiB: 1 },
     network: { allowedHosts: [], secrets: [] }, repo: { kind: "empty" as const, branch: "main" }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" },
   };
-  await backend.ensureRunning(boot, { previews: [], overlay: [] }, AbortSignal.timeout(60_000), false);
+  await backend.ensureRunning(boot, { previews: [], overlay: [] }, AbortSignal.timeout(60_000));
   assert.equal(await readFile(mark, "utf8"), "", "the mark stays for the spawn that brings the sessions back");
 
-  await backend.ensurePaused(pylon, "ckpt-a-2", AbortSignal.timeout(60_000));
+  await backend.ensurePaused(pylon, "ckpt-a-2", AbortSignal.timeout(60_000), false, probePauseSessions);
   const calls = await docker.calls();
   assert.ok(!calls.some((argv) => argv.includes(coreCall) || argv.some((arg) => arg.includes("sessions.json"))), "nothing read or recorded the sessions");
   const commit = calls.find((argv) => argv[0] === "commit")!;
@@ -395,7 +396,7 @@ test("a pause whose session record fails keeps the sessions its checkpoint's pau
   process.env.XDG_STATE_HOME = state;
   t.after(() => { if (xdg === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = xdg; });
   await writeFile(join(docker.root, "..", "herdr-core"), "#!/bin/sh\necho 'herdr-core: broken on purpose' >&2\nexit 1\n", { mode: 0o755 });
-  await createDockerBackend({ images }).ensurePaused(pylon, "ckpt-a-2", AbortSignal.timeout(60_000));
+  await createDockerBackend({ images }).ensurePaused(pylon, "ckpt-a-2", AbortSignal.timeout(60_000), false, probePauseSessions);
   const calls = await docker.calls();
   assert.match(await readFile(join(docker.root, "container.log"), "utf8"), /^sessions: recording failed, so the wake relaunches what the last record holds: .*herdr-core: broken on purpose/);
   const commit = calls.find((argv) => argv[0] === "commit")!;

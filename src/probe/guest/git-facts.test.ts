@@ -4,7 +4,7 @@ import { execFile, type ExecFileOptions } from "node:child_process";
 import { chmod, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { fakeGuest } from "../../backends/fake-guest.ts";
+import { fakeGuest } from "../../test-support/fake-guest.ts";
 import { gitFacts } from "./git-facts.ts";
 import { tempDir } from "../../test-support/kit.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";

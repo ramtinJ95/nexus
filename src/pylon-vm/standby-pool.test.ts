@@ -20,7 +20,8 @@ const airgappedSpec: BootSpec = {
 	secrets: {},
 	ssh: null,
 	files: [],
-	hooks: [],
+	beforeSetupHooks: [],
+	besideSetupHooks: [],
 	publicUrls: {},
 	hostBridge: null,
 };

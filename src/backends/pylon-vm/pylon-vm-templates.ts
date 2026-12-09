@@ -18,6 +18,7 @@ import { ControllerUnavailable } from "../../pylon-vm/client.ts";
 import { linkOrCopy } from "../../pylon-vm/disk-file.ts";
 import { directory, instanceFiles } from "../../pylon-vm/instance-layout.ts";
 import { controllerLogTail, type Sandbox } from "./pylon-guest.ts";
+import { requireTemplateManifest } from "../guest-services.ts";
 
 const diskFile = "disk.qcow2";
 
@@ -80,9 +81,7 @@ export async function buildTemplate(stateRoot: string, sandbox: Sandbox, store: 
 
 /** The disk a pylon booted from `template` copies in. The template must be over the pylon's image. */
 export async function templateDisk(store: ArtifactDirectory, template: TemplateId, image: ImageId): Promise<string> {
-  const manifest = await store.manifest(template);
-  if (manifest === null) throw new JobFailure("artifact-missing", `template ${template} is not on this node`);
-  if (manifest.key.image !== image) throw new JobFailure("invalid", `template ${template} is a disk over ${manifest.key.image}, and the pylon boots ${image}`);
+  await requireTemplateManifest(store, template, image, "is a disk over");
   return join(store.path(template), diskFile);
 }
 

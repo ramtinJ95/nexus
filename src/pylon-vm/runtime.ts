@@ -26,12 +26,11 @@ import { startRelay } from "./relay.ts";
 import { GuestServices } from "./services.ts";
 import { shellQuote as q } from "../foundation/shell.ts";
 import { saveJson } from "../node-base/json-file.ts";
-import { serialQueue } from "../util/single-flight.ts";
 import { existsError } from "./storage.ts";
 import { instanceFiles } from "./instance-layout.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
-import { nexusKvm } from "../../images/pylon/nexus-contract.ts";
-import { hookFailsBoot, secretsProfile } from "../guest-contract.ts";
+import { checkoutDir, nexusKvm, servicesFile as contractServicesFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
+import { hookFailsBoot, secretsProfile, type GuestStep } from "../guest-contract.ts";
 
 /**
  * Logs a resume's output and then one `resume:` line with its outcome, however long it runs. A failed resume
@@ -44,23 +43,61 @@ export async function reportResume(
 	waitMs: number,
 	log: (line: string) => void,
 ): Promise<boolean> {
-	const follow = async (timeoutMs: number) => {
-		const result = await processes.status(pid, timeoutMs);
-		if (result.output) log(result.output);
-		if (result.running) return true;
-		const code = result.exitCode!;
-		// The process supervisor reports a death by signal N as 128 + N.
-		log(`resume: exited ${code}${code > 128 ? ` (signal ${code - 128})` : ""}`);
-		return false;
-	};
-	if (!(await follow(waitMs))) return false;
-	log(`resume: continues in the background as ${pid}`);
-	void (async () => {
-		while (await follow(60000));
-	})().catch((error: unknown) =>
-		log(`resume: no outcome, because ${error instanceof Error ? error.message : String(error)}`),
-	);
-	return true;
+	return (await runResumeSteps({ launch: async () => pid, status: (p, ms) => processes.status(p, ms) }, ["resume"], "/", waitMs, log)) !== undefined;
+}
+
+/**
+ * Runs one or more resume steps in order, preserving each structured step's `user` and `cwd`. Stops on the first
+ * non-zero exit (matching `&&`), logs output and a final `resume: exited ...` line, and shares `waitMs` across
+ * steps before letting the active step and any remaining steps continue in the background. Returns the running
+ * step's PID if resume is still running after `waitMs`, or undefined if it finished within `waitMs`.
+ */
+export async function runResumeSteps(
+	processes: Pick<GuestProcesses, "launch" | "status">,
+	steps: readonly GuestStep[],
+	workspace: string,
+	waitMs: number,
+	log: (line: string) => void,
+	onPid?: (pid: string) => void,
+): Promise<string | undefined> {
+	const deadline = Date.now() + waitMs;
+	const logExit = (code: number) => log(`resume: exited ${code}${code > 128 ? ` (signal ${code - 128})` : ""}`);
+	for (let i = 0; i < steps.length; i++) {
+		const pid = await processes.launch(steps[i]!, workspace);
+		const remaining = Math.max(0, deadline - Date.now());
+		const first = await processes.status(pid, remaining);
+		if (first.output) log(first.output);
+		if (!first.running) {
+			const code = first.exitCode!;
+			if (code !== 0 || i === steps.length - 1) {
+				logExit(code);
+				return undefined;
+			}
+			continue;
+		}
+		log(`resume: continues in the background as ${pid}`);
+		onPid?.(pid);
+		void (async () => {
+			const finish = async (activePid: string): Promise<number> => {
+				for (;;) {
+					const result = await processes.status(activePid, 60000);
+					if (result.output) log(result.output);
+					if (!result.running) return result.exitCode!;
+				}
+			};
+			let code = await finish(pid);
+			for (let j = i + 1; code === 0 && j < steps.length; j++) {
+				const nextPid = await processes.launch(steps[j]!, workspace);
+				onPid?.(nextPid);
+				code = await finish(nextPid);
+			}
+			logExit(code);
+		})().catch((error: unknown) =>
+			log(`resume: no outcome, because ${error instanceof Error ? error.message : String(error)}`),
+		);
+		return pid;
+	}
+	return undefined;
 }
 
 /**
@@ -78,7 +115,13 @@ const setupSeconds = 1200;
  * after `limitMs` from before its launch whether or not the guest answers, which fails the boot, so its controller closes
  * the VM and frees its room.
  */
-async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () => Promise<string>, limitMs: number, what: string): Promise<{ exitCode: number | undefined; lastLine: string }> {
+async function runToEnd(
+	processes: Pick<GuestProcesses, "status">,
+	launch: () => Promise<string>,
+	limitMs: number,
+	what: string,
+	budgetMs = limitMs,
+): Promise<{ exitCode: number | undefined; lastLine: string }> {
 	const follow = (async () => {
 		const pid = await launch();
 		let lastLine = "";
@@ -98,7 +141,7 @@ async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () =>
 	follow.catch(() => {});
 	let timer: NodeJS.Timeout | undefined;
 	const expired = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new Error(`${what} did not finish within ${limitMs / 1000} s, so the boot failed. Its output so far is above`)), limitMs);
+		timer = setTimeout(() => reject(new Error(`${what} did not finish within ${budgetMs / 1000} s, so the boot failed. Its output so far is above`)), limitMs);
 	});
 	try {
 		return await Promise.race([follow, expired]);
@@ -108,32 +151,42 @@ async function runToEnd(processes: Pick<GuestProcesses, "status">, launch: () =>
 }
 
 /**
- * Each boot hook from `from` up to `to` in order, as root from /. One that exits hookFailsBoot fails the boot with its
+ * Each boot hook in `hooks` in order, from / (or its own cwd). One that exits hookFailsBoot fails the boot with its
  * last line. Any other non-zero exit is logged and does not.
  */
-export async function runHooks(processes: GuestProcesses, hooks: readonly string[], limitMs = hookSeconds * 1000 + commandEndGraceMs, from = 0, to = hooks.length): Promise<void> {
-	for (let i = from; i < to; i++) {
+export async function runHooks(processes: GuestProcesses, hooks: readonly GuestStep[], limitMs = hookSeconds * 1000 + commandEndGraceMs, offset = 0, total = offset + hooks.length): Promise<void> {
+	for (let i = 0; i < hooks.length; i++) {
 		const hook = hooks[i]!;
-		const { exitCode, lastLine } = await runToEnd(processes, () => processes.launch(hook, "/", true, hookSeconds), limitMs, `Boot hook ${i + 1} of ${hooks.length}`);
-		if (exitCode === hookFailsBoot) throw new Error(lastLine || `Boot hook ${i + 1} of ${hooks.length} failed the boot`);
+		const number = offset + i + 1;
+		const { exitCode, lastLine } = await runToEnd(processes, () => processes.launch(hook, "/", true, hookSeconds), limitMs, `Boot hook ${number} of ${total}`);
+		if (exitCode === hookFailsBoot) throw new Error(lastLine || `Boot hook ${number} of ${total} failed the boot`);
 		if (exitCode !== 0) console.error(`Boot hook exited ${exitCode}`);
 	}
 }
 
 /**
- * The boot hooks, then `setup`. With `beside`, setup starts once every hook but the last has ended, and runs beside the
- * last. A hook that fails the boot rejects at once, without waiting for setup, whose follow the boot's stop ends.
+ * Runs `beforeSetupHooks`, then `besideSetupHooks` and `setup`. With `beside`, `setup` starts once `beforeSetupHooks`
+ * finishes and runs concurrently with `besideSetupHooks`. Otherwise every hook finishes before `setup` begins.
+ * A hook that fails the boot rejects at once, without waiting for `setup`, whose follow the boot's stop ends.
  */
-export async function hooksThenSetup(processes: GuestProcesses, hooks: readonly string[], setup: () => Promise<void>, beside: boolean, limitMs?: number): Promise<void> {
-	if (!beside || hooks.length === 0) {
-		await runHooks(processes, hooks, limitMs);
+export async function hooksThenSetup(
+	processes: GuestProcesses,
+	beforeSetupHooks: readonly GuestStep[],
+	besideSetupHooks: readonly GuestStep[],
+	setup: () => Promise<void>,
+	beside: boolean,
+	limitMs?: number,
+): Promise<void> {
+	const total = beforeSetupHooks.length + besideSetupHooks.length;
+	await runHooks(processes, beforeSetupHooks, limitMs, 0, total);
+	if (!beside || besideSetupHooks.length === 0) {
+		await runHooks(processes, besideSetupHooks, limitMs, beforeSetupHooks.length, total);
 		await setup();
 		return;
 	}
-	await runHooks(processes, hooks, limitMs, 0, hooks.length - 1);
 	const running = setup();
 	running.catch(() => {});
-	await runHooks(processes, hooks, limitMs, hooks.length - 1);
+	await runHooks(processes, besideSetupHooks, limitMs, beforeSetupHooks.length, total);
 	await running;
 }
 
@@ -318,20 +371,16 @@ export const serialConsole = (write: (line: string) => void): NonNullable<VMOpti
 /** One script that runs each command in a login shell, and stops at the first that fails with its exit code. */
 const chained = (commands: readonly string[]) => commands.map((cmd) => `/bin/sh -lc ${q(cmd)} || exit $?`).join("\n");
 
-/**
- * The controller's lifecycle queue. Every action that `actions` in contracts.ts does not run beside it runs on it, one at a time and in order, so that none races
- * another's changes to the VM or its services. A failed action does not stop the next.
- */
-export const lifecycleQueue = serialQueue;
-
 /** The guest user that services and streams run as. */
 const guestUser = "user";
+const repoSubdir = posix.relative(workspaceDir, checkoutDir);
+const servicesSubpath = posix.relative(checkoutDir, contractServicesFile);
 /**
  * Nexus clones the repo into `repo` under the workspace (pylon-vm-backend.ts), and the repo declares its
  * services in .nexus/services.yaml, whose `cwd` values are relative to the repo root.
  */
-const repoRoot = (workspace: string) => posix.join(workspace, "repo");
-const servicesFile = (workspace: string) => posix.join(repoRoot(workspace), ".nexus/services.yaml");
+const repoRoot = (workspace: string) => workspace === workspaceDir ? checkoutDir : posix.join(workspace, repoSubdir);
+const servicesFile = (workspace: string) => workspace === workspaceDir ? contractServicesFile : posix.join(repoRoot(workspace), servicesSubpath);
 /**
  * Whether the repo holds .nexus/resume, which is all a boot's resume commands run (src/backends/pylon-boot.ts), over
  * the file RPC, which starts no guest process. One that cannot be read counts as there, so its resume runs and reports.
@@ -424,7 +473,7 @@ export class SandboxRuntime {
 	private network: NetworkBundle | undefined;
 	private mutableNetwork: MutableNetwork | undefined;
 	/** `running` adopts a VM that already runs, its services and its network, instead of booting one, so a test can drive it. */
-	constructor(dir: string, record: SandboxRecord, spec: BootSpec, running?: { vm: VM; settleMs: number; services?: GuestServices; network?: NetworkBundle }) {
+	constructor(dir: string, record: SandboxRecord, spec: BootSpec, running?: { vm: VM; settleMs: number; services?: GuestServices; network?: NetworkBundle; state?: "running" | "standby"; mutableNetwork?: MutableNetwork }) {
 		this.dir = dir;
 		this.record = record;
 		this.spec = spec;
@@ -434,7 +483,8 @@ export class SandboxRuntime {
 			this.settleMs = running.settleMs;
 			this.managed = running.services;
 			this.network = running.network;
-			this.state = "running";
+			this.mutableNetwork = running.mutableNetwork;
+			this.state = running.state ?? "running";
 		}
 	}
 	private inspection() {
@@ -576,19 +626,33 @@ export class SandboxRuntime {
 		const done = setupOnDisk(marker, this.record);
 		this.setupRecorded = done !== null;
 		this.failures = done?.setupError ? [{ kind: "setup", message: done.setupError }] : [];
-		const setup = done === null ? config.setup : [];
+		const setup = done === null ? (this.spec.setup ?? config.setup) : [];
 		const runSetup = async () => {
 			if (!setup.length) return;
-			const { exitCode } = await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup");
+			const deadline = Date.now() + setupSeconds * 1000;
+			let exitCode: number | undefined = 0;
+			if (setup.every((step): step is string => typeof step === "string") && setup.length > 1) {
+				exitCode = (await runToEnd(processes, () => processes.launch(chained(setup), config.workspace, true, setupSeconds), setupSeconds * 1000 + commandEndGraceMs, "Setup")).exitCode;
+			} else {
+				for (const step of setup) {
+					const leftMs = deadline - Date.now();
+					const fullBudgetMs = setupSeconds * 1000 + commandEndGraceMs;
+					if (leftMs <= 0) throw new Error(`Setup did not finish within ${fullBudgetMs / 1000} s, so the boot failed. Its output so far is above`);
+					const leftSeconds = Math.max(1, Math.ceil(leftMs / 1000));
+					const stepResult = await runToEnd(processes, () => processes.launch(step, config.workspace, true, leftSeconds), leftMs + commandEndGraceMs, "Setup", fullBudgetMs);
+					exitCode = stepResult.exitCode;
+					if (exitCode !== 0) break;
+				}
+			}
 			if (exitCode !== 0) {
 				this.failures.push({ kind: "setup", message: setupExited(exitCode) });
 				if (prepare) throw new Error(this.setupError);
 			}
 		};
 		// A setup safe to rerun is a template boot's checkout, which fetches over the host's git proxy and reads nothing
-		// the last boot hook writes: the owner's setup, the agents' logins, the git identity and the core's start
+		// besideSetupHooks write: the owner's setup, the agents' logins, the git identity and the core's start
 		// (src/backends/pylon-boot.ts). Any other setup may read what every hook wrote.
-		await hooksThenSetup(processes, this.spec.hooks, runSetup, setup.length > 0 && config.retrySetup);
+		await hooksThenSetup(processes, this.spec.beforeSetupHooks, this.spec.besideSetupHooks, runSetup, setup.length > 0 && config.retrySetup);
 		if (done === null && (this.setupError === undefined || !config.retrySetup)) await this.recordSetup(vm);
 		if (prepare) {
 			await this.stop(true);
@@ -598,13 +662,14 @@ export class SandboxRuntime {
 		// the whole setup, which leaves its processes running as resume would start them, so it skips resume. A repo
 		// without .nexus/resume has nothing to resume, so no guest command starts for it. It is read after the hooks and
 		// setup, either of which may make it, as a dotfiles install that a symlinked resume points into.
-		const hooks = resume ? config.resume : [];
-		if (hooks.length && !(await holdsResume(vm, config.workspace, this.stopping.signal))) {
+		const resumeSteps = resume ? (this.spec.resume ?? config.resume) : [];
+		if (resumeSteps.length && !(await holdsResume(vm, config.workspace, this.stopping.signal))) {
 			console.log("resume: none, as the repo has no .nexus/resume");
-		} else if (hooks.length) {
-			const pid = await this.processes!.launch(chained(hooks), config.workspace);
-			if (await reportResume(this.processes!, pid, 10000, console.log))
-				this.resumePid = pid;
+		} else if (resumeSteps.length) {
+			const pid = await runResumeSteps(this.processes!, resumeSteps, config.workspace, 10000, console.log, (activePid) => {
+				this.resumePid = activePid;
+			});
+			if (pid !== undefined) this.resumePid = pid;
 		}
 		this.managed = new GuestServices(
 			guest,
@@ -783,7 +848,9 @@ export class SandboxRuntime {
 			case "exec":
 				return this.processes!.status(
 					await this.processes!.launch(
-						action.cmd,
+						action.user === undefined
+							? action.cmd
+							: { user: action.user, script: action.cmd, cwd: posix.resolve(this.record.config.workspace, action.cwd ?? ".") },
 						posix.resolve(this.record.config.workspace, action.cwd ?? "."),
 					),
 					action.timeoutMs,

@@ -195,7 +195,7 @@ test("the start sweep works on many instances side by side, and sweeps both dire
 	assert.deepEqual(dirs.filter((dir) => existsSync(join(dir, "launch.lock"))), [], "the sweep left no launch lock it held");
 });
 
-const spec = { resources: { cpus: 1, memoryGiB: 1 }, allowedHosts: [], secrets: {}, ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null };
+const spec = { resources: { cpus: 1, memoryGiB: 1 }, allowedHosts: [], secrets: {}, ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null };
 
 test("a launch lock that an interrupted sweep or launch left without an owner is taken by the next sweep and the next launch", async (t) => {
 	const root = await tempDir("nxc-", t);

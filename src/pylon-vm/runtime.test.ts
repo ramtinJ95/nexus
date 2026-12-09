@@ -4,11 +4,11 @@ import { bootSchema, type Action, type BootSpec, type SandboxRecord } from "./co
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
-import { fakeVm, type WritePhase } from "./fake-vm.ts";
+import { fakeVm, type WritePhase } from "../test-support/fake-vm.ts";
 import { execute } from "./guest.ts";
 import { networkOptions } from "./network.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
-import { holdsResume, hooksThenSetup, loadKvm, readIntent, reportResume, rootfsOptionsFor, runHooks, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk, vmMemory } from "./runtime.ts";
+import { holdsResume, hooksThenSetup, loadKvm, readIntent, reportResume, rootfsOptionsFor, runHooks, runResumeSteps, sandboxOptionsFor, SandboxRuntime, selectVmm, serialConsole, setupMarkerOf, setupOnDisk, vmMemory } from "./runtime.ts";
 import { qcow2VirtualSizeBytes } from "./disk-file.ts";
 import { GuestProcesses } from "./processes.ts";
 import { tempDir } from "../test-support/kit.ts";
@@ -57,6 +57,96 @@ test("a resume whose outcome is lost says so", async () => {
 	assert.deepEqual(lines, ["resume: continues in the background as p1", "resume: no outcome, because Sandbox is not running"]);
 });
 
+test("multi-step resume preserves each structured step's user and cwd, stops on failure, and supports mixed legacy/structured steps", async () => {
+	const launched: { cmd: unknown; cwd: string }[] = [];
+	const statuses: Record<string, Status[]> = {
+		p1: [{ pid: "p1", running: false, output: "step1\n", exitCode: 0, truncated: false }],
+		p2: [{ pid: "p2", running: false, output: "step2\n", exitCode: 0, truncated: false }],
+		p3: [{ pid: "p3", running: false, output: "fail\n", exitCode: 2, truncated: false }],
+	};
+	let n = 0;
+	const processes = {
+		async launch(cmd: unknown, cwd: string) {
+			launched.push({ cmd, cwd });
+			return `p${++n}`;
+		},
+		async status(pid: string) {
+			return statuses[pid]!.shift()!;
+		},
+	};
+	const lines: string[] = [];
+	const steps = [
+		{ user: "user", script: "echo one", cwd: "/home/user/a" },
+		{ user: "alice", script: "echo two", cwd: "/home/alice/b" },
+	];
+	const bg = await runResumeSteps(processes, steps, "/workspace", 1000, (line) => lines.push(line));
+	assert.equal(bg, undefined);
+	assert.deepEqual(launched, [
+		{ cmd: steps[0], cwd: "/workspace" },
+		{ cmd: steps[1], cwd: "/workspace" },
+	]);
+	assert.deepEqual(lines, ["step1\n", "step2\n", "resume: exited 0"]);
+
+	// Mixed legacy string + structured step where step 1 fails: step 2 never runs.
+	launched.length = 0;
+	lines.length = 0;
+	const mixed = ["echo root-step", { user: "user", script: "echo skipped", cwd: "/home/user/repo" }];
+	const bg2 = await runResumeSteps(processes, mixed, "/workspace", 1000, (line) => lines.push(line));
+	assert.equal(bg2, undefined);
+	assert.deepEqual(launched, [{ cmd: "echo root-step", cwd: "/workspace" }]);
+	assert.deepEqual(lines, ["fail\n", "resume: exited 2"]);
+});
+
+test("multi-step resume that outlives the foreground wait runs later structured steps in the background", async () => {
+	const launched: { cmd: unknown; cwd: string }[] = [];
+	const seenPids: string[] = [];
+	const lines: string[] = [];
+	let settle!: () => void;
+	const settled = new Promise<void>((resolve) => { settle = resolve; });
+	const statuses: Record<string, Status[]> = {
+		p1: [
+			{ pid: "p1", running: true, output: "slow1\n" },
+			{ pid: "p1", running: false, output: "done1\n", exitCode: 0, truncated: false },
+		],
+		p2: [
+			{ pid: "p2", running: false, output: "done2\n", exitCode: 0, truncated: false },
+		],
+	};
+	let n = 0;
+	const processes = {
+		async launch(cmd: unknown, cwd: string) {
+			launched.push({ cmd, cwd });
+			return `p${++n}`;
+		},
+		async status(pid: string) {
+			return statuses[pid]!.shift()!;
+		},
+	};
+	const steps = [
+		"echo legacy-first",
+		{ user: "user", script: "echo structured-second", cwd: "/home/user/repo" },
+	];
+	const pid = await runResumeSteps(
+		processes,
+		steps,
+		"/workspace",
+		10,
+		(line) => {
+			lines.push(line);
+			if (/^resume: (exited|no outcome)/.test(line)) settle();
+		},
+		(active) => seenPids.push(active),
+	);
+	assert.equal(pid, "p1");
+	await settled;
+	assert.deepEqual(seenPids, ["p1", "p2"]);
+	assert.deepEqual(launched, [
+		{ cmd: "echo legacy-first", cwd: "/workspace" },
+		{ cmd: steps[1], cwd: "/workspace" },
+	]);
+	assert.deepEqual(lines, ["slow1\n", "resume: continues in the background as p1", "done1\n", "done2\n", "resume: exited 0"]);
+});
+
 test("setup reruns unless the disk holds this instance's own finished setup", () => {
 	const record = { name: "pylon-a", createdAt: "2027-01-01T00:00:00.000Z" } as SandboxRecord;
 	const build = { name: "tpl-0123456789ab", createdAt: "2026-12-31T00:00:00.000Z" } as SandboxRecord;
@@ -103,7 +193,7 @@ test("only a boot that asks for nested virtualization runs the image's KVM step,
 	const without = fakeVm(undefined, (cmd) => cmd === step);
 	await assert.rejects(loadKvm(without.vm, { cpus: 2, memoryGiB: 4, nestedVirtualization: true }), /^Error: This pylon asked for nested virtualization, and its guest has no \/dev\/kvm\. Guest command exited 1/);
 
-	const spec = { allowedHosts: [], secrets: {}, ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null };
+	const spec = { allowedHosts: [], secrets: {}, ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null };
 	assert.equal(bootSchema.parse({ ...spec, resources: { cpus: 2, memoryGiB: 4, nestedVirtualization: true } }).resources.nestedVirtualization, true);
 	assert.equal(bootSchema.parse({ ...spec, resources: { cpus: 2, memoryGiB: 4 } }).resources.nestedVirtualization, undefined);
 	assert.throws(() => bootSchema.parse({ ...spec, resources: { cpus: 2, memoryGiB: 4, nestedVirtualization: false } }), "a pylon asks by setting it, so there is one way not to");
@@ -163,14 +253,14 @@ function heldHooks() {
 	return { processes, events, end, launched, setup, finishSetup: () => finish() };
 }
 
-test("a template boot's checkout starts once every boot hook but the last ends, and runs beside the last", async () => {
+test("a template boot's checkout starts once beforeSetupHooks end, and runs beside besideSetupHooks", async () => {
 	const h = heldHooks();
-	const boot = hooksThenSetup(h.processes, ["keep", "dotfiles", "after"], h.setup, true);
+	const boot = hooksThenSetup(h.processes, ["keep", "dotfiles"], ["after"], h.setup, true);
 	await h.end("keep");
 	await h.end("dotfiles");
 	await h.launched("after");
 	assert.deepEqual(h.events.slice(0, 4), ["start keep", "end keep", "start dotfiles", "end dotfiles"]);
-	assert.deepEqual(h.events.slice(4).sort(), ["start after", "start setup"], "the checkout starts with the last hook, not after it");
+	assert.deepEqual(h.events.slice(4).sort(), ["start after", "start setup"], "the checkout starts with besideSetupHooks, not after them");
 	await h.end("after");
 	h.finishSetup();
 	await boot;
@@ -179,7 +269,7 @@ test("a template boot's checkout starts once every boot hook but the last ends, 
 
 test("any other setup starts once every boot hook ends, and a hook that fails the boot fails it without waiting on a checkout beside it", async () => {
 	const sequential = heldHooks();
-	const boot = hooksThenSetup(sequential.processes, ["dotfiles", "after"], sequential.setup, false);
+	const boot = hooksThenSetup(sequential.processes, ["dotfiles"], ["after"], sequential.setup, false);
 	await sequential.end("dotfiles");
 	await sequential.end("after");
 	sequential.finishSetup();
@@ -187,7 +277,7 @@ test("any other setup starts once every boot hook ends, and a hook that fails th
 	assert.deepEqual(sequential.events, ["start dotfiles", "end dotfiles", "start after", "end after", "start setup", "end setup"]);
 
 	const failing = heldHooks();
-	const failed = hooksThenSetup(failing.processes, ["dotfiles", "after"], failing.setup, true);
+	const failed = hooksThenSetup(failing.processes, ["dotfiles"], ["after"], failing.setup, true);
 	const rejected = assert.rejects(failed, (error: Error) => error.message === "after", "the boot fails with the hook's last line while the checkout still runs");
 	await failing.end("dotfiles");
 	await failing.end("after", hookFailsBoot);
@@ -199,7 +289,7 @@ test("a boot hook's number counts every hook of the boot, also in a later run of
 	const stopping = new AbortController();
 	t.after(() => stopping.abort());
 	const processes = new GuestProcesses(fakeVm().vm, stopping.signal);
-	await assert.rejects(runHooks(processes, ["true", "true", "true"], 200, 2), /^Error: Boot hook 3 of 3 did not finish within 0\.2 s/);
+	await assert.rejects(runHooks(processes, ["true"], 200, 2, 3), /^Error: Boot hook 3 of 3 did not finish within 0\.2 s/);
 });
 
 test("a repo holds a resume when .nexus/resume reads, holds none when the guest finds no such file, and one that cannot be read counts as held", async () => {
@@ -458,7 +548,7 @@ test("update-secret swaps a granted secret's new value into the running VM's req
 		resources: { cpus: 2, memoryGiB: 4 },
 		allowedHosts: ["api.openai.com", "github.com"],
 		secrets: { NEXUS_CHATGPT_TOKEN: { hosts: ["api.openai.com"], value: "first-token" } },
-		ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null,
+		ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null,
 	} satisfies BootSpec;
 	const record = { name: "pylon-a", createdAt: "2027-01-01T00:00:00.000Z", config: { diskGiB: 8, workspace: "/workspace" } } as SandboxRecord;
 	const network = networkOptions(spec, record.name);
@@ -583,5 +673,5 @@ test("direct-exec runs as user via timeout+setpriv with bounded 64 KiB output an
 	assert.equal(big.output.length, 65536);
 
 	mode = "timeout";
-	await assert.rejects(directAsUser(vm, ["sleep", "10"], 1000), /timed out after 1000 ms/);
+	assert.deepEqual(await directAsUser(vm, ["sleep", "10"], 1000), { exitCode: null, output: "", truncated: false });
 });

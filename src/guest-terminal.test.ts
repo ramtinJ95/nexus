@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { openTerminal, type Terminal } from "./guest-terminal.ts";
 import { terminalPattern as contractTerminalPattern, terminalSize } from "./contract/attach.ts";
 import { terminalPattern as guestTerminalPattern } from "./guest-contract.ts";
-import { localPipes } from "./backends/fake-guest.ts";
+import { localPipes } from "./test-support/fake-guest.ts";
 import { attachScript } from "./guest-contract.ts";
 
 /** Everything the terminal printed so far, read as it arrives. */

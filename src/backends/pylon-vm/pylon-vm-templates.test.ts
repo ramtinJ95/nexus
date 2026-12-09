@@ -34,7 +34,7 @@ async function preparedBuild(t: TestContext) {
   const store = artifactDirectory(join(root, "artifacts"), tarCodec);
   const prepare = {
     config: { version: 1 as const, diskGiB: 8, image: join(root, "artifacts", image), workspace: "/home/user/workspace", setup: [], retrySetup: false, resume: [], services: {} },
-    boot: { resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: [], secrets: {}, ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null },
+    boot: { resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: [], secrets: {}, ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null },
     manifest: { id: template, key: { project: "p" as ProjectId, image, setupHash: "h".repeat(64) }, commit: "c0ffee" },
   };
   const disk = instanceFiles(dir).disk;

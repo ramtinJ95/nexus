@@ -25,7 +25,7 @@ import { probeRoutes, type CallerRole, type ProbeRoute } from "../protocol/route
 import { envelope, ingest } from "../control/reconcile.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { type BackendPylon, type Guest, type VmBackend } from "../backends/backend.ts";
-import { fakeTailscale, nodeHost, viaGateway } from "./fake-tailscale.ts";
+import { fakeTailscale, nodeHost, viaGateway } from "../test-support/fake-tailscale.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
 import type { ProjectId } from "../foundation/ids.ts";
 import { Agent, fetch as undiciFetch } from "undici";
@@ -37,7 +37,7 @@ import { Agent, fetch as undiciFetch } from "undici";
 const ownConnection = new Agent().compose((dispatch) => (options, handler) => dispatch({ ...options, reset: true }, handler));
 const fetch = (url: string, init: Parameters<typeof undiciFetch>[1] = {}) => undiciFetch(url, { ...init, dispatcher: ownConnection });
 import type { ArtifactManifest, BundleManifest, HashedManifest, ImageManifest, TemplateManifest } from "../protocol/images.ts";
-import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, type FakeTerminal } from "../backends/fake-guest.ts";
+import { coreError, coreNotRunning, coreOk, coreRequest, fakeCore, fakeGuest, type FakeTerminal } from "../test-support/fake-guest.ts";
 import { ensureCore } from "../guest-contract.ts";
 import { checkoutReader } from "../checkout-files.ts";
 import type { HostBridge, HostBridgeAnswer } from "../host-bridge.ts";
@@ -73,17 +73,32 @@ function fakeBackend(guest: Guest | null = null) {
   const secretUpdates: [string, PylonId | null][] = [];
   const unreachable: PylonId[] = [];
   const relaunches: boolean[] = [];
+  const pendingRelaunch = new Set<PylonId>();
   let gate: PromiseWithResolvers<void> | null = null;
   const held = (signal: AbortSignal) => gate === null ? Promise.resolve() : new Promise<void>((resolve, reject) => {
     gate!.promise.then(resolve);
     signal.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
   const backend: VmBackend = {
-    async ensureRunning(b, _live, signal, relaunch) {
-      relaunches.push(relaunch ?? true);
+    async ensureRunning(b, _live, signal) {
       await held(signal);
+      if (pylons.get(b.pylonId)?.vm === "stopped") pendingRelaunch.add(b.pylonId);
       pylons.set(b.pylonId, { pylonId: b.pylonId, vm: "running", checkpoint: null, image: b.image, bootedAt: "2027-01-01T00:00:00Z" });
     },
+    ...(guest === null ? {} : {
+      sessionWake: (id: PylonId) => ({
+        log: async () => {},
+        mark: {
+          pending: async () => {
+            const isPending = pendingRelaunch.has(id);
+            relaunches.push(isPending);
+            return isPending;
+          },
+          clear: async () => { pendingRelaunch.delete(id); },
+          lastRecorded: async () => null,
+        },
+      }),
+    }),
     async ensurePaused(id, checkpoint, signal) {
       await held(signal);
       pylons.set(id, { pylonId: id, vm: "stopped", checkpoint, image, sessions: null });
@@ -624,8 +639,8 @@ test("observe starts with a snapshot carrying the applied liveHash, and a new pr
   }
 });
 
-test("a spawn without its sessions reaches the backend as such, and its pylon reports no liveHash until a spawn that brings them back", async (t) => {
-  const { client, fake } = await setup(t);
+test("a spawn without its sessions leaves the relaunch mark pending, and its pylon reports no liveHash until a spawn that brings them back", async (t) => {
+  const { client, fake } = await setup(t, {}, fakeGuest(() => ({ exitCode: 3, output: "" })));
   const run = async (job: Job) => {
     const env = envelope(job, node, Date.now());
     await client.submit(env);
@@ -643,9 +658,10 @@ test("a spawn without its sessions reaches the backend as such, and its pylon re
   await run({ kind: "pause", pylonId, checkpoint: "ckpt-unit-1" });
   await run({ ...spawnJob, relaunch: false } as Job);
   assert.equal(await liveHash(), null);
+  assert.deepEqual(fake.relaunches, [false], "the relaunch: false spawn did not check or clear the pending mark");
   await run(spawnJob);
   assert.equal(await liveHash(), "hash-1");
-  assert.deepEqual(fake.relaunches, [true, false, true]);
+  assert.deepEqual(fake.relaunches, [false, true], "the follow-up spawn found the pending mark and cleared it");
 });
 
 test("capacity counts the CPUs and memory of VMs that are up and the disk of every pylon, paused ones included", async (t) => {

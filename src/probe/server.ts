@@ -44,6 +44,7 @@ import { createPylonStates } from "./pylon-facts.ts";
 import { probeShutdown, type DrainOutcome } from "./shutdown.ts";
 import { artifactCleanup } from "./artifacts-route.ts";
 import { createCommands } from "./commands-route.ts";
+import { createClaudeSessionLocks } from "./guest/session-wake.ts";
 
 export interface ProbeOptions {
   node: NodeName;
@@ -135,6 +136,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   const pylons = createPylonStates({ backend, log, redacted, changed: () => void publishSnapshot() });
   const serve = previews ?? noPreviews;
   const cleanup = artifactCleanup(backend.artifacts, log);
+  const sessionLocks = createClaudeSessionLocks();
   const deps: ProbeDeps = {
     backend,
     secrets: options.secrets,
@@ -143,7 +145,8 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
       withdraw: (pylonId, service) => pylons.withdraw(pylonId, service, () => serve.withdraw(pylonId, service)),
     },
     ports: { link: linkPort, unlink: unlinkPort },
-    initialLaunches: createInitialLaunches(backend, () => void publishSnapshot()),
+    sessionLocks,
+    initialLaunches: createInitialLaunches(backend, () => void publishSnapshot(), sessionLocks),
     node,
     fetchPeer: (from, artifact, sha256, signal) => fetchArtifact(peerAddress(from), artifact, sha256, { whois, peers }, signal),
     hold: cleanup.hold,
@@ -191,9 +194,9 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
    * A link or unlink, with its route bookkeeping, runs in the read queue: the control plane writes its preview as soon
    * as the call answers, and a read from before the call, published after that, would undo the write until the next read.
    */
-  function linkPort(pylonId: PylonId, port: number, title?: string): Promise<ServiceName> {
+  function linkPort(pylonId: PylonId, port: number): Promise<ServiceName> {
     return betweenReads(async () => {
-      const service = await backend.guest(pylonId).linkPort(port, title);
+      const service = await backend.guest(pylonId).linkPort(port);
       pylons.relinked(pylonId, service);
       return service;
     });

@@ -7,7 +7,7 @@ import { openRegistry } from "./registry.ts";
 import { testPr, testPylon, testQueued, testRegistry, testReview, testThread, claudeWorkerAt } from "../test-support/registry-kit.ts";
 import { transcriptStart } from "./claude-transcript.ts";
 import { desiredPhase, ingest } from "./reconcile.ts";
-import { fakeGuest } from "../backends/fake-guest.ts";
+import { fakeGuest } from "../test-support/fake-guest.ts";
 import { gitFacts } from "../probe/guest/git-facts.ts";
 import type { LiveHash, NodeName, ProjectId, PylonId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import type { PylonObservation } from "../protocol/observations.ts";

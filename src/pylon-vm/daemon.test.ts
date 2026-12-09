@@ -16,7 +16,7 @@ import { existsError, privateDirectory } from "./storage.ts";
 import { tempDir } from "../test-support/kit.ts";
 
 const name = "pylon-t1";
-const spec = { resources: { cpus: 1, memoryGiB: 1 }, allowedHosts: [], secrets: {}, ssh: null, files: [], hooks: [], publicUrls: {}, hostBridge: null };
+const spec = { resources: { cpus: 1, memoryGiB: 1 }, allowedHosts: [], secrets: {}, ssh: null, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null };
 
 /**
  * The real daemon.ts over an instance directory, with fake-runtime.ts in place of the VM, and its scratch directory made as a launch makes it.
@@ -35,7 +35,7 @@ async function launched(t: TestContext, instance = name, holdChmod = false) {
 	await writeFile(join(runnerTmp, "runner.txt"), "the runner's");
 	const child = spawn(
 		process.execPath,
-		["--import", fileURLToPath(new URL("./fake-runtime.ts", import.meta.url)), fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir],
+		["--import", fileURLToPath(new URL("../test-support/fake-runtime.ts", import.meta.url)), fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir],
 		{ stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, TMPDIR: runnerTmp, NEXUS_TEST_HOLD_CHMOD: holdChmod ? "1" : "" } },
 	);
 	t.after(() => child.kill("SIGKILL"));

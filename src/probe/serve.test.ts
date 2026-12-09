@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { JobFailure } from "../protocol/jobs.ts";
 import type { PylonId } from "../foundation/ids.ts";
 import { readRoutes, servedMaxAgeMs, startPreviews } from "./serve.ts";
-import { fakeTailscale, nodeHost, viaGateway } from "./fake-tailscale.ts";
+import { fakeTailscale, nodeHost, viaGateway } from "../test-support/fake-tailscale.ts";
 
 const a = "pylon-a" as PylonId;
 const b = "pylon-b" as PylonId;

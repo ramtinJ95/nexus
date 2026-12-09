@@ -14,13 +14,18 @@ import { syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
+import { z } from "zod";
 import type { BackendPylon } from "../backend.ts";
 import { bootSsh, createPylonVmBackend, githubGuardOf, hostNestsKvm, templateGithub, type PylonVmBackendOptions } from "./pylon-vm-backend.ts";
-import { networkOptions } from "../../pylon-vm/network.ts";
-import { bootHooks, commitMissing } from "../pylon-boot.ts";
+import { mutableNetworkOptions, networkOptions } from "../../pylon-vm/network.ts";
+import { SandboxRuntime } from "../../pylon-vm/runtime.ts";
+import { fakeVm, fileNotFound } from "../../test-support/fake-vm.ts";
+import type { VM } from "@earendil-works/gondolin";
+import { asUserIn, bootHooks, commitMissing } from "../pylon-boot.ts";
 import { bundlePartsMissing } from "../owner-setup.ts";
 import { launchers } from "../../probe/guest/launchers.ts";
-import { settled, setupExited, type BootSpec, type Inspection } from "../../pylon-vm/contracts.ts";
+import { configSchema, settled, setupExited, type BootSpec, type Inspection, type SandboxConfig, type SandboxRecord } from "../../pylon-vm/contracts.ts";
+import { checkoutDir, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
 import { groupMembers, identityOf } from "../../pylon-vm/identity.ts";
 import { imageEnv, pylonGuest, type Sandbox } from "./pylon-guest.ts";
 import { saveJson } from "../../node-base/json-file.ts";
@@ -35,9 +40,10 @@ import type { BrokenCause, ProbeEvent } from "../../protocol/observations.ts";
 import { connectProbe } from "../../protocol/client.ts";
 import { startProbe } from "../../probe/server.ts";
 import { nodeSecrets } from "../../probe/config.ts";
-import { coreOk } from "../fake-guest.ts";
+import { probePauseSessions, runJob, type ProbeDeps } from "../../probe/run.ts";
+import { createClaudeSessionLocks } from "../../probe/guest/session-wake.ts";
+import { coreOk } from "../../test-support/fake-guest.ts";
 import { coreCall, noCoreExit } from "../../probe/guest/core.ts";
-import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
 import type { TemplateBuildInputs, TemplateManifest } from "../../protocol/images.ts";
 
 // Under /tmp, not os.tmpdir(): macOS's per-user temp dir is too long for the controllers' Unix sockets.
@@ -185,7 +191,7 @@ test("a person's pylon on a shared install boots with no SSH key and no SSH remo
   const gitSsh = { privateKeyFile: keyFile, knownHostsFile: keyFile };
   const ownedSsh = await bootSsh(bootOf("pylon-alice-https", { network: owned }), gitSsh);
   assert.equal(ownedSsh, null, "an owner's HTTPS boot carries no key and no remote");
-  const spec: BootSpec = { resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: owned.allowedHosts, secrets: {}, ssh: ownedSsh, files: [], hooks: [], publicUrls: {}, hostBridge: null };
+  const spec: BootSpec = { resources: { cpus: 2, memoryGiB: 4 }, allowedHosts: owned.allowedHosts, secrets: {}, ssh: ownedSsh, files: [], beforeSetupHooks: [], besideSetupHooks: [], publicUrls: {}, hostBridge: null };
   assert.equal(networkOptions(spec, "pylon-alice-https").ssh, undefined, "so Gondolin opens no SSH egress for it");
   const solo = await bootSsh(bootOf("pylon-solo-ssh", { repo: sshRepo }), gitSsh);
   assert.deepEqual(solo, { privateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nthe node's one key\n", knownHostsFile: keyFile, remotes: [{ host: "github.com", port: 22, username: "git", repo: "acme/mono.git" }] }, "a solo install's boot keeps the node's key");
@@ -695,16 +701,67 @@ test("service facts come from the controller's supervisor, a list starts nothing
   assert.deepEqual(await guest.services("ensure"), { services: [web] });
   assert.deepEqual(await guest.services("list"), { services: [web] });
   assert.deepEqual(await guest.services("logs", "web", 50), { services: [web], logs: "listening on 8000\n" });
-  assert.equal(await guest.linkPort(6006, "Storybook"), "port-6006");
+  assert.equal(await guest.linkPort(6006), "port-6006");
   assert.deepEqual(await guest.startService("web", { command: "npm run dev", port: 8000, preview: true }), [web]);
   assert.deepEqual(actions.map(({ name: _, ...a }) => a), [
     { action: "services", op: "ensure" },
     { action: "services", op: "status" },
     { action: "logs", service: "web", lines: 50 },
     { action: "services", op: "status", service: "web" },
-    { action: "preview", port: 6006, title: "Storybook" },
+    { action: "preview", port: 6006 },
     { action: "service-start", service: "web", command: "npm run dev", cwd: ".", port: 8000, env: {}, preview: true, previews: [], timeoutMs: 30000 },
   ]);
+});
+
+test("pylonGuest falls back to legacy quoted exec and timeout handling against a previous-release controller", async () => {
+  const prevExecSchema = z.strictObject({
+    action: z.literal("exec"),
+    name: z.string(),
+    cmd: z.string().min(1),
+    cwd: z.string().optional(),
+    timeoutMs: z.number().int().min(0).max(60000),
+  });
+  const seen: Record<string, unknown>[] = [];
+  let rejectDirect = true;
+  const run: Sandbox = (async (action: Record<string, unknown>) => {
+    seen.push(action);
+    if (action.action === "direct-exec") {
+      if (rejectDirect) throw new Error('Invalid option: expected one of "exec"|"exec-status"');
+      throw new Error("Guest command timed out after 5000 ms. Its process group was stopped.");
+    }
+    if (action.action === "exec") {
+      const parsed = prevExecSchema.safeParse(action);
+      if (!parsed.success) throw new Error(parsed.error.issues.map((i) => i.message).join("; "));
+      return { pid: "p1", running: false, output: "ok\n", exitCode: 0, truncated: false };
+    }
+    return assert.fail(`unexpected action ${String(action.action)}`);
+  }) as Sandbox;
+
+  const guest = pylonGuest("pylon-old" as PylonId, scratch, run, new Map(), new Map());
+  // directExec rejects -> falls back to execAsUser -> rejects `user` -> falls back to legacy asUserIn with cwd "/".
+  const first = await guest.directExec!(["echo", "hi"], { timeoutMs: 5000 });
+  assert.deepEqual(first, { exitCode: 0, output: "ok\n", truncated: false });
+  assert.equal(seen.length, 3);
+  assert.equal(seen[0]!.action, "direct-exec");
+  assert.equal(seen[1]!.action, "exec");
+  assert.equal(seen[1]!.user, "user");
+  assert.equal(seen[2]!.action, "exec");
+  assert.equal("user" in seen[2]!, false);
+  assert.equal(seen[2]!.cwd, "/");
+  assert.equal(seen[2]!.cmd, asUserIn("'echo' 'hi'", "/"));
+
+  // Subsequent exec skips the unsupported `user` field directly.
+  const second = await guest.exec(["pwd"], { cwd: "/home/user/workspace", timeoutMs: 5000 });
+  assert.deepEqual(second, { exitCode: 0, output: "ok\n", truncated: false });
+  assert.equal(seen.length, 4);
+  assert.equal("user" in seen[3]!, false);
+  assert.equal(seen[3]!.cwd, "/");
+  assert.match(String(seen[3]!.cmd), /\/home\/user\/workspace/);
+
+  // An older controller that supports direct-exec but still throws on timeout yields exitCode: null.
+  rejectDirect = false;
+  const guest2 = pylonGuest("pylon-old2" as PylonId, scratch, run, new Map(), new Map());
+  assert.deepEqual(await guest2.directExec!(["sleep", "10"], { timeoutMs: 5000 }), { exitCode: null, output: "", truncated: false });
 });
 
 test("streams that start while the pylon's shell action waits share it, and one whose caller gave up stops waiting at once", async () => {
@@ -779,7 +836,7 @@ test("a pause records the sessions while the guest runs, before it stops the VM,
     }
     return assert.fail(`unexpected ${action.action}`);
   });
-  await backend.ensurePaused("pylon-rec" as PylonId, "ckpt-rec-1", signal());
+  await backend.ensurePaused("pylon-rec" as PylonId, "ckpt-rec-1", signal(), false, probePauseSessions);
   assert.deepEqual(controller.actions.map((a) => a.action), ["direct-exec", "stop"]);
   const listing = ["sh", "-c", coreCall, "core", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "terminal.list", params: {} })];
   assert.deepEqual((controller.actions[0]!.argv as string[]).slice(0, listing.length), listing, "the pause lists Core's terminals via direct-exec");
@@ -802,7 +859,7 @@ test("a pause keeps what it recorded beside the checkpoint, which the stopped py
     return assert.fail(`unexpected ${action.action}`);
   });
   assert.equal(field((await backend.list())[0], "sessions"), undefined, "a running pylon's sessions come from its guest");
-  await backend.ensurePaused("pylon-kept" as PylonId, "ckpt-kept-1", signal());
+  await backend.ensurePaused("pylon-kept" as PylonId, "ckpt-kept-1", signal(), false, probePauseSessions);
   const recorded = [{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "sh" }];
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-kept-1", sessions: recorded });
   assert.deepEqual((await backend.list()).map((p) => [p.vm, p.checkpoint, field(p, "sessions")]), [["stopped", "ckpt-kept-1", recorded]]);
@@ -851,13 +908,21 @@ test("a spawn of a running pylon applies the preview URLs, and finishes a relaun
     return assert.fail(`unexpected ${action.action}`);
   });
   const previews = { previews: [{ service: "web", httpsPort: 10100 }], overlay: [] };
-  await backend.ensureRunning(bootOf("pylon-wake"), previews, signal());
+  const deps: ProbeDeps = {
+    node: "n" as NodeName, backend, secrets: { value: () => undefined, names: () => [] },
+    serve: { converge: async () => undefined, withdraw: async () => undefined },
+    ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
+    sessionLocks: createClaudeSessionLocks(),
+    fetchPeer: () => assert.fail("unused"),
+    hold: () => assert.fail("unused"),
+  };
+  await runJob({ kind: "spawn", pylonId: "pylon-wake" as PylonId, boot: bootOf("pylon-wake"), live: previews, liveHash: "h" as never }, deps, signal());
   assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "direct-exec"]);
   assert.deepEqual(actions[1]!.urls, { web: "https://node.example.ts.net:10100" });
   assert.match(String((actions[2]!.argv as string[]).join(" ")), /\.nexus\/sessions\.json/);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-wake-1" }, "the relaunch drops the paused list too");
 
-  await backend.ensureRunning(bootOf("pylon-wake"), previews, signal());
+  await runJob({ kind: "spawn", pylonId: "pylon-wake" as PylonId, boot: bootOf("pylon-wake"), live: previews, liveHash: "h" as never }, deps, signal());
   assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "direct-exec", "write-files", "public-urls"], "the relaunch ran once");
 });
 
@@ -882,11 +947,19 @@ test("a spawn for reading leaves the relaunch a wake left pending, with the paus
     if (action.action === "direct-exec") return { exitCode: 3, output: "", truncated: false };
     return assert.fail(`unexpected ${action.action}`);
   });
-  await backend.ensureRunning(bootOf("pylon-read"), live, signal(), false);
+  const deps: ProbeDeps = {
+    node: "n" as NodeName, backend, secrets: { value: () => undefined, names: () => [] },
+    serve: { converge: async () => undefined, withdraw: async () => undefined },
+    ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
+    sessionLocks: createClaudeSessionLocks(),
+    fetchPeer: () => assert.fail("unused"),
+    hold: () => assert.fail("unused"),
+  };
+  await runJob({ kind: "spawn", pylonId: "pylon-read" as PylonId, boot: bootOf("pylon-read"), live, liveHash: "h" as never, relaunch: false }, deps, signal());
   assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-read-1", relaunch: true, sessions: paused });
 
-  await backend.ensureRunning(bootOf("pylon-read"), live, signal());
+  await runJob({ kind: "spawn", pylonId: "pylon-read" as PylonId, boot: bootOf("pylon-read"), live, liveHash: "h" as never }, deps, signal());
   assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "write-files", "public-urls", "direct-exec"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-read-1" });
 });
@@ -904,8 +977,8 @@ test("a pause of a pylon whose sessions never came back records nothing, also wh
     controller.state.current = "stopped";
     return { name: "pylon-unread", state: "stopped" };
   });
-  await assert.rejects(backend.ensurePaused("pylon-unread" as PylonId, "ckpt-unread-2", signal()), { code: "checkpoint-failed" });
-  await backend.ensurePaused("pylon-unread" as PylonId, "ckpt-unread-2", signal());
+  await assert.rejects(backend.ensurePaused("pylon-unread" as PylonId, "ckpt-unread-2", signal(), false, probePauseSessions), { code: "checkpoint-failed" });
+  await backend.ensurePaused("pylon-unread" as PylonId, "ckpt-unread-2", signal(), false, probePauseSessions);
   assert.deepEqual(controller.actions.map((a) => a.action), ["stop", "stop"]);
   assert.equal(await readFile(join(dir, "controller.log"), "utf8"), "");
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-unread-2", sessions: paused });
@@ -924,7 +997,7 @@ test("sessions a probe of contract 1 kept beside the checkpoint under herdrPane 
     controller.state.current = "stopped";
     return { name: "pylon-renamed", state: "stopped" };
   });
-  await backend.ensurePaused("pylon-renamed" as PylonId, "ckpt-renamed-2", signal());
+  await backend.ensurePaused("pylon-renamed" as PylonId, "ckpt-renamed-2", signal(), false, probePauseSessions);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-renamed-2", sessions: paused });
   assert.deepEqual((await backend.list()).map((p) => [p.vm, field(p, "sessions")]), [["stopped", paused]]);
 });
@@ -960,6 +1033,9 @@ test("a template boot copies the template's disk in and sets up only the pylon's
   assert.equal(record.config.image, assets);
   assert.equal(record.config.setup.length, 1);
   assert.equal(record.config.retrySetup, true, "a failed checkout is not kept on the disk");
+  // Persisted record.json stays string-only for rollback compatibility with the previous release's configSchema.
+  assert.ok(record.config.setup.every((s: unknown) => typeof s === "string"), "setup entries stay strings on disk");
+  assert.ok(record.config.resume.every((s: unknown) => typeof s === "string"), "resume entries stay strings on disk");
   assert.match(record.config.setup[0], /git -C .*repo.* remote set-url origin .*Hello-World\.git.* && \{ test ".*" = .*7fd1a60b.* \|\| \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\}; \} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
   assert.doesNotMatch(record.config.setup[0], / git update-ref/, "update-ref is git's own subcommand");
   assert.deepEqual(JSON.parse(await readFile(join(dir, "intent.json"), "utf8")), { prepare: false });
@@ -970,6 +1046,8 @@ test("a fresh boot clones the pylon's commit and records it as the base its chan
   // The assets are a bare manifest, so the controller fails once it reaches Gondolin.
   await assert.rejects(backend.ensureRunning(bootOf("pylon-fresh"), live, AbortSignal.timeout(60_000)));
   const record = JSON.parse(await readFile(join(instances, "pylon-fresh", "record.json"), "utf8"));
+  assert.ok((record.config.setup as unknown[]).every((s) => typeof s === "string"), "setup entries stay strings on disk for rollback compatibility");
+  assert.ok((record.config.resume as unknown[]).every((s) => typeof s === "string"), "resume entries stay strings on disk for rollback compatibility");
   const clone = (record.config.setup as string[]).find((command) => command.includes("git init"));
   assert.match(clone!, /git init --quiet .*repo.* && git -C .*repo.* remote add origin .*Hello-World\.git.* && \{ git -C .*repo.* fetch --quiet origin .*master.* \|\| .*\} && .* && git -C .*repo.* checkout --quiet -B .*master.* .*7fd1a60b.* && git -C .*\/home\/user\/workspace\/repo.* update-ref refs\/nexus\/base HEAD/);
   assert.doesNotMatch(clone!, / git update-ref/, "update-ref is git's own subcommand");
@@ -987,6 +1065,108 @@ test("a scratch pylon's setup initializes an empty repository on its branch and 
   assert.match(config.setup[2], /echo pre-setup/);
   assert.match(config.setup[3], /\.nexus\/setup/);
   assert.ok(config.setup.every((command: string) => !/clone|fetch/.test(command)), "nothing is fetched");
+});
+
+test("newly generated setup and resume steps reach GuestProcesses with structured user and cwd while persisted record.json stays string-only for rollback compatibility", async (t) => {
+  // Exact previous-release (origin/main) configSchema where setup and resume accept strings only.
+  const prevConfigSchema = z.strictObject({
+    version: z.literal(1),
+    diskGiB: z.number().int().min(2),
+    image: z.string().min(1).optional(),
+    workspace: z.string().startsWith("/"),
+    setup: z.array(z.string().min(1)),
+    retrySetup: z.boolean(),
+    resume: z.array(z.string().min(1)),
+    services: z.record(z.string(), z.unknown()),
+  });
+
+  const captured: { action: string; name: string; config?: SandboxConfig; boot?: BootSpec; labels?: Record<string, string> }[] = [];
+  const { backend } = await backendWith({
+    sandbox: (async (action: Record<string, unknown>) => {
+      captured.push(action as (typeof captured)[number]);
+      if (action.action === "finish-retry-stop") return undefined;
+      if (action.action === "create") {
+        return {
+          name: action.name,
+          labels: action.labels ?? {},
+          status: { name: action.name, state: "running", resources: (action.boot as BootSpec).resources, diskGiB: 8 },
+        };
+      }
+      return assert.fail(`unexpected sandbox action ${String(action.action)}`);
+    }) as Sandbox,
+  });
+
+  // 1. Fresh boot with preSetup
+  const freshBoot = bootOf("pylon-e2e-fresh", { source: { kind: "fresh", preSetup: "echo pre" } });
+  await backend.ensureRunning(freshBoot, live, signal());
+  const freshCreate = captured.find((a) => a.action === "create" && a.name === "pylon-e2e-fresh")!;
+  assert.ok(freshCreate.config && freshCreate.boot);
+  // Persisted record.json config remains readable by the previous release's string-only schema.
+  assert.doesNotThrow(() => prevConfigSchema.parse(freshCreate.config));
+  assert.doesNotThrow(() => configSchema.parse(freshCreate.config));
+
+  // Drive SandboxRuntime directly with the backend's persisted config + live BootSpec on a fake VM.
+  const runRuntime = async (name: string, config: SandboxConfig, boot: BootSpec) => {
+    const dir = await mkdtemp(join(scratch, `rt-${name}-`));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const launches: { cmd: string; cwd: string; user: string }[] = [];
+    const { vm } = fakeVm();
+    vm.exec = (async (argv: string[]) => {
+      if (argv[0] === "/bin/sh" && argv[5]?.endsWith("/worker.py")) {
+        launches.push({ cmd: argv[6]!, cwd: argv[7]!, user: argv[11]! });
+        return { exitCode: 0, stdout: "42\n", stderr: "" };
+      }
+      if (argv[0] === "stat") return { exitCode: 1, stdout: "", stderr: "No such file" };
+      return { exitCode: 0, stdout: "", stderr: "" };
+    }) as unknown as VM["exec"];
+    vm.fs.readFile = (async (path: string) => {
+      if (path.endsWith("/pid")) return Buffer.from("42");
+      if (path.endsWith("/done")) return Buffer.from('{"exitCode":0,"truncated":false}');
+      if (path.endsWith("/output")) return Buffer.from("");
+      if (path.endsWith("/.nexus/resume")) return Buffer.from("#!/bin/sh\n");
+      throw fileNotFound(path);
+    }) as unknown as VM["fs"]["readFile"];
+    vm.fs.writeFile = (async () => {}) as unknown as VM["fs"]["writeFile"];
+    vm.fs.deleteFile = (async () => {}) as unknown as VM["fs"]["deleteFile"];
+    vm.setIngressRoutes = (() => {}) as unknown as VM["setIngressRoutes"];
+    vm.enableIngress = (async () => ({ url: "http://127.0.0.1:1", close: async () => {} })) as unknown as VM["enableIngress"];
+    const record: SandboxRecord = { version: 1, name, config, createdAt: "2026-12-09T00:00:00.000Z", labels: { "nexus.image": image } };
+    const mutable = mutableNetworkOptions(boot, name);
+    const runtime = new SandboxRuntime(dir, record, boot, { vm, settleMs: 1000, state: "standby", mutableNetwork: mutable });
+    await runtime.claim(dir, record, boot);
+    return launches;
+  };
+
+  const freshLaunches = await runRuntime("pylon-e2e-fresh", freshCreate.config, freshCreate.boot);
+  const chownStep = freshLaunches.find((l) => l.cmd.startsWith("chown user:user"));
+  const cloneStep = freshLaunches.find((l) => l.cmd.includes("remote add origin"));
+  const preStep = freshLaunches.find((l) => l.cmd.includes("echo pre"));
+  const setupStep = freshLaunches.find((l) => l.cmd.includes("./.nexus/setup"));
+  const resumeStep = freshLaunches.find((l) => l.cmd.includes("./.nexus/resume"));
+  assert.deepEqual({ user: chownStep?.user, cwd: chownStep?.cwd }, { user: "", cwd: workspaceDir });
+  assert.deepEqual({ user: cloneStep?.user, cwd: cloneStep?.cwd }, { user: "user", cwd: workspaceDir });
+  assert.deepEqual({ user: preStep?.user, cwd: preStep?.cwd }, { user: "user", cwd: checkoutDir });
+  assert.deepEqual({ user: setupStep?.user, cwd: setupStep?.cwd }, { user: "user", cwd: checkoutDir });
+  assert.deepEqual({ user: resumeStep?.user, cwd: resumeStep?.cwd }, { user: "user", cwd: checkoutDir });
+  for (const launch of freshLaunches) {
+    assert.doesNotMatch(launch.cmd, /runuser\s+-l/, `runtime command must not wrap in runuser: ${launch.cmd}`);
+  }
+
+  // 2. Template boot
+  await publishedTemplate("tpl-e2e000000000", image);
+  const tplBoot = bootOf("pylon-e2e-tpl", { source: { kind: "template", template: "tpl-e2e000000000" } });
+  await backend.ensureRunning(tplBoot, live, signal());
+  const tplCreate = captured.find((a) => a.action === "create" && a.name === "pylon-e2e-tpl")!;
+  assert.ok(tplCreate.config && tplCreate.boot);
+  assert.doesNotThrow(() => prevConfigSchema.parse(tplCreate.config));
+  const tplLaunches = await runRuntime("pylon-e2e-tpl", tplCreate.config, tplCreate.boot);
+  const checkoutStep = tplLaunches.find((l) => l.cmd.includes("remote set-url origin"));
+  const tplResumeStep = tplLaunches.find((l) => l.cmd.includes("./.nexus/resume"));
+  assert.deepEqual({ user: checkoutStep?.user, cwd: checkoutStep?.cwd }, { user: "user", cwd: checkoutDir });
+  assert.deepEqual({ user: tplResumeStep?.user, cwd: tplResumeStep?.cwd }, { user: "user", cwd: checkoutDir });
+  for (const launch of tplLaunches) {
+    assert.doesNotMatch(launch.cmd, /runuser\s+-l/, `template runtime command must not wrap in runuser: ${launch.cmd}`);
+  }
 });
 
 test("a scratch pylon's only SSH remote is its dotfiles repository", async () => {
@@ -1349,9 +1529,9 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
     controller.state.current = "stopped";
     return { name: id, state: "stopped" };
   });
-  await backend.ensurePaused(id, "ckpt-retry-1", signal(), true);
+  await backend.ensurePaused(id, "ckpt-retry-1", signal(), true, probePauseSessions);
   assert.equal(readsBounded, 1, "the stuck session read ended on its own short deadline, not the normal command deadline");
-  await backend.ensurePaused(id, "ckpt-retry-1", signal(), true);
+  await backend.ensurePaused(id, "ckpt-retry-1", signal(), true, probePauseSessions);
   assert.deepEqual(controller.actions.map((a) => a.action), ["direct-exec", "stop"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-retry-1", sessions: saved });
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /sessions: recording failed, so the wake relaunches what the last record holds/);
@@ -1591,7 +1771,7 @@ test("a retry records the sessions of a guest whose controller answers everythin
   const dir = await leftInstance(instances, id, "running");
   await writeFile(join(dir, "nexus-checkpoint.json"), JSON.stringify({ checkpoint: "ckpt-slowinspect-1", sessions: [] }));
   const controller = await stuckController(t, dir, id, "error", "hang", { list: oneShell("new shell"), other: finished(3) });
-  await backend.ensurePaused(id, "ckpt-slowinspect-2", AbortSignal.timeout(60_000), true);
+  await backend.ensurePaused(id, "ckpt-slowinspect-2", AbortSignal.timeout(60_000), true, probePauseSessions);
   await controller.exited;
   const recorded = [{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "new shell" }];
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-slowinspect-2", sessions: recorded });
@@ -1697,7 +1877,7 @@ test("retry records a responsive guest's sessions opened since its last pause", 
     }
     return assert.fail(`unexpected ${action.action}`);
   });
-  await backend.ensurePaused(id, "ckpt-retryrec-2", signal(), true);
+  await backend.ensurePaused(id, "ckpt-retryrec-2", signal(), true, probePauseSessions);
   const recorded = [{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "new shell" }];
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-retryrec-2", sessions: recorded });
   assert.deepEqual((await backend.list()).map((p) => [p.vm, field(p, "sessions")]), [["stopped", recorded]]);
