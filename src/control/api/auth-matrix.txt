@@ -1,1519 +1,192 @@
-deployer GET /v1/health -> 200
-deployer GET /v1/health?x=1 -> 200
-deployer POST /v1/health -> 405 POST is not allowed on /v1/health
-deployer GET /v1/whoami -> 200 {"node":"nLAPTOP","allowed":true,"person":true,"deployer":true,"login":null}
-deployer GET /v1/whoami?x=1 -> 200 {"node":"nLAPTOP","allowed":true,"person":true,"deployer":true,"login":null}
-deployer POST /v1/whoami -> 405 POST is not allowed on /v1/whoami
-deployer POST /v1/join -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-deployer POST /v1/join?x=1 -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-deployer GET /v1/join -> 405 GET is not allowed on /v1/join
-deployer GET /v1/nosuch -> 404 no route /v1/nosuch
-deployer GET /v1/nosuch?x=1 -> 404 no route /v1/nosuch
-deployer POST /v1/nosuch -> 404 no route /v1/nosuch
-deployer GET /v1/%zz -> 400 the request path "/v1/%zz" is not a valid URL path
-deployer GET /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-deployer POST /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-deployer GET /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-deployer GET /v1/deployer/release?x=1 -> 403 caller is not a tailnet node this control plane allows
-deployer POST /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-deployer POST /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-deployer GET /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-deployer POST /v1/deployer/releases -> 403 caller is not a tailnet node this control plane allows
-deployer POST /v1/deployer/drain -> 403 caller is not a tailnet node this control plane allows
-deployer GET /v1/release -> 200
-deployer PUT /v1/release -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input
-  → at commit
-deployer DELETE /v1/release -> 405 DELETE is not allowed on /v1/release
-deployer GET /v1/usage -> 200
-deployer GET /v1/usage?since=7d -> 200
-deployer GET /v1/usage/backfill -> 409 the usage backfill is not configured
-deployer POST /v1/usage/backfill -> 409 the usage backfill is not configured
-deployer DELETE /v1/usage/backfill -> 409 the usage backfill is not configured
-deployer GET /v1/events -> 200
-deployer GET /v1/events?kind=thread.failed -> 200
-deployer GET /v1/threads/th-000000000000/events -> 404 no thread th-000000000000
-deployer GET /v1/threads/th-000000000000/worker/events -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/review -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/review/cancel -> 409 the review loop needs the control plane's GitHub token (github.tokenFile), which is not configured
-deployer POST /v1/threads/th-000000000000/land -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/land -> 400 ✖ Unrecognized key: "bogus"
-deployer GET /v1/questions/q-nosuch -> 404 no question q-nosuch
-deployer POST /v1/questions/q-nosuch/answer -> 404 no question q-nosuch
-deployer POST /v1/threads/th-000000000000/previews -> 404 no thread th-000000000000
-deployer DELETE /v1/threads/th-000000000000/previews/3000 -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/sessions -> 404 no thread th-000000000000
-deployer DELETE /v1/threads/th-000000000000/sessions/s1 -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/sessions/s1/focus -> 404 no route /v1/threads/th-000000000000/sessions/s1/focus
-deployer GET /v1/threads/th-000000000000/files -> 404 no thread th-000000000000
-deployer GET /v1/threads/th-000000000000/files/content?path=a -> 404 no thread th-000000000000
-deployer GET /v1/threads/th-000000000000/image?path=a -> 404 no thread th-000000000000
-deployer GET /v1/threads/th-000000000000/changes -> 404 no thread th-000000000000
-deployer GET /v1/threads/th-000000000000/diff -> 404 no thread th-000000000000
-deployer GET /v1/threads -> 200
-deployer GET /v1/threads?deleted=false -> 200
-deployer POST /v1/threads -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at project
-deployer GET /v1/queued -> 200
-deployer GET /v1/queued/th-000000000000 -> 404 no queued thread th-000000000000
-deployer POST /v1/threads/th-000000000000/start -> 409 queued threads need the control plane's GitHub token (github.tokenFile), which is not configured
-deployer GET /v1/threads/th-000000000000 -> 404 no thread th-000000000000
-deployer DELETE /v1/threads/th-000000000000 -> 404 no thread th-000000000000
-deployer PUT /v1/threads/th-000000000000 -> 405 PUT is not allowed on /v1/threads/th-000000000000
-deployer POST /v1/threads/th-000000000000/seen -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/unseen -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/archive -> 404 no thread th-000000000000
-deployer GET /v1/threads/th-000000000000/archive -> 405 GET is not allowed on /v1/threads/th-000000000000/archive
-deployer POST /v1/threads/th-000000000000/unarchive -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/activity -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/messages -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/abort -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/retry -> 404 no thread th-000000000000
-deployer POST /v1/threads/th-000000000000/pylon/retry -> 404 no thread th-000000000000
-deployer GET /v1/threads/th-000000000000/conversation -> 404 no thread th-000000000000
-deployer PATCH /v1/projects/nosuch -> 400 ✖ Unrecognized key: "bogus"
-deployer GET /v1/projects -> 200
-deployer POST /v1/projects -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at id
-✖ Invalid input: expected string, received undefined
-  → at repoUrl
-deployer DELETE /v1/projects/nosuch -> 404 no project nosuch
-deployer GET /v1/items -> 200
-deployer POST /v1/items -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at project
-deployer GET /v1/items/it-nosuch -> 404 no item it-nosuch
-deployer POST /v1/items/it-nosuch/cancel -> 409 pipeline items need the control plane's GitHub token (github.tokenFile), which is not configured
-deployer POST /v1/items/it-nosuch/approve -> 409 pipeline items need the control plane's GitHub token (github.tokenFile), which is not configured
-deployer GET /v1/nodes -> 200
-deployer GET /v1/nodes/nosuch/health -> 404 no node nosuch
-deployer GET /v1/nodes/nosuch/metrics?from=0 -> 404 no node nosuch
-deployer GET /v1/nodes/rj-firebat/metrics -> 400 from must be a whole number of milliseconds since the epoch
-deployer GET /v1/placement/nosuch -> 404 no project nosuch
-deployer POST /v1/placement/nosuch -> 405 POST is not allowed on /v1/placement/nosuch
-deployer GET /v1/images -> 200
-deployer POST /v1/images -> 400 ✖ Unrecognized key: "bogus"
-✖ must be an image ID
-  → at id
-✖ Invalid input: expected string, received undefined
-  → at gondolinBuildId
-✖ Invalid input: expected object, received undefined
-  → at pins
-✖ Invalid input: expected string, received undefined
-  → at builtOn
-✖ Invalid input: expected string, received undefined
-  → at builtAt
-✖ Invalid input: expected string, received undefined
-  → at sha256
-deployer GET /v1/images/current -> 200
-deployer POST /v1/images/build -> 409 image builds are not configured
-deployer POST /v1/images/rollout -> 409 image builds are not configured
-deployer POST /v1/images/rollback -> 409 image builds are not configured
-deployer GET /v1/doctor -> 409 this control plane runs no doctor
-deployer GET /v1/config -> 200
-deployer GET /v1/harnesses -> 200
-deployer GET /v1/checks -> 200
-deployer GET /v1/checks/changes -> 200
-deployer POST /v1/checks/seen -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected number, received undefined
-  → at through
-deployer GET /v1/logins -> 200
-deployer PUT /v1/logins/claude -> 400 the body must be {"token": string} and nothing else
-deployer DELETE /v1/logins/claude -> 200
-deployer POST /v1/logins/claude -> 405 POST is not allowed on /v1/logins/claude
-deployer PUT /v1/logins/chatgpt -> 400 a chatgpt login takes no token. Sign in with nexus login chatgpt, which prints a URL to approve
-deployer POST /v1/logins/chatgpt/sign-in -> 409 this install signs no person in to ChatGPT, as it is a one-person install, whose harness has its own login. Sign it in with src/control/login.ts
-deployer PUT /v1/logins/chatgpt/sign-in -> 400 the body must be {"url": string} and nothing else
-deployer GET /v1/logins/chatgpt/sign-in -> 405 GET is not allowed on /v1/logins/chatgpt/sign-in
-deployer POST /v1/logins/github/sign-in -> 409 this install has no GitHub App configured. Pipe a fine-grained token instead: pbpaste | nexus login github
-deployer PUT /v1/logins/github/sign-in -> 409 this install has no GitHub App configured. Pipe a fine-grained token instead: pbpaste | nexus login github
-deployer GET /v1/logins/github/sign-in -> 405 GET is not allowed on /v1/logins/github/sign-in
-deployer GET /v1/own -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-deployer PUT /v1/own/hosts/mcp.example.com -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-deployer DELETE /v1/own/hosts/mcp.example.com -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-deployer PUT /v1/own/secrets/MCP_TOKEN -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-deployer DELETE /v1/own/secrets/MCP_TOKEN -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-deployer POST /v1/own -> 405 POST is not allowed on /v1/own
-deployer GET /v1/people -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-deployer GET /v1/own/setup?skills=by-harness -> 200
-deployer PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": {"<harness>": [string, ...], ...}, "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "promptPrefix"?: {"<harness>": string, ...} or null} and nothing else
-deployer PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": {"<harness>": [string, ...], ...}, "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
-deployer GET /v1/people/alice%40example.com/setup?skills=by-harness -> 404 no person alice@example.com; this install is solo, whose one person is operator
-deployer GET / -> 200
-deployer GET /threads/new -> 200
-deployer GET /projects/new -> 200
-deployer GET /usage -> 200
-deployer GET /pipeline -> 303
-deployer GET /cluster -> 200
-deployer GET /health -> 200
-deployer GET /threads/closed -> 200
-deployer GET /threads/quiet -> 200
-deployer GET /threads/th-000000000000 -> 404
-deployer GET /threads/th-000000000000/stream -> 404 no thread th-000000000000
-deployer GET /v1/threads/th-000000000000/attach?cols=100&rows=30 -> 404 no thread th-000000000000
-deployer GET /nodes/nosuch -> 404
-deployer GET /assets/nosuch.js -> 404
-deployer GET /v1/health from its own machine -> 200
-deployer GET /v1/health?x=1 from its own machine -> 200
-deployer GET /v1/%68ealth from its own machine under host evil.example -> 403 the API does not answer to host evil.example
-deployer GET /v1/health#x from its own machine under host evil.example -> 403 the API does not answer to host evil.example
-deployer GET /v1/health from its own machine under host evil.example -> 200
-deployer POST /v1/threads without JSON -> 415 requests that change state must have content-type application/json
-deployer GET /v1/projects under host evil.example -> 403 the API does not answer to host evil.example
-deployer GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
-deployer attach -> 404 no thread th-000000000000
-deployer seed -> 404 no thread th-000000000000
-person GET /v1/health -> 200
-person GET /v1/health?x=1 -> 200
-person POST /v1/health -> 405 POST is not allowed on /v1/health
-person GET /v1/whoami -> 200 {"node":"nPHONE","allowed":true,"person":true,"deployer":false,"login":null}
-person GET /v1/whoami?x=1 -> 200 {"node":"nPHONE","allowed":true,"person":true,"deployer":false,"login":null}
-person POST /v1/whoami -> 405 POST is not allowed on /v1/whoami
-person POST /v1/join -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-person POST /v1/join?x=1 -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-person GET /v1/join -> 405 GET is not allowed on /v1/join
-person GET /v1/nosuch -> 404 no route /v1/nosuch
-person GET /v1/nosuch?x=1 -> 404 no route /v1/nosuch
-person POST /v1/nosuch -> 404 no route /v1/nosuch
-person GET /v1/%zz -> 400 the request path "/v1/%zz" is not a valid URL path
-person GET /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-person POST /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-person GET /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-person GET /v1/deployer/release?x=1 -> 403 caller is not a tailnet node this control plane allows
-person POST /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-person POST /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-person GET /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-person POST /v1/deployer/releases -> 403 caller is not a tailnet node this control plane allows
-person POST /v1/deployer/drain -> 403 caller is not a tailnet node this control plane allows
-person GET /v1/release -> 200
-person PUT /v1/release -> 403 caller may not deploy: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person DELETE /v1/release -> 405 DELETE is not allowed on /v1/release
-person GET /v1/usage -> 200
-person GET /v1/usage?since=7d -> 200
-person GET /v1/usage/backfill -> 409 the usage backfill is not configured
-person POST /v1/usage/backfill -> 403 caller may not start or stop the usage backfill: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person DELETE /v1/usage/backfill -> 403 caller may not start or stop the usage backfill: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person GET /v1/events -> 200
-person GET /v1/events?kind=thread.failed -> 200
-person GET /v1/threads/th-000000000000/events -> 404 no thread th-000000000000
-person GET /v1/threads/th-000000000000/worker/events -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/review -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/review/cancel -> 409 the review loop needs the control plane's GitHub token (github.tokenFile), which is not configured
-person POST /v1/threads/th-000000000000/land -> 403 caller may not land a pull request, which deploys: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person POST /v1/threads/th-000000000000/land -> 403 caller may not land a pull request, which deploys: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person GET /v1/questions/q-nosuch -> 404 no question q-nosuch
-person POST /v1/questions/q-nosuch/answer -> 404 no question q-nosuch
-person POST /v1/threads/th-000000000000/previews -> 404 no thread th-000000000000
-person DELETE /v1/threads/th-000000000000/previews/3000 -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/sessions -> 404 no thread th-000000000000
-person DELETE /v1/threads/th-000000000000/sessions/s1 -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/sessions/s1/focus -> 404 no route /v1/threads/th-000000000000/sessions/s1/focus
-person GET /v1/threads/th-000000000000/files -> 404 no thread th-000000000000
-person GET /v1/threads/th-000000000000/files/content?path=a -> 404 no thread th-000000000000
-person GET /v1/threads/th-000000000000/image?path=a -> 404 no thread th-000000000000
-person GET /v1/threads/th-000000000000/changes -> 404 no thread th-000000000000
-person GET /v1/threads/th-000000000000/diff -> 404 no thread th-000000000000
-person GET /v1/threads -> 200
-person GET /v1/threads?deleted=false -> 200
-person POST /v1/threads -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at project
-person GET /v1/queued -> 200
-person GET /v1/queued/th-000000000000 -> 404 no queued thread th-000000000000
-person POST /v1/threads/th-000000000000/start -> 409 queued threads need the control plane's GitHub token (github.tokenFile), which is not configured
-person GET /v1/threads/th-000000000000 -> 404 no thread th-000000000000
-person DELETE /v1/threads/th-000000000000 -> 404 no thread th-000000000000
-person PUT /v1/threads/th-000000000000 -> 405 PUT is not allowed on /v1/threads/th-000000000000
-person POST /v1/threads/th-000000000000/seen -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/unseen -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/archive -> 404 no thread th-000000000000
-person GET /v1/threads/th-000000000000/archive -> 405 GET is not allowed on /v1/threads/th-000000000000/archive
-person POST /v1/threads/th-000000000000/unarchive -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/activity -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/messages -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/abort -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/retry -> 404 no thread th-000000000000
-person POST /v1/threads/th-000000000000/pylon/retry -> 404 no thread th-000000000000
-person GET /v1/threads/th-000000000000/conversation -> 404 no thread th-000000000000
-person PATCH /v1/projects/nosuch -> 400 ✖ Unrecognized key: "bogus"
-person GET /v1/projects -> 200
-person POST /v1/projects -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at id
-✖ Invalid input: expected string, received undefined
-  → at repoUrl
-person DELETE /v1/projects/nosuch -> 404 no project nosuch
-person GET /v1/items -> 200
-person POST /v1/items -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at project
-person GET /v1/items/it-nosuch -> 404 no item it-nosuch
-person POST /v1/items/it-nosuch/cancel -> 409 pipeline items need the control plane's GitHub token (github.tokenFile), which is not configured
-person POST /v1/items/it-nosuch/approve -> 409 pipeline items need the control plane's GitHub token (github.tokenFile), which is not configured
-person GET /v1/nodes -> 200
-person GET /v1/nodes/nosuch/health -> 403 caller may not read a node's health: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person GET /v1/nodes/nosuch/metrics?from=0 -> 403 caller may not read a node's metrics: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person GET /v1/nodes/rj-firebat/metrics -> 403 caller may not read a node's metrics: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person GET /v1/placement/nosuch -> 403 caller may not read a node's health: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person POST /v1/placement/nosuch -> 405 POST is not allowed on /v1/placement/nosuch
-person GET /v1/images -> 200
-person POST /v1/images -> 400 ✖ Unrecognized key: "bogus"
-✖ must be an image ID
-  → at id
-✖ Invalid input: expected string, received undefined
-  → at gondolinBuildId
-✖ Invalid input: expected object, received undefined
-  → at pins
-✖ Invalid input: expected string, received undefined
-  → at builtOn
-✖ Invalid input: expected string, received undefined
-  → at builtAt
-✖ Invalid input: expected string, received undefined
-  → at sha256
-person GET /v1/images/current -> 200
-person POST /v1/images/build -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person POST /v1/images/rollout -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person POST /v1/images/rollback -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it deploy: sudo deploy/install.sh --admit nPHONE
-person GET /v1/doctor -> 409 this control plane runs no doctor
-person GET /v1/config -> 200
-person GET /v1/harnesses -> 200
-person GET /v1/checks -> 200
-person GET /v1/checks/changes -> 200
-person POST /v1/checks/seen -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected number, received undefined
-  → at through
-person GET /v1/logins -> 200
-person PUT /v1/logins/claude -> 400 the body must be {"token": string} and nothing else
-person DELETE /v1/logins/claude -> 200
-person POST /v1/logins/claude -> 405 POST is not allowed on /v1/logins/claude
-person PUT /v1/logins/chatgpt -> 400 a chatgpt login takes no token. Sign in with nexus login chatgpt, which prints a URL to approve
-person POST /v1/logins/chatgpt/sign-in -> 409 this install signs no person in to ChatGPT, as it is a one-person install, whose harness has its own login. Sign it in with src/control/login.ts
-person PUT /v1/logins/chatgpt/sign-in -> 400 the body must be {"url": string} and nothing else
-person GET /v1/logins/chatgpt/sign-in -> 405 GET is not allowed on /v1/logins/chatgpt/sign-in
-person POST /v1/logins/github/sign-in -> 409 this install has no GitHub App configured. Pipe a fine-grained token instead: pbpaste | nexus login github
-person PUT /v1/logins/github/sign-in -> 409 this install has no GitHub App configured. Pipe a fine-grained token instead: pbpaste | nexus login github
-person GET /v1/logins/github/sign-in -> 405 GET is not allowed on /v1/logins/github/sign-in
-person GET /v1/own -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-person PUT /v1/own/hosts/mcp.example.com -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-person DELETE /v1/own/hosts/mcp.example.com -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-person PUT /v1/own/secrets/MCP_TOKEN -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-person DELETE /v1/own/secrets/MCP_TOKEN -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-person POST /v1/own -> 405 POST is not allowed on /v1/own
-person GET /v1/people -> 409 a solo install keeps no hosts or secrets of one person's. Its one person adds them to the project, with nexus project edit <id> --allow-host HOST and --secret NAME:HOST[,HOST...], and each secret's value goes in its node's secret file
-person GET /v1/own/setup?skills=by-harness -> 200
-person PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": {"<harness>": [string, ...], ...}, "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "promptPrefix"?: {"<harness>": string, ...} or null} and nothing else
-person PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": {"<harness>": [string, ...], ...}, "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
-person GET /v1/people/alice%40example.com/setup?skills=by-harness -> 404 no person alice@example.com; this install is solo, whose one person is operator
-person GET / -> 200
-person GET /threads/new -> 200
-person GET /projects/new -> 200
-person GET /usage -> 200
-person GET /pipeline -> 303
-person GET /cluster -> 200
-person GET /health -> 200
-person GET /threads/closed -> 200
-person GET /threads/quiet -> 200
-person GET /threads/th-000000000000 -> 404
-person GET /threads/th-000000000000/stream -> 404 no thread th-000000000000
-person GET /v1/threads/th-000000000000/attach?cols=100&rows=30 -> 404 no thread th-000000000000
-person GET /nodes/nosuch -> 404
-person GET /assets/nosuch.js -> 404
-person GET /v1/health from its own machine -> 200
-person GET /v1/health?x=1 from its own machine -> 200
-person GET /v1/%68ealth from its own machine under host evil.example -> 403 the API does not answer to host evil.example
-person GET /v1/health#x from its own machine under host evil.example -> 403 the API does not answer to host evil.example
-person GET /v1/health from its own machine under host evil.example -> 200
-person POST /v1/threads without JSON -> 415 requests that change state must have content-type application/json
-person GET /v1/projects under host evil.example -> 403 the API does not answer to host evil.example
-person GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
-person attach -> 404 no thread th-000000000000
-person seed -> 404 no thread th-000000000000
-control-node GET /v1/health -> 200
-control-node GET /v1/health?x=1 -> 200
-control-node POST /v1/health -> 405 POST is not allowed on /v1/health
-control-node GET /v1/whoami -> 200 {"node":"nFIREBAT","allowed":true,"person":false,"deployer":false,"login":null}
-control-node GET /v1/whoami?x=1 -> 200 {"node":"nFIREBAT","allowed":true,"person":false,"deployer":false,"login":null}
-control-node POST /v1/whoami -> 405 POST is not allowed on /v1/whoami
-control-node POST /v1/join -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-control-node POST /v1/join?x=1 -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-control-node GET /v1/join -> 405 GET is not allowed on /v1/join
-control-node GET /v1/nosuch -> 404 no route /v1/nosuch
-control-node GET /v1/nosuch?x=1 -> 404 no route /v1/nosuch
-control-node POST /v1/nosuch -> 404 no route /v1/nosuch
-control-node GET /v1/%zz -> 400 the request path "/v1/%zz" is not a valid URL path
-control-node GET /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-control-node POST /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-control-node GET /v1/deployer/release -> 200
-control-node GET /v1/deployer/release?x=1 -> 200
-control-node POST /v1/deployer/release -> 405 POST is not allowed on /v1/deployer/release
-control-node POST /v1/deployer/report -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid option: expected one of "control"|"probe"
-  → at role
-✖ Invalid input: expected string, received undefined
-  → at commit
-✖ Invalid input: expected string, received undefined
-  → at target
-✖ Invalid option: expected one of "pending"|"waiting-for-control"|"waiting-for-idle"|"installing"|"healthy"|"rolled-back"|"failed"
-  → at state
-✖ Invalid input: expected string, received undefined
-  → at reason
-control-node GET /v1/deployer/report -> 405 GET is not allowed on /v1/deployer/report
-control-node POST /v1/deployer/releases -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected object, received undefined
-  → at inventory
-control-node POST /v1/deployer/drain -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at commit
-control-node GET /v1/release -> 200
-control-node PUT /v1/release -> 403 caller may not deploy: only deployers may, never infrastructure nodes or pylons
-control-node DELETE /v1/release -> 405 DELETE is not allowed on /v1/release
-control-node GET /v1/usage -> 200
-control-node GET /v1/usage?since=7d -> 200
-control-node GET /v1/usage/backfill -> 409 the usage backfill is not configured
-control-node POST /v1/usage/backfill -> 403 caller may not start or stop the usage backfill: only deployers may, never infrastructure nodes or pylons
-control-node DELETE /v1/usage/backfill -> 403 caller may not start or stop the usage backfill: only deployers may, never infrastructure nodes or pylons
-control-node GET /v1/events -> 200
-control-node GET /v1/events?kind=thread.failed -> 200
-control-node GET /v1/threads/th-000000000000/events -> 404 no thread th-000000000000
-control-node GET /v1/threads/th-000000000000/worker/events -> 404 no thread th-000000000000
-control-node POST /v1/threads/th-000000000000/review -> 403 caller may not start a review: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/threads/th-000000000000/review/cancel -> 403 caller may not cancel a review: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/threads/th-000000000000/land -> 403 caller may not land a pull request, which deploys: only deployers may, never infrastructure nodes or pylons
-control-node POST /v1/threads/th-000000000000/land -> 403 caller may not land a pull request, which deploys: only deployers may, never infrastructure nodes or pylons
-control-node GET /v1/questions/q-nosuch -> 404 no question q-nosuch
-control-node POST /v1/questions/q-nosuch/answer -> 404 no question q-nosuch
-control-node POST /v1/threads/th-000000000000/previews -> 403 caller may not publish a preview: only a person may, never the control plane, infrastructure nodes or pylons
-control-node DELETE /v1/threads/th-000000000000/previews/3000 -> 403 caller may not unpublish a preview: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/threads/th-000000000000/sessions -> 403 caller may not open a session in a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node DELETE /v1/threads/th-000000000000/sessions/s1 -> 403 caller may not close a session in a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/threads/th-000000000000/sessions/s1/focus -> 404 no route /v1/threads/th-000000000000/sessions/s1/focus
-control-node GET /v1/threads/th-000000000000/files -> 404 no thread th-000000000000
-control-node GET /v1/threads/th-000000000000/files/content?path=a -> 404 no thread th-000000000000
-control-node GET /v1/threads/th-000000000000/image?path=a -> 404 no thread th-000000000000
-control-node GET /v1/threads/th-000000000000/changes -> 404 no thread th-000000000000
-control-node GET /v1/threads/th-000000000000/diff -> 404 no thread th-000000000000
-control-node GET /v1/threads -> 200
-control-node GET /v1/threads?deleted=false -> 200
-control-node POST /v1/threads -> 403 caller may not start a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/queued -> 200
-control-node GET /v1/queued/th-000000000000 -> 404 no queued thread th-000000000000
-control-node POST /v1/threads/th-000000000000/start -> 403 caller may not start a queued thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/threads/th-000000000000 -> 404 no thread th-000000000000
-control-node DELETE /v1/threads/th-000000000000 -> 403 caller may not delete a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node PUT /v1/threads/th-000000000000 -> 405 PUT is not allowed on /v1/threads/th-000000000000
-control-node POST /v1/threads/th-000000000000/seen -> 404 no thread th-000000000000
-control-node POST /v1/threads/th-000000000000/unseen -> 404 no thread th-000000000000
-control-node POST /v1/threads/th-000000000000/archive -> 403 caller may not archive a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/threads/th-000000000000/archive -> 405 GET is not allowed on /v1/threads/th-000000000000/archive
-control-node POST /v1/threads/th-000000000000/unarchive -> 403 caller may not unarchive a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/threads/th-000000000000/activity -> 404 no thread th-000000000000
-control-node POST /v1/threads/th-000000000000/messages -> 403 caller may not message a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/threads/th-000000000000/abort -> 403 caller may not abort a thread's turn: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/threads/th-000000000000/retry -> 403 caller may not retry a thread's turn: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/threads/th-000000000000/pylon/retry -> 403 caller may not retry a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/threads/th-000000000000/conversation -> 404 no thread th-000000000000
-control-node PATCH /v1/projects/nosuch -> 403 caller may not edit a project: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/projects -> 200
-control-node POST /v1/projects -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at id
-✖ Invalid input: expected string, received undefined
-  → at repoUrl
-control-node DELETE /v1/projects/nosuch -> 403 caller may not remove a project: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/items -> 200
-control-node POST /v1/items -> 403 caller may not add an item: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/items/it-nosuch -> 404 no item it-nosuch
-control-node POST /v1/items/it-nosuch/cancel -> 403 caller may not cancel an item: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/items/it-nosuch/approve -> 403 caller may not approve an item: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/nodes -> 200
-control-node GET /v1/nodes/nosuch/health -> 403 caller may not read a node's health: only deployers may, never infrastructure nodes or pylons
-control-node GET /v1/nodes/nosuch/metrics?from=0 -> 403 caller may not read a node's metrics: only deployers may, never infrastructure nodes or pylons
-control-node GET /v1/nodes/rj-firebat/metrics -> 403 caller may not read a node's metrics: only deployers may, never infrastructure nodes or pylons
-control-node GET /v1/placement/nosuch -> 403 caller may not read a node's health: only deployers may, never infrastructure nodes or pylons
-control-node POST /v1/placement/nosuch -> 405 POST is not allowed on /v1/placement/nosuch
-control-node GET /v1/images -> 200
-control-node POST /v1/images -> 400 ✖ Unrecognized key: "bogus"
-✖ must be an image ID
-  → at id
-✖ Invalid input: expected string, received undefined
-  → at gondolinBuildId
-✖ Invalid input: expected object, received undefined
-  → at pins
-✖ Invalid input: expected string, received undefined
-  → at builtOn
-✖ Invalid input: expected string, received undefined
-  → at builtAt
-✖ Invalid input: expected string, received undefined
-  → at sha256
-control-node GET /v1/images/current -> 200
-control-node POST /v1/images/build -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons
-control-node POST /v1/images/rollout -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons
-control-node POST /v1/images/rollback -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons
-control-node GET /v1/doctor -> 409 this control plane runs no doctor
-control-node GET /v1/config -> 200
-control-node GET /v1/harnesses -> 200
-control-node GET /v1/checks -> 200
-control-node GET /v1/checks/changes -> 200
-control-node POST /v1/checks/seen -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected number, received undefined
-  → at through
-control-node GET /v1/logins -> 403 caller may not read their logins: only a person may, never the control plane, infrastructure nodes or pylons
-control-node PUT /v1/logins/claude -> 403 caller may not set a login: only a person may, never the control plane, infrastructure nodes or pylons
-control-node DELETE /v1/logins/claude -> 403 caller may not remove a login: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/logins/claude -> 405 POST is not allowed on /v1/logins/claude
-control-node PUT /v1/logins/chatgpt -> 403 caller may not set a login: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/logins/chatgpt/sign-in -> 403 caller may not sign in to ChatGPT: only a person may, never the control plane, infrastructure nodes or pylons
-control-node PUT /v1/logins/chatgpt/sign-in -> 403 caller may not finish a ChatGPT sign-in: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/logins/chatgpt/sign-in -> 405 GET is not allowed on /v1/logins/chatgpt/sign-in
-control-node POST /v1/logins/github/sign-in -> 403 caller may not sign in to GitHub: only a person may, never the control plane, infrastructure nodes or pylons
-control-node PUT /v1/logins/github/sign-in -> 403 caller may not finish a GitHub sign-in: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/logins/github/sign-in -> 405 GET is not allowed on /v1/logins/github/sign-in
-control-node GET /v1/own -> 403 caller may not read their own hosts and secrets: only a person may, never the control plane, infrastructure nodes or pylons
-control-node PUT /v1/own/hosts/mcp.example.com -> 403 caller may not add a host for their own pylons: only a person may, never the control plane, infrastructure nodes or pylons
-control-node DELETE /v1/own/hosts/mcp.example.com -> 403 caller may not remove a host of their own: only a person may, never the control plane, infrastructure nodes or pylons
-control-node PUT /v1/own/secrets/MCP_TOKEN -> 403 caller may not set a secret for their own pylons: only a person may, never the control plane, infrastructure nodes or pylons
-control-node DELETE /v1/own/secrets/MCP_TOKEN -> 403 caller may not remove a secret of their own: only a person may, never the control plane, infrastructure nodes or pylons
-control-node POST /v1/own -> 405 POST is not allowed on /v1/own
-control-node GET /v1/people -> 403 caller may not list each person's hosts and secrets: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/own/setup?skills=by-harness -> 403 caller may not read their own setup: only a person may, never the control plane, infrastructure nodes or pylons
-control-node PUT /v1/own/setup -> 403 caller may not sync their own setup: only a person may, never the control plane, infrastructure nodes or pylons
-control-node PUT /v1/own/setup/bundle -> 403 caller may not upload their own bundle of plugins and skills: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /v1/people/alice%40example.com/setup?skills=by-harness -> 403 caller may not read a person's setup: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET / -> 200
-control-node GET /threads/new -> 200
-control-node GET /projects/new -> 200
-control-node GET /usage -> 200
-control-node GET /pipeline -> 303
-control-node GET /cluster -> 200
-control-node GET /health -> 200
-control-node GET /threads/closed -> 200
-control-node GET /threads/quiet -> 200
-control-node GET /threads/th-000000000000 -> 404
-control-node GET /threads/th-000000000000/stream -> 404 no thread th-000000000000
-control-node GET /v1/threads/th-000000000000/attach?cols=100&rows=30 -> 403 caller may not attach to a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node GET /nodes/nosuch -> 404
-control-node GET /assets/nosuch.js -> 404
-control-node GET /v1/health from its own machine -> 200
-control-node GET /v1/health?x=1 from its own machine -> 200
-control-node GET /v1/%68ealth from its own machine under host evil.example -> 403 the API does not answer to host evil.example
-control-node GET /v1/health#x from its own machine under host evil.example -> 403 the API does not answer to host evil.example
-control-node GET /v1/health from its own machine under host evil.example -> 200
-control-node POST /v1/threads without JSON -> 415 requests that change state must have content-type application/json
-control-node GET /v1/projects under host evil.example -> 403 the API does not answer to host evil.example
-control-node GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
-control-node attach -> 403 caller may not attach to a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node seed -> 403 caller may not seed a thread's handoff: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/health -> 200
-control-node-without-key GET /v1/health?x=1 -> 200
-control-node-without-key POST /v1/health -> 405 POST is not allowed on /v1/health
-control-node-without-key GET /v1/whoami -> 200 {"node":"nFIREBAT","allowed":true,"person":false,"deployer":false,"login":null}
-control-node-without-key GET /v1/whoami?x=1 -> 200 {"node":"nFIREBAT","allowed":true,"person":false,"deployer":false,"login":null}
-control-node-without-key POST /v1/whoami -> 405 POST is not allowed on /v1/whoami
-control-node-without-key POST /v1/join -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-control-node-without-key POST /v1/join?x=1 -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-control-node-without-key GET /v1/join -> 405 GET is not allowed on /v1/join
-control-node-without-key GET /v1/nosuch -> 404 no route /v1/nosuch
-control-node-without-key GET /v1/nosuch?x=1 -> 404 no route /v1/nosuch
-control-node-without-key POST /v1/nosuch -> 404 no route /v1/nosuch
-control-node-without-key GET /v1/%zz -> 400 the request path "/v1/%zz" is not a valid URL path
-control-node-without-key GET /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-control-node-without-key POST /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-control-node-without-key GET /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-control-node-without-key GET /v1/deployer/release?x=1 -> 403 caller is not a tailnet node this control plane allows
-control-node-without-key POST /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-control-node-without-key POST /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-control-node-without-key GET /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-control-node-without-key POST /v1/deployer/releases -> 403 caller is not a tailnet node this control plane allows
-control-node-without-key POST /v1/deployer/drain -> 403 caller is not a tailnet node this control plane allows
-control-node-without-key GET /v1/release -> 200
-control-node-without-key PUT /v1/release -> 403 caller may not deploy: only deployers may, never infrastructure nodes or pylons
-control-node-without-key DELETE /v1/release -> 405 DELETE is not allowed on /v1/release
-control-node-without-key GET /v1/usage -> 200
-control-node-without-key GET /v1/usage?since=7d -> 200
-control-node-without-key GET /v1/usage/backfill -> 409 the usage backfill is not configured
-control-node-without-key POST /v1/usage/backfill -> 403 caller may not start or stop the usage backfill: only deployers may, never infrastructure nodes or pylons
-control-node-without-key DELETE /v1/usage/backfill -> 403 caller may not start or stop the usage backfill: only deployers may, never infrastructure nodes or pylons
-control-node-without-key GET /v1/events -> 200
-control-node-without-key GET /v1/events?kind=thread.failed -> 200
-control-node-without-key GET /v1/threads/th-000000000000/events -> 404 no thread th-000000000000
-control-node-without-key GET /v1/threads/th-000000000000/worker/events -> 404 no thread th-000000000000
-control-node-without-key POST /v1/threads/th-000000000000/review -> 403 caller may not start a review: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/threads/th-000000000000/review/cancel -> 403 caller may not cancel a review: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/threads/th-000000000000/land -> 403 caller may not land a pull request, which deploys: only deployers may, never infrastructure nodes or pylons
-control-node-without-key POST /v1/threads/th-000000000000/land -> 403 caller may not land a pull request, which deploys: only deployers may, never infrastructure nodes or pylons
-control-node-without-key GET /v1/questions/q-nosuch -> 404 no question q-nosuch
-control-node-without-key POST /v1/questions/q-nosuch/answer -> 404 no question q-nosuch
-control-node-without-key POST /v1/threads/th-000000000000/previews -> 403 caller may not publish a preview: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key DELETE /v1/threads/th-000000000000/previews/3000 -> 403 caller may not unpublish a preview: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/threads/th-000000000000/sessions -> 403 caller may not open a session in a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key DELETE /v1/threads/th-000000000000/sessions/s1 -> 403 caller may not close a session in a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/threads/th-000000000000/sessions/s1/focus -> 404 no route /v1/threads/th-000000000000/sessions/s1/focus
-control-node-without-key GET /v1/threads/th-000000000000/files -> 404 no thread th-000000000000
-control-node-without-key GET /v1/threads/th-000000000000/files/content?path=a -> 404 no thread th-000000000000
-control-node-without-key GET /v1/threads/th-000000000000/image?path=a -> 404 no thread th-000000000000
-control-node-without-key GET /v1/threads/th-000000000000/changes -> 404 no thread th-000000000000
-control-node-without-key GET /v1/threads/th-000000000000/diff -> 404 no thread th-000000000000
-control-node-without-key GET /v1/threads -> 200
-control-node-without-key GET /v1/threads?deleted=false -> 200
-control-node-without-key POST /v1/threads -> 403 caller may not start a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/queued -> 200
-control-node-without-key GET /v1/queued/th-000000000000 -> 404 no queued thread th-000000000000
-control-node-without-key POST /v1/threads/th-000000000000/start -> 403 caller may not start a queued thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/threads/th-000000000000 -> 404 no thread th-000000000000
-control-node-without-key DELETE /v1/threads/th-000000000000 -> 403 caller may not delete a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key PUT /v1/threads/th-000000000000 -> 405 PUT is not allowed on /v1/threads/th-000000000000
-control-node-without-key POST /v1/threads/th-000000000000/seen -> 404 no thread th-000000000000
-control-node-without-key POST /v1/threads/th-000000000000/unseen -> 404 no thread th-000000000000
-control-node-without-key POST /v1/threads/th-000000000000/archive -> 403 caller may not archive a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/threads/th-000000000000/archive -> 405 GET is not allowed on /v1/threads/th-000000000000/archive
-control-node-without-key POST /v1/threads/th-000000000000/unarchive -> 403 caller may not unarchive a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/threads/th-000000000000/activity -> 404 no thread th-000000000000
-control-node-without-key POST /v1/threads/th-000000000000/messages -> 403 caller may not message a thread: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/threads/th-000000000000/abort -> 403 caller may not abort a thread's turn: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/threads/th-000000000000/retry -> 403 caller may not retry a thread's turn: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/threads/th-000000000000/pylon/retry -> 403 caller may not retry a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/threads/th-000000000000/conversation -> 404 no thread th-000000000000
-control-node-without-key PATCH /v1/projects/nosuch -> 403 caller may not edit a project: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/projects -> 200
-control-node-without-key POST /v1/projects -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at id
-✖ Invalid input: expected string, received undefined
-  → at repoUrl
-control-node-without-key DELETE /v1/projects/nosuch -> 403 caller may not remove a project: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/items -> 200
-control-node-without-key POST /v1/items -> 403 caller may not add an item: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/items/it-nosuch -> 404 no item it-nosuch
-control-node-without-key POST /v1/items/it-nosuch/cancel -> 403 caller may not cancel an item: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/items/it-nosuch/approve -> 403 caller may not approve an item: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/nodes -> 200
-control-node-without-key GET /v1/nodes/nosuch/health -> 403 caller may not read a node's health: only deployers may, never infrastructure nodes or pylons
-control-node-without-key GET /v1/nodes/nosuch/metrics?from=0 -> 403 caller may not read a node's metrics: only deployers may, never infrastructure nodes or pylons
-control-node-without-key GET /v1/nodes/rj-firebat/metrics -> 403 caller may not read a node's metrics: only deployers may, never infrastructure nodes or pylons
-control-node-without-key GET /v1/placement/nosuch -> 403 caller may not read a node's health: only deployers may, never infrastructure nodes or pylons
-control-node-without-key POST /v1/placement/nosuch -> 405 POST is not allowed on /v1/placement/nosuch
-control-node-without-key GET /v1/images -> 200
-control-node-without-key POST /v1/images -> 400 ✖ Unrecognized key: "bogus"
-✖ must be an image ID
-  → at id
-✖ Invalid input: expected string, received undefined
-  → at gondolinBuildId
-✖ Invalid input: expected object, received undefined
-  → at pins
-✖ Invalid input: expected string, received undefined
-  → at builtOn
-✖ Invalid input: expected string, received undefined
-  → at builtAt
-✖ Invalid input: expected string, received undefined
-  → at sha256
-control-node-without-key GET /v1/images/current -> 200
-control-node-without-key POST /v1/images/build -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons
-control-node-without-key POST /v1/images/rollout -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons
-control-node-without-key POST /v1/images/rollback -> 403 caller may not build, roll out or roll back an image: only deployers may, never infrastructure nodes or pylons
-control-node-without-key GET /v1/doctor -> 409 this control plane runs no doctor
-control-node-without-key GET /v1/config -> 200
-control-node-without-key GET /v1/harnesses -> 200
-control-node-without-key GET /v1/checks -> 200
-control-node-without-key GET /v1/checks/changes -> 200
-control-node-without-key POST /v1/checks/seen -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected number, received undefined
-  → at through
-control-node-without-key GET /v1/logins -> 403 caller may not read their logins: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key PUT /v1/logins/claude -> 403 caller may not set a login: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key DELETE /v1/logins/claude -> 403 caller may not remove a login: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/logins/claude -> 405 POST is not allowed on /v1/logins/claude
-control-node-without-key PUT /v1/logins/chatgpt -> 403 caller may not set a login: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/logins/chatgpt/sign-in -> 403 caller may not sign in to ChatGPT: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key PUT /v1/logins/chatgpt/sign-in -> 403 caller may not finish a ChatGPT sign-in: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/logins/chatgpt/sign-in -> 405 GET is not allowed on /v1/logins/chatgpt/sign-in
-control-node-without-key POST /v1/logins/github/sign-in -> 403 caller may not sign in to GitHub: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key PUT /v1/logins/github/sign-in -> 403 caller may not finish a GitHub sign-in: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/logins/github/sign-in -> 405 GET is not allowed on /v1/logins/github/sign-in
-control-node-without-key GET /v1/own -> 403 caller may not read their own hosts and secrets: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key PUT /v1/own/hosts/mcp.example.com -> 403 caller may not add a host for their own pylons: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key DELETE /v1/own/hosts/mcp.example.com -> 403 caller may not remove a host of their own: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key PUT /v1/own/secrets/MCP_TOKEN -> 403 caller may not set a secret for their own pylons: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key DELETE /v1/own/secrets/MCP_TOKEN -> 403 caller may not remove a secret of their own: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key POST /v1/own -> 405 POST is not allowed on /v1/own
-control-node-without-key GET /v1/people -> 403 caller may not list each person's hosts and secrets: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/own/setup?skills=by-harness -> 403 caller may not read their own setup: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key PUT /v1/own/setup -> 403 caller may not sync their own setup: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key PUT /v1/own/setup/bundle -> 403 caller may not upload their own bundle of plugins and skills: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /v1/people/alice%40example.com/setup?skills=by-harness -> 403 caller may not read a person's setup: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET / -> 200
-control-node-without-key GET /threads/new -> 200
-control-node-without-key GET /projects/new -> 200
-control-node-without-key GET /usage -> 200
-control-node-without-key GET /pipeline -> 303
-control-node-without-key GET /cluster -> 200
-control-node-without-key GET /health -> 200
-control-node-without-key GET /threads/closed -> 200
-control-node-without-key GET /threads/quiet -> 200
-control-node-without-key GET /threads/th-000000000000 -> 404
-control-node-without-key GET /threads/th-000000000000/stream -> 404 no thread th-000000000000
-control-node-without-key GET /v1/threads/th-000000000000/attach?cols=100&rows=30 -> 403 caller may not attach to a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key GET /nodes/nosuch -> 404
-control-node-without-key GET /assets/nosuch.js -> 404
-control-node-without-key GET /v1/health from its own machine -> 200
-control-node-without-key GET /v1/health?x=1 from its own machine -> 200
-control-node-without-key GET /v1/%68ealth from its own machine under host evil.example -> 403 the API does not answer to host evil.example
-control-node-without-key GET /v1/health#x from its own machine under host evil.example -> 403 the API does not answer to host evil.example
-control-node-without-key GET /v1/health from its own machine under host evil.example -> 200
-control-node-without-key POST /v1/threads without JSON -> 415 requests that change state must have content-type application/json
-control-node-without-key GET /v1/projects under host evil.example -> 403 the API does not answer to host evil.example
-control-node-without-key GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
-control-node-without-key attach -> 403 caller may not attach to a thread's pylon: only a person may, never the control plane, infrastructure nodes or pylons
-control-node-without-key seed -> 403 caller may not seed a thread's handoff: only a person may, never the control plane, infrastructure nodes or pylons
-reporter GET /v1/health -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/health -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/whoami -> 200 {"node":"nBENCH","allowed":false,"person":false,"deployer":false,"login":null}
-reporter GET /v1/whoami?x=1 -> 200 {"node":"nBENCH","allowed":false,"person":false,"deployer":false,"login":null}
-reporter POST /v1/whoami -> 405 POST is not allowed on /v1/whoami
-reporter POST /v1/join -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-reporter POST /v1/join?x=1 -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-reporter GET /v1/join -> 405 GET is not allowed on /v1/join
-reporter GET /v1/nosuch -> 404 no route /v1/nosuch
-reporter GET /v1/nosuch?x=1 -> 404 no route /v1/nosuch
-reporter POST /v1/nosuch -> 404 no route /v1/nosuch
-reporter GET /v1/%zz -> 400 the request path "/v1/%zz" is not a valid URL path
-reporter GET /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-reporter POST /v1/deployer/nosuch -> 404 no route /v1/deployer/nosuch
-reporter GET /v1/deployer/release -> 200
-reporter GET /v1/deployer/release?x=1 -> 200
-reporter POST /v1/deployer/release -> 405 POST is not allowed on /v1/deployer/release
-reporter POST /v1/deployer/report -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid option: expected one of "control"|"probe"
-  → at role
-✖ Invalid input: expected string, received undefined
-  → at commit
-✖ Invalid input: expected string, received undefined
-  → at target
-✖ Invalid option: expected one of "pending"|"waiting-for-control"|"waiting-for-idle"|"installing"|"healthy"|"rolled-back"|"failed"
-  → at state
-✖ Invalid input: expected string, received undefined
-  → at reason
-reporter GET /v1/deployer/report -> 405 GET is not allowed on /v1/deployer/report
-reporter POST /v1/deployer/releases -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected object, received undefined
-  → at inventory
-reporter POST /v1/deployer/drain -> 403 only the control node drains
-reporter GET /v1/release -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/release -> 403 caller is not a tailnet node this control plane allows
-reporter DELETE /v1/release -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/usage -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/usage?since=7d -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-reporter DELETE /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/events -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/events?kind=thread.failed -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000/events -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000/worker/events -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/review -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/review/cancel -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/questions/q-nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/questions/q-nosuch/answer -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/previews -> 403 caller is not a tailnet node this control plane allows
-reporter DELETE /v1/threads/th-000000000000/previews/3000 -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/sessions -> 403 caller is not a tailnet node this control plane allows
-reporter DELETE /v1/threads/th-000000000000/sessions/s1 -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/sessions/s1/focus -> 404 no route /v1/threads/th-000000000000/sessions/s1/focus
-reporter GET /v1/threads/th-000000000000/files -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000/files/content?path=a -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000/image?path=a -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000/changes -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000/diff -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads?deleted=false -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/queued -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/queued/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/start -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter DELETE /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/seen -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/unseen -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/unarchive -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/activity -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/messages -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/abort -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/retry -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/threads/th-000000000000/pylon/retry -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000/conversation -> 403 caller is not a tailnet node this control plane allows
-reporter PATCH /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/projects -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/projects -> 403 caller is not a tailnet node this control plane allows
-reporter DELETE /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/items -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/items -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/items/it-nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/items/it-nosuch/cancel -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/items/it-nosuch/approve -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/nodes -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/nodes/nosuch/health -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/nodes/nosuch/metrics?from=0 -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/nodes/rj-firebat/metrics -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/images -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/images -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/images/current -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/images/build -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/images/rollout -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/config -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/checks -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/logins -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-reporter DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/own -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
-reporter DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows
-reporter DELETE /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows
-reporter POST /v1/own -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/people -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/own/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/own/setup -> 403 caller is not a tailnet node this control plane allows
-reporter PUT /v1/own/setup/bundle -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/people/alice%40example.com/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows
-reporter GET / -> 403 caller is not a tailnet node this control plane allows
-reporter GET /threads/new -> 403 caller is not a tailnet node this control plane allows
-reporter GET /projects/new -> 403 caller is not a tailnet node this control plane allows
-reporter GET /usage -> 403 caller is not a tailnet node this control plane allows
-reporter GET /pipeline -> 403 caller is not a tailnet node this control plane allows
-reporter GET /cluster -> 403 caller is not a tailnet node this control plane allows
-reporter GET /health -> 403 caller is not a tailnet node this control plane allows
-reporter GET /threads/closed -> 403 caller is not a tailnet node this control plane allows
-reporter GET /threads/quiet -> 403 caller is not a tailnet node this control plane allows
-reporter GET /threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter GET /threads/th-000000000000/stream -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/threads/th-000000000000/attach?cols=100&rows=30 -> 403 caller is not a tailnet node this control plane allows
-reporter GET /nodes/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter GET /assets/nosuch.js -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/health from its own machine -> 200
-reporter GET /v1/health?x=1 from its own machine -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/%68ealth from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/health#x from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/health from its own machine under host evil.example -> 200
-reporter POST /v1/threads without JSON -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows
-reporter GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
-reporter attach -> 403 caller is not a tailnet node this control plane allows
-reporter seed -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/health -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/health -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/whoami -> 200 {"node":"nBENCH","allowed":false,"person":false,"deployer":false,"login":null}
-reporter-wrong-key GET /v1/whoami?x=1 -> 200 {"node":"nBENCH","allowed":false,"person":false,"deployer":false,"login":null}
-reporter-wrong-key POST /v1/whoami -> 405 POST is not allowed on /v1/whoami
-reporter-wrong-key POST /v1/join -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-reporter-wrong-key POST /v1/join?x=1 -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-reporter-wrong-key GET /v1/join -> 405 GET is not allowed on /v1/join
-reporter-wrong-key GET /v1/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/nosuch?x=1 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/%zz -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/deployer/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/deployer/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/deployer/release?x=1 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/deployer/releases -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/deployer/drain -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/release -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/release -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key DELETE /v1/release -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/usage -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/usage?since=7d -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key DELETE /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/events -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/events?kind=thread.failed -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/events -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/worker/events -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/review -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/review/cancel -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/questions/q-nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/questions/q-nosuch/answer -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/previews -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key DELETE /v1/threads/th-000000000000/previews/3000 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/sessions -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key DELETE /v1/threads/th-000000000000/sessions/s1 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/sessions/s1/focus -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/files -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/files/content?path=a -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/image?path=a -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/changes -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/diff -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads?deleted=false -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/queued -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/queued/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/start -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key DELETE /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/seen -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/unseen -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/unarchive -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/activity -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/messages -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/abort -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/retry -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/threads/th-000000000000/pylon/retry -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/conversation -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PATCH /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/projects -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/projects -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key DELETE /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/items -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/items -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/items/it-nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/items/it-nosuch/cancel -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/items/it-nosuch/approve -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/nodes -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/nodes/nosuch/health -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/nodes/nosuch/metrics?from=0 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/nodes/rj-firebat/metrics -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/images -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/images -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/images/current -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/images/build -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/images/rollout -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/config -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/checks -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/logins -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/own -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key DELETE /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key POST /v1/own -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/people -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/own/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/own/setup -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key PUT /v1/own/setup/bundle -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/people/alice%40example.com/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET / -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /threads/new -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /projects/new -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /usage -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /pipeline -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /cluster -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /health -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /threads/closed -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /threads/quiet -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /threads/th-000000000000/stream -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/threads/th-000000000000/attach?cols=100&rows=30 -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /nodes/nosuch -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /assets/nosuch.js -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/health from its own machine -> 200
-reporter-wrong-key GET /v1/health?x=1 from its own machine -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/%68ealth from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/health#x from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/health from its own machine under host evil.example -> 200
-reporter-wrong-key POST /v1/threads without JSON -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
-reporter-wrong-key attach -> 403 caller is not a tailnet node this control plane allows
-reporter-wrong-key seed -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/health -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/health -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/whoami -> 200 {"node":"nBENCH","allowed":false,"person":false,"deployer":false,"login":null}
-node-without-key GET /v1/whoami?x=1 -> 200 {"node":"nBENCH","allowed":false,"person":false,"deployer":false,"login":null}
-node-without-key POST /v1/whoami -> 405 POST is not allowed on /v1/whoami
-node-without-key POST /v1/join -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-node-without-key POST /v1/join?x=1 -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-node-without-key GET /v1/join -> 405 GET is not allowed on /v1/join
-node-without-key GET /v1/nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/nosuch?x=1 -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/%zz -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/deployer/nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/deployer/nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/deployer/release?x=1 -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/deployer/releases -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/deployer/drain -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/release -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/release -> 403 caller is not a tailnet node this control plane allows
-node-without-key DELETE /v1/release -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/usage -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/usage?since=7d -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-node-without-key DELETE /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/events -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/events?kind=thread.failed -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/events -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/worker/events -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/review -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/review/cancel -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/questions/q-nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/questions/q-nosuch/answer -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/previews -> 403 caller is not a tailnet node this control plane allows
-node-without-key DELETE /v1/threads/th-000000000000/previews/3000 -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/sessions -> 403 caller is not a tailnet node this control plane allows
-node-without-key DELETE /v1/threads/th-000000000000/sessions/s1 -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/sessions/s1/focus -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/files -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/files/content?path=a -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/image?path=a -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/changes -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/diff -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads?deleted=false -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/queued -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/queued/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/start -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-node-without-key DELETE /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/seen -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/unseen -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/unarchive -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/activity -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/messages -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/abort -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/retry -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/threads/th-000000000000/pylon/retry -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/conversation -> 403 caller is not a tailnet node this control plane allows
-node-without-key PATCH /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/projects -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/projects -> 403 caller is not a tailnet node this control plane allows
-node-without-key DELETE /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/items -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/items -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/items/it-nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/items/it-nosuch/cancel -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/items/it-nosuch/approve -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/nodes -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/nodes/nosuch/health -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/nodes/nosuch/metrics?from=0 -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/nodes/rj-firebat/metrics -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/images -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/images -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/images/current -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/images/build -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/images/rollout -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/config -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/checks -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/logins -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-node-without-key DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/own -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
-node-without-key DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows
-node-without-key DELETE /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows
-node-without-key POST /v1/own -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/people -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/own/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/own/setup -> 403 caller is not a tailnet node this control plane allows
-node-without-key PUT /v1/own/setup/bundle -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/people/alice%40example.com/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET / -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /threads/new -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /projects/new -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /usage -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /pipeline -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /cluster -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /health -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /threads/closed -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /threads/quiet -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /threads/th-000000000000/stream -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/threads/th-000000000000/attach?cols=100&rows=30 -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /nodes/nosuch -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /assets/nosuch.js -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/health from its own machine -> 200
-node-without-key GET /v1/health?x=1 from its own machine -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/%68ealth from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/health#x from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/health from its own machine under host evil.example -> 200
-node-without-key POST /v1/threads without JSON -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows
-node-without-key GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
-node-without-key attach -> 403 caller is not a tailnet node this control plane allows
-node-without-key seed -> 403 caller is not a tailnet node this control plane allows
-stranger GET /v1/health -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/health -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/whoami -> 200 {"node":"nSTRANGER","allowed":false,"person":false,"deployer":false,"login":null}
-stranger GET /v1/whoami?x=1 -> 200 {"node":"nSTRANGER","allowed":false,"person":false,"deployer":false,"login":null}
-stranger POST /v1/whoami -> 405 POST is not allowed on /v1/whoami
-stranger POST /v1/join -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-stranger POST /v1/join?x=1 -> 400 ✖ Invalid input: expected string, received undefined
-  → at token
-✖ Invalid input: expected string, received undefined
-  → at deployKey
-stranger GET /v1/join -> 405 GET is not allowed on /v1/join
-stranger GET /v1/nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/nosuch?x=1 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/%zz -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/deployer/nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/deployer/nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-stranger GET /v1/deployer/release?x=1 -> 403 caller is not a tailnet node this control plane allows
-stranger POST /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-stranger POST /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-stranger GET /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-stranger POST /v1/deployer/releases -> 403 caller is not a tailnet node this control plane allows
-stranger POST /v1/deployer/drain -> 403 caller is not a tailnet node this control plane allows
-stranger GET /v1/release -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/release -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger DELETE /v1/release -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/usage -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/usage?since=7d -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger DELETE /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/events -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/events?kind=thread.failed -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/events -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/worker/events -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/review -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/review/cancel -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/questions/q-nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/questions/q-nosuch/answer -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/previews -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger DELETE /v1/threads/th-000000000000/previews/3000 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/sessions -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger DELETE /v1/threads/th-000000000000/sessions/s1 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/sessions/s1/focus -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/files -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/files/content?path=a -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/image?path=a -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/changes -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/diff -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads?deleted=false -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/queued -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/queued/th-000000000000 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/start -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger DELETE /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/seen -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/unseen -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/unarchive -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/activity -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/messages -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/abort -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/retry -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/threads/th-000000000000/pylon/retry -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/conversation -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PATCH /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/projects -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/projects -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger DELETE /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/items -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/items -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/items/it-nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/items/it-nosuch/cancel -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/items/it-nosuch/approve -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/nodes -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/nodes/nosuch/health -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/nodes/nosuch/metrics?from=0 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/nodes/rj-firebat/metrics -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/images -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/images -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/images/current -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/images/build -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/images/rollout -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/config -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/checks -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/logins -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/own -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger DELETE /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger POST /v1/own -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/people -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/own/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/own/setup -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger PUT /v1/own/setup/bundle -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/people/alice%40example.com/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET / -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /threads/new -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /projects/new -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /usage -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /pipeline -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /cluster -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /health -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /threads/closed -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /threads/quiet -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /threads/th-000000000000/stream -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/threads/th-000000000000/attach?cols=100&rows=30 -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /nodes/nosuch -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /assets/nosuch.js -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/health from its own machine -> 200
-stranger GET /v1/health?x=1 from its own machine -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/%68ealth from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/health#x from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/health from its own machine under host evil.example -> 200
-stranger POST /v1/threads without JSON -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger GET /v1/whoami under host evil.example -> 403 the API does not answer to host evil.example
-stranger attach -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-stranger seed -> 403 caller is not a tailnet node this control plane allows. If it is your own device, run this on the control plane's machine, in its nexus checkout after git pull, to let it use Nexus and deploy: sudo deploy/install.sh --admit nSTRANGER
-unnamed GET /v1/health -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/health?x=1 -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/health -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/whoami -> 403 caller is not a tailnet node
-unnamed GET /v1/whoami?x=1 -> 403 caller is not a tailnet node
-unnamed POST /v1/whoami -> 403 caller is not a tailnet node
-unnamed POST /v1/join -> 403 caller is not a tailnet node
-unnamed POST /v1/join?x=1 -> 403 caller is not a tailnet node
-unnamed GET /v1/join -> 403 caller is not a tailnet node
-unnamed GET /v1/nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/nosuch?x=1 -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/%zz -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/deployer/nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/deployer/nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/deployer/release?x=1 -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/deployer/release -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/deployer/report -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/deployer/releases -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/deployer/drain -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/release -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/release -> 403 caller is not a tailnet node this control plane allows
-unnamed DELETE /v1/release -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/usage -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/usage?since=7d -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-unnamed DELETE /v1/usage/backfill -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/events -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/events?kind=thread.failed -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/events -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/worker/events -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/review -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/review/cancel -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/land -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/questions/q-nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/questions/q-nosuch/answer -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/previews -> 403 caller is not a tailnet node this control plane allows
-unnamed DELETE /v1/threads/th-000000000000/previews/3000 -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/sessions -> 403 caller is not a tailnet node this control plane allows
-unnamed DELETE /v1/threads/th-000000000000/sessions/s1 -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/sessions/s1/focus -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/files -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/files/content?path=a -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/image?path=a -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/changes -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/diff -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads?deleted=false -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/queued -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/queued/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/start -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-unnamed DELETE /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/seen -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/unseen -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/archive -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/unarchive -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/activity -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/messages -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/abort -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/retry -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/threads/th-000000000000/pylon/retry -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/conversation -> 403 caller is not a tailnet node this control plane allows
-unnamed PATCH /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/projects -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/projects -> 403 caller is not a tailnet node this control plane allows
-unnamed DELETE /v1/projects/nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/items -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/items -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/items/it-nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/items/it-nosuch/cancel -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/items/it-nosuch/approve -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/nodes -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/nodes/nosuch/health -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/nodes/nosuch/metrics?from=0 -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/nodes/rj-firebat/metrics -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/placement/nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/images -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/images -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/images/current -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/images/build -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/images/rollout -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/images/rollback -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/doctor -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/config -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/harnesses -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/checks -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/checks/changes -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/checks/seen -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/logins -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-unnamed DELETE /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/logins/claude -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/logins/chatgpt -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/logins/chatgpt/sign-in -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/logins/github/sign-in -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/own -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
-unnamed DELETE /v1/own/hosts/mcp.example.com -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows
-unnamed DELETE /v1/own/secrets/MCP_TOKEN -> 403 caller is not a tailnet node this control plane allows
-unnamed POST /v1/own -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/people -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/own/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/own/setup -> 403 caller is not a tailnet node this control plane allows
-unnamed PUT /v1/own/setup/bundle -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/people/alice%40example.com/setup?skills=by-harness -> 403 caller is not a tailnet node this control plane allows
-unnamed GET / -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /threads/new -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /projects/new -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /usage -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /pipeline -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /cluster -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /health -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /threads/closed -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /threads/quiet -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /threads/th-000000000000 -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /threads/th-000000000000/stream -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/threads/th-000000000000/attach?cols=100&rows=30 -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /nodes/nosuch -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /assets/nosuch.js -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/health from its own machine -> 200
-unnamed GET /v1/health?x=1 from its own machine -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/%68ealth from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/health#x from its own machine under host evil.example -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/health from its own machine under host evil.example -> 200
-unnamed POST /v1/threads without JSON -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/projects under host evil.example -> 403 caller is not a tailnet node this control plane allows
-unnamed GET /v1/whoami under host evil.example -> 403 caller is not a tailnet node
-unnamed attach -> 403 caller is not a tailnet node this control plane allows
-unnamed seed -> 403 caller is not a tailnet node this control plane allows
-shared engineer attach to alice's thread -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may attach to a thread's pylon
-shared engineer POST /v1/threads/{alice's thread}/review -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may start a review
-shared engineer POST /v1/threads/{alice's thread}/review/cancel -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may cancel a review
-shared engineer POST /v1/threads/{alice's thread}/land -> 403 Nexus never merges on a shared install, so it lands no pull request. An engineer merges it on GitHub
-shared engineer POST /v1/threads/{alice's thread}/land -> 403 Nexus never merges on a shared install, so it lands no pull request. An engineer merges it on GitHub
-shared engineer POST /v1/threads/{alice's thread}/previews -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may publish a preview
-shared engineer DELETE /v1/threads/{alice's thread}/previews/3000 -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may unpublish a preview
-shared engineer POST /v1/threads/{alice's thread}/sessions -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may open a session in a thread's pylon
-shared engineer DELETE /v1/threads/{alice's thread}/sessions/s1 -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may close a session in a thread's pylon
-shared engineer POST /v1/threads/{alice's thread}/sessions/s1/focus -> 404 no route /v1/threads/{alice's thread}/sessions/s1/focus
-shared engineer POST /v1/threads/{alice's thread}/start -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may start a queued thread
-shared engineer PUT /v1/threads/{alice's thread} -> 405 PUT is not allowed on /v1/threads/{alice's thread}
-shared engineer POST /v1/threads/{alice's thread}/seen -> 204
-shared engineer POST /v1/threads/{alice's thread}/unseen -> 204
-shared engineer POST /v1/threads/{alice's thread}/archive -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com or an admin may archive a thread
-shared engineer POST /v1/threads/{alice's thread}/unarchive -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may unarchive a thread
-shared engineer POST /v1/threads/{alice's thread}/activity -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may record activity on a thread, which keeps its pylon awake
-shared engineer POST /v1/threads/{alice's thread}/messages -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may message a thread
-shared engineer POST /v1/threads/{alice's thread}/abort -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com or an admin may abort a thread's turn
-shared engineer POST /v1/threads/{alice's thread}/retry -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may retry a thread's turn
-shared engineer POST /v1/threads/{alice's thread}/pylon/retry -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com may retry a thread's pylon
-shared engineer PATCH /v1/projects/nosuch -> 403 caller may not edit a project: only an admin may
-shared engineer POST /v1/projects -> 403 caller may not add a project: only an admin may
-shared engineer DELETE /v1/projects/nosuch -> 403 caller may not remove a project: only an admin may
-shared engineer GET /v1/own -> 200
-shared engineer PUT /v1/own/hosts/mcp.example.com -> 200
-shared engineer DELETE /v1/own/hosts/mcp.example.com -> 200
-shared engineer PUT /v1/own/secrets/MCP_TOKEN -> 400 the body must be {"value": string, "hosts": [string, ...]} and nothing else
-shared engineer DELETE /v1/own/secrets/MCP_TOKEN -> 200
-shared engineer POST /v1/own -> 405 POST is not allowed on /v1/own
-shared engineer GET /v1/people -> 403 caller may not list each person's hosts and secrets: only an admin may
-shared engineer GET /v1/own/setup?skills=by-harness -> 200
-shared engineer PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": {"<harness>": [string, ...], ...}, "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "promptPrefix"?: {"<harness>": string, ...} or null} and nothing else
-shared engineer PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": {"<harness>": [string, ...], ...}, "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
-shared engineer GET /v1/people/alice%40example.com/setup?skills=by-harness -> 403 caller may not read a person's setup: only an admin may
-shared engineer DELETE /v1/threads/{alice's thread} -> 403 thread {alice's thread} is alice@example.com's, so only alice@example.com or an admin may delete a thread
-shared admin attach to bob's thread -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may attach to a thread's pylon
-shared admin POST /v1/threads/{bob's thread}/review -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may start a review
-shared admin POST /v1/threads/{bob's thread}/review/cancel -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may cancel a review
-shared admin POST /v1/threads/{bob's thread}/land -> 403 Nexus never merges on a shared install, so it lands no pull request. An engineer merges it on GitHub
-shared admin POST /v1/threads/{bob's thread}/land -> 403 Nexus never merges on a shared install, so it lands no pull request. An engineer merges it on GitHub
-shared admin POST /v1/threads/{bob's thread}/previews -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may publish a preview
-shared admin DELETE /v1/threads/{bob's thread}/previews/3000 -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may unpublish a preview
-shared admin POST /v1/threads/{bob's thread}/sessions -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may open a session in a thread's pylon
-shared admin DELETE /v1/threads/{bob's thread}/sessions/s1 -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may close a session in a thread's pylon
-shared admin POST /v1/threads/{bob's thread}/sessions/s1/focus -> 404 no route /v1/threads/{bob's thread}/sessions/s1/focus
-shared admin POST /v1/threads/{bob's thread}/start -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may start a queued thread
-shared admin PUT /v1/threads/{bob's thread} -> 405 PUT is not allowed on /v1/threads/{bob's thread}
-shared admin POST /v1/threads/{bob's thread}/seen -> 204
-shared admin POST /v1/threads/{bob's thread}/unseen -> 204
-shared admin POST /v1/threads/{bob's thread}/archive -> 200
-shared admin POST /v1/threads/{bob's thread}/unarchive -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may unarchive a thread
-shared admin POST /v1/threads/{bob's thread}/activity -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may record activity on a thread, which keeps its pylon awake
-shared admin POST /v1/threads/{bob's thread}/messages -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may message a thread
-shared admin POST /v1/threads/{bob's thread}/abort -> 409 the Claude worker of {bob's thread} has not started a session yet, so it has no turn to interrupt
-shared admin POST /v1/threads/{bob's thread}/retry -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may retry a thread's turn
-shared admin POST /v1/threads/{bob's thread}/pylon/retry -> 403 thread {bob's thread} is bob@example.com's, so only bob@example.com may retry a thread's pylon
-shared admin PATCH /v1/projects/nosuch -> 400 ✖ Unrecognized key: "bogus"
-shared admin POST /v1/projects -> 400 ✖ Unrecognized key: "bogus"
-✖ Invalid input: expected string, received undefined
-  → at id
-✖ Invalid input: expected string, received undefined
-  → at repoUrl
-shared admin DELETE /v1/projects/nosuch -> 404 no project nosuch
-shared admin GET /v1/own -> 200
-shared admin PUT /v1/own/hosts/mcp.example.com -> 200
-shared admin DELETE /v1/own/hosts/mcp.example.com -> 200
-shared admin PUT /v1/own/secrets/MCP_TOKEN -> 400 the body must be {"value": string, "hosts": [string, ...]} and nothing else
-shared admin DELETE /v1/own/secrets/MCP_TOKEN -> 200
-shared admin POST /v1/own -> 405 POST is not allowed on /v1/own
-shared admin GET /v1/people -> 200
-shared admin GET /v1/own/setup?skills=by-harness -> 200
-shared admin PUT /v1/own/setup -> 400 the body must be {"files": [{"path": string, "content": string}, ...], "leftOut": [{"path": string, "key": string, "why": string}, ...], "bundle": {"id": string, "plugins": [...], "skills": {"<harness>": [string, ...], ...}, "leftOut": [{"what": string, "why": string, "path"?: string}, ...]} or null, "promptPrefix"?: {"<harness>": string, ...} or null} and nothing else
-shared admin PUT /v1/own/setup/bundle -> 400 the body must be {"plugins": [{"id": string, "version": string}, ...], "skills": {"<harness>": [string, ...], ...}, "files": [{"path": string, "content": string, "executable"?: true}, ...]} and nothing else
-shared admin GET /v1/people/alice%40example.com/setup?skills=by-harness -> 200
-shared admin DELETE /v1/threads/{bob's thread} -> 200
+# Auth decision matrix (derived from src/contract/, featureRoutes(), server.ts and ws-upgrades.ts).
+# Decisions: allow | deny:401 | deny:403 | deny:415 | 404 | 405.
+# Solo columns: depl=deployer, pers=person, ctrl=control-node, c-no=control-node-without-key, rep=reporter, r-bad=reporter-wrong-key, n-no=node-without-key, strg=stranger, unnm=unnamed.
+SOLO ROUTE                                        | depl     | pers     | ctrl     | c-no     | rep      | r-bad    | n-no     | strg     | unnm
+--------------------------------------------------+----------+----------+----------+----------+----------+----------+----------+----------+---------
+GET /v1/checks                                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/checks/changes                            | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/checks/seen                              | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/config                                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/deployer/drain                           | deny:403 | deny:403 | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/deployer/release                          | deny:403 | deny:403 | allow    | deny:403 | allow    | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/deployer/releases                        | deny:403 | deny:403 | allow    | deny:403 | allow    | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/deployer/report                          | deny:403 | deny:403 | allow    | deny:403 | allow    | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/doctor                                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/events                                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/harnesses                                 | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/health                                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/images                                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/images                                   | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/images/build                             | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/images/current                            | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/images/rollback                          | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/images/rollout                           | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/items                                     | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/items                                    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/items/{item}                              | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/items/{item}/approve                     | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/items/{item}/cancel                      | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/logins                                    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+DELETE /v1/logins/{kind}                          | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/logins/{kind}                             | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/logins/antigravity/sign-in               | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/logins/antigravity/sign-in                | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/logins/chatgpt/sign-in                   | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/logins/chatgpt/sign-in                    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/logins/github/sign-in                    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/logins/github/sign-in                     | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/nodes                                     | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/nodes/{node}/health                       | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/nodes/{node}/metrics                      | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/own                                       | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+DELETE /v1/own/hosts/{host}                       | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/own/hosts/{host}                          | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+DELETE /v1/own/secrets/{name}                     | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/own/secrets/{name}                        | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/own/setup                                 | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/own/setup                                 | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/own/setup/bundle                          | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/people                                    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/people/{person}/setup                     | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/placement/{project}                       | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/projects                                  | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/projects                                 | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+DELETE /v1/projects/{project}                     | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PATCH /v1/projects/{project}                      | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/questions/{question}                      | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/questions/{question}/answer              | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/queued                                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/queued/{thread}                           | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/release                                   | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/release                                   | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads                                   | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads                                  | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+DELETE /v1/threads/{thread}                       | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}                          | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/abort                   | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/activity                | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/archive                 | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}/changes                  | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}/conversation             | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}/diff                     | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}/events                   | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}/files                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}/files/content            | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}/image                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/land                    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/messages                | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/previews                | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+DELETE /v1/threads/{thread}/previews/{port}       | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/pylon/retry             | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/retry                   | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/review                  | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/review/cancel           | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/seen                    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/sessions                | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+DELETE /v1/threads/{thread}/sessions/{session}    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/start                   | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/unarchive               | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads/{thread}/unseen                  | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}/worker/events            | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/usage                                     | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+DELETE /v1/usage/backfill                         | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/usage/backfill                            | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/usage/backfill                           | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/whoami                                    | allow    | allow    | allow    | allow    | allow    | allow    | allow    | allow    | deny:403
+POST /v1/join                                     | allow    | allow    | allow    | allow    | allow    | allow    | allow    | allow    | deny:403
+GET /v1/threads/{thread}/attach                   | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /                                             | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /assets/nosuch.js                             | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /cluster                                      | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /health                                       | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /nodes/nosuch                                 | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /pipeline                                     | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /projects/new                                 | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /threads/closed                               | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /threads/new                                  | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /threads/quiet                                | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /threads/th-000000000000                      | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /threads/th-000000000000/stream               | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /usage                                        | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+WS /v1/threads/{thread}/attach                    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+WS /v1/threads/{thread}/exec                      | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+WS /v1/threads/{thread}/seed                      | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/health?x=1                                | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/whoami?x=1                                | allow    | allow    | allow    | allow    | allow    | allow    | allow    | allow    | deny:403
+POST /v1/join?x=1                                 | allow    | allow    | allow    | allow    | allow    | allow    | allow    | allow    | deny:403
+GET /v1/deployer/release?x=1                      | deny:403 | deny:403 | allow    | deny:403 | allow    | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/nosuch?x=1                                | 404      | 404      | 404      | 404      | 404      | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/health [wrong-method]                    | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/whoami [wrong-method]                    | 405      | 405      | 405      | 405      | 405      | 405      | 405      | 405      | deny:403
+GET /v1/join [wrong-method]                       | 405      | 405      | 405      | 405      | 405      | 405      | 405      | 405      | deny:403
+POST /v1/deployer/release [wrong-method]          | deny:403 | deny:403 | 405      | deny:403 | 405      | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/deployer/report [wrong-method]            | deny:403 | deny:403 | 405      | deny:403 | 405      | deny:403 | deny:403 | deny:403 | deny:403
+DELETE /v1/release [wrong-method]                 | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+PUT /v1/threads/{thread} [wrong-method]           | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads/{thread}/archive [wrong-method]   | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/placement/{project} [wrong-method]       | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/logins/{kind} [wrong-method]             | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/logins/chatgpt/sign-in [wrong-method]     | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/logins/antigravity/sign-in [wrong-method] | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/logins/github/sign-in [wrong-method]      | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/own [wrong-method]                       | 405      | 405      | 405      | 405      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/nosuch                                    | 404      | 404      | 404      | 404      | 404      | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/nosuch                                   | 404      | 404      | 404      | 404      | 404      | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/deployer/nosuch                           | 404      | 404      | 404      | 404      | 404      | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/deployer/nosuch                          | 404      | 404      | 404      | 404      | 404      | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/%zz [bad-path]                            | allow    | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/health [local]                            | allow    | allow    | allow    | allow    | allow    | allow    | allow    | allow    | allow
+GET /v1/health?x=1 [local]                        | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/health [local, host=evil]                 | allow    | allow    | allow    | allow    | allow    | allow    | allow    | allow    | allow
+GET /v1/%68ealth [local, host=evil]               | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/health#x [local, host=evil]               | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/projects [host=evil]                      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/whoami [host=evil]                        | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/threads [cross-site]                      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET /v1/projects [same-site]                      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads [origin=evil]                    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET / [cross-site, navigate]                      | allow    | allow    | allow    | allow    | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+GET / [cross-site, iframe]                        | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+WS /v1/threads/{thread}/attach [origin=evil]      | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+POST /v1/threads [no-json]                        | deny:415 | deny:415 | deny:415 | deny:415 | deny:403 | deny:403 | deny:403 | deny:403 | deny:403
+
+# Shared install: engineer acting on admin's thread & admin acting on engineer's thread (plus project/own/people routes).
+SHARED ROUTE                                  | engineer | admin
+----------------------------------------------+----------+---------
+GET /v1/own                                   | allow    | allow
+DELETE /v1/own/hosts/{host}                   | allow    | allow
+PUT /v1/own/hosts/{host}                      | allow    | allow
+DELETE /v1/own/secrets/{name}                 | allow    | allow
+PUT /v1/own/secrets/{name}                    | allow    | allow
+GET /v1/own/setup                             | allow    | allow
+PUT /v1/own/setup                             | allow    | allow
+PUT /v1/own/setup/bundle                      | allow    | allow
+GET /v1/people                                | deny:403 | allow
+GET /v1/people/{person}/setup                 | deny:403 | allow
+POST /v1/projects                             | deny:403 | allow
+DELETE /v1/projects/{project}                 | deny:403 | allow
+PATCH /v1/projects/{project}                  | deny:403 | allow
+POST /v1/threads/{other}/abort                | deny:403 | allow
+POST /v1/threads/{other}/activity             | deny:403 | deny:403
+POST /v1/threads/{other}/land                 | deny:403 | deny:403
+POST /v1/threads/{other}/messages             | deny:403 | deny:403
+POST /v1/threads/{other}/previews             | deny:403 | deny:403
+DELETE /v1/threads/{other}/previews/{port}    | deny:403 | deny:403
+POST /v1/threads/{other}/pylon/retry          | deny:403 | deny:403
+POST /v1/threads/{other}/retry                | deny:403 | deny:403
+POST /v1/threads/{other}/review               | deny:403 | deny:403
+POST /v1/threads/{other}/review/cancel        | deny:403 | deny:403
+POST /v1/threads/{other}/seen                 | allow    | allow
+POST /v1/threads/{other}/sessions             | deny:403 | deny:403
+DELETE /v1/threads/{other}/sessions/{session} | deny:403 | deny:403
+POST /v1/threads/{other}/start                | deny:403 | deny:403
+POST /v1/threads/{other}/unarchive            | deny:403 | deny:403
+POST /v1/threads/{other}/unseen               | allow    | allow
+GET /v1/threads/{other}/attach                | deny:403 | deny:403
+WS /v1/threads/{other}/attach                 | deny:403 | deny:403
+WS /v1/threads/{other}/exec                   | deny:403 | deny:403
+WS /v1/threads/{other}/seed                   | deny:403 | deny:403
+PUT /v1/threads/{other} [wrong-method]        | 405      | 405
+POST /v1/own [wrong-method]                   | 405      | 405
+POST /v1/threads/{other}/archive              | deny:403 | allow
+DELETE /v1/threads/{other}                    | deny:403 | allow
