@@ -41,7 +41,7 @@ import type { TailscaleCli } from "../tailscale.ts";
 import { serialQueue, singleFlight } from "../util/single-flight.ts";
 import type { NodeSecrets } from "./config.ts";
 import { createPylonStates } from "./pylon-facts.ts";
-import { probeShutdown, type DrainOutcome } from "./shutdown.ts";
+import { probeShutdown, type DrainOutcome, type ShutdownTiming } from "./shutdown.ts";
 import { artifactCleanup } from "./artifacts-route.ts";
 import { createCommands } from "./commands-route.ts";
 import { createClaudeSessionLocks } from "./guest/session-wake.ts";
@@ -58,6 +58,8 @@ export interface ProbeOptions {
   jobDeadlineMs?: { readonly [K in Job["kind"]]: number };
   /** Tests only. How long a stream's guest has to start its process, and a process nobody reads to end once its stdin closes. */
   streamTiming?: { startMs: number; hangUpMs: number };
+  /** Tests only. Overrides the clock, sleep and job deadline signal for shutdown drain tests. */
+  timing?: ShutdownTiming & { timeoutSignal?(ms: number): AbortSignal };
   /** The probe's log, which also receives the stderr of raw pipes. Default console.error. */
   log?: (message: string) => void;
   /** Omitted: the probe publishes no previews, and a spawn that assigns one fails. */
@@ -118,7 +120,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   const peerAddress = options.peerAddress ?? ((peer: NodeName) => ({ host: peer, port: probePort }));
   const bootId = randomUUID();
   const log = options.log ?? console.error;
-  const nodeShutdown = await probeShutdown(options.shutdownFile, log);
+  const nodeShutdown = await probeShutdown(options.shutdownFile, log, options.timing);
   if (backend.eventJournal !== null) await mkdir(dirname(backend.eventJournal), { recursive: true, mode: 0o700 });
   const journal = eventJournal(backend.eventJournal ?? ":memory:");
   const shutdown = new AbortController();
@@ -169,6 +171,7 @@ export async function startProbe(options: ProbeOptions): Promise<Probe> {
   const jobs = createJobTable({
     node, deadlines, deps, closed: shutdown.signal, draining: nodeShutdown.draining, emit, redacted, publishSnapshot: () => publishSnapshot(),
     effects: { pylons, republished: () => api.republished(), forgetShutdown: nodeShutdown.forget },
+    ...(options.timing?.timeoutSignal === undefined ? {} : { timeoutSignal: options.timing.timeoutSignal }),
   });
 
   /** Between snapshots, a change in what a running pylon listens on publishes one. Without observers nobody would see it, so nothing is read. */

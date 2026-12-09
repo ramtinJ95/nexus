@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
+import { brotliCompressSync, deflateSync, gunzipSync, gzipSync } from "node:zlib";
 import { githubGuardHook, guardName, pushedRefs, refusal, type GuardRequest } from "./github-guard.ts";
 import { bootSchema, type BootSpec } from "./contracts.ts";
 import { networkOptions } from "./network.ts";
@@ -253,9 +253,12 @@ test("a compressed push is inflated only up to its flush packet, so a pack of an
 	}
 	// 200 MiB inflated, three times the 64 MiB that inflating the whole body was capped at.
 	const huge = bigPush("new branch", 200 << 20, (b) => gzipSync(b, { level: 1 }), "gzip", pass);
-	const started = performance.now();
 	assert.equal(await refusal(huge, { defaultBranch: "main" }), null);
-	assert.ok(performance.now() - started < 1_000, `read in ${performance.now() - started} ms, without inflating the pack`);
+	// Corrupt the gzip trailer (CRC32 + ISIZE) so inflating the pack would fail, proving inflation stopped at the flush packet.
+	const corrupt = Buffer.from(huge.bytes);
+	for (let i = corrupt.length - 16; i < corrupt.length; i++) corrupt[i] = corrupt[i]! ^ 0xff;
+	assert.throws(() => gunzipSync(corrupt), "inflating the whole body would fail on the corrupted trailer");
+	assert.equal(await refusal(withBody(huge, corrupt), { defaultBranch: "main" }), null, "the guard stopped inflating at the flush packet, before the pack and trailer");
 });
 
 test("a compressed push whose commands cannot be read is refused: cut short, malformed, past the command limit, or not the encoding it names", async () => {

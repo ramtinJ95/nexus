@@ -2,7 +2,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Agent, request } from "node:http";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { TailnetNodeId } from "../../foundation/ids.ts";
 import { alice, testApi } from "../../test-support/api-kit.ts";
 
@@ -37,14 +36,18 @@ test("the requests of one connection share a whois, and a new connection asks ag
 });
 
 test("a connection's whois is asked again once its answer is older than callerTtlMs", async (t) => {
-  const s = await testApi(t, { callerTtlMs: 100 });
+  let now = 1_000;
+  const s = await testApi(t, { callerTtlMs: 100, callerClock: () => now });
   s.callAs(alice);
   const agent = keptAlive(t);
   const before = s.requests();
   assert.equal(await get(s.port, "/v1/threads", agent), 200);
   assert.equal(await get(s.port, "/v1/threads", agent), 200);
   assert.equal(s.requests() - before, 1);
-  await sleep(150);
+  now += 99;
+  assert.equal(await get(s.port, "/v1/threads", agent), 200);
+  assert.equal(s.requests() - before, 1, "still within callerTtlMs");
+  now += 1;
   assert.equal(await get(s.port, "/v1/threads", agent), 200);
   assert.equal(s.requests() - before, 2, "the kept answer ran out, so the same connection asked again");
 });

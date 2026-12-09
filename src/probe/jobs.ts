@@ -20,9 +20,11 @@ export interface JobTableDeps {
   emit(event: ProbeEvent): void;
   redacted(text: string): string;
   publishSnapshot(): Promise<void>;
+  /** Tests only. Defaults to AbortSignal.timeout. */
+  timeoutSignal?: (ms: number) => AbortSignal;
 }
 
-export function createJobTable({ node, deadlines, deps, effects, closed, draining, emit, redacted, publishSnapshot }: JobTableDeps) {
+export function createJobTable({ node, deadlines, deps, effects, closed, draining, emit, redacted, publishSnapshot, timeoutSignal }: JobTableDeps) {
   const jobs = new Map<JobId, { status: JobStatus; finishedAt: number | null }>();
   const busy = new Map<Subject, JobId>();
   /** Each running job's run, which settles once its result is published. */
@@ -43,7 +45,7 @@ export function createJobTable({ node, deadlines, deps, effects, closed, drainin
     // Each kind's hooks take its own kind of job, which job.kind picks.
     const hooks = jobHooks[job.kind] as JobHooks<Job["kind"]>;
     const succeeded = hooks.started(job, effects);
-    const signal = AbortSignal.any([AbortSignal.timeout(deadlineMs), closed, ...hooks.drainAborts ? [draining] : []]);
+    const signal = AbortSignal.any([(timeoutSignal ?? AbortSignal.timeout)(deadlineMs), closed, ...hooks.drainAborts ? [draining] : []]);
     const end = (status: JobStatus): JobStatus => {
       setStatus(status, Date.now());
       return status;

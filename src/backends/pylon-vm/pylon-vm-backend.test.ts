@@ -27,7 +27,7 @@ import { launchers } from "../../probe/guest/launchers.ts";
 import { configSchema, settled, setupExited, type BootSpec, type Inspection, type SandboxConfig, type SandboxRecord } from "../../pylon-vm/contracts.ts";
 import { checkoutDir, workspaceDir } from "../../../images/pylon/nexus-contract.ts";
 import { groupMembers, identityOf } from "../../pylon-vm/identity.ts";
-import { imageEnv, pylonGuest, type Sandbox } from "./pylon-guest.ts";
+import { pylonGuest, type Sandbox } from "./pylon-guest.ts";
 import { saveJson } from "../../node-base/json-file.ts";
 import { retryStopDeadlines, scratchSweepAgeMs } from "../../pylon-vm/client.ts";
 import { stateFiles } from "../../pylon-vm/instance-layout.ts";
@@ -591,17 +591,20 @@ test("an update for one pylon reads its value only once its controller answers r
 test("an update for one pylon whose caller gives up while its controller does not answer reports it at once", async () => {
   const { backend, instances } = await backendWith({ secrets: { value: () => "ghp_new", names: () => ["GH_TOKEN"] } });
   const dir = await leftInstance(instances, "pylon-silent", "running");
-  const silent = createServer(() => {});
+  const connected = Promise.withResolvers<void>();
+  const silent = createServer(() => connected.resolve());
   await new Promise<void>((resolve) => silent.listen(join(dir, "control.sock"), resolve));
   after(() => new Promise<void>((resolve) => {
     silent.closeAllConnections();
     silent.close(() => resolve());
   }));
-  const started = Date.now();
-  const failures = await backend.updateSecret("GH_TOKEN", "pylon-silent" as PylonId, AbortSignal.timeout(50));
-  assert.ok(Date.now() - started < 1000, `the update waited ${Date.now() - started} ms, not the inspect's 1.5 s`);
+  const ac = new AbortController();
+  const updating = backend.updateSecret("GH_TOKEN", "pylon-silent" as PylonId, ac.signal);
+  await connected.promise;
+  ac.abort(new Error("caller gave up"));
+  const failures = await updating;
   assert.deepEqual(failures.map((f) => f.pylonId), ["pylon-silent"]);
-  assert.match(failures[0]!.reason, /abort/i);
+  assert.match(failures[0]!.reason, /abort|gave up/i);
 });
 
 test("a spawn with previews on a node without a preview host fails as invalid and creates nothing", async () => {
@@ -667,8 +670,11 @@ test("a raw stream runs its argv unchanged over SSH to the forwarder the control
   assert.deepEqual(actions.map((a) => [a.action, a.user]), [["shell", "user"]]);
 });
 
-test("a raw stream has the image's env, as sandboxd's execs do, though sshd runs it in no login shell", { skip: !existsSync(imageEnv) && `only a pylon image has ${imageEnv}` }, async (t) => {
-  const { backend, instances } = await backendWith();
+test("a raw stream has the image's env, as sandboxd's execs do, though sshd runs it in no login shell", async (t) => {
+  const envFile = join(scratch, "gondolin-image-env.sh");
+  const expectedCa = "/etc/ssl/certs/test-gondolin-ca.pem";
+  await writeFile(envFile, `export NODE_EXTRA_CA_CERTS='${expectedCa}'\n`);
+  const { backend, instances } = await backendWith({ imageEnv: envFile });
   const dir = await leftInstance(instances, "pylon-ssh-env", "running");
   await fakeController(dir, "pylon-ssh-env", () => ({ name: "pylon-ssh-env", access: { user: "user", port: 40022, identityFile: "/run/keys/id" }, command: "ssh ...", handoff: "" }));
   const bin = join(scratch, "bin-env");
@@ -683,7 +689,7 @@ test("a raw stream has the image's env, as sandboxd's execs do, though sshd runs
   await stream.close();
   let out = "";
   for await (const chunk of stream) out += Buffer.from(chunk).toString();
-  assert.equal(out, /NODE_EXTRA_CA_CERTS='([^']*)'/.exec(await readFile(imageEnv, "utf8"))?.[1], "the CA npm needs to trust Gondolin's TLS proxy");
+  assert.equal(out, expectedCa, "the CA npm needs to trust Gondolin's TLS proxy");
   assert.deepEqual(await stream.done, { kind: "exited", code: 0 });
 });
 
@@ -1316,18 +1322,32 @@ test("a template build warms a standby for an HTTPS repository's pylons, so the 
   for (const [template, inputs, warmed] of [["tpl-warmhttps000", buildInputs, true], ["tpl-warmssh00000", sshInputs, false]] as const) {
     const keyFile = join(scratch, "id_warm");
     await writeFile(keyFile, "key");
-    const { backend, stateRoot } = await backendWith({ standbyVms: 1, gitSsh: { privateKeyFile: keyFile, knownHostsFile: keyFile } });
+    let launches = 0;
+    const warmStarted = Promise.withResolvers<void>();
+    const { backend, stateRoot } = await backendWith({
+      standbyVms: 1,
+      gitSsh: { privateKeyFile: keyFile, knownHostsFile: keyFile },
+      standby: {
+        availableMemoryBytes: () => null,
+        async launch() {
+          launches++;
+          warmStarted.resolve();
+          return null;
+        },
+      },
+    });
     after(() => backend.close!());
     // Published already, so the build only sweeps what it left and boots nothing.
     await publishedTemplate(template, image);
     await backend.buildTemplate(template, inputs, signal());
-    // The standby itself would boot a VM, which no test here can, and is removed once that fails. The directory its warm
-    // made for standbys stays, so it shows the warm started.
-    const started = () => existsSync(stateFiles(stateRoot).standby);
-    if (warmed) await until("a standby started warming", started, 5_000);
-    else {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      assert.equal(started(), false, template);
+    if (warmed) {
+      await warmStarted.promise;
+      assert.equal(launches, 1, template);
+      assert.equal(existsSync(stateFiles(stateRoot).standby), true, template);
+    } else {
+      await backend.close!();
+      assert.equal(launches, 0, template);
+      assert.equal(existsSync(stateFiles(stateRoot).standby), false, template);
     }
     await backend.close!();
   }

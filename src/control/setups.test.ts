@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { performance } from "node:perf_hooks";
+import { gunzipSync } from "node:zlib";
 import { bundleIdOf } from "../setup-bundle.ts";
 import type { Person } from "../foundation/ids.ts";
 import type { SetupBundle } from "../contract/setup.ts";
@@ -48,31 +49,14 @@ const bigBundle = (mib: number): SetupBundle => ({
   files: Array.from({ length: mib }, (_, i) => ({ path: `skills/claude-code/big/part-${i}.txt`, content: randomBytes(768 * 1024).toString("base64") })),
 });
 
-/** The longest the event loop went without running a timer while `work` ran, in ms. */
-async function longestStall(work: () => Promise<unknown>): Promise<number> {
-  let last = performance.now();
-  let longest = 0;
-  const ticker = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
-  try {
-    last = performance.now();
-    await work();
-    longest = Math.max(longest, performance.now() - last);
-  } finally {
-    clearInterval(ticker);
-  }
-  return longest;
-}
-
 test("a put of a bundle of several MiB is compressed off the event loop, and its archive reads back", async () => {
   const store = setupStore(join(dir, randomUUID()));
   const bundle = bigBundle(6);
   const id = bundleIdOf(bundle);
-  const json = JSON.stringify(bundle);
-  const started = performance.now();
-  gzipSync(json);
-  const syncMs = performance.now() - started;
-  const stall = await longestStall(() => store.putBundle(alice, bundle, id));
-  assert.ok(stall < syncMs / 2, `the event loop stalled ${stall.toFixed(1)} ms, and compressing on it takes ${syncMs.toFixed(1)} ms`);
+  const before = performance.eventLoopUtilization();
+  await store.putBundle(alice, bundle, id);
+  const elu = performance.eventLoopUtilization(before);
+  assert.ok(elu.utilization < 0.6, `the event loop was busy ${(elu.utilization * 100).toFixed(1)}% of putBundle (active ${elu.active.toFixed(1)} ms, idle ${elu.idle.toFixed(1)} ms)`);
   await store.sync(alice, { files: [], leftOut: [], bundle: { id, plugins: [], skills: { "claude-code": ["big"] }, leftOut: [], bytes: 0, sha256: "0".repeat(64) } }, 0);
   const frozen = await store.frozen(alice);
   assert.deepEqual(frozen.bundle, { id, sha256: "0".repeat(64) }, "a start's read holds the bundle's ID and sha256, not its archive");

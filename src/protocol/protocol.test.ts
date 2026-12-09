@@ -709,11 +709,22 @@ test("an archive that fails mid-copy breaks the zstd copy off with an error on b
 
 test("ProbeClient.submit honors AbortSignal during unreachable polling and close() shuts down pooled sockets", async (t) => {
   const closedPort = await deadPort(t);
-  const client = connectProbe(node as NodeName, "127.0.0.1", "nPROBE" as TailnetNodeId, { port: closedPort, whois: async () => "nPROBE" as TailnetNodeId });
-  t.after(() => client.close());
   const controller = new AbortController();
   const reason = new Error("caller aborted");
-  setTimeout(() => controller.abort(reason), 40);
+  let retryWaits = 0;
+  const client = connectProbe(node as NodeName, "127.0.0.1", "nPROBE" as TailnetNodeId, {
+    port: closedPort,
+    whois: async () => "nPROBE" as TailnetNodeId,
+    retryDelay(_ms, signal) {
+      retryWaits++;
+      assert.equal(signal, controller.signal, "retry wait receives the caller's AbortSignal");
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        controller.abort(reason);
+      });
+    },
+  });
+  t.after(() => client.close());
   const env = {
     jobId: "job-abort" as never,
     node: node as NodeName,
@@ -721,9 +732,8 @@ test("ProbeClient.submit honors AbortSignal during unreachable polling and close
     notAfter: new Date(Date.now() + 60_000).toISOString(),
     job: { kind: "delete" as const, pylonId: pylonId as PylonId },
   };
-  const started = Date.now();
   await assert.rejects(client.submit(env, controller.signal), (err) => err === reason || (err instanceof Error && err.name === "AbortError"));
-  assert.ok(Date.now() - started < 1_000, "abort stopped the retry loop promptly");
+  assert.equal(retryWaits, 1, "abort stopped the retry loop on the first retry wait");
   client.close();
 });
 

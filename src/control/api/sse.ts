@@ -14,7 +14,18 @@ export const maxStreams = 16;
 /** Streams one caller holds at once, so one device, or a page open on it, cannot take every place. */
 export const maxStreamsPerCaller = maxStreams / 2;
 
-export function eventStreams(streamStallMs: number) {
+export interface EventStreamTimers {
+  setTimeout(fn: () => void, ms: number): NodeJS.Timeout;
+  clearTimeout(id: NodeJS.Timeout | undefined): void;
+  setInterval?(fn: () => void, ms: number): NodeJS.Timeout;
+  clearInterval?(id: NodeJS.Timeout | undefined): void;
+}
+
+export function eventStreams(streamStallMs: number, timers?: EventStreamTimers) {
+  const after = (fn: () => void, ms: number) => (timers?.setTimeout ?? setTimeout)(fn, ms);
+  const cancel = (id: NodeJS.Timeout | undefined) => (timers?.clearTimeout ?? clearTimeout)(id);
+  const every = (fn: () => void, ms: number) => (timers?.setInterval ?? setInterval)(fn, ms);
+  const stopEvery = (id: NodeJS.Timeout | undefined) => (timers?.clearInterval ?? clearInterval)(id);
   /**
    * Each open stream's and terminal's thread, caller and how to end it, so a delete ends its thread's streams. The
    * event log's followers belong to no thread.
@@ -41,12 +52,12 @@ export function eventStreams(streamStallMs: number) {
     let timer: NodeJS.Timeout | undefined;
     let stalled: NodeJS.Timeout | undefined;
     let ended = false;
-    const stall = () => { stalled ??= setTimeout(() => res.destroy(), streamStallMs); };
+    const stall = () => { stalled ??= after(() => res.destroy(), streamStallMs); };
     const end = () => {
       if (ended) return;
       ended = true;
       open.delete(handle);
-      clearInterval(timer);
+      stopEvery(timer);
       onEnd();
       res.end();
       if (!res.closed) stall();
@@ -54,7 +65,7 @@ export function eventStreams(streamStallMs: number) {
     const handle = { thread, caller, end };
     open.add(handle);
     res.on("close", () => {
-      clearTimeout(stalled);
+      cancel(stalled);
       end();
     });
     return {
@@ -70,12 +81,12 @@ export function eventStreams(streamStallMs: number) {
       begin(everyMs: number, tick: () => void, drained: () => void) {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
         res.on("drain", () => {
-          clearTimeout(stalled);
+          cancel(stalled);
           stalled = undefined;
           // An ended stream writes nothing more, though what it sent before its end may still drain.
           if (!ended) drained();
         });
-        timer = setInterval(tick, everyMs);
+        timer = every(tick, everyMs);
       },
     };
   }
