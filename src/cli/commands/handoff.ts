@@ -15,7 +15,7 @@ import { threadRoutes as routes } from "../../contract/threads.ts";
 import { configRoutes } from "../../contract/config.ts";
 import { badSeed, notCarried, refusedSeed, seedPath, type Handoff } from "../../contract/handoff.ts";
 import { projectOf } from "../refs.ts";
-import { CliError, UsageError } from "../errors.ts";
+import { CliError, NoMatchingProjectError, UsageError } from "../errors.ts";
 import { request } from "../client.ts";
 import { str, textFrom, type Command } from "../command.ts";
 import { noteTo } from "../format.ts";
@@ -87,7 +87,7 @@ export const handoffCommands: Readonly<Record<string, Command>> = {
       const { label } = worker;
       const what = session === null ? "the checkout" : "the checkout and the conversation";
       const project = await projectOf(api, v, "handoff", io).catch((err: unknown) => {
-        if (!(err instanceof UsageError) || !err.message.includes("no project has")) throw err;
+        if (!(err instanceof NoMatchingProjectError)) throw err;
         throw new UsageError(`${err.message}. A handoff goes to a project of this repository: \`nexus project add <id> <repo-url>\` adds one, and \`nexus projects\` lists them`);
       });
       const message = v["message-file"] !== undefined ? await textFrom(str(v, "message-file")!, "--message-file", io.stdin) : str(v, "message") ?? continueMessage;

@@ -54,6 +54,9 @@ export class UsageError extends CliError {
   }
 }
 
+/** A command that inferred --project from the checkout's origin remote found no matching project. */
+export class NoMatchingProjectError extends UsageError {}
+
 /** No retry fixes a control plane older than `minControlVersion`. */
 export class OutdatedControl extends CliError {}
 
