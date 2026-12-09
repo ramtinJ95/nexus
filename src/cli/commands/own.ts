@@ -1,5 +1,7 @@
 import { maxGrantHosts, ownRoutes, type Own, type OwnSecret } from "../../contract/own.ts";
-import { listText, readPipedSecret, request, table, type Command } from "../kit.ts";
+import { request } from "../client.ts";
+import type { Command } from "../command.ts";
+import { listText, table } from "../format.ts";
 
 const secretText = (secret: OwnSecret) => `${secret.name} → ${secret.hosts.join(", ")}`;
 const ownText = (own: Own) => `Hosts and secrets of ${own.person}, for their own pylons from each one's start:\nhosts: ${listText(own.hosts, ", ")}\nsecrets: ${listText(own.secrets.map(secretText), "; ")}`;
@@ -33,6 +35,7 @@ export const ownCommands: Readonly<Record<string, Command>> = {
     help: ["  nexus secret set <NAME> <host>... < VALUE", "    give your own pylons the secret NAME, read from stdin, which they send only to each <host>, from their next start"],
     args: [2, 1 + maxGrantHosts],
     async run(api, [name, ...hosts], _, __, { io }) {
+      const { readPipedSecret } = await import("../prompt.ts");
       const value = await readPipedSecret(io.stdin, "nexus secret set", "value", `nexus secret set ${name} ${hosts.join(" ")}`);
       const own = await request(api, ownRoutes.setSecret, { name: name!, body: { value, hosts } });
       return { json: own, text: `Stored your secret ${name}. Your pylons get it from their next start, and a running one gets a changed value when its node's probe next restarts.\n${ownText(own)}` };

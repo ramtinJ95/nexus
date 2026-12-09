@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer as createHttpServer } from "node:http";
-import { follow } from "./transport.ts";
+import { follow } from "./http.ts";
 import { apiIdleMs } from "../contract/route.ts";
 import { cli, withHealth, setup } from "../test-support/cli-kit.ts";
 

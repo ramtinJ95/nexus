@@ -171,7 +171,7 @@ export const attachingATerminal: Journey = {
         "A page that has been hidden for 10 minutes detaches, so the pylon can pause."
       ],
       code: [
-        { path: "src/cli/kit.ts", symbol: "reconnectMs" },
+        { path: "src/cli/wait.ts", symbol: "reconnectMs" },
         { path: "src/control/dashboard/terminal.js", symbol: "keepAttached" }
       ]
     },

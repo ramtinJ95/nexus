@@ -2,8 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Writable } from "node:stream";
 import { createServer } from "node:http";
-import { localTime, pollUntil, request, restartMs, ridingRestarts, table, when, type Api, type Result } from "./kit.ts";
-import { call, CliError } from "./transport.ts";
+import { formatError, localTime, table, when } from "./format.ts";
+import { request, restartMs, ridingRestarts, type Api } from "./client.ts";
+import type { Result } from "./command.ts";
+import { followWithReconnect, pollUntil } from "./wait.ts";
+import { CliError, OutdatedControl } from "./errors.ts";
+import { call } from "./http.ts";
+import { claudeEntryText, claudeText } from "./conversation-text.ts";
 import { createServer as createTcpServer } from "node:net";
 import { deadPort, listening } from "../test-support/kit.ts";
 import { allCommands } from "./commands/index.ts";
@@ -118,10 +123,105 @@ test("preview --wait on a terminal says the preview it published before its firs
   const published: Preview = { pylon: "pylon-th-1", service: "port-3000", httpsPort: 10200, ready: false, failed: null, url: "https://rj-firebat.tail.ts.net:10200/" } as Preview;
   let answer!: (detail: unknown) => void;
   const api: Api = async (method) => method === "POST" ? published : new Promise((resolve) => { answer = resolve; });
-  const waiting = commands.preview!.run(api, ["th-1", "3000"], { wait: true }, null as never, { connect: null as never, versions: null as never, io: { ...process, stderr } });
+  const waiting = commands.preview!.run(api, ["th-1", "3000"], { wait: true }, null as never, { connect: null as never, versions: null as never, anyVersion: [], io: { ...process, stderr } });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(typeof answer, "function", "the first poll is out");
   assert.deepEqual(written, [`${published.url} is published, and not served yet\n`], "said while the first poll is out");
   answer({ ports: [{ port: 3000, service: "port-3000", preview: { ...published, ready: true } }] });
   assert.equal((await waiting as Result).text, published.url);
+});
+
+test("followWithReconnect backs off, resets on activity, stops on request, and rethrows fatal errors", async () => {
+  const stop = new AbortController();
+  const delays: number[] = [];
+  let calls = 0;
+  await followWithReconnect({
+    signal: stop.signal,
+    delayMs: (attempt) => (attempt + 1) * 100,
+    sleep: async (ms) => { delays.push(ms); },
+    onError(err) {
+      if (err instanceof CliError && err.kind === "conflict") return "stop";
+      if (err instanceof OutdatedControl) throw err;
+    },
+  }, async (reset) => {
+    calls++;
+    if (calls === 1) throw new CliError("unreachable", "dropped");
+    if (calls === 2) {
+      reset();
+      throw new CliError("unreachable", "dropped again");
+    }
+    throw new CliError("conflict", "gone");
+  });
+  assert.equal(calls, 3);
+  assert.deepEqual(delays, [100, 100], "reset() brought backoff back to attempt 0");
+
+  await assert.rejects(
+    followWithReconnect({
+      signal: new AbortController().signal,
+      sleep: async () => {},
+      onError(err) { throw err; },
+    }, async () => { throw new OutdatedControl("failed", "too old"); }),
+    OutdatedControl,
+  );
+});
+
+test("conversation-text names non-Claude workers from their harness definition and keeps Claude Code byte-identical", () => {
+  const prompt = { kind: "prompt", at: 1, from: "other", text: "Check tests" } as const;
+  assert.equal(claudeEntryText(prompt, new Set()), "> [Claude Code] Check tests");
+  assert.equal(claudeEntryText(prompt, new Set(), undefined, "Codex"), "> [Codex] Check tests");
+  const codexTranscript = claudeText({
+    kind: "worker", harness: "codex", session: "s-1", entries: [prompt], dropped: 0, working: true, usageLimit: null, readAt: 1,
+  });
+  assert.equal(codexTranscript, "> [Codex] Check tests\n\n(Codex is working)");
+  const emptyCodex = claudeText({
+    kind: "worker", harness: "codex", session: null, entries: [], dropped: 0, working: false, usageLimit: null, readAt: null,
+  });
+  assert.equal(emptyCodex, "Codex's transcript has not been read yet. It is read while the pylon runs.");
+});
+
+test("formatError attaches troubleshooting hints outside the socket layer", () => {
+  const err = new CliError("unreachable", "the control plane at host:7470 sent nothing for 1s after POST /v1/threads went out, so the request may have gone through", null, null, false, false, null, ["post-write", "control-busy"]);
+  assert.doesNotMatch(err.message, /NEXUS_TIMEOUT|nexus show/);
+  assert.equal(
+    formatError(err),
+    "the control plane at host:7470 sent nothing for 1s after POST /v1/threads went out, so the request may have gone through. Check with nexus show <thread>, or nexus threads for a start, before you try again. It took the connection, so it is busy or stuck rather than unreachable. --timeout SECONDS or NEXUS_TIMEOUT waits longer",
+  );
+});
+
+test("troubleshooting hints survive eachThread, pollUntil and project add partial-failure wrappers", async () => {
+  const busyPost = new CliError(
+    "unreachable",
+    "the control plane at 127.0.0.1:7470 sent nothing for 1s after POST /v1/threads/th-aaaaaaaaaaaa/archive went out, so the request may have gone through",
+    null, null, false, false, null, ["post-write", "control-busy"],
+  );
+  const expectedBusyPost = formatError(busyPost);
+
+  const archiveApi: Api = async (_method, path) => {
+    if (path.includes("th-aaaaaaaaaaaa")) throw busyPost;
+    return { id: "th-bbbbbbbbbbbb", status: "archived" };
+  };
+  const multi = await commands.archive!.run(archiveApi, ["th-aaaaaaaaaaaa", "th-bbbbbbbbbbbb"], {}, null as never, {
+    connect: null as never, versions: null as never, anyVersion: [], io: process,
+  }) as Result;
+  assert.equal(multi.exit, "unreachable");
+  assert.equal(multi.text, `th-aaaaaaaaaaaa: ${expectedBusyPost}\nArchived th-bbbbbbbbbbbb.`);
+  assert.deepEqual((multi.json as { error?: string }[])[0]!.error, expectedBusyPost);
+
+  const busyGet = new CliError("unreachable", "the control plane at 127.0.0.1:7470 sent nothing for 1s", null, null, false, false, null, ["control-busy"]);
+  await assert.rejects(
+    pollUntil({ deadlineMs: 0, everyMs: 0, timedOut: () => new CliError("failed", "timed out") }, async () => { throw busyGet; }),
+    (err: CliError) => err instanceof CliError && err.message === `timed out\nThe last poll failed: ${formatError(busyGet)}`,
+  );
+
+  const projectAddApi: Api = async (method) => {
+    if (method === "POST") return { id: "acme", defaultNode: "n1", repoUrl: null, standingRules: null };
+    throw busyPost;
+  };
+  await assert.rejects(
+    commands["project add"]!.run(projectAddApi, ["acme"], { scratch: true, "auto-review": "review" }, null as never, {
+      connect: null as never, versions: null as never, anyVersion: [], io: process,
+    }),
+    (err: CliError) => err instanceof CliError
+      && err.message === `Added project acme, but its auto review was not set: ${expectedBusyPost}. Set it with nexus project edit acme --auto-review`,
+  );
 });

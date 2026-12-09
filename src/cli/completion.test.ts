@@ -29,6 +29,14 @@ test("each shell's script names every command, subcommand and flag the registry 
     ].filter((word) => !named(script, word)).map((word) => `${name}: ${word}`));
     assert.deepEqual(missing, [], shell);
     for (const flag of ["--json", "--url", "--socks", "--help"]) assert.ok(named(script, flag), `${shell}: ${flag}`);
+    if (shell === "zsh") {
+      assert.match(script, /"archive"\).*arg=threads ;;/);
+      assert.ok(script.includes("elif (( n == 0 )) || [[ $arg == threads ]]; then"), "zsh completes thread: each for any arg count");
+    }
+    if (shell === "fish") {
+      assert.match(script, /case "archive"\n\s+printf '%s\\n' '[^']*' '[^']*' 'threads'/);
+      assert.ok(script.includes('else if test $n -eq 0 -o "$spec[3]" = threads'), "fish completes thread: each for any arg count");
+    }
   }
   assert.equal((await s.nexus(["completion", "powershell"])).stderr, "nexus: completion takes zsh, bash, fish, got powershell. Run nexus completion --help for usage\n");
 });
@@ -57,7 +65,11 @@ test("bash completes commands, subcommands, flags, and the threads and projects 
   assert.deepEqual((await complete("nexus --json threads --needs")).words, ["--needs-me"]);
   assert.deepEqual((await complete("nexus show ")).words, ["@last", id]);
   assert.deepEqual((await complete("nexus send --steer ")).words, ["@last", id]);
-  assert.deepEqual((await complete("nexus archive ")).words, ["@last", id], "a command that takes several threads completes them too");
+  assert.deepEqual((await complete("nexus archive ")).words, ["@last", id], "a command that takes several threads completes them at 0 args");
+  assert.deepEqual((await complete(`nexus archive ${id} `)).words, ["@last", id], "and at 1 arg");
+  assert.deepEqual((await complete(`nexus archive ${id} ${id} `)).words, ["@last", id], "and at 2 args");
+  assert.deepEqual((await complete(`nexus seen --unread ${id} `)).words, ["@last", id], "and after a flag and a thread");
+  assert.deepEqual((await complete(`nexus delete ${id} `)).words, ["@last", id], "delete completes every thread position too");
   assert.deepEqual((await complete(`nexus show ${id} `)).words, [], "only the first argument is a thread");
   assert.deepEqual((await complete("nexus project edit ")).words, [project.id]);
   assert.deepEqual((await complete("nexus threads --project ")).words, [project.id]);

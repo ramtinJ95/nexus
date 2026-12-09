@@ -22,7 +22,7 @@ export const components: Record<string, Component> = {
     caption: "On your Mac",
     summary:
       "The `nexus` command. It sends JSON requests to the control plane, follows its event streams, and opens terminals through it. It never talks to a probe or a pylon. The Claude Code mod and the pi extension run this CLI and read its JSON, so the CLI is the contract they share.",
-    paths: ["src/cli/main.ts", "src/cli/transport.ts", "src/cli/commands"],
+    paths: ["src/cli/main.ts", "src/cli/dial.ts", "src/cli/http.ts", "src/cli/commands"],
     inMultiplayer:
       "Adds `nexus people`, `nexus own`, `nexus host`, `nexus secret`, and `threads --everyone`, and uses `nexus login` for each person's own pylon credentials."
   },
@@ -301,7 +301,7 @@ export const edges: Edge[] = [
     to: "api",
     label: "requests · streams",
     transport: "HTTP, server-sent events and WebSocket",
-    code: { path: "src/cli/transport.ts", symbol: "call" }
+    code: { path: "src/cli/http.ts", symbol: "call" }
   },
   {
     from: "browser",

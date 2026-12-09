@@ -1,6 +1,6 @@
 # The Mac nexus CLI
 
-`nexus` runs on a Mac and drives the control plane's API: add projects, list threads, start one, message it, watch it, and archive or delete it. People use it at a shell. The Claude Code mod and the pi extension shell out to it, so this page is their contract. The entry is [`src/cli/nexus.ts`](../src/cli/nexus.ts), the commands are in [`src/cli/commands/`](../src/cli/commands/), and the transport is [`src/cli/transport.ts`](../src/cli/transport.ts). `nexus --version` prints the version this page describes, and [the changelog](changelog.md) says what each version changed and what an older control plane does.
+`nexus` runs on a Mac and drives the control plane's API: add projects, list threads, start one, message it, watch it, and archive or delete it. People use it at a shell. The Claude Code mod and the pi extension shell out to it, so this page is their contract. The entry is [`src/cli/nexus.ts`](../src/cli/nexus.ts), the commands are in [`src/cli/commands/`](../src/cli/commands/), and the transport is [`src/cli/dial.ts`](../src/cli/dial.ts) and [`src/cli/http.ts`](../src/cli/http.ts). `nexus --version` prints the version this page describes, and [the changelog](changelog.md) says what each version changed and what an older control plane does.
 
 This is a different program from the `nexus` inside a pylon ([`images/pylon/nexus`](../images/pylon/nexus)), which talks to its own node's probe.
 

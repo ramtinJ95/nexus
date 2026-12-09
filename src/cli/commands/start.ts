@@ -5,8 +5,9 @@
 import { threadRoutes as routes } from "../../contract/threads.ts";
 import { startRules } from "../../contract/threads-parse.ts";
 import { projectOf } from "../refs.ts";
-import { UsageError } from "../transport.ts";
-import { request, type Command } from "../kit.ts";
+import { UsageError } from "../errors.ts";
+import { request } from "../client.ts";
+import type { Command } from "../command.ts";
 import { briefOf, briefOptions } from "../brief.ts";
 import { thenWatch, watchOf, watchOptions } from "./watch.ts";
 

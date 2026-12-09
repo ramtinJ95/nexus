@@ -7,8 +7,10 @@ import type { Readable, Writable } from "node:stream";
 import type { WebSocket } from "ws";
 import { attachPath, encodeMessage, terminalSize, type ServerMessage, type TerminalSize } from "../contract/attach.ts";
 import { parseServerMessage, termOf } from "../contract/attach-parse.ts";
-import { CliError } from "./transport.ts";
-import { reconnectMs, type Io } from "./kit.ts";
+import { CliError } from "./errors.ts";
+import { formatError } from "./format.ts";
+import { reconnectMs } from "./wait.ts";
+import type { Io } from "./command.ts";
 
 export interface Tty {
   readonly input: Readable & { readonly isTTY?: boolean; setRawMode(raw: boolean): unknown; unref?(): unknown };
@@ -105,7 +107,7 @@ export async function attachTerminal(connect: (path: string) => Promise<WebSocke
       ws = await connect(attachPath(thread, { size: size(), term: termOf(tty.term) }));
     } catch (err) {
       // A first refusal is the person's to see at once. A later one is the control plane coming back up.
-      if (tries > 0 && err instanceof CliError && err.kind === "unreachable") return { kind: "lost", why: err.message };
+      if (tries > 0 && err instanceof CliError && err.kind === "unreachable") return { kind: "lost", why: formatError(err) };
       throw err;
     }
     const at: Link = { ws, attached: false };
@@ -121,7 +123,7 @@ export async function attachTerminal(connect: (path: string) => Promise<WebSocke
     try {
       return await new Promise<LinkEnd>((resolve, reject) => {
         ws.on("error", (err) => { cause ??= err; });
-        ws.on("close", () => resolve(final ?? { kind: "lost", why: `the connection to the control plane dropped${cause === null ? "" : `: ${cause.message}`}` }));
+        ws.on("close", () => resolve(final ?? { kind: "lost", why: `the connection to the control plane dropped${cause === null ? "" : `: ${cause instanceof CliError ? formatError(cause) : cause.message}`}` }));
         ws.on("message", (data, binary) => {
           if (binary) {
             if (!output.write(data as Buffer)) unwritten();
