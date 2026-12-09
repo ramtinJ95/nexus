@@ -23,7 +23,7 @@ export interface PortLinks {
 
 /** Tracks prompted Claude launches kicked off by `spawn.initialSession` so the follow-up `open-session` command joins them. */
 export interface InitialLaunches {
-  /** Starts the prompted launch under the Claude session lock without blocking `spawn`. */
+  /** Starts the prompted launch under the worker session lock without blocking `spawn`. */
   start(pylonId: PylonId, session: InitialSession): void;
   /** Claims the in-flight initial launch for `(pylonId, resume)`, if one is running. */
   claim(pylonId: PylonId, resume: string): Promise<Extract<CommandResult, { kind: "open-session" }>> | undefined;
@@ -70,7 +70,7 @@ export interface ProbeDeps {
   serve: TailscaleServe;
   ports: PortLinks;
   initialLaunches?: InitialLaunches;
-  /** Per-probe Claude session lock table, shared by job wakes, initial launches and pylon commands. */
+  /** Per-probe worker session lock table, shared by job wakes, initial launches and pylon commands. */
   sessionLocks: ClaudeSessionLocks;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
   fetchPeer(from: NodeName, artifact: PortableArtifactId, sha256: string, signal: AbortSignal): Promise<ArtifactCopy>;
@@ -214,7 +214,7 @@ type CommandKind = PylonCommand["kind"];
 
 export interface CommandPolicy<K extends CommandKind> {
   /**
-   * What it waits for. A function names the Claude session it waits on, if any, so the sends, launches and interrupts
+   * What it waits for. A function names the worker session it waits on, if any, so the sends, launches and interrupts
    * of one session run one at a time.
    */
   lock: ((command: Extract<PylonCommand, { kind: K }>) => string | undefined) | null;
@@ -237,9 +237,8 @@ export const commandPolicies: { readonly [K in CommandKind]: CommandPolicy<K> } 
   "unlink-port": { lock: null, remembered: false, publishes: true },
 };
 
-/** The probe's record of its sends to Claude sessions, by request ID. */
+/** The probe's record of its sends to worker sessions, by request ID. */
 export interface ClaudeSends {
-  /** The send under `requestId`, while the probe holds it. */
   held(pylonId: PylonId, requestId: string): Promise<WorkerSend> | undefined;
 }
 

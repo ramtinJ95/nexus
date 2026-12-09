@@ -267,7 +267,6 @@ async function remove(guest: Guest, terminal: string): Promise<void> {
   await core(guest, "terminal.rm", { terminal });
 }
 
-/** Whether `path` exists in the guest. */
 async function exists(guest: Guest, path: string): Promise<boolean> {
   const argv = ["sh", "-c", 'test -e "$1"', "exists", path];
   const { exitCode, output } = await quickExec(guest, argv, callTimeoutMs);
