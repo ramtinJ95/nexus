@@ -35,6 +35,8 @@ import type { BrokenCause, ProbeEvent } from "../../protocol/observations.ts";
 import { connectProbe } from "../../protocol/client.ts";
 import { startProbe } from "../../probe/server.ts";
 import { nodeSecrets } from "../../probe/config.ts";
+import { probePauseSessions, runJob, type ProbeDeps } from "../../probe/run.ts";
+import { createClaudeSessionLocks } from "../../probe/guest/session-wake.ts";
 import { coreOk } from "../fake-guest.ts";
 import { coreCall, noCoreExit } from "../../probe/guest/core.ts";
 import { checkoutDir } from "../../../images/pylon/nexus-contract.ts";
@@ -779,7 +781,7 @@ test("a pause records the sessions while the guest runs, before it stops the VM,
     }
     return assert.fail(`unexpected ${action.action}`);
   });
-  await backend.ensurePaused("pylon-rec" as PylonId, "ckpt-rec-1", signal());
+  await backend.ensurePaused("pylon-rec" as PylonId, "ckpt-rec-1", signal(), false, probePauseSessions);
   assert.deepEqual(controller.actions.map((a) => a.action), ["direct-exec", "stop"]);
   const listing = ["sh", "-c", coreCall, "core", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "terminal.list", params: {} })];
   assert.deepEqual((controller.actions[0]!.argv as string[]).slice(0, listing.length), listing, "the pause lists Core's terminals via direct-exec");
@@ -802,7 +804,7 @@ test("a pause keeps what it recorded beside the checkpoint, which the stopped py
     return assert.fail(`unexpected ${action.action}`);
   });
   assert.equal(field((await backend.list())[0], "sessions"), undefined, "a running pylon's sessions come from its guest");
-  await backend.ensurePaused("pylon-kept" as PylonId, "ckpt-kept-1", signal());
+  await backend.ensurePaused("pylon-kept" as PylonId, "ckpt-kept-1", signal(), false, probePauseSessions);
   const recorded = [{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "sh" }];
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-kept-1", sessions: recorded });
   assert.deepEqual((await backend.list()).map((p) => [p.vm, p.checkpoint, field(p, "sessions")]), [["stopped", "ckpt-kept-1", recorded]]);
@@ -851,13 +853,21 @@ test("a spawn of a running pylon applies the preview URLs, and finishes a relaun
     return assert.fail(`unexpected ${action.action}`);
   });
   const previews = { previews: [{ service: "web", httpsPort: 10100 }], overlay: [] };
-  await backend.ensureRunning(bootOf("pylon-wake"), previews, signal());
+  const deps: ProbeDeps = {
+    node: "n" as NodeName, backend, secrets: { value: () => undefined, names: () => [] },
+    serve: { converge: async () => undefined, withdraw: async () => undefined },
+    ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
+    sessionLocks: createClaudeSessionLocks(),
+    fetchPeer: () => assert.fail("unused"),
+    hold: () => assert.fail("unused"),
+  };
+  await runJob({ kind: "spawn", pylonId: "pylon-wake" as PylonId, boot: bootOf("pylon-wake"), live: previews, liveHash: "h" as never }, deps, signal());
   assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "direct-exec"]);
   assert.deepEqual(actions[1]!.urls, { web: "https://node.example.ts.net:10100" });
   assert.match(String((actions[2]!.argv as string[]).join(" ")), /\.nexus\/sessions\.json/);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-wake-1" }, "the relaunch drops the paused list too");
 
-  await backend.ensureRunning(bootOf("pylon-wake"), previews, signal());
+  await runJob({ kind: "spawn", pylonId: "pylon-wake" as PylonId, boot: bootOf("pylon-wake"), live: previews, liveHash: "h" as never }, deps, signal());
   assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "direct-exec", "write-files", "public-urls"], "the relaunch ran once");
 });
 
@@ -882,11 +892,19 @@ test("a spawn for reading leaves the relaunch a wake left pending, with the paus
     if (action.action === "direct-exec") return { exitCode: 3, output: "", truncated: false };
     return assert.fail(`unexpected ${action.action}`);
   });
-  await backend.ensureRunning(bootOf("pylon-read"), live, signal(), false);
+  const deps: ProbeDeps = {
+    node: "n" as NodeName, backend, secrets: { value: () => undefined, names: () => [] },
+    serve: { converge: async () => undefined, withdraw: async () => undefined },
+    ports: { link: () => assert.fail("unused"), unlink: () => assert.fail("unused") },
+    sessionLocks: createClaudeSessionLocks(),
+    fetchPeer: () => assert.fail("unused"),
+    hold: () => assert.fail("unused"),
+  };
+  await runJob({ kind: "spawn", pylonId: "pylon-read" as PylonId, boot: bootOf("pylon-read"), live, liveHash: "h" as never, relaunch: false }, deps, signal());
   assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-read-1", relaunch: true, sessions: paused });
 
-  await backend.ensureRunning(bootOf("pylon-read"), live, signal());
+  await runJob({ kind: "spawn", pylonId: "pylon-read" as PylonId, boot: bootOf("pylon-read"), live, liveHash: "h" as never }, deps, signal());
   assert.deepEqual(actions.map((a) => a.action), ["write-files", "public-urls", "write-files", "public-urls", "direct-exec"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-read-1" });
 });
@@ -904,8 +922,8 @@ test("a pause of a pylon whose sessions never came back records nothing, also wh
     controller.state.current = "stopped";
     return { name: "pylon-unread", state: "stopped" };
   });
-  await assert.rejects(backend.ensurePaused("pylon-unread" as PylonId, "ckpt-unread-2", signal()), { code: "checkpoint-failed" });
-  await backend.ensurePaused("pylon-unread" as PylonId, "ckpt-unread-2", signal());
+  await assert.rejects(backend.ensurePaused("pylon-unread" as PylonId, "ckpt-unread-2", signal(), false, probePauseSessions), { code: "checkpoint-failed" });
+  await backend.ensurePaused("pylon-unread" as PylonId, "ckpt-unread-2", signal(), false, probePauseSessions);
   assert.deepEqual(controller.actions.map((a) => a.action), ["stop", "stop"]);
   assert.equal(await readFile(join(dir, "controller.log"), "utf8"), "");
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-unread-2", sessions: paused });
@@ -924,7 +942,7 @@ test("sessions a probe of contract 1 kept beside the checkpoint under herdrPane 
     controller.state.current = "stopped";
     return { name: "pylon-renamed", state: "stopped" };
   });
-  await backend.ensurePaused("pylon-renamed" as PylonId, "ckpt-renamed-2", signal());
+  await backend.ensurePaused("pylon-renamed" as PylonId, "ckpt-renamed-2", signal(), false, probePauseSessions);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-renamed-2", sessions: paused });
   assert.deepEqual((await backend.list()).map((p) => [p.vm, field(p, "sessions")]), [["stopped", paused]]);
 });
@@ -1349,9 +1367,9 @@ test("a retry bounds session recording on a stuck guest, converges, and launches
     controller.state.current = "stopped";
     return { name: id, state: "stopped" };
   });
-  await backend.ensurePaused(id, "ckpt-retry-1", signal(), true);
+  await backend.ensurePaused(id, "ckpt-retry-1", signal(), true, probePauseSessions);
   assert.equal(readsBounded, 1, "the stuck session read ended on its own short deadline, not the normal command deadline");
-  await backend.ensurePaused(id, "ckpt-retry-1", signal(), true);
+  await backend.ensurePaused(id, "ckpt-retry-1", signal(), true, probePauseSessions);
   assert.deepEqual(controller.actions.map((a) => a.action), ["direct-exec", "stop"]);
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-retry-1", sessions: saved });
   assert.match(await readFile(join(dir, "controller.log"), "utf8"), /sessions: recording failed, so the wake relaunches what the last record holds/);
@@ -1591,7 +1609,7 @@ test("a retry records the sessions of a guest whose controller answers everythin
   const dir = await leftInstance(instances, id, "running");
   await writeFile(join(dir, "nexus-checkpoint.json"), JSON.stringify({ checkpoint: "ckpt-slowinspect-1", sessions: [] }));
   const controller = await stuckController(t, dir, id, "error", "hang", { list: oneShell("new shell"), other: finished(3) });
-  await backend.ensurePaused(id, "ckpt-slowinspect-2", AbortSignal.timeout(60_000), true);
+  await backend.ensurePaused(id, "ckpt-slowinspect-2", AbortSignal.timeout(60_000), true, probePauseSessions);
   await controller.exited;
   const recorded = [{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "new shell" }];
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-slowinspect-2", sessions: recorded });
@@ -1697,7 +1715,7 @@ test("retry records a responsive guest's sessions opened since its last pause", 
     }
     return assert.fail(`unexpected ${action.action}`);
   });
-  await backend.ensurePaused(id, "ckpt-retryrec-2", signal(), true);
+  await backend.ensurePaused(id, "ckpt-retryrec-2", signal(), true, probePauseSessions);
   const recorded = [{ id: "t1", terminal: "t1", harness: "shell", harnessSessionId: null, title: "new shell" }];
   assert.deepEqual(JSON.parse(await readFile(join(dir, "nexus-checkpoint.json"), "utf8")), { checkpoint: "ckpt-retryrec-2", sessions: recorded });
   assert.deepEqual((await backend.list()).map((p) => [p.vm, field(p, "sessions")]), [["stopped", recorded]]);

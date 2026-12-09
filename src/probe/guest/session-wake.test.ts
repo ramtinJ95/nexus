@@ -4,12 +4,13 @@ import { seedClaudeState } from "./launchers.ts";
 import { coreError, coreNotRunning, fakeCore, fakeGuest, sessionsFileReply, type ExecReply, type FakeCore } from "../../backends/fake-guest.ts";
 import type { PylonId } from "../../foundation/ids.ts";
 import type { PausedSession } from "../../protocol/observations.ts";
-import { claudeSessionLock, finishRelaunch, pauseSessions, recordBeforePause, relaunchAfterWake, type RelaunchMark } from "./session-wake.ts";
+import { createClaudeSessionLocks, finishRelaunch, pauseSessions, recordBeforePause, relaunchAfterWake, type RelaunchMark } from "./session-wake.ts";
 import { openSession, sendToClaude, sessionFacts, type SessionRecord } from "./sessions.ts";
 import { ensureCore } from "../../guest-contract.ts";
 import { claudeProjects, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
 
 const pylonId = "pyl-session-wake" as PylonId;
+const sessionLock = createClaudeSessionLocks()(pylonId);
 
 function logged() {
   const lines: string[] = [];
@@ -41,7 +42,7 @@ test("a wake logs each session's outcome, and one that does not come back fails 
   const core = keptShell("sh", "/home/user", { answer: (method, params) => method === "terminal.run" && params.cwd === "/gone" ? coreError("invalid_params", "no such directory /gone") : undefined });
   const guest = withRecords([shell, broken], core);
   const { lines, log } = logged();
-  const outcomes = await relaunchAfterWake(pylonId, guest, log);
+  const outcomes = await relaunchAfterWake(pylonId, guest, log, sessionLock);
   assert.deepEqual(outcomes.map((o) => o.result), ["present", "failed"]);
   assert.deepEqual(lines, [
     'sessions: "sh" (shell) was already running in t1',
@@ -60,10 +61,10 @@ test("a wake whose Herdr Core does not start still succeeds, and its pylon lists
   });
   const { lines, log } = logged();
   const why = "Herdr Core did not start within 5 seconds: tini: not found";
-  assert.deepEqual(await relaunchAfterWake(pylonId, guest, log), [{ record: shell, result: "failed", terminal: null, message: why }]);
+  assert.deepEqual(await relaunchAfterWake(pylonId, guest, log, sessionLock), [{ record: shell, result: "failed", terminal: null, message: why }]);
   assert.deepEqual(lines, [`sessions: "sh" (shell) did not come back: ${why}`]);
   assert.deepEqual(await sessionFacts(guest), [{ id: "t1", state: "failed", terminal: null, harness: "shell", harnessSessionId: null, status: "unknown", title: "sh", message: why }]);
-  assert.deepEqual(await relaunchAfterWake(pylonId, guest, log), [{ record: shell, result: "failed", terminal: null, message: why }], "the next wake tries it again");
+  assert.deepEqual(await relaunchAfterWake(pylonId, guest, log, sessionLock), [{ record: shell, result: "failed", terminal: null, message: why }], "the next wake tries it again");
 });
 
 test("a wake whose sessions file cannot be read logs it and leaves the file as it was", async () => {
@@ -72,7 +73,7 @@ test("a wake whose sessions file cannot be read logs it and leaves the file as i
     return { exitCode: 1, output: "cat: Input/output error" };
   });
   const { lines, log } = logged();
-  assert.deepEqual(await relaunchAfterWake(pylonId, guest, log), []);
+  assert.deepEqual(await relaunchAfterWake(pylonId, guest, log, sessionLock), []);
   assert.deepEqual(lines, [`sessions: the relaunch failed, and the sessions file keeps every session for the next wake: reading ${sessionsFile} failed with exit 1: cat: Input/output error`]);
   assert.deepEqual(guest.written, []);
 });
@@ -127,13 +128,13 @@ test("a pause that cannot record its sessions keeps the last record, and one tha
 test("a spawn relaunches and clears the mark only when a relaunch is pending and the spawn asks for one", async () => {
   for (const [pending, relaunch] of [[false, true], [true, false], [false, false]] as const) {
     const { state, mark } = markOf(pending, null);
-    await finishRelaunch(pylonId, fakeGuest(() => assert.fail("nothing is relaunched")), logged().log, mark, relaunch);
+    await finishRelaunch(pylonId, fakeGuest(() => assert.fail("nothing is relaunched")), logged().log, mark, relaunch, sessionLock);
     assert.deepEqual(state, { pending, cleared: 0 }, `pending ${pending}, relaunch ${relaunch}`);
   }
   const guest = withRecords([shell], keptShell("sh", "/home/user"));
   const { lines, log } = logged();
   const { state, mark } = markOf(true, null);
-  await finishRelaunch(pylonId, guest, log, mark, true);
+  await finishRelaunch(pylonId, guest, log, mark, true, sessionLock);
   assert.deepEqual(lines, ['sessions: "sh" (shell) was already running in t1']);
   assert.deepEqual(state, { pending: false, cleared: 1 });
 });
@@ -184,8 +185,8 @@ async function wakeWithMessage(p: ReturnType<typeof pylon>, text: string) {
   await recordBeforePause(p.guest, quiet);
   p.pause();
   const [outcomes, sent] = await Promise.all([
-    relaunchAfterWake(pylonId, p.guest, quiet),
-    claudeSessionLock(pylonId)([worker], () => sendToClaude(p.guest, { session: worker, text })),
+    relaunchAfterWake(pylonId, p.guest, quiet, sessionLock),
+    sessionLock([worker], () => sendToClaude(p.guest, { session: worker, text })),
   ]);
   return { outcomes, sent };
 }
@@ -210,7 +211,7 @@ test("a wake whose core kept nothing logs why it resumed the worker in a new ter
   await recordBeforePause(p.guest, quiet);
   p.pause();
   const { lines, log } = logged();
-  await relaunchAfterWake(pylonId, p.guest, log);
+  await relaunchAfterWake(pylonId, p.guest, log, sessionLock);
   const [running] = p.running(worker);
   assert.deepEqual(lines, [`sessions: relaunched "Fix the login page" (claude-code) in ${running}, not in place at ${first}, because ${first} is gone`]);
 });
@@ -224,7 +225,7 @@ test("a pylon whose earlier wakes left the worker in several terminals comes bac
   await recordBeforePause(p.guest, quiet);
   p.pause();
   const { lines, log } = logged();
-  await relaunchAfterWake(pylonId, p.guest, log);
+  await relaunchAfterWake(pylonId, p.guest, log, sessionLock);
   const [running] = p.running(worker);
   assert.equal(p.running(worker).length, 1);
   assert.deepEqual(p.titles(), ["Fix the login page"], "the other records are dropped");

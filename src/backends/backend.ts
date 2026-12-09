@@ -24,18 +24,43 @@ import type { ImportOptions } from "../image/artifacts.ts";
 import type { HostBridge } from "../host-bridge.ts";
 export type { SecretSource } from "../node-base/secrets-env.ts";
 
+/** Appends one line to the pylon's log: the controller log of a pylon VM, the container log under Docker. */
+export type PylonLog = (line: string) => Promise<void>;
+
+/**
+ * Where a backend keeps whether a disk's sessions are still to be relaunched, and what its last pause recorded. Each
+ * backend sets the mark itself, when its storage needs it: before a boot from an existing disk at the latest.
+ */
+export interface RelaunchMark {
+  pending(): Promise<boolean>;
+  clear(): Promise<void>;
+  lastRecorded(): Promise<readonly PausedSession[] | null>;
+}
+
+/**
+ * Probe-owned session hooks passed to ensurePaused so the backend only stops and checkpoints the VM while the probe
+ * records live sessions or recovers them from an already-stopped disk.
+ */
+export interface PauseSessions {
+  record(guest: Guest, log: PylonLog, mark: RelaunchMark): Promise<readonly PausedSession[] | null>;
+  fromStoppedFile?(content: string): readonly PausedSession[];
+}
+
 export interface VmBackend {
+  /** Boot from `boot.source` unless already running, then apply `live`. Converges from any partial state. */
+  ensureRunning(boot: BootInputs, live: LiveSpec, signal: AbortSignal): Promise<void>;
   /**
-   * Boot from `boot.source` unless already running, then apply `live`. Converges from any partial state. `relaunch`
-   * false (true when omitted) leaves the sessions of a boot from an existing disk for the next spawn to bring back.
+   * Stop services, close terminals, checkpoint the disk, stop the VM. Already stopped: no-op.
+   * When `sessions` is given, records the running guest's sessions before stopping; retry bounds that read to 3 seconds
+   * so an unresponsive guest cannot prevent stopping its controller. A disk with a failed setup is never checkpointed:
+   * a VM with no checkpoint is removed, and one with a checkpoint is refused.
    */
-  ensureRunning(boot: BootInputs, live: LiveSpec, signal: AbortSignal, relaunch?: boolean): Promise<void>;
+  ensurePaused(pylonId: PylonId, checkpoint: CheckpointId, signal: AbortSignal, retry?: boolean, sessions?: PauseSessions): Promise<void>;
   /**
-   * Record sessions, stop services, close terminals, checkpoint the disk, stop the VM. Already stopped: no-op.
-   * Retry bounds guest session collection to 3 seconds so an unresponsive guest cannot prevent stopping its controller. A disk
-   * with a failed setup is never checkpointed: a VM with no checkpoint is removed, and one with a checkpoint is refused.
+   * The backend's durable relaunch mark and pylon log, so the probe's job runner can relaunch sessions after
+   * ensureRunning. Optional for backends and test doubles that do not persist sessions across wakes.
    */
-  ensurePaused(pylonId: PylonId, checkpoint: CheckpointId, signal: AbortSignal, retry?: boolean): Promise<void>;
+  sessionWake?(pylonId: PylonId): { log: PylonLog; mark: RelaunchMark };
   /** Remove the VM, its disk and its logs. Already absent: no-op. */
   ensureDeleted(pylonId: PylonId, signal: AbortSignal): Promise<void>;
   /** Boot the image, clone, preSetup, `.nexus/setup` as user, stop, publish. A setup failure publishes nothing. Published already: no-op. */

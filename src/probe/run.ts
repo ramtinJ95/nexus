@@ -6,10 +6,10 @@ import { isHarness, withBuiltIns, type HarnessId } from "../protocol/harnesses.t
 import type { ArtifactCopy } from "../protocol/artifacts.ts";
 import { type PreviewAssignment } from "../protocol/spawn.ts";
 import type { ServiceName } from "../services-file.ts";
-import { closeSession, dropFailedSession, interruptClaude, LaunchStalled, openSession, sendToClaude } from "./guest/sessions.ts";
+import { closeSession, dropFailedSession, interruptClaude, LaunchStalled, openSession, pausedSessionsIn, sendToClaude } from "./guest/sessions.ts";
 import { acpDriver } from "./guest/acp-driver.ts";
-import { claudeSessionLock } from "./guest/session-wake.ts";
-import { type Guest, type SecretSource, type VmBackend } from "../backends/backend.ts";
+import { createClaudeSessionLocks, pauseSessions, relaunchAfterWake, type ClaudeSessionLocks } from "./guest/session-wake.ts";
+import { type Guest, type PauseSessions, type SecretSource, type VmBackend } from "../backends/backend.ts";
 import { refuseShortDisk } from "../disk-space.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 import type { PylonStates } from "./pylon-facts.ts";
@@ -29,14 +29,24 @@ export interface InitialLaunches {
   claim(pylonId: PylonId, resume: string): Promise<Extract<CommandResult, { kind: "open-session" }>> | undefined;
 }
 
-export function createInitialLaunches(backend: Pick<VmBackend, "guest">, publishSnapshot: () => void): InitialLaunches {
+/** Probe-owned session pause hooks passed to VmBackend.ensurePaused. */
+export const probePauseSessions: PauseSessions = {
+  record: pauseSessions,
+  fromStoppedFile: pausedSessionsIn,
+};
+
+export function createInitialLaunches(
+  backend: Pick<VmBackend, "guest">,
+  publishSnapshot: () => void,
+  sessionLocks: ClaudeSessionLocks = createClaudeSessionLocks(),
+): InitialLaunches {
   const inFlight = new Map<string, { claimed: boolean; promise: Promise<Extract<CommandResult, { kind: "open-session" }>> }>();
   return {
     start(pylonId, session) {
       const key = `${pylonId}:${session.resume}`;
       if (inFlight.has(key)) return;
       const entry = { claimed: false, promise: null as unknown as Promise<Extract<CommandResult, { kind: "open-session" }>> };
-      const promise = claudeSessionLock(pylonId)([session.resume], () => openSessionCommand(backend.guest(pylonId), session))
+      const promise = sessionLocks(pylonId)([session.resume], () => openSessionCommand(backend.guest(pylonId), session))
         .finally(() => { if (inFlight.get(key) === entry) inFlight.delete(key); });
       entry.promise = promise;
       inFlight.set(key, entry);
@@ -60,6 +70,8 @@ export interface ProbeDeps {
   serve: TailscaleServe;
   ports: PortLinks;
   initialLaunches?: InitialLaunches;
+  /** Per-probe Claude session lock table, shared by job wakes, initial launches and pylon commands. */
+  sessionLocks?: ClaudeSessionLocks;
   /** GET /v1/artifacts/{id} on the peer probe. The stream is unverified until ArtifactStore.import checks it. */
   fetchPeer(from: NodeName, artifact: PortableArtifactId, sha256: string, signal: AbortSignal): Promise<ArtifactCopy>;
   /** Keeps a drop request in flight from deleting the artifact, and waits for a delete of it already running. */
@@ -87,13 +99,21 @@ export async function runJob(job: Job, deps: ProbeDeps, signal: AbortSignal): Pr
         }
         // A pylon that is up already holds its overlay.
         if (deps.backend.storage !== null && ["absent", "stopped"].includes(await deps.backend.state(job.pylonId))) await refuseShortDisk(deps.backend.storage, job.boot.resources.diskGiB);
-        await deps.backend.ensureRunning(job.boot, job.live, signal, job.relaunch ?? true);
+        await deps.backend.ensureRunning(job.boot, job.live, signal);
+        if (job.relaunch !== false && deps.backend.sessionWake !== undefined) {
+          const { log, mark } = deps.backend.sessionWake(job.pylonId);
+          if (await mark.pending()) {
+            const locks = deps.sessionLocks ?? createClaudeSessionLocks();
+            await relaunchAfterWake(job.pylonId, deps.backend.guest(job.pylonId), log, locks(job.pylonId));
+            await mark.clear();
+          }
+        }
         if (job.initialSession !== undefined && !signal.aborted) deps.initialLaunches?.start(job.pylonId, job.initialSession);
         await deps.serve.converge(job.pylonId, job.live.previews, signal);
         return;
       case "pause":
         // Previews stay published, so a hit on a paused pylon reaches the gateway, which reports it and shows a waking page.
-        await deps.backend.ensurePaused(job.pylonId, job.checkpoint, signal, job.retry);
+        await deps.backend.ensurePaused(job.pylonId, job.checkpoint, signal, job.retry, probePauseSessions);
         return;
       case "delete":
         await deps.serve.converge(job.pylonId, [], signal);

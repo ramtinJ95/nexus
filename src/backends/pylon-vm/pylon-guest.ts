@@ -6,11 +6,10 @@
 import { readFileSync, statSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { z } from "zod";
-import type { Guest, PreviewOrigin } from "../backend.ts";
+import type { Guest, PreviewOrigin, PylonLog } from "../backend.ts";
 import { processStream } from "../process-stream.ts";
 import type { PylonId } from "../../foundation/ids.ts";
 import { logTailBounds } from "../../protocol/observations.ts";
-import type { PylonLog } from "../../probe/guest/session-wake.ts";
 import { type ActionInput, type Reply, statusSchema } from "../../pylon-vm/contracts.ts";
 import { settled } from "../../pylon-vm/services.ts";
 import { stamped } from "../../pylon-vm/controller-log.ts";

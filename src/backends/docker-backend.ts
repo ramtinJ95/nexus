@@ -22,7 +22,7 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { artifactDirectory, fileCodec, type ArtifactDirectory } from "../image/artifacts.ts";
-import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type PreviewOrigin, type VmBackend } from "./backend.ts";
+import { type ArtifactStore, type BackendPylon, type BackendVm, type Guest, type PauseSessions, type PreviewOrigin, type PylonLog, type RelaunchMark, type VmBackend } from "./backend.ts";
 import { JobFailure } from "../protocol/jobs.ts";
 import { hookFailsBoot } from "../guest-contract.ts";
 import { dockerBridgeRunArgs, dockerHostBridge } from "./docker-host-bridge.ts";
@@ -42,8 +42,6 @@ import { pausedSessionsSchema, type PausedSession } from "../protocol/observatio
 import { harnessDefinitionsSchema } from "../protocol/agent-kinds.ts";
 import { publicUrls } from "./public-urls.ts";
 import { diskBytes } from "../node-base/disk-bytes.ts";
-import { finishRelaunch, pauseSessions, type PylonLog, type RelaunchMark } from "../probe/guest/session-wake.ts";
-import { pausedSessionsIn } from "../probe/guest/sessions.ts";
 import { checkoutDir, servicesFile, sessionsFile, workspaceDir } from "../../images/pylon/nexus-contract.ts";
 import { bootHooks, diskSetup, ownerBundleParts, resumeCommands, setupRemoved, templateSetup } from "./pylon-boot.ts";
 
@@ -237,11 +235,11 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
   });
 
   /** The sessions a stopped container's sessions file holds, by way of a host copy. None when it has no file. */
-  async function stoppedSessions(id: string, signal: AbortSignal): Promise<readonly PausedSession[]> {
+  async function stoppedSessions(id: string, signal: AbortSignal, parseFile: (content: string) => readonly PausedSession[]): Promise<readonly PausedSession[]> {
     const dir = await mkdtemp(join(tmpdir(), "nexus-sessions-"));
     try {
       await docker(["cp", `${id}:${sessionsFile}`, dir], { signal });
-      return pausedSessionsIn(await readFile(join(dir, basename(sessionsFile)), "utf8"));
+      return parseFile(await readFile(join(dir, basename(sessionsFile)), "utf8"));
     } catch (err) {
       if (/Could not find the file/.test((err as Error).message)) return [];
       throw err;
@@ -253,11 +251,8 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
   /** A container made now from its image or its template, one booted from a disk it had, or one already running. */
   type Booted = "created" | "disk" | "running";
 
-  /**
-   * With `relaunch` false, a boot from a disk leaves its relaunch mark for a later spawn instead of relaunching its
-   * sessions. `parts` are the owner's bundle's, which a boot writes before its hooks.
-   */
-  async function afterBoot(boot: BootInputs, live: LiveSpec, booted: Booted, relaunch: boolean, parts: readonly OverlayFile[] = []): Promise<void> {
+  /** `parts` are the owner's bundle's, which a boot writes before its hooks. */
+  async function afterBoot(boot: BootInputs, live: LiveSpec, booted: Booted, parts: readonly OverlayFile[] = []): Promise<void> {
     const { pylonId, source } = boot;
     const log = containerLog(pylonId);
     // A checkpoint carries the mark from its pause. A container stopped some other way gets it here.
@@ -289,7 +284,6 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       await dockerExec(pylonId, ["sh", "-c", startResume, resumeScript, ...resumeCommands], { cwd: workspaceDir, timeoutMs: 30_000 });
     }
     await supervise(pylonId, publicUrls(pylonId, live.previews, options.previewHost), booted !== "running");
-    await finishRelaunch(pylonId, guest(pylonId), log, containerMark(pylonId), relaunch);
   }
 
   function guest(pylonId: PylonId): Guest {
@@ -416,14 +410,18 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
     storage: null,
     async processes() { return null; },
 
-    async ensureRunning(boot, live, signal, relaunch = true) {
+    sessionWake(pylonId) {
+      return { log: containerLog(pylonId), mark: containerMark(pylonId) };
+    },
+
+    async ensureRunning(boot, live, signal) {
       const existing = await container(boot.pylonId, signal);
-      if (existing?.State.Status === "running") return afterBoot(boot, live, "running", relaunch);
+      if (existing?.State.Status === "running") return afterBoot(boot, live, "running");
       const where = store === null ? "this Docker backend, which has no artifact store" : `this node's artifact store ${options.artifacts}`;
       // A container that exists holds the newest disk, newer than any checkpoint, so it is started as it is.
       if (existing !== null) {
         await docker(["start", existing.Id], { signal });
-        return afterBoot(boot, live, "disk", relaunch, await ownerBundleParts(boot, store, false, where));
+        return afterBoot(boot, live, "disk", await ownerBundleParts(boot, store, false, where));
       }
       // Before the container exists, so a first boot on a node without the owner's bundle leaves nothing.
       const parts = await ownerBundleParts(boot, store, boot.source.kind !== "resume", where);
@@ -453,19 +451,19 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
         ...(options.hostBridgePort === undefined ? [] : dockerBridgeRunArgs(options.hostBridgePort)),
         from, "sleep", "infinity",
       ], { signal });
-      await afterBoot(boot, live, bootedFrom === null ? "created" : "disk", relaunch, parts);
+      await afterBoot(boot, live, bootedFrom === null ? "created" : "disk", parts);
     },
 
-    async ensurePaused(pylonId, checkpoint, signal) {
+    async ensurePaused(pylonId, checkpoint, signal, _retry, pause?: PauseSessions) {
       const existing = await container(pylonId, signal);
       // No container: only checkpoints remain, or nothing does. Both are already paused.
       if (existing === null) return;
       let sessions: string;
       if (existing.State.Status !== "running") {
         // Such as a pause that died after its stop: the file on the disk is what the wake relaunches.
-        sessions = encoded(await stoppedSessions(existing.Id, signal));
+        sessions = encoded(pause?.fromStoppedFile !== undefined ? await stoppedSessions(existing.Id, signal, pause.fromStoppedFile) : decoded(labelsOf(existing)));
       } else {
-        sessions = encoded(await pauseSessions(guest(pylonId), containerLog(pylonId), containerMark(pylonId)));
+        sessions = encoded(pause !== undefined ? await pause.record(guest(pylonId), containerLog(pylonId), containerMark(pylonId)) : decoded(labelsOf(existing)));
         // On the disk, so the checkpoint carries it to the wake.
         await markRelaunch(pylonId);
       }
