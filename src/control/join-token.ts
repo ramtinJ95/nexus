@@ -8,7 +8,7 @@
  */
 import { lstatSync } from "node:fs";
 import { mintJoinToken } from "./join.ts";
-import { readConfig } from "./main.ts";
+import { readConfig } from "./config.ts";
 import { openRegistry } from "./registry.ts";
 
 async function host(args: string[]) {

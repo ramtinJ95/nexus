@@ -30,7 +30,8 @@ import type { PylonId } from "../../foundation/ids.ts";
 import { scriptedModels, streamedAnswer, streamedWordMs } from "../../control/harness/test-fixture.ts";
 import { callText } from "../../test-support/kit.ts";
 import type { ThreadDetail, ThreadRow } from "../../contract/threads.ts";
-import { defaultPreviewPorts, startControlPlane } from "../../control/main.ts";
+import { defaultPreviewPorts } from "../../control/config.ts";
+import { startControlPlane } from "../../control/main.ts";
 import { apiClient, fetchUntil, openNodeCheck, passLogger, until } from "./on-node-kit.ts";
 import { openRegistry } from "../../control/registry.ts";
 

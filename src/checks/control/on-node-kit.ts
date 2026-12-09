@@ -22,7 +22,8 @@ import { localApiWhois } from "../../node-base/tailscaled.ts";
 import { nodePreviews, readNodeFacts } from "./node-facts.ts";
 import { callText } from "../../test-support/kit.ts";
 import type { ThreadDetail } from "../../contract/threads.ts";
-import { defaultPreviewPorts, startControlPlane, type ControlPlaneConfig } from "../../control/main.ts";
+import { defaultPreviewPorts, type ControlPlaneConfig } from "../../control/config.ts";
+import { startControlPlane } from "../../control/main.ts";
 import { openRegistry } from "../../control/registry.ts";
 import type { PortRange } from "../../control/thread-store.ts";
 

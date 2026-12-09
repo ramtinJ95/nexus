@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PylonId } from "../../foundation/ids.ts";
 import type { JobStatus } from "../../protocol/jobs.ts";
-import { defaultPreviewPorts } from "../../control/main.ts";
+import { defaultPreviewPorts } from "../../control/config.ts";
 import { apiClient, openNodeCheck, passLogger, until } from "./on-node-kit.ts";
 import { openRegistry } from "../../control/registry.ts";
 

@@ -4,7 +4,7 @@ import { access, appendFile, chmod, mkdir, readFile, rename, stat, symlink, writ
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
-import { parseConfig } from "../control/main.ts";
+import { parseConfig } from "../control/config.ts";
 import { harnessModels, nexusAgentOff, openCredentials } from "../control/harness/credentials.ts";
 import { harnessSignedIn, heldNames, provision, rotate, scripted, stores, system, type Answers, type FollowUp, type Host } from "./credentials.ts";
 import { heldSecrets } from "../protocol/observations.ts";

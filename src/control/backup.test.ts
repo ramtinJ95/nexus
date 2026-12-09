@@ -13,7 +13,7 @@ import type { NodeName, ProjectId } from "../foundation/ids.ts";
 import { tempDir } from "../test-support/kit.ts";
 import { backup, check, failedRun, heldElsewhere, kept, nameOf, restore, runBackup, verify } from "./backup.ts";
 import { backedUpAt, backupEveryMs, readBackupStatus } from "./backup-status.ts";
-import { parseConfig } from "./main.ts";
+import { parseConfig } from "./config.ts";
 import { openRegistry } from "./registry.ts";
 
 test("the timer backs up every 6 hours, the period the doctor's backup check and the kept count read, and a run keeps a week of backups", async () => {

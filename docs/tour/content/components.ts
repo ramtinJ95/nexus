@@ -353,7 +353,7 @@ export const edges: Edge[] = [
     to: "reconciler",
     label: "wake the node's pass",
     transport: "in-process",
-    code: { path: "src/control/api/access.ts", symbol: "threadWaker" }
+    code: { path: "src/control/access.ts", symbol: "threadWaker" }
   },
   {
     from: "api",

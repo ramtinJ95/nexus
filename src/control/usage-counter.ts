@@ -6,7 +6,6 @@
  * read only while its node's last observation reports it running, so reading never wakes one, and a failed read keeps
  * what is recorded.
  */
-import { join, relative } from "node:path";
 import { readAgentUsage, agentLogs, sealAgentLogs, type FileCursor } from "./agent-usage.ts";
 import type { WorkerHandoff } from "./claude-worker.ts";
 import type { HarnessHost } from "./harness/host.ts";
@@ -17,8 +16,8 @@ import { singleFlight, type SingleFlight } from "../util/single-flight.ts";
 import type { EventKind } from "../contract/streams.ts";
 import { runningProbe } from "./locator.ts";
 import { logOnce } from "./log-once.ts";
-import { transcriptIn } from "./handoff.ts";
 import type { Registry } from "./registry.ts";
+import { workerDriverFor } from "./worker-driver.ts";
 
 type UsageCounterRegistry = Pick<Registry, "threads" | "nodes" | "usage">;
 
@@ -50,10 +49,8 @@ const maxWholeReads = 1_000;
  * handoff.ts placed it, and Pi's session file at its path under Pi's store, whose `agent/sessions` folder is `logs.pi`.
  * Undefined for a harness whose files no read counts.
  */
-function importedFile({ conversation, session }: WorkerHandoff, logs: typeof agentLogs): string | undefined {
-  if (conversation?.harness === "claude-code") return transcriptIn(logs.claude, session);
-  if (conversation?.harness === "pi") return join(logs.pi, relative("agent/sessions", conversation.files[0].path));
-  return undefined;
+function importedFile(handoff: WorkerHandoff, logs: typeof agentLogs): string | undefined {
+  return handoff.conversation === undefined ? undefined : workerDriverFor(handoff.conversation.harness).importedUsageFile(handoff, logs);
 }
 
 export function usageCounter(options: {

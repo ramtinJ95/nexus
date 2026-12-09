@@ -28,7 +28,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { relayPorts } from "../../protocol/ports.ts";
 import { relayLog, relayStatus } from "../../pylon-vm/relay.ts";
 import type { ThreadDetail } from "../../contract/threads.ts";
-import { defaultPreviewPorts } from "../../control/main.ts";
+import { defaultPreviewPorts } from "../../control/config.ts";
 import { apiClient, fetchUntil, openNodeCheck, passLogger, toolText, until } from "./on-node-kit.ts";
 
 const { probeConfig, image, host, serveStatus, refuseServedPorts, planeConfig, startPlane } = await openNodeCheck({ image: process.argv[3] || undefined, opens: "previews", resolvesToProbe: false });

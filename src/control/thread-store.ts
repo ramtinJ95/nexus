@@ -16,8 +16,8 @@ import { pylonIdOf, type NodeName, type Person, type PylonId, type ThreadId } fr
 import type { JobStatus, Subject } from "../protocol/jobs.ts";
 import { pylonEventSchema, type TerminalStatus, type NodeObservation, type ReportedEvent } from "../protocol/observations.ts";
 import type { ProjectId } from "../foundation/ids.ts";
-import type { HarnessId } from "../protocol/harnesses.ts";
-import { defaultClaudeModel } from "../protocol/models.ts";
+import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
+import { resolveWorkerHarness, workerDriverFor } from "./worker-driver.ts";
 import type { PylonRecord } from "./tick.ts";
 import { claudeWorkerStore, clockSkewMs, turnUnended, type ClaudeWorker, type WorkerHandoff } from "./claude-worker.ts";
 import type { NodeStore } from "./node-store.ts";
@@ -266,26 +266,30 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
    * its boot while it runs, as the boot is stamped by its host's clock and its turns by the pylon's, and Infinity while
    * it is stopped. A pylon booting, stopping, broken or not observed says nothing.
    */
-  function turnCuts(threads: readonly ThreadId[]): Map<ThreadId, number> {
+  function turnCuts(threads: readonly ThreadId[]): { cuts: Map<ThreadId, number>; harnesses: Map<ThreadId, HarnessDefinitions> } {
     const cuts = new Map<ThreadId, number>();
+    const harnesses = new Map<ThreadId, HarnessDefinitions>();
     const observed = new Map<NodeName, NodeObservation | null>();
-    for (const r of sql("SELECT id, thread, node FROM pylons WHERE thread IN (SELECT value FROM json_each(?))").all(JSON.stringify(threads))) {
+    for (const r of sql("SELECT id, thread, node, json_extract(boot, '$.harnesses') AS harnesses FROM pylons WHERE thread IN (SELECT value FROM json_each(?))").all(JSON.stringify(threads))) {
       const on = r.node as NodeName;
       if (!observed.has(on)) observed.set(on, node(on)?.observation ?? null);
       const facts = observed.get(on)?.pylons.find((p) => p.pylonId === r.id);
       if (facts?.phase === "running") cuts.set(r.thread as ThreadId, Date.parse(facts.bootedAt) - clockSkewMs);
       else if (facts?.phase === "stopped") cuts.set(r.thread as ThreadId, Infinity);
+      const extra = jsonOrNull<HarnessDefinitions>(r.harnesses as string | null);
+      if (extra !== null) harnesses.set(r.thread as ThreadId, extra);
     }
-    return cuts;
+    return { cuts, harnesses };
   }
-  const claudeStops = (ids: readonly ThreadId[], cuts = turnCuts(ids)) => stopsCut(ids, cuts);
+  const claudeStops = (ids: readonly ThreadId[], state = turnCuts(ids)) => stopsCut(ids, state.cuts, state.harnesses);
 
   /** The threads of `rows` with what their sessions and the participants say, read in a few queries however many rows there are. */
   function withSessions(rows: readonly Row[]): Thread[] {
     if (rows.length === 0) return [];
     const threadIds = rows.map((r) => r.id as ThreadId);
     const ids = JSON.stringify(threadIds);
-    const cuts = turnCuts(threadIds);
+    const cutState = turnCuts(threadIds);
+    const { cuts } = cutState;
     // A turn its pylon stopped under no longer runs, though no report of its end came.
     const live = new Map(sql(`SELECT a.thread, max(a.updated_at) AS at, min(a.started_at) AS since, max(o.at) AS heard FROM session_activity a
       LEFT JOIN session_order o ON o.thread = a.thread AND o.session = a.session
@@ -303,7 +307,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
     const archived = new Map(sql("SELECT * FROM thread_archives WHERE thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => [r.thread as ThreadId, r]));
     const unbooted = new Set(sql("SELECT thread FROM pylons WHERE booted_at IS NULL AND thread IN (SELECT value FROM json_each(?))").all(ids).map((r) => r.thread as ThreadId));
     const backedUp = backedUpAt();
-    const stops = claudeStops(threadIds.filter((id) => !live.has(id)), cuts);
+    const stops = claudeStops(threadIds.filter((id) => !live.has(id)), cutState);
     const holds = [...participants.flatMap((p) => [...p.awaited?.(threadIds) ?? []]), ...claude.resumeHolds(threadIds)];
     const now = clock();
     const threads = rows.map((row): Thread => {
@@ -728,8 +732,9 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
           // later than now, unless Nexus typed it or launched the worker with it. An image from before hashes no prompt,
           // so its turns count for nobody. An ACP worker has no terminal: its bridge takes prompts from Nexus's sends alone.
           const worker = claude.claudeWorker(thread);
-          const acp = worker !== undefined && worker.harness !== "claude-code" && worker.session === event.session;
-          if (event.promptSha256 !== undefined && !acp && !claude.typedByNexus(thread, event.promptSha256)) humanActivity(Math.min(at, clock()), thread);
+          const bootHarnesses = worker === undefined ? undefined : jsonOrNull<HarnessDefinitions>(sql("SELECT json_extract(boot, '$.harnesses') AS harnesses FROM pylons WHERE thread = ?").get(thread)?.harnesses as string | null) ?? undefined;
+          const nonTerminal = worker !== undefined && worker.session === event.session && !workerDriverFor(worker.harness, bootHarnesses).hasTerminalInput;
+          if (event.promptSha256 !== undefined && !nonTerminal && !claude.typedByNexus(thread, event.promptSha256)) humanActivity(Math.min(at, clock()), thread);
         }
         // Only reports at the cursor's own stamp can still be resent and pass the stamp checks, so only their IDs are kept.
         const ids = [...(previous !== undefined && at === previous.at ? previousIds : []), ...(event.id === undefined ? [] : [event.id])];
@@ -799,7 +804,10 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         sql(`INSERT INTO pylons (id, thread, node, boot, first_boot, live, live_hash, pauses, submitted, attempts, failed, retrying, booted_at)
           VALUES ($id, $thread, $node, $boot, $firstBoot, $live, $liveHash, $pauses, $submitted, $attempts, $failed, $retrying, $bootedAt)`).run({ ...pylonParams(pylon), $bootedAt: pylon.bootedAt ?? null });
         // Another agent's worker without a model runs its agent's default.
-        if (claude !== undefined) addWorker(thread.id, claude.prompt, claude.harness ?? "claude-code", claude.model ?? (claude.harness === undefined || claude.harness === "claude-code" ? defaultClaudeModel : null), claude.handoff);
+        if (claude !== undefined) {
+          const harness = resolveWorkerHarness(claude.harness);
+          addWorker(thread.id, claude.prompt, harness, workerDriverFor(harness, pylon.boot.harnesses).modelFor(claude.model), claude.handoff);
+        }
         if (key !== undefined) saveStartKey(key, thread.id);
       });
     },

@@ -4,9 +4,9 @@
  * read of a record of one of the threads the page lists reads that record of every one of them at once. Each record is
  * as of its first read, so it serves one render, which writes nothing, and is dropped after it.
  */
-import type { ThreadId } from "../foundation/ids.ts";
-import type { Registry } from "./registry.ts";
-import { agentOf, type Thread } from "./thread-store.ts";
+import type { ThreadId } from "../../foundation/ids.ts";
+import type { Registry } from "../registry.ts";
+import { agentOf, type Thread } from "../thread-store.ts";
 
 /** Reads by key, each key once. `known` are values the caller read already. */
 function once<K, R>(read: (key: K) => R, known: Iterable<readonly [K, R]> = []): (key: K) => R {

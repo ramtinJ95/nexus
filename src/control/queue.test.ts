@@ -433,3 +433,19 @@ test("queue admission checks the owner's configured prefix, and a prefix set bef
   await q.poll();
   assert.deepEqual(f.starts, [queued.id], "held item is not retried on the next poll");
 });
+
+test("a queued non-Claude worker with no model keeps no model, while a Claude worker defaults to defaultClaudeModel", async (t) => {
+  const f = fixture(t);
+  const q = f.queue();
+  const a = f.thread("th-a");
+  const agy = await q.add(f.request({ title: "Antigravity task", agent: "antigravity", claude: "fix it" }), null, [a], { caller: laptop, owner: operator });
+  const agyExplicit = await q.add(f.request({ title: "Antigravity explicit", agent: "antigravity", claude: "fix it", model: "gemini-3" }), null, [a], { caller: laptop, owner: operator });
+  const claude = await q.add(f.request({ title: "Claude task", claude: "fix it" }), null, [a], { caller: laptop, owner: operator });
+
+  const agyView = queuedView(f.registry, agy);
+  assert.deepEqual([agyView.worker, agyView.harness, agyView.model], ["worker", "antigravity", null]);
+  const agyExplicitView = queuedView(f.registry, agyExplicit);
+  assert.deepEqual([agyExplicitView.worker, agyExplicitView.harness, agyExplicitView.model], ["worker", "antigravity", "gemini-3"]);
+  const claudeView = queuedView(f.registry, claude);
+  assert.deepEqual([claudeView.worker, claudeView.harness, claudeView.model], ["worker", "claude-code", "claude-opus-5-5"]);
+});

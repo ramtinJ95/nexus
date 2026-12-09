@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import * as layout from "./node-layout.ts";
 import { backupStatusFile, configFiles, controlPath, deployerFiles, deployerLink, deployerWakeFile, etc, ports, prefix, releasesDir, roleLinks, servicePath, stateDirs, unitDir, unitNames, users } from "./node-layout.ts";
-import { defaultPreviewPorts, parseConfig } from "../control/main.ts";
+import { defaultPreviewPorts, parseConfig } from "../control/config.ts";
 import { probePort } from "../protocol/routes.ts";
 import type { ReleaseLinkName } from "../protocol/deploy.ts";
 import { personRoles as contractPersonRoles } from "../contract/own.ts";

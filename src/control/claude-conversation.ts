@@ -16,10 +16,9 @@
  * at each read until the hook reports none, once it reported some. The working reads alone do not ask otherwise.
  */
 import { claudeHook, maxAsksBytes, sessionKinds } from "../../images/pylon/nexus-contract.ts";
-import { readTranscript, transcriptDeadlineMs, transcriptStart, type TranscriptRead } from "./claude-transcript.ts";
+import { transcriptDeadlineMs, transcriptStart, type TranscriptRead } from "./claude-transcript.ts";
 import type { WorkerConversation, WorkerEntry } from "../contract/worker-entry.ts";
-import { readWorkerLog } from "./worker-log.ts";
-import { workerDriver } from "./claude-launch.ts";
+import { resolveWorkerHarness, threadWorkerDriver } from "./worker-driver.ts";
 import { pipeOutput, type OpenPipe } from "../pipe.ts";
 import type { NodeName, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { ProbeClient } from "../protocol/client.ts";
@@ -96,7 +95,7 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
     const now = registry.threads.thread(t.id) ?? t;
     const worker = registry.threads.claudeWorker(t.id);
     const session = worker?.session ?? null;
-    const harness = worker?.harness ?? "claude-code";
+    const harness = resolveWorkerHarness(worker?.harness);
     const stored = registry.threads.claudeTranscript(t.id);
     // A transcript of another session than the worker's is one its launch replaced, and the next read replaces it.
     const current = stored !== undefined && stored.session === session ? stored : undefined;
@@ -146,11 +145,11 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
       if (t === undefined || t.status === "deleted" || worker?.session == null) return;
       const { session } = worker;
       // An ACP worker's bridge writes its log, and Claude Code its transcript, which alone has a hook to ask of questions.
-      const acp = workerDriver(registry, t, worker.harness) === "acp";
+      const driver = threadWorkerDriver(registry, t, worker.harness);
       const stored = registry.threads.claudeTranscript(id);
       const probe = runningProbe(registry, probes, t, "usage");
       if (probe === null) {
-        if ((t.lastReplyAt ?? 0) > (stored?.readAt ?? 0)) r.failures.failed("transcript", `${t.pylonId}: Claude's transcript was not read, as no node lists the pylon running, so it shows the last read, which lacks the turn that ended since`);
+        if ((t.lastReplyAt ?? 0) > (stored?.readAt ?? 0)) r.failures.failed("transcript", `${t.pylonId}: ${driver.shortName}'s transcript was not read, as no node lists the pylon running, so it shows the last read, which lacks the turn that ended since`);
         return;
       }
       const startedAt = Date.now();
@@ -158,9 +157,9 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
       let found: TranscriptRead | null;
       try {
         const open: OpenPipe = (argv) => probe.stream(t.pylonId, argv);
-        found = await (acp ? readWorkerLog(open, session, from) : readTranscript(open, session, from, githubRepo(registry.projects.project(t.project)?.repoUrl ?? null)));
+        found = await driver.readTranscript(open, session, from, githubRepo(registry.projects.project(t.project)?.repoUrl ?? null));
       } catch (err) {
-        r.failures.failed("transcript", `${t.pylonId}: reading Claude's transcript failed, so it shows the last read: ${(err as Error).message}`);
+        r.failures.failed("transcript", `${t.pylonId}: reading ${driver.shortName}'s transcript failed, so it shows the last read: ${(err as Error).message}`);
         return;
       }
       r.failures.ok("transcript");
@@ -176,7 +175,7 @@ export function claudeConversations(options: { registry: ClaudeConversationRegis
       if (appended && found?.reset === true) r.kept = null;
       // A read that found nothing new changes only `readAt`, which no watcher shows once it is set.
       update(id, r, appended && (stored?.session !== session || (found !== null && (found.entries.length > 0 || found.reset))));
-      if (found === null || !found.more) return acp ? undefined : await pullAsks(id, r, t.pylonId, probe);
+      if (found === null || !found.more) return driver.supportsWaitingAsks ? await pullAsks(id, r, t.pylonId, probe) : undefined;
     }
     if (!closed) void refreshOf(id);
   }

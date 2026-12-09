@@ -3,11 +3,10 @@
  * death, Nexus resuming a turn that died, its transcript as read so far, what stopped its latest turn, and the
  * messages typed into it. The thread store makes it, and hands it the thread's reconcile, attention and turn.
  */
-import { inlinePromptChars, messageFile, messagePointer, promptFile, promptPointer } from "../protocol/commands.ts";
+import { inlinePromptChars, promptFile, promptPointer } from "../protocol/commands.ts";
 import { claudeLaunchesDir, claudeTurn } from "../../images/pylon/nexus-contract.ts";
-import { createHash } from "node:crypto";
 import type { ThreadId } from "../foundation/ids.ts";
-import type { HarnessId } from "../protocol/harnesses.ts";
+import type { HarnessDefinitions, HarnessId } from "../protocol/harnesses.ts";
 import type { Sender } from "./agent-protocol.ts";
 import { errorStop, storedEntry, transcriptStart, type WorkerEntry, type TranscriptCursor } from "./claude-transcript.ts";
 import { githubRepo } from "./github.ts";
@@ -16,6 +15,8 @@ import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import type { EventKind } from "../contract/streams.ts";
 import type { Handoff } from "../contract/handoff.ts";
 import type { ClaudeResume, ClaudeSent, ClaudeStop, ClaudeWorkerState } from "../contract/threads.ts";
+import { textSha256, typedForm, workerDriverFor } from "./worker-driver.ts";
+export { textSha256, typedForm };
 
 /**
  * What a handoff's worker keeps of its start: where it came from, the git state its seed applies, the conversation if
@@ -108,15 +109,6 @@ export interface ClaudeWorkerThread {
   interruptTurn(thread: ThreadId, session: string, at: number): void;
 }
 
-/**
- * The SHA-256 of a text Nexus typed into a Claude, as worker_senders keeps it. The pylon's UserPromptSubmit hook sends
- * the same hash of each prompt, so a prompt is Nexus's only when the two match.
- */
-export const textSha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
-/** What the probe types for `text` into `session`: the text, or the pointer to the file a message too long to type goes in. */
-export const typedForm = (session: string, text: string): string =>
-  text.length <= inlinePromptChars ? text : messagePointer(messageFile(`${claudeLaunchesDir}/${session}`, textSha256(text)), text.length);
-
 export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
   const { transaction, sql } = db;
   db.hold(holding);
@@ -165,10 +157,10 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
    * Infinity for a stopped one. A turn that started before its cut and never ended died with its session, which a pause
    * or a reboot ends without the hook that reports a session's end.
    */
-  function claudeStops(ids: readonly ThreadId[], cuts: ReadonlyMap<ThreadId, number>): Map<ThreadId, ClaudeStop> {
+  function claudeStops(ids: readonly ThreadId[], cuts: ReadonlyMap<ThreadId, number>, bootHarnesses: ReadonlyMap<ThreadId, HarnessDefinitions> = new Map()): Map<ThreadId, ClaudeStop> {
     const stops = new Map<ThreadId, ClaudeStop>();
     if (ids.length === 0) return stops;
-    const workers = sql(`SELECT w.thread, w.turn_at, w.died_at, w.turn_ended_at, w.turn_beat_at, t.thread IS NOT NULL AS read FROM workers w LEFT JOIN worker_transcripts t ON t.thread = w.thread AND t.session = w.session
+    const workers = sql(`SELECT w.thread, w.harness, w.turn_at, w.died_at, w.turn_ended_at, w.turn_beat_at, t.thread IS NOT NULL AS read FROM workers w LEFT JOIN worker_transcripts t ON t.thread = w.thread AND t.session = w.session
       WHERE w.thread IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids));
     const entries = new Map<ThreadId, WorkerEntry[]>();
     // Each thread's newest 16 through the index, as a window over the threads' entries would rank every one it keeps.
@@ -192,7 +184,8 @@ export function claudeWorkerStore(db: Db, on: ClaudeWorkerThread) {
       const finished = turnAt !== null && (entries.get(id) ?? []).some((e) => e.at !== null && e.at >= turnAt && (e.kind === "turn" || (e.kind === "notice" && e.text === "Interrupted")));
       const open = turnAt !== null && !finished && ((w.turn_ended_at as number | null) ?? -Infinity) < turnAt;
       const cut = open && turnAt < (cuts.get(id) ?? -Infinity);
-      const reason = cut ? "its pylon stopped during the turn, which ended its Claude session" : "its Claude session ended during the turn";
+      const name = workerDriverFor(w.harness as HarnessId, bootHarnesses.get(id)).shortName;
+      const reason = cut ? `its pylon stopped during the turn, which ended its ${name} session` : `its ${name} session ended during the turn`;
       const ended = typeof w.died_at === "number" && open && w.died_at >= turnAt! ? w.died_at : null;
       if (ended !== null && (current === null || ended >= current.at)) stops.set(id, { turnDied: { at: ended, cause: "session-ended", reason } });
       else if (current !== null) stops.set(id, { turnDied: { at: current.at, cause: "model-error", reason: current.text } });

@@ -11,7 +11,8 @@
  * a review's gate pylon waits for room (`gateAhead`), so the gate gets the room that frees first, and its record says so.
  */
 import { operator, solo, type People, type Starter } from "./people.ts";
-import { defaultClaudeModel, type ClaudeModelPolicy } from "../protocol/models.ts";
+import type { ClaudeModelPolicy } from "../protocol/models.ts";
+import { resolveWorkerHarness, workerDriverFor } from "./worker-driver.ts";
 import { newThreadId, requestIds, type ThreadId } from "../foundation/ids.ts";
 import { singleFlight } from "../util/single-flight.ts";
 import { Refusal } from "./refusal.ts";
@@ -87,11 +88,12 @@ export function queuedView(registry: QueueRegistry, record: QueuedRecord): Queue
   const ahead = record.startNow === null && after.every((w) => w.state === "landed") ? gateAhead(registry.reviews.reviewsToStep()) : null;
   const waits = ahead === null ? after : [...after, waiting(ahead.builder, behindGate(behindOf(ahead)))];
   const claude = request.claude !== undefined;
-  const harness = claude ? (request.agent ?? "claude-code") : null;
+  const harness = claude ? resolveWorkerHarness(request.agent) : null;
+  const model = harness === null ? null : workerDriverFor(harness).modelFor(request.model);
   return {
     id: record.id, title: record.title, project: record.project, startedBy: record.startedBy, owner: record.owner ?? operator, createdAt: record.createdAt, status: record.status,
     after: record.after, waits, blocked: record.refused !== undefined || waits.some((w) => w.state === "blocked"), node: request.node ?? registry.projects.project(record.project)?.defaultNode ?? "auto",
-    worker: claude ? "worker" : "harness", harness, model: claude ? request.model ?? defaultClaudeModel : null,
+    worker: claude ? "worker" : "harness", harness, model,
     prompt: record.message ?? request.claude ?? null, branch: request.branch ?? null, commit: request.commit ?? null,
     resources: request.resources, startNow: record.startNow, lastError: record.lastError,
   };

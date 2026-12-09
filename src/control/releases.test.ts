@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { command, type Command } from "../deploy/install.ts";
+import { command, type Command } from "../foundation/exec.ts";
 import { resolveLatest, resolveMain } from "./releases.ts";
 import { tempDir } from "../test-support/kit.ts";
 

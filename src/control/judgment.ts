@@ -34,6 +34,7 @@ import type { Registry } from "./registry.ts";
 import type { Judgment } from "./judgment-store.ts";
 import { answers, type JudgmentView, type Outcome, type Phase, type Verdict } from "../contract/judgment.ts";
 import type { ThreadSetup, Weighed } from "../contract/threads.ts";
+import { indefinite, workerDriverFor } from "./worker-driver.ts";
 
 type JudgmentRegistry = Pick<Registry, "threads" | "questions" | "judgments" | "nodeMetrics" | "nodes" | "now" | "projects" | "usage" | "placement">;
 
@@ -73,7 +74,7 @@ type Plan = { next: Judgment; act?: () => void; nodes: NodeName[] };
 export interface Facts {
   token: string;
   thread: Pick<Thread, "id" | "title" | "project">;
-  agent: "a Nexus agent" | "a Claude worker" | "none";
+  agent: string;
   pylon: Pick<StoredPylon, "pylonId" | "node" | "failed" | "attempts" | "pauses">;
   /** The node's latest observation of the pylon, or null when the node was never observed. */
   listed: PylonObservation | "absent" | null;
@@ -244,9 +245,10 @@ export function judgmentPass(options: {
   }
 
   async function facts(t: Thread, pylon: StoredPylon, failure: number, token: string): Promise<Facts> {
-    const agent = registry.threads.agent(t).kind;
+    const agent = registry.threads.agent(t);
+    const workerName = agent.kind === "claude" ? workerDriverFor(agent.worker.harness, pylon.boot.harnesses).shortName : null;
     return {
-      token, thread: t, agent: agent === "harness" ? "a Nexus agent" : agent === "claude" ? "a Claude worker" : "none", pylon,
+      token, thread: t, agent: agent.kind === "harness" ? "a Nexus agent" : workerName !== null ? `${indefinite(workerName)} ${workerName} worker` : "none", pylon,
       listed: observedPylon(registry, pylon), online: registry.nodes.node(pylon.node)?.state === "online", health: await health(pylon.node),
       others: weighNodes(registry, pylon.boot, pylon.node).weighed, earlier: registry.judgments.judgments(t.id).filter((j) => j.failure < failure),
       retriesLeft: maxRetries - retriesSpent(t.id), retry: retryRefusal(observed(pylon)), move: move(pylon, await carriedOf(pylon)),

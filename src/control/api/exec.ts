@@ -12,8 +12,8 @@
  * the socket stops being read until it drains, so a process that reads nothing holds a bounded amount here.
  */
 import type { WebSocket } from "ws";
-import type { ByteStream } from "../protocol/streams.ts";
-import { inputQueue, keepAlive, type Ending } from "./attach.ts";
+import type { ByteStream } from "../../protocol/streams.ts";
+import { inputQueue, keepAlive, type Ending } from "../attach.ts";
 
 export async function serveExec(ws: WebSocket, stream: ByteStream, signal: AbortSignal, pingMs: number): Promise<void> {
   ws.on("error", () => undefined);

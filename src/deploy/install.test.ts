@@ -9,7 +9,8 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { arcMigrations, migrations } from "../control/schema.ts";
-import { checkoutMerged, command, NotSwitched, ReleaseInstaller, type InstallBoundary } from "./install.ts";
+import { command } from "../foundation/exec.ts";
+import { checkoutMerged, NotSwitched, ReleaseInstaller, type InstallBoundary } from "./install.ts";
 import { snapshot, tempDir } from "../test-support/kit.ts";
 import { answerLocalHealth } from "./health.ts";
 

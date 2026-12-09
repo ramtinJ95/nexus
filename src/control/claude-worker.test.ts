@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { claudeMoves, type ClaudeMove } from "./claude-worker.ts";
 import type { ClaudeWorkerState } from "../contract/threads.ts";
-import { addThread, claudeWorkerAt, seedRegistry, testNode, testRegistry } from "../test-support/registry-kit.ts";
+import type { LiveHash, ThreadId } from "../foundation/ids.ts";
+import { runningPylon, stoppedPylon, testObservation } from "../test-support/kit.ts";
+import { addThread, claudeWorkerAt, seedRegistry, testNode, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import type { Registry } from "./registry.ts";
-import type { ThreadId } from "../foundation/ids.ts";
 
 /** The states of a launch. A handoff's worker waits in `seeding` before them, which api-handoff.test.ts covers. */
 type LaunchState = Exclude<ClaudeWorkerState, "seeding">;
@@ -81,3 +82,29 @@ for (const from of states) {
     if (from !== "pending") assert.equal(worker.message, undefined);
   });
 }
+
+test("a turn that dies when its pylon stops or its session ends names the worker's display name", (t) => {
+  const registry = seedRegistry(testRegistry(t));
+  const agy = testThread({ id: "th-agy1" as ThreadId, conversationId: null });
+  registry.threads.createThread(agy, testPylon(agy), { claude: { prompt: "fix it", harness: "antigravity" } });
+  claudeWorkerAt(registry, agy.id, "started", { session: "s-agy" });
+  registry.threads.reportSession(testNode, { sequence: 1, pylon: agy.pylonId, time: 1_000, event: { kind: "session.turn-started", session: "s-agy", at: 1_000 } });
+  registry.threads.reportSession(testNode, { sequence: 2, pylon: agy.pylonId, time: 2_000, event: { kind: "session.ended", session: "s-agy", at: 2_000 } });
+  assert.deepEqual(registry.threads.thread(agy.id)!.turnDied, {
+    at: 2_000,
+    cause: "session-ended",
+    reason: "its Antigravity session ended during the turn",
+  });
+
+  const agyCut = testThread({ id: "th-agy2" as ThreadId, conversationId: null });
+  registry.threads.createThread(agyCut, testPylon(agyCut), { claude: { prompt: "fix it too", harness: "antigravity" } });
+  claudeWorkerAt(registry, agyCut.id, "started", { session: "s-agy-2" });
+  registry.threads.ingested(testObservation(testNode, { pylons: [runningPylon(agyCut.pylonId, { liveHash: "hash-1" as LiveHash })] }), []);
+  registry.threads.reportSession(testNode, { sequence: 3, pylon: agyCut.pylonId, time: 1_000, event: { kind: "session.turn-started", session: "s-agy-2", at: 1_000 } });
+  registry.threads.ingested(testObservation(testNode, { pylons: [stoppedPylon(agyCut.pylonId, { sessions: null })] }), []);
+  assert.deepEqual(registry.threads.thread(agyCut.id)!.turnDied, {
+    at: 1_000,
+    cause: "session-ended",
+    reason: "its pylon stopped during the turn, which ended its Antigravity session",
+  });
+});

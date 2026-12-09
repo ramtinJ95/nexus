@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { NexusEvent } from "../contract/streams.ts";
 import type { Registry } from "./registry.ts";
 import type { ReleaseView } from "../protocol/deploy.ts";
-import { command, type Command } from "../deploy/install.ts";
+import { command, type Command } from "../foundation/exec.ts";
 import { commitSchema } from "../contract/release-parse.ts";
 import { Refusal } from "./refusal.ts";
 

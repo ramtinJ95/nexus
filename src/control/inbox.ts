@@ -14,11 +14,9 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { runningProbe } from "./locator.ts";
 import type { Registry } from "./registry.ts";
 import { keyedSerialQueue } from "../util/single-flight.ts";
-import { textSha256, typedForm } from "./claude-worker.ts";
 import type { ClaudeSent } from "../contract/threads.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
-import { harnessField, workerDriver } from "./claude-launch.ts";
-import { cut, textLimits } from "./claude-transcript.ts";
+import { resolveWorkerHarness, textSha256, workerDriverFor } from "./worker-driver.ts";
 import type { Thread } from "./thread-store.ts";
 
 type InboxRegistry = Pick<Registry, "threads" | "nodes">;
@@ -76,20 +74,15 @@ async function typeOnce(registry: InboxRegistry, thread: ThreadId, session: stri
     const t = registry.threads.thread(thread);
     const pylon = t === undefined ? undefined : registry.threads.pylon(t.pylonId);
     const node = pylon === undefined ? undefined : registry.nodes.node(pylon.node);
-    if (text.length > inlinePromptChars && node?.observation?.longPrompts !== true) {
-      throw new Error(`${node?.name ?? "the thread's node"}'s probe cannot send Claude a message of ${text.length} characters, over the ${inlinePromptChars} it types, so it needs this release of Nexus on its probe`);
-    }
-    // Claude's transcript shows what was typed, which for a long message is the pointer to its file. An ACP worker's
-    // bridge sends the text itself, and its log shows the text cut to the prompt's limit.
     const worker = registry.threads.claudeWorker(thread);
-    const harness = worker?.harness ?? "claude-code";
-    // A message that reaches a handed-off ACP worker before its launch did loads the session its seed placed, as the
-    // launch would (claude-launch.ts). The bridge ignores it once its state names a session.
-    const handedOff = worker?.handoff?.conversation;
-    const load = handedOff !== undefined && t !== undefined && workerDriver(registry, t, harness) === "acp" ? { load: handedOff.session } : {};
-    registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(harness === "claude-code" ? typedForm(session, text) : cut(text, textLimits.prompt)) });
+    const harness = resolveWorkerHarness(worker?.harness);
+    const driver = workerDriverFor(harness, pylon?.boot.harnesses);
+    if (text.length > inlinePromptChars && node?.observation?.longPrompts !== true) {
+      throw new Error(`${node?.name ?? "the thread's node"}'s probe cannot send ${driver.shortName} a message of ${text.length} characters, over the ${inlinePromptChars} it types, so it needs this release of Nexus on its probe`);
+    }
+    registry.threads.setClaudeMessage(thread, requestId, { state: "sending" }, { sender, sha256: textSha256(driver.promptHashForm(session, text)) });
     try {
-      result = await ask({ kind: "send-worker", session, text, requestId, ...(model === null ? {} : { model }), ...harnessField(harness), ...load }) as Extract<CommandResult, { kind: "send-worker" }>;
+      result = await ask(driver.sendCommand({ session, text, requestId, model, handoff: worker?.handoff })) as Extract<CommandResult, { kind: "send-worker" }>;
     } catch (err) {
       if ((err as Partial<ProbeError>).code === "not-running") registry.threads.setClaudeMessage(thread, requestId, null);
       throw err;

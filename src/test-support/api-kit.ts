@@ -12,17 +12,13 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket } from "ws";
-import { startApi, type ApiOptions } from "../control/api/server.ts";
+import type { ApiOptions } from "../control/api/server.ts";
+import { composeControlPlane, type ComposedApiOptions } from "../control/compose.ts";
 import { loginStore } from "../control/logins.ts";
-import { ownerLogins } from "../control/owner-logins.ts";
-import { bundleDelivery, setupStore } from "../control/setups.ts";
-import { threadServices } from "../control/thread-services.ts";
-import { isDraining, turnGate } from "../control/drain.ts";
-import { noFeatures, type Features } from "../control/features.ts";
+import { setupStore } from "../control/setups.ts";
+import type { Features } from "../control/features.ts";
 import type { AttachTiming } from "../control/attach.ts";
 import type { ReviewLoop } from "../control/review.ts";
-import { agentReader } from "../control/agent-conversation.ts";
-import { claudeConversations } from "../control/claude-conversation.ts";
 import { readEvents, type EventReader } from "./event-reader.ts";
 import { maxStreamsPerCaller } from "../control/api/sse.ts";
 import { fakeHarness } from "./fake-harness.ts";
@@ -34,7 +30,6 @@ import type { UsageBackfillJob } from "../control/usage-backfill.ts";
 import type { ProjectMirror } from "../control/templates.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { tokenDigest } from "../protocol/deploy.ts";
-import { withBuiltIns } from "../protocol/harnesses.ts";
 import { tailnet, type WhoisAnswer } from "./people.ts";
 import { peopleOf } from "../control/people.ts";
 import { call as callJson, runningPylon, tempDir, testCapacity, testImage, testObservation } from "./kit.ts";
@@ -181,7 +176,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     stream: (pylonId: PylonId, argv: readonly string[]) => { streams.push([pylonId, argv]); return pipe(argv); },
     health: () => health(),
   }]]);
-  const claude = claudeConversations({ registry, probes: apiOptions.probes ?? probes, log: (message) => { logged.push(message); } });
+  const log = (message: string) => { logged.push(message); };
   /**
    * Each person's logins, in a directory of this API's own. On a shared install every person is signed in to Claude and
    * GitHub, so their starts boot, unless the test brings its own store.
@@ -194,17 +189,37 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     }
   }
   const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
-  const owners = apiOptions.people?.shared === true ? ownerLogins({ registry, logins, setups, probes, log: (message) => { logged.push(message); } }) : undefined;
-  const bundlesDelivery = owners ?? bundleDelivery({ setups, probes });
-  const services = threadServices({
-    registry, harness, mirror, dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles), gitIdentity, wake, gate: turnGate(() => false), people: apiOptions.people, roles, models: operatorModels, owners, setups, bundles: bundlesDelivery,
-    queue: queued === true || piped === true, planning: planned === true ? { replies: agentReader(registry, harness, claude).replies } : null, guide, harnesses, nexusAgentOff: apiOptions.nexusAgentOff,
+  const {
+    registry: _r, people, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes, ...apiOverrides
+  } = apiOptions;
+  const composed = await composeControlPlane({
+    registry,
+    probes,
+    claudeProbes: apiProbes ?? probes,
+    people,
+    logins,
+    setups,
+    harness,
+    wake,
+    mirror,
+    log,
+    ...gate === undefined ? {} : { gate },
+    dotfiles: dots === null ? undefined : dots ?? (people?.shared === true ? sharedDotfiles : dotfiles),
+    gitIdentity,
+    guide,
+    harnesses,
+    models: operatorModels,
+    roles,
+    nexusAgentOff,
+    queue: queued === true || piped === true,
+    planning: planned === true,
   });
-  const { startThread, queue, pipeline, planning: plans } = services.api;
+  const owners = composed.owners ?? undefined;
+  const { startThread, queue, pipeline, planning: plans } = composed.threads.api;
   const pins = await releasePins();
   /** The options of an API on `port`, so a restart serves the same registry and services. */
-  const optionsAt = (port: number): ApiOptions => ({
-    registry, host: "127.0.0.1", port,
+  const optionsAt = (port: number): ComposedApiOptions => ({
+    host: "127.0.0.1", port,
     // Every loopback caller is whoever the test says. Tests never ask tailscaled.
     whois: async () => {
       requests++;
@@ -217,36 +232,24 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     joins: { configured: new Set(["nFIREBAT", "nBENCH"] as TailnetNodeId[]), whois: async () => caller === null ? null : { ...callerOf(caller), host: hosts.get(caller) ?? "unnamed.tail.ts.net" }, joined: (n) => { joined.push(n); } },
     // The control plane runs on rj-firebat and deploys nothing unless a test says so.
     ...(deployment === null ? {} : { deployment: deployment ?? { self: "nFIREBAT" as TailnetNodeId, deployers: new Set(), keys: {} } }),
-    startThread,
-    dotfiles: dots === null ? undefined : dots ?? (apiOptions.people?.shared === true ? sharedDotfiles : dotfiles),
-    features: { ...noFeatures, reviews, cleanup, doctor, queue, pipeline, planning: plans, images: images ?? null, usageBackfill: backfill ?? null },
-    gate: turnGate(() => isDraining(registry.releases.drain(), registry.now())),
+    features: { reviews, cleanup, doctor, images: images ?? null, usageBackfill: backfill ?? null },
     health: () => null,
     config: { pins: { release: pins, overrides: {} }, harnessModel: "gpt-6-astra", harnesses: {} },
     loop: () => ({ overMs: 0, p99Ms: 0, maxMs: 0, busy: 0 }),
     hostnames: new Set(["127.0.0.1"]),
-    harness,
-    claude,
-    wake,
-    probes,
     previewPorts: { first: 10200, last: 10299 },
-    log: (message) => { logged.push(message); },
-    logins,
-    setups,
     // GitHub's account for a token, as GET /user names it, without asking GitHub.
     githubIdentity: async (token) => ({ name: `Owner of ${token.slice(0, 8)}`, email: `${token.length}+${token.slice(0, 8).toLowerCase()}@users.noreply.github.com` }),
     // callAs switches who calls on a connection already open, which no real machine can, so whois is asked for every
     // request unless a test keeps its answers, and `requests` counts each.
     callerTtlMs: 0,
-    // As main.ts gives the routes the definitions it gives the starter.
-    ...harnesses === undefined ? {} : { harnessDefinitions: withBuiltIns(harnesses) },
-    ...apiOptions,
+    ...apiProbes === undefined ? {} : { probes: apiProbes },
+    ...apiOverrides,
   });
-  let api = await startApi(optionsAt(0));
+  let api = await composed.startApi(optionsAt(0));
   t.after(async () => {
-    await services.close();
     await api.close();
-    claude.close();
+    await composed.close();
     await images?.close();
     await backfill?.close();
     registry.close();
@@ -295,7 +298,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     async stop() {
       const { port } = api;
       await api.close();
-      return async () => { api = await startApi(optionsAt(port)); };
+      return async () => { api = await composed.startApi(optionsAt(port)); };
     },
   };
 }

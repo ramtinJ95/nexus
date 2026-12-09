@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { antigravityLogins, antigravityLoginFile, antigravitySignInMs, googleSignInUrl } from "./antigravity-login.ts";
 import { tokenHandoff } from "./chatgpt-token.ts";
-import { parseConfig } from "./main.ts";
+import { parseConfig } from "./config.ts";
 import { antigravityRedirect } from "../contract/logins.ts";
 import { antigravityTokenGrant } from "../protocol/secret-grants.ts";
 import { agyLogin, agyLoginScript } from "../probe/guest/launchers.ts";
