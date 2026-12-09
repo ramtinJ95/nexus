@@ -5,7 +5,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough, Writable } from "node:stream";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { Question } from "../contract/reviews.ts";
 import { main } from "./main.ts";
 import { laptop, phone, setup, type Run } from "../test-support/cli-kit.ts";

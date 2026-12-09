@@ -17,7 +17,7 @@ import type { ProbeClient } from "../protocol/client.ts";
 import { listsRunning } from "./locator.ts";
 import type { Registry } from "./registry.ts";
 import { clockSkewMs, type ClaudeWorker } from "./claude-worker.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { bootWorkerDriver, threadWorkerDriver } from "./worker-driver.ts";
 
 type ClaudeLaunchRegistry = Pick<Registry, "threads">;

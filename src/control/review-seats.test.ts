@@ -13,7 +13,7 @@ import { landing } from "./dashboard/cards.ts";
 import { phaseNote } from "./wording.ts";
 import { ended, findingsOf, landable, roundsSpent } from "./review-model.ts";
 import type { Review } from "../contract/reviews.ts";
-import { reviewerFor, secondReviewerFor } from "./review.ts";
+import { reviewerFor, secondReviewerFor } from "./review-seats.ts";
 import { soloPolicy } from "./install-policy.ts";
 import { defaultSecondReview } from "../contract/projects.ts";
 import { reviewerCaller, senders } from "./agent-protocol.ts";

@@ -11,7 +11,7 @@ import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { claudeWorkerAt } from "../test-support/registry-kit.ts";
 import type { TailnetNodeId } from "../foundation/ids.ts";
 import { transcriptStart, type WorkerEntry } from "../control/claude-transcript.ts";

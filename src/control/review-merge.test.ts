@@ -8,7 +8,7 @@ import { landing } from "./dashboard/cards.ts";
 import { phaseNote, reviewSaid, roundNote } from "./wording.ts";
 import { ended, humanLabel, roundsSpent } from "./review-model.ts";
 import type { Review } from "../contract/reviews.ts";
-import { githubChecksMs } from "./review.ts";
+import { githubChecksMs } from "./review-merge.ts";
 import { prWatchMs } from "./pr-watch-model.ts";
 import { tempDir, until, watch } from "../test-support/kit.ts";
 import { testReview } from "../test-support/registry-kit.ts";

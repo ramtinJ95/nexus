@@ -15,7 +15,7 @@ import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { claudeWorkerAt } from "./registry-kit.ts";
 import type { ReviewLoop } from "../control/review.ts";
 import { Refusal } from "../control/refusal.ts";

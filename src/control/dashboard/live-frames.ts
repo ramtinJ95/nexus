@@ -1,7 +1,7 @@
 /** Renders a thread's conversation region, and the frames its stream sends as the run grows. */
 import { createHash } from "node:crypto";
 import type { ConversationView } from "@earendil-works/pi-durable";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import type { ThreadId } from "../../foundation/ids.ts";
 import type { WorkerConversation } from "../../contract/worker-entry.ts";
 import { agentView, type AgentView } from "../../contract/threads.ts";

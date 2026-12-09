@@ -17,7 +17,7 @@ import { keyedSerialQueue } from "../util/single-flight.ts";
 import type { ClaudeSent } from "../contract/threads.ts";
 import { inlinePromptChars } from "../protocol/commands.ts";
 import { bootWorkerDriver, resolveWorkerHarness, textSha256 } from "./worker-driver.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 
 type InboxRegistry = Pick<Registry, "threads" | "nodes">;
 

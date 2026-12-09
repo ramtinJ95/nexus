@@ -23,7 +23,7 @@ import type { Pipeline } from "./pipeline.ts";
 import type { ItemRecord } from "./pipeline-store.ts";
 import type { Proposal, ProposalQuestion, Unanswered } from "../contract/reviews.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { bootWorkerDriver, indefinite } from "./worker-driver.ts";
 import { isItemId, itemIdFrom, type ItemId, type ThreadId } from "../foundation/ids.ts";
 import { notConfigured } from "./not-configured.ts";

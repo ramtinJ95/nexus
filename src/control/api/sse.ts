@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { Frames, Watch } from "../conversation-view.ts";
 import type { Registry } from "../registry.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import type { TailnetNodeId, ThreadId } from "../../foundation/ids.ts";
 import type { NexusEvent } from "../../contract/streams.ts";
 import { Refusal } from "../refusal.ts";

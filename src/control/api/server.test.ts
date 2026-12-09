@@ -5,7 +5,7 @@ import { probeError } from "../../protocol/http.ts";
 import { BodyTooLarge } from "../../node-base/request-body.ts";
 import { deployment, reporterHeaders, testApi, withThread } from "../../test-support/api-kit.ts";
 import type { TailnetNodeId } from "../../foundation/ids.ts";
-import { errorReply } from "./server.ts";
+import { errorReply } from "./http-server.ts";
 import { DeployDraining } from "../drain.ts";
 import { Refusal } from "../refusal.ts";
 

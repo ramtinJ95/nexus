@@ -25,7 +25,6 @@ import { pylonStore, type ListedPylon, type PortRange, type StoredPylon } from "
 import { sessionActivityStore } from "./session-activity-store.ts";
 import type { ArchiveFacts, ClaudeStop, Output, Placement, StoredThread, Thread, ThreadSetup, ThreadStatus } from "../contract/threads.ts";
 
-export type { Thread } from "../contract/threads.ts";
 export type { AppendEvent } from "./event-log.ts";
 export type { ListedPylon, PortRange, StoredPylon } from "./pylon-store.ts";
 

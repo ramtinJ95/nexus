@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeHook, claudeProjects, workersDir } from "../../../images/pylon/nexus-contract.ts";
 import type { WorkerConversation } from "../../contract/worker-entry.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import type { WorkerEntry } from "../../contract/worker-entry.ts";
 import type { CommandResult } from "../../protocol/commands.ts";
 import { harnessDefinitionsSchema } from "../../protocol/agent-kinds.ts";

@@ -15,8 +15,7 @@ import { json, jsonOrNull, type Db, type Holding, type Row } from "./db.ts";
 import type { EventKind } from "../contract/streams.ts";
 import type { Handoff } from "../contract/handoff.ts";
 import type { ClaudeResume, ClaudeSent, ClaudeStop, ClaudeWorkerState } from "../contract/threads.ts";
-import { bootWorkerDriver, textSha256, typedForm } from "./worker-driver.ts";
-export { textSha256, typedForm };
+import { bootWorkerDriver, textSha256 } from "./worker-driver.ts";
 
 /**
  * What a handoff's worker keeps of its start: where it came from, the git state its seed applies, the conversation if

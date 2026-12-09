@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { PassThrough } from "node:stream";
 import { maxStreams, maxStreamsPerCaller } from "./sse.ts";
 import type { AttachTiming } from "../attach.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { processStream } from "../../backends/process-stream.ts";
 import { encodeMessage } from "../../contract/attach.ts";
 import { terminalSize } from "../../contract/attach.ts";

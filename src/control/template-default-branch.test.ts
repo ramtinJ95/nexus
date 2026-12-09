@@ -21,7 +21,7 @@ import { tempDir } from "../test-support/kit.ts";
 import { projectMirror } from "./mirror.ts";
 import { peopleOf, type People } from "./people.ts";
 import { repoInitCommand, templateCheckout } from "../backends/pylon-boot.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { ImageId, Person, ProjectId, TemplateId } from "../foundation/ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import type { CloneRepo } from "../protocol/spawn.ts";

@@ -25,7 +25,7 @@ import { reviewLoop, type ReviewDeps, type ReviewLoop } from "./review.ts";
 import { heard } from "./agent-conversation.ts";
 import { Refusal } from "./refusal.ts";
 import type { Start } from "./start-request.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { ImageId, Person, PylonId, ThreadId } from "../foundation/ids.ts";
 import type { Job } from "../protocol/jobs.ts";
 import type { PylonCommand } from "../protocol/commands.ts";

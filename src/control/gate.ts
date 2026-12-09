@@ -21,7 +21,7 @@ import { runningProbe } from "./locator.ts";
 import { lineWait } from "./placement-model.ts";
 import { NoRoom, Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { Start, StartRequest } from "./start-request.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";
 

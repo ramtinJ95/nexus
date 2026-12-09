@@ -2,7 +2,7 @@ import type { Starter } from "../people.ts";
 import type { z } from "zod";
 import { isPipelineRequestId, requestIds, type Person, type ProjectId, type ThreadId } from "../../foundation/ids.ts";
 import type { StartKey } from "../start-request.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { Refusal } from "../refusal.ts";
 import { observedPylon } from "../node-store.ts";
 import { queuedView } from "../queue.ts";

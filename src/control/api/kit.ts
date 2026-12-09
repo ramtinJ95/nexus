@@ -10,7 +10,7 @@ import type { TurnGate } from "../drain.ts";
 import type { InstallPolicy } from "../install-policy.ts";
 import { Refusal } from "../refusal.ts";
 import type { Registry } from "../registry.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import type { ThreadAgents, ThreadHarness } from "../thread-agent.ts";
 import type { Start } from "../start-request.ts";
 import type { Access, Policy, Role } from "./access.ts";

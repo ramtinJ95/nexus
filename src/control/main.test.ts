@@ -23,7 +23,7 @@ import { defaultHarnessModel } from "../protocol/models.ts";
 import { openRegistry } from "./registry.ts";
 import { rewindTo, versionBefore } from "../test-support/schema-kit.ts";
 import { addThread, seedRegistry, testRegistry } from "../test-support/registry-kit.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 
 const example = await readFile(new URL("../../deploy/control.example.json", import.meta.url), "utf8");
 const probeExample = await readFile(new URL("../../deploy/probe.example.json", import.meta.url), "utf8");

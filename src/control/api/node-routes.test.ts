@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { stoppedPylon, testCapacity, testObservation } from "../../test-support/kit.ts";
 import type { ImageId, NodeName, PylonId, TailnetNodeId } from "../../foundation/ids.ts";
 import type { ProjectPlacement, NodeMetrics } from "../../contract/reports.ts";

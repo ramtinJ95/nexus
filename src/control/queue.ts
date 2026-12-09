@@ -18,7 +18,7 @@ import { newThreadId, requestIds, type ThreadId } from "../foundation/ids.ts";
 import { singleFlight } from "../util/single-flight.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { checkStart, prefixFor, resourcesOf } from "./threads.ts";
 import type { Start, StartKey, StartRequest } from "./start-request.ts";
 import type { SetupStore } from "./setups.ts";

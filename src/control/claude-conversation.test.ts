@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { queryObjects } from "node:v8";
 import { claudeConversations } from "./claude-conversation.ts";
 import { openRegistry, type Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { addThread, observeNode, seedRegistry, testProject, testRegistry, claudeWorkerAt } from "../test-support/registry-kit.ts";
 import { transcriptStart, type WorkerEntry } from "./claude-transcript.ts";
 import { maxEntries } from "../contract/streams.ts";

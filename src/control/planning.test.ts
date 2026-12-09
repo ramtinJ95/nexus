@@ -7,7 +7,7 @@ import { fakeHarness } from "../test-support/fake-harness.ts";
 import { planBlocks, planning, proposalItem } from "./planning.ts";
 import { planningPrefix } from "./agent-protocol.ts";
 import { openRegistry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { storedTranscripts } from "../test-support/registry-kit.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { threadServices } from "./thread-services.ts";

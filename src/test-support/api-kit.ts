@@ -24,7 +24,7 @@ import { maxStreamsPerCaller } from "../control/api/sse.ts";
 import { fakeHarness } from "./fake-harness.ts";
 import { openRegistry, type Registry } from "../control/registry.ts";
 import type { JoinedNode } from "../control/node-store.ts";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { ImageRollout } from "../control/image-rollout.ts";
 import type { UsageBackfillJob } from "../control/usage-backfill.ts";
 import type { ProjectMirror } from "../control/templates.ts";

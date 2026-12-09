@@ -39,11 +39,12 @@ import type { Registry } from "../registry.ts";
 import type { SetupStore } from "../setups.ts";
 import type { Start } from "../start-request.ts";
 import { noConversation, threadAgents, type ThreadAgents, type ThreadHarness } from "../thread-agent.ts";
-import type { PortRange, Thread } from "../thread-store.ts";
+import type { PortRange } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { anyAllowed, apiAccess } from "./access.ts";
 import { apiAdmission, foreignSite, opensPage } from "./admission.ts";
 import type { ConfigFacts } from "./config-routes.ts";
-import { errorReply, listenHttp, makeHttpServer, pathOf, readJson, requireJson, send, sendFile } from "./http-server.ts";
+import { listenHttp, makeHttpServer, pathOf, readJson, requireJson, send, sendFile } from "./http-server.ts";
 import { ok, on, parse, type ApiKit, type RouteEntry } from "./kit.ts";
 import { pylonAccess } from "./pylon-access.ts";
 import type { DeploymentOptions } from "./release-routes.ts";
@@ -51,9 +52,7 @@ import { featureRoutes } from "./routes.ts";
 import { eventStreams, type EventStreamTimers } from "./sse.ts";
 import { threadViews } from "./thread-view.ts";
 import { startTlsRenewal, type HttpsOptions } from "./tls-renewal.ts";
-import { attachPolicy, maxExecs, maxExecsPerCaller, wsUpgrades } from "./ws-upgrades.ts";
-
-export { errorReply, featureRoutes, maxExecs, maxExecsPerCaller };
+import { attachPolicy, wsUpgrades } from "./ws-upgrades.ts";
 
 export interface ApiListenOptions {
   host: string;

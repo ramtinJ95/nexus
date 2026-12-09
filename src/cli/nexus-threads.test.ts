@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { planningPrefix } from "../control/agent-protocol.ts";
 import type { QueuedThread, ThreadRow } from "../contract/threads.ts";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { claudeWorkerAt, testPylon, testThread } from "../test-support/registry-kit.ts";
 import type { ProjectId } from "../foundation/ids.ts";
 import type { InterruptWorkerOutcome } from "../protocol/commands.ts";

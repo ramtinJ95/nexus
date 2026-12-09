@@ -1,7 +1,7 @@
 /** Renders the home page: what waits on the person beside the work in flight, and the preview of a thread picked from either. */
 import type { NodeName } from "../../foundation/ids.ts";
 import type { ServerDetail, ThreadNeed } from "../wire.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 import { landsOnItsOwn } from "../project.ts";
 import type { Project } from "../../contract/projects.ts";
 import { cannotLand, settled } from "../review-model.ts";

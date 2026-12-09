@@ -7,7 +7,7 @@
 import { singleFlight } from "../util/single-flight.ts";
 import { logOnce, type Log } from "./log-once.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { deletesPerPass, purgesPerPass, retainedFrom, retentionStep, type RetainedThread } from "./retention.ts";
 
 export function retentionPass({ registry, deleteThread, log }: { registry: Pick<Registry, "threads" | "now">; deleteThread(t: Thread): Promise<unknown>; log: Log }) {

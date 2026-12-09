@@ -3,7 +3,7 @@ import type { ThreadId } from "../foundation/ids.ts";
 import type { ItemPhase, PipelineItem } from "../contract/projects.ts";
 import type { QueuedThread } from "../contract/threads.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { ServerDetail, ThreadNeed } from "./wire.ts";
 import { personNeeds } from "./work-model.ts";
 import { isOpenStatus } from "./reconcile.ts";

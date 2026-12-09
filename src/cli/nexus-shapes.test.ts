@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import type { NodeHealth } from "../protocol/client.ts";
 import { processStream } from "../backends/process-stream.ts";
 import { checkoutDir } from "../../images/pylon/nexus-contract.ts";

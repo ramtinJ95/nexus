@@ -53,11 +53,9 @@ import {
 } from "./review-seats.ts";
 import { outboxParty, resend, reviewTalk, send, throttle, toBuilder, withRound } from "./review-talk.ts";
 import type { Start, StartRequest } from "./start-request.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { owedOf, servesReview, threadRole } from "./work-model.ts";
 import { defaultWorkerHarness, resolveWorkerHarness } from "./worker-driver.ts";
-
-export { githubChecksMs, reviewerFor, secondReviewerFor };
 
 type ReviewRegistry = Pick<Registry, "threads" | "questions" | "releases" | "reviews" | "nodes" | "now" | "planning" | "prWatches" | "projects" | "roles" | "harnesses" | "policy"> & { placement: Pick<Registry["placement"], "heldFor"> };
 

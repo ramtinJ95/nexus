@@ -20,7 +20,7 @@ import { settled, trackStep } from "./review-model.ts";
 import type { Review } from "../contract/reviews.ts";
 import { checkBeside, heldNote, liveNote, phaseNote } from "./wording.ts";
 import type { Registry } from "./registry.ts";
-import type { Thread } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { attentionLabels } from "./plain-wording.ts";
 import { owedOf, personNeeds, prLocationOf, type PersonNeed } from "./work-model.ts";
 import { checkStart, prefixFor, startKey } from "./threads.ts";

@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Readable, Writable } from "node:stream";
-import type { Thread } from "../control/thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { titleOf } from "../contract/thread-title.ts";
 import type { TailnetNodeId } from "../foundation/ids.ts";
 import { testCertificate } from "../test-support/test-certificate.ts";

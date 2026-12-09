@@ -40,7 +40,8 @@ import type { InstallPolicy } from "./install-policy.ts";
 import { claudeLaunch } from "./claude-launch.ts";
 import { threadWorkerDriver } from "./worker-driver.ts";
 import type { Registry } from "./registry.ts";
-import type { PortRange, StoredPylon, Thread } from "./thread-store.ts";
+import type { PortRange, StoredPylon } from "./thread-store.ts";
+import type { Thread } from "../contract/threads.ts";
 import { tickTemplateBuild } from "./template-builds.ts";
 
 type LoopRegistry = Pick<Registry, "threads" | "images" | "nodeMetrics" | "nodes" | "projects" | "placement" | "usage" | "now">;

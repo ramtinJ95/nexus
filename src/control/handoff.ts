@@ -18,8 +18,7 @@ import { beforeBytes, type TranscriptCursor } from "./claude-transcript.ts";
 import type { WorkerHandoff } from "./claude-worker.ts";
 import { Refusal } from "./refusal.ts";
 import type { Registry } from "./registry.ts";
-import { transcriptIn, workerDriverFor } from "./worker-driver.ts";
-export { transcriptIn };
+import { workerDriverFor } from "./worker-driver.ts";
 
 const cameFrom = ({ from }: Handoff) => `${from.host}:${from.path}`;
 

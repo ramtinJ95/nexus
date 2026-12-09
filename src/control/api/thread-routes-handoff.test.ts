@@ -13,7 +13,7 @@ import { continuesFrom } from "../handoff.ts";
 import { processStream } from "../../backends/process-stream.ts";
 import { attachTo, node, observeNode, observeRunning, project, seedApi, testApi } from "../../test-support/api-kit.ts";
 import { notesHarness as notes } from "../../test-support/handoff-kit.ts";
-import type { Thread } from "../thread-store.ts";
+import type { Thread } from "../../contract/threads.ts";
 
 const commit = "c".repeat(40);
 const conversation = { harness: "claude-code", session: "laptop-1", files: [{ path: "projects/-work-acme/laptop-1.jsonl" }] };
