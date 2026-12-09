@@ -168,7 +168,7 @@ export function clientByteStream(socket: Duplex, head: Buffer, options?: StreamO
  * The frames in `head` and then `source`. Chunks wait in a queue, without being joined, until a whole frame is in
  * it, so a frame that arrives in many chunks is copied once, not once per chunk.
  */
-async function* frames(source: AsyncIterable<Buffer>, head: Buffer): AsyncGenerator<{ type: number; payload: Buffer }> {
+export async function* frames(source: AsyncIterable<Buffer>, head: Buffer = Buffer.alloc(0)): AsyncGenerator<{ type: number; payload: Buffer }> {
   const queue: Buffer[] = [];
   /** Where the unread bytes start in `queue[0]`. */
   let offset = 0;
