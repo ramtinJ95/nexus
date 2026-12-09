@@ -1,9 +1,9 @@
 /** The dashboard's Health link, which counts the problems not seen, and the Health page. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callText } from "../test-support/kit.ts";
-import type { DoctorReport } from "../contract/reports.ts";
-import { laptop, testApi } from "../test-support/api-kit.ts";
+import { callText } from "../../test-support/kit.ts";
+import type { DoctorReport } from "../../contract/reports.ts";
+import { laptop, testApi } from "../../test-support/api-kit.ts";
 
 const latest: DoctorReport = {
   at: "2026-11-02T00:30:00.000Z", status: "fail", checks: [
