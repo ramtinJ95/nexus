@@ -50,6 +50,7 @@ export function usageBackfill(options: {
   /** Asks the node's loop for a pass, so the wake or pause of a pylon goes out at once. */
   wake(node: NodeName): void;
   log?: (message: string) => void;
+  clock?: () => number;
   intervalMs?: number;
   /** How long a woken pylon may take to run, 10 minutes by default. */
   bootMs?: number;
@@ -58,7 +59,7 @@ export function usageBackfill(options: {
   /** How long after an archive's failed settle the next is tried, an hour by default. */
   settleRetryMs?: number;
 }): UsageBackfillJob {
-  const { registry, counter, wake, log = (message: string) => console.error(message), intervalMs = 2_000, bootMs = 600_000, pauseMs = 600_000, settleRetryMs = 3_600_000 } = options;
+  const { registry, counter, wake, log = (message: string) => console.error(message), clock = Date.now, intervalMs = 2_000, bootMs = 600_000, pauseMs = 600_000, settleRetryMs = 3_600_000 } = options;
   const shutdown = new AbortController();
   const steps = singleFlight(async () => {
     try {
@@ -92,7 +93,7 @@ export function usageBackfill(options: {
     if (t.status === "deleted") return "it was deleted, and its pylon with it";
     if (t.status !== "archived") return "it is not archived any more, so live counting reads it";
     if (t.ownerLeft === true) return ownerLeftUnread(t);
-    if (desiredPhase(t, Date.now()) === "deleted") return `its disk was deleted ${duration(diskHoldMs(t.startedBy))} after it was archived, once its usage was read and backed up`;
+    if (desiredPhase(t, clock()) === "deleted") return `its disk was deleted ${duration(diskHoldMs(t.startedBy))} after it was archived, once its usage was read and backed up`;
     const p = registry.threads.pylon(t.pylonId);
     if (p === undefined) return "its pylon has no record";
     if (p.failed !== null) return `its pylon failed: ${p.failed}`;
@@ -226,7 +227,7 @@ export function usageBackfill(options: {
       }
       if (o === "absent") {
         // A disk that went with its usage unread keeps that on record.
-        if (p.submitted === null && t.usageUnread === undefined) registry.usage.finishUsageHold({ by: "settle", thread: t.id }, null, Date.now());
+        if (p.submitted === null && t.usageUnread === undefined) registry.usage.finishUsageHold({ by: "settle", thread: t.id }, null, clock());
         continue;
       }
       if (o.phase === "stopped" && !pass.imageHeld(p)) {
@@ -255,7 +256,7 @@ export function usageBackfill(options: {
     const t = registry.threads.thread(id)!;
     const p = registry.threads.pylon(t.pylonId);
     const finish = (reason: string | null) => {
-      registry.usage.finishUsageHold(hold, reason, Date.now());
+      registry.usage.finishUsageHold(hold, reason, clock());
       if (p !== undefined) wake(p.node);
     };
     if (t.status === "deleted") return finish("it was deleted while it was read");
@@ -303,7 +304,7 @@ export function usageBackfill(options: {
   }
 
   async function step() {
-    const now = Date.now();
+    const now = clock();
     const hold = registry.usage.usageHold();
     if (hold !== null) return hold.phase === "reading" ? reading(hold, now) : pausing(hold, now);
     if (nextSettle(now) !== "none" || !registry.usage.usageBackfillRunning()) return;
@@ -324,13 +325,13 @@ export function usageBackfill(options: {
     status: () => registry.usage.usageBackfill(),
     plan,
     start() {
-      const state = registry.usage.startUsageBackfill(plan().map((r) => r.thread), Date.now());
+      const state = registry.usage.startUsageBackfill(plan().map((r) => r.thread), clock());
       void steps.rerun();
       return state;
     },
     stop() {
       const run = registry.usage.usageBackfill();
-      const state = registry.usage.stopUsageBackfill(Date.now());
+      const state = registry.usage.stopUsageBackfill(clock());
       const held = run.state === "running" && run.current !== null ? registry.threads.pylon(registry.threads.thread(run.current.thread)!.pylonId) : undefined;
       if (held !== undefined) wake(held.node);
       return state;
