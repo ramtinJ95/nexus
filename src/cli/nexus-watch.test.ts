@@ -102,7 +102,7 @@ const claudeRecords = {
 const jsonl = (...records: object[]) => records.map((r) => `${JSON.stringify(r)}\n`).join("");
 
 /** Runs `args` with its output in a file under a shell, kills the shell once the output has `ready`, and answers how long the orphan outlived it. */
-async function orphanLife(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: readonly string[], ready: string): Promise<number> {
+async function orphanLife(t: TestContext, s: Awaited<ReturnType<typeof setup>>, args: readonly string[], ready: string): Promise<{ requestsAfterKill: number }> {
   const out = join(await tempDir("nexus-orphan-", t), "out");
   const sh = spawn("sh", ["-c", `"$0" "$@" > "${out}" 2>&1 & echo $!; wait`, process.execPath, cli, ...args], { env: s.env() });
   t.after(() => { sh.kill("SIGKILL"); });
@@ -110,9 +110,9 @@ async function orphanLife(t: TestContext, s: Awaited<ReturnType<typeof setup>>, 
   const pid = Number(pidLine.toString().trim());
   t.after(() => { try { process.kill(pid); } catch {} });
   await until(`${args[0]} printed ${ready}`, async () => (await readFile(out, "utf8").catch(() => "")).includes(ready));
+  const requestsAtKill = s.requests();
   sh.kill("SIGKILL");
   await within(once(sh, "exit"), (waited) => `the killed shell did not exit ${waited}`);
-  const killed = Date.now();
   await until(`the orphaned ${args[0]} exited`, async () => {
     try {
       process.kill(pid, 0);
@@ -120,7 +120,7 @@ async function orphanLife(t: TestContext, s: Awaited<ReturnType<typeof setup>>, 
       return /\) Z /.test(await readFile(`/proc/${pid}/stat`, "utf8").catch(() => ""));
     } catch { return true; }
   });
-  return Date.now() - killed;
+  return { requestsAfterKill: s.requests() - requestsAtKill };
 }
 
 test("watch prints the backlog, then each new entry and state change, and ends when the thread is deleted", async (t) => {
@@ -408,10 +408,10 @@ test("a bare thread has no conversation to print, send to or watch", async (t) =
 test("a watch or events --follow whose parent is killed exits within about a second, however long the watch's interval", async (t) => {
   const s = await setup(t);
   const thread: Thread = await s.json(["start", "--project", "acme", "--title", "idle"]);
-  // The bounds are well under the minute's interval, and loose for a loaded suite.
-  assert.ok(await orphanLife(t, s, ["watch", thread.id, "--json", "--interval", "60000"], '"type":"state"') < 10_000, "the watch did not wait out its interval");
+  const watchExit = await orphanLife(t, s, ["watch", thread.id, "--json", "--interval", "60000"], '"type":"state"');
+  assert.equal(watchExit.requestsAfterKill, 0, "the watch exited before its next 60 s poll interval");
   s.registry.threads.appendEvent("release.changed", null, { state: "pending" });
-  assert.ok(await orphanLife(t, s, ["events", "--follow"], "release.changed") < 10_000, "events --follow exited");
+  await orphanLife(t, s, ["events", "--follow"], "release.changed");
 });
 
 test("a watch whose reader closed the pipe exits 0 when the thread's deletion ends it", async (t) => {

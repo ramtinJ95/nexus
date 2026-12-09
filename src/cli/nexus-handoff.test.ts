@@ -12,7 +12,6 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Writable } from "node:stream";
-import { setTimeout as sleep } from "node:timers/promises";
 import { checkoutDir, claudeHook } from "../../images/pylon/nexus-contract.ts";
 import type { HarnessView } from "../contract/config.ts";
 import { claudeProjectSlug, seedPath } from "../contract/handoff.ts";
@@ -42,7 +41,7 @@ type Open = Extract<PylonCommand, { kind: "open-session" }>;
 
 async function handoffSetup(t: TestContext, opens?: Parameters<typeof bootingProbe>[3]) {
   // Before the kit's hook, which closes the registry the loop writes to, since the hooks run in the order they were added.
-  let loop: { close(): Promise<void> } | undefined;
+  let loop: ReturnType<typeof startLoop> | undefined;
   t.after(() => loop?.close());
   const s = await setup(t);
   const laptop = await laptopCheckout(t);
@@ -88,6 +87,7 @@ async function handoffSetup(t: TestContext, opens?: Parameters<typeof bootingPro
     spawns: () => probe.jobs.flatMap((job) => job.kind === "spawn" ? [job] : []),
     /** The transcript of `session` in the pylon, where Claude Code there reads and writes it. */
     transcript: (session: string) => join(pylon.root, ".claude/projects", claudeProjectSlug(checkoutDir), `${session}.jsonl`),
+    tick: () => loop!.wake(node),
     port: Number(new URL(s.localUrl).port),
   };
 }
@@ -232,8 +232,12 @@ test("a handoff run again while its seeded session is still launching waits for 
     const [thread] = h.threads();
     return thread !== undefined && h.s.registry.threads.claudeWorker(thread.id)?.state === "starting";
   });
+  const connectsBefore = h.s.proxy.connects.length;
   const again = h.handoff();
-  await sleep(300);
+  // `again` opens one pooled GET connection and one fresh POST /v1/threads connection before polling the launching worker.
+  await until("the second handoff submitted its start request", () => h.s.proxy.connects.length >= connectsBefore + 2);
+  const requestsAfterPost = h.s.requests();
+  await until("the second handoff read the launching thread state", () => h.s.requests() > requestsAfterPost);
   launch.resolve();
   const [ran, reran] = await Promise.all([first, again]);
   const [thread] = h.threads();
@@ -254,7 +258,8 @@ test("a handed-off session whose transcript is gone at its launch fails, and no 
   assert.match(run.stderr, new RegExp(`thread ${thread!.id} has the checkout and the conversation, but its Claude Code session did not start: .*${gone}`));
 
   // Every launch of a handoff says its history is imported, which is what makes the probe fail without the transcript.
-  await sleep(200);
+  await h.tick();
+  await h.tick();
   const session = h.s.registry.threads.claudeWorker(thread!.id)!.handoff!.session;
   assert.deepEqual(h.opened().map(({ resume, history }) => ({ resume, history })), [{ resume: session, history: "imported" }], "one launch, and none after it under another session");
   const shown = await h.s.json(["show", thread!.id]);
