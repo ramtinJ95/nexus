@@ -12,7 +12,7 @@ import { peopleOf } from "./people.ts";
 import { readConfig, type ControlPlaneConfig } from "./config.ts";
 import { githubIdentity as readGithubIdentity, loginStore } from "./logins.ts";
 import { assertPrivateKeyPem, githubDeviceFlow, installationTokenSource } from "./github-app.ts";
-import { bundleDelivery, setupStore } from "./setups.ts";
+import { setupStore } from "./setups.ts";
 import { personSetups, personStore } from "../node-base/people-layout.ts";
 import { antigravityTokenGrant, chatgptTokenGrant, tokenChecks } from "../protocol/secret-grants.ts";
 import type { GitIdentity } from "../protocol/spawn.ts";
@@ -24,8 +24,8 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import { chatgptToken, harnessModels, loginState, nexusAgentOff, openCredentials } from "./harness/credentials.ts";
 import { senders, type Sender } from "./agent-protocol.ts";
 import { agentOff, gateTurns, judgmentsOnly } from "./harness-policy.ts";
-import { openHarnessHost, type ConversationId } from "./harness/host.ts";
-import { startApi } from "./api/server.ts";
+import { openHarnessHost, type ConversationId, type HarnessHost } from "./harness/host.ts";
+import { composeControlPlane } from "./compose.ts";
 import { retentionPass } from "./retention-pass.ts";
 import { retentionPassMs } from "./retention.ts";
 import { registryLocator } from "./locator.ts";
@@ -36,9 +36,6 @@ import type { NodeRecord } from "./node-store.ts";
 import { peerHandoff } from "./peers.ts";
 import { controlGitHub, githubRepo, type GitHub, type TokenAnswer } from "./github.ts";
 import { reviewLoop } from "./review.ts";
-import { agentReader } from "./agent-conversation.ts";
-import { claudeConversations } from "./claude-conversation.ts";
-import { threadServices } from "./thread-services.ts";
 import { projectMirror } from "./mirror.ts";
 import { checkRuns, verifyGate } from "./gate.ts";
 import { prWatcher } from "./pr-watch.ts";
@@ -54,15 +51,12 @@ import { usageBackfill } from "./usage-backfill.ts";
 import { startImageRollout } from "./image-rollout.ts";
 import { loadImageRecipe, readClaudeManagedSettings, releasePins } from "../image/recipe.ts";
 import { imageIdOf } from "../protocol/images.ts";
-import { withBuiltIns } from "../protocol/harnesses.ts";
 import { runningCommit } from "../deploy/health.ts";
 import { tokenHandoff } from "./chatgpt-token.ts";
 import { antigravityLoginFile, antigravityLogins } from "./antigravity-login.ts";
-import { ownerLogins } from "./owner-logins.ts";
 import { chatgptLogins, githubLogins, type ChatgptSignInFlow } from "./login-flows.ts";
 import type { CredentialStore } from "@earendil-works/pi-ai";
 import { archiveOwnersLeft, retryFailedOfOwnersLeft } from "./owners-left.ts";
-import { isDraining, turnGate } from "./drain.ts";
 import { checkEveryMs, healthPasses, runDoctor, servedCertificate } from "./doctor-run.ts";
 import { backedUpAt, readBackupStatus } from "./backup-status.ts";
 import { backupStatusFile, ports } from "../node-base/node-layout.ts";
@@ -152,16 +146,87 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const antigravityHandoff = services.start(antigravity === undefined ? null : { everyMs: 60_000, ...tokenHandoff({ grant: antigravityTokenGrant, probes: () => [...probeMap.values()], token: antigravity.token, log }) });
   const logins = loginStore(personStore(config.harness.credentials));
   const setups = setupStore(personSetups(config.harness.credentials));
-  const owners = services.start(people.shared ? ownerLogins({
-    registry, logins, setups, probes: probeMap, log,
-    ...chatgptAccess === undefined ? {} : { access: chatgptAccess },
-    ...appFlow === null ? {} : { githubRefresh: (refreshToken) => appFlow!.refresh(refreshToken) },
-  }) : null);
-  const bundles = owners ?? bundleDelivery({ setups, probes: probeMap });
-  // Each person's ChatGPT and GitHub App tokens are refreshed with ten minutes left, so a pass a minute hands every pylon the new one well before the old expires.
-  if (people.shared) {
-    services.start({ everyMs: 60_000, poll: () => owners!.refreshAll([...people.roles.keys()]) });
-  }
+  const { github, landing } = standIn !== undefined
+    ? { github: standIn, landing: null }
+    : appToken !== undefined
+      ? controlGitHub(appToken, people, () => appInstallation!.status())
+      : token === null
+        ? { github: null, landing: null }
+        : controlGitHub(token, people);
+  const mirror = projectMirror({ githubToken: appToken ?? token });
+  const peers = services.start(peerHandoff({ registry, probes: probeMap, log }));
+  let loop!: ReturnType<typeof startLoop>;
+  let wakeThread!: ReturnType<typeof threadWaker>;
+  const composed = await composeControlPlane<HarnessHost>({
+    registry,
+    probes: probeMap,
+    people,
+    logins,
+    setups,
+    ownerLogins: {
+      ...chatgptAccess === undefined ? {} : { access: chatgptAccess },
+      ...appFlow === null ? {} : { githubRefresh: (refreshToken) => appFlow!.refresh(refreshToken) },
+    },
+    mirror,
+    log,
+    dotfiles: config.dotfiles,
+    gitIdentity: config.gitIdentity,
+    guide,
+    harnesses: config.harnesses,
+    models: claudeManaged.policy,
+    nexusAgentOff: off,
+    githubApp: appInstallation !== null,
+    queue: github !== null,
+    planning: true,
+    async runtime({ gate, owners }) {
+      services.start(owners);
+      // Each person's ChatGPT and GitHub App tokens are refreshed with ten minutes left, so a pass a minute hands every pylon the new one well before the old expires.
+      if (people.shared) {
+        services.start({ everyMs: 60_000, poll: () => owners!.refreshAll([...people.roles.keys()]) });
+      }
+      loop = services.start(startLoop({
+        registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people,
+        githubAppToken: appToken, guide,
+        onSnapshot(node, observation) {
+          handoff?.observed(observation);
+          antigravityHandoff?.observed(observation);
+          owners?.observed(node, observation);
+          if (people.shared) retryFailedOfOwnersLeft(registry, node, observation, log);
+          peers.observed(node, observation.probeBootId);
+        },
+      }));
+      const wake = (node: NodeName) => { void loop.wake(node); };
+      wakeThread = threadWaker(registry, wake);
+
+      const conversations = registry.threads.harnessThreads().map((thread) => ({ thread, id: Number(thread.conversationId) as ConversationId }));
+      const rawHarness = services.start(await openHarnessHost({
+        storagePath: config.harness.storage,
+        models,
+        model: config.harness.model,
+        locator: registryLocator({ registry, probes: probeMap, woken: loop.woken, waitMs: jobDeadlineMs.spawn }),
+        tailscaled,
+        ...(config.probeKeyFile === undefined ? {} : { probeKeyFile: config.probeKeyFile }),
+        threads: conversations.filter(({ thread }) => thread.status !== "deleted").map(({ thread, id }) => ({ threadId: thread.id, conversationId: id, agentTurnRunning: thread.agentTurnRunning })),
+        deleted: conversations.filter(({ thread }) => thread.status === "deleted").map(({ id }) => id),
+        onAborted: (id) => registry.threads.recordAborted(String(id)),
+        // The registry row is what the planner and the dashboard read.
+        onParked: (id, parked) => registry.threads.recordParked(id as ThreadId, parked),
+        onReply: (id, at) => registry.threads.recordReply(id as ThreadId, at),
+        // A shared install's harness runs failure judgments alone, on the install's one model login.
+        judgmentsOnly: people.shared,
+        senderName: (sender) => senders[sender as Sender].name,
+        onActivity(threadId, facts) {
+          const t = registry.threads.thread(threadId as ThreadId)!;
+          registry.threads.recordActivity(t.id, { agent: facts.lastAgentActivityAt, agentTurnRunning: facts.agentTurnRunning });
+          wakeThread(t);
+        },
+        log,
+      }));
+      const sharedHarness = people.shared ? judgmentsOnly(rawHarness) : rawHarness;
+      return { harness: gateTurns(off === undefined ? sharedHarness : agentOff(sharedHarness, off), gate), wake };
+    },
+  });
+  const { owners, bundles, harness, wake, claude, agents, threads } = composed;
   const chatgpt = owners === null ? undefined : services.start(chatgptLogins({ logins, changed: (person) => owners.chatgptChanged(person), ...chatgptSignIn === undefined ? {} : { flow: chatgptSignIn } }));
   const githubAppLogins = owners === null || appFlow === null ? undefined : services.start(githubLogins({
     logins,
@@ -169,49 +234,6 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     githubIdentity: githubIdentity ?? readGithubIdentity,
     changed: (person) => owners.githubChanged(person),
   }));
-  const peers = services.start(peerHandoff({ registry, probes: probeMap, log }));
-  const loop = services.start(startLoop({
-    registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people,
-    githubAppToken: appToken, guide,
-    onSnapshot(node, observation) {
-      handoff?.observed(observation);
-      antigravityHandoff?.observed(observation);
-      owners?.observed(node, observation);
-      if (people.shared) retryFailedOfOwnersLeft(registry, node, observation, log);
-      peers.observed(node, observation.probeBootId);
-    },
-  }));
-  const wake = (node: NodeName) => { void loop.wake(node); };
-  const wakeThread = threadWaker(registry, wake);
-
-  const conversations = registry.threads.harnessThreads().map((thread) => ({ thread, id: Number(thread.conversationId) as ConversationId }));
-  const rawHarness = services.start(await openHarnessHost({
-    storagePath: config.harness.storage,
-    models,
-    model: config.harness.model,
-    locator: registryLocator({ registry, probes: probeMap, woken: loop.woken, waitMs: jobDeadlineMs.spawn }),
-    tailscaled,
-    ...(config.probeKeyFile === undefined ? {} : { probeKeyFile: config.probeKeyFile }),
-    threads: conversations.filter(({ thread }) => thread.status !== "deleted").map(({ thread, id }) => ({ threadId: thread.id, conversationId: id, agentTurnRunning: thread.agentTurnRunning })),
-    deleted: conversations.filter(({ thread }) => thread.status === "deleted").map(({ id }) => id),
-    onAborted: (id) => registry.threads.recordAborted(String(id)),
-    // The registry row is what the planner and the dashboard read.
-    onParked: (id, parked) => registry.threads.recordParked(id as ThreadId, parked),
-    onReply: (id, at) => registry.threads.recordReply(id as ThreadId, at),
-    // A shared install's harness runs failure judgments alone, on the install's one model login.
-    judgmentsOnly: people.shared,
-    senderName: (sender) => senders[sender as Sender].name,
-    onActivity(threadId, facts) {
-      const t = registry.threads.thread(threadId as ThreadId)!;
-      registry.threads.recordActivity(t.id, { agent: facts.lastAgentActivityAt, agentTurnRunning: facts.agentTurnRunning });
-      wakeThread(t);
-    },
-    log,
-  }));
-
-  const gate = turnGate(() => isDraining(registry.releases.drain(), registry.now()));
-  const sharedHarness = people.shared ? judgmentsOnly(rawHarness) : rawHarness;
-  const harness = gateTurns(off === undefined ? sharedHarness : agentOff(sharedHarness, off), gate);
   const recipe = () => loadImageRecipe(undefined, undefined, { agentSetupFile: config.agentSetupFile, claudeManagedSettings: claudeManaged.content, imagePins: config.imagePins, harnesses: config.harnesses });
   const images = services.start(startImageRollout({
     registry, probes: probeMap, buildNode: config.imageBuildNode,
@@ -220,25 +242,12 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     release: runningCommit,
   }));
   const inbox = agentInbox({ registry, harness, probes: probeMap, wake: wakeThread, log });
-  const claude = services.start(claudeConversations({ registry, probes: probeMap, log }));
-  const agents = agentReader(registry, harness, claude);
+  services.start(claude);
   const usage = services.start(usageCounter({ registry, probes: probeMap, harness }));
-  const { github, landing } = standIn !== undefined
-    ? { github: standIn, landing: null }
-    : appToken !== undefined
-      ? controlGitHub(appToken, people, () => appInstallation!.status())
-      : token === null
-        ? { github: null, landing: null }
-        : controlGitHub(token, people);
   services.start(config.resumeAfterUsageLimit ? { everyMs: 30_000, ...usageLimitResumer({ registry, inbox, log }) } : null);
-  const mirror = projectMirror({ githubToken: appToken ?? token });
   const backfill = services.start(usageBackfill({ registry, counter: usage, wake }));
-  const threads = services.start(threadServices({
-    registry, harness, mirror, dotfiles: config.dotfiles, gitIdentity: config.gitIdentity, wake, gate, log,
-    queue: github !== null, planning: { replies: agents.replies }, people, models: claudeManaged.policy, owners: owners ?? undefined, setups, bundles,
-    githubApp: appInstallation !== null, guide, harnesses: config.harnesses, nexusAgentOff: off,
-  }));
-  const { startThread, queue, pipeline, planning } = threads.api;
+  services.start(threads);
+  const { startThread } = threads.api;
   const deployment = { self: config.self.tailnetNodeId, deployers: new Set(config.deployers ?? []), keys: config.deployKeys ?? {} };
   const checkRunDeps = { registry, probes: probeMap, startThread, wake: wakeThread };
   const reviews = services.start(github === null ? null : { everyMs: passMs, ...reviewLoop({
@@ -294,24 +303,16 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   const health = services.start({ everyMs: checkEveryMs, ...healthPasses({ registry, run: doctor, startedAt }) });
   services.start({ everyMs: backgroundReadMs, ...healthSampling({ registry, probes: probeMap, log }) });
   services.start({ everyMs: 60_000, poll: () => drainNodeMetrics(registry.nodeMetrics.pruneNodeMetrics, Date.now()).catch((err: unknown) => log(`pruning node metrics failed: ${(err as Error).message}`)) });
-  const api = services.start(await startApi({
-    dotfiles: config.dotfiles,
+  const api = services.start(await composed.startApi({
     ...(config.https ? { https: { port: ports.dashboard, certificate: () => localApiCertificate(config.https!.hostname, tailscaled) } } : {}),
     prWatchEnabled: github !== null,
-    nexusAgentOff: off,
-    features: { reviews, queue, pipeline, planning, cleanup, images, usageBackfill: backfill, doctor },
-    startThread,
-    gate,
+    features: { reviews, cleanup, images, usageBackfill: backfill, doctor },
     deployment: { ...deployment, releaseBranch: config.releaseBranch, releaseRepository: config.releaseRepository },
-    registry, whois: localApiWhoisCaller(tailscaled), host: config.listen.host, port: config.listen.port,
+    whois: localApiWhoisCaller(tailscaled), host: config.listen.host, port: config.listen.port,
     allowed: new Set([config.self.tailnetNodeId, ...config.callers ?? []]),
-    people,
-    logins,
     ...chatgpt === undefined ? {} : { chatgpt },
     ...githubAppLogins === undefined ? {} : { githubLogins: githubAppLogins },
     ...antigravity === undefined ? {} : { antigravity },
-    setups,
-    harnessDefinitions: withBuiltIns(config.harnesses),
     ...githubIdentity === undefined ? {} : { githubIdentity },
     joins: {
       whois: localApiWhoisNode(tailscaled),
@@ -324,15 +325,10 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
       },
     },
     hostnames: new Set(config.listen.hostnames),
-    harness,
-    claude,
-    wake,
-    probes: probeMap,
     previewPorts: config.previewPorts,
     health: health.latest,
     config: { pins, harnessModel: config.harness.model.modelId, harnesses: config.harnesses ?? {} },
     loop: loopDelay.latest,
-    log,
   }));
   // After the API, whose delete it shares, so it closes first.
   services.start({ everyMs: retentionPassMs, ...retentionPass({ registry, deleteThread: api.deleteThread, log }) });
