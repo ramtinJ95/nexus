@@ -14,5 +14,5 @@ test("src/control imports nothing from src/cli, tests included, so control tests
     .filter((target) => target.startsWith("cli/"))
     .map((target) => `${file} imports ${target}`));
   assert.deepEqual(cli, []);
-  assert.ok(files.includes("review.test.ts") && files.includes("api-streams.test.ts") && files.includes(join("dashboard", "dashboard.test.ts")));
+  assert.ok(files.includes("review.test.ts") && files.includes(join("api", "sse.test.ts")) && files.includes(join("dashboard", "dashboard.test.ts")));
 });

@@ -7,7 +7,7 @@ import { runningPylon, stoppedPylon, testObservation } from "../test-support/kit
 import { addThread, claudeWorkerAt, seedRegistry, testNode, testPylon, testRegistry, testThread } from "../test-support/registry-kit.ts";
 import type { Registry } from "./registry.ts";
 
-/** The states of a launch. A handoff's worker waits in `seeding` before them, which api-handoff.test.ts covers. */
+/** The states of a launch. A handoff's worker waits in `seeding` before them, which api/thread-routes-handoff.test.ts covers. */
 type LaunchState = Exclude<ClaudeWorkerState, "seeding">;
 const states: LaunchState[] = ["pending", "starting", "started", "stalled", "failed"];
 

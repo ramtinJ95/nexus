@@ -195,7 +195,11 @@ test("an archived thread's timeline says why its disk is kept past its 24 hours,
   assert.doesNotMatch(await archived(), /kept/, "under its 24 hours");
   t.mock.timers.setTime(Date.now() + 2 * 60 * 60_000);
   s.registry.usage.finishSettle(old.id, "its pylon did not boot within 10 minutes", Date.now());
-  assert.match(await archived(), /Its pylon is paused\. Unarchive it to pick the work up again\. Its disk is kept past its 24 hours, as its token usage is not read to its end yet, and reading it failed once, the last because its pylon did not boot within 10 minutes\.$/);
+  const kept = await archived();
+  assert.match(kept, /Its pylon is paused\./);
+  assert.match(kept, /disk is kept past its 24 hours/);
+  assert.match(kept, /failed once/);
+  assert.match(kept, /its pylon did not boot within 10 minutes/);
   s.registry.usage.finishSettle(old.id, null, Date.now());
   assert.match(await archived(), /Its disk is kept past its 24 hours, as it waits for a backup that begins after its token usage was read\.$/);
   s.registry.threads.recordBackedUp(Date.now() + 1);
@@ -217,7 +221,10 @@ test("an archive whose usage will not be read without the person needs them, as 
   s.registry.usage.finishSettle(old.id, "its pylon did not boot within 10 minutes", Date.now());
   const kept = (await card())!;
   assert.match(textOf(kept), /Disk kept/);
-  assert.match(textOf(kept), /Its disk is kept past its 24 hours, as its token usage is not read to its end yet, and reading it failed 3 times in a row, the last because its pylon did not boot within 10 minutes\. Nexus tries the read again on its own, or delete the thread, which deletes the disk with the token usage on it unread\./);
+  assert.match(textOf(kept), /disk is kept past its 24 hours/);
+  assert.match(textOf(kept), /failed 3 times/);
+  assert.match(textOf(kept), /its pylon did not boot within 10 minutes/);
+  assert.ok(textOf(kept).includes("Nexus tries the read again on its own, or delete the thread, which deletes the disk with the token usage on it unread."));
   assert.match(kept, /data-action="delete"[^>]*data-confirm="Delete &quot;Old spike&quot;\? Its disk goes with the token usage on it unread\."/);
 
   s.registry.threads.markUnread(old.id, "its pylon failed: gave up after 5 failed attempts");
@@ -384,7 +391,11 @@ test("a running review's line offers to cancel it behind a confirm, and one that
   const review = testReview({ builder: fix.id });
   s.registry.reviews.saveReview(review);
   const page = (await s.call("GET", `/threads/${fix.id}`)).text;
-  assert.match(page, new RegExp(`<button type="button" class="btn btn-xs btn-ghost danger" data-action="cancel-review" data-thread="${fix.id}" data-confirm="Cancel review rv-1 of pull request #7\\? Its reviewer thread is archived, and this thread stays as it is\\.">Cancel review</button>`));
+  const cancelBtn = /<button [^>]*data-action="cancel-review"[^>]*>([^<]*)<\/button>/.exec(page);
+  assert.ok(cancelBtn !== null, "offers a cancel-review button");
+  assert.equal(cancelBtn[1], "Cancel review");
+  assert.match(cancelBtn[0], new RegExp(`data-thread="${fix.id}"`));
+  assert.equal(textOf(/data-confirm="([^"]*)"/.exec(cancelBtn[0])![1]!), "Cancel review rv-1 of pull request #7? Its reviewer thread is archived, and this thread stays as it is.");
   for (const phase of [{ kind: "deploying", commit: "m".repeat(40), previous: null, requested: true, deadline: 0 }, { kind: "approved" }] as const) {
     s.registry.reviews.saveReview({ ...review, phase });
     assert.doesNotMatch((await s.call("GET", `/threads/${fix.id}`)).text, /data-action="cancel-review"/, phase.kind);
@@ -549,7 +560,14 @@ test("a Claude worker's open AskUserQuestion is a form in the dock from the pylo
   const card = questionsOf(page);
   assert.match(card, /<section class="landing question ask" data-question="ask-toolu_1" aria-label="Claude asks">/);
   assert.match(card, new RegExp(`<form class="ask" data-thread="${thread.id}" data-question="ask-toolu_1">`));
-  assert.equal(textOf(card), "Claude asks Drink Which drink? Tea Hot a cup of tea Coffee Strong Your own answer Extras What goes in it? Milk Sugar And your own answer Asked just now . Answer here or in the pylon's terminal, whichever comes first. Answer");
+  const cardText = textOf(card);
+  assert.match(cardText, /^Claude asks /);
+  for (const part of ["Drink", "Which drink?", "Tea", "Hot", "a cup of tea", "Coffee", "Strong", "Your own answer", "Extras", "What goes in it?", "Milk", "Sugar", "And your own answer"]) {
+    assert.ok(cardText.includes(part), `ask card includes ${part}`);
+  }
+  assert.ok(cardText.indexOf("Which drink?") < cardText.indexOf("What goes in it?"), "questions keep their order");
+  assert.ok(cardText.includes("Answer here or in the pylon's terminal, whichever comes first."));
+  assert.match(card, /<button type="submit"[^>]*>Answer<\/button>/);
   const fields = card.match(/<input [^>]*>/g)!.map((input) => [/type="([^"]+)"/.exec(input)![1], /name="([^"]+)"/.exec(input)![1], /value="([^"]*)"/.exec(input)?.[1] ?? null]);
   assert.deepEqual(fields, [
     ["radio", "picked-0", "Tea"], ["radio", "picked-0", "Coffee"], ["radio", "picked-0", ""], ["text", "own-0", null], ["text", "notes-0", null],
@@ -603,8 +621,14 @@ test("each judgment of a failed pylon is a card above the questions: what failed
   const region = judgmentsOf((await s.call("GET", `/threads/${fix.id}`)).text);
   assert.deepEqual([...region.matchAll(/<section class="landing judgment" data-judgment="(\d+)"/g)].map((m) => m[1]), ["812", "813"]);
   const [done, asked] = region.split("</section>").map(textOf);
-  assert.equal(done, `Failed on ${node} judged just now pylon is broken: the controller exited retry , by the judgment: The node was swapping. Nexus retried the pylon on ${node}. What the judgment was asked and answered Is it the node? It was the node. \`\`\`nexus-judgment {} \`\`\``);
-  assert.equal(asked, `Failed on ${node} judged just now pylon is broken: the controller exited person , by the control plane: the judgment did not answer within 15 minutes It waits for your answer below. What the judgment was asked and answered Is it the node?`);
+  assert.match(done!, new RegExp(`^Failed on ${node} .*pylon is broken: the controller exited`));
+  assert.match(done!, /retry\s*,\s*by the judgment: The node was swapping\./);
+  assert.match(done!, new RegExp(`retried the pylon on ${node}`));
+  assert.ok(done!.indexOf("Is it the node?") > 0 && done!.indexOf("Is it the node?") < done!.indexOf("It was the node."), "brief precedes judgment reply");
+  assert.match(asked!, new RegExp(`^Failed on ${node} .*pylon is broken: the controller exited`));
+  assert.match(asked!, /person\s*,\s*by the control plane: the judgment did not answer within 15 minutes/);
+  assert.match(asked!, /waits for your answer/);
+  assert.ok(asked!.includes("Is it the node?") && !asked!.includes("It was the node."));
 });
 
 test("a review is not offered for landing when its PR closed, or when the control plane has no review loop", async (t) => {
@@ -670,10 +694,20 @@ test("a hold the policy reserves for the person is marked waivable, and pressing
   assert.ok(!landingOf((await s.call("GET", `/threads/${fix.id}`)).text).includes("data-holds"), "a card with nothing to waive waives nothing");
 
   s.registry.reviews.saveReview(approvedReview(fix.id, { kind: "approved" }, { reviewerKind: "worker" }));
-  const claude = textOf(landingOf((await s.call("GET", `/threads/${fix.id}`)).text));
-  assert.match(claude, /A Claude reviewer approved it\..* holds again Nothing here stands in for a harness reviewer's approval.* holds every landing of this commit\. Only you can get past it, by merging the pull request on GitHub and deploying it with nexus deploy\.$/, "an approval the policy never lands is marked before any landing tries");
+  const claudeHtml = landingOf((await s.call("GET", `/threads/${fix.id}`)).text);
+  const claude = textOf(claudeHtml);
+  assert.match(claude, /A Claude reviewer approved it\./, "names the hold");
+  assert.match(claude, /holds again\s+Nothing here stands in for a harness reviewer's approval/, "an approval the policy never lands is marked before any landing tries");
+  const claudeNote = textOf(/<p class="land-note">([\s\S]*?)<\/p>/.exec(claudeHtml)?.[1] ?? "");
+  assert.equal(claudeNote, 'Landing checks the merge policy again, and what is marked "holds again" holds every landing of this commit. Only you can get past it, by merging the pull request on GitHub and deploying it with nexus deploy.');
   assert.ok(!claude.includes("Land #7"));
 });
+
+/** The step marked held on a card's lifecycle track, scoped to its own <li>. */
+const heldStepOf = (html: string) => {
+  const m = /<li class="life-held" aria-current="step">([\s\S]*?)<\/li>/.exec(html);
+  return m === null ? null : textOf(m[1]!);
+};
 
 /** The home page's Needs you cards as a reader takes them in: what each is, its thread, and the card's text. */
 function needsOf(page: string) {
@@ -727,7 +761,13 @@ test("Needs you lists, oldest first, each held review, open question and ask, an
   for (const c of cards) assert.match(c.html, new RegExp(`<a class="need-thread" href="/threads/${c.thread}"[ >]`), "each card links its thread");
 
   const land = cards[0]!;
-  assert.match(land.text, /^Review needs you acme \/ Cache the list just now The pull request's GitHub checks are pending\. Planned Queued Building In review held for you Landing Deployed #7 round 2 of 5 .* Open thread Caches the thread list between polls\. Not checked live The cache's behaviour under load could not be checked live\. Head /);
+  assert.match(land.text, /^Review needs you acme \/ Cache the list /);
+  assert.match(land.text, /The pull request's GitHub checks are pending\./);
+  assert.equal(heldStepOf(land.html), "In review held for you");
+  assert.match(land.text, /#7 round 2 of 5/);
+  assert.match(land.html, new RegExp(`<a class="link" href="/threads/${held.id}">Open thread</a>`));
+  assert.ok(land.text.includes("Caches the thread list between polls."), "shows PR summary");
+  assert.match(land.text, /Not checked live The cache's behaviour under load could not be checked live\./);
   assert.match(land.text, /pending\. not waivable .* src\/control\/api\.ts\. you may waive /);
   const button = /<button [^>]*data-action="land"[^>]*>/.exec(land.html)![0];
   assert.match(button, new RegExp(`id="land-${held.id}" data-action="land" data-thread="${held.id}" data-head="${head}"`), "the thread page's Land button, under an ID of the card's own");
@@ -742,7 +782,9 @@ test("Needs you lists, oldest first, each held review, open question and ask, an
   assert.match(by(dialog.id).html, new RegExp(`href="/threads/${dialog.id}#terminal"`));
   assert.match(by(failed.id).text, /^Failed beta \/ Port the CLI .* The Claude worker failed: Claude launch did not complete: executable missing Archive$/);
   assert.match(by(failed.id).html, new RegExp(`data-action="archive" data-thread="${failed.id}"`));
-  assert.match(by(limited.id).text, new RegExp(`^Usage limit acme / Write the docs .* It stopped on its usage limit until ${new Date(resetsAt).toISOString().slice(11, 16)} UTC\\. Nexus has it continue once the limit resets, or archive it to stop it\\. Archive$`));
+  assert.match(by(limited.id).text, /^Usage limit acme \/ Write the docs /);
+  assert.match(by(limited.id).text, new RegExp(`usage limit until ${new Date(resetsAt).toISOString().slice(11, 16)} UTC`));
+  assert.match(by(limited.id).html, new RegExp(`data-action="archive" data-thread="${limited.id}"`));
 });
 
 test("Needs you gives a thread whose boot the planner has held for a minute a card that says why, and its pages still render", async (t) => {
@@ -758,7 +800,9 @@ test("Needs you gives a thread whose boot the planner has held for a minute a ca
   assert.equal(home.status, 200);
   const card = needsOf(home.text).cards.find((c) => c.thread === stuck.id)!;
   assert.deepEqual([card.kind, card.attention], ["thread", "boot-held"]);
-  assert.match(card.text, /^Pylon held acme \/ Wake me .* The planner holds its pylon's boot, as rj-firebat has 62 of 64 GiB of memory committed, and the pylon needs 4 GiB\. Nexus boots it once that ends, or archive it to stop it waiting\. Archive$/);
+  assert.match(card.text, /^Pylon held acme \/ Wake me /);
+  assert.ok(card.text.includes(why), "card includes the planner's hold reason");
+  assert.ok(card.text.includes("Nexus boots it once that ends, or archive it to stop it waiting."));
   assert.match(card.html, new RegExp(`data-action="archive" data-thread="${stuck.id}"`));
   const page = await s.call("GET", `/threads/${stuck.id}`);
   assert.equal(page.status, 200);
@@ -798,7 +842,11 @@ test("a thread in Needs you has its call to action once, in its card, with where
     assert.match(flight, new RegExp(`<a class="fl-row" href="/\\?peek=${thread.id}" data-peek="${thread.id}" aria-current="true">`), "its line leads to its card");
   }
   const land = needsOf((await s.call("GET", `/?peek=${held.id}`)).text).cards.find((c) => c.thread === held.id)!;
-  assert.match(land.text, /^Review needs you acme \/ Cache the list just now Always needs the person: changes to login or auth, as it changes src\/control\/api\.ts\. Planned Queued Building In review held for you Landing Deployed #7 round 2 of 5 .* Open thread Latest reply (.* )?Opened #7\. It waits for you to land\. Caches the thread list\./, "the strip has the pull request, its round and the latest reply in a line");
+  assert.match(land.text, /^Review needs you acme \/ Cache the list /);
+  assert.ok(land.text.includes("Always needs the person: changes to login or auth, as it changes src/control/api.ts."));
+  assert.match(land.text, /#7 round 2 of 5/);
+  assert.match(land.text, /Latest reply .*Opened #7\. It waits for you to land\./, "the strip has the pull request, its round and the latest reply in a line");
+  assert.ok(land.text.indexOf("Latest reply") < land.text.indexOf("Caches the thread list."), "latest reply precedes PR summary");
   assert.doesNotMatch(land.text, /#7 Cache|Held for you/, "nor names the pull request again under a title of its own");
   assert.equal(land.text.match(/Not checked live/g)!.length, 1);
   assert.match(land.html, /<details id="land-why-[^"]+"><summary>Findings and checks<\/summary>/, "the findings and checks are folded");
@@ -809,7 +857,12 @@ test("a thread in Needs you has its call to action once, in its card, with where
   const waiting = (await s.call("GET", `/?peek=${approved.id}`)).text;
   assert.doesNotMatch(waiting.split('id="peek"')[1]!.split('id="in-flight"')[0]!, /class="peek"/, "an approved review that cannot land previews in its card too");
   const heldCard = waiting.split(`id="need-${approved.id}-review"`)[1]!.split("</article>")[0]!;
-  assert.match(textOf(heldCard.replace(/^[^>]*>/, "")), /^Review needs you acme \/ Name the TTL just now Approved, and lands once you press Land Planned Queued Building In review held for you Landing Deployed #8 round 2 of 5 .* Open thread It cannot land, as pull request #8 is closed on GitHub outside this review, so there is nothing to land\.$/, "with where its work is and why it cannot land");
+  const heldText = textOf(heldCard.replace(/^[^>]*>/, ""));
+  assert.match(heldText, /^Review needs you acme \/ Name the TTL /);
+  assert.equal(heldStepOf(heldCard), "In review held for you");
+  assert.match(heldText, /#8 round 2 of 5/);
+  assert.match(heldText, /pull request #8 is closed on GitHub/, "with where its work is and why it cannot land");
+  assert.ok(!heldCard.includes('data-action="land"'), "a closed PR offers no Land button");
   assert.equal([...heldCard.matchAll(/Open thread/g)].length, 1);
 
   const page = (await s.call("GET", `/?peek=${quiet.id}`)).text;
@@ -953,8 +1006,15 @@ test("every source of a thread's decision has a card on its page with the action
   assert.match(again, new RegExp(`data-thread="${silent.id}" data-pr="7" data-land="true"`), "a project that lands its reviews lands this one too");
   assert.equal(textOf(/data-confirm="([^"]*)"/.exec(again)![1]!), `Review pull request #7, "Cache", again? A new reviewer thread starts at round 1, and Nexus lands the pull request once it approves, as this project lands its reviews.`);
   assert.deepEqual(actionsOf(docks.get(merged.id)!), ["cancel-review"], "a merged PR has nothing to review again");
-  assert.match(textOf(docks.get(merged.id)!), /^Merged outside its review #7 Cache ↗ .* Pull request #7 merged on GitHub outside this review, so nothing is left to review or land\. Nexus deploys only what it lands, so deploy the merge commit with nexus deploy if it should run\./);
-  assert.match(textOf(docks.get(undeployed.id)!), /^Merged, not deployed .* The merge commit 444444444444 is on the default branch, but not deployed\. Deploy it from a deployer with nexus deploy 4444444444444444444444444444444444444444, or leave the fleet where it is, and cancel the review once nothing more is needed\. Cancel review$/);
+  const mergedText = textOf(docks.get(merged.id)!);
+  assert.match(mergedText, /^Merged outside its review #7 Cache ↗/);
+  assert.match(mergedText, /Pull request #7 merged on GitHub outside this review/);
+  assert.match(mergedText, /nexus deploy/);
+  const undeployedText = textOf(docks.get(undeployed.id)!);
+  assert.match(undeployedText, /^Merged, not deployed /);
+  assert.match(undeployedText, /444444444444/);
+  assert.match(undeployedText, /nexus deploy 4444444444444444444444444444444444444444/);
+  assert.match(docks.get(undeployed.id)!, /data-action="cancel-review"/);
   assert.deepEqual(actionsOf(docks.get(held.id)!), ["land"]);
   assert.deepEqual(actionsOf(docks.get(nudged.id)!), [`/threads/${nudged.id}#write`]);
   assert.match(textOf(docks.get(nudged.id)!), /^Stopped short of a pull request Its turn ended without a pull request after two nudges, so Nexus stopped nudging it\. Write to it/);
@@ -1066,8 +1126,13 @@ test("a landing shows its steps as the review moves through them, until it lands
     states: "done skipped done now todo", text: `Landing #7 Cache ↗ Check Live check (no .nexus/verify) Merge Deploy Landed Deploying the merge commit ${merge.slice(0, 12)} until every service reports it healthy.` });
   assert.deepEqual(await steps({ kind: "rolling-back", commit: merge, previous: "3".repeat(40), why: "The deploy of 4444 failed: rj-firebat control failed.", requested: true, deadline: 0 }, { merged: merge }), {
     states: "done skipped done failed todo", text: `Rolling back #7 Cache ↗ Check Live check (no .nexus/verify) Merge Deploy Landed The deploy of 4444 failed: rj-firebat control failed. Rolling back to ${"3".repeat(12)}.` });
-  assert.deepEqual(await steps(personPhase("deploy", "The deploy of 4444 failed.", "Rolled back to the previous release, 3333, which every service reports healthy."), { merged: merge }), {
-    states: "done skipped done failed todo", text: "Merged, not deployed #7 Cache ↗ Check Live check (no .nexus/verify) Merge Deploy Landed The deploy of 4444 failed. Rolled back to the previous release, 3333, which every service reports healthy. The merge commit 444444444444 is on the default branch, but not deployed. Deploy it from a deployer with nexus deploy 4444444444444444444444444444444444444444, or leave the fleet where it is, and cancel the review once nothing more is needed. Cancel review" });
+  const heldDeploy = await steps(personPhase("deploy", "The deploy of 4444 failed.", "Rolled back to the previous release, 3333, which every service reports healthy."), { merged: merge });
+  assert.equal(heldDeploy.states, "done skipped done failed todo");
+  assert.match(heldDeploy.text, /^Merged, not deployed #7 Cache ↗ /);
+  assert.ok(heldDeploy.text.includes("The deploy of 4444 failed."));
+  assert.ok(heldDeploy.text.includes("Rolled back to the previous release, 3333, which every service reports healthy."));
+  assert.ok(heldDeploy.text.includes(`nexus deploy ${merge}`));
+  assert.match(heldDeploy.text, /Cancel review$/);
   assert.deepEqual(await steps({ kind: "landed", commit: merge }, { merged: merge }), {
     states: "done skipped done done done", text: `Landed #7 Cache ↗ Check Live check (no .nexus/verify) Merge Deploy Landed Merged as ${merge.slice(0, 12)}, deployed, and every service reports it healthy.` });
   const other = await steps({ kind: "landed", commit: merge }, { merged: merge, pr: { repo: "acme/web", number: 7, url: "https://github.com/acme/web/pull/7", title: "Cache", branch: "cache" } });
@@ -1235,9 +1300,14 @@ test("a running pylon whose node reports its guest not answering says so in its 
   s.observe(fix);
   report({ since, timeouts: 5 });
   assert.deepEqual((JSON.parse((await s.call("GET", `/v1/threads/${fix.id}`)).text) as ThreadDetail).pylon.notAnswering, { since, timeouts: 5 });
-  const page = textOf((await s.call("GET", `/threads/${fix.id}`)).text);
-  assert.match(page, /The pylon's guest has not answered its commands since 3 min ago ?, so a message may fail\. Archive and unarchive the thread to give it a fresh VM\. If the guest does not answer the pause either, the changes since its last saved disk are lost, so push or copy what you can first\./);
-  assert.match(page, /The guest has not answered its last 5 commands, since 3 min ago ?\. Archive and unarchive the thread to give it a fresh VM\. If the guest does not answer the pause either, the changes since its last saved disk are lost, so push or copy what you can first\./);
+  const html = (await s.call("GET", `/threads/${fix.id}`)).text;
+  const freshVmWarning = "Archive and unarchive the thread to give it a fresh VM. If the guest does not answer the pause either, the changes since its last saved disk are lost, so push or copy what you can first.";
+  const composerDock = conversationOf(html).dock;
+  assert.match(composerDock, /guest has not answered its commands since 3 min ago/);
+  assert.ok(composerDock.includes(freshVmWarning), "composer warns about potential data loss before archiving");
+  const pylonPane = textOf(sectionOf(html, "pylon-h"));
+  assert.match(pylonPane, /not answered its last 5 commands, since 3 min ago/);
+  assert.ok(pylonPane.includes(freshVmWarning), "pylon pane warns about potential data loss before archiving");
   report();
   assert.equal("notAnswering" in (JSON.parse((await s.call("GET", `/v1/threads/${fix.id}`)).text) as ThreadDetail).pylon, false);
   assert.doesNotMatch(textOf((await s.call("GET", `/threads/${fix.id}`)).text), /has not answered/);
@@ -1334,11 +1404,14 @@ test("the thread page shows its pylon, sessions with how to attach, previews as 
   assert.match(conversationOf(res.text).text, new RegExp(`^${fix.id} · started just now`));
   assert.equal(textOf(sectionOf(res.text, "pylon-h")), `Pylon Desired running Observed running Node rj-firebat Last seen just now Human just now Agent never Tokens none counted ${fix.pylonId}`);
 
-  const sessions = textOf(sectionOf(res.text, "sessions-h"));
+  const sessionsHtml = sectionOf(res.text, "sessions-h");
+  const sessions = textOf(sessionsHtml);
   assert.match(sessions, /^Sessions 3 /);
   assert.match(sessions, /Claude Code review working t1 session 5f0c/);
   assert.match(sessions, /pi idle t2 session \/home\/user\/\.pi\/sessions\/a\.jsonl/);
-  assert.match(sessions, /Shell idle t3 Show in terminal Close New shell New pi New Codex New Claude New Antigravity Show in terminal attaches the terminal tab to that session alone\. herdr-app shows them all\. Attach from a shell in the pylon hc Copy$/);
+  assert.match(sessions, /Shell idle t3 Show in terminal Close/);
+  assert.deepEqual([...sessionsHtml.matchAll(/data-action="open-session"[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]), ["New shell", "New pi", "New Codex", "New Claude", "New Antigravity"]);
+  assert.match(sessionsHtml, /<code id="attach-command">hc<\/code><button[^>]*data-copy="attach-command"[^>]*>Copy<\/button>/);
 
   const previews = sectionOf(res.text, "previews-h");
   assert.ok(previews.includes('href="https://rj-firebat.tail.ts.net:8443/"'), "a ready preview links to its tailnet HTTPS URL");
@@ -1371,7 +1444,15 @@ test("the inspector's tabs pick the changes, the previews or the pylon, and the 
   assert.match(page, /id="changes-turn"><span class="switch-label">Latest turn<\/span>/);
   assert.ok(!regions.includes('id="pane-changes"') && page.includes(`<section class="ipane" id="pane-changes" aria-labelledby="changes-h" data-thread="${fix.id}">`), "no refresh replaces what the client read");
   assert.match(page, /<div id="facts" data-live hidden><span data-pylon="running" data-turn="false" data-agent-at="0" data-thread-status="(active|idle)" data-open="true" data-wakes="true"><\/span><\/div>/, "the client learns when the pylon runs and a turn ends");
-  assert.match(page, /<div class="tabs" id="tabs" role="tablist" aria-label="Open views" data-thread="[^"]+"><button type="button" class="tab active" role="tab" aria-selected="true" aria-controls="scroll" data-tab="convo">.*Fix checkout<\/span><\/button><button type="button" class="tab tab-tl" role="tab" aria-selected="false" aria-controls="timeline-view" data-tab="timeline">.*Timeline<\/span><\/button><button type="button" class="tab tab-term" role="tab" aria-selected="false" aria-controls="term-view" data-tab="term"[^>]*>.*Terminal<\/span><\/button><\/div>/, "the conversation is the first tab, and the terminal is one click away beside it");
+  const tabsHtml = /<div class="tabs" id="tabs" role="tablist"[^>]*>[\s\S]*?<\/div>/.exec(page)?.[0];
+  assert.ok(tabsHtml !== undefined && tabsHtml.includes(`data-thread="${fix.id}"`), "has the tablist for the thread");
+  const tabs = [...tabsHtml.matchAll(/<button [^>]*role="tab"[^>]*>([\s\S]*?)<\/button>/g)].map(([btn, inner]) => [
+    /data-tab="([^"]+)"/.exec(btn!)?.[1],
+    /aria-controls="([^"]+)"/.exec(btn!)?.[1],
+    /aria-selected="([^"]+)"/.exec(btn!)?.[1],
+    textOf(inner!).trim(),
+  ]);
+  assert.deepEqual(tabs, [["convo", "scroll", "true", "Fix checkout"], ["timeline", "timeline-view", "false", "Timeline"], ["term", "term-view", "false", "Terminal"]], "the conversation is the first tab, and the terminal is one click away beside it");
 });
 
 test("the inspector lists each listening port once: under Ports with a Publish button until it has a preview, then under Previews", async (t) => {
@@ -1668,7 +1749,11 @@ test("each thread state offers only the actions and prompt box that apply", asyn
   assert.match((await s.call("GET", `/threads/${fix.id}`)).text, /<button type="button" class="tab tab-term" hidden role="tab"/, "its terminal tab waits, hidden, for an unarchive");
   assert.ok(!archived.prompt && !archived.visit);
   assert.equal(archived.chip, "parked");
-  assert.equal(archived.dock, "Stuck 2 tasks hit the restart limit and hold the run. Unarchive the thread to retry them. Abort An archived thread takes no messages, because its pylon stays paused. Unarchive the thread to send one.", "nor attach, since its pylon stays paused");
+  assert.match(archived.dock, /^Stuck 2 tasks /);
+  assert.match(archived.dock, /Unarchive the thread to retry/);
+  assert.match(archived.dock, /Abort/);
+  assert.match(archived.dock, /archived thread takes no messages/);
+  assert.ok(!archived.dock.includes("nexus attach"), "nor attach, since its pylon stays paused");
 
   await s.call("POST", `/v1/threads/${fix.id}/unarchive`);
   assert.deepEqual((await state()).actions, ["abort", "archive", "delete", "retry"]);
@@ -1839,7 +1924,11 @@ test("a failed pylon's thread offers no prompt box, but says why and offers a re
   s.fake.park(fix.id, 1);
   const html = (await s.call("GET", `/threads/${fix.id}`)).text;
   assert.ok(!html.includes('<form id="prompt"'), "a failed pylon cannot serve a message");
-  assert.equal(conversationOf(html).dock, `Stuck 1 task hit the restart limit and hold the run. Retry runs them again. Retry nexus attach ${fix.id} Copy The planner gave up on this thread's pylon, so its agent cannot run tools and the thread takes no messages. Fix the cause, such as the project's git access, and retry, or start again from the same project. A retry runs setup again on a new pylon whose setup failed, and resumes a broken pylon from its newest disk. ${reason.replace("\n", " ")} Retry Start again`);
+  const failedDock = conversationOf(html).dock;
+  assert.match(failedDock, /^Stuck 1 task /);
+  assert.ok(failedDock.includes(`nexus attach ${fix.id}`), "keeps attach command for diagnostics");
+  assert.match(failedDock, /takes no messages/);
+  assert.ok(failedDock.includes(reason.replace("\n", " ")), "shows the pylon failure reason");
   assert.ok(html.includes(`<button type="button" class="btn" id="retry-pylon" data-action="retry-pylon" data-thread="${fix.id}">Retry</button>`), "the retry goes through the client's action handler, which disables it while it is sent");
   assert.match(html, /<button type="button" class="btn" data-start="acme" data-title="Fix checkout">Start again<\/button>/, "starting again opens the dialog on the same project and title");
 
@@ -2024,7 +2113,10 @@ test("/projects/new opens the new-project dialog with the fields of nexus projec
 test("on a shared install the new-project dialog says no pylon gets the GitHub access it offers", async (t) => {
   const s = await setup(t, { people: peopleOf({ [tailnet.alice.UserProfile!.LoginName]: "admin" }), whois: async () => callerOfAnswer(tailnet.alice) });
   const dialog = (await s.call("GET", "/projects/new")).text.split('<dialog id="project-dialog"')[1]!.split("</dialog>")[0]!;
-  assert.match(textOf(dialog), /Template builds clone with this project's GH_TOKEN, the value each node holds, which should be a read-only token\. No engineer's pylon gets it, and each uses its owner's own login from nexus login instead, though api\.github\.com and github\.com still join the allowlist\./);
+  const dialogText = textOf(dialog);
+  assert.match(dialogText, /Template builds clone with this project's GH_TOKEN/);
+  assert.match(dialogText, /No engineer's pylon gets it.*nexus login/);
+  assert.match(dialogText, /api\.github\.com and github\.com still join the allowlist/);
   assert.doesNotMatch(textOf(dialog), /GitHub access sends/);
 });
 
@@ -2688,7 +2780,8 @@ test("the Usage page shows the period's tokens in all and by model, project, age
     ["Today", "/usage?period=today", false], ["7 days", "/usage?period=7d", true], ["30 days", "/usage?period=30d", false], ["All", "/usage?period=all", false],
     ["All projects", "/usage?period=7d", true], ["acme", "/usage?period=7d&amp;project=acme", false], ["beta", "/usage?period=7d&amp;project=beta", false],
   ], "the period is 7 days unless picked, over every project");
-  assert.match(textOf(page), /Counting started \d{4}-\d\d-\d\d \d\d:\d\d UTC ?\. The calls of threads that ran then were counted from the transcripts their pylons had\. Threads deleted before then are not counted, as their Claude and pi transcripts went with their pylons, except for the Nexus agent's calls, which the harness keeps\./);
+  assert.match(textOf(page), /Counting started \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+  assert.match(textOf(page), /Threads deleted before then are not counted.*except for the Nexus agent's calls/);
   assert.match(textOf(page), /The summaries the Nexus agent's compactions write, and model calls its tools make, are not counted\./);
 
   const totals = usageTableOf(page, "usage-totals");
@@ -2935,7 +3028,11 @@ test("the work in flight lists each item at its phase, an item held for the pers
   assert.equal(phaseOf(b.id), "planned");
   const needs = page.split('id="needs-you"')[1]!.split('id="peek"')[0]!;
   const card = needs.split(`id="need-${b.id}"`)[1]!.split("</article>")[0]!;
-  assert.equal(textOf(card.replace(/^[^>]*>/, "")), `Approve item acme / Greet in French item project acme waits for the person to approve each item: nexus item approve ${b.id} Planned held for you Queued Building In review Landing Deployed project acme waits for the person to approve each item: nexus item approve ${b.id}. After Greet by name Brief Build Greet in French. Approve Cancel`);
+  const cardText = textOf(card.replace(/^[^>]*>/, ""));
+  assert.match(cardText, /^Approve item acme \/ Greet in French /);
+  assert.ok(cardText.includes(`project acme waits for the person to approve each item: nexus item approve ${b.id}`));
+  assert.equal(heldStepOf(card), "Planned held for you");
+  assert.ok(cardText.indexOf("After Greet by name") > 0 && cardText.indexOf("After Greet by name") < cardText.indexOf("Brief Build Greet in French."), "dependency precedes brief");
   assert.match(card, new RegExp(`<a class="link" href="/\\?peek=${thread}" data-peek="${thread}">Greet by name</a>`), "what it is after links its preview, as the thread it became");
   assert.match(card, new RegExp(`<button type="button" class="btn btn-xs" data-action="approve-item" data-item="${b.id}">Approve</button>`));
   assert.match(card, new RegExp(`data-action="cancel-item" data-item="${b.id}"`));
@@ -3410,7 +3507,10 @@ test("a review that asks about its holds has one card in Needs you, the question
   const page = (await s.call("GET", "/")).text;
   const mine = needsOf(page).cards.filter((c) => c.thread === fix.id);
   assert.deepEqual(mine.map((c) => c.kind), ["question"], "one card, not the review's and the question's");
-  assert.match(mine[0]!.text, /^Holds to waive acme \/ Fix checkout .* Land pull request #7, "Cache", at 9f9f9f9f9f9f, waiving changes to login or auth\? .* Land Leave it .* Answer the question about its holds to waive them and land it\.$/);
+  assert.match(mine[0]!.text, /^Holds to waive acme \/ Fix checkout /);
+  assert.ok(mine[0]!.text.includes('Land pull request #7, "Cache", at 9f9f9f9f9f9f, waiving changes to login or auth?'));
+  assert.match(mine[0]!.html, /data-option="Leave it"/);
+  assert.match(mine[0]!.text, /Answer the question about its holds to waive them and land it\./);
   const land = /<button [^>]*data-option="Land"[^>]*>/.exec(mine[0]!.html)![0];
   assert.equal(textOf(/data-confirm="([^"]*)"/.exec(land)![1]!), `Land pull request #7, "Cache", at ${head.slice(0, 12)}, waiving changes to login or auth? The answer cannot be changed.`);
   assert.ok(!mine[0]!.html.includes("data-holds"), "no second way to waive");

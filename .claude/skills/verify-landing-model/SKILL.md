@@ -5,7 +5,7 @@ description: Model-check the order in which Nexus reviews merge, deploy and roll
 
 # Verify the landing model
 
-A landing is a review that merges its pull request and, for Nexus's own repository, deploys the merge and rolls back if the deploy fails. Several landings, the person, GitHub and the fleet's deployer all act between two steps of the review loop. The unit tests in `src/control/review.test.ts` each walk one order of those steps. This skill checks every order, in a small TLA+ model, against five rules.
+A landing is a review that merges its pull request and, for Nexus's own repository, deploys the merge and rolls back if the deploy fails. Several landings, the person, GitHub and the fleet's deployer all act between two steps of the review loop. The unit tests in `src/control/review-merge.test.ts` each walk one order of those steps. This skill checks every order, in a small TLA+ model, against five rules.
 
 The model is hand-written. It proves the rules for what it describes, so a pass means something only while the model describes the code. Keeping it in step is part of every change to the covered code.
 
@@ -117,7 +117,7 @@ Change a rule only when the code's promise changed on purpose, and say in the pu
 
 Read the result with the pstack `/statechart` skill. Give it `model/Landing.tla`, the config that differs, and the view `model/view.mjs`. It reports the shortest path to each broken rule in plain words. TLC's raw output for each config is in the folder that the script prints.
 
-Then replay the path against the real code, one step for each action, as a test in `src/control/review.test.ts`. The fixture there has what the path needs: `released()` and `healthy()` set the release, `approved()` runs a review to its landing, `f.mergeAnswer` runs code during the merge call, `f.snapshot` is the pull request as GitHub shows it, and `secondBuilder()` adds a second landing.
+Then replay the path against the real code, one step for each action, as a test in `src/control/review-merge.test.ts`. The shared fixture in `src/control/review-kit.ts` has what the path needs: `released()` and `healthy()` set the release, `approved()` runs a review to its landing, `f.mergeAnswer` runs code during the merge call, `f.snapshot` is the pull request as GitHub shows it, and `secondBuilder()` adds a second landing.
 
 - **A step cannot happen in the code.** The model is wrong. Fix the model, and say what was wrong.
 - **Every step happens and the rule is broken in the code.** It is a bug. Report the path in the code's words and the harm. Do not change the rule. Fix the code only if that is your task.
