@@ -36,6 +36,12 @@ export function attachPath(thread: string, { size, term, terminal }: AttachReque
   return `/v1/threads/${encodeURIComponent(thread)}/attach?cols=${size.cols}&rows=${size.rows}&term=${encodeURIComponent(term)}${terminal === undefined ? "" : `&terminal=${encodeURIComponent(terminal)}`}`;
 }
 
+export const execRoute = /^\/v1\/threads\/([^/]+)\/exec$/;
+/** The exec route, a WebSocket carrying raw stdin/stdout bytes for `sh -c <line>` in a running pylon. */
+export function execPath(thread: string, line: string): string {
+  return `/v1/threads/${encodeURIComponent(thread)}/exec?line=${encodeURIComponent(line)}`;
+}
+
 /** Before `attached`, a resize replaces the size the terminal opens with. */
 export type ClientMessage = { type: "resize"; size: TerminalSize };
 

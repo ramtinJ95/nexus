@@ -43,7 +43,9 @@ import type { JoinedNode } from "../node-store.ts";
 import type { PortRange, StoredPylon, Thread } from "../thread-store.ts";
 import type { ClaudeConversations } from "../claude-conversation.ts";
 import { noConversation, threadAgents, type ThreadAgents, type ThreadHarness } from "../thread-agent.ts";
-import type { RefusalCode, Whoami } from "../../contract/threads.ts";
+import type { RefusalCode } from "../../contract/threads.ts";
+import { systemRoutes, type LoopDelay, type Whoami } from "../../contract/system.ts";
+import { execRoute } from "../../contract/attach.ts";
 import { attachRoute, parseAttachQuery } from "../../contract/attach-parse.ts";
 import { apiKeepAliveMs } from "../../contract/route.ts";
 import { perSocket } from "../../util/per-socket.ts";
@@ -52,7 +54,7 @@ import { attachTiming, serveAttach, type AttachTiming, type Ending, type PylonDo
 import { serveExec } from "../exec.ts";
 import { refusalStatus } from "../http-error.ts";
 import { Refusal, type RefusalKind } from "../refusal.ts";
-import { ok, parse, type ApiKit, type RouteEntry } from "./kit.ts";
+import { ok, on, parse, type ApiKit, type RouteEntry } from "./kit.ts";
 import { admit, anyAllowed, apiAccess, type Policy, type Role } from "./access.ts";
 import { solo, type People } from "../people.ts";
 import { githubIdentity, type LoginStore } from "../logins.ts";
@@ -82,7 +84,6 @@ import { imageRoutes } from "./image-routes.ts";
 import { doctorRoutes } from "./doctor-routes.ts";
 import { configRoutes, type ConfigFacts } from "./config-routes.ts";
 import type { DoctorReport } from "../../contract/reports.ts";
-import type { LoopDelay } from "../loop-delay.ts";
 import { BodyTooLarge, readBody } from "../../node-base/request-body.ts";
 import type { Start } from "../start-request.ts";
 import type { Features } from "../features.ts";
@@ -229,10 +230,10 @@ export async function startApi(options: ApiOptions): Promise<Api> {
   const kit: ApiKit = { ...access, ...pylon, ...views, ...sse, registry, harness, startThread, claude, agents, viewsOf, agentOf, deleteThread, draining, gate };
 
   const routes: readonly RouteEntry[] = [
-    ["GET", /^\/v1\/health$/, anyAllowed, () => ok(health())],
+    on(systemRoutes.health, anyAllowed, () => ok(health())),
     // A device not yet allowed learns the node ID to allow. It learns only its own ID and its own access, which
     // `tailscale status` and a refused request already tell it.
-    ["GET", /^\/v1\/whoami$/, { role: "tailnet" }, (_, r) => ok({ node: r.caller, allowed: r.roles.has("allowed"), person: r.roles.has("person"), deployer: r.roles.has("deployer"), login: access.shared ? access.personAs(r) : null } satisfies Whoami)],
+    on(systemRoutes.whoami, { role: "tailnet" }, (_, r) => ok({ node: r.caller, allowed: r.roles.has("allowed"), person: r.roles.has("person"), deployer: r.roles.has("deployer"), login: access.shared ? access.personAs(r) : null } satisfies Whoami)),
     ...options.joins === undefined ? [] : [joinRoute(options.joins)],
     // A browser's WebSocket cannot read the refusal of an upgrade, so the dashboard's terminal reads it with a GET that
     // does not upgrade. It answers what the upgrade would get, or 426 when the upgrade would be taken.
@@ -642,7 +643,6 @@ export async function startApi(options: ApiOptions): Promise<Api> {
 const attach = { role: "owner", action: "attach to a thread's pylon" } satisfies Policy;
 const exec = { role: "owner", action: "run a command in a thread's pylon" } satisfies Policy;
 const seed = { role: "owner", action: "seed a thread's handoff" } satisfies Policy;
-const execRoute = /^\/v1\/threads\/([^/]+)\/exec$/;
 export const maxExecs = 64;
 export const maxExecsPerCaller = 32;
 

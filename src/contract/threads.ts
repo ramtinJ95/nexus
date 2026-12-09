@@ -1,7 +1,7 @@
 /** It imports only route.ts at run time, so a browser can bundle it. */
 import type { z } from "zod";
 import type { ConversationView, Submission } from "@earendil-works/pi-durable";
-import type { NodeName, Person, ProjectId, PylonId, TailnetNodeId, TemplateId, ThreadId } from "../foundation/ids.ts";
+import type { NodeName, Person, ProjectId, PylonId, TemplateId, ThreadId } from "../foundation/ids.ts";
 import type { HarnessId } from "../protocol/harnesses.ts";
 import type { GuestNotAnswering, TerminalStatus } from "../protocol/observations.ts";
 import type { BootInputs } from "../protocol/spawn.ts";
@@ -287,12 +287,6 @@ export interface ListeningPort { port: number; service: string | null; preview: 
 /** A thread as the list reports it, with what the planner wants of its pylon and what its node last reported. */
 /** `pullRequestNumbers` are the numbers of the pull requests linked to the thread, in the order they were linked. */
 export type ThreadRow = Thread & { attention: Attention; desired: DesiredPhase; pylon: Pick<ThreadDetail["pylon"], "node" | "actualState" | "failed">; pullRequestNumbers: number[] };
-
-/**
- * What `GET /v1/whoami` tells a caller about itself: its tailnet node, and what this control plane lets it do. `login`
- * is the person it is on a shared install, and null on a solo install or for a device that is no person.
- */
-export interface Whoami { node: TailnetNodeId; allowed: boolean; person: boolean; deployer: boolean; login: Person | null }
 
 /** What a send answers: the harness's submission, or what typing into the Claude worker's session did. */
 export type Sent = { submission: Submission["id"] } | { worker: ClaudeSent };

@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { Whoami } from "../../contract/threads.ts";
+import { systemRoutes, type Whoami } from "../../contract/system.ts";
 import { saveJson } from "../../node-base/json-file.ts";
 import { version } from "../../version.ts";
 import { call, CliError, UsageError } from "../transport.ts";
@@ -48,7 +48,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
         const endpoint = { url, socks, idleMs };
         let health: unknown;
         try {
-          health = await call(endpoint, "GET", "/v1/health");
+          health = await call(endpoint, systemRoutes.health.method, systemRoutes.health.path);
         } catch (err) {
           if (!(err instanceof CliError)) throw err;
           // A control plane refuses health to a caller it does not allow, which whoami then names. The first command it
@@ -63,7 +63,7 @@ export const connectCommands: Readonly<Record<string, Command>> = {
         const off = typeof reported === "string" ? reported : null;
         let caller: Whoami;
         try {
-          caller = await call(endpoint, "GET", "/v1/whoami") as Whoami;
+          caller = await call(endpoint, systemRoutes.whoami.method, systemRoutes.whoami.path) as Whoami;
         } catch (err) {
           if (!(err instanceof CliError) || err.status !== 403) throw err;
           throw new CliError("refused", `the control plane at ${url.origin} answers, but ${err.message}. Connect with the name the control plane lists in listen.hostnames, such as its full MagicDNS name`, 403);

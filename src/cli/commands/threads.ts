@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { threadRoutes as routes, type Preview, type Whoami } from "../../contract/threads.ts";
+import { threadRoutes as routes, type Preview } from "../../contract/threads.ts";
+import { systemRoutes, type Whoami } from "../../contract/system.ts";
 import { operator, type Person } from "../../foundation/ids.ts";
 import { pylonRoutes, type ChangesBase } from "../../contract/pylon.ts";
 import { threadOf, threadsOf } from "../refs.ts";
@@ -164,7 +165,7 @@ export const threadsCommands: Readonly<Record<string, Command>> = {
       const colour = colourOf(io);
       const queuing = onlyThreads ? Promise.resolve([]) : request(api, routes.queued, { query: { project, ...v.all === true ? {} : { status: "queued" } } });
       const everyone = v.everyone === true;
-      const whoami = api("GET", "/v1/whoami") as Promise<Partial<Whoami>>;
+      const whoami = request(api, systemRoutes.whoami, {}) as Promise<Partial<Whoami>>;
       if (v.queued === true) {
         const [all, me] = await Promise.all([queuing, whoami]);
         const { owners, mine } = listedFor(me, all, everyone);

@@ -3,6 +3,7 @@ import { type Io, type Note, type Values, type Versions, str } from "./kit.ts";
 import { version } from "../version.ts";
 import { ports } from "../node-base/node-layout.ts";
 import { apiIdleMs } from "../contract/route.ts";
+import { systemRoutes } from "../contract/system.ts";
 import type { LeaveOut } from "../setup-rules.ts";
 import { configFile, configuredLeaveOuts as readConfiguredLeaveOuts, readCliConfig, type CliConfig as Config } from "../setup-config.ts";
 export { configFile };
@@ -76,7 +77,7 @@ export function skewNote(url: URL, v: Versions): string | undefined {
 
 /** The health read before a command's first request. A control plane too old fails it unless `anyVersion` is set. */
 export async function checked(endpoint: Endpoint, anyVersion: boolean, note: Note): Promise<{ endpoint: Endpoint; versions: Versions }> {
-  const versions = versionsOf(await call(endpoint, "GET", "/v1/health"));
+  const versions = versionsOf(await call(endpoint, systemRoutes.health.method, systemRoutes.health.path));
   const old = outdated(endpoint.url, versions);
   if (old !== null && !anyVersion) throw old;
   const line = skewNote(endpoint.url, versions);
