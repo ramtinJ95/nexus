@@ -12,7 +12,8 @@ import type { Question } from "../../contract/reviews.ts";
 import { bearerDigestMatches } from "../../protocol/deploy.ts";
 import { Refusal } from "../refusal.ts";
 import { noConversation } from "../thread-agent.ts";
-import { landingOff, operator, ownerLeft, ownerLeftText, personOf, solo, type People, type Starter } from "../people.ts";
+import { landingOff, operator, ownerLeft, ownerLeftText, personOf, type People, type Starter } from "../people.ts";
+import type { InstallPolicy } from "../install-policy.ts";
 
 /**
  * Who may call a route: any machine whois names, or the join's whois names, a caller on the allowlist, a person, a
@@ -99,8 +100,8 @@ const statusNeeds: Readonly<Record<"kept" | "open" | "pylon" | "active", { refus
 };
 interface Need { status?: keyof typeof statusNeeds; agent?: "harness" | "claude" }
 
-export function apiAccess(registry: Registry, wake: (node: NodeName) => void, options: { deployment?: Deployment | undefined; allowed: ReadonlySet<TailnetNodeId>; people?: People | undefined }) {
-  const { people = solo } = options;
+export function apiAccess(registry: Registry, wake: (node: NodeName) => void, options: { deployment?: Deployment | undefined; allowed: ReadonlySet<TailnetNodeId>; people: People; policy: InstallPolicy }) {
+  const { people } = options;
   /**
    * The roles a caller whois names holds. A person or a deployer is also allowed, and the control node is the reporter
    * the control plane runs as. Without deployment options the control node is unknown, so no caller is a person or a

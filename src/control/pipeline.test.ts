@@ -12,6 +12,7 @@ import { personPhase } from "./review-model.ts";
 import type { Phase } from "../contract/reviews.ts";
 import type { StartRequest } from "./start-request.ts";
 import { threadServices } from "./thread-services.ts";
+import { soloPolicy } from "./install-policy.ts";
 import type { ItemId, NodeName, Person, ProjectId, TailnetNodeId, ThreadId } from "../foundation/ids.ts";
 import type { PipelineSetting } from "../contract/projects.ts";
 import type { SetupStore } from "./setups.ts";
@@ -38,7 +39,7 @@ function fixture(t: import("node:test").TestContext, setting: PipelineSetting | 
     stored: async () => ({ files: [], leftOut: [], bundle: null, ...promptPrefix === null ? {} : { promptPrefix: { "claude-code": promptPrefix } } }),
     frozen: async () => ({ files: [], bundle: null, promptPrefix: promptPrefix === null ? null : { "claude-code": promptPrefix } }),
   };
-  const services = threadServices({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), setups, models, queue: true, planning: null });
+  const services = threadServices({ guide: undefined, registry, harness: fake.harness, mirror: { setupInputs: () => Promise.reject(new Error("a scratch project has no remote")) }, dotfiles: { repo: "https://example.com/dotfiles.git", ref: "main" }, wake: () => {}, gate: turnGate(() => false), policy: soloPolicy, setups, models, queue: true, planning: null });
   const queue = services.api.queue!;
   const items = services.api.pipeline!;
   t.after(() => services.close());

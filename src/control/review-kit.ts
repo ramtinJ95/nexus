@@ -144,7 +144,7 @@ export function fixture(t: import("node:test").TestContext, options: { path?: st
   const woken: ThreadId[] = [];
   const logged: string[] = [];
   const loop = () => reviewLoop({
-    registry, harnessModel: "gpt-6-astra", people: options.people, harnesses: options.harnesses,
+    registry, harnessModel: "gpt-6-astra", policy, harnesses: options.harnesses,
     github: {
       find: async () => [7],
       async poll(_, n) { polls++; onPoll(); if (heldPoll !== null && heldPoll.skip-- <= 0) { heldPoll.entered(); await heldPoll.released; } return structuredClone(read(n)); },

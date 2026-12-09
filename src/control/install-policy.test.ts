@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Person } from "../foundation/ids.ts";
-import { installPolicy, installPolicyOf, soloPolicy } from "./install-policy.ts";
+import { installPolicy } from "./install-policy.ts";
 import { operator, peopleOf, solo } from "./people.ts";
 
 const alice = "alice@example.com" as Person;
@@ -28,7 +28,6 @@ test("solo InstallPolicy permits operator work, landing, arbitrary templates, al
   assert.equal(policy.personScoped(operator), false);
   assert.equal(policy.personScoped(alice), false);
   assert.equal(policy.ownerLeft(gone), false);
-  assert.equal(installPolicyOf(soloPolicy), soloPolicy);
 });
 
 test("shared InstallPolicy enables fair-share caps, person-scoped logins, default-branch templates, and judgments-only harness", () => {
@@ -58,5 +57,4 @@ test("shared InstallPolicy enables fair-share caps, person-scoped logins, defaul
   assert.equal(policy.ownerLeft(operator), false);
   assert.equal(policy.ownerLeft(alice), false);
   assert.equal(policy.ownerLeft(gone), true);
-  assert.equal(installPolicyOf(people).shared, true);
 });

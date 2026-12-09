@@ -23,14 +23,14 @@ export function threadServices(options: Parameters<typeof threadStarter>[0] & {
   /** Reads a planning thread's replies. Null: no planning pass. */
   planning: { replies(t: Thread): Promise<string[]> } | null;
 }) {
-  const { registry, harness, gate, log = () => {}, people, models, setups, nexusAgentOff } = options;
+  const { registry, harness, gate, log = () => {}, policy, models, setups, nexusAgentOff } = options;
   const startThread = threadStarter(options);
   // Its starts pass the drain gate, so a deploy's drain refuses them, which leaves them queued, and waits for one in flight.
   const queue = !options.queue ? null : threadQueue({
-    registry, startThread, gate, log, people, models, setups, nexusAgentOff,
+    registry, startThread, gate, log, policy, models, setups, nexusAgentOff,
     send: (id, text, requestId) => harness.send(id, text, requestId, "followUp"),
   });
-  const items = queue === null ? null : pipeline({ registry, queue, log, people, models, setups, nexusAgentOff });
+  const items = queue === null ? null : pipeline({ registry, queue, log, policy, models, setups, nexusAgentOff });
   const plans = options.planning === null ? null : planning({ registry, pipeline: items, replies: options.planning.replies, log });
   return {
     api: { startThread, queue, pipeline: items, planning: plans },

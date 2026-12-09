@@ -188,7 +188,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
         services.start({ everyMs: 60_000, poll: () => owners!.refreshAll(policy.loginOwners()) });
       }
       loop = services.start(startLoop({
-        registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, people, policy,
+        registry, probes: [...probeMap.values()], previewPorts: config.previewPorts, gitIdentity: config.gitIdentity, ingest, policy,
         githubAppToken: appToken, guide,
         onSnapshot(node, observation) {
           handoff?.observed(observation);
@@ -261,7 +261,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
     runs: (ended) => ({ checks: checkRuns({ ...checkRunDeps, ended }), live: checkRuns({ ...checkRunDeps, gate: verifyGate, ended }) }),
     release: { self: config.self.tailnetNodeId, repo: githubRepo(config.releaseRepository)!, branch: config.releaseBranch },
     lands: landing && { github: landing, mayLand: (caller) => isDeployer(registry, deployment, caller as TailnetNodeId) },
-    people,
+    policy,
     wake: wakeThread,
     log,
   }) });

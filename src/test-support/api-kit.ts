@@ -120,7 +120,9 @@ export type TestApiOptions = Partial<ApiListenOptions> & Omit<Partial<ApiAuthOpt
 
 export async function testApi(t: Pick<import("node:test").TestContext, "after">, options: TestApiOptions = {}) {
   const { deployment, roles, controlRoles, images: imagesOf, usageBackfill: backfillOf, queue: queued, pipeline: piped, planning: planned = piped, dotfiles: dots, gitIdentity, reviews = null, cleanup = null, doctor = null, clock, callerClock, db = join(dir, `${randomUUID()}.db`), guide, harnesses, ...apiOptions } = options;
-  const registry = openRegistry(db, clock, undefined, controlRoles, harnesses, installPolicy(apiOptions.people ?? solo));
+  const people = apiOptions.people ?? solo;
+  const policy = installPolicy(people);
+  const registry = openRegistry(db, clock, undefined, controlRoles, harnesses, policy);
   const images = imagesOf?.(registry);
   const backfill = backfillOf?.(registry);
   registry.nodes.upsertNode({ name: node, tailnetHost: "rj-firebat.tail.ts.net", tailnetNodeId: "nFIREBAT" as TailnetNodeId });
@@ -193,7 +195,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
   }
   const setups = apiOptions.setups ?? setupStore(join(dir, randomUUID()));
   const {
-    registry: _r, people, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
+    registry: _r, people: _p, logins: _l, setups: _s, harness: _h, claude: _c, startThread: _st, wake: _w, gate, nexusAgentOff, probes: apiProbes,
     host, port: _port, hostnames, https, streamStallMs, streamTimers, attachTiming, closeWaitMs, callerTtlMs,
     whois, allowed, joins, chatgpt, antigravity, githubLogins, githubIdentity,
     previewPorts, health: healthOverride, loop, woken: wokenOverride, harnessDefinitions,
@@ -204,6 +206,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     probes,
     claudeProbes: apiProbes ?? probes,
     people,
+    policy,
     logins,
     setups,
     harness,
@@ -211,7 +214,7 @@ export async function testApi(t: Pick<import("node:test").TestContext, "after">,
     mirror,
     log,
     ...gate === undefined ? {} : { gate },
-    dotfiles: dots === null ? undefined : dots ?? (people?.shared === true ? sharedDotfiles : dotfiles),
+    dotfiles: dots === null ? undefined : dots ?? (people.shared ? sharedDotfiles : dotfiles),
     gitIdentity,
     guide,
     harnesses,

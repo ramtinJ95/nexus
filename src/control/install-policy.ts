@@ -85,6 +85,3 @@ export function installPolicy(people: People): InstallPolicy {
 }
 
 export const soloPolicy: InstallPolicy = installPolicy(solo);
-
-export const installPolicyOf = (policyOrPeople: InstallPolicy | People): InstallPolicy =>
-  "fairShare" in policyOrPeople ? policyOrPeople : installPolicy(policyOrPeople);

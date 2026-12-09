@@ -14,6 +14,7 @@ import { phaseNote } from "./wording.ts";
 import { ended, findingsOf, landable, roundsSpent } from "./review-model.ts";
 import type { Review } from "../contract/reviews.ts";
 import { reviewerFor, secondReviewerFor } from "./review.ts";
+import { soloPolicy } from "./install-policy.ts";
 import { defaultSecondReview } from "../contract/projects.ts";
 import { reviewerCaller, senders } from "./agent-protocol.ts";
 import { reviewSaidText, node, head1, head2, merged, previous, fixture, shown, saveOlder, verdict, answers, serious, released, reviewing, approved, pushed, silent, claudeToken, secondOf, secondVerdict } from "./review-kit.ts";
@@ -122,24 +123,24 @@ test("each builder model gets the same first and second reviewer", () => {
     [{ claude: false, model: "gpt-6-astra-mini" }, "claude-opus-5-5", "claude-opus-5-5"],
   ];
   for (const [builder, first, second] of table) {
-    const reviewer = reviewerFor({ agent: builder.claude ? "claude-code" : "nexus", model: builder.model }, claudeToken, "gpt-6-astra");
+    const reviewer = reviewerFor({ agent: builder.claude ? "claude-code" : "nexus", model: builder.model }, claudeToken, "gpt-6-astra", soloPolicy);
     assert.deepEqual(reviewer, { agent: builder.claude ? "nexus" : "claude-code", model: first }, builder.model);
-    assert.deepEqual(secondReviewerFor([builder.model, first], claudeToken), { model: second }, builder.model);
+    assert.deepEqual(secondReviewerFor([builder.model, first], claudeToken, soloPolicy), { model: second }, builder.model);
   }
 });
 
 test("a reviewer seat can name Codex, whose worker runs on the seat's model, and a Codex builder gets a reviewer of another family", () => {
-  assert.deepEqual(reviewerFor({ agent: "claude-code", model: "claude-opus-5-5" }, claudeToken, "gpt-6-astra", solo, [{ reviewer: { agent: "codex", model: "gpt-6-astra" } }]), { agent: "codex", model: "gpt-6-astra" });
-  assert.deepEqual(reviewerFor({ agent: "codex", model: "gpt-6-astra" }, claudeToken, "gpt-6-astra"), { agent: "claude-code", model: "claude-opus-5-5" });
+  assert.deepEqual(reviewerFor({ agent: "claude-code", model: "claude-opus-5-5" }, claudeToken, "gpt-6-astra", soloPolicy, [{ reviewer: { agent: "codex", model: "gpt-6-astra" } }]), { agent: "codex", model: "gpt-6-astra" });
+  assert.deepEqual(reviewerFor({ agent: "codex", model: "gpt-6-astra" }, claudeToken, "gpt-6-astra", soloPolicy), { agent: "claude-code", model: "claude-opus-5-5" });
 });
 
 test("the second reviewer always runs Opus, even when another participant does, or refuses without a token", () => {
-  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
-  assert.deepEqual(secondReviewerFor(["claude-fable-5-1", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
-  assert.deepEqual(secondReviewerFor(["opus", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" }, "a builder alias does not exclude Opus");
-  assert.deepEqual(secondReviewerFor(["claude-opus-5-5[1m]", "gpt-6-astra"], claudeToken), { model: "claude-opus-5-5" });
-  assert.match((secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], []) as { why: string }).why, /harness runs only claude-opus-5-5 and gpt-6-astra, and the project grants no Claude token/);
-  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "claude-opus-5-5"], claudeToken), { model: "claude-opus-5-5" });
+  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], claudeToken, soloPolicy), { model: "claude-opus-5-5" });
+  assert.deepEqual(secondReviewerFor(["claude-fable-5-1", "gpt-6-astra"], claudeToken, soloPolicy), { model: "claude-opus-5-5" });
+  assert.deepEqual(secondReviewerFor(["opus", "gpt-6-astra"], claudeToken, soloPolicy), { model: "claude-opus-5-5" }, "a builder alias does not exclude Opus");
+  assert.deepEqual(secondReviewerFor(["claude-opus-5-5[1m]", "gpt-6-astra"], claudeToken, soloPolicy), { model: "claude-opus-5-5" });
+  assert.match((secondReviewerFor(["claude-opus-5-5", "gpt-6-astra"], [], soloPolicy) as { why: string }).why, /harness runs only claude-opus-5-5 and gpt-6-astra, and the project grants no Claude token/);
+  assert.deepEqual(secondReviewerFor(["claude-opus-5-5", "claude-opus-5-5"], claudeToken, soloPolicy), { model: "claude-opus-5-5" });
 });
 
 test("a second reviewer reads the same change beside the first, unaware of it, and the round approves only once both approve", async (t) => {

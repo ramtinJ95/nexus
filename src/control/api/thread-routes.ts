@@ -23,7 +23,7 @@ const keepsAwake: OwnerPolicy = { role: "owner", action: "record activity on a t
 const keptStatuses = Object.keys({ active: true, idle: true, archived: true } satisfies Record<Exclude<ThreadStatus, "deleted">, true>) as ThreadStatus[];
 
 export function threadRoutes(
-  kit: Pick<ApiKit, "lookup" | "thread" | "guard" | "wakeThread" | "rows" | "shown" | "registry" | "harness" | "startThread" | "agents" | "agentOf" | "deleteThread" | "starter" | "personAs" | "actsOn" | "shared" | "threadOwner">,
+  kit: Pick<ApiKit, "lookup" | "thread" | "guard" | "wakeThread" | "rows" | "shown" | "registry" | "policy" | "harness" | "startThread" | "agents" | "agentOf" | "deleteThread" | "starter" | "personAs" | "actsOn" | "threadOwner">,
   features: Features,
   known: HarnessDefinitions,
 ): readonly RouteEntry[] {
@@ -97,9 +97,9 @@ export function threadRoutes(
     const { requestId, ...fields } = parse(startSchema, body);
     if (requestId !== undefined && isPipelineRequestId(requestId)) throw new Refusal("invalid", "request IDs that start with pipeline: are the pipeline's own, which names each item's thread by one");
     const { agent, message, model, ...rest } = fields;
-    const seated = { ...rest, ...withBuilderSeat(registry, kit.shared, fields.project, { agent, message, model }) };
+    const seated = { ...rest, ...withBuilderSeat(registry, kit.policy, fields.project, { agent, message, model }) };
     // A queued start runs its worker only once the threads it is after merge, so its agent is checked now.
-    checkAgent(seated.agent, known, kit.shared);
+    checkAgent(seated.agent, known, kit.policy);
     if (requestId === undefined) return startOnce(seated, by);
     // A start for the builder seat is keyed by the agent it resolved to, so a repeat after the seat changed is refused
     // rather than answered by a thread of another agent that never took its message.

@@ -18,6 +18,7 @@ import { testPr } from "../test-support/registry-kit.ts";
 import { loginStore } from "./logins.ts";
 import { openRegistry } from "./registry.ts";
 import { operator, peopleOf, solo } from "./people.ts";
+import { installPolicy } from "./install-policy.ts";
 import { startLoop, type Loop } from "./loop.ts";
 import { ingest } from "./reconcile.ts";
 import { reviewLoop, type ReviewDeps, type ReviewLoop } from "./review.ts";
@@ -77,6 +78,7 @@ async function launchPlan(t: import("node:test").TestContext, row: Row) {
   let reviews: ReviewLoop | undefined;
   t.after(async () => { await reviews?.close(); await loop?.close(); });
   const people = row.shared ? peopleOf({ [login]: "admin" }) : solo;
+  const policy = installPolicy(people);
   // The kit signs every person of a shared install in to Claude and GitHub. This store has GitHub alone.
   const logins = row.shared && !row.grant ? loginStore(await tempDir("nexus-launch-plan-logins-", t)) : undefined;
   if (logins !== undefined) await logins.set(login, { kind: "github", token: "ghp_aliceMadeUp", identity: { name: login, email: login } });
@@ -95,7 +97,7 @@ async function launchPlan(t: import("node:test").TestContext, row: Row) {
 
   const { probe, observation, jobs, commands } = fakeProbe();
   s.registry.threads.ingested(observation(), []);
-  loop = startLoop({ registry: s.registry, probes: [probe], ingest, previewPorts: { first: 10200, last: 10299 }, people, guide: row.guide });
+  loop = startLoop({ registry: s.registry, probes: [probe], ingest, previewPorts: { first: 10200, last: 10299 }, policy, guide: row.guide });
 
   const { body } = row;
   const started = await s.call("POST", "/v1/threads", body);
@@ -118,7 +120,7 @@ async function launchPlan(t: import("node:test").TestContext, row: Row) {
   const files = [{ path: "src/checkout.ts", previous: null, patch: "@@ -0,0 +1 @@\n+export {};" }];
   const reviewerStarts: Start[] = [];
   const deps: ReviewDeps = {
-    registry: s.registry, harnessModel: "gpt-6-astra", people, lands: null, now: Date.now,
+    registry: s.registry, harnessModel: "gpt-6-astra", policy, lands: null, now: Date.now,
     startThread: async (start) => { reviewerStarts.push(start); const thread = await s.startThread(start); void loop!.wake(node); return thread; },
     github: {
       find: async () => [7], files: async () => files, change: async () => files, behind: async () => false, has: async () => false, label: async () => ({ kind: "labelled" }),

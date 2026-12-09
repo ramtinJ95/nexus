@@ -14,6 +14,7 @@ import { judgmentsOnly } from "./harness-policy.ts";
 import { openHarnessHost, type HarnessHost, type HarnessHostOptions } from "./harness/host.ts";
 import { harnessModels } from "./harness/credentials.ts";
 import { peopleOf, type People } from "./people.ts";
+import { installPolicy } from "./install-policy.ts";
 import { aliceLogin as alice, bobLogin as bob, callerOfAnswer as answer, project, sharedProject, testApi, seedApi } from "../test-support/api-kit.ts";
 import { tailnet } from "../test-support/people.ts";
 import type { TailnetCaller } from "../node-base/tailscaled.ts";
@@ -223,7 +224,7 @@ test("a review alice starts on a shared install runs one reviewer thread she own
   const delivered: ThreadId[] = [];
   const noRun: CheckRuns = { start: async () => ({ refused: "no check in this test", room: false }), step: () => ({ kind: "void" }), result: () => null, discard: () => {} };
   const loop = reviewLoop({
-    registry: s.registry, harnessModel: "gpt-6-astra", people: shared, lands: null, startThread: s.startThread,
+    registry: s.registry, harnessModel: "gpt-6-astra", policy: installPolicy(shared), lands: null, startThread: s.startThread,
     github: { find: async () => [7], poll: async () => structuredClone(snapshot), files: async () => files, change: async () => files, behind: async () => false, has: async () => false, label: async () => ({ kind: "labelled" }) },
     inbox: async (target) => { delivered.push(target.id); return "delivered"; },
     agentState: async (target, since) => ({ ...heard(target, s.registry.threads.claudeEntries(target.id), since), replies: [], failure: null }),

@@ -10,6 +10,7 @@ import { agentInbox, type Inbox } from "./inbox.ts";
 import { fakeHarness } from "../test-support/fake-harness.ts";
 import { builderNudger } from "./nudge.ts";
 import { threadQueue, waitOf } from "./queue.ts";
+import { soloPolicy } from "./install-policy.ts";
 import { agentReader } from "./agent-conversation.ts";
 import { prWatcher } from "./pr-watch.ts";
 import { pushedBranches } from "./pr-watch-model.ts";
@@ -195,7 +196,7 @@ test("a builder that declares its task needs no change is archived instead of nu
   const quoting = await f.add("th-quoting");
   const corrected = await f.add("th-corrected");
   const starts: ThreadId[] = [];
-  const queue = threadQueue({ registry: f.registry, gate: { run: (action) => action() }, send: async () => {}, async startThread({ queued }) { starts.push(queued!); throw new Error("not started in this test"); } });
+  const queue = threadQueue({ registry: f.registry, policy: soloPolicy, gate: { run: (action) => action() }, send: async () => {}, async startThread({ queued }) { starts.push(queued!); throw new Error("not started in this test"); } });
   f.registry.queue.saveQueued(testQueued({ id: "th-u114" as ThreadId, title: "U114", project: "reviewed" as ProjectId, startedBy: "nLAPTOP", after: [builder] }));
   const reason = "U55 (#545) already made every change this task asks for, and main has them";
   const declaration = (token: string) => `\`\`\`nexus-no-change\n${JSON.stringify({ token, reason })}\n\`\`\``;
