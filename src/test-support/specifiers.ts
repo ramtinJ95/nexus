@@ -2,15 +2,17 @@
  * Extracts static and dynamic module specifiers from TypeScript/JavaScript source for layer and contract guard tests.
  */
 
+/** Replaces comments with a space while preserving single-line string literals intact. */
+const commentOrString = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+const stripComments = (source: string) => source.replace(commentOrString, (match) => (match[0] === "/" ? " " : match));
+
 /**
- * Single-pass lexical matcher: skips comments and single-line string literals so prose or property lookups such as
- * `Handoff["from"]` cannot spoof a specifier, then captures type-only imports/re-exports, static runtime
- * imports/re-exports (with optional whitespace before the quoted specifier), bare side-effect imports, and dynamic
- * `import(...)` calls.
+ * Single-pass lexical matcher run on comment-stripped source: skips single-line string literals so prose or property
+ * lookups such as `Handoff["from"]` cannot spoof a specifier, then captures type-only imports/re-exports, static
+ * runtime imports/re-exports (with optional whitespace before the quoted specifier), bare side-effect imports, and
+ * dynamic `import(...)` calls.
  */
 const token = new RegExp([
-  String.raw`\/\/[^\n]*`,
-  String.raw`\/\*[\s\S]*?\*\/`,
   String.raw`"(?:\\.|[^"\\\n])*"`,
   String.raw`'(?:\\.|[^'\\\n])*'`,
   // Capture group 1: type-only static import or re-export
@@ -31,7 +33,7 @@ interface ScannedSpecifier {
 
 function scanSpecifiers(source: string): ScannedSpecifier[] {
   const found: ScannedSpecifier[] = [];
-  for (const match of source.matchAll(token)) {
+  for (const match of stripComments(source).matchAll(token)) {
     if (match[1] !== undefined) found.push({ specifier: match[1], typeOnly: true, dynamic: false });
     else if (match[2] !== undefined) found.push({ specifier: match[2], typeOnly: false, dynamic: false });
     else if (match[3] !== undefined) found.push({ specifier: match[3], typeOnly: false, dynamic: false });

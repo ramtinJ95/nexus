@@ -68,6 +68,28 @@ test("specifier scanning detects imports and re-exports with zero whitespace bef
   ]);
 });
 
+test("specifier scanning handles comment-separated imports, re-exports, and dynamic imports", () => {
+  const source = [
+    `export /* compatibility */ { x } from "../control/review-view.ts";`,
+    `export * /* compatibility */ from "../protocol/roles.ts";`,
+    `export /* a */ * /* b */ as /* c */ ns /* d */ from /* e */ "./ns.ts";`,
+    `import /* a */ { y /* } */ } /* b */ from /* c */ "./y.ts";`,
+    `import /* bare */ "node:fs";`,
+    `import /* a */ type /* b */ { T } /* c */ from /* d */ "./t.ts";`,
+    `export /* a */ type /* b */ * /* c */ from /* d */ "./u.ts";`,
+    `const dyn = import(/* chunk */ "./dyn.ts");`,
+  ].join("\n");
+  assert.deepEqual(allSpecifiers(source), [
+    "../control/review-view.ts", "../protocol/roles.ts", "./ns.ts", "./y.ts", "node:fs", "./t.ts", "./u.ts", "./dyn.ts",
+  ]);
+  assert.deepEqual(runtimeSpecifiers(source), [
+    "../control/review-view.ts", "../protocol/roles.ts", "./ns.ts", "./y.ts", "node:fs", "./dyn.ts",
+  ]);
+  assert.deepEqual(runtimeSpecifiers(source, { dynamic: false }), [
+    "../control/review-view.ts", "../protocol/roles.ts", "./ns.ts", "./y.ts", "node:fs",
+  ]);
+});
+
 test("specifier scanning ignores comments, prose strings, and property lookups like Handoff[\"from\"]", () => {
   const source = [
     `// export { x } from "./comment.ts";`,
