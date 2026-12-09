@@ -121,7 +121,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   if (guide !== undefined && guide.trim() === "") throw new Error("guideFile must hold Markdown");
   const tailscaled = config.tailscaledSocket ?? linuxTailscaledSocket;
   const whois = localApiWhois(tailscaled);
-  const registry = openRegistry(config.db, undefined, undefined, config.roles);
+  const registry = openRegistry(config.db, undefined, undefined, config.roles, config.harnesses);
   for (const node of config.nodes) {
     registry.nodes.upsertNode({ name: node.name, tailnetHost: node.tailnetHost, tailnetNodeId: node.tailnetNodeId });
   }

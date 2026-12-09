@@ -1,6 +1,6 @@
 ---
 name: verify-landing-model
-description: Model-check the order in which Nexus reviews merge, deploy and roll back, with a TLA+ model of the landing turn. Use before and after any change to how a review takes its turn to merge, to what a landing deploys or rolls back to, to `releaseOutcome`, or to who may set the desired release, in `src/control/review.ts`, `src/control/landing.ts`, `src/protocol/deploy.ts`, `src/control/api/release-routes.ts` or the deployer's plan. Tests cover the cases someone wrote. This checks every order of steps.
+description: Model-check the order in which Nexus reviews merge, deploy and roll back, with a TLA+ model of the landing turn. Use before and after any change to how a review takes its turn to merge, to what a landing deploys or rolls back to, to `releaseOutcome`, or to who may set the desired release, in `src/control/review.ts`, `src/control/review-merge.ts`, `src/control/review-holds.ts`, `src/control/landing.ts`, `src/protocol/deploy.ts`, `src/control/api/release-routes.ts` or the deployer's plan. Tests cover the cases someone wrote. This checks every order of steps.
 ---
 
 # Verify the landing model
@@ -48,8 +48,8 @@ All of it is `model/Landing.tla`. Each action there has a comment that names the
 
 | Code | In the model |
 |---|---|
-| `merge()` in `src/control/review.ts` | `Wait`, `Authorize`, `BaseMoved`, `GiveTurnBack`, `Merge`, `MergeThenCrash`, `OwnMergeSeen`, `OthersMergeSeen`, `MergedAtOtherHead`, `NewRound`, `Held` |
-| `checked()`, `newHead()`, `pushedAfter()`, `landableAt()` and `pressWith()` in `src/control/review.ts` | `Approve`, `NewRound`, `HeldNewHead`, `PersonLand` |
+| `merge()` in `src/control/review-merge.ts` | `Wait`, `Authorize`, `BaseMoved`, `GiveTurnBack`, `Merge`, `MergeThenCrash`, `OwnMergeSeen`, `OthersMergeSeen`, `MergedAtOtherHead`, `NewRound`, `Held` |
+| `checked()` in `src/control/review.ts`, `newHead()` and `pushedAfter()` in `src/control/review-merge.ts`, `landableAt()` and `pressWith()` in `src/control/review-holds.ts` | `Approve`, `NewRound`, `HeldNewHead`, `PersonLand` |
 | `stepEach()` and `pass()` in `src/control/review.ts`: passes run one at a time and each step is saved before the next | every review action is one indivisible step |
 | `deploys`, `ahead()`, `rollbackTarget()`, `turnLost()`, `merged()`, `requestRelease()` and `steps` in `src/control/landing.ts` | `Deploys`, `Ahead`, the rollback target that `Authorize` and `OthersMergeSeen` save, `TurnLost`, `MergedEffects`, `RequestDeploy`, `DeployHealthy`, `DeploySuperseded`, `DeployFails`, `RequestRollback`, `RolledBack`, `RollbackFails` |
 | the `phases` table and `landingVerb()` in `src/control/review-model.ts` | `InLanding` |

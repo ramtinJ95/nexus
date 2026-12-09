@@ -118,7 +118,7 @@ export const pullRequestToDeployed: Journey = {
       ],
       code: [
         { path: "src/control/review.ts", symbol: "reviewLoop" },
-        { path: "src/control/review.ts", symbol: "reviewerFor" },
+        { path: "src/control/review-seats.ts", symbol: "reviewerFor" },
         { path: "src/control/policy.ts", symbol: "secondReviewRule" }
       ]
     },
