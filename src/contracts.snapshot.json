@@ -228,7 +228,6 @@
     "src/probe/guest/core.ts: reserved-path:auth",
     "src/probe/guest/git-facts.py: reserved-path:auth",
     "src/probe/guest/git-facts.ts: reserved-path:auth",
-    "src/probe/guest/launch-plan.snapshot.json: reserved-path:auth",
     "src/probe/guest/launchers.ts: reserved-path:auth",
     "src/probe/guest/listening.ts: reserved-path:auth",
     "src/probe/guest/outputs.ts: reserved-path:auth",
