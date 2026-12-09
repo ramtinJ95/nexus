@@ -98,6 +98,8 @@ export interface DockerBackendOptions {
   artifacts?: string;
   /** Gives each new container a NEXUS_API that dockerHostBridge(port) answers. Omitted: containers have no NEXUS_API. */
   hostBridgePort?: number;
+  /** Tests only. How long each boot hook exec may run before timing out. */
+  hookTimeoutMs?: number;
 }
 
 interface ContainerInfo {
@@ -206,9 +208,12 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       // Login shells, which the boot policy and the services run in, start from a clean env, without the container's.
       if (options.hostBridgePort !== undefined) await dockerExec(pylonId, ["sh", "-c", `printf 'export NEXUS_API=%s\\n' "$NEXUS_API" > ${nexusApiProfile}`]);
       await guest(pylonId).writeFiles(parts);
-      for (const hook of bootHooks(boot)) {
-        const { exitCode, output } = await dockerExec(pylonId, asRoot(hook, hookLimitMs), { cwd: "/", timeoutMs: hookLimitMs + execGraceMs });
+      const hooks = bootHooks(boot);
+      const hookTimeoutMs = options.hookTimeoutMs ?? hookLimitMs + execGraceMs;
+      for (let i = 0; i < hooks.length; i++) {
+        const { exitCode, output } = await dockerExec(pylonId, asRoot(hooks[i]!, hookLimitMs), { cwd: "/", timeoutMs: hookTimeoutMs });
         if (output !== "") await log(output.trimEnd());
+        if (exitCode === null) throw new JobFailure("backend", `Boot hook ${i + 1} of ${hooks.length} did not finish within ${hookTimeoutMs / 1000} s, so the boot failed`);
         if (exitCode === hookFailsBoot) throw new JobFailure("backend", output.trimEnd().split("\n").at(-1) || "a boot hook failed the boot");
         if (exitCode !== 0) await log(`Boot hook exited ${exitCode}`);
       }
@@ -217,7 +222,6 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
       const setup = diskSetup({ ...boot, source });
       const { exitCode, output } = await runSetup(pylonId, setup.commands);
       if (exitCode !== 0) {
-        await removeContainer(pylonId);
         throw setupRemoved(pylonId, setup.retry, `Setup ${exitCode === null ? "passed its 20-minute limit" : `exited ${exitCode}`}`, output.slice(-4096), exitCode ?? undefined);
       }
       if (output !== "") await log(output.trimEnd());
@@ -370,7 +374,12 @@ export function createDockerBackend(options: DockerBackendOptions): VmBackend {
         ...(options.hostBridgePort === undefined ? [] : dockerBridgeRunArgs(options.hostBridgePort)),
         from, "sleep", "infinity",
       ], { signal });
-      await afterBoot(boot, live, bootedFrom === null ? "created" : "disk", parts);
+      try {
+        await afterBoot(boot, live, bootedFrom === null ? "created" : "disk", parts);
+      } catch (err) {
+        await removeContainer(boot.pylonId);
+        throw err;
+      }
     },
 
     async ensurePaused(pylonId, checkpoint, signal, _retry, pause?: PauseSessions) {
