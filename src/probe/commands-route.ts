@@ -1,4 +1,4 @@
-/** The probe's pylon commands: each kind's policy around runCommand, and the record of Claude sends that a send-worker-outcome reads. */
+/** The probe's pylon commands: each kind's policy around runCommand, and the record of worker sends that a send-worker-outcome reads. */
 import type { PylonId } from "../foundation/ids.ts";
 import type { CommandResult, PylonCommand } from "../protocol/commands.ts";
 import { commandPolicies, runCommand, type ClaudeSends, type CommandPolicy, type ProbeDeps } from "./run.ts";
@@ -8,7 +8,7 @@ const claudeSendMemoryMs = 60 * 60_000;
 /** The caller has checked that the pylon runs. */
 export function createCommands(deps: ProbeDeps, publishSnapshot: () => void): (pylonId: PylonId, command: PylonCommand) => Promise<CommandResult> {
   /**
-   * Each send to a Claude session by its request ID, until an hour after it settles, so a control plane whose wait for
+   * Each send to a worker session by its request ID, until an hour after it settles, so a control plane whose wait for
    * one ran out, as behind a slow send to the same session, learns what became of it instead of typing it again. They
    * are held in memory, so a restarted probe knows none.
    */
