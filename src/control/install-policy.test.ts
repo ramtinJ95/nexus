@@ -10,7 +10,6 @@ const gone = "gone@example.com" as Person;
 
 test("solo InstallPolicy permits operator work, landing, arbitrary templates, all workers, and unqueued wakes", () => {
   const policy = installPolicy(solo);
-  assert.equal(policy.shared, false);
   assert.equal(policy.fairShare, false);
   assert.equal(policy.personScopedLogins, false);
   assert.equal(policy.harnessJudgmentsOnly, false);
@@ -25,15 +24,12 @@ test("solo InstallPolicy permits operator work, landing, arbitrary templates, al
   assert.equal(policy.wakeQueue(operator), null);
   assert.deepEqual([...policy.bundleOwners()], [operator]);
   assert.deepEqual(policy.loginOwners(), []);
-  assert.equal(policy.personScoped(operator), false);
-  assert.equal(policy.personScoped(alice), false);
   assert.equal(policy.ownerLeft(gone), false);
 });
 
 test("shared InstallPolicy enables fair-share caps, person-scoped logins, default-branch templates, and judgments-only harness", () => {
   const people = peopleOf({ [alice]: "admin", [bob]: { role: "engineer", pylonCap: 3 } });
   const policy = installPolicy(people);
-  assert.equal(policy.shared, true);
   assert.equal(policy.fairShare, true);
   assert.equal(policy.personScopedLogins, true);
   assert.equal(policy.harnessJudgmentsOnly, true);
@@ -52,8 +48,6 @@ test("shared InstallPolicy enables fair-share caps, person-scoped logins, defaul
   assert.deepEqual(policy.wakeQueue(operator), { cap: null });
   assert.deepEqual([...policy.bundleOwners()], [alice, bob]);
   assert.deepEqual(policy.loginOwners(), [alice, bob]);
-  assert.equal(policy.personScoped(operator), false);
-  assert.equal(policy.personScoped(alice), true);
   assert.equal(policy.ownerLeft(operator), false);
   assert.equal(policy.ownerLeft(alice), false);
   assert.equal(policy.ownerLeft(gone), true);

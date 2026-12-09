@@ -10,6 +10,7 @@ import { usageBackfill } from "./usage-backfill.ts";
 import { archivedDiskHoldMs, desiredPhase, diskKept, envelope } from "./reconcile.ts";
 import type { ImageId, JobId, LiveHash, NodeName, Person, PylonId, ThreadId } from "../foundation/ids.ts";
 import { peopleOf } from "./people.ts";
+import { installPolicy } from "./install-policy.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
 import { defaultBootedAt, runningPylon, stoppedPylon, tempDir, testCapacity } from "../test-support/kit.ts";
 import { polled } from "../test-support/service-kit.ts";
@@ -697,7 +698,7 @@ test("an archive whose owner left people is never woken for reading, by a settle
   await settling(registry, bobs, "reading");
   assert.equal(desired(registry, bobs), "reading", "while bob is in people, his archive is woken for reading");
 
-  registry.threads.admitOwners(peopleOf({ [alice]: "admin" }));
+  registry.threads.admitOwners(installPolicy(peopleOf({ [alice]: "admin" })));
   await released(registry);
   assert.notEqual(desired(registry, bobs), "reading", "a read held for him when he left lets his pylon go");
   await until("bob's usage is recorded unread", () => registry.threads.thread(bobs.id)!.usageUnread, (u) => u !== undefined);

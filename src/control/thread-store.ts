@@ -18,7 +18,8 @@ import type { PylonRecord } from "./tick.ts";
 import { claudeWorkerStore, turnUnended, type ClaudeWorker, type WorkerHandoff } from "./claude-worker.ts";
 import type { NodeStore } from "./node-store.ts";
 import { removalOf, type Removal, type RetainedThread, type RetentionClock } from "./retention.ts";
-import { ownerLeft, ownerLeftText, solo, type People } from "./people.ts";
+import { ownerLeftText } from "./people.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import { eventLogStore, type AppendEvent } from "./event-log.ts";
 import { pylonStore, type ListedPylon, type PortRange, type StoredPylon } from "./pylon-store.ts";
 import { sessionActivityStore } from "./session-activity-store.ts";
@@ -106,12 +107,12 @@ export const holding = {
 } as const satisfies Holding;
 
 export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, "node" | "saveObservation" | "saveNodeState">,
-  holdReleased: (thread: ThreadId, until: number) => boolean) {
+  holdReleased: (thread: ThreadId, until: number) => boolean, initialPolicy: Pick<InstallPolicy, "ownerLeft">) {
   const { transaction, sql, deleteThreadRows, purgeThreadRows } = db;
   const { setting, setSetting } = db.hold(holding);
   let participants: readonly ThreadParticipant[] = [];
-  /** Who may own an open thread, which the control plane sets once at start from control.json's people. */
-  let people: People = solo;
+  /** Install policy for who may own an open thread, updated at start if control.json's people changed. */
+  let policy: Pick<InstallPolicy, "ownerLeft"> = initialPolicy;
   const reconcile = (thread: ThreadId) => { for (const p of participants) p.reconcile?.(thread); };
 
   const threadRecord = (id: ThreadId) => sql("SELECT * FROM threads WHERE id = ?").get(id);
@@ -191,7 +192,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
         ...(starts.length === 0 ? {} : { workingSince: Math.min(...starts) }), ...stops.get(thread.id),
         ...(archive === undefined ? {} : archiveFacts(archive, backedUp)),
         ...(unbooted.has(thread.id) ? { awaitingFirstBoot: true } : {}),
-        ...(ownerLeft(people, thread.owner) ? { ownerLeft: true } : {}),
+        ...(policy.ownerLeft(thread.owner) ? { ownerLeft: true } : {}),
       };
     });
     const facts = participants.flatMap((p) => p.facts === undefined ? [] : [p.facts(threads)]);
@@ -258,7 +259,7 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
 
   function setThreadStatus(id: ThreadId, status: ThreadStatus) {
     const owner = sql("SELECT owner FROM threads WHERE id = ?").get(id)?.owner as Person | undefined;
-    if (isOpenStatus(status) && owner !== undefined && ownerLeft(people, owner)) throw new Refusal("conflict", `thread ${id} cannot open: ${ownerLeftText(owner)}`);
+    if (isOpenStatus(status) && owner !== undefined && policy.ownerLeft(owner)) throw new Refusal("conflict", `thread ${id} cannot open: ${ownerLeftText(owner)}`);
     transaction(() => {
       sql("UPDATE threads SET status = $status, deleted_at = CASE WHEN $status = 'deleted' THEN coalesce(deleted_at, $at) END WHERE id = $id").run({ $status: status, $at: clock(), $id: id });
       if (status === "archived") sql("INSERT INTO thread_archives (thread, archived_at) VALUES (?, ?) ON CONFLICT(thread) DO NOTHING").run(id, clock());
@@ -563,8 +564,8 @@ export function threadStore(db: Db, clock: () => number, nodes: Pick<NodeStore, 
       transaction(() => { recordReply(at, id); appendEvent("thread.turn-ended", id, {}, at); updateAttention(id); });
     },
     setThreadStatus,
-    /** Sets who may own an open thread, from control.json's people, before any pass reads or reopens a thread. */
-    admitOwners(next: People) { people = next; },
+    /** Sets who may own an open thread, from the install policy, before any pass reads or reopens a thread. */
+    admitOwners(next: Pick<InstallPolicy, "ownerLeft">) { policy = next; },
     /**
      * Removes the deleted thread from the registry: its rows of every table whose holding purges them (db.ts), and its
      * own row last, in one transaction. A thread that is not deleted is left as it is.

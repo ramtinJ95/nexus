@@ -139,7 +139,7 @@ export async function startControlPlane(config: ControlPlaneConfig, models: Mode
   };
   for (const node of [...config.nodes, ...registry.nodes.joinedNodes()]) if (!probeMap.has(node.name)) connect(node);
   const services = startServices();
-  archiveOwnersLeft(registry, people, log);
+  archiveOwnersLeft(registry, policy, log);
   const appToken = appInstallation === null ? undefined : () => appInstallation.token();
   // The harness's ChatGPT login is the install's one, so a shared install hands it to no probe.
   const handoff = services.start(chatgptToken === undefined || policy.personScopedLogins ? null : { everyMs: 60_000, ...tokenHandoff({ grant: chatgptTokenGrant, probes: () => [...probeMap.values()], token: chatgptToken }) });

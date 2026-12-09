@@ -49,7 +49,7 @@ export function openRegistry(
   const kernel = openDb(path);
   const { saveObservation, saveNodeState, ...nodes } = nodeStore(kernel);
   const { holdReleased, ...placement } = placementMemory(clock);
-  const { updateAttention, threadRecord, saveStartKey, start, archivedAt, recordSettle, ...threads } = threadStore(kernel, clock, { node: nodes.node, saveObservation, saveNodeState }, holdReleased);
+  const { updateAttention, threadRecord, saveStartKey, start, archivedAt, recordSettle, ...threads } = threadStore(kernel, clock, { node: nodes.node, saveObservation, saveNodeState }, holdReleased, policy);
   const { appendEvent, setThreadStatus, threadStatus, events } = threads;
   // A pull request's first review settles what every thread that links it is owed (owed-review.ts).
   const firstReview = (repo: string, number: number) => { for (const id of prWatches.linking(repo, number)) updateAttention(id); };

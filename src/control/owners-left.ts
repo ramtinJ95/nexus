@@ -4,7 +4,8 @@
  * reopen it until its owner is back, and owner logins tells its probe to forget every value it holds for the pylon.
  * Reviewer, check and verify threads are their builder's owner's, so they go with that person's own threads.
  */
-import { ownerLeft, ownerLeftBackfillReason, ownerLeftText, type People } from "./people.ts";
+import { ownerLeftBackfillReason, ownerLeftText } from "./people.ts";
+import type { InstallPolicy } from "./install-policy.ts";
 import { openStatuses } from "./reconcile.ts";
 import type { NodeName } from "../foundation/ids.ts";
 import type { NodeObservation } from "../protocol/observations.ts";
@@ -15,12 +16,12 @@ import type { Log } from "./log-once.ts";
  * Runs before the planner's first tick, which pauses each pylon this archived, and lets go of a backfill run's read held
  * on a thread whose owner left, which a restart keeps and would wake its pylon. Returns the threads it archived.
  */
-export function archiveOwnersLeft(registry: Pick<Registry, "threads" | "usage">, people: People, log: Log) {
-  registry.threads.admitOwners(people);
+export function archiveOwnersLeft(registry: Pick<Registry, "threads" | "usage">, policy: Pick<InstallPolicy, "ownerLeft">, log: Log) {
+  registry.threads.admitOwners(policy);
   const held = registry.usage.usageHold();
   const heldOn = held === null ? undefined : registry.threads.thread(held.thread);
   if (held !== null && heldOn?.ownerLeft === true) registry.usage.finishUsageHold(held, ownerLeftBackfillReason(heldOn.owner), Date.now());
-  const left = registry.threads.storedThreads({ status: openStatuses }).filter((t) => ownerLeft(people, t.owner));
+  const left = registry.threads.storedThreads({ status: openStatuses }).filter((t) => policy.ownerLeft(t.owner));
   for (const t of left) {
     registry.threads.setThreadStatus(t.id, "archived");
     log(`archived thread ${t.id}: ${ownerLeftText(t.owner)}`);

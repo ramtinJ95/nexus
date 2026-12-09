@@ -12,7 +12,7 @@ import type { Question } from "../../contract/reviews.ts";
 import { bearerDigestMatches } from "../../protocol/deploy.ts";
 import { Refusal } from "../refusal.ts";
 import { noConversation } from "../thread-agent.ts";
-import { landingOff, operator, ownerLeft, ownerLeftText, personOf, type People, type Starter } from "../people.ts";
+import { landingOff, operator, ownerLeftText, personOf, type People, type Starter } from "../people.ts";
 import type { InstallPolicy } from "../install-policy.ts";
 
 /**
@@ -208,7 +208,7 @@ export function apiAccess(registry: Registry, wake: (node: NodeName) => void, op
   function actsOn(id: string, caller: Caller, policy: OwnerPolicy) {
     const owner = ownerOtherThan(id, caller);
     if (owner === null || (policy.admin === true && caller.roles.has("deployer"))) return;
-    if (ownerLeft(people, owner)) throw new Refusal("conflict", `thread ${id} is ${owner}'s, so nobody may ${policy.action} now: ${ownerLeftText(owner)}`);
+    if (install.ownerLeft(owner)) throw new Refusal("conflict", `thread ${id} is ${owner}'s, so nobody may ${policy.action} now: ${ownerLeftText(owner)}`);
     throw new Refusal("forbidden", `thread ${id} is ${owner}'s, so only ${owner}${policy.admin === true ? " or an admin" : ""} may ${policy.action}`);
   }
 

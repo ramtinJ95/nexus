@@ -3119,7 +3119,7 @@ test("a removed person's pylon that failed while it ran is paused once a snapsho
   registry.threads.savePylon({ ...registry.threads.pylon(thread.pylonId)!, failed: "relaunch failed: the guest did not answer" });
   observeNode(registry, { node, probeBootId: "boot-before-the-restart", artifacts: [image], pylons: [] });
 
-  archiveOwnersLeft(registry, peopleOf({ "alice@example.com": "admin" }), () => {});
+  archiveOwnersLeft(registry, installPolicy(peopleOf({ "alice@example.com": "admin" })), () => {});
   assert.equal(registry.threads.thread(thread.id)!.status, "archived");
   assert.equal(observedPylon(registry, registry.threads.pylon(thread.pylonId)!), "absent", "at the restart no snapshot shows the pylon running");
   run(t, registry, fake.probe, { log: () => {}, onSnapshot: (at, observation) => retryFailedOfOwnersLeft(registry, at, observation, () => {}) });

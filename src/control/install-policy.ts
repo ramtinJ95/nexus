@@ -7,8 +7,6 @@ import { defaultRoles, type Roles } from "../protocol/roles.ts";
 import { ownerLeft, pylonCapOf, solo, type People, type PylonCap } from "./people.ts";
 
 export interface InstallPolicy {
-  readonly people: People;
-  readonly shared: boolean;
   /** Whether starts and wakes share node memory through the fair-share line and per-person caps. */
   readonly fairShare: boolean;
   /** Whether each pylon boots with its owner's own logins, git identity, and setup rather than the install's. */
@@ -34,16 +32,12 @@ export interface InstallPolicy {
   bundleOwners(): Iterable<Person>;
   /** Named people whose owner logins are refreshed periodically (empty on a solo install). */
   loginOwners(): Person[];
-  /** Whether `owner` is scoped to a named person on a shared install rather than the solo operator. */
-  personScoped(owner: Person): boolean;
   ownerLeft(owner: Person): boolean;
 }
 
 export function installPolicy(people: People): InstallPolicy {
   if (!people.shared) {
     return {
-      people,
-      shared: false,
       fairShare: false,
       personScopedLogins: false,
       harnessJudgmentsOnly: false,
@@ -58,13 +52,10 @@ export function installPolicy(people: People): InstallPolicy {
       wakeQueue: () => null,
       bundleOwners: () => [operator],
       loginOwners: () => [],
-      personScoped: () => false,
       ownerLeft: () => false,
     };
   }
   return {
-    people,
-    shared: true,
     fairShare: true,
     personScopedLogins: true,
     harnessJudgmentsOnly: true,
@@ -79,7 +70,6 @@ export function installPolicy(people: People): InstallPolicy {
     wakeQueue: (owner) => ({ cap: pylonCapOf(people, owner) }),
     bundleOwners: () => people.roles.keys(),
     loginOwners: () => [...people.roles.keys()],
-    personScoped: (owner) => owner !== operator,
     ownerLeft: (owner) => ownerLeft(people, owner),
   };
 }
