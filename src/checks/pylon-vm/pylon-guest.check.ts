@@ -1,7 +1,7 @@
 /**
  * Node validation for the pylon VM's Guest, run by hand on a node with the real pylon image:
  *
- *   node src/backends/pylon-vm/pylon-guest.check.ts <the image's directory in an artifact store> <state root>
+ *   node src/checks/pylon-vm/pylon-guest.check.ts <the image's directory in an artifact store> <state root>
  *
  * The state root must be at most 39 bytes, such as ~/nexus-spikes/pg. One pylon goes through an in-process
  * probe, the way the slice test drives one, with a fake `tailscale`, so the node's serve config is never
@@ -47,7 +47,7 @@ import { core } from "../../probe/guest/core.ts";
 import { checkoutDir, sessionsFile } from "../../../images/pylon/nexus-contract.ts";
 
 const [assets, stateRoot] = process.argv.slice(2);
-if (assets === undefined || stateRoot === undefined) throw new Error("usage: node src/backends/pylon-vm/pylon-guest.check.ts <image dir in an artifact store> <state root>");
+if (assets === undefined || stateRoot === undefined) throw new Error("usage: node src/checks/pylon-vm/pylon-guest.check.ts <image dir in an artifact store> <state root>");
 const harnesses = (process.env["NEXUS_CHECK_SESSIONS"] ?? "shell,claude-code,pi").split(",").filter(Boolean) as SessionHarness[];
 const unknown = harnesses.filter((h) => !["shell", "claude-code", "pi"].includes(h));
 if (unknown.length > 0) throw new Error(`NEXUS_CHECK_SESSIONS names no harness ${unknown.join(", ")}`);
