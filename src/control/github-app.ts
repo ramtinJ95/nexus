@@ -13,6 +13,7 @@
  */
 import { createPrivateKey, createSign } from "node:crypto";
 import { githubApiHeaders, githubDeniedStatus, type TokenAnswer } from "./github.ts";
+import { parseOAuthErrorCode } from "./oauth-flow.ts";
 
 interface GitHubAppConfig {
   appId: string;
@@ -244,8 +245,6 @@ export function installationTokenSource(
   };
 }
 
-/** Safe OAuth error code pattern so no secret or arbitrary response text enters an error message. */
-const safeOAuthCode = /^[a-z0-9_]{1,64}$/;
 const permanentRefreshErrors = new Set([
   "bad_refresh_token",
   "incorrect_client_credentials",
@@ -350,7 +349,7 @@ export function githubDeviceFlow(
       if (error === "expired_token") return { kind: "failed", why: "the GitHub sign-in code expired" };
       if (error === "access_denied") return { kind: "failed", why: "the GitHub sign-in was turned down" };
       if (error !== null) {
-        const label = safeOAuthCode.test(error) ? error : "an error";
+        const label = parseOAuthErrorCode(error) ?? "an error";
         return { kind: "failed", why: `GitHub refused the sign-in with ${label}` };
       }
       const credential = parseOAuthCredential(data, now);
@@ -389,7 +388,7 @@ export function githubDeviceFlow(
         if (permanentRefreshErrors.has(error)) {
           throw new GithubRefreshRefused(`GitHub refused to refresh it with ${error}`);
         }
-        const label = safeOAuthCode.test(error) ? error : "an error";
+        const label = parseOAuthErrorCode(error) ?? "an error";
         throw new Error(`GitHub token refresh returned ${label}`);
       }
       const credential = parseOAuthCredential(data, now);
